@@ -185,6 +185,11 @@ jobs:
       # (`make speech-pin-test`), against stand-in listings under file://.
       - name: the sherpa-onnx pin check's own suite
         run: scripts/sherpa-pin_test.sh
+      # The own suite of the docs site comparison docs-publish.yml runs
+      # (`make docs-changed-test`), in a throwaway repository with a stand-in
+      # docker: no network, no container.
+      - name: the docs site comparison's own suite
+        run: scripts/docs-changed_test.sh
       # NODE, for every job that runs it, each aliasing this step: `latest`, the
       # newest release in Node's index, a prerelease included. No version is
       # pinned, because nothing would move one: Dependabot bumps neither a

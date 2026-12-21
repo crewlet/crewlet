@@ -246,6 +246,8 @@ scripts/check-adr-numbers_test.sh  # the ADR number gate's own suite (CI also ru
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
+scripts/sherpa-pin_test.sh     # the sherpa-onnx pin check's own suite (speech-pin-test)
+scripts/docs-changed_test.sh   # the docs site comparison's own suite (docs-changed-test)
 scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (playwright-tree-test)
 go vet ./...
 golangci-lint run        # what CI's lint job runs
