@@ -5,6 +5,7 @@
  */
 
 import type { HarnessLeftOutWhy } from "~/contract/harnessMemory.ts";
+import { fmtBytes } from "~/lib/format.ts";
 
 /** Each reason this build knows, in words. */
 export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
@@ -36,9 +37,15 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "the box has no stat, so the run's notes where its harness kept them could not be told from the box's own",
   place_unusable:
     "its directory is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
+  store_refused:
+    "a database that could not be rebuilt without the run's secrets, so the seat's stored copy stands",
+  not_restored:
+    "a database the launch could not write into the box, so the seat's stored copy stands",
 };
 
-/** A reason in words, or as it came where a newer build named it. */
-export function leftOutWords(why: string): string {
-  return (LEFT_OUT_WHY as Record<string, string>)[why] ?? why;
+/** Why a file was left out, in words, or as it came where a newer build named
+ *  it, led by a store's size where the engine sent one. */
+export function leftOutWords(file: { why: string; size?: number }): string {
+  const words = (LEFT_OUT_WHY as Record<string, string>)[file.why] ?? file.why;
+  return file.size ? `${fmtBytes(file.size)}, ${words}` : words;
 }

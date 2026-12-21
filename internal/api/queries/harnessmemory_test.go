@@ -362,7 +362,8 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
 		Turn: &executorkeep.TurnProvenance{Turn: turn},
 		LeftOut: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md",
-			Why: executorkeep.LeftDelivered}}}})
+			Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
+			Size: 38 << 20}}}})
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
 	if err != nil {
 		t.Fatalf("list ana's harness memory: %v", err)
@@ -371,7 +372,8 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	for _, set := range got.(queries.HarnessMemoryAnswer).Harnesses {
 		left[set.Harness] = set.LeftOut
 	}
-	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
+	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered},
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}
 	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !slices.Equal(l.Files, want) {
 		t.Errorf("claude-code's set shows %+v left out, want %v by turn %s", l, want, turn)
 	}
@@ -742,7 +744,8 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code",
 		LeftOut: &executordomain.HarnessLeftOut{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
-				Why: executorkeep.LeftDelivered}}, More: 1}}}
+				Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
+				Size: 1 << 20}}, More: 1}}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}

@@ -113,10 +113,12 @@ type HarnessMemoryLeftOut struct {
 	More  int                  `json:"more"`
 }
 
-// HarnessLeftOutFile is one file an apply left out, and why.
+// HarnessLeftOutFile is one file an apply left out, and why; a store's size
+// with its log, absent for every other file ([executorkeep.LeftOut]).
 type HarnessLeftOutFile struct {
 	Path string                     `json:"path" untrusted:"name"`
 	Why  executorkeep.LeftOutReason `json:"why"`
+	Size int64                      `json:"size,omitempty"`
 }
 
 // HarnessFileRow is what a harness file's row says of it, no contents.
@@ -472,7 +474,7 @@ func leftOutRow(l *executordomain.HarnessLeftOut) *HarnessMemoryLeftOut {
 	}
 	files := make([]HarnessLeftOutFile, 0, len(l.Files))
 	for _, f := range l.Files {
-		files = append(files, HarnessLeftOutFile{Path: f.Path, Why: f.Why})
+		files = append(files, HarnessLeftOutFile{Path: f.Path, Why: f.Why, Size: f.Size})
 	}
 	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: files, More: l.More}
 }

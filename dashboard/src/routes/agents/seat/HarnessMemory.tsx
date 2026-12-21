@@ -211,7 +211,7 @@ export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: num
       <div className="col gap-1">
         {left.files.map((f) => (
           <span key={f.path} className="t-caption">
-            <span className="mono">{f.path}</span>: {leftOutWords(f.why)}
+            <span className="mono">{f.path}</span>: {leftOutWords(f)}
           </span>
         ))}
         {left.more > 0 && <span className="t-caption">and {plural(left.more, "file")} more</span>}

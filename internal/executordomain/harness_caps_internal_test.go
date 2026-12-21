@@ -24,11 +24,12 @@ func worstHarnessTurn() executorkeep.TurnProvenance {
 		MoreAuthors: 1 << 30, Outside: true, Web: true}
 }
 
-// worstLeftOut is what an apply names left out at its caps, every path of `<`.
+// worstLeftOut is what an apply names left out at its caps, every path of `<`
+// and every one a store with its size.
 func worstLeftOut() executorkeep.LeftOuts {
 	var out executorkeep.LeftOuts
 	for range executorkeep.LeftOutNamedMax + 1 {
-		out.Add(strings.Repeat("<", executorkeep.HarnessPathMaxBytes), executorkeep.LeftOverSet)
+		out.AddStore(strings.Repeat("<", executorkeep.HarnessPathMaxBytes), executorkeep.LeftStoreRefused, 1<<62)
 	}
 	return out
 }
@@ -71,14 +72,17 @@ func TestARecordChangingOneFileKeepsItInlineToTheBound(t *testing.T) {
 // ONE HARNESS'S SET AT EVERY CAP IS ONE READ ANSWER: a launch restores a set
 // with one read, which a node holding no data takes through the estate router
 // as one reply of at most statelog.AnswerBytes. Every file's path, entries,
-// writer and provenance and the left-out files at their caps, the contents at
-// the set's kept bound. Mutation: raise HarnessSetMaxBytes to 4 MiB, or
-// TurnAuthorsMax to 64, and the set no longer fits.
+// writer and provenance and the left-out files at their caps, half of the files
+// stores at the stores' bound, which the answer names and never holds, and the
+// text at the set's. Mutation: raise HarnessSetMaxBytes to 4 MiB,
+// HarnessSetMaxFiles to 4,096 or TurnAuthorsMax to 64, and the set no longer
+// fits.
 func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 	t.Parallel()
 	turn := worstHarnessTurn()
 	files := make([]HarnessFile, executorkeep.HarnessSetMaxFiles)
-	share := executorkeep.HarnessSetMaxBytes / len(files) / 6
+	stores := len(files) / 2
+	share := executorkeep.HarnessSetMaxBytes / (len(files) - stores) / 6
 	key := objstore.KeyAt(monday)
 	for i := range files {
 		path := fmt.Sprintf("%s%03d", strings.Repeat("<", executorkeep.HarnessPathMaxBytes-3), i)
@@ -90,6 +94,12 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 			Object:    objstore.Object{Key: key, Hash: objstore.HashOf([]byte(path)), Size: 1 << 40},
 			WrittenBy: strings.Repeat("<", executorkeep.ActorMaxBytes), WrittenAt: monday.Add(time.Hour),
 			ContentKey: strings.Repeat("<", ContentKeyMaxBytes)}
+		if i < stores {
+			f := &files[i]
+			f.Binary, f.Inline, f.Content = true, false, ""
+			f.Size = executorkeep.HarnessStoresMaxBytes / int64(stores)
+			f.KeptBytes = f.Size
+		}
 	}
 	for i := range executorkeep.HarnessSetMaxEntries {
 		f := &files[i%len(files)]
@@ -100,6 +110,9 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 		LeftOut: &HarnessLeftOut{Turn: turn.Turn, At: monday, LeftOuts: worstLeftOut()}}
 	if set.Bytes() > executorkeep.HarnessSetMaxBytes {
 		t.Fatalf("the premise: the worst set keeps %d bytes, past its bound", set.Bytes())
+	}
+	if set.StoreBytes() != executorkeep.HarnessStoresMaxBytes {
+		t.Fatalf("the premise: the worst set's stores hold %d bytes, want their bound", set.StoreBytes())
 	}
 	answer, err := json.Marshal(HarnessRead{Set: set, Complete: true,
 		Position: statelog.Position{Stream: strings.Repeat("s", 64), Generation: 1 << 30, Seq: 1 << 62}})

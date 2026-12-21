@@ -98,12 +98,16 @@ export type HarnessLeftOutWhy =
   | "place_unchecked"
   | "place_unusable"
   | "held_by_seat"
-  | "place_untimed";
+  | "place_untimed"
+  | "store_refused"
+  | "not_restored";
 
-/** One file an apply left out, and why. */
+/** One file an apply left out, and why; `size` is a store's bytes with its
+ *  log's, absent for every other file. */
 interface HarnessLeftOutFile {
   path: string;
   why: string;
+  size?: number;
 }
 
 /** What a set's newest apply left out, kept on the executor log beside the

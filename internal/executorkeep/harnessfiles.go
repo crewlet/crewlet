@@ -143,11 +143,12 @@ var HarnessSealedMaxBytes = secrets.SealedStreamSize(HarnessFileMaxBytes,
 // HarnessStoresMaxBytes bounds the stores a set keeps, together, each as big
 // as its file ([FileChange]'s Binary): 128 MiB, what the collector's grace
 // leaves beside the text a write uploads (executordomain's
-// HarnessWriteSealedMaxBytes, about 150 MiB at the store's pacing floor), as a
-// capture uploads each store once and every plan reuses it. It holds Codex's
-// memories_v2_1.sqlite at its 4,096-row clamp (about 38 MB) and its state_5 at
-// about 1.75 KB a thread. The take holds the copies in one take's room, so a
-// set at it is kept where it packs past 1.36 times.
+// HarnessWriteSealedMaxBytes, about 150 MiB at the store's pacing floor),
+// rounded down to a power of two, as a capture uploads each store once and
+// every plan reuses it. It holds Codex's memories_v2_1.sqlite at its
+// 4,096-row clamp (about 38 MB) and its state_5 at about 1.75 KB a thread.
+// The take holds the copies in one take's room, so a set at it is kept where
+// it packs past 1.36 times.
 const HarnessStoresMaxBytes = 128 << 20
 
 // HarnessStoreSealedMaxBytes is the largest object a store is kept as:
@@ -498,6 +499,11 @@ func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) 
 type LeftOut struct {
 	Path string        `json:"path" untrusted:"name"`
 	Why  LeftOutReason `json:"why"`
+
+	// Size is a store's bytes with its write-ahead log's, as the box held
+	// them ([LeftStoreRefused]), so a reader sees what was not kept is a
+	// store and how big; 0 for every other file.
+	Size int64 `json:"size,omitempty"`
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
@@ -511,13 +517,20 @@ type LeftOuts struct {
 
 // Add names one more file left out, or counts it past the bound; a path
 // that is no path is named by as much of it as is one.
-func (l *LeftOuts) Add(p string, why LeftOutReason) {
+func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why: why}) }
+
+// AddStore names the store at p left out for why, of size bytes with its log.
+func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
+	l.add(LeftOut{Path: p, Why: why, Size: size})
+}
+
+func (l *LeftOuts) add(f LeftOut) {
 	if len(l.Files) >= LeftOutNamedMax {
 		l.More++
 		return
 	}
-	shown := textcut.Bytes(strings.ToValidUTF8(p, "�"), HarnessPathMaxBytes)
-	l.Files = append(l.Files, LeftOut{Path: shown, Why: why})
+	f.Path = textcut.Bytes(strings.ToValidUTF8(f.Path, "�"), HarnessPathMaxBytes)
+	l.Files = append(l.Files, f)
 }
 
 // Count counts n more files left out unnamed, which a reason's own bound
@@ -527,7 +540,7 @@ func (l *LeftOuts) Count(n int) { l.More += n }
 // Join names every file other names, after l's, as [LeftOuts.Add] would.
 func (l *LeftOuts) Join(other LeftOuts) {
 	for _, f := range other.Files {
-		l.Add(f.Path, f.Why)
+		l.add(f)
 	}
 	if other.More > 0 {
 		l.More += other.More
@@ -543,7 +556,7 @@ func (l LeftOuts) Within() bool {
 		return false
 	}
 	for _, f := range l.Files {
-		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" {
+		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" || f.Size < 0 {
 			return false
 		}
 	}

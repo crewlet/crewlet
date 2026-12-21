@@ -989,10 +989,12 @@ export type ExecutorStatus =
 
 /** One executor's durable row, as the `executors` query answers it. */
 /** A file a take of a run's harness memory left out, and why (the engine's
- *  `executorkeep.LeftOutReason`). */
+ *  `executorkeep.LeftOutReason`); `size` is a store's bytes with its log's,
+ *  absent for every other file. */
 export interface MemoryLeftOutFile {
   path: string;
   why: string;
+  size?: number;
 }
 
 /** What a take of a run's harness memory left out: the files named, and how

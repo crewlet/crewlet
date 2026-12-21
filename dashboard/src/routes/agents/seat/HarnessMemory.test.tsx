@@ -275,6 +275,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
               files: [
                 { path: "skills/deploy/SKILL.md", why: "delivered" },
                 { path: "notes.md", why: "some_newer_reason" },
+                { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
               ],
               more: 2,
             },
@@ -288,6 +289,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
   expect(screen.getByText("Left out of the last apply")).toBeTruthy();
   expect(screen.getByText(/the launch's own file, not the seat's/)).toBeTruthy();
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
+  expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();
   expect(screen.getByText("and 2 files more")).toBeTruthy();
   expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
     `session=${TURN}`,

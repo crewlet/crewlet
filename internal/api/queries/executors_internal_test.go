@@ -254,7 +254,8 @@ func answerSealOf(t *testing.T, material string) *sandbox.AnswerSeal {
 // Mutation: leave the key off the row, and this goes red.
 func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	t.Parallel()
-	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied}}}
+	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied},
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}}
 	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: &left}
 	sources := Sources{FleetTime: fleettime.New(nil, nil)}
 	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*executorkeep.LeftOuts); got == nil ||
