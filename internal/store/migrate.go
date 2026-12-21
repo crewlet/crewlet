@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	turso "turso.tech/database/tursogo"
 
@@ -146,8 +147,9 @@ const (
 	// MigrationOther is any other refusal of the engine's own.
 	MigrationOther MigrationFailure = "other"
 	// MigrationEnvironment is the host's or the moment's: a busy, read-only or
-	// corrupt file, a closed connection, a cancelled start. No defect of the
-	// engine's.
+	// corrupt file, a full volume ([syscall.ENOSPC], which this package marks
+	// from the driver's StorageFull) or quota, a closed connection, a
+	// cancelled start. No defect of the engine's.
 	MigrationEnvironment MigrationFailure = "environment"
 )
 
@@ -157,14 +159,16 @@ func MigrationFailures() []MigrationFailure {
 	return []MigrationFailure{MigrationConstraint, MigrationStatement, MigrationMisuse, MigrationOther}
 }
 
-// migrationFailureOf reads a refusal by the driver's own marks, never its words.
+// migrationFailureOf reads a refusal by the driver's own marks and the
+// full-disk mark's errno ([volumeMark]), never the driver's words itself.
 func migrationFailureOf(err error) MigrationFailure {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
 		errors.Is(err, turso.ErrTursoBusy), errors.Is(err, turso.ErrTursoInterrupt),
 		errors.Is(err, turso.ErrTursoReadOnly),
 		errors.Is(err, turso.ErrTursoNotADb), errors.Is(err, turso.ErrTursoCorrupt),
-		errors.Is(err, turso.ErrTursoConnClosed), errors.Is(err, sql.ErrConnDone):
+		errors.Is(err, turso.ErrTursoConnClosed), errors.Is(err, sql.ErrConnDone),
+		errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return MigrationEnvironment
 	case errors.Is(err, turso.ErrTursoConstraint):
 		return MigrationConstraint

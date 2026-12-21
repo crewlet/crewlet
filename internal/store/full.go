@@ -7,6 +7,8 @@ import turso "turso.tech/database/tursogo"
 // max_page_count is reached. This driver marks the second alone (measured): a
 // write the disk refuses for room reaches the caller as its I/O error, "no
 // storage space", unmarked and with no errno
-// (TestTheFullMarkIsAFileAtItsPageLimitNeverAFullDisk). A store's rebuild,
-// the one caller that sets max_page_count, names its page limit by it.
+// (TestTheFullMarkIsAFileAtItsPageLimitNeverAFullDisk), which this package
+// marks [syscall.ENOSPC] by its StorageFull kind ([volumeMark]). A store's
+// rebuild, the one caller that sets max_page_count, names its page limit by
+// it.
 var ErrFull = turso.ErrTursoDatabaseFull

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -187,12 +188,14 @@ func (g *beginGate) begin(ctx context.Context) error {
 
 // A MIGRATION THAT FAILS SAYS WHICH FILE, AFTER WHICH, AND HOW, in closed values
 // beside the driver's words: a report of it may name the failure and nothing of
-// the rows that caused it. The driver's mark decides the class: a busy file is
-// the host's, and the page-limit mark ([ErrFull]), which no full disk carries,
-// is not.
+// the rows that caused it. The driver's mark decides the class: a busy file and
+// a quota spent are the host's, and the page-limit mark ([ErrFull]), which no
+// full disk carries, is not. A full volume is the host's too
+// (TestAMigrationRefusedOnAFullVolumeIsTheHosts, on a real refusal).
 //
 // Mutation: read the class off the error's text, count From from the files
-// this run applied alone, or read ErrFull as the host's, and a case goes red.
+// this run applied alone, read ErrFull as the host's or a quota as not, and a
+// case goes red.
 func TestAFailedMigrationSaysWhichAfterWhichAndHow(t *testing.T) {
 	t.Parallel()
 	files := SchemaVersions(EstateNode)
@@ -203,11 +206,12 @@ func TestAFailedMigrationSaysWhichAfterWhichAndHow(t *testing.T) {
 		refusal error
 		want    MigrationFailure
 	}{
-		"a constraint": {fmt.Errorf("%w: UNIQUE constraint failed: acme_payroll.salary", turso.ErrTursoConstraint), MigrationConstraint},
-		"a statement":  {fmt.Errorf("%w: no such column: jane_doe", turso.ErrTursoGeneric), MigrationStatement},
-		"a misuse":     {turso.ErrTursoMisuse, MigrationMisuse},
-		"a busy file":  {turso.ErrTursoBusy, MigrationEnvironment},
-		"a page limit": {fmt.Errorf("%w: page limit", ErrFull), MigrationOther},
+		"a constraint":  {fmt.Errorf("%w: UNIQUE constraint failed: acme_payroll.salary", turso.ErrTursoConstraint), MigrationConstraint},
+		"a statement":   {fmt.Errorf("%w: no such column: jane_doe", turso.ErrTursoGeneric), MigrationStatement},
+		"a misuse":      {turso.ErrTursoMisuse, MigrationMisuse},
+		"a busy file":   {turso.ErrTursoBusy, MigrationEnvironment},
+		"a quota spent": {fmt.Errorf("write: %w", syscall.EDQUOT), MigrationEnvironment},
+		"a page limit":  {fmt.Errorf("%w: page limit", ErrFull), MigrationOther},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
