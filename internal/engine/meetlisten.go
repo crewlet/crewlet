@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -34,7 +36,15 @@ type meetListens struct {
 // message it hears is handed, buffered so a hand-off never blocks the router.
 type meetListen struct {
 	turn, job string
-	heard     chan steer.Wake
+	heard     chan meetHeardMsg
+}
+
+// meetHeardMsg is one message a held wait heard: the meet's message, which
+// the call answers, and the wake stamped for its run, which a cut call files
+// as the run's note.
+type meetHeardMsg struct {
+	msg  types.MeetMessage
+	wake steer.Wake
 }
 
 // meetHeardBuffer is how many messages one held wait takes before its call
@@ -42,13 +52,13 @@ type meetListen struct {
 // is eight). One past it goes to the order's later rules, as a note.
 const meetHeardBuffer = sandbox.MaxRunsAround
 
-// listen registers a held wait of job of turn's run in meet on handle's seat,
+// listen registers a held wait of job of turn's run in meet id on handle's seat,
 // and returns it with what takes it out: every message handed to it, taken
 // out of the registry first, so none is handed after the drain.
-func (l *meetListens) listen(handle string, meet uuid.UUID, turn, job string) (*meetListen,
-	func() []steer.Wake) {
+func (l *meetListens) listen(handle string, id uuid.UUID, turn, job string) (*meetListen,
+	func() []meetHeardMsg) {
 
-	in := &meetListen{turn: turn, job: job, heard: make(chan steer.Wake, meetHeardBuffer)}
+	in := &meetListen{turn: turn, job: job, heard: make(chan meetHeardMsg, meetHeardBuffer)}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held == nil {
@@ -57,10 +67,10 @@ func (l *meetListens) listen(handle string, meet uuid.UUID, turn, job string) (*
 	if l.held[handle] == nil {
 		l.held[handle] = map[uuid.UUID][]*meetListen{}
 	}
-	l.held[handle][meet] = append(l.held[handle][meet], in)
-	return in, func() []steer.Wake {
-		l.drop(handle, meet, in)
-		var out []steer.Wake
+	l.held[handle][id] = append(l.held[handle][id], in)
+	return in, func() []meetHeardMsg {
+		l.drop(handle, id, in)
+		var out []meetHeardMsg
 		for {
 			select {
 			case w := <-in.heard:
@@ -73,30 +83,29 @@ func (l *meetListens) listen(handle string, meet uuid.UUID, turn, job string) (*
 }
 
 // drop takes in out of the registry, once.
-func (l *meetListens) drop(handle string, meet uuid.UUID, in *meetListen) {
+func (l *meetListens) drop(handle string, id uuid.UUID, in *meetListen) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	byMeet := l.held[handle]
-	byMeet[meet] = slices.DeleteFunc(byMeet[meet], func(x *meetListen) bool { return x == in })
-	if len(byMeet[meet]) == 0 {
-		delete(byMeet, meet)
+	byMeet[id] = slices.DeleteFunc(byMeet[id], func(x *meetListen) bool { return x == in })
+	if len(byMeet[id]) == 0 {
+		delete(byMeet, id)
 	}
 	if len(byMeet) == 0 {
 		delete(l.held, handle)
 	}
 }
 
-// hand hands the message for meet to the first held wait of handle's seat
-// whose run and job are one of runs, stamped for that run, with room in its
-// buffer: the run that heard it, or false where no listed run holds such a
-// wait in meet. A wait of a job runs no longer lists hears nothing: its run
-// moved on.
-func (l *meetListens) hand(handle string, meet uuid.UUID, runs []sandbox.PendingRun,
+// hand hands msg to the first held wait in its meet of handle's seat whose
+// run and job are one of runs, stamped for that run, with room in its buffer:
+// the run that heard it, or false where no listed run holds such a wait. A
+// wait of a job runs no longer lists hears nothing: its run moved on.
+func (l *meetListens) hand(handle string, msg types.MeetMessage, runs []sandbox.PendingRun,
 	stamp func(sandbox.PendingRun) steer.Wake) (sandbox.PendingRun, bool) {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, in := range l.held[handle][meet] {
+	for _, in := range l.held[handle][msg.MeetID] {
 		i := slices.IndexFunc(runs, func(run sandbox.PendingRun) bool {
 			return run.TurnID == in.turn && run.LaunchID == in.job
 		})
@@ -104,7 +113,7 @@ func (l *meetListens) hand(handle string, meet uuid.UUID, runs []sandbox.Pending
 			continue
 		}
 		select {
-		case in.heard <- stamp(runs[i]):
+		case in.heard <- meetHeardMsg{msg: msg, wake: stamp(runs[i])}:
 			return runs[i], true
 		default:
 		}
@@ -112,31 +121,33 @@ func (l *meetListens) hand(handle string, meet uuid.UUID, runs []sandbox.Pending
 	return sandbox.PendingRun{}, false
 }
 
-// heardInMeet is the delivery order's rules 2 and 3 for a message of meet to
-// handle's seat, runs being the seat's whole active listing, parked rows
-// included, and stamp the message as the run it reaches reads it: handed to a
-// held wait of a listed run, else carrying on a run parked in meet. heard is
+// heardInMeet is the delivery order's rules 2 and 3 for msg to handle's seat,
+// runs being the seat's whole active listing, parked rows included, and stamp
+// the message as the run it reaches reads it: handed to a held wait of a
+// listed run, else carrying on a run parked in its meet, which its closing
+// word takes out of the meet in the same write. heard is
 // whether the message is the run's now, durably where it was parked; false
 // and no error is the order's next rule's; an error is undecided. Offered the
 // same delivery again (one id per meet, place and recipient), it answers
 // heard by the run that holds it.
-func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.PendingRun, meet uuid.UUID,
-	stamp func(sandbox.PendingRun) steer.Wake) (heardBy sandbox.PendingRun, heard bool, err error) {
+func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.PendingRun,
+	msg types.MeetMessage, stamp func(sandbox.PendingRun) steer.Wake) (heardBy sandbox.PendingRun, heard bool,
+	err error) {
 
-	if run, ok := e.meetListens.hand(handle, meet, runs, stamp); ok {
+	if run, ok := e.meetListens.hand(handle, msg, runs, stamp); ok {
 		return run, true, nil
 	}
 	for _, run := range runs {
 		wait := run.MeetWait
-		if wait == nil || wait.Meet != meet || wait.Job != run.LaunchID {
+		if wait == nil || wait.Meet != msg.MeetID || wait.Job != run.LaunchID {
 			continue
 		}
 		sealed, err := e.runSteers.sealWake(run.TurnID, run.LaunchID, stamp(run))
 		if err != nil {
 			return sandbox.PendingRun{}, false, err
 		}
-		outcome, err := e.hearInMeet(ctx, handle, run, sandbox.Hearing{Launch: run.LaunchID, Meet: meet,
-			Wake: &sealed})
+		outcome, err := e.hearInMeet(ctx, handle, run, sandbox.Hearing{Launch: run.LaunchID, Meet: msg.MeetID,
+			Wake: &sealed, Closing: msg.Closing})
 		switch {
 		case err != nil:
 			// UNDECIDED, [sandbox.ErrHeardPending] too: another message carries
@@ -160,31 +171,39 @@ const (
 	meetOtherMail meetHold = "other_mail"
 	// meetNothingYet is a hold that reached its bound with nothing heard.
 	meetNothingYet meetHold = "no_message_yet"
+	// meetHoldClosed is a hold whose meet's record says it closed before
+	// its closing word reached the hold, and meetHoldLeft one whose seat the
+	// record says is out of the meet: nothing more is said to it there.
+	meetHoldClosed meetHold = "closed"
+	meetHoldLeft   meetHold = "left"
 )
 
 // errHoldCut is a hold whose job moved on under it: the run's record ended,
 // its ending was decided, or it names another job.
 var errHoldCut = errors.New("engine: the job holding the wait moved on")
 
-// holdInMeet holds job of turn's run, on handle's seat, in meet for at most
+// holdInMeet holds job of turn's run, on handle's seat, in meet id for at most
 // bound: until the meet's next messages are handed to it ([meetListens]), or
 // other mail waits for the job on its record, which the run's notes watch
-// shows ([sandbox.PendingStore.WatchNotes]), or the bound. Registered before
+// shows ([sandbox.PendingStore.WatchNotes]), or the meet's record, states (a
+// [meet.Store.Watch]; nil watches none), says it closed or the seat is out of
+// it, or the bound. Registered before
 // the first view, so no message falls between the two; mail waiting already
 // ends it at once. A hold cut, its call's context ended or its job moved on,
 // files what it was handed as notes for the job, each once by its id, so no
 // message a delivery acknowledged as heard is lost to a call nobody returned.
-func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, meet uuid.UUID,
-	bound time.Duration) ([]steer.Wake, meetHold, error) {
+func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, id uuid.UUID,
+	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
 
 	watch, stop := context.WithCancel(ctx)
 	defer stop()
-	listened, take := e.meetListens.listen(handle, meet, turn, job)
-	cut := func(why error, handed ...steer.Wake) ([]steer.Wake, meetHold, error) {
-		for _, w := range append(handed, take()...) {
+	listened, take := e.meetListens.listen(handle, id, turn, job)
+	cut := func(why error, handed ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
+		for _, h := range append(handed, take()...) {
+			w := h.wake
 			if err := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w); err != nil {
 				log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
-					"meet_id", meet.String(), "wake_id", w.ID, "error", err.Error(),
+					"meet_id", id.String(), "wake_id", w.ID, "error", err.Error(),
 					"detail", "a held wait was cut with a message handed to it, and its job took no note of it")
 			}
 		}
@@ -203,7 +222,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, meet 
 				// CUT AS IT WAS HANDED: nobody reads this call's answer.
 				return cut(ctx.Err(), first)
 			}
-			return append([]steer.Wake{first}, take()...), meetHeard, nil
+			return append([]meetHeardMsg{first}, take()...), meetHeard, nil
 		case view, ok := <-views:
 			switch {
 			case !ok:
@@ -216,6 +235,25 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, meet 
 				}
 				return nil, meetOtherMail, nil
 			}
+		case m, ok := <-states:
+			end := meetHoldClosed
+			switch {
+			case !ok:
+				// THE WATCH ENDED (its meet purged, or the call cut): the
+				// bound and the notes still end the hold.
+				states = nil
+				continue
+			case m.Open():
+				p, in := m.Participant(handle)
+				if in && p.State == meet.StateJoined {
+					continue
+				}
+				end = meetHoldLeft
+			}
+			if heard := take(); len(heard) > 0 {
+				return heard, meetHeard, nil
+			}
+			return nil, end, nil
 		case <-timer.C:
 			if heard := take(); len(heard) > 0 {
 				return heard, meetHeard, nil

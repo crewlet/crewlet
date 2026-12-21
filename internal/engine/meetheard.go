@@ -31,14 +31,19 @@ func (s *runSteers) openHeard(turnID string, asked *sandbox.AskedRun, told *runn
 // watch woken ([Engine.watchWaits]), which delivers the carry-on and delivers
 // it again at each backstop until the holder claims it ([Engine.answerWaits]).
 // So once the write lands the message is the run's, whatever the delivery
-// does next. HeardBefore wakes the watch too: the delivery may be the step
-// that was lost.
+// does next, and the run's wait comes off the meet's record. HeardBefore
+// wakes the watch too: the delivery may be the step that was lost.
 func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.PendingRun,
 	h sandbox.Hearing) (sandbox.HeardOutcome, error) {
 
 	outcome, err := e.runSteers.store.HearInMeet(ctx, run.TurnID, h)
 	if err == nil && outcome != sandbox.HeardNotParked {
 		e.watchWaits(ctx, handle)
+		if e.meets != nil {
+			// CARRIED ON, the run waits in the meet no longer: its place on
+			// the record would otherwise count it waiting for good.
+			e.unwaitMeet(ctx, h.Meet, handle, h.Launch)
+		}
 	}
 	return outcome, err
 }

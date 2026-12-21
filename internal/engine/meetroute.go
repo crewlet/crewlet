@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -42,6 +43,9 @@ const (
 	meetNote
 	// meetStart: a turn of its own starts in the seat's session for the work.
 	meetStart
+	// meetHeardBy: a run of the seat listening in the meet heard it (rules 2
+	// and 3), held or parked; its delivery is settled under that run.
+	meetHeardBy
 )
 
 // meetVerdict is one decision: its act, the run a note goes to, whether that
@@ -55,12 +59,14 @@ type meetVerdict struct {
 
 // meetSeat is what the node holding a seat knows of it as it decides one
 // message: its runs here (the whole listing), which of them reads a note now,
-// and its conditions as every delivery reads them.
+// its conditions as every delivery reads them, and hear, rules 2 and 3 for
+// the message being decided ([Engine.meetHearing]; nil hears nothing).
 type meetSeat struct {
 	handle string
 	runs   []sandbox.PendingRun
 	takes  func(sandbox.PendingRun) bool
 	c      inbox.Conditions
+	hear   func(meet.Meet) (meetVerdict, bool)
 }
 
 // meetStaleFor reports whether a message of m says nothing to seat now: it is
@@ -142,6 +148,11 @@ func decideMeet(m meet.Meet, s meetSeat, from string, start func() meetVerdict) 
 	if v, ok := meetHeld(s.c); ok && (v.act == meetUndecided || m.Open()) {
 		return v
 	}
+	if s.hear != nil {
+		if v, ok := s.hear(m); ok {
+			return v
+		}
+	}
 	if v, ok := meetRuleNote(m, s); ok {
 		return v
 	}
@@ -189,6 +200,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			continue
 		}
 		s := e.meetSeatOf(handle, listed)
+		s.hear = e.meetHearing(ctx, handle, ev, msg, listed)
 		e.actOnMeet(ctx, handle, ev, msg, m,
 			decideMeet(m, s, msg.From, func() meetVerdict {
 				return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
@@ -227,7 +239,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 		return nakFailure(ctx, err), true
 	}
 	s := e.meetSeatOf(handle, listed)
-	s.c = c
+	s.c, s.hear = c, e.meetHearing(ctx, handle, ev, msg, listed)
 	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, c, handle) })
 	switch e.actOnMeet(ctx, handle, ev, msg, m, v) {
 	case meetUndecided:
@@ -295,14 +307,41 @@ func (e *Engine) actOnMeet(ctx context.Context, handle string, ev *events.Event,
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 	case meetNote:
 		return e.noteMeet(ctx, handle, ev, msg, m, v)
+	case meetHeardBy:
+		e.settleMeet(ctx, handle, ev, v.run.TurnID)
 	}
 	return v.act
 }
 
-// noteMeet files ev into v's run as a note, joining it to the meet in the
-// same write where v says so and taking it out with the meet's closing word.
-func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
-	m meet.Meet, v meetVerdict) meetAct {
+// meetHearing is rules 2 and 3 for ev, msg to seat handle, over listed, its
+// whole listing ([Engine.heardInMeet]): heard by a run listening in the meet,
+// undecided where its write did not land, else no verdict, for rule 4.
+func (e *Engine) meetHearing(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	listed []sandbox.PendingRun) func(meet.Meet) (meetVerdict, bool) {
+
+	return func(m meet.Meet) (meetVerdict, bool) {
+		stamp, ok := e.meetStamp(ctx, handle, ev, msg, m)
+		if !ok {
+			return meetVerdict{}, false
+		}
+		run, heard, err := e.heardInMeet(ctx, handle, listed, *msg, stamp)
+		switch {
+		case err != nil:
+			log.DebugContext(ctx, "meet_wake_unheard", "seat", handle, "meet", msg.MeetID.String(),
+				"error", err.Error())
+			return meetVerdict{act: meetUndecided}, true
+		case heard:
+			return meetVerdict{act: meetHeardBy, run: run}, true
+		}
+		return meetVerdict{}, false
+	}
+}
+
+// meetStamp is ev, msg of m to seat handle, as the run it reaches reads it: its
+// wake, stamped for that run, naming the meet and the message. false is a
+// wake this node cannot build, which no run is handed.
+func (e *Engine) meetStamp(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	m meet.Meet) (func(sandbox.PendingRun) steer.Wake, bool) {
 
 	o := e.originOf(handle, ev)
 	if msg.From != m.Caller.Seat {
@@ -313,12 +352,26 @@ func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, 
 	}
 	wake, ok := e.wakeFor(handle, ev, o)
 	if !ok {
+		return nil, false
+	}
+	return func(run sandbox.PendingRun) steer.Wake {
+		w := e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
+		w.Meet, w.Seq = msg.MeetID.String(), msg.Seq
+		return w
+	}, true
+}
+
+// noteMeet files ev into v's run as a note, joining it to the meet in the
+// same write where v says so and taking it out with the meet's closing word.
+func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	m meet.Meet, v meetVerdict) meetAct {
+
+	stamp, ok := e.meetStamp(ctx, handle, ev, msg, m)
+	if !ok {
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 		return meetStale
 	}
-	wake = e.stamped(wake, v.run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, v.run, as) })
-	wake.Meet, wake.Seq = msg.MeetID.String(), msg.Seq
-	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, wake)
+	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, stamp(v.run))
 	if err == nil {
 		_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
 			Wake: sealed, Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})

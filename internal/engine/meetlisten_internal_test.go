@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -39,6 +40,9 @@ func (r *runsRig) listed(t *testing.T) []sandbox.PendingRun {
 	}
 	return runs
 }
+
+// inMeet is a message of meet id, as the delivery order is handed it.
+func inMeet(id uuid.UUID) types.MeetMessage { return types.MeetMessage{MeetID: id} }
 
 // meetMessage stamps the meet's delivery id as every run reads it.
 func meetMessage(id, text string) func(sandbox.PendingRun) steer.Wake {
@@ -79,13 +83,13 @@ func TestARunParkedInAMeetIsCarriedOnDurablyByItsMeetsMessage(t *testing.T) {
 	if waiting, err := w.e.answerWaits(ctx, "swe"); err != nil || waiting != 0 {
 		t.Fatalf("an unheard wait in a meet is counted %d waiting (%v); want none for the watch", waiting, err)
 	}
-	if _, by, err := w.e.heardInMeet(ctx, "swe", w.listed(t), uuid.New(), meetMessage("mw-1", "hi")); by ||
+	if _, by, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(uuid.New()), meetMessage("mw-1", "hi")); by ||
 		err != nil {
 		t.Fatalf("another meet's message is heard %v, %v; want the next rule's", by, err)
 	}
 
 	stamp := meetMessage("mw-2", "the API is ready")
-	heardBy, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), meet, stamp)
+	heardBy, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet), stamp)
 	if err != nil || !heard || heardBy.TurnID != "run-m" {
 		t.Fatalf("heardInMeet = %s, %v, %v; want heard by run-m", heardBy.TurnID, heard, err)
 	}
@@ -112,11 +116,11 @@ func TestARunParkedInAMeetIsCarriedOnDurablyByItsMeetsMessage(t *testing.T) {
 		t.Fatal("the seat's watch never delivered the carrying on")
 	}
 
-	if by, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), meet, stamp); err != nil || !heard ||
+	if by, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet), stamp); err != nil || !heard ||
 		by.TurnID != "run-m" {
 		t.Errorf("the same delivery again = %s, %v, %v; want heard by run-m", by.TurnID, heard, err)
 	}
-	if _, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), meet,
+	if _, heard, err := w.e.heardInMeet(ctx, "swe", w.listed(t), inMeet(meet),
 		meetMessage("mw-3", "and the docs")); heard || !errors.Is(err, sandbox.ErrHeardPending) {
 		t.Errorf("a second message = %v, %v; want undecided, ErrHeardPending", heard, err)
 	}
@@ -143,19 +147,20 @@ func TestAHeldWaitIsHandedTheMessagesForItsOwnRunsJobUntilItReturns(t *testing.T
 	_, take := r.e.meetListens.listen("swe", meet, "run-h", job)
 
 	// ANOTHER SEAT'S DELIVERY hands this seat's wait nothing.
-	if _, heard, err := r.e.heardInMeet(ctx, "qa", r.listed(t), meet, meetMessage("mw-0", "hi")); heard ||
+	if _, heard, err := r.e.heardInMeet(ctx, "qa", r.listed(t), inMeet(meet), meetMessage("mw-0", "hi")); heard ||
 		err != nil {
 		t.Fatalf("another seat's message = %v, %v; want the later rules'", heard, err)
 	}
 	for _, id := range []string{"mw-1", "mw-2"} {
-		heardBy, heard, err := r.e.heardInMeet(ctx, "swe", r.listed(t), meet, meetMessage(id, "ready? "+id))
+		heardBy, heard, err := r.e.heardInMeet(ctx, "swe", r.listed(t), inMeet(meet), meetMessage(id, "ready? "+id))
 		if err != nil || !heard || heardBy.TurnID != "run-h" || heardBy.LaunchID != job {
 			t.Fatalf("%s: heardInMeet = %s/%s, %v, %v; want run-h's job", id, heardBy.TurnID, heardBy.LaunchID,
 				heard, err)
 		}
 	}
 	got := take()
-	if len(got) != 2 || got[0].ID != "mw-1" || got[1].ID != "mw-2" || got[0].Text != "ready? mw-1" {
+	if len(got) != 2 || got[0].wake.ID != "mw-1" || got[1].wake.ID != "mw-2" ||
+		got[0].wake.Text != "ready? mw-1" || got[0].msg.MeetID != meet {
 		t.Fatalf("the held wait took %+v; want mw-1 then mw-2", got)
 	}
 	for name, in := range map[string]*meetListen{"a job no longer listed": stale, "another meet": elsewhere} {
@@ -163,7 +168,7 @@ func TestAHeldWaitIsHandedTheMessagesForItsOwnRunsJobUntilItReturns(t *testing.T
 			t.Errorf("%s was handed the message", name)
 		}
 	}
-	if _, heard, err := r.e.heardInMeet(ctx, "swe", r.listed(t), meet, meetMessage("mw-3", "still?")); heard ||
+	if _, heard, err := r.e.heardInMeet(ctx, "swe", r.listed(t), inMeet(meet), meetMessage("mw-3", "still?")); heard ||
 		err != nil {
 		t.Errorf("a message after the wait returned = %v, %v; want the later rules'", heard, err)
 	}
@@ -206,7 +211,7 @@ func TestOtherMailCarriesOnARunParkedInAMeet(t *testing.T) {
 
 // holdEnd is one held wait run in the background, and its end.
 type holdEnd struct {
-	heard []steer.Wake
+	heard []meetHeardMsg
 	ended meetHold
 	err   error
 }
@@ -216,7 +221,7 @@ type holdEnd struct {
 func hold(ctx context.Context, e *Engine, job string, meet uuid.UUID, bound time.Duration) <-chan holdEnd {
 	out := make(chan holdEnd, 1)
 	go func() {
-		heard, ended, err := e.holdInMeet(ctx, "swe", "run-1", job, meet, bound)
+		heard, ended, err := e.holdInMeet(ctx, "swe", "run-1", job, meet, bound, nil)
 		out <- holdEnd{heard, ended, err}
 	}()
 	return out
@@ -254,12 +259,12 @@ func TestAHeldWaitReturnsItsMessageOrOtherMailOrNothingAtItsBound(t *testing.T) 
 			e, steers, job := holdRig(t)
 			end := hold(t.Context(), e, job, meet, waitBound)
 			synctest.Wait()
-			if _, heard, err := e.heardInMeet(t.Context(), "swe", listed(t, steers), meet,
+			if _, heard, err := e.heardInMeet(t.Context(), "swe", listed(t, steers), inMeet(meet),
 				meetMessage("mw-1", "ready")); !heard || err != nil {
 				t.Fatalf("the held wait heard %v, %v", heard, err)
 			}
 			if got := <-end; got.err != nil || got.ended != meetHeard || len(got.heard) != 1 ||
-				got.heard[0].ID != "mw-1" {
+				got.heard[0].wake.ID != "mw-1" {
 				t.Fatalf("the hold ended %+v; want message mw-1", got)
 			}
 		})
@@ -290,7 +295,7 @@ func TestAHeldWaitReturnsItsMessageOrOtherMailOrNothingAtItsBound(t *testing.T) 
 			if got := <-end; got.err != nil || got.ended != meetNothingYet {
 				t.Fatalf("the hold ended %+v; want nothing yet at its bound", got)
 			}
-			if _, heard, _ := e.heardInMeet(t.Context(), "swe", listed(t, steers), meet,
+			if _, heard, _ := e.heardInMeet(t.Context(), "swe", listed(t, steers), inMeet(meet),
 				meetMessage("mw-2", "late")); heard {
 				t.Fatal("a hold past its bound was handed a message")
 			}
@@ -317,7 +322,7 @@ func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 		stamp := meetMessage("mw-1", "ready")
 		e.meetListens.mu.Lock()
 		cut()
-		e.meetListens.held["swe"][meet][0].heard <- stamp(sandbox.PendingRun{})
+		e.meetListens.held["swe"][meet][0].heard <- meetHeardMsg{wake: stamp(sandbox.PendingRun{})}
 		e.meetListens.mu.Unlock()
 		if got := <-end; got.err == nil || len(got.heard) != 0 {
 			t.Fatalf("the cut hold ended %+v; want cut, returning nothing", got)
