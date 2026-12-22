@@ -1060,8 +1060,9 @@ func TestABoxIsConfiguredByEnvironment(t *testing.T) {
 		})
 	}
 
-	// ONE LIST: what the engine sets beyond git's own variables, with the path
-	// of the token's file the launch joins once it knows the box, is exactly
+	// ONE LIST: what the engine sets beyond git's own variables, with the paths
+	// of the token's file and the workspace, which the launch joins once it
+	// knows the box, is exactly
 	// what configuration reserves for an executor (all but the check's own),
 	// so no operator value stands beside it and nothing reserved goes unset.
 	rig := newReposRig(t, launchReposDoc, base)
@@ -1070,7 +1071,7 @@ func TestABoxIsConfiguredByEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := []string{sandbox.GitAccessFileVar}
+	set := []string{sandbox.GitAccessFileVar, sandbox.WorkspaceVar}
 	for name := range launched.Env {
 		if !strings.HasPrefix(name, "GIT_CONFIG_") {
 			set = append(set, name)

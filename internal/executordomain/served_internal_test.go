@@ -2,12 +2,10 @@ package executordomain
 
 import (
 	"database/sql"
-	"encoding/json"
 	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The served rows (package doc, "A turn serves every conversation its run
@@ -275,12 +273,11 @@ func TestARetirementDropsTheServedRowAlone(t *testing.T) {
 
 // AN END'S SERVED CONVERSATIONS ARE READ BY ITS STAMP AND HELD TO THEIR RULE: an
 // end naming them is stamped at servedVersion and one naming none below it, so
-// a build reading less retains the first; one stamped below that carries them
-// all the same is applied as that build applies it, naming nothing served; and
-// one naming its own conversation writes nothing at all.
+// a build reading less retains the first; and one naming its own conversation
+// writes nothing at all.
 //
-// Mutation: drop the versioned field's row, or apply the served rows whatever
-// the stamp, and a case goes red.
+// Mutation: drop the versioned field's row, or apply a served list the writer
+// refuses, and a case goes red.
 func TestAnEndsServedConversationsAreReadByItsStamp(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
@@ -299,30 +296,6 @@ func TestAnEndsServedConversationsAreReadByItsStamp(t *testing.T) {
 	}
 	if got := stampOf(nil); got >= servedVersion {
 		t.Errorf("an end naming none is stamped %d, which a build reading %d retains", got, servedVersion-1)
-	}
-
-	// STAMPED BELOW: applied naming nothing served.
-	forged := newTurn()
-	e.capture(launching(e.head(servedSeat, servedChat),
-		capturing(servedSeat, servedChat, forged, 1, 1, 1<<20, servedBudget)))
-	end := ending(servedSeat, servedChat, forged, "", completedEnding)
-	end.Served = []string{servedTicket}
-	body, err := json.Marshal(end)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// THE TABLE WITHOUT ITS ROW is a writer that stamps the field below it.
-	raw, err := encodeWith(MutationRecord{RecordEnvelope: RecordEnvelope{V: wentOnVersion,
-		OpID: statelog.NewOpID(monday, "harness"), Subject: ConversationSubject(servedSeat, servedChat, forged),
-		Op: OpEnd, CreatedAt: monday, Gen: 1, Writer: "node-a", Scope: seatScope(servedSeat)},
-		Mutation: body, Actor: "executor"}, slices.DeleteFunc(slices.Clone(versionedFields),
-		func(f statelog.VersionedField) bool { return f.Name == "End.Served" }))
-	if err != nil {
-		t.Fatalf("encode an end stamped below servedVersion: %v", err)
-	}
-	e.applyEncoded(OpEnd, raw)
-	if row, _ := e.session(servedSeat, forged); !row.Ended() || e.servedRows(forged) != 0 {
-		t.Error("an end stamped below servedVersion wrote served rows, or did not end its turn")
 	}
 
 	// ITS OWN CONVERSATION AMONG THE OTHERS: the writer refuses it, and the

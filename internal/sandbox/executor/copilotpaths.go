@@ -10,8 +10,8 @@ package executor
 func (p Paths) CopilotHome() string { return p.Home + "/.copilot" }
 
 // CopilotConfig is the home's config.json: the login Copilot signs in from and
-// the state it keeps itself, its trusted folders among them, where a run
-// trusts its start directory ([copilotTrustedConfig]).
+// the state it keeps itself, the folders it trusts among them, which every
+// start sets ([copilotRepoConfig]).
 func (p Paths) CopilotConfig() string { return p.CopilotHome() + "/config.json" }
 
 // CopilotSettings is the home's user-level settings file, which the run reads

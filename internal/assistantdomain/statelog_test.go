@@ -30,7 +30,6 @@ func TestTheAssistantDomainIsACertifiedDomain(t *testing.T) {
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0048), so a fresh store already has them.
 			Encode:     encodeSuiteRecord,
-			Fields:     assistantdomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
 			Rows:       assistantdomain.NewRows,

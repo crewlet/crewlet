@@ -13,13 +13,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // silentServer is an in-process SSH server that signs anybody in, accepts every
@@ -243,16 +243,11 @@ func (g loggedGate) records(t *testing.T) []string {
 }
 
 // writeExecutable writes a program a case is about to exec, where no process
-// this one forks can still hold it open: a child forked while os.WriteFile's
-// descriptor is open inherits it until its own exec, and Linux refuses
-// (ETXTBSY) to exec a file held open for writing. A fork takes
-// syscall.ForkLock for writing, so holding it for reading keeps every fork out
-// of that window. Every program this package's cases exec goes through it.
+// this one forks can still hold it open ([programtest.WriteFile]). Every program
+// this package's cases exec goes through it.
 func writeExecutable(t *testing.T, path, script string) {
 	t.Helper()
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own program, to be run
+	if err := programtest.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }

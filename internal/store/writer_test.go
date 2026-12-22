@@ -74,6 +74,24 @@ func TestExtractTagsStampsFailure(t *testing.T) {
 	}
 }
 
+// A TURN'S COMPLETION IS TAGGED WHERE ITS MESSAGES WENT BACK to its seat's inbox, and
+// nowhere else: a listing holds no payload, so a count of the work that ended failed
+// reads the tag, and one stamped on every completion would tell it nothing.
+//
+// Mutations, each red: drop the tag; stamp it whatever the completion says.
+func TestExtractTagsStampsATurnTriedAgain(t *testing.T) {
+	t.Parallel()
+	for back, want := range map[bool]string{true: "true", false: ""} {
+		body, err := json.Marshal(types.AgentTurnCompleted{TurnID: "t-1", Failed: true, WillRetry: back})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, tagged := store.ExtractTags(body)[store.WillRetryTagKey]; got != want || tagged != back {
+			t.Errorf("a completion whose messages went back: %v is tagged %q, want %q", back, got, want)
+		}
+	}
+}
+
 // A RECORD IS TAGGED WITH THE MCP SERVERS ITS CALLS NAMED, each once, sorted
 // and delimited at both ends, so a server's recent calls are found by the tag
 // rather than by reading every phase record whole: a refused call's server

@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,8 +51,8 @@ func copilotClone(name string) map[string]string {
 		name + "/.git/refs/heads/main": strings.Repeat("0", 40) + "\n"}
 }
 
-// WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A COPILOT RUN at launch,
-// in a real box: its .github/instructions through COPILOT_CUSTOM_INSTRUCTIONS_DIRS
+// WHAT A CHECKOUT A COPILOT RUN DOES NOT START IN BRINGS IT at launch, in a
+// real box: its .github/instructions through COPILOT_CUSTOM_INSTRUCTIONS_DIRS
 // after the person's own value; its root files, .claude/CLAUDE.md and unscoped
 // .claude/rules in the home's copilot-instructions.md after the run's and the
 // home's own, a scoped rule left to Copilot's lazy load; its skills as
@@ -62,7 +63,7 @@ func copilotClone(name string) map[string]string {
 // Mutation: drop the gate, set the variable to the checkout alone, leave out
 // the home's own text, .claude/CLAUDE.md or .copilot/skills, rank .copilot's
 // first, keep a 65-character name, or leave the copies.
-func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
+func TestWhatACheckoutACopilotRunDoesNotStartInBringsIt(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotRepoStandIn})
 	withBoxNode(t, box)
@@ -70,6 +71,8 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 	home := box.Home()
 	long := strings.Repeat("l", 60)
 	files := copilotClone("repo")
+	// THE FIRST CHECKOUT, which the run starts in, so repo is another.
+	maps.Copy(files, copilotClone("first"))
 	for rel, body := range map[string]string{
 		"repo/.github/copilot-instructions.md":          "CPI\n",
 		"repo/AGENTS.md":                                "AGENTS\n",
@@ -115,11 +118,11 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		}
 	})
 	t.Run("root files and rules", func(t *testing.T) {
-		want := "\n\nHOME-OWN\n\n\nfor `repo` with root " + work + "/repo\n\n" +
+		want := "\n\nfor `repo` with root " + work + "/repo\n\n" +
 			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nDOTCLAUDE\n\n\nGEMINI\n\n\nRULE\n"
 		if got := seen("instructions"); !strings.HasPrefix(got, "Work well.") || !strings.HasSuffix(got, want) ||
-			strings.Count(got, "HOME-OWN") != 1 {
-			t.Errorf("copilot-instructions.md was\n%q\nas Copilot started, want the run's text, then\n%q", got, want)
+			strings.Count(got, "HOME-OWN") != 1 || strings.Index(got, "HOME-OWN") > strings.Index(got, want) {
+			t.Errorf("copilot-instructions.md was\n%q\nas Copilot started, want the run's text, the home's own, then\n%q", got, want)
 		}
 		if got := boxFile(t, box, p.CopilotInstructions()); got != "HOME-OWN\n" {
 			t.Errorf("the home's copilot-instructions.md is %q after the run, want its own", got)
@@ -179,17 +182,16 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 }
 
 // copilotBudgetStandIn is the `copilot` the budget rows run, its extension's
-// part played where the run wrote one that hands checkouts (copilot_steer.js),
-// the guard's `config --list --json` answered from $HOME/answer.settings ({}
-// for none, or a repo), an extension written said to run (its mark written) unless
-// $HOME/noext: Copilot 1.0.129's static budget as a byte bound ($HOME/limit) on
-// copilot-instructions.md. A new session stores its attempt's kept sets. Past
-// the bound the launch is refused before any request (section 13's stream,
-// exit 1) and a new session deleted (row R19w) unless $HOME/leave says the
-// delete failed. Within it the run answers, or with $HOME/late is stopped after
-// its first answer (row R15h). $HOME/armonce runs the extension at the first
+// part played where the run wrote one that hands checkouts (copilot_steer.js)
+// unless $HOME/noext, the guard's asks answered from $HOME/answer.settings:
+// Copilot 1.0.129's static budget as a byte bound ($HOME/limit) on
+// copilot-instructions.md and the AGENTS.md of the checkout it starts in. Past
+// it the launch is refused before any request (section 13's stream, exit 1)
+// and a new session deleted (row R19w) unless $HOME/leave says the delete
+// failed. Within it the run answers, or with $HOME/late is stopped after its
+// first answer (row R15h). $HOME/armonce runs the extension at the first
 // attempt alone, $HOME/early exits before any session starts, as a failed
-// sign-in does, and each attempt's home file, brief, dirs and number are kept.
+// sign-in does. Each attempt's home file, brief, directory and dirs are kept.
 const copilotBudgetStandIn = `#!/bin/sh
 case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
@@ -200,10 +202,12 @@ d="$COPILOT_HOME/session-state/$id"; s="$HOME/seen"; mkdir -p "$s"
 n=$(($(cat "$s/attempts" 2> /dev/null | wc -l) + 1))
 cp "$COPILOT_HOME/copilot-instructions.md" "$s/instructions-$n" 2> /dev/null
 cat > "$s/brief-$n"
+pwd > "$s/pwd-$n"
 printf '%s\n' "$id" > "$s/id"
 printf '%s|%s\n' "${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-unset}" "$(cat "$HOME/.crewlet/copilot-attempt")" >> "$s/attempts"
 [ ! -e "$HOME/early" ] || { echo 'Error: authentication failed' >&2; exit 1; }
 size=$(wc -c < "$COPILOT_HOME/copilot-instructions.md" 2> /dev/null) || size=0
+[ ! -f AGENTS.md ] || size=$((size + $(wc -c < AGENTS.md)))
 src=new; [ ! -f "$d/events.jsonl" ] || src=resume
 mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
 [ "$src" = resume ] || [ -z "$ext" ] || { kf="$HOME/.crewlet/copilot-repo/kept"; if [ -f "$kf" ]; then cp "$kf" "$d/crewlet-checkouts"; else : > "$d/crewlet-checkouts"; fi; }
@@ -311,8 +315,16 @@ func TestACopilotLaunchPastItsBudgetDropsItsLastCheckoutsSet(t *testing.T) {
 				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, executor.PathsFor(box).Err()))
 			}
 			dirs := strings.Split(attempts[len(attempts)-1], "|")[0]
+			started := filepath.Base(strings.TrimSpace(boxFile(t, box, box.Home()+"/seen/pwd-"+strconv.Itoa(len(attempts)))))
+			if want := strings.Split(tc.kept+" ", " ")[0]; want != "" && started != want || want == "" && started != "workspace" {
+				t.Errorf("the accepted attempt started in %s, want the first checkout kept, %q", started, want)
+			}
 			for _, name := range tc.names {
 				handed := strings.Contains(last, "for `"+name+"` with root ") && !strings.Contains(last, "/"+name+": its instructions arrive")
+				if handed && name == started {
+					t.Errorf("%s, which Copilot reads itself, is handed too:\n%.400s", name, last)
+				}
+				handed = handed || name == started
 				if want := strings.Contains(tc.kept, name); handed != want {
 					t.Errorf("%s handed %v in the accepted attempt, want %v:\n%.400s", name, handed, want, last)
 				}
@@ -375,11 +387,14 @@ func TestACopilotRunIsNeverLaunchedOntoALeftover(t *testing.T) {
 // A RESUME LAUNCHES WITH THE SETS ITS SESSION STORED, NEVER SEARCHING: a run
 // whose launch dropped beta's set stores alpha with its session, and the run
 // that resumes it hands alpha alone though beta would fit now; a resume
-// Copilot refuses fails, typed, and deletes nothing (i). A run stopped past
+// Copilot refuses in the workspace too fails, typed, and deletes nothing (i).
+// One refused in a checkout cloned since, which it starts in, goes on in the
+// workspace, and no later resume starts there. A run stopped past
 // its first answer is never relaunched and never said to have done nothing (k).
 //
-// Mutation: search again on resume, delete on a refused resume, or relaunch a
-// run blocked after it answered.
+// Mutation: search again on resume, delete on a refused resume, fail one
+// refused in its start checkout, forget it was, or relaunch a run blocked
+// after it answered.
 func TestACopilotResumeLaunchesTheSetsItsSessionStored(t *testing.T) {
 	t.Parallel()
 	runner, box := copilotBudgetBox(t, 3000, "alpha", "beta")
@@ -403,18 +418,49 @@ func TestACopilotResumeLaunchesTheSetsItsSessionStored(t *testing.T) {
 	if res := resume(1 << 20); !res.Success || len(copilotAttemptsSeen(t, box)) != 1 {
 		t.Fatalf("the resume ended %q after %q, want one accepted attempt", res.Error, copilotAttemptsSeen(t, box))
 	}
-	if got := boxFile(t, box, box.Home()+"/seen/instructions-1"); !strings.Contains(got, "for `alpha` with root") ||
+	started := strings.TrimSpace(boxFile(t, box, box.Home()+"/seen/pwd-1"))
+	if got := boxFile(t, box, box.Home()+"/seen/instructions-1"); filepath.Base(started) != "alpha" ||
 		strings.Contains(got, "BBBB") || !strings.Contains(got, "/beta: its instructions arrive") {
-		t.Errorf("the resume was handed\n%.400s\nwant alpha's set alone, beta pointed at", got)
+		t.Errorf("the resume started in %s, handed\n%.400s\nwant it started in alpha, beta pointed at", started, got)
 	}
 	if res := resume(10); res.Success || !strings.Contains(res.Error, "refused to resume the session") ||
-		len(copilotAttemptsSeen(t, box)) != 1 {
-		t.Fatalf("the refused resume ended %q after %q, want one attempt and a typed failure", res.Error,
+		len(copilotAttemptsSeen(t, box)) != 2 {
+		t.Fatalf("the refused resume ended %q after %q, want one attempt in alpha, one in the workspace and a typed failure", res.Error,
 			copilotAttemptsSeen(t, box))
 	}
 	if _, err := os.Stat(p.CopilotSessionDir(id) + "/events.jsonl"); err != nil {
 		t.Errorf("the refused resume removed its session: %v", err)
 	}
+
+	t.Run("refused in a checkout cloned since", func(t *testing.T) {
+		runner, box := copilotBudgetBox(t, 3000)
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+			t.Fatalf("the first run failed: %s", res.Error)
+		}
+		id := strings.TrimSpace(boxFile(t, box, box.Home()+"/seen/id"))
+		files := map[string]string{"workspace/beta/AGENTS.md": strings.Repeat("B", 4000) + "\n"}
+		maps.Copy(files, copilotClone("workspace/beta"))
+		plantTree(t, box.Home(), files)
+		for i, attempts := range []int{2, 1} {
+			if err := os.RemoveAll(box.Home() + "/seen"); err != nil {
+				t.Fatal(err)
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "again", Resume: id})
+			if seen := copilotAttemptsSeen(t, box); !res.Success || len(seen) != attempts {
+				t.Fatalf("resume %d ended %q after %q, want it answered after %d attempts", i+1, res.Error, seen, attempts)
+			}
+			last := box.Home() + "/seen/pwd-" + strconv.Itoa(attempts)
+			if at := strings.TrimSpace(boxFile(t, box, last)); filepath.Base(at) != "workspace" {
+				t.Errorf("resume %d answered in %s, want the workspace", i+1, at)
+			}
+			if brief := boxFile(t, box, box.Home()+"/seen/brief-"+strconv.Itoa(attempts)); brief != "again" {
+				t.Errorf("resume %d's last attempt read the brief %q", i+1, brief)
+			}
+			if got := boxFile(t, box, executor.PathsFor(box).CopilotSessionDir(id)+"/crewlet-checkouts"); got != "/beta\n" {
+				t.Errorf("resume %d left the session's kept names %q, want beta not started in", i+1, got)
+			}
+		}
+	})
 
 	t.Run("blocked after its first answer", func(t *testing.T) {
 		runner, box := copilotBudgetBox(t, 1<<20, "alpha")

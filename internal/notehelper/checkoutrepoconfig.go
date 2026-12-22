@@ -43,6 +43,7 @@ type launchRepoConfig struct {
 	Hooks   []string           `json:"hooks"`
 	Agent   string             `json:"agent"`
 	Home    *launchHome        `json:"home"`
+	Trusts  *launchTrusts      `json:"trusts,omitempty"`
 }
 
 // launchHome is the box home whose config the harness loads at every start:
@@ -79,6 +80,11 @@ const (
 // and why; a handed rule is `<tag>-<n>.md`, so none takes its name.
 const repoConfigList = "crewlet-repo-config.md"
 
+// repoConfigListLeft is [repoConfigList] for a launch attempt that leaves the
+// checkout the run would start in for the workspace, whose config then does not
+// load either.
+const repoConfigListLeft = "crewlet-repo-config-left.md"
+
 // minRuleMax is the least RuleMax a launch takes: room for the list's opening
 // and the line that ends one cut short, whatever the checkouts.
 const minRuleMax = 1 << 10
@@ -101,6 +107,11 @@ type handedForm struct {
 	hooks   []string
 	agents  []string
 	jsonAs  func(pattern string, raw []byte) []byte
+	// starts is a harness that starts in a checkout and gates it by a trust of
+	// its own ([launchRepoConfig.startIn]) rather than by a root its run adds;
+	// trustedSkills, the skill directories it reads there only once trusted.
+	starts        bool
+	trustedSkills []string
 }
 
 // handedForms is each harness whose repository config a launch gates.
@@ -109,11 +120,13 @@ var handedForms = map[repoconfig.Harness]handedForm{
 		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
 		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"},
 		agents:  []string{"agents/*", "plugins/*/agents/*"}, jsonAs: agyJSON},
+	repoconfig.Copilot: {starts: true, trustedSkills: []string{".copilot/skills"}},
 }
 
 // check refuses a repoConfig the launch cannot follow.
 func (rc *launchRepoConfig) check() error {
-	if _, ok := handedForms[rc.Harness]; !ok {
+	form, ok := handedForms[rc.Harness]
+	if !ok {
 		return fmt.Errorf("the launch config's repoConfig names the harness %q, none whose repository config "+
 			"the helper gates", rc.Harness)
 	}
@@ -123,6 +136,13 @@ func (rc *launchRepoConfig) check() error {
 	}
 	if rc.Unread && len(rc.Trusted) > 0 {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
+	}
+	if form.starts {
+		if rc.Trusts == nil || !filepath.IsAbs(rc.Trusts.File) || rc.Home != nil {
+			return errors.New("the launch config's repoConfig names no file of the folders its harness trusts, as an " +
+				"absolute path, or names a home its harness does not hold to the run's own")
+		}
+		return nil
 	}
 	if len(rc.Servers) == 0 || len(rc.Hooks) == 0 || rc.Agent == "" {
 		return errors.New("the launch config's repoConfig names no servers, hooks or agent, the names no " +
@@ -157,6 +177,9 @@ func (r *homeRefusal) Error() string {
 // process in a reused box swapped in.
 func (rc *launchRepoConfig) checkHome() error {
 	h := rc.Home
+	if h == nil {
+		return nil
+	}
 	file, what := rc.ownNamesIn(checkoutFiles(h.Dir), h.Roots, h.Plugins, h.Agents, h.Servers)
 	if file == "" {
 		return nil
@@ -208,7 +231,7 @@ func (rc *launchRepoConfig) start(state, work string, first []string, gitlet str
 		fmt.Fprintf(stderr, "notehelper: the seat's trusts in repositories' %s config could not be read, so no "+
 			"checkout's config loads at this start\n", rc.Harness)
 	}
-	if list := rc.list(listed); list != "" {
+	if list := rc.list(listed, ""); list != "" {
 		return roots, rc.writeRule(state, repoConfigList, list)
 	}
 	return roots, nil
@@ -778,11 +801,18 @@ func (rc *launchRepoConfig) keyOf(name, root, gitlet string) (string, error) {
 
 // list is the rule naming listed, within RuleMax: the lines that fit, then
 // one counting the rest; "" where nothing is listed and the trusts were read.
+// Where they were not, it names loaded, the one checkout whose config loads all
+// the same, by the home's own trust, "" for none.
 // The lines quote what the repositories wrote (a checkout's name, a file's
 // path, a link's target), so they are fenced as a repository's words
 // (ADR-0040) under a token minted for this list, which no line can close.
-func (rc *launchRepoConfig) list(listed []string) string {
+func (rc *launchRepoConfig) list(listed []string, loaded string) string {
 	front := rc.front()
+	if rc.Unread && loaded != "" {
+		return front + fmt.Sprintf("Your seat's trusts in repositories' %s config could not be read at this "+
+			"start, so of your checkouts' only `%s`'s loaded, which the home's own settings trust: each other loads "+
+			"at a start that reads its trust.\n", rc.Harness, loaded)
+	}
 	if rc.Unread {
 		return front + fmt.Sprintf("Your seat's trusts in repositories' %s config could not be read at this "+
 			"start, so no checkout's config loaded: each loads at a start that reads its trust.\n", rc.Harness)
@@ -849,9 +879,14 @@ func (rc *launchRepoConfig) handRules(state string, roots []string, handed []han
 	return nil
 }
 
-// front is the frontmatter a rule file of the harness's loads under.
+// front is the frontmatter a rule file of the harness's loads under, "" for
+// a harness that needs none.
 func (rc *launchRepoConfig) front() string {
-	return "---\n" + handedForms[rc.Harness].front + "\n---\n"
+	front := handedForms[rc.Harness].front
+	if front == "" {
+		return ""
+	}
+	return "---\n" + front + "\n---\n"
 }
 
 // writeRule writes text as the rule file name under state's [repoConfigRules].

@@ -147,6 +147,7 @@
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
+| `copilottrust` | The folders Copilot's `config.json` trusts at a start, for the engine and the note helper alike. |
 | `repoconfig` | The one reading of a checkout's own harness config a seat may trust: which files count, their digest and a remote's key, for the engine and the note helper alike. |
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
@@ -307,6 +308,7 @@
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
+| `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |
 | `imagetest` | Test support: a container image a case runs, built from its Dockerfile once a process, held by the runtime, or loaded from a cache directory CI keeps between runs (`Provide`). |
 | `e2e` | The gates only a whole running node can answer: a real engine, API and scripted-model turn, with the dashboard's own protocol module reading the frames that come out; no exported surface, runs in `make test-solo` |
 | `e2e/standintest` | Test support: `e2e`'s stand-in for Claude Code in a box, one harness run by the e2e test binary in a `direct` box and as `./standin`, built static and small, in a container box |

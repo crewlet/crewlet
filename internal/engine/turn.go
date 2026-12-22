@@ -69,7 +69,8 @@ type Dispatcher struct {
 	// Settled is told the wakes a delivery has finished with: every
 	// constituent of a partition the dispatch acknowledged, whether a turn
 	// ran on it or it was settled without one (worked already, answered a
-	// parked run, parked). It is what takes a person's queued line down
+	// parked run, parked), and each a gate dropped, as it is dropped
+	// ([Dispatcher.narrow]). It is what takes a person's queued line down
 	// once their message no longer waits ([Engine.settleWaiting]). nil
 	// settles nothing.
 	Settled func(ctx context.Context, handle string, wakes []string)
@@ -88,9 +89,8 @@ type Dispatcher struct {
 	// handed back to the queue as copies of their own (a park's whole
 	// delivery, an unmergeable partition's tail), each copy being the same
 	// event, by its id, still waiting on the inbox ([goneBy]). It drops what
-	// the seat's park recorded for a delivery whose launch was refused below
-	// its floor ([Engine.budgetDeliveryGone]), which that delivery's every try
-	// reads until it is gone and nothing reads after. nil drops nothing.
+	// this node keeps of a delivery for its every try to read until it is gone
+	// ([Engine.deliveryGone]). nil drops nothing.
 	Gone func(ctx context.Context, handle string, gone []*events.Event)
 
 	// running counts the dispatches in progress per seat, which is how
@@ -127,10 +127,19 @@ type Dispatcher struct {
 	// store that could not say, which defers it rather than run beside a run
 	// that may be doing its work. SetAside is told one set aside, and
 	// HoldAside asks the coordinator to hold the inbox for one that would pass
-	// what the inbox keeps aside ([queue.AsideRoom]). Nil starts every one.
+	// what the inbox keeps aside ([queue.AsideRoom]), unless full says there is
+	// room again, which it answers false to. Nil starts every one.
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
-	HoldAside func(ctx context.Context, handle string)
+	HoldAside func(ctx context.Context, handle string, full func() bool) bool
+
+	// Intake is asked last, of a delivery about to start a turn: whether a
+	// seat that decides what it takes on starts it now, an answer naming no
+	// key, or lets it wait aside for its running runs (intake.go). Started is
+	// told what starts, by the rule that let it, "" beside no run of the seat.
+	// Nil starts it, and tells nobody.
+	Intake  func(ctx context.Context, handle string, evs []*events.Event) besideAnswer
+	Started func(ctx context.Context, handle string, evs []*events.Event, rule routeRule)
 
 	// Meet decides a delivery of a meet's message by the meet's delivery
 	// order, before the screening acts on it: decided with the result for
@@ -327,6 +336,11 @@ type Request struct {
 	// it travels so an ask this turn makes names the whole path instead of
 	// only its immediate asker.
 	DelegationChain []string
+
+	// HandsBack is whether a break hands Events back to the seat's inbox, as
+	// [Dispatcher.Dispatch] does ([goesBack]). False for a meet's start, whose
+	// message is settled before its turn runs.
+	HandsBack bool
 }
 
 // Ask is the events a turn's task text is rendered from.
@@ -475,12 +489,18 @@ func goneBy(ctx context.Context, result queue.Result, evs, requeued []*events.Ev
 }
 
 // deadLetters reports whether handing this delivery back retires one of its
-// messages: the backend dead-letters a message whose deliveries are spent. An
-// unstated headroom is not taken as spent, as [settledBy]'s is not.
+// messages ([onLastDelivery]).
 func deadLetters(ctx context.Context, result queue.Result, evs []*events.Event) bool {
 	if result.Outcome == queue.OutcomeAck || result.Outcome == queue.OutcomeAside {
 		return false
 	}
+	return onLastDelivery(ctx, evs)
+}
+
+// onLastDelivery reports whether handing evs back retires one of them: the
+// backend dead-letters a message whose deliveries are spent. An unstated headroom
+// is not taken as spent, as [settledBy]'s is not.
+func onLastDelivery(ctx context.Context, evs []*events.Event) bool {
 	return slices.ContainsFunc(evs, func(ev *events.Event) bool {
 		if ev == nil {
 			return false
@@ -528,14 +548,17 @@ type holding struct {
 	requeued []*events.Event
 }
 
-// dispatch is [Dispatcher.Dispatch]'s body, separated so the recovery around
-// it is one deferred call rather than a frame every return has to pass. It
-// narrows held at each point where the delivery stops being answerable for an
-// event.
-func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.Event, held *holding) queue.Result {
-	if len(evs) == 0 {
-		return queue.Ack()
-	}
+// gates passes evs through every gate that can keep a turn from starting on
+// them, in order, and answers what is left to start one on, or true and the
+// result of a delivery one of them settled, set aside or handed back. It narrows
+// held at each point where the delivery stops being answerable for an event.
+//
+// Passed twice, a delivery meets what a redelivery of it would, so one whose
+// answers may be out of date passes them again: once a model was asked, for up
+// to [decisionTimeout] a question, here or by [Dispatcher.dispatch].
+func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Event,
+	held *holding) ([]*events.Event, queue.Result, bool) {
+
 	conditions := d.conditions(handle)
 	screening := inbox.Screen(conditions, evs)
 	if screening.NoteDeferred && d.NoteDeferred != nil {
@@ -551,12 +574,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 				// lease renew resumes it, which nothing else would.
 				d.NoteDeferred(handle)
 			}
-			return result
+			return nil, result, true
 		}
 	}
 	switch screening.Action {
 	case inbox.ActionDrop, inbox.ActionDefer:
-		return screening.Result()
+		return nil, screening.Result(), true
 	case inbox.ActionPauseAndPark:
 		if d.Pause != nil {
 			if err := d.Pause(ctx, handle, screening.Hold, screening.Reason); err != nil {
@@ -573,10 +596,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 				if d.NoteDeferred != nil {
 					d.NoteDeferred(handle)
 				}
-				return queue.Defer(queue.DeferHoldRefused, fmt.Sprintf("engine: pause %s: %s", handle, err))
+				return nil, queue.Defer(queue.DeferHoldRefused,
+					fmt.Sprintf("engine: pause %s: %s", handle, err)), true
 			}
 		}
-		return d.park(ctx, handle, screening.Events, held)
+		return nil, d.park(ctx, handle, screening.Events, held), true
 	case inbox.ActionHoldAndDefer:
 		// A SEAT A DETACHED RUN HOLDS, reached by a delivery that raced the
 		// coordinator's hold on it or found that hold refused. The hold is
@@ -591,7 +615,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		if d.HoldSandbox != nil {
 			d.HoldSandbox(ctx, handle)
 		}
-		return screening.Result()
+		return nil, screening.Result(), true
 	}
 
 	// THE BUDGET, BEFORE THE DELIVERY IS CLAIMED: before the completion
@@ -606,7 +630,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// AFTER THE SCREENING, whose every non-proceeding outcome already hands
 	// the delivery on without running anything, so it costs those no read.
 	if result, parked := d.parkOnBudget(ctx, handle, nil, nil); parked {
-		return result
+		return nil, result, true
 	}
 
 	surviving, skipped := d.dropWorked(ctx, handle, screening.Events)
@@ -622,32 +646,32 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// never answered" from "the agent already answered". Emitted here
 	// because here is the only frame that holds both lists.
 	// The dropped constituents were settled by the turn that worked them.
-	held.events = surviving
+	d.narrow(ctx, handle, held, surviving)
 	d.noteSkipped(ctx, handle, screening.Events, surviving, skipped)
 	if len(surviving) == 0 {
-		return queue.Ack()
+		return nil, queue.Ack(), true
 	}
 	// AN ACCESS REVIEW WITH NOTHING LEFT TO TELL, acked unrun: the turn that
 	// told the change already asked for the review (internal/accessreview).
 	if d.ReviewSettled != nil && accessReviewsOnly(surviving) && d.ReviewSettled(ctx, handle) {
 		log.InfoContext(ctx, "access_review_settled", "seat", handle, "events", len(surviving),
 			"detail", "the seat was already told its access as it stands; no review turn runs")
-		return queue.Ack()
+		return nil, queue.Ack(), true
 	}
 	// A DELEGATED REQUEST IS READ WHERE IT WAITS, sealed on its run's row
 	// and never on the stream, and one no longer waiting on this seat
 	// starts no turn (ADR-0125).
 	if d.DelegatedRequests != nil {
 		if surviving = d.DelegatedRequests(ctx, handle, surviving); len(surviving) == 0 {
-			return queue.Ack()
+			return nil, queue.Ack(), true
 		}
-		held.events = surviving
+		d.narrow(ctx, handle, held, surviving)
 	}
 	if d.StaleWakes != nil {
 		if surviving = d.StaleWakes(ctx, handle, surviving); len(surviving) == 0 {
-			return queue.Ack()
+			return nil, queue.Ack(), true
 		}
-		held.events = surviving
+		d.narrow(ctx, handle, held, surviving)
 	}
 
 	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT.
@@ -670,7 +694,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// the run, the coordinator owns its resume from here, and no
 			// turn runs on it here.
 			d.SpendAnswer(ctx, handle, surviving)
-			return queue.Ack()
+			return nil, queue.Ack(), true
 		case sandbox.AnswerDeferred:
 			// STILL OWED TO A RUN and not recorded against it (its runs
 			// could not be read, or the record written): it comes back.
@@ -686,7 +710,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			if d.NoteDeferred != nil {
 				d.NoteDeferred(handle)
 			}
-			return queue.Defer(queue.DeferAnswerOwed, answerOwedReason(handle, cause))
+			return nil, queue.Defer(queue.DeferAnswerOwed, answerOwedReason(handle, cause)), true
 		case sandbox.AnswerRefused:
 			// A REPLY TOO LARGE TO BE ITS RUN'S ANSWER: its REFUSAL is
 			// recorded on the run in the answer's place (ADR-0114). No turn
@@ -702,7 +726,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			if d.NoteDeferred != nil {
 				d.NoteDeferred(handle)
 			}
-			return queue.Defer(queue.DeferAnswerOwed, refusedReplyReason(handle))
+			return nil, queue.Defer(queue.DeferAnswerOwed, refusedReplyReason(handle)), true
 		}
 	}
 
@@ -710,14 +734,79 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// of a conversation one of them works, or related to one, is routed to it
 	// and waits aside until it leaves; any other starts a turn beside them.
 	// After the answer offer, which a parked run is owed first.
-	if result, waits := d.waitBeside(ctx, handle, surviving, held); waits {
-		return result
+	result, waits, asked := d.waitBeside(ctx, handle, surviving, held)
+	switch {
+	case waits:
+		return nil, result, true
+	case asked:
+		// EVERY GATE AGAIN: as a model was asked, the seat may have been paused,
+		// or a run may have read a wake of this delivery and left. It ends, since
+		// a wake is asked about once per job ([routeMemo]).
+		return d.gates(ctx, handle, surviving, held)
 	}
 
 	// A HELD CONVERSATION starts no turn: its wakes are settled unrun and
 	// counted, and a person writing on it is what lifts the hold.
 	if d.Held != nil && d.Held(ctx, handle, conversationIdentityOf(surviving), surviving) {
-		return d.settleHeld(ctx, handle, surviving)
+		return nil, d.settleHeld(ctx, handle, surviving), true
+	}
+	return surviving, queue.Result{}, false
+}
+
+// narrow leaves held answerable for surviving alone and settles what a gate
+// dropped from it. AS IT IS DROPPED, not as the rest of its delivery is: the
+// rest may wait aside for hours, and a message nothing will run says nowhere
+// that it waits, nor holds its writer's next one back ([intakeMemo]).
+func (d *Dispatcher) narrow(ctx context.Context, handle string, held *holding, surviving []*events.Event) {
+	var dropped []*events.Event
+	for _, ev := range held.events {
+		if ev != nil && !slices.ContainsFunc(surviving, func(kept *events.Event) bool {
+			return kept != nil && kept.ID == ev.ID
+		}) {
+			dropped = append(dropped, ev)
+		}
+	}
+	held.events = surviving
+	if len(dropped) == 0 {
+		return
+	}
+	if d.Settled != nil {
+		d.Settled(ctx, handle, wakeIDsOf(dropped))
+	}
+	if d.Gone != nil {
+		d.Gone(ctx, handle, dropped)
+	}
+}
+
+// dispatch is [Dispatcher.Dispatch]'s body, separated so the recovery around
+// it is one deferred call rather than a frame every return has to pass.
+func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.Event, held *holding) queue.Result {
+	if len(evs) == 0 {
+		return queue.Ack()
+	}
+	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
+	if settled {
+		return outcome
+	}
+	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
+	// from starting here, so no model is asked about work that would start none.
+	var at besideAnswer
+	if d.Intake != nil {
+		at = d.Intake(ctx, handle, surviving)
+	}
+	if at.Key != "" {
+		return d.waitAside(ctx, handle, surviving, at, "the seat finishes what it is working on first")
+	}
+	if at.Asked {
+		// EVERY GATE AGAIN: a pause, a company hold or a reassignment that came
+		// as the seat was asked keeps this delivery from starting as it does any
+		// other.
+		if surviving, outcome, settled = d.gates(ctx, handle, surviving, held); settled {
+			return outcome
+		}
+	}
+	if d.Started != nil {
+		d.Started(ctx, handle, surviving, at.Rule)
 	}
 
 	routing := inbox.Route(surviving, d.ledgered)
@@ -809,6 +898,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		// question until a budget runs out was inert.
 		Depth:           depth,
 		DelegationChain: chain,
+		HandsBack:       true,
 	}
 	// Held from the mint, before anything below can publish under it — the
 	// turn's own start is the first thing that does. See [holding].
@@ -1002,7 +1092,7 @@ func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
 // outside, a panic, or a refusal every redelivery would meet
 // ([turn.ErrPermanent]). All else keeps its retry: a moved seat by DEFERRAL
 // ([seat.Host.Fence]), a recurring failure parked or paused. Not silent: the
-// failed completion ([Engine.publishTurnCompleted]) lacks that it won't return.
+// failed completion says it won't return ([goesBack]), and this frame why.
 func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, cause error, reason string) queue.Result {
 	// BOTH IDENTITIES. This record is paired with the turn's own completion
 	// event (see [Engine.publishTurnCompleted]) and the two are joined by a
@@ -1020,6 +1110,19 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 	d.recordUnrun(ctx, handle, req.Events)
 	d.noteAbandoned(ctx, handle, req.Events, cause, reason, "")
 	return queue.Ack()
+}
+
+// goesBack reports whether the messages of req go back to its seat's inbox once
+// its turn ended on res and err, as [Dispatcher.Dispatch] decides when the turn
+// returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and none
+// of them is on its last delivery ([onLastDelivery]). SAID HERE TOO because the
+// turn's completion is published before that decision, and no later record says it.
+func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool {
+	if !req.HandsBack || err == nil || turn.Stopped(err) {
+		return false
+	}
+	_, abandon := turn.Abandon(res, err)
+	return !abandon && !onLastDelivery(ctx, req.Events)
 }
 
 // recordUnrun records evs worked without a turn, so a redelivery is dropped.

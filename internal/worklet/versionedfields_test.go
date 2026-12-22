@@ -46,7 +46,7 @@ func TestAClosedRecordVersionGainsNoField(t *testing.T) {
 		26: {"WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
-	for _, field := range worklet.VersionedFields() {
+	for _, field := range (worklet.Domain{}).RecordFields() {
 		got[field.Since] = append(got[field.Since], field.Name)
 	}
 	for version, want := range closed {

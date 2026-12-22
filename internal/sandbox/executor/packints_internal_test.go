@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -40,6 +42,10 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
 		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
+		"a store's sizes":                  storeSizesCommand("/home/user/s.sqlite"),
+		"other keys' sizes":                diskSizesCommand([]string{"/home/user/a"}),
+		"a store put in place":             placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
+		"a hash of Hermes's own skills":    hermesSumsCommand(hermesBundledSum, []string{"/home/user/a"}) + "\n" + hermesSumsCommand(hermesHubSum, []string{"/home/user/a"}),
 		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
 		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
@@ -78,7 +84,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "memoryalso.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
 		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")
@@ -187,9 +193,7 @@ func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
 		// lists, then tc.size.
 		fake := "#!/bin/sh\nif [ \"$1\" = -c ] && [ $# -gt 1 ]; then shift; n=1; for f; do echo \"$n $f\"; " +
 			"n=" + tc.size + "; done; exit 0; fi\nexec " + wc + " \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(bin, "wc"), []byte(fake), 0o755); err != nil { //nolint:gosec // the box's stand-in
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, "wc"), []byte(fake), 0o755)
 		script := `PATH=` + bin + `:$PATH; export PATH; set -- a.jsonl b.jsonl; ` + claudeHeldTar(cfg, staged)
 		_, errText, _ := codexShell(t, dir, script)
 		said, _ := os.ReadFile(filepath.Join(staged, "error"))
@@ -199,4 +203,67 @@ func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
 				tc.past, said, errText)
 		}
 	}
+}
+
+// A STORE PAST 2³¹ BYTES IS MEASURED AS IT IS, in every shell a box may run: a
+// store's log can grow so far before its take bounds it. Mutation: add the size
+// up in the shell, and a 32-bit one wraps it.
+func TestAStorePast31BitsIsMeasuredAsItIs(t *testing.T) {
+	t.Parallel()
+	at := filepath.Join(t.TempDir(), "state.sqlite")
+	const size = 3 << 30
+	f, err := os.Create(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(f.Truncate(size), f.Close()); err != nil { // a hole, which takes no disk
+		t.Fatal(err)
+	}
+	out, errText, code := codexShell(t, t.TempDir(), storeSizesCommand(at))
+	if got, want := strings.Fields(out), []string{strconv.Itoa(size), "0", "0"}; code != 0 || !slices.Equal(got, want) {
+		t.Errorf("the box says %v (%d, %s), want %v", got, code, errText, want)
+	}
+}
+
+// A DIRECTORY OF ANOTHER KEY IS SIZED BY WHAT THE BOX'S DU PRINTS, past a
+// 32-bit shell's integers too, and is not sized where du is missing, fails or
+// prints no number: a size only tells a person what was left out. Mutations,
+// each red: compute the bytes in the shell; read a name's second line as the
+// next directory's size; take a figure that is no number, or is past an int64.
+func TestADirectoryIsSizedByWhatTheBoxsDuPrints(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		du   string
+		want []int64
+	}{
+		"measured":         {`printf '12\t%s\n' "$2"`, []int64{12 << 10, 12 << 10}},
+		"past 31 bits":     {`printf '3221225472\t%s\n' "$2"`, []int64{3221225472 << 10, 3221225472 << 10}},
+		"past an int64":    {`printf '9223372036854775807\t%s\n' "$2"`, []int64{0, 0}},
+		"no number":        {`echo du: no such directory`, []int64{0, 0}},
+		"failing silently": {`exit 1`, []int64{0, 0}},
+		"missing":          {"", []int64{0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bin := t.TempDir()
+			if tc.du != "" {
+				writeHostProgram(t, filepath.Join(bin, "du"), []byte("#!/bin/sh\n"+tc.du+"\n"), 0o700)
+			}
+			_, box, _ := memoryBox(t)
+			got := diskSizes(t.Context(), duOnly{Sandbox: box, bin: bin}, "/h", []string{"p/a\nb", "p/c"})
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("two directories are sized %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// duOnly is a box whose PATH holds bin alone, the shell's own words aside.
+type duOnly struct {
+	sandbox.Sandbox
+	bin string
+}
+
+func (b duOnly) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	return b.Sandbox.Exec(ctx, "PATH="+b.bin+"; export PATH; "+cmd, opts)
 }

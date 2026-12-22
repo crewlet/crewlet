@@ -185,6 +185,64 @@ func TestAReportGoesOutAsTheWorkChangesAndWhenDue(t *testing.T) {
 	})
 }
 
+// A CHANGE A REPORT HELD NEVER SENDS IT AGAIN, however late the change came:
+// one made after the client turned to its next report and before it read what
+// to say is in that report, so the engine's wait is waited out. The change is
+// made where the client asks whose run it is ([holder.mine]), between the two:
+// a Stop hook reads its mark there, as its first look comes in beside it.
+//
+// Mutation: take the changes said so far for read before the report is read,
+// and the same report goes out twice at once.
+func TestAChangeAReportHeldNeverSendsItAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":100}`)}}
+		src := newHoldSource()
+		h := bubbleHolder(t, e, holdConfig{})
+		h.mine = func() error { src.set(&holdReport{Work: []heldWork{sub}}); return nil }
+		start := time.Now()
+		_, stop := holding(t.Context(), h, src, true, nil)
+		time.Sleep(150 * time.Second)
+		synctest.Wait()
+		stop()
+		if got, want := e.since(start), at(0, 100); !reflect.DeepEqual(got, want) {
+			t.Errorf("it reported at %v, want %v", got, want)
+		}
+	})
+}
+
+// A CHANGE MADE DURING A TRY GOES OUT ONCE IT IS ANSWERED, never after the
+// engine's wait: that report left before the change, so a run whose work ended
+// meanwhile would rest the whole wait.
+//
+// Mutation: wait on the source's channel as it is after the try, and the change
+// goes out only as the wait ends.
+func TestAChangeMadeDuringATryGoesOutOnceItIsAnswered(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":100}`)}}
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{sub}})
+		h := bubbleHolder(t, e, holdConfig{})
+		both := []heldWork{sub, shell}
+		h.to.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			src.set(&holdReport{Work: both}) // a change at the first try alone
+			return e.RoundTrip(r)
+		})}
+		start := time.Now()
+		_, stop := holding(t.Context(), h, src, true, nil)
+		time.Sleep(150 * time.Second)
+		synctest.Wait()
+		stop()
+		if got, want := e.since(start), at(0, 0, 100); !reflect.DeepEqual(got, want) {
+			t.Fatalf("it reported at %v, want %v", got, want)
+		}
+		if got := e.all()[1].report.Work; !reflect.DeepEqual(got, both) {
+			t.Errorf("the report after the change holds %+v, want %+v", got, both)
+		}
+	})
+}
+
 // A TRY NOTHING ANSWERED IS ASKED AGAIN, NO SOONER THAN IT SAYS, and kept: its
 // status (0 for none), and whether the engine itself turned it away, which only
 // the engine's own 502 or 503 says. A proxy's 401 or 404 is a failed try too:
@@ -616,7 +674,7 @@ func TestAHeldNameLeavesTheBoxRedacted(t *testing.T) {
 		src := newHoldSource()
 		line, _ := json.Marshal(map[string]any{"report": holdReport{Work: []heldWork{{ID: "sh_1", Kind: "shell", Name: name}}}})
 		readHoldLines(bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), func(int) {}, io.Discard)
-		if r, _, err := src.now(); err != nil || r == nil || len(r.Work) != 1 || strings.Contains(r.Work[0].Name, s.Sample) {
+		if r, _, _, err := src.now(); err != nil || r == nil || len(r.Work) != 1 || strings.Contains(r.Work[0].Name, s.Sample) {
 			t.Errorf("%s: hold-stdio took the plugin's report as %+v (%v)", s.Name, r, err)
 		}
 	}

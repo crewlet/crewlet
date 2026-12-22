@@ -101,13 +101,16 @@ const harnessRecordRoom = 32 << 10
 // turn's capture, which seals each file past a request's room before the
 // request (a capture reads no more than a set holds), then every plan the
 // writer makes ([harnessRounds]), each putting at most a set's files, whose
-// contents the set's bound holds to [executorkeep.HarnessSetMaxBytes]
-// together, each object past the first costing one more header and chunk tag.
+// text the set's bound holds to [executorkeep.HarnessSetMaxBytes] together,
+// each object past the first costing one more header and chunk tag; and the
+// set's stores, [executorkeep.HarnessStoresMaxBytes], which the capture seals
+// once and every plan names as sealed, never opening one.
 const HarnessWriteMaxObjects = (harnessRounds + 1) * executorkeep.HarnessSetMaxFiles
 
 // HarnessWriteSealedMaxBytes is [HarnessWriteMaxObjects]' sealed bytes.
-var HarnessWriteSealedMaxBytes = (harnessRounds + 1) * (secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
-	longestKeyID) + (executorkeep.HarnessSetMaxFiles-1)*secrets.SealedStreamSize(0, longestKeyID))
+var HarnessWriteSealedMaxBytes = (harnessRounds+1)*(secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
+	longestKeyID)+(executorkeep.HarnessSetMaxFiles-1)*secrets.SealedStreamSize(0, longestKeyID)) +
+	secrets.SealedStreamSize(executorkeep.HarnessStoresMaxBytes, longestKeyID)
 
 // longestKeyID is a keyring key id of the longest a sealed stream names.
 var longestKeyID = strings.Repeat("k", secrets.MaxStreamKeyIDBytes)

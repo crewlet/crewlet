@@ -69,8 +69,9 @@ func acmeSources(t *testing.T) (Sources, string) {
 }
 
 // THE ADVISOR READS RUNS THAT ENDED FOR MEMORY OR ON THEIR ROUND CAP off a payload-less listing,
-// its week a page at a time: the kind from `error_kind`, the box's ceiling from one record per
-// seat; another failure or a seat off the chart is left out, and a partial read is unread.
+// its week a page at a time: the kind from `error_kind`, one the engine stopped at the cap among
+// them, the box's ceiling from one record per seat; another failure or a seat off the chart is left
+// out, and a partial read is unread.
 func TestTheAdvisorReadsTheRunsThatEndedForMemoryOrOnTheirCap(t *testing.T) {
 	t.Parallel()
 	s, ceo := acmeSources(t)
@@ -88,7 +89,8 @@ func TestTheAdvisorReadsTheRunsThatEndedForMemoryOrOnTheirCap(t *testing.T) {
 		pages: [][]store.EventRecord{
 			{run("r1", ceo, types.ExecutorErrorLaunchFailed, 10, 1),
 				run("r2", "a-gone", types.ExecutorErrorOutOfMemory, 10, 1),
-				run("r5", ceo, types.ExecutorErrorMaxTurns, 26_500_000, 30)},
+				run("r5", ceo, types.ExecutorErrorMaxTurns, 26_500_000, 30),
+				run("r6", ceo, types.ExecutorErrorTurnCapExceeded, 900, 31)},
 			{run("r3", ceo, types.ExecutorErrorOutOfMemory, 500, 4),
 				run("r4", ceo, types.ExecutorErrorOutOfMemory, 700, 6)},
 		}}
@@ -100,6 +102,7 @@ func TestTheAdvisorReadsTheRunsThatEndedForMemoryOrOnTheirCap(t *testing.T) {
 	}
 	want := []advisor.EndedRun{
 		{Seat: "ceo", Kind: types.ExecutorErrorMaxTurns, Turn: "turn-r5", Tokens: 26_500_000, Rounds: 30},
+		{Seat: "ceo", Kind: types.ExecutorErrorTurnCapExceeded, Turn: "turn-r6", Tokens: 900, Rounds: 31},
 		{Seat: "ceo", Kind: types.ExecutorErrorOutOfMemory, Turn: "turn-r3", Tokens: 500, Rounds: 4, MemoryBytes: 2 << 30},
 		{Seat: "ceo", Kind: types.ExecutorErrorOutOfMemory, Turn: "turn-r4", Tokens: 700, Rounds: 6, MemoryBytes: 2 << 30},
 	}

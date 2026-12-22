@@ -1059,7 +1059,7 @@ func (a *attachment) withHeadroom(ctx context.Context, ds ...delivery) context.C
 // how to keep them from timing out, and how many more the attachment takes
 // aside ([queue.AsideRoom]).
 func (a *attachment) withDelivery(ctx context.Context, ds ...delivery) context.Context {
-	return queue.WithAsideRoom(a.withProgress(a.withHeadroom(ctx, ds...), ds...), a.asideRoom())
+	return queue.WithAsideRoom(a.withProgress(a.withHeadroom(ctx, ds...), ds...), a.asideRoom)
 }
 
 // withProgress states how the handler keeps the messages it holds from timing

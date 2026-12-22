@@ -162,6 +162,21 @@ type memoryStore struct {
 	// loaded file first ([executorkeep.FileChange], [executorkeep.LeftEvicted]).
 	Unloaded []string
 
+	// StateFiles are paths under the box's home, matched as Unloaded's are, of
+	// the harness's own state (when a dream last ran): facts, NO NOTE'S TEXT,
+	// so nothing a run removed waits for one that was not kept
+	// ([executorkeep.LeftStateFile]). Apart from Unloaded, which holds text
+	// too: an archived skill, an observation.
+	StateFiles []string
+
+	// Stores are the SQLite files a scope holds that are carried, each a glob
+	// over a stored path as Never's are over the home's, ending in an
+	// extension [storeExt] knows: DECLARED, never told by a file's bytes, so a
+	// harness's new database is not carried before it is measured. Each is
+	// rebuilt and scrubbed by the take and kept whole
+	// ([executorkeep.FileChange]'s Binary).
+	Stores []string
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
@@ -300,9 +315,16 @@ type memoryStore struct {
 // memoryOthers names, of the files a take or a clear lists under the row's
 // root (read), those a scope holds that are not the seat's though no launch
 // left them: what the harness put there itself, which a take passes over and
-// a clear keeps.
+// a clear keeps. A take asks edited which of them the run changed.
 type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
-	seeded map[string]bool, err error)
+	seeded map[string]bool, edited memoryEdited, err error)
+
+// memoryEdited names, sorted, each skill directory, or file in none, of the
+// harness's own that the run changed and no file theirs reports changed says so
+// of: a note's text may have been moved there, so a take leaves it out by name
+// ([executorkeep.LeftDelivered]). theirs reports whether the launch or the
+// box's setup left a file, and whether the run changed it since.
+type memoryEdited func(ctx context.Context, theirs func(p string) (left, changed bool)) ([]string, error)
 
 // memoryScope is one carried directory of a runner's memory, or one file.
 type memoryScope struct {
@@ -495,11 +517,10 @@ func copilotProvidersFileModel(model string, env map[string]string) bool {
 }
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
-// who wrote what it recalls, so the seat can judge exposure. "user" is what a
-// run started above its checkouts is offered; "repository" only one whose
-// workspace itself lies in a github.com checkout (a direct box's under one),
-// which the prompt, written before the box exists, cannot know, so it says
-// both. Written before a launch picks the chain's member too, it says what
+// who wrote what it recalls, so the seat can judge exposure. "user" is what
+// every run is offered; "repository" only one whose first checkout, where it
+// starts, is a github.com one, which the prompt, written before the box
+// exists, cannot know, so it says both. Written before a launch picks the chain's member too, it says what
 // becomes of what Copilot saves, true for a run of any member and for a
 // Copilot run offered no memory tool, and names no tool (ADR-0214). The
 // account is the run's sign-in, its entry's unless the seat's env signs in
@@ -630,8 +651,8 @@ var harnessMemory = map[string]memoryStore{
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
 			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
 			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
-			"github.com checkout (its origin's, else its only remote's), never above one as a run starts, its " +
-			"shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
+			"github.com checkout (its origin's, else its only remote's), as a run does whose first checkout is " +
+			"one, never above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
 			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
 			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
 			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
@@ -712,7 +733,9 @@ var harnessMemory = map[string]memoryStore{
 		Carried: hermesCuratorCarried(),
 		// Hermes lists no skill under .archive/ (agent/skill_utils.py:28-29 at v0.23.3).
 		Unloaded: []string{".hermes/" + hermesSkillsDir + "/.archive"},
-		Others:   hermesOthers, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
+		StateFiles: []string{".hermes/" + hermesSkillsDir + "/.curator_state",
+			".hermes/" + hermesSkillsDir + "/.curator_suppressed", ".hermes/" + hermesSkillsDir + "/.usage.json"},
+		Others: hermesOthers, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
 		Unswitched: "0.23.3's two stores and its curator are on by its own default (memory_tool.py:306-309, " +
 			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
 			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +
@@ -816,8 +839,11 @@ var harnessMemory = map[string]memoryStore{
 		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
 		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
 		// dream, so the next reads what changed since (read, scheduleDream,
-		// prepareDreamBaseline).
+		// prepareDreamBaseline). Of two dreams at once the first applied's stands
+		// beside the later's meta.json, and the next reads some notes again.
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
+			qwenUserMeta},
+		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
 			qwenUserMeta},
 		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's

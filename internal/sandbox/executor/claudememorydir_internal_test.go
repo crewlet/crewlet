@@ -326,7 +326,7 @@ func TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt(t *testing.T) {
 		t.Errorf("the run's script is told the memory lies at %q, want the setting's", got)
 	}
 	put(t, paths.Home, "notes/a.md", "a, edited\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 	put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"`+outside+`"}`)
 	launchClaudeMemory(t, r, box, mem)
 	put(t, outside, "b.md", "b\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	switch {
 	case err != nil:
 		t.Fatal(err)
@@ -425,7 +425,7 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 				if err := box.WriteFile(t.Context(), paths.Stream(), []byte(c.stream(paths.Home))); err != nil {
 					t.Fatal(err)
 				}
-				take, err := r.TakeMemory(t.Context(), box, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -463,7 +463,7 @@ func TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither(t *testing.T) {
 	if err := box.WriteFile(t.Context(), paths.Stream(), []byte(stream)); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,10 +494,8 @@ func TestALaunchReadsWhatItPlacesMemoryByAsTheHarnessStarts(t *testing.T) {
 	put(t, paths.Home, "managed.d/20-b.json", `{"b":2}`)
 	put(t, paths.Home, "repo/.git/HEAD", "ref: refs/heads/main\n")
 	put(t, paths.Home, "repo/sub/.claude/settings.json", `{"s":3}`)
-	put(t, paths.BinDir(), "fake-version", "#!/bin/sh\nprintf '9.8.7 (Fake)\\nsecond line\\n'\n")
-	if err := os.Chmod(filepath.Join(paths.BinDir(), "fake-version"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "fake-version"),
+		[]byte("#!/bin/sh\nprintf '9.8.7 (Fake)\\nsecond line\\n'\n"), 0o700)
 	if err := os.Symlink("repo/sub", filepath.Join(paths.Home, "start")); err != nil { // the start, by a link
 		t.Fatal(err)
 	}

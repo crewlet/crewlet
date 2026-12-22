@@ -449,7 +449,7 @@ export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
       <div className="t-label">Memory left out</div>
       {files.map((f) => (
         <span key={f.path} className="t-caption">
-          <InlineCode close=":">{f.path}</InlineCode> {leftOutWords(f.why)}
+          <InlineCode close=":">{f.path}</InlineCode> {leftOutWords(f)}
         </span>
       ))}
       {more > 0 && <span className="t-caption">and {plural(more, "file")} more</span>}

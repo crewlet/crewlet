@@ -10,17 +10,33 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/programtest"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
+
+// A RUN'S ABSOLUTE PATH IS READ WHERE ITS BOX KEEPS IT: one under the box's
+// workspace as the path the box's files are named by, any other not at all.
+//
+// Mutations, each red: answer none; answer every path; answer it as written.
+func TestARunsAbsolutePathIsReadUnderItsBoxsWorkspace(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("box-1")
+	b := &runBox{box: box, root: sandbox.Workspace(box.Home()), listed: map[string]bool{}}
+	if got, inside := b.InWorkspace(b.root + "/web/dist"); !inside || got != "web/dist" {
+		t.Errorf("a path under the workspace is read at %q (%t), want web/dist", got, inside)
+	}
+	if got, inside := b.InWorkspace("/etc/passwd"); inside {
+		t.Errorf("a path outside the workspace is read at %q", got)
+	}
+}
 
 // THE BOX IS LISTED THROUGH THE BOX, quoted, and bounded: the listing command
 // runs under the workspace with every path a single shell word, its output is
@@ -200,18 +216,11 @@ func sandboxWhy(err error) sandbox.Why {
 }
 
 // writeTool writes an executable shell script named name into dir, where no
-// fork of this process can hold it open.
-//
-// Linux refuses to exec a file any process holds open for writing (ETXTBSY),
-// and a goroutine forking while os.WriteFile's descriptor is open hands its
-// child a copy; a refused shell exits 126, which a listing reads as a box with
-// no tools. A fork takes syscall.ForkLock for writing, so holding it for
-// reading while the file is open keeps every child from inheriting it.
+// fork of this process can hold it open ([programtest.WriteFile]): a refused
+// shell exits 126, which a listing reads as a box with no tools.
 func writeTool(t *testing.T, dir, name, body string) {
 	t.Helper()
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -220,7 +229,7 @@ func writeTool(t *testing.T, dir, name, body string) {
 // process forking beside it: the forkers are the point, since the descriptor
 // that refuses the exec is one a fork of THIS process inherits.
 //
-// Mutation: take the fork lock out of writeTool and probes are refused.
+// Mutation: write the tool with os.WriteFile and probes are refused.
 func TestAToolRunsTheMomentItIsWritten(t *testing.T) {
 	t.Parallel()
 	stop := make(chan struct{})

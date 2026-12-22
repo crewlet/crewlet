@@ -24,18 +24,25 @@ func Aside(key, reason string) Result {
 
 type asideRoomKey struct{}
 
-// WithAsideRoom states, for one handler invocation, how many more deliveries
-// the attachment handing it over takes aside before [MaxAside]. Only a backend
-// calls it, on the delivery it hands over.
-func WithAsideRoom(ctx context.Context, room int) context.Context {
-	return context.WithValue(ctx, asideRoomKey{}, max(room, 0))
+// WithAsideRoom states, for one handler invocation, how to read how many more
+// deliveries the attachment handing it over takes aside before [MaxAside]. Only
+// a backend calls it, on the delivery it hands over; room takes its own lock.
+func WithAsideRoom(ctx context.Context, room func() int) context.Context {
+	return context.WithValue(ctx, asideRoomKey{}, room)
 }
 
 // AsideRoom reports how many more deliveries the attachment handing over ctx's
 // delivery takes aside, and whether the backend said. A partition is set aside
 // whole, so one larger than the room is handed back rather than set aside: a
 // handler that must not spend a delivery holds its mailbox instead.
+//
+// AS IT STANDS WHEN ASKED, never as the handler began: a readmit meanwhile, the
+// handler's own among them, makes room, and a mailbox held for a list a readmit
+// emptied would wait for one that has nothing left to hand back.
 func AsideRoom(ctx context.Context) (int, bool) {
-	room, ok := ctx.Value(asideRoomKey{}).(int)
-	return room, ok
+	room, ok := ctx.Value(asideRoomKey{}).(func() int)
+	if !ok {
+		return 0, false
+	}
+	return max(room(), 0), true
 }

@@ -126,6 +126,12 @@
 // ([NodePosition].RecordVersion), and a writer of such a kind waits on [Readers] until every
 // node applying the log reads it.
 //
+// Each data node also records the NAMES of the fields it reads ([coord.RecordReads]), per log:
+// the position row, one bounded value, has no room. No record is "has not said", never "reads
+// nothing newer", an empty list. Written before presence and appliers, or an older build
+// started under a newer one's id would apply while the newer's names stood; a heartbeat writes a
+// lost one again.
+//
 // # A record is stamped with the lowest version that reads it
 //
 // The version is a promise to the builds that PRECEDE the writer: below what its fields need,
@@ -199,9 +205,7 @@
 // write of it, named by the store's revision, stood unrenewed past [TrimHoldStale] on its monotonic
 // clock, from that write's first listing to a later listing's start. Each hold is read from the
 // leader, so a write listed twice was the newest inside the second: the watched silence never
-// exceeds the holder's. A crashed holder is read past at its last write's second listing, a tick
-// later after the duty moves or restarts, never under a duty restarting faster than a tick
-// (`log_headroom` speaks).
+// exceeds the holder's.
 //
 // # An anchor below the floor is removed by a record
 //
@@ -268,8 +272,7 @@
 // # The rule every gate reader keeps
 //
 // Each domain spells its own [Gates] queries, and every one answers by ONE rule, certified by
-// statelogtest.RunGates (RunEvictionGates for a domain with no deletion marker), since readers that
-// merely look alike drift apart.
+// statelogtest.RunGates (RunEvictionGates for a domain with no deletion marker).
 //
 //  1. The deletion gate is reported first: a marker is a fact about the OBJECT for every writer for
 //     ever, an eviction about one WRITER that a readmission ends, so a record both hold is reported
@@ -300,7 +303,7 @@
 //
 // # The alarm table borrows every threshold it fires at
 //
-// The rule is ADR-0015 (alarms.go): an alarm never invents a number, it fires at one some OTHER
+// The rule is ADR-0015: an alarm never invents a number, it fires at one some OTHER
 // decision already made (the grace that takes a copy out of service, the replay window a ceiling
 // was set to hold), and ONE evaluation feeds every surface.
 //
@@ -319,6 +322,5 @@
 // [Reason.RefusesTheWrite] sets apart the refusals for WHAT THE WRITE IS OR NAMES, which every node
 // and attempt meets alike (record_too_large, deleted, op_reused, superseded); a refusal of the node,
 // log or broker it went through, or of a reason this build does not name, is not one: another node,
-// attempt or operator gesture gets past it. Decided per reason beside [Reason.BlamesWriter]
-// (TestOnlyARefusalOfTheWriteItselfIsTheWorks).
+// attempt or operator gesture gets past it. Decided per reason beside [Reason.BlamesWriter].
 package statelog

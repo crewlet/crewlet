@@ -42,7 +42,6 @@ func TestThePagesDomainIsACertifiedDomain(t *testing.T) {
 			Encode: encodeSuiteRecord,
 			// THE VERSIONED-FIELD TABLE, each field carried by a record
 			// built through the production encoder ([carryingSuiteRecord]).
-			Fields:   doclet.VersionedFields(),
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
 			Rows:     doclet.NewRows,

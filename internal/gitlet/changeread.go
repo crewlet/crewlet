@@ -852,9 +852,7 @@ func (s *factsScan) row() (*RevisionFactsRow, error) {
 			return nil, fmt.Errorf("its classes: %w", err)
 		}
 	}
-	if v := s.measuredAt.Int64; v > 0 {
-		f.MeasuredAt = store.DecodeTime(v)
-	}
+	f.MeasuredAt = store.DecodeTime(s.measuredAt.Int64)
 	if s.owners.String != "" {
 		var touched []TouchedOwner
 		if err := json.Unmarshal([]byte(s.owners.String), &touched); err != nil {

@@ -623,7 +623,7 @@ func TestTheOwnersApprovalNamesTheGlobsEachOwnerTouches(t *testing.T) {
 	judgedAs(t, gitlet.JudgeGate(approving(both, gateCTO, 2), rules), gitlet.PreconditionOwnersApproval,
 		gitlet.PreconditionMet, `seat "cto"'s approval counts for every path owner revision 2 touches: `+named)
 
-	// KEPT WITH NO GLOB, as facts below gitlet.OwnedPathsVersion keep them.
+	// KEPT WITH NO GLOB, as a revision that touches every path keeps them.
 	exactly := func(r gitlet.Readiness, want string) {
 		t.Helper()
 		i := slices.IndexFunc(r.Preconditions, func(p gitlet.Precondition) bool {

@@ -362,9 +362,7 @@ func testFailedTurnUnder(t *testing.T, argv []string, errText string) {
 		asked := filepath.Join(paths.Home, "asked")
 		helper := fmt.Sprintf("#!/bin/sh\n: > %s\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(asked),
 			shellword.Quote(errText), c.status)
-		if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
-			t.Fatal(err)
-		}
+		writeHostProgram(t, paths.CodexNoteHelper(), []byte(helper), 0o700)
 		script := fmt.Sprintf(`tf=%s; tk=%d; `, codexNoteFailedEvent, c.held) + codexTurnLost(paths) +
 			`printf '{"type":"%s"}\n' "$tf"`
 		out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).Output() //nolint:gosec // the case's own script
@@ -420,9 +418,7 @@ func TestARunWhoseServerIsGoneAsksItNothingAsItSettles(t *testing.T) {
 				}
 				asked := filepath.Join(paths.Home, "asked")
 				helper := "#!/bin/sh\n: > " + shellword.Quote(asked) + "\n"
-				if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
-					t.Fatal(err)
-				}
+				writeHostProgram(t, paths.CodexNoteHelper(), []byte(helper), 0o700)
 				for _, f := range []string{paths.CodexThread(), paths.CountRecord()} {
 					if err := os.WriteFile(f, []byte("x\n0\n"), 0o600); err != nil {
 						t.Fatal(err)
@@ -516,6 +512,43 @@ func TestAWebDeniedCodexRunHasNoWebTool(t *testing.T) {
 		return strings.Contains(kv, "web_search")
 	}) {
 		t.Errorf("a run that keeps the web sets web search: %q", kept)
+	}
+}
+
+// A KEY'S SIGN-IN STAYS IN ITS SERVER'S MEMORY UNDER EVERY SHELL a box may run:
+// the posture sets the store, as one argument of its own, where the environment
+// holds a key, and adds nothing where it holds none or an empty one.
+//
+// Mutation: drop the setting, set it with no key or for an empty one, or leave
+// it unquoted, and this goes red.
+func TestACodexPostureKeepsAKeyInMemoryUnderEveryShell(t *testing.T) {
+	t.Parallel()
+	script := `set -- ` + strings.Join(codexPosture(sandbox.RunRequest{}), " ") + `; printf '%s\n' "$@"`
+	for _, sh := range boxShellsHere(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			posture := func(env ...string) []string {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the case's own script
+				cmd.Env = append(env, "PATH="+os.Getenv("PATH"))
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the posture under %q: %v", env, err)
+				}
+				return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+			}
+			none := posture()
+			if slices.Contains(none, codexMemoryStore) {
+				t.Errorf("a run with no key keeps its sign-in in memory: %q", none)
+			}
+			if empty := posture(codexKeyEnv + "="); !slices.Equal(empty, none) {
+				t.Errorf("an empty key makes the posture %q, want %q", empty, none)
+			}
+			want := slices.Concat(none, []string{"-c", codexMemoryStore})
+			if keyed := posture(codexKeyEnv + "=a key"); !slices.Equal(keyed, want) {
+				t.Errorf("a key makes the posture %q, want %q", keyed, want)
+			}
+		})
 	}
 }
 
