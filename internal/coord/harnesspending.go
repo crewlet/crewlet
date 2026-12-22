@@ -1,0 +1,351 @@
+package coord
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
+)
+
+// THE HARNESS MEMORY THAT WAITS: what a run changed in its harness's own
+// memory, sealed, while no node can apply it to the executor log. Whichever
+// node next takes from or launches the seat applies what waits, oldest first.
+//
+// A RECORD IS A HEAD AND A BODY. The body is the engine's, sealed, and nothing
+// here reads it. The head is what a reader needs without it: whose capture it
+// is, how much waits, and every database the capture keeps in the object store
+// by reference, which the object collector reads (ADR-0206). The two land in
+// one write, so no body is stored whose objects nothing names.
+//
+// ITS OWN BUCKET, WITH NO AGE: the executor log would have an older data node
+// defer the record, and a run's row goes as the run finishes.
+
+// HarnessPendings is the captures that wait.
+type HarnessPendings interface {
+	// HarnessPendingHeads is the head of every capture that waits, by seat,
+	// then harness, then oldest first ([SortHarnessPending]). A head that is
+	// missing or does not read FAILS the call, never left out: the collector
+	// would delete the objects it names. One listed may be gone by its fetch.
+	HarnessPendingHeads(ctx context.Context) ([]HarnessPendingHead, error)
+	// SeatHarnessPendingHeads is [HarnessPendings.HarnessPendingHeads] of one
+	// seat, across its harnesses.
+	SeatHarnessPendingHeads(ctx context.Context, handle string) ([]HarnessPendingHead, error)
+	// HarnessPending is the capture filed under id, body and all, false where
+	// it no longer waits.
+	HarnessPending(ctx context.Context, id HarnessPendingID) (HarnessPending, bool, error)
+	// CreateHarnessPending files p where nothing waits under its id, reporting
+	// whether it did. After an error p may have been filed: asked again with
+	// the SAME id, false says it was.
+	CreateHarnessPending(ctx context.Context, p HarnessPending) (bool, error)
+	// UpdateHarnessPending writes p over its record at p.Version, answering
+	// the record's head as written and whether that version still held. A
+	// version of zero never holds.
+	UpdateHarnessPending(ctx context.Context, p HarnessPending) (HarnessPendingHead, bool, error)
+	// PurgeHarnessPending removes id's record at or below version, reporting
+	// whether it removed one: a newer record stays. It leaves no marker, and a
+	// store at its limit takes it.
+	PurgeHarnessPending(ctx context.Context, id HarnessPendingID, version uint64) (bool, error)
+	// HarnessPendingBytes is what the bucket stores now, on one replica, which
+	// the engine holds its bound on the company's waiting captures to.
+	HarnessPendingBytes(ctx context.Context) (int64, error)
+}
+
+// HarnessPendingClass is the key class the captures are filed under.
+const HarnessPendingClass = "harness_pending"
+
+// HarnessPendingVersion is the version of the record this build writes. A
+// reader meets a newer one in its head, which only ever grows fields, and
+// leaves the body alone ([HarnessPendingHead.Readable]).
+const HarnessPendingVersion = 1
+
+// The bounds on what waits.
+const (
+	// MaxHarnessPendingCaptures is the most captures of one seat and harness
+	// that wait: a day of turns that each write memory, at the thirty a day a
+	// seat is declared to run (internal/executordomain's
+	// LinearizableReadsPerSeatDay), rounded up to a power of two.
+	MaxHarnessPendingCaptures = 32
+
+	// MaxHarnessPendingSeatBytes is the most those captures store together:
+	// the widest one (4.4 MB) beside a day of the usual, 31 of 84 KiB (Claude
+	// Code's full index and a 4 KB note, sealed), is 7.1 MB.
+	MaxHarnessPendingSeatBytes = 8 << 20
+
+	// MaxHarnessPendingBytes is the most one record stores, head and body
+	// together. The widest is about 4.4 MB: a set at its two mebibytes sealed
+	// and encoded, 512 changes and the base each was made from, every path
+	// escaped sixfold (coordtest's WidestHarnessPending). The rest is room for
+	// fields. Under [MaxValueBytes], so a leaf's read carries it back.
+	MaxHarnessPendingBytes = 5 << 20
+
+	// MaxHarnessPendingHeadBytes is the most of that a head takes. The broker
+	// keeps a message's headers in 16 bits (64 KiB), the write's own beside
+	// it; the widest head, [MaxHarnessPendingDatabases] at their widest, is
+	// 44 KB.
+	MaxHarnessPendingHeadBytes = 48 << 10
+
+	// MaxHarnessPendingDatabases is the most databases one capture changes:
+	// what a head holds at the widest path, far past the two Codex keeps. A
+	// capture that changes more files the first and names the rest on its run.
+	MaxHarnessPendingDatabases = 64
+
+	// MaxHarnessPendingIDBytes bounds a turn's id, a launch's and an operation
+	// id, the longest a UUID and a name (internal/statelog's
+	// MaxCallerOpIDBytes).
+	MaxHarnessPendingIDBytes = 128
+
+	// MaxHarnessNameBytes and MaxHarnessPathBytes bound a harness's name and a
+	// kept file's path, internal/executorkeep's own bounds, which a test holds
+	// these to.
+	MaxHarnessNameBytes = 32
+	MaxHarnessPathBytes = 256
+)
+
+// maxHarnessPendingMillis is the last instant a key's thirteen digits hold, in
+// the year 2286.
+const maxHarnessPendingMillis = 9_999_999_999_999
+
+// HarnessPendingID names one capture that waits: its seat and harness, when it
+// was taken, and its operation id. TakenAt is kept to the millisecond.
+type HarnessPendingID struct {
+	Handle  string
+	Harness string
+	TakenAt time.Time
+	OpID    string
+}
+
+// HarnessPendingHead is what a waiting capture states without its body.
+type HarnessPendingHead struct {
+	// ID is the key's, never the wire's.
+	ID HarnessPendingID `json:"-"`
+	// V is the version of the record, its body's shape included.
+	V int `json:"v"`
+	// Turn and Launch are the run's that made the changes, so a record whose
+	// body this build cannot read is still settled on that run.
+	Turn   string `json:"turn"`
+	Launch string `json:"launch"`
+	// Changes is how many files the capture changes, databases included.
+	Changes int `json:"changes"`
+	// Bytes is the body's size, which the store states as it writes it.
+	Bytes int `json:"bytes"`
+	// Databases is every change of a database the capture holds. Always
+	// stated, empty where there is none: a head without it does not read.
+	Databases []HarnessPendingDatabase `json:"databases"`
+	// Version is the store's version of the record as it was read. Not on the
+	// wire.
+	Version uint64 `json:"-"`
+}
+
+// Readable reports whether this build reads the record's body.
+func (h HarnessPendingHead) Readable() bool { return h.V >= 1 && h.V <= HarnessPendingVersion }
+
+// HarnessPendingDatabase is one waiting change of a database: the object its
+// new content is sealed in, with that content's digest and size, or its
+// removal.
+type HarnessPendingDatabase struct {
+	Path    string       `json:"path" untrusted:"name"`
+	Digest  string       `json:"digest,omitempty"`
+	Size    int64        `json:"size,omitempty"`
+	Object  objstore.Key `json:"object,omitzero"`
+	Removed bool         `json:"removed,omitempty"`
+}
+
+// HarnessPending is one capture that waits, whole.
+type HarnessPending struct {
+	HarnessPendingHead
+	// Body is the capture, sealed by the engine.
+	Body []byte
+}
+
+// SortHarnessPending orders heads by seat, then harness, then the order their
+// captures were taken in: the order a seat's are applied in.
+func SortHarnessPending(heads []HarnessPendingHead) {
+	slices.SortFunc(heads, func(a, b HarnessPendingHead) int {
+		return cmp.Or(cmp.Compare(a.ID.Handle, b.ID.Handle), cmp.Compare(a.ID.Harness, b.ID.Harness),
+			a.ID.TakenAt.Compare(b.ID.TakenAt), cmp.Compare(a.ID.OpID, b.ID.OpID))
+	})
+}
+
+// HarnessPendingKey is id's key, its instant in milliseconds.
+func HarnessPendingKey(id HarnessPendingID) string {
+	return DocumentKey(HarnessPendingClass, id.Handle, id.Harness,
+		fmt.Sprintf("%013d", id.TakenAt.UnixMilli()), id.OpID)
+}
+
+// HarnessPendingIDOf is the id a key names, false for a key of another shape.
+func HarnessPendingIDOf(key string) (HarnessPendingID, bool) {
+	segs, ok := DocumentSegments(key)
+	if !ok || len(segs) != 5 || segs[0] != HarnessPendingClass {
+		return HarnessPendingID{}, false
+	}
+	ms, err := strconv.ParseInt(segs[3], 10, 64)
+	if err != nil {
+		return HarnessPendingID{}, false
+	}
+	id := HarnessPendingID{Handle: segs[1], Harness: segs[2], TakenAt: time.UnixMilli(ms).UTC(), OpID: segs[4]}
+	if id.Validate() != nil || HarnessPendingKey(id) != key {
+		return HarnessPendingID{}, false
+	}
+	return id, true
+}
+
+// Validate refuses an id no key is built from.
+func (id HarnessPendingID) Validate() error {
+	ms := id.TakenAt.UnixMilli()
+	switch {
+	case id.Handle == "" || !plainWithin(id.Handle, iam.MaxLogin):
+		return fmt.Errorf("coord: a waiting capture names its seat's handle, at most %d plain bytes", iam.MaxLogin)
+	case id.Harness == "" || !plainWithin(id.Harness, MaxHarnessNameBytes):
+		return fmt.Errorf("coord: a waiting capture names its harness, at most %d plain bytes", MaxHarnessNameBytes)
+	case ms <= 0 || ms > maxHarnessPendingMillis:
+		return fmt.Errorf("coord: a waiting capture was taken at %v, which its key does not hold", id.TakenAt)
+	case id.OpID == "" || !plainWithin(id.OpID, MaxHarnessPendingIDBytes):
+		return fmt.Errorf("coord: a waiting capture names its operation id, at most %d plain bytes",
+			MaxHarnessPendingIDBytes)
+	}
+	return nil
+}
+
+// EncodeHarnessPending is p's head as every backend stores it, its Bytes the
+// body's, or why p cannot be filed. A record past [MaxHarnessPendingBytes] is
+// [ErrValueTooLarge].
+func EncodeHarnessPending(p HarnessPending) (string, error) {
+	head := p.HarnessPendingHead
+	if err := head.ID.Validate(); err != nil {
+		return "", err
+	}
+	switch {
+	case head.V != HarnessPendingVersion:
+		return "", fmt.Errorf("coord: a waiting capture of version %d is not this build's to write, which writes %d",
+			head.V, HarnessPendingVersion)
+	case head.Turn == "" || !plainWithin(head.Turn, MaxHarnessPendingIDBytes),
+		head.Launch == "" || !plainWithin(head.Launch, MaxHarnessPendingIDBytes):
+		return "", fmt.Errorf("coord: a waiting capture names its turn and its launch, each at most %d plain bytes",
+			MaxHarnessPendingIDBytes)
+	case len(p.Body) == 0:
+		return "", errors.New("coord: a waiting capture has no body")
+	case len(head.Databases) > MaxHarnessPendingDatabases:
+		return "", fmt.Errorf("coord: a waiting capture changes %d databases, past the %d one names",
+			len(head.Databases), MaxHarnessPendingDatabases)
+	case head.Changes < 1 || head.Changes < len(head.Databases):
+		return "", fmt.Errorf("coord: a waiting capture of %d changes names %d databases", head.Changes,
+			len(head.Databases))
+	}
+	paths := make(map[string]bool, len(head.Databases))
+	for _, d := range head.Databases {
+		if err := d.write(); err != nil {
+			return "", err
+		}
+		if paths[d.Path] {
+			return "", fmt.Errorf("coord: a waiting capture changes the database %q twice", d.Path)
+		}
+		paths[d.Path] = true
+	}
+	if head.Databases == nil {
+		head.Databases = []HarnessPendingDatabase{}
+	}
+	head.Bytes = len(p.Body)
+	// NOT ESCAPED FOR HTML, so a path's byte takes two at most, and the widest
+	// head fits its header.
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(head); err != nil {
+		return "", fmt.Errorf("coord: encode a waiting capture's head: %w", err)
+	}
+	raw := string(bytes.TrimSpace(out.Bytes()))
+	key := HarnessPendingKey(head.ID)
+	if err := HoldValue(key+"'s head", len(raw), MaxHarnessPendingHeadBytes); err != nil {
+		return "", err
+	}
+	if err := HoldValue(key, len(raw)+len(p.Body), MaxHarnessPendingBytes); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+// write refuses a change of a database this build does not write.
+func (d HarnessPendingDatabase) write() error {
+	if len(d.Path) > MaxHarnessPathBytes || !utf8.ValidString(d.Path) || strings.ContainsFunc(d.Path, unicode.IsControl) {
+		return fmt.Errorf("coord: a waiting database's path %q is not text of at most %d bytes", d.Path,
+			MaxHarnessPathBytes)
+	}
+	return d.read()
+}
+
+// read refuses a change of a database that names neither an object nor a
+// removal, or both.
+func (d HarnessPendingDatabase) read() error {
+	switch {
+	case d.Path == "":
+		return errors.New("coord: a waiting database names no path")
+	case d.Removed && (!d.Object.IsZero() || d.Digest != "" || d.Size != 0):
+		return fmt.Errorf("coord: the waiting database %q is removed and names content", d.Path)
+	case !d.Removed && (d.Object.IsZero() || !objstore.Hash(d.Digest).Valid() || d.Size < 0):
+		return fmt.Errorf("coord: the waiting database %q names no object, digest and size, and is not removed", d.Path)
+	}
+	return nil
+}
+
+// DecodeHarnessPendingHead reads the head stored under id at version. A NEWER
+// build's reads too, by the fields this one knows; one that states no database
+// list, or a change of a database that is neither an object nor a removal, is
+// an error, since what it names cannot be told from nothing.
+func DecodeHarnessPendingHead(id HarnessPendingID, raw string, version uint64) (HarnessPendingHead, error) {
+	unread := func(err error) error {
+		return fmt.Errorf("coord: the head of the harness memory waiting under %s does not read: %w",
+			HarnessPendingKey(id), err)
+	}
+	if raw == "" {
+		return HarnessPendingHead{}, unread(errors.New("it has none"))
+	}
+	var head HarnessPendingHead
+	if err := json.Unmarshal([]byte(raw), &head); err != nil {
+		return HarnessPendingHead{}, unread(err)
+	}
+	if head.V < 1 {
+		return HarnessPendingHead{}, unread(errors.New("it states no version"))
+	}
+	if head.Databases == nil {
+		return HarnessPendingHead{}, unread(errors.New("it does not say which databases wait"))
+	}
+	for _, d := range head.Databases {
+		if err := d.read(); err != nil {
+			return HarnessPendingHead{}, unread(err)
+		}
+	}
+	// TO THE MILLISECOND ITS KEY KEEPS, whatever instant the caller named it by.
+	id.TakenAt = time.UnixMilli(id.TakenAt.UnixMilli()).UTC()
+	head.ID, head.Version = id, version
+	return head, nil
+}
+
+// HarnessPendingObjects lists every object a waiting capture names: what the
+// object collector keeps (ADR-0206). An unread store or head raises, never
+// answering no objects.
+func HarnessPendingObjects(ctx context.Context, pending HarnessPendings) ([]objstore.Key, error) {
+	heads, err := pending.HarnessPendingHeads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var keys []objstore.Key
+	for _, h := range heads {
+		for _, d := range h.Databases {
+			if !d.Removed {
+				keys = append(keys, d.Object)
+			}
+		}
+	}
+	return keys, nil
+}

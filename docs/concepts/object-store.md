@@ -296,7 +296,7 @@ The first derived rows are Gitlet's too: `code_layer_parts`, the stored bytes of
 
 ### Named by a job's record
 
-A short-lived job's output is named by the job's record in the [coordination store](coordination.md), not by a row: a company export's archive is cut into parts, and its `company_export` record names them. The collector reads those records beside the tables: a part is kept while a record names it and goes at the first pass after none does. It is never audited, carried by a backup, counted against the [storage limit](#the-companys-storage-limit) or copied by a [move to a bucket](#moving-the-files-to-a-bucket), since the company can ask for the job again. Records that cannot be read fail the pass, which deletes nothing ([ADR-0206](../../adr/0206-a-short-lived-jobs-objects-are-named-by-its-coordination-record.md)).
+A short-lived job's output is named by the job's record in the [coordination store](coordination.md), not by a row: a company export's archive is cut into parts, and its `company_export` record names them. So is a database in a harness memory that waits for a node able to apply it, by its `harness_pending` record. The collector reads those records once a pass, before the tables: an object is kept while a record names it and goes at the first pass after neither a record nor a row does. It is never audited, carried by a backup, counted against the [storage limit](#the-companys-storage-limit) or copied by a [move to a bucket](#moving-the-files-to-a-bucket), since the company can ask for the job again and a waiting database becomes its row's. Records that cannot be read fail the pass, which deletes nothing ([ADR-0206](../../adr/0206-a-short-lived-jobs-objects-are-named-by-its-coordination-record.md)).
 
 ### Unfinished uploads
 

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -456,6 +457,75 @@ func collectionRecorded(t *testing.T, fleet *coordmemory.Fleet) (CollectionRepor
 		t.Fatal(err)
 	}
 	return r, found
+}
+
+// silentPending is a coordination store whose waiting harness memory does not
+// list, everything else answering.
+type silentPending struct{ coordinationStore }
+
+// coordinationStore is [coord.Fleet] under a name of its own: embedded as
+// Fleet, the field would hide the interface's method of that name.
+type coordinationStore interface{ coord.Fleet }
+
+func (silentPending) HarnessPendingHeads(context.Context) ([]coord.HarnessPendingHead, error) {
+	return nil, coord.ErrUnavailable
+}
+
+// A DATABASE A WAITING HARNESS MEMORY NAMES OUTLIVES THE GRACE while it waits,
+// goes at the first pass after its record does, and no pass deletes anything
+// while the records cannot be read: an unread one may name any object.
+//
+// Mutation: leave the waiting harness memory out of objectRecords, or answer a
+// failed listing with no keys, and this is red.
+func TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits(t *testing.T) {
+	t.Parallel()
+	then := time.Now().Add(-2 * collect.PendingGrace)
+	backend := memobj.NewAt(func() time.Time { return then })
+	database := objstore.KeyAt(then)
+	if err := backend.Put(t.Context(), database.Name(), strings.NewReader("a sealed database"),
+		objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	e, _, fleet := collectorNodeOn(t, &namedNothing{}, backend)
+	p := coord.HarnessPending{HarnessPendingHead: coord.HarnessPendingHead{
+		ID: coord.HarnessPendingID{Handle: "ada", Harness: "codex", TakenAt: then, OpID: "op-1"},
+		V:  coord.HarnessPendingVersion, Turn: "turn-1", Launch: "launch-1", Changes: 1,
+		Databases: []coord.HarnessPendingDatabase{{Path: "memories.sqlite", Digest: strings.Repeat("a", 64),
+			Size: 17, Object: database}}}, Body: []byte("sealed")}
+	if created, err := fleet.CreateHarnessPending(t.Context(), p); err != nil || !created {
+		t.Fatalf("file the capture = (%v, %v), want filed", created, err)
+	}
+	pass := func(store coord.Fleet) (collect.CollectionReport, error) {
+		t.Helper()
+		e.backends.Fleet = store
+		records, err := e.objectRecords()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := collect.New(collect.Options{Store: e.objects.store,
+			References: append(collect.References{&namedNothing{}}, records...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Collect(t.Context())
+	}
+
+	if r, err := pass(fleet); err != nil || r.Deleted != 0 || r.Referenced != 1 {
+		t.Fatalf("a pass while the capture waits = %+v, %v; want its database kept", r, err)
+	}
+	if r, err := pass(silentPending{coordinationStore: fleet}); err == nil || r.Deleted != 0 {
+		t.Fatalf("a pass over a store that does not answer = %+v, %v; want it failed, deleting nothing", r, err)
+	}
+	held, found, err := fleet.HarnessPending(t.Context(), p.ID)
+	if err != nil || !found {
+		t.Fatalf("read the capture = (%v, %v), want it", found, err)
+	}
+	if removed, err := fleet.PurgeHarnessPending(t.Context(), p.ID, held.Version); err != nil || !removed {
+		t.Fatalf("purge the capture = (%v, %v), want it removed", removed, err)
+	}
+	if r, err := pass(fleet); err != nil || r.Deleted != 1 {
+		t.Fatalf("the pass after the capture went = %+v, %v; want its database deleted", r, err)
+	}
 }
 
 // EACH TURN RUNS AT MOST ONE PASS, the one due, and RECORDS it where every
