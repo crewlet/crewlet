@@ -466,25 +466,44 @@ func (s *KeptStep) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// RunLeftOut is what a take of a run's harness memory left out, as the run's
-// row carries it. NO EXTRA OF ITS OWN: its files are executorkeep's, compared
-// by value, and the section is only ever replaced whole. So one read from the
-// row holding more than this build knows, at any depth, is written back as it
-// was read.
+// RunLeftOut is what a take of a run's harness memory left out, and the
+// operation the take was applied under, as the run's row carries them: a take
+// that waited settles its own word by it ([PendingStore.SettleMemoryTake]). NO
+// EXTRA OF ITS OWN: its files are executorkeep's, compared by value, and the
+// section is only ever replaced whole. So one read from the row holding more
+// than this build knows, at any depth, is written back as it was read.
 type RunLeftOut struct {
-	left executorkeep.LeftOuts
+	take leftOutTake
 	wire json.RawMessage
 }
 
-// NewRunLeftOut is left as a run's row carries it.
-func NewRunLeftOut(left executorkeep.LeftOuts) *RunLeftOut { return &RunLeftOut{left: left} }
+// leftOutTake is a [RunLeftOut] on the wire. OpID is empty on a row an older
+// build wrote, whose word nothing settles.
+type leftOutTake struct {
+	OpID string `json:"op_id,omitempty"`
+	executorkeep.LeftOuts
+}
+
+// NewRunLeftOut is what the take applied under opID left out, as a run's row
+// carries it.
+func NewRunLeftOut(opID string, left executorkeep.LeftOuts) *RunLeftOut {
+	return &RunLeftOut{take: leftOutTake{OpID: opID, LeftOuts: left}}
+}
+
+// OpID is the operation of the take whose word l is, "" for none.
+func (l *RunLeftOut) OpID() string {
+	if l == nil {
+		return ""
+	}
+	return l.take.OpID
+}
 
 // LeftOuts is what was left out, nil for a run whose take left nothing out.
 func (l *RunLeftOut) LeftOuts() *executorkeep.LeftOuts {
 	if l == nil {
 		return nil
 	}
-	left := l.left
+	left := l.take.LeftOuts
 	return &left
 }
 
@@ -494,17 +513,17 @@ func (l RunLeftOut) MarshalJSON() ([]byte, error) {
 	if l.wire != nil {
 		return l.wire, nil
 	}
-	return json.Marshal(l.left)
+	return json.Marshal(l.take)
 }
 
 // UnmarshalJSON reads the section, keeping it as it came where this build
 // would write it otherwise.
 func (l *RunLeftOut) UnmarshalJSON(raw []byte) error {
 	var read RunLeftOut
-	if err := json.Unmarshal(raw, &read.left); err != nil {
+	if err := json.Unmarshal(raw, &read.take); err != nil {
 		return err
 	}
-	own, err := json.Marshal(read.left)
+	own, err := json.Marshal(read.take)
 	if err != nil {
 		return err
 	}

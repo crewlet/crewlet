@@ -1669,6 +1669,7 @@ type Fleet interface {
 	Fires
 	Rebases
 	SandboxRuns
+	HarnessPendings
 	Secrets
 	Integrations
 	AtlasSources

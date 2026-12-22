@@ -276,8 +276,9 @@ type mediaAnswer struct {
 
 	// harness is whether every log reader reads a record of a seat's
 	// harness files (executordomain.HarnessRecordVersion), which a take of
-	// its memory is applied only beside (harnessmemory.go).
-	harness harnessReaders
+	// its memory is applied only beside (harnessmemory.go), and late the same
+	// of a late apply's (executordomain.HarnessLateRecordVersion).
+	harness, late harnessReaders
 }
 
 // harnessReaders is the media gate's three-valued answer for a record of a
@@ -353,17 +354,21 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
 	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
-	harness := harnessReaders{reads: true}
-	if node, version, ok := firstBelow(readers, 1, executordomain.HarnessRecordVersion); ok {
-		harness = harnessReaders{below: fmt.Sprintf("node %s reads the executor log to record version %d, "+
-			"below the %d a seat's harness files are recorded at", node, version, executordomain.HarnessRecordVersion)}
-	} else if node, _, ok := firstBelow(readers, 0, 1); ok {
-		harness = harnessReaders{unread: fmt.Sprintf("node %s has not said which record version it reads on "+
-			"the executor log", node)}
+	harness := func(want int, record string) harnessReaders {
+		if node, version, ok := firstBelow(readers, 1, want); ok {
+			return harnessReaders{below: fmt.Sprintf("node %s reads the executor log to record version %d, "+
+				"below the %d %s recorded at", node, version, want, record)}
+		}
+		if node, _, ok := firstBelow(readers, 0, 1); ok {
+			return harnessReaders{unread: fmt.Sprintf("node %s has not said which record version it reads on "+
+				"the executor log", node)}
+		}
+		return harnessReaders{reads: true}
 	}
 	answer := func(a mediaAnswer) mediaAnswer {
 		a.plain, a.keptOn, a.boxArchive, a.shed = !plainBelow, !keptOnBelow, !boxArchiveBelow, !shedBelow
-		a.harness = harness
+		a.harness = harness(executordomain.HarnessRecordVersion, "a seat's harness files are")
+		a.late = harness(executordomain.HarnessLateRecordVersion, "harness memory that waited is")
 		return a
 	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {

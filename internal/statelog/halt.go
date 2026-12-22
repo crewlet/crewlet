@@ -60,12 +60,22 @@ const (
 	// keeps failing to find out whether a snapshot is coming
 	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
 	StopNotAsked StopCause = "not_asked"
+
+	// StopUndecided is a log a peer re-anchored past the rows, while the rows hold
+	// what another log lost and nobody has given that up: the snapshot this node
+	// would adopt replaces both ([Runner.SnapshotKeptOut]).
+	StopUndecided StopCause = "undecided"
+
+	// StopUndecidedRebuilt is [StopUndecided] on a log that was rebuilt under the
+	// rows too, for [StopNoDonorRebuilt]'s reason: here this node can't choose its
+	// own rows.
+	StopUndecidedRebuilt StopCause = "undecided_rebuilt"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
-	StopNotInstalled, StopNotAsked}
+	StopNotInstalled, StopNotAsked, StopUndecided, StopUndecidedRebuilt}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -76,7 +86,7 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 func (c StopCause) anotherHistory() bool {
 	switch c {
 	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
-		StopNotAsked:
+		StopNotAsked, StopUndecided, StopUndecidedRebuilt:
 		return true
 	}
 	return false
@@ -110,6 +120,14 @@ const reanchorOwn = "Each data node re-anchors its own copy of this log. Run her
 const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
 	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
 
+// undecidedWhat and keepPeers open the two undecided stops: what happened, and how
+// to choose the peer's rows, which is the same over a rebuilt log.
+const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
+	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which that log lost"
+const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
+	"names, or, where the peer has nothing to re-anchor, stop this node, move its replicated database aside " +
+	"and start it: it adopts the peer's. "
+
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.
 var stopWords = map[StopCause][2]string{
@@ -139,7 +157,8 @@ var stopWords = map[StopCause][2]string{
 		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
 		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
 		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
-		"that takes none. If the peer is gone for good, evict " +
+		"that takes none. Where two nodes each re-anchored a log, neither can adopt from the other: evict " +
+		"the one whose newer rows you give up. If the peer is gone for good, evict " +
 		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
 		"`crewlet retention reanchor -stream %s`"},
 	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
@@ -157,7 +176,16 @@ var stopWords = map[StopCause][2]string{
 		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
 		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
 		"the snapshot by itself"},
+	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer, evict it here " +
+		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
+		"this node names: `crewlet retention reanchor -stream %s`"},
+	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers +
+		"This node's can't go on while a node holds the generation the peer opened. If no live node does, " +
+		rebuiltRemedy},
 }
+
+// overRebuilt is the cause a passed log's becomes where the log was rebuilt too.
+var overRebuilt = map[StopCause]StopCause{StopNoDonor: StopNoDonorRebuilt, StopUndecided: StopUndecidedRebuilt}
 
 // stopError is a stop that says its cause. Its text is the error's own.
 type stopError struct {
@@ -193,6 +221,9 @@ type Halt struct {
 	Cause StopCause
 	At    Position
 
+	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over.
+	Kept string
+
 	// EachOwn is a log every data node keeps its own copy of, so each
 	// re-anchors it ([Domain.ClaimsIdentity] false).
 	EachOwn bool
@@ -209,7 +240,8 @@ func (h Halt) said() string {
 	if h.EachOwn {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
-	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At, words[0],
+	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
+		strings.ReplaceAll(words[0], "{kept}", h.Kept),
 		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
@@ -238,10 +270,12 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 			return halt(StopPassed), true
 		}
 		cause := r.passed.waitsOver(now)
-		if cause == StopNoDonor && r.foreign != nil {
-			cause = StopNoDonorRebuilt
+		if rebuilt, differs := overRebuilt[cause]; differs && r.foreign != nil {
+			cause = rebuilt
 		}
-		return halt(cause), cause != ""
+		waiting := halt(cause)
+		waiting.Kept = r.passed.kept
+		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true
 	}

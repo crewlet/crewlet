@@ -23,11 +23,34 @@ var (
 	ErrStaleCapture = errors.New("executordomain: a newer capture of the turn is " +
 		"already recorded")
 
-	// ErrUploadStale reports a capture whose object was minted longer than
-	// objstore.RecordWithin before the capture was decided: the collector
-	// may already be reclaiming it, so it is never named. Upload it again.
-	ErrUploadStale = errors.New("executordomain: the session's object is too old " +
+	// ErrUploadStale reports a write naming an object (a session's, a sealed
+	// box's, a harness file's) minted longer than objstore.RecordWithin before
+	// it was decided: the collector may already be reclaiming it, so it is
+	// never named. Upload it again.
+	ErrUploadStale = errors.New("executordomain: an uploaded object is too old " +
 		"to name")
+
+	// ErrUnknownFormat reports a capture of a harness's files naming a file's
+	// format or kind, or an author's kind, this node's build does not know. A
+	// NEWER BUILD'S, SO NO REFUSAL FOR GOOD: the same capture asked of a node of
+	// that build, or of this one once upgraded, lands, so a caller keeps it and
+	// asks again, where [ErrInvalid] says no later try would.
+	ErrUnknownFormat = errors.New("executordomain: the capture names a format or kind this " +
+		"node's build does not know, so it waits for a node that does")
+
+	// ErrObjectNotHeld reports a harness write whose record would name an object
+	// this node's object store holds no bytes of yet: naming it would replace a
+	// good stored copy with one nobody can open. Nothing was written, and the
+	// same write lands once the store holds it (a copy between stores still
+	// under way, or a node of the right one).
+	ErrObjectNotHeld = errors.New("executordomain: this node's object store does not hold " +
+		"an object the write names yet")
+
+	// ErrSeatRemoved reports a late apply of a harness's files whose job
+	// started before its seat was last removed ([HarnessTurn.FiledAt]): a new seat
+	// of the same handle is not given the old one's memory. No later try lands.
+	ErrSeatRemoved = errors.New("executordomain: the seat was removed after the " +
+		"job started")
 
 	// ErrOverBudget reports a capture the seat's byte budget cannot hold even
 	// with every ended session no live turn holds as its base released: the

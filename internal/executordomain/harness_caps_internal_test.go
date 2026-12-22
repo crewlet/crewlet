@@ -72,9 +72,10 @@ func TestARecordChangingOneFileKeepsItInlineToTheBound(t *testing.T) {
 // ONE HARNESS'S SET AT EVERY CAP IS ONE READ ANSWER: a launch restores a set
 // with one read, which a node holding no data takes through the estate router
 // as one reply of at most statelog.AnswerBytes. Every file's path, entries,
-// writer and provenance and the left-out files at their caps, half of the files
-// stores at the stores' bound, which the answer names and never holds, and the
-// text at the set's. Mutation: raise HarnessSetMaxBytes to 4 MiB,
+// writer and provenance at their caps, half of the files stores at the stores'
+// bound, which the answer names and never holds, and the text at the set's.
+// What its takes left out is no part of it (estate's page is the one that
+// carries those). Mutation: raise HarnessSetMaxBytes to 4 MiB,
 // HarnessSetMaxFiles to 4,096 or TurnAuthorsMax to 64, and the set no longer
 // fits.
 func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
@@ -106,8 +107,7 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 		f.Entries = append(f.Entries, HarnessEntry{Key: fmt.Sprintf("%064d", i), Turn: turn.Turn,
 			Provenance: &turn})
 	}
-	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files,
-		LeftOut: &HarnessLeftOut{Turn: turn.Turn, At: monday, LeftOuts: worstLeftOut()}}
+	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files}
 	if set.Bytes() > executorkeep.HarnessSetMaxBytes {
 		t.Fatalf("the premise: the worst set keeps %d bytes, past its bound", set.Bytes())
 	}

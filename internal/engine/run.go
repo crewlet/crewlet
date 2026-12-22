@@ -260,7 +260,7 @@ type Engine struct {
 	// keyMint keeps two goroutines from minting one company key at once, and
 	// personBlinds is the identity estate's blinder once resolved. See
 	// companykeys.go.
-	keyMint      mintGate
+	keyMint      ctxGate
 	personBlinds personBlinds
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
@@ -1073,6 +1073,18 @@ type Engine struct {
 	// the embedding duty's reason; armed only where the runtime hosts code and
 	// the node publishes; reads the epoch's retention per pass.
 	codeRetention *codeRetentionDuty
+
+	// harnessFiling is held while a take files harness memory to wait
+	// ([harnessPending.file]).
+	harnessFiling ctxGate
+
+	// harnessSwept is when a sweep last came to each set of what waits
+	// ([harnessPending.sweep]).
+	harnessSwept harnessSweepTurn
+
+	// harnessWaiting is this node's last sample of the harness memory that
+	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
+	harnessWaiting atomic.Pointer[harnessPendingSample]
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.

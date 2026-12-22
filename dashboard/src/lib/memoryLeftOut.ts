@@ -1,7 +1,7 @@
 /**
  * Why a take of a seat's harness memory left a file out, in a reader's words:
  * shared by a run's rail (what its take left out) and the seat's Memory tab
- * (what the set's newest apply left out, kept on the log).
+ * (what the set's takes left out, kept on the log).
  */
 
 import type { HarnessLeftOutWhy } from "~/contract/harnessMemory.ts";
@@ -16,8 +16,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   no_room: "the object store had no room",
   delivered: "among the launch's or its harness's own files, never kept as the seat's",
   unbased: "its box no longer said what it was given",
-  unapplied: "no data node could apply it yet",
-  readers_unknown: "which version every data node reads could not be told",
+  unapplied: "it could not be applied and will not be, so the stored copy stands",
+  pending: "waiting for a data node that can apply it",
   still_running: "the harness was still running when it was read",
   unkeyed:
     "its harness names it after the box's path in a way not measured for that path or for the harness's release",
@@ -44,7 +44,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   not_restored:
     "a database the launch could not write into the box, so the seat's stored copy stands",
   changed_meanwhile:
-    "changed or deleted by another turn or a person while this one ran, and theirs stands",
+    "another run or a person changed or deleted it, or wrote the index line that names it, first, so this run's change to it is not kept",
   removal_held:
     "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
   state_file:
