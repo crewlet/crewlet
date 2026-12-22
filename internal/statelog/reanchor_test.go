@@ -269,6 +269,32 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	}
 }
 
+// A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a
+// node away while it was trimmed has nothing to re-anchor either, and is told why.
+//
+// Mutation: promise it to every node, or to none.
+func TestTheRefusalPromisesNoRecordTheLogMayHaveRemoved(t *testing.T) {
+	t.Parallel()
+	const all, some = "It still holds every record the rows are missing", "It may no longer hold every record the rows are missing"
+	in := reanchorInputs()
+	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
+	in.LastSeq = in.Position + 50
+	for name, tc := range map[string]struct {
+		first     uint64
+		says, not string
+	}{
+		"it starts at the next record": {first: in.Position + 1, says: all, not: some},
+		"it starts one further on":     {first: in.Position + 2, says: some, not: all},
+	} {
+		in.FirstSeq = tc.first
+		_, err := statelog.PermitReanchor(in, confirmed())
+		said, _ := statelog.Tell(err)
+		if !strings.Contains(said, "nothing to re-anchor") || !strings.Contains(said, tc.says) || strings.Contains(said, tc.not) {
+			t.Errorf("%s: the refusal says %q, want %q and not %q", name, said, tc.says, tc.not)
+		}
+	}
+}
+
 // A REANCHOR THAT WOULD SPLIT THE FLEET IS REFUSED, FORCED OR NOT, and says what to
 // do instead by whether the peer has this log to re-anchor.
 //

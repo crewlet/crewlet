@@ -435,11 +435,16 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		onward = fmt.Sprintf("%s re-anchored it past this node. Adopt %s instead, "+
 			"or evict a peer that's gone for good (%s) and re-run", have, snapshot, evict)
 	}
+	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed.
+	holds := "on the record the checkpoint names. It still holds every record the rows are missing"
+	if !Replayable(in.Position, in.FirstSeq) {
+		holds = fmt.Sprintf("but starts at %d, past the next record. It may no longer hold every record "+
+			"the rows are missing, and a reanchor brings none of them back", in.FirstSeq)
+	}
 	return "", 0, refuseReanchor("%s is the stream this node's rows are keyed "+
 		"to (created %s) and it ends at %d, at or past this node's checkpoint "+
-		"at %d, on the record the checkpoint names. It still holds every record "+
-		"the rows are missing, so there's nothing to re-anchor: %s",
-		in.Stream, ConfirmationOf(in.StreamCreatedAt), in.LastSeq, in.Position, onward)
+		"at %d, %s, so there's nothing to re-anchor: %s",
+		in.Stream, ConfirmationOf(in.StreamCreatedAt), in.LastSeq, in.Position, holds, onward)
 }
 
 // reanchoredPast names the peers that re-anchored a log past this node, as the
