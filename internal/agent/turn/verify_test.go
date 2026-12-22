@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1067,5 +1068,28 @@ func TestAMeetsAnswerIsAMeetToolsCallNeverADelivery(t *testing.T) {
 	}
 	if turn.DeliveredTo(spoke, s, turn.ToolReply("")) || turn.Answered(spoke, s, turn.ToolReply("")) {
 		t.Error("speak_in_meet delivered an assignment")
+	}
+}
+
+// WHICH ANSWERS EACH ROUND DELIVERED, judged where each is owed: a round that was
+// sent back keeps the answer it gave, a failed post answers nobody, an answer owed
+// anywhere is given by any delivery, and rounds folded into a span stand at their
+// first.
+//
+// Mutations: read the last round alone, or place a span at its last round, and a
+// row below reads otherwise.
+func TestEachRoundsAnswersAreKeptByRound(t *testing.T) {
+	t.Parallel()
+	s := turn.Surface{Catalogue: []string{"slack_post", "jira_comment"},
+		Deliveries: map[string]string{"slack_post": "slack", "jira_comment": "jira"}}
+	owes := turn.ToolReply("slack").With(turn.ToolReply("jira"))
+	post, comment := ledger.Call{Name: "slack_post"}, ledger.Call{Name: "jira_comment"}
+	failed := ledger.Call{Name: "jira_comment", Failed: true}
+	got := turn.AnswersOf([]ledger.Iteration{{Iteration: 1, Through: 2, Calls: []ledger.Call{post}},
+		{Iteration: 3, Calls: []ledger.Call{failed}}}, 4, turn.Work{Calls: []ledger.Call{comment}}, s, owes)
+	want := []turn.RoundAnswers{{Round: 1, Answers: []turn.Reply{turn.ToolReply("slack"), turn.ToolReply("")}},
+		{Round: 4, Answers: []turn.Reply{turn.ToolReply("jira"), turn.ToolReply("")}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the rounds answered %+v, want %+v", got, want)
 	}
 }

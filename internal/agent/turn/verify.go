@@ -221,6 +221,44 @@ func (r Reply) Unanswered(calls []ledger.Call, s Surface) (Reply, bool) {
 	return Reply{}, false
 }
 
+// RoundAnswers is the answers one round of a turn delivered, of those it owes.
+type RoundAnswers struct {
+	Round   int
+	Answers []Reply
+}
+
+// AnswersOf is which answers reply owes each of a turn's rounds delivered: its
+// closed ones, then round, whose work is w; a round that delivered none is left
+// out. A SPAN OF ROUNDS a park folded together ([ledger.Iteration.Through])
+// stands at its first, so its calls never answer a message read inside it.
+func AnswersOf(closed []ledger.Iteration, round int, w Work, s Surface, reply Reply) []RoundAnswers {
+	var out []RoundAnswers
+	add := func(round int, calls []ledger.Call) {
+		if answers := answersIn(calls, w, s, reply); len(answers) > 0 {
+			out = append(out, RoundAnswers{Round: round, Answers: answers})
+		}
+	}
+	for _, it := range closed {
+		add(it.Iteration, append(slices.Clip(it.Calls), ledger.Called(it.Elided)...))
+	}
+	add(round, w.Called())
+	return out
+}
+
+// answersIn is every answer reply owes that calls delivered where it is owed
+// ([deliveredOn]), an item's only where w found it answered typed. AN ANSWER
+// OWED ANYWHERE is judged too, though reply holds none beside an answer on a
+// surface ([Reply.With]): a writer owed one is answered by any delivery.
+func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []Reply {
+	var out []Reply
+	for _, one := range append(reply.Owed(), ToolReply("")) {
+		if deliveredOn(calls, s, one) && !UntypedPickup(w, one) && !slices.ContainsFunc(out, one.Equal) {
+			out = append(out, one)
+		}
+	}
+	return out
+}
+
 // itemMark separates a pickup's item from the rest of a stored obligation. An
 // older build reads `tool@<id>` as a kind it does not know and refuses the
 // resume, so the completion goes back for a build that holds the turn to it.
