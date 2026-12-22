@@ -20,6 +20,10 @@ import (
 // undecided is what this node's rows hold of each log that claims identity and
 // the log lost, on a log no peer re-anchored past these rows. An unread log or
 // estate is an error: unread is not "nothing is lost".
+//
+// The other two logs keep nothing waiting, since what is lost of them comes back:
+// a missing vector is computed again, and a usage day is published again after an
+// adoption ([usage.Publisher.RowsReplaced]).
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,
 	want statelog.OfferRequest, fleet map[string]uint32) ([]statelog.LostRows, error) {
 

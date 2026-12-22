@@ -888,7 +888,9 @@ that node publishes every day its event log still holds again, under operation
 ids no copy from before the rise carries (the broker's duplicate window would
 otherwise collapse them onto the copy that was skipped), and logs
 `usage_republish_started`, then `usage_republish_settled`; see [Retention §
-Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log).
+Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log). A node that
+adopts a peer's snapshot does the same for its own days, which the donor's rows can
+lack where the log lost them.
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.
