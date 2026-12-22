@@ -22,8 +22,9 @@ import (
 // that reads it: every node takes a turn at what has waited [harnessPendingTurnAge]
 // ([harnessPending.turn]). One that no live node opens would hold up all its seat
 // learns next, so where a take of its own seat would be refused behind it, at
-// either bound, it ends ([harnessPending.makeRoom]). NEVER ANOTHER SEAT'S: one
-// with nothing ahead of it applies at once and asks for no room.
+// either bound, it ends, and what it held up is applied ([harnessPending.makeRoom]).
+// NEVER ANOTHER SEAT'S: one with nothing ahead of it applies at once and asks for no
+// room.
 
 const (
 	// harnessPendingTurnAge is how long a set's oldest waits before nodes that do
@@ -171,70 +172,94 @@ func (p harnessPending) findOrphans(ctx context.Context, old []coord.HarnessPend
 	return err
 }
 
-// errNoRoomToMake is that ending what may be ended would not let the capture in.
+// errNoRoomToMake is that none of what waits may end, or that ending it would let
+// nothing in.
 var errNoRoomToMake = errors.New("engine: no more of the seat's waiting harness memory may end for it")
 
-// makeRoom ends the fewest of the oldest that wait of c's own seat and harness that
-// let c wait too, where file refused it as full says, or none and why. NONE ENDS
-// FOR NOTHING: each that must may end ([harnessPending.lost]), and is counted
-// before the first does. Nor does one for a c that changes nothing. Asked only
-// where a drain has found that every node reads what an end writes.
-func (p harnessPending) makeRoom(ctx context.Context, c sandbox.MemoryCapture, full *pendingFull) error {
+// makeRoom ends what holds up c's own seat and harness ([harnessPending.inTheWay]),
+// where file refused c as full says, and answers how many it ended: its caller then
+// drains again. EACH IS ASKED ABOUT AGAIN BEFORE IT ENDS, and the rest left where
+// one no longer may: a node holding its key may have come back since. None ends for
+// a c that changes nothing. Asked only where a drain has found that every node reads
+// what an end writes.
+func (p harnessPending) makeRoom(ctx context.Context, c sandbox.MemoryCapture, full *pendingFull) (int, error) {
 	if len(c.Changes) == 0 {
-		return errNoRoomToMake
+		return 0, errNoRoomToMake
 	}
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingWait)
 	defer cancel()
 	heads, err := p.waiting(ctx, c.Handle, c.Harness)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	n := 0
-	for ; !full.freed(heads[:n]); n++ {
-		if n == len(heads) {
-			return errNoRoomToMake
+	nodes, err := p.nodes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	lost, err := p.inTheWay(ctx, heads, nodes, full)
+	if err != nil || len(lost) == 0 {
+		return 0, cmp.Or(err, errNoRoomToMake)
+	}
+	for i, h := range lost {
+		if i > 0 {
+			if nodes, err = p.nodes(ctx); err != nil || !orphaned(h, nodes) {
+				return i, cmp.Or(err, errNoRoomToMake)
+			}
 		}
-	}
-	end := heads[:n]
-	if lost, err := p.lost(ctx, end); err != nil || !lost {
-		return cmp.Or(err, errNoRoomToMake)
-	}
-	for _, h := range end {
 		ended, err := p.drop(ctx, h, nil, fmt.Sprintf("a bound on what waits is reached and no live node opens it: %v",
 			opensHere(p.cipher(), h)))
 		if err == nil {
 			err = p.settle(ctx, h, ended)
 		}
 		if err != nil {
-			return err
+			return i, err
 		}
 	}
-	return nil
+	return len(lost), nil
 }
 
-// lost reports whether every one of heads may end: past [harnessPendingOrphan],
-// found by this node's turns to be opened by no live node for
-// [harnessPendingOrphanStood], and still so, its run marked by its take, since one
-// that is not stays filed once ended ([harnessPending.settle]). THE NODES ARE ASKED
-// AGAIN, as they end: one holding a key may have come back since the last turn.
-func (p harnessPending) lost(ctx context.Context, heads []coord.HarnessPendingHead) (bool, error) {
+// inTheWay is which of heads, a seat's captures of one harness oldest first, end so
+// that something gets in: the capture full refused, or what waits behind them. From
+// the oldest, one that opens here is out of the way without an end, the next drain's
+// to apply; one that is lost ends; any other stops the count. AS FEW AS LET THE NEW
+// ONE IN, which it is with all of them out of the way, whatever its size: nothing is
+// ahead of it then. Where the count stops short of that, those end that one a node
+// opens waits behind, here or elsewhere, and none for the sake of one nobody opens.
+//
+// LOST is past [harnessPendingOrphan], opened by none of nodes, found so by this
+// node's turns for [harnessPendingOrphanStood], and its run marked by its take: one
+// that is not stays filed once ended ([harnessPending.settle]), and so does one that
+// opens here, whose bytes then free nothing yet.
+func (p harnessPending) inTheWay(ctx context.Context, heads []coord.HarnessPendingHead,
+	nodes map[string]*coord.HarnessReads, full *pendingFull) ([]coord.HarnessPendingHead, error) {
+
 	now, cipher := p.writes.now(), p.cipher()
+	var lost, gone []coord.HarnessPendingHead
+	release := 0 // how many of lost hold up one that a node opens
 	for _, h := range heads {
-		if now.Sub(h.ID.TakenAt) <= harnessPendingOrphan ||
-			p.orphans.stood(h.ID.OpID, now) < harnessPendingOrphanStood || opensHere(cipher, h) == nil {
-			return false, nil
+		here := opensHere(cipher, h) == nil
+		if !here && !orphaned(h, nodes) {
+			return lost, nil
+		}
+		_, marked, err := p.row(ctx, h)
+		switch {
+		case err != nil:
+			return nil, err
+		case here:
+			if release = len(lost); !marked {
+				continue
+			}
+		case !marked || now.Sub(h.ID.TakenAt) <= harnessPendingOrphan ||
+			p.orphans.stood(h.ID.OpID, now) < harnessPendingOrphanStood:
+			return lost[:release], nil
+		default:
+			lost = append(lost, h)
+		}
+		if gone = append(gone, h); full.freed(gone) {
+			return lost, nil
 		}
 	}
-	for _, h := range heads {
-		if _, marked, err := p.row(ctx, h); err != nil || !marked {
-			return false, err
-		}
-	}
-	nodes, err := p.nodes(ctx)
-	if err != nil {
-		return false, err
-	}
-	return !slices.ContainsFunc(heads, func(h coord.HarnessPendingHead) bool { return !orphaned(h, nodes) }), nil
+	return lost, nil
 }
 
 // missingKey is the first key, the oldest capture's first, that a waiting

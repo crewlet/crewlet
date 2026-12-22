@@ -317,20 +317,20 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 // pendingFull refuses a capture for want of room: how much too much it would be,
 // at each bound, nought or less where that one has room. BOTH ARE JUDGED, though
 // one alone refuses it, so what is ended for room makes it at both
-// ([harnessPending.makeRoom]).
+// ([harnessPending.inTheWay]).
 type pendingFull struct {
 	captures, seat int
 	company        int64
 }
 
-// freed reports whether the capture has room once ended are gone, each of which
+// freed reports whether the capture has room once those of gone are, each of which
 // frees at least its body.
-func (f *pendingFull) freed(ended []coord.HarnessPendingHead) bool {
+func (f *pendingFull) freed(gone []coord.HarnessPendingHead) bool {
 	bytes := 0
-	for _, h := range ended {
+	for _, h := range gone {
 		bytes += h.Bytes
 	}
-	return f.captures <= len(ended) && f.seat <= bytes && f.company <= int64(bytes)
+	return f.captures <= len(gone) && f.seat <= bytes && f.company <= int64(bytes)
 }
 
 func (f *pendingFull) Error() string {

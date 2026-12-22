@@ -43,6 +43,8 @@
   - `internal/engine.TestPastABoundTheNewestIsRefusedByName`
   - `internal/engine.TestEveryNodeAppliesWhatItOpens`
   - `internal/engine.TestWhatNoLiveNodeOpensEndsAtTheSeatsBound`
+  - `internal/engine.TestAnEndLetsSomethingIn`
+  - `internal/engine.TestASeatBehindALostKeyLearnsAgain`
   - `internal/engine.TestAnOldDatabaseIsCopiedToAFreshKeyFirst`
   - `internal/engine.TestARemovedSeatsWaitingMemoryGoesFirst`
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
@@ -572,8 +574,9 @@ file naming each, under an operation of its own that yields to the take's: had
 the take landed unseen, saying its files were dropped would be false. A key the
 node lacks is no such end, since another may hold it: a node ends one early only
 where its own seat's next would be refused behind it, at the seat's bound or the
-company's, its end lets that one in, and every live node's status record says it
-cannot open it. A node that says nothing counts as one that can. An hour of
+company's, its end lets that one in or what waits behind it, and every live node's
+status record says it cannot open it. What waits behind and opens is applied, never
+ended. A node that says nothing counts as one that can. An hour of
 finding it so is asked beside a day's age, since an upgrade or an outage may have
 held everything for that day. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
