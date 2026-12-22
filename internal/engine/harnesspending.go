@@ -467,15 +467,15 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
 	for i, f := range c.Changes {
 		if old(f) {
-			fresh, err := copyStore(ctx, objects, c, f)
+			fresh, copyErr := copyStore(ctx, objects, c, f)
 			switch {
-			case errors.Is(err, executordomain.ErrUnreadable):
+			case errors.Is(copyErr, executordomain.ErrUnreadable):
 				log.WarnContext(ctx, "harness_memory_database_gone", "seat", c.Handle, "path", f.Path,
-					"detail", err.Error())
+					"detail", copyErr.Error())
 				sandbox.LeaveOut(&left, f, executorkeep.LeftUnapplied)
 				continue
-			case err != nil:
-				return c, fmt.Errorf("copying %q to a fresh key: %w", f.Path, err)
+			case copyErr != nil:
+				return c, fmt.Errorf("copying %q to a fresh key: %w", f.Path, copyErr)
 			}
 			f.Object = &fresh
 			now := c
@@ -644,7 +644,7 @@ func (p harnessPending) discard(ctx context.Context, handle string) error {
 		failed = append(failed, p.settle(ctx, h, pendingEnd{version: h.Version}))
 	}
 	for _, u := range listing.Unread {
-		_, err := p.store.PurgeUnreadHarnessPending(ctx, u)
+		_, err = p.store.PurgeUnreadHarnessPending(ctx, u)
 		failed = append(failed, err)
 	}
 	return errors.Join(failed...)
@@ -714,11 +714,11 @@ func (p harnessPending) sweep(ctx context.Context) (int64, error) {
 		}
 		seen[of] = true
 		one, stop := context.WithTimeout(ctx, harnessPendingSweep/2)
-		err := p.drain(one, of.handle, of.harness)
+		drainErr := p.drain(one, of.handle, of.harness)
 		stop()
-		if err != nil {
-			stillWaits(ctx, of.handle, of.harness, err)
-			failed = append(failed, err)
+		if drainErr != nil {
+			stillWaits(ctx, of.handle, of.harness, drainErr)
+			failed = append(failed, drainErr)
 		}
 	}
 	if whole {
