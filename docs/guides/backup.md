@@ -164,7 +164,7 @@ The announcement, the trim hold and the manifest's `node_id` are keyed on the no
 
 **A pin that outlives its owner is visible.** `crewlet.backup.holds` is how many trim holds the fleet carries; a count that does not return to zero is a backup that crashed mid-copy. The trim reads past that pin once it has watched it go a minute unrenewed: at its second look, within half an hour of the crash, and a quarter of an hour more after its duty moved. Until then the trim does not advance past it. The pin stays in the register, and the count stays up, until its node replaces or releases it.
 
-**Name the owner.** `retention.backup_owner` is free text (a person, a team, a scheduler's name) that `crewlet backup` records in the manifest as durable evidence of who was responsible for the artefact somebody is restoring. `crewlet validate` warns when it is unset, and every node logs the same warning at every start (`config_advisory`).
+**Name the owner.** `retention.backup_owner` is free text (a person, a team, a scheduler's name) that `crewlet retention status`, **Settings › Backups & retention** and the remedy of a trim waiting on a backup name, so whoever reads that no backup is recent knows whom to ask. `crewlet validate` warns when it is unset, and every node logs the same warning at every start (`config_advisory`).
 
 Two rules carry over from the cold runbook: the directory holds every credential the company has, so treat it as you treat the secret store; and the **keyring must not travel with it**, or the sealing is undone.
 
