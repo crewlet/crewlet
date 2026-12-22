@@ -168,23 +168,24 @@ const (
 )
 
 // agyGiven is the part of a run's script that keeps a resume from loading a
-// root its start does not add. 1.5.30 resumes a conversation with every
-// `--add-dir` it was ever given, given again or not, each read as it stands
-// (measured: testdata/agy/1.5.30/trust/measured.txt, M6), so a trust
-// withdrawn, or a checkout whose config changed or left, would go on loading.
-// agygiven records the start's roots ("$ch/roots") for its conversation
-// ([Paths.AgyGiven]), packed with it: for a resume before agy starts, its
-// roots then holding the record's, and for a new one once agy names it
-// ([agyThread]). A conversation continued with a recorded root its start does
-// not add, or with no record, is refused (refused, w), and the run starts one
-// of its own, which loads exactly its own roots ([agyFallBack]).
+// root its start does not add: 1.5.30 resumes a conversation with every
+// `--add-dir` it was ever given, each read as it stands (measured:
+// testdata/agy/1.5.30/trust/measured.txt, M6). THE START'S ROOTS ARE WRITTEN
+// ONCE, before agy starts ([agyArgs]), and a run that cannot write them does
+// not start. agygiven then names them for their conversation
+// ([Paths.AgyGiven]), answering whether the record stands: a resume's before
+// agy starts, its roots then holding the record's, and a new one's once agy
+// names it ([agyThread]). A conversation continued with a recorded root its
+// start does not add (a trust withdrawn, a checkout changed or gone), or with
+// no record, is refused (refused, w), and the run starts one of its own, which
+// loads exactly its own roots ([agyFallBack]).
 func agyGiven(session Session, paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	given := q(paths.AgyGiven()) + `/"$s"`
-	line(`agygiven() { [ -n "$s" ] && mkdir -p %[1]s && cp "$ch/roots" %[2]s.next && mv -f %[2]s.next %[2]s; }`,
-		q(paths.AgyGiven()), given)
+	line(`agygiven() { [ -n "$s" ] && { [ ! -e %[1]s ] || mv -f %[1]s %[2]s; } && [ -f %[2]s ]; }`,
+		q(paths.agyGivenNext()), given)
 	if !session.Continues {
 		return b.String()
 	}

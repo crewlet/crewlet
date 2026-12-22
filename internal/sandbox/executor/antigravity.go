@@ -310,7 +310,7 @@ func agyRoots(paths Paths) string {
 // agyArgs is the part of a run's script that sets its arguments: an
 // `--add-dir` for the home first, where run_command runs (measured), then one
 // for each root ([agyRoots]), then `--resume` where the gate continues a
-// session, its roots recorded first ([agyGiven]). It places what the launch
+// session, the roots written first ([agyGiven]). It places what the launch
 // laid out in the run directory, and where the script refused the
 // conversation asked, a rule telling the new one why ([agyRestartRule]), which
 // 1.5.30 inlines in its first request (measured, M2).
@@ -321,8 +321,9 @@ func agyArgs(paths Paths) string {
 while IFS= read -r c; do [ -z "$c" ] || set -- "$@" --add-dir "$c"; done < "$ch/roots"
 for d in rules skills; do [ ! -d "$ch/$d" ] || { mkdir -p "$rd/.agents/$d" && cp -R "$ch/$d"/. "$rd/.agents/$d"/; } || { echo 'crewlet: the run could not hand its repositories their instructions and skills' >&2; exit 1; }; done
 [ -z "$refused" ] || { mkdir -p %[2]s && printf '%%s\n' --- 'trigger: always_on' --- > %[2]s/%[4]s && printf %[3]s "$ws" "$w" >> %[2]s/%[4]s; } || { echo 'crewlet: the run could not tell its new conversation why it began' >&2; exit 1; }
-if [ "$k" = yes ]; then set -- "$@" --resume "$s"; agygiven || { echo 'crewlet: the run could not record which repositories its conversation was given' >&2; exit 1; }; fi
-`, q(paths.Home), rules, q(agyRestartText), agyRestartRule)
+{ mkdir -p %[5]s && cp "$ch/roots" %[6]s && { [ "$k" != yes ] || agygiven; }; } || { echo 'crewlet: the run could not record which repositories its conversation is given, so it was not started' >&2; exit 1; }
+[ "$k" != yes ] || set -- "$@" --resume "$s"
+`, q(paths.Home), rules, q(agyRestartText), agyRestartRule, q(paths.AgyGiven()), q(paths.agyGivenNext()))
 }
 
 // agyRestartText is the body of the rule [agyArgs] writes under its

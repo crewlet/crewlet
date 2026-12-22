@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,17 +14,16 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// holdWatcherAt stands in front of box's program, cp or mv, and holds the
-// first one that writes to, the watcher's, until the script, its harness over,
-// either waits for the watcher or writes to as well. It answers the directory
-// it says so in: `holding` once the first is held.
+// holdWatcherAt stands in front of box's mv and holds the first that moves a
+// file to to, the watcher's, until the script, its harness over, either waits
+// for the watcher or moves one there as well. It answers the directory it says
+// so in: `holding` once the first is held.
 //
-// THE SECOND IS THEN MADE TO MEET THE FIRST at the worst point: it has looked
-// at what stands at to, the first does its work, and it goes on. That is where
-// GNU cp, told to create a file that was not there, answers "File exists", and
-// mv finds its source gone. The script WAITS where it has probed six times for
-// something it ended to go: a watcher killed outright is gone by the next.
-func holdWatcherAt(t *testing.T, box sandbox.Sandbox, program, to string) string {
+// THE SECOND IS THEN MADE TO MEET THE FIRST at the worst point: it has begun,
+// the first moves the file both were given, and it goes on. The script WAITS
+// where it has probed six times for something it ended to go: a watcher killed
+// outright is gone by the next.
+func holdWatcherAt(t *testing.T, box sandbox.Sandbox, to string) string {
 	t.Helper()
 	p, held, q := executor.PathsFor(box), t.TempDir(), shellword.Quote
 	found := func(name string) string {
@@ -33,57 +33,77 @@ func holdWatcherAt(t *testing.T, box sandbox.Sandbox, program, to string) string
 		}
 		return q(at)
 	}
-	refused := ""
-	if program == "cp" {
-		refused = `[ -n "$was" ] || [ ! -e "$to" ] || { echo "cp: cannot create regular file '$to': File exists" >&2; exit 1; }` + "\n"
-	}
 	writeBoxStandIn(t, box, p.BinDir()+"/sleep", "#!/bin/sh\nh="+q(held)+"\n"+
 		`if [ -e "$h/holding" ] && [ -s `+q(p.Done())+` ] && read -r _ script < `+q(p.JobScript())+` && [ "$PPID" = "$script" ]; then
   echo >> "$h/probes"; [ "$(wc -l < "$h/probes")" -lt 6 ] || : > "$h/waits"
 fi
 exec `+found("sleep")+` "$@"
 `)
-	writeBoxStandIn(t, box, p.BinDir()+"/"+program, "#!/bin/sh\nh="+q(held)+"\n"+
+	writeBoxStandIn(t, box, p.BinDir()+"/mv", "#!/bin/sh\nh="+q(held)+"\n"+
 		`for to; do :; done
-[ "$to" = `+q(to)+` ] || exec `+found(program)+` "$@"
+[ "$to" = `+q(to)+` ] || exec `+found("mv")+` "$@"
 if ( set -C; : > "$h/holding" ) 2> /dev/null; then
   until [ -e "$h/waits" ] || [ -e "$h/second" ]; do `+found("sleep")+` 0.01; done
-  `+found(program)+` "$@"; code=$?; : > "$h/first"; exit "$code"
+  `+found("mv")+` "$@"; code=$?; : > "$h/first"; exit "$code"
 fi
-was=; [ ! -e "$to" ] || was=1
 : > "$h/second"; until [ -e "$h/first" ]; do `+found("sleep")+` 0.01; done
-`+refused+`exec `+found(program)+` "$@"
+exec `+found("mv")+` "$@"
 `)
 	return held
 }
 
-// A RUN THAT ENDS AS ITS WATCHER RECORDS ITS CONVERSATION'S ROOTS KEEPS THEM:
-// the watcher's cp is over before the script records them itself, so neither
-// finds the other's staging file. Without the record the conversation's next
-// run would start a new one ([executorkeep.LossRootsWithheld]).
+// AN AGY RUN THAT ENDS AS ITS WATCHER NAMES ITS CONVERSATION'S ROOTS KEEPS THEM
+// and says nothing was lost: the watcher's mv is over before the script looks
+// for the roots itself.
 //
-// Mutation: drop the watcher's trap, and its cp outlives it.
-func TestAnAgyRunKeepsTheRootsItsWatcherWasRecordingAsItEnded(t *testing.T) {
+// Mutation: drop the watcher's trap, and its mv outlives it.
+func TestAnAgyRunKeepsTheRootsItsWatcherWasNamingAsItEnded(t *testing.T) {
 	t.Parallel()
 	const conversation = "0b5e0000-0000-4000-8000-0000000000b1"
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), nil)
 	p := executor.PathsFor(box)
 	given := filepath.Join(p.AgyGiven(), conversation)
-	held := holdWatcherAt(t, box, "cp", given+".next")
+	held := holdWatcherAt(t, box, given)
 	writeBoxStandIn(t, box, p.BinDir()+"/agy", "#!/bin/sh\n"+
 		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\ncat > /dev/null\n"+
 		`printf '{"event":"init","conversation_id":"`+conversation+`"}\n'`+"\n"+
 		"until [ -e "+shellword.Quote(held)+"/holding ]; do sleep 0.01; done\n"+
 		`printf '{"event":"result","result":{"conversation_id":"`+conversation+`","status":"SUCCESS","response":"done"}}\n'`+"\n")
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", MCPServers: loadsBridge,
-		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI}}})
-	if res.SessionID != conversation {
+	if _, res := runToEnd(t, runner, box, agyRootless()); res.SessionID != conversation {
 		t.Fatalf("the run's conversation is %q (error %q), want %q", res.SessionID, res.Error, conversation)
 	}
-	if _, err := os.Stat(given); err != nil {
-		t.Errorf("the run left no record of its conversation's roots (%v), its script saying:\n%s", err,
-			boxFile(t, box, p.Err()))
+	said := boxFile(t, box, p.Err())
+	if _, err := os.Stat(given); err != nil || strings.Contains(said, "could not record") {
+		t.Errorf("the run's record of its conversation's roots: %v; want it kept and nothing said, the script said:\n%s",
+			err, said)
 	}
+}
+
+// AN AGY RUN THAT CANNOT WRITE ITS ROOTS DOES NOT START, and says so: agy would
+// open a conversation no record says the roots of, which the next run could
+// only leave for a new one.
+//
+// Mutation: write the roots once agy has named its conversation, or start all
+// the same, and agy runs.
+func TestAnAgyRunThatCannotWriteItsRootsDoesNotStart(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": agyGivenHarness})
+	home := box.Home()
+	plantFile(t, filepath.Join(home, "next-id"), "0b5e0000-0000-4000-8000-0000000000b2")
+	plantFile(t, executor.PathsFor(box).AgyGiven(), "a file where the records' directory goes")
+	_, res := runToEnd(t, runner, box, agyRootless())
+	if res.Success || !strings.Contains(res.Error, "could not record which repositories") {
+		t.Errorf("the run read success %v, error %q; want it refused over its roots", res.Success, res.Error)
+	}
+	if _, err := os.Stat(filepath.Join(home, "observed.argv")); !os.IsNotExist(err) {
+		t.Errorf("agy was started with no record of its roots (%v)", err)
+	}
+}
+
+// agyRootless is an Antigravity CLI run that trusts no checkout.
+func agyRootless() sandbox.RunRequest {
+	return sandbox.RunRequest{Brief: "begin", MCPServers: loadsBridge, RepoConfig: &sandbox.RepoConfigLaunch{
+		RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI}}}
 }
 
 // A CODEX RUN THAT ENDS AS ITS WATCHER NAMES ITS THREAD STILL REPORTS IT: the
@@ -98,7 +118,7 @@ func TestACodexRunReportsTheThreadItsWatcherWasNamingAsItEnded(t *testing.T) {
 		t.Fatalf("arm the stand-in: %v", err)
 	}
 	p := executor.PathsFor(box)
-	held := holdWatcherAt(t, box, "mv", p.CodexRunStart())
+	held := holdWatcherAt(t, box, p.CodexRunStart())
 	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
