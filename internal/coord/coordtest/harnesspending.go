@@ -388,8 +388,8 @@ var harnessPendingCases = []fleetCase{{
 		p, other := pendingCapture("ada", "codex", 1), pendingCapture("ada", "codex", 2)
 		h.filed(p)
 		h.filed(other)
-		listed := coord.UnreadHarnessPending{Key: coord.HarnessPendingKey(p.ID), Version: h.waiting(p.ID).Version}
-		p.Version = listed.Version
+		p = h.waiting(p.ID)
+		listed := coord.UnreadHarnessPending{Key: coord.HarnessPendingKey(p.ID), Version: p.Version}
 		if _, updated, err := h.f.UpdateHarnessPending(h.ctx, p); err != nil || !updated {
 			h.t.Fatalf("write the record again = (%t, %v), want written", updated, err)
 		}

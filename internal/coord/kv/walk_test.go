@@ -126,8 +126,14 @@ func openFleetVia(t testing.TB, client jetstream.JetStream, reach Reach, prefix 
 // openFleetAlone is what [OpenFleet] itself opens.
 func openFleetAlone(t testing.TB, client jetstream.JetStream, reach Reach, prefix string) *FleetStore {
 	t.Helper()
-	store, err := OpenFleet(context.Background(), client, FleetConfig{
-		Reach:            reach,
+	return openFleetOf(t, client, prefix, func(cfg *FleetConfig) { cfg.Reach = reach })
+}
+
+// openFleetOf is a fleet store of prefix, its configuration what set leaves.
+func openFleetOf(t testing.TB, client jetstream.JetStream, prefix string, set func(*FleetConfig)) *FleetStore {
+	t.Helper()
+	cfg := FleetConfig{
+		Reach:            InProcess,
 		BucketPrefix:     prefix,
 		MaxRateWindow:    time.Minute,
 		MaxClaimTTL:      10 * time.Minute,
@@ -138,7 +144,9 @@ func openFleetAlone(t testing.TB, client jetstream.JetStream, reach Reach, prefi
 		BudgetRetention:  time.Hour,
 		StatusFreshness:  10 * time.Minute,
 		CustodyRetention: 10 * time.Minute,
-	})
+	}
+	set(&cfg)
+	store, err := OpenFleet(context.Background(), client, cfg)
 	if err != nil {
 		t.Fatalf("OpenFleet: %v", err)
 	}

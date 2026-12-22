@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
 
@@ -198,7 +202,7 @@ func TestTheHarnessQueueIsKeptOnlyWhereTheBrokerHasRoom(t *testing.T) {
 		dropped, dropping := early.PurgeUnreadHarnessPending(ctx,
 			coord.UnreadHarnessPending{Key: coord.HarnessPendingKey(p.ID), Version: 1})
 		at := p
-		at.Version = 1
+		at.Version, at.FiledAt, at.Body = 1, time.Now(), []byte{0}
 		_, updated, updating := early.UpdateHarnessPending(ctx, at)
 		_, swept := early.SweepMarkers(ctx, time.Now())
 		if err := errors.Join(listed, read, sized, purging, dropping, updating, swept); err != nil ||
@@ -266,18 +270,80 @@ func TestTheHarnessQueueIsKeptOnlyWhereTheBrokerHasRoom(t *testing.T) {
 
 // A FULL QUEUE REFUSES THE NEWEST, for every writer and as an answer: what
 // waits stays, neither a create nor a change goes past the ceiling, and a purge
-// makes the room again.
+// makes the room again. The same from a leaf, whose writes are the member's to
+// refuse, and on three copies, written through a member that is not the leader.
 //
 // Mutations, each red: make the bucket with no ceiling; answer the broker's
 // refusal as unavailable, in the create or in the change.
 func TestAFullHarnessQueueRefusesTheNewest(t *testing.T) {
 	t.Parallel()
+	const ceiling = 64 << 10
+	fits := func(context.Context) error { return nil }
+	t.Run("one member", func(t *testing.T) {
+		t.Parallel()
+		f := openFleetAlone(t, jsOf(embeddedNATS(t)), InProcess, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+		f.harnessPending.cfg.MaxBytes = ceiling
+		if err := f.KeepHarnessPending(t.Context(), fits); err != nil {
+			t.Fatalf("keep the bucket: %v", err)
+		}
+		aFullQueueRefuses(t, f)
+	})
+	t.Run("a leaf's", func(t *testing.T) {
+		t.Parallel()
+		member, leaf, _ := overASlowLeaf(t, 64<<20)
+		stream, err := member.js.Stream(t.Context(), "KV_"+member.harnessPending.cfg.Bucket)
+		if err != nil {
+			t.Fatalf("read the bucket's stream: %v", err)
+		}
+		cfg := stream.CachedInfo().Config
+		cfg.MaxBytes = ceiling
+		if _, err = member.js.UpdateStream(t.Context(), cfg); err != nil {
+			t.Fatalf("lower the ceiling: %v", err)
+		}
+		aFullQueueRefuses(t, leaf)
+	})
+	t.Run("three copies", func(t *testing.T) {
+		t.Parallel()
+		c := jetstreamtest.StartCluster(t, 3, js.Config{StoreMaxBytes: coord.HarnessPendingMaxBytes / 2})
+		prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
+		on := func(i int) *FleetStore {
+			nc, err := c.Servers[i].Conn()
+			if err != nil {
+				t.Fatalf("member %d: connect: %v", i, err)
+			}
+			t.Cleanup(nc.Close)
+			client, err := jsapi.Embedded().Client(nc)
+			if err != nil {
+				t.Fatalf("member %d: client: %v", i, err)
+			}
+			return openFleetOf(t, client, prefix, func(cfg *FleetConfig) {
+				cfg.Clustered, cfg.Replicas = true, 3
+			})
+		}
+		keeper := on(0)
+		// NO THREE MEMBERS WITH THE ROOM is "no room", never a broker that
+		// does not answer.
+		if err := keeper.KeepHarnessPending(t.Context(), fits); !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
+			t.Fatalf("keeping it where no member has the room = %v, want no room", err)
+		}
+		keeper.harnessPending.cfg.MaxBytes = ceiling
+		if err := keeper.KeepHarnessPending(t.Context(), fits); err != nil {
+			t.Fatalf("keep the bucket: %v", err)
+		}
+		info := streamOf(t.Context(), t, keeper.js, "KV_"+keeper.harnessPending.cfg.Bucket)
+		if len(info.Cluster.Replicas) != 2 {
+			t.Fatalf("the bucket has %d copies beside its leader's, want 2", len(info.Cluster.Replicas))
+		}
+		follower := slices.IndexFunc(c.Configs, func(cfg js.Config) bool { return cfg.ServerName != info.Cluster.Leader })
+		aFullQueueRefuses(t, on(follower))
+	})
+}
+
+// aFullQueueRefuses fills f's queue, which holds 64 KiB, and holds it to what
+// [TestAFullHarnessQueueRefusesTheNewest] says.
+func aFullQueueRefuses(t *testing.T, f *FleetStore) {
+	t.Helper()
 	ctx := t.Context()
-	f := openFleetAlone(t, jsOf(embeddedNATS(t)), InProcess, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-	f.harnessPending.cfg.MaxBytes = 64 << 10
-	if err := f.KeepHarnessPending(ctx, func(context.Context) error { return nil }); err != nil {
-		t.Fatalf("keep the bucket: %v", err)
-	}
 	capture := func(op string, size int) coord.HarnessPending {
 		p := coordtest.WidestHarnessPending()
 		p.Databases, p.ID.OpID, p.Body = nil, op, make([]byte, size)
@@ -297,7 +363,7 @@ func TestAFullHarnessQueueRefusesTheNewest(t *testing.T) {
 		t.Fatalf("after the refusal %+v waits (%v), want the first alone", heads, err)
 	}
 	wider := capture("first", 100<<10)
-	wider.Version = heads[0].Version
+	wider.Version, wider.FiledAt = heads[0].Version, heads[0].FiledAt
 	if _, updated, err := f.UpdateHarnessPending(ctx, wider); updated || !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
 		t.Errorf("a change past the ceiling = (%t, %v), want it refused for room", updated, err)
 	}
