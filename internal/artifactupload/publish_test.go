@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
@@ -217,6 +218,51 @@ func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	}
 	if v := h.version(got.Artifact, 1); v.Contract != "" {
 		t.Fatalf("a doc version pins %q", v.Contract)
+	}
+}
+
+// AN ENGINE BUILT WITHOUT THE PAGE RUNTIME REFUSES WHAT NEEDS ONE, saying what is
+// missing and how to get it, and publishes the rest. Both trees such an engine
+// embeds: no directory of a contract, and the .gitignore alone.
+func TestAnEngineWithoutThePageRuntimeRefusesOnlyWhatNeedsIt(t *testing.T) {
+	t.Parallel()
+	for name, tree := range map[string]fstest.MapFS{
+		"no directory":       {},
+		"only its gitignore": {".gitignore": {Data: []byte("/1.0.0/\n")}},
+	} {
+		h := newHarness(t, options{runtimes: tree})
+		page := artifactupload.CreateRequest{
+			Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+			Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+		}
+		needs := func(op, why string, change func(*artifactupload.CreateRequest)) {
+			req := page
+			change(&req)
+			_, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey(op)), req)
+			if !errors.Is(err, artifactupload.ErrContractUnknown) {
+				t.Fatalf("%s: a page needing the runtime answered %v", name, err)
+			}
+			for _, want := range []string{"built without the page runtime", why, artifacts.RuntimeRemedy} {
+				if said := artifactupload.Sentence(err); !strings.Contains(said, want) {
+					t.Errorf("%s: the refusal does not say %q: %s", name, want, said)
+				}
+			}
+		}
+		needs("caps", "declares db", func(r *artifactupload.CreateRequest) {
+			r.Capabilities = []artifacts.Capability{artifacts.CapabilityDB}
+		})
+		needs("latest", "asks for contract latest", func(r *artifactupload.CreateRequest) {
+			r.Contract = artifactupload.LatestContract
+		})
+		needs("exact", "asks for contract 1.0.0", func(r *artifactupload.CreateRequest) { r.Contract = "1.0.0" })
+
+		got, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("plain")), page)
+		if err != nil {
+			t.Fatalf("%s: a page needing no runtime answered %v", name, err)
+		}
+		if v := h.version(got.Artifact, 1); v.Contract != "" {
+			t.Errorf("%s: a page published with no runtime pins %q", name, v.Contract)
+		}
 	}
 }
 

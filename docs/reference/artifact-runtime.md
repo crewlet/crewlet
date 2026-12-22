@@ -49,7 +49,9 @@ Four rules hold whatever a page does:
 
 A version pins its contract at publish (`contract:
 "latest"` resolves to the newest this engine serves and is stored exactly).
-The engine serves every contract any published version pins. Within a major
+The engine serves every contract any published version pins; one [built without
+the page runtime](../getting-started/installation.md) serves none, and refuses to
+publish or open a page that needs it, saying how to get it. Within a major
 version everything is **additive**: new methods, optional fields, refusal
 codes. Treat an unrecognised refusal code as a generic failure.
 `crewlet.version` is the exact contract the page runs.

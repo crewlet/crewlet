@@ -304,7 +304,7 @@ func New(c Config) (*Renderer, error) {
 		return nil, errors.New("artifactrender: the renderer needs api.external_url, the origin " +
 			"an artifact's frame is embedded from")
 	}
-	frames, err := artifactserve.NewFrames(c.Tickets, c.Origins)
+	frames, err := artifactserve.NewFrames(c.Tickets, c.Origins, c.Serve.Embedded)
 	if err != nil {
 		return nil, fmt.Errorf("artifactrender: %w", err)
 	}

@@ -142,6 +142,17 @@ test("a refusal asking again cannot change offers no Try again", async () => {
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
+// AN ENGINE WITHOUT THE PAGE'S RUNTIME says so itself: the page could say nothing.
+test("an engine without the page's runtime is told in its own words", async () => {
+  const detail = "this engine was built without the page runtime version 1 runs on";
+  vi.mocked(mintFrame).mockRejectedValue(
+    new RestError(409, { error: "artifact_runtime_missing", detail }, null, true),
+  );
+  mount();
+  expect(await screen.findByText(detail)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
 // A TICKET SOMETHING IN FRONT OF THE ENGINE REFUSED says who answered
 // ([RestError.unanswered]), never that the engine could not open the page, nor
 // the gateway's own words. Mutation: word it from the body alone, as the

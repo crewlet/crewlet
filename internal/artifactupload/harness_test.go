@@ -243,6 +243,9 @@ type options struct {
 
 	// loseAsset makes the domain land the first asset and lose its answer.
 	loseAsset bool
+
+	// runtimes is the embedded runtime tree, one contract, 1.0.0, where nil.
+	runtimes fstest.MapFS
 }
 
 // losingWrites is the domain's writer whose first publish answers an error
@@ -320,7 +323,10 @@ func newHarness(t *testing.T, o options) *harness {
 	h.objects = store
 	h.domain = newDomainNode(t, h.clock)
 	h.cdn = newFakeCDN(t)
-	runtimes, err := artifactupload.ReleasesIn(fstest.MapFS{"1.0.0/runtime.js": {Data: []byte("//")}})
+	if o.runtimes == nil {
+		o.runtimes = fstest.MapFS{"1.0.0/runtime.js": {Data: []byte("//")}}
+	}
+	runtimes, err := artifactupload.ReleasesIn(o.runtimes)
 	if err != nil {
 		t.Fatal(err)
 	}

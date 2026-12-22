@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -143,6 +144,42 @@ func TestAPreviewsFrameIsShortLivedAndDrawsOnly(t *testing.T) {
 	if _, err := r.frames.For(artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
 		Head: r.reads.head, Version: r.reads.versions[2], Purpose: "embed"}); err == nil {
 		t.Error("a frame was minted for a purpose this build does not know")
+	}
+}
+
+// TestNoFrameWithoutTheRuntimeItsPageRunsOn: an engine whose binary does not
+// hold the version's contract (built without the runtime, both trees such a
+// build embeds, or holding another contract) mints no frame and says what is
+// missing and how to get it; a version pinning none is framed all the same.
+func TestNoFrameWithoutTheRuntimeItsPageRunsOn(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	request := artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
+		Head: r.reads.head, Version: r.reads.versions[2]}
+	plain := request
+	plain.Version.Contract = ""
+	for name, tree := range map[string]fstest.MapFS{
+		"no directory":        {},
+		"only its gitignore":  {"runtime/.gitignore": {}},
+		"another contract":    {"runtime/2.0.0/runtime.js": {}},
+		"a contract, no file": {"runtime/1.0.0/THIRD_PARTY_NOTICES.txt": {}},
+	} {
+		frames, err := artifactserve.NewFrames(r.tickets, r.origins, tree)
+		if err != nil {
+			t.Fatalf("%s: NewFrames: %v", name, err)
+		}
+		_, err = frames.For(request)
+		if !errors.Is(err, artifactserve.ErrRuntimeMissing) ||
+			!strings.Contains(err.Error(), "contract 1.0.0") ||
+			!strings.Contains(err.Error(), artifacts.RuntimeRemedy) {
+			t.Errorf("%s: a page on contract 1.0.0 answered %v", name, err)
+		}
+		if _, err := frames.For(plain); err != nil {
+			t.Errorf("%s: a page running on no runtime was refused: %v", name, err)
+		}
+	}
+	if _, err := artifactserve.NewFrames(r.tickets, r.origins, nil); err == nil {
+		t.Error("frames were built over no embedded tree, so none could say a runtime is missing")
 	}
 }
 

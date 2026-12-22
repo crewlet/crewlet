@@ -21,12 +21,13 @@ import (
 //
 // The runtime (`runtime/<contract>/`) is what installs `window.crewlet` in a
 // page and speaks to its host over the message port; the kit (`kit/<version>/`)
-// is the design system's artifact build. Both are build output committed under
-// static/artifacts and embedded: a build writes only the newest of each, and a
-// published page is served the version it was made with. A contract or kit
-// version this binary does not hold is a 404: nothing is resolved to a nearby
-// version, because a page pinned to one contract must run the contract it was
-// written against.
+// is the design system's artifact build. Both are build output under
+// static/artifacts, embedded: a build writes only the newest of each, and a
+// published page is served the version it was made with, so the others are
+// committed (package static says which). A contract or kit version this binary
+// does not hold is a 404: nothing is resolved to a nearby version, because a
+// page pinned to one contract must run the contract it was written against. A
+// page whose contract it does not hold is refused its frame ([Frames.For]).
 
 // RuntimeScript is the runtime's entry file within its contract's directory.
 const RuntimeScript = "runtime.js"
@@ -155,6 +156,17 @@ func (p *publicFiles) serve(w http.ResponseWriter, r *http.Request, kind, rest s
 	h.Set("ETag", etag)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 	return true
+}
+
+// holdsRuntime reports whether tree holds the runtime of one contract. False for
+// every contract in an engine built without the runtime, whose tree has no
+// directory of one, or no `runtime` at all.
+func holdsRuntime(tree fs.FS, contract string) bool {
+	if !versionPattern().MatchString(contract) {
+		return false
+	}
+	info, err := fs.Stat(tree, destRuntime+"/"+contract+"/"+RuntimeScript)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // runtimeAddress is the content-addressed path of one contract's runtime as

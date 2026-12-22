@@ -583,8 +583,9 @@ func TestThePageNamesItsRuntimeByItsBytes(t *testing.T) {
 	}
 
 	gone := newRig(t)
+	frame := gone.frame() // minted by a node that holds the contract
 	delete(gone.embedded, "runtime/1.0.0/runtime.js")
-	if got := string(body(t, gone.document(gone.frame()))); strings.Contains(got, "/_crewlet/runtime/") {
+	if got := string(body(t, gone.document(frame))); strings.Contains(got, "/_crewlet/runtime/") {
 		t.Errorf("a contract this binary holds no runtime for was placed: %s", got)
 	}
 }

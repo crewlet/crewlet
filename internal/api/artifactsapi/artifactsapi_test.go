@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
@@ -340,6 +341,23 @@ func TestAFrameOpensOneVersionOfAPageForOneCredential(t *testing.T) {
 	if w := bare.do(person("bob"), "POST", at(page, "/tickets"), ``); w.Code != http.StatusConflict ||
 		errorOf(t, w) != "artifact_origin_unset" {
 		t.Errorf("a frame with no artifact origin: %d %s", w.Code, w.Body)
+	}
+}
+
+// A PAGE THIS ENGINE HOLDS NO RUNTIME FOR is refused its frame with a code of its
+// own and the origin's sentence, whole: the dashboard shows that detail, and the
+// page itself could say nothing.
+func TestAFrameWithoutItsRuntimeSaysWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	g.framer.refuse = fmt.Errorf("%w version 1 runs on: %s", artifactserve.ErrRuntimeMissing, artifacts.RuntimeRemedy)
+	w := g.do(person("bob"), "POST", at(page, "/tickets"), ``)
+	if w.Code != http.StatusConflict || errorOf(t, w) != "artifact_runtime_missing" {
+		t.Fatalf("a frame with no runtime: %d %s", w.Code, w.Body)
+	}
+	want := "this engine was built without the page runtime version 1 runs on: " + artifacts.RuntimeRemedy
+	if got := fields(t, w)["detail"]; got != want {
+		t.Errorf("the reader is told %q, want %q", got, want)
 	}
 }
 

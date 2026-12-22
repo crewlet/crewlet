@@ -36,8 +36,8 @@ type ReleaseSet struct {
 // ReleasesIn is the releases a tree holds: one directory per exact version
 // (`1.0.0/`), as the build embeds them and the artifact origin serves them. A
 // tree with no such directory, or none at all, is a build serving no release,
-// which is a set rather than an error: a page that declares no capability needs
-// no runtime, and one that links no kit needs no kit.
+// which is a set rather than an error: an engine built without the page runtime
+// (package static) still boots, and refuses only what needs one.
 func ReleasesIn(tree fs.FS) (ReleaseSet, error) {
 	entries, err := fs.ReadDir(tree, ".")
 	switch {
@@ -120,8 +120,9 @@ func compareReleases(a, b string) int {
 //   - an exact version must be one this build serves.
 //
 // Only a framed kind runs the runtime; a native kind is drawn by the dashboard,
-// pins none, and refuses one. A version declaring a capability needs a runtime
-// to reach it through.
+// pins none, and refuses one. An engine built without the runtime pins none and
+// refuses a version that needs one, as one declaring a capability does, to reach
+// it through.
 func (s *Service) resolveContract(kind artifacts.Kind, asked, current string, caps []artifacts.Capability) (string, error) {
 	if !kind.Framed() {
 		// A NATIVE KIND HAS NO PAGE to grant a capability to or run a
@@ -137,23 +138,38 @@ func (s *Service) resolveContract(kind artifacts.Kind, asked, current string, ca
 		}
 		return "", nil
 	}
+	latest := s.runtimes.Latest()
+	if latest == "" {
+		// AN ENGINE BUILT WITHOUT THE RUNTIME: a page that needs none is
+		// published pinning none, and one that does is refused saying how
+		// to get it, never stored without what it asked for.
+		why := ""
+		switch {
+		case len(caps) > 0:
+			why = "the version declares " + capabilityList(caps)
+		case asked != "":
+			why = "the version asks for contract " + asked
+		case current != "":
+			why = "the artifact's page runs on contract " + current
+		default:
+			return "", nil
+		}
+		return "", fmt.Errorf("%w: this engine was built without the page runtime, and %s: %s",
+			ErrContractUnknown, why, artifacts.RuntimeRemedy)
+	}
 	contract := asked
 	switch asked {
 	case "":
 		contract = current
 		if contract == "" {
-			contract = s.runtimes.Latest()
+			contract = latest
 		}
 	case LatestContract:
-		contract = s.runtimes.Latest()
+		contract = latest
 	}
-	if contract != "" && !s.runtimes.Serves(contract) {
+	if !s.runtimes.Serves(contract) {
 		return "", fmt.Errorf("%w: %q is not a runtime contract this build serves (latest "+
-			"is %q)", ErrContractUnknown, contract, s.runtimes.Latest())
-	}
-	if contract == "" && len(caps) > 0 {
-		return "", fmt.Errorf("%w: the version declares %s and this build serves no page "+
-			"runtime to reach them through", ErrContractUnknown, capabilityList(caps))
+			"is %q)", ErrContractUnknown, contract, latest)
 	}
 	return contract, nil
 }

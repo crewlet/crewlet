@@ -66,7 +66,7 @@ func (e *Engine) buildRenderer() (*artifactrender.Renderer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: the embedded artifact tree: %w", err)
 	}
-	runtimes, err := embeddedReleases(runtimeTree)
+	runtimes, err := embeddedReleases(static.FS(), runtimeTree)
 	if err != nil {
 		return nil, err
 	}
