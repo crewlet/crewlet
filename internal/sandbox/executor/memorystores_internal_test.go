@@ -310,6 +310,106 @@ func TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding(t *testing.T) {
 	}
 }
 
+// A STORE BEHIND A LINK IS KEPT WHERE THE LINK IS ITS MEMORY DIRECTORY, AND
+// STANDS AS STORED EVERYWHERE ELSE: a directory the run made a link, relative or
+// not and wherever it leads, has its store taken whole, its log with it, and no
+// copy of it stays in the box; behind a link below that directory, or become a
+// link itself, the store is no removal and is named; and one the run made where
+// its launch had found a link is the launch's.
+//
+// Mutations, each red: open the store through the link; judge one behind a link
+// below as gone; take one that lies where a link stood.
+func TestAStoreBehindALinkIsKeptOrStandsAsStored(t *testing.T) {
+	t.Parallel()
+	const below = "db/sub/state.sqlite"
+	row := databaseRow
+	row.Stores = append(slices.Clone(row.Stores), "db/sub/*.sqlite")
+	for name, tc := range map[string]struct {
+		at       string // the store
+		linked   string // the directory, or the store, the run puts behind a link
+		to       string // where it leads, under the home unless absolute
+		found    bool   // the link stood when the run launched, and the run put its own directory there
+		why      executorkeep.LeftOutReason
+		namedFor string
+	}{
+		"its directory, relative":           {at: declaredAt, linked: "db", to: "theirs/db"},
+		"its directory, absolute":           {at: declaredAt, linked: "db", to: "/theirs/db"},
+		"its directory, beyond the home":    {at: declaredAt, linked: "db"},
+		"below its directory":               {at: below, linked: "db/sub", to: "theirs/sub", why: executorkeep.LeftUntaken, namedFor: "db/sub"},
+		"the store itself":                  {at: declaredAt, linked: declaredAt, to: "theirs.sqlite", why: executorkeep.LeftBadPath, namedFor: declaredAt},
+		"where the launch had found a link": {at: below, linked: "db/sub", to: "theirs/sub", found: true, why: executorkeep.LeftDelivered, namedFor: below},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			target := filepath.Join(paths.Home, strings.TrimPrefix(tc.to, "/"))
+			if tc.to == "" {
+				target = filepath.Join(t.TempDir(), "db")
+			}
+			moved := func() {
+				moveBehindLink(t, filepath.Join(paths.Home, tc.linked), target)
+				if strings.HasPrefix(tc.to, "/") || tc.to == "" {
+					return
+				}
+				if err := os.Remove(filepath.Join(paths.Home, tc.linked)); err != nil {
+					t.Fatal(err)
+				}
+				link(t, strings.Repeat("../", strings.Count(tc.linked, "/"))+tc.to, filepath.Join(paths.Home, tc.linked))
+			}
+			if tc.found {
+				put(t, paths.Home, "db/sub/theirs.md", "theirs\n")
+				moved()
+			}
+			// WITH NO CLEAR, so what the launch finds stands as in a directory none empties.
+			if _, err := r.restoreRow(t.Context(), box, paths, sandbox.RunRequest{Memory: &sandbox.HarnessMemory{
+				Files: []sandbox.HarnessMemoryFile{{Path: tc.at, Store: heldStore([]byte(storeFixture(t, "wal-only.store")))}}}},
+				noSetup, row); err != nil {
+				t.Fatal(err)
+			}
+			if tc.found {
+				if err := os.Remove(filepath.Join(paths.Home, tc.linked)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put(t, paths.Home, tc.at, storeFixture(t, "wal-only.store"))
+			put(t, paths.Home, tc.at+"-wal", storeFixture(t, "wal-only.wal"))
+			if !tc.found {
+				moved()
+			}
+			take, err := r.takeRow(t.Context(), box, []string{storeValue}, (&storeRoom{}).memoryRoom(t.TempDir()), row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.why != "" {
+				if left := leftByPath(take); len(take.Changes) != 0 || left[tc.namedFor] != tc.why {
+					t.Errorf("the take changes %v and leaves out %v, want nothing and %s %s", keysOf(changesByPath(take)), left,
+						tc.namedFor, tc.why)
+				}
+				return
+			}
+			kept := take.Stores[tc.at]
+			if len(take.Changes) != 1 || !take.LeftOut.Empty() || kept == nil {
+				t.Fatalf("the take came to %+v with stores %v, want the store alone", take, take.Stores)
+			}
+			copied := storeContent(t, kept)
+			if rows := rowsOf(t, openStore(t, copied), "t"); len(rows) != 300 {
+				t.Errorf("the copy holds %d rows, want the log's 300", len(rows))
+			}
+			noValueIn(t, "the copy", copied, storeValue)
+			if _, err := os.Lstat(paths.memoryStoreRead()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the box still holds the copy the take read (%v)", err)
+			}
+		})
+	}
+}
+
+// heldStore is a seat's stored store of body.
+func heldStore(body []byte) *sandbox.HarnessStore {
+	return &sandbox.HarnessStore{Size: int64(len(body)), Digest: executorkeep.FileDigest(string(body)),
+		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }}
+}
+
 // failingReader fails every read with err.
 type failingReader struct{ err error }
 

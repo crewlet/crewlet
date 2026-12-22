@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -612,16 +613,18 @@ func TestAHeldPackWhoseChecksCannotBeMadeIsRefused(t *testing.T) {
 			find:  func(t *testing.T, _ string) string { return faultyFind(t, `*" -type f "`) },
 			check: "the files of the session could not be listed"},
 		{name: "a find that could not walk the whole session as it listed their inodes",
-			find:  func(t *testing.T, home string) string { return faultyFindFirst(t, home, `*" -exec ls -i "*`) },
+			// THE LISTS OF INODES AND SIZES find the same files, in this order,
+			// before the tar and again after it.
+			find:  func(t *testing.T, home string) string { return faultyNthFind(t, home, `*" -type f -print0 "`, 1) },
 			check: "the files of the session could not be listed"},
 		{name: "a find that could not walk the whole session as it listed their sizes",
-			find:  func(t *testing.T, home string) string { return faultyFindFirst(t, home, `*" -exec wc -c "*`) },
+			find:  func(t *testing.T, home string) string { return faultyNthFind(t, home, `*" -type f -print0 "`, 2) },
 			check: "the files of the session could not be listed"},
 		{name: "a find that could not walk the whole session as it listed their inodes again after the tar",
-			find:  func(t *testing.T, home string) string { return faultyFindAgain(t, home, `*" -exec ls -i "*`) },
+			find:  func(t *testing.T, home string) string { return faultyNthFind(t, home, `*" -type f -print0 "`, 3) },
 			check: "the files of the session could not be listed again"},
 		{name: "a find that could not walk the whole session as it listed their sizes again after the tar",
-			find:  func(t *testing.T, home string) string { return faultyFindAgain(t, home, `*" -exec wc -c "*`) },
+			find:  func(t *testing.T, home string) string { return faultyNthFind(t, home, `*" -type f -print0 "`, 4) },
 			check: "the files of the session could not be listed again"},
 		{name: "a find that could not walk the whole session as it listed the transcripts it reads back",
 			// THE TRANSCRIPTS' FIND, the one asking for what is named as one
@@ -717,28 +720,15 @@ func faultyFind(t *testing.T, pattern string) string {
 		` "$@"` + "\n"
 }
 
-// faultyFindFirst is [faultyFind] on the FIRST matching call alone, recorded in
-// a file under home (the box's), so a pack that finds before and after its tar
-// fails before only. Failing both would let a pack that took the first find's
-// exit on its word still be refused, since "could not be listed again" holds
-// the words of the refusal before the tar.
-func faultyFindFirst(t *testing.T, home, pattern string) string {
+// faultyNthFind is [faultyFind] on the nth matching call alone, each counted in
+// a file under home (the box's), so of a pack's lists made of one find that one
+// alone is short: failing another too would let a pack that took this one's exit
+// on its word still be refused.
+func faultyNthFind(t *testing.T, home, pattern string, nth int) string {
 	t.Helper()
-	find := shellword.Quote(hostTool(t, "find"))
-	failed := filepath.Join(home, "find-failed-once")
-	return "#!/bin/sh\ncase \" $* \" in " + pattern + ") if " + claim(failed) + "; then " + find +
-		` "$@"; exit 1; fi;; esac` + "\nexec " + find + ` "$@"` + "\n"
-}
-
-// faultyFindAgain is [faultyFind] on the SECOND matching call: the first walks
-// as usual, recorded in a file under home (the box's), so a pack that finds
-// before and after its tar fails after.
-func faultyFindAgain(t *testing.T, home, pattern string) string {
-	t.Helper()
-	find := shellword.Quote(hostTool(t, "find"))
-	seen := shellword.Quote(filepath.Join(home, "find-matched-once"))
-	return "#!/bin/sh\ncase \" $* \" in " + pattern + ") if [ -e " + seen + " ]; then " + find +
-		` "$@"; exit 1; fi; : > ` + seen + ";; esac\nexec " + find + ` "$@"` + "\n"
+	find, met := shellword.Quote(hostTool(t, "find")), shellword.Quote(filepath.Join(home, "finds-matched"))
+	return "#!/bin/sh\ncase \" $* \" in " + pattern + ") echo met >> " + met + "; if [ \"$(grep -c met " + met + ")\" = " +
+		strconv.Itoa(nth) + " ]; then " + find + ` "$@"; exit 1; fi;; esac` + "\nexec " + find + ` "$@"` + "\n"
 }
 
 // faultyGrep is a stand-in `grep` that, on the one comparison of the pack's
@@ -1345,7 +1335,7 @@ func TestAPackBesideAWorkingHarnessNamesAToolItsBoxLacks(t *testing.T) {
 	// THE BOX'S PATH holds every tool the pack reads a session with but the
 	// one each case leaves out.
 	tools := []string{"tar", "gzip", "rm", "mkdir", "mv", "cat", "find", "ls", "wc", "sed", "grep", "head",
-		"cksum", "touch", "sleep"}
+		"cksum", "touch", "sleep", "xargs"}
 	for _, lacking := range []string{"find", "touch"} {
 		t.Run("without "+lacking, func(t *testing.T) {
 			t.Parallel()
