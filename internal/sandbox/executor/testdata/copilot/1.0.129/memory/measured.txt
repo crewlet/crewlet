@@ -105,3 +105,15 @@ no --model, the home's settings.json "model": "standin/gpt-4.1": the provider, 2
 no --model and no "model" anywhere: the provider, 20, no memory tool
 no --model, no providers file, no model anywhere: "No supported model available" (the rig serves none of the
   default's candidates), so GitHub's default model is not measured here
+# a git configuration for Copilot's own process: GIT_CONFIG_GLOBAL naming a file whose includeIf "gitdir:<checkout>/.git"
+# sets the checkout's origin to url https://github.com/standin-org/app-repo.git, pushurl its own https://gitlet.example.com one
+started in that checkout: enum repository,user; repository -> PUT .../memory/v0/standin-org/app-repo
+the same with no GIT_CONFIG_GLOBAL, and started in another checkout with it: enum user only
+with --secret-env-vars GIT_CONFIG_GLOBAL: the enum the same; the model's shell and the run's extension hold no
+  GIT_CONFIG_GLOBAL, and the shell's `git remote -v` prints the Gitlet origin; every stream line valid JSON, the file's
+  path in none
+without the flag: the extension holds it; SIGTERM to Copilot from the extension's onSessionStart, left unanswered:
+  exit 143, no model request
+the next launch of that session, with no GIT_CONFIG_GLOBAL: new or resumed, it answers, enum user only; a new session
+  deleted (sessions.bulkDelete) before the signal: exit 1, its directory gone, and the next launch starts it new
+git commands Copilot's own process ran: remote -v, rev-parse, symbolic-ref, branch, status, diff; no fetch, push or ls-remote

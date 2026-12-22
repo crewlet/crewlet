@@ -74,6 +74,7 @@ function record() {
     rescueFired: false,
     decision: "",
     notes: "",
+    stepMarks: [],
     conversationKey: "",
     toolsAvailable: [],
     harness: "",

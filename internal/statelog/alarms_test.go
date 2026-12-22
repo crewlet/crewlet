@@ -41,6 +41,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ApplyLag: 2 * time.Minute},
 			"2m behind",
 		},
+		"a log this node stopped applying": {
+			statelog.KindLogStopped,
+			statelog.Reading{Stopped: &statelog.Halt{Cause: statelog.StopNewerBuild,
+				At: statelog.Position{Stream: "CREWLET_TRACKER_LOG", Generation: 1, Seq: 42}}},
+			"applies nothing past CREWLET_TRACKER_LOG@1:42",
+		},
 		"reads refused for something other than lag": {
 			statelog.KindReadRefusals,
 			statelog.Reading{RefusalsSince: time.Minute},

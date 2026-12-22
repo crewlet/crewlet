@@ -14,6 +14,7 @@ import (
 	"time"
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/queue"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -61,7 +62,7 @@ func hostFleet(t *testing.T) (store sandbox.PendingStore, a, b *hostNode) {
 // that puts a third party on it.
 func hostFleetOn(t *testing.T) (store sandbox.PendingStore, a, b *hostNode, broker *queuemem.Broker) {
 	t.Helper()
-	return hostFleetServing(t, boxReadsHeld, boxReadsWaiting)
+	return hostFleetServing(t, nodeshape.BoxReadsHeld, boxReadsWaiting)
 }
 
 // hostFleetServing is [hostFleetOn] with each node making held reads of its

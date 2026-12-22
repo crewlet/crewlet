@@ -81,3 +81,28 @@ func equalTOML(a, b map[string]any) bool {
 	_ = toml.NewEncoder(&y).Encode(b)
 	return x.String() == y.String()
 }
+
+// A FILE THAT IS NO TOML IS SAID BY ITS LINE AND KEY, never by the parser's
+// words, which quote the value of a key whose quotes were forgotten.
+//
+// Mutation: say the parser's message.
+func TestAFileThatIsNoTOMLIsSaidWithoutItsValue(t *testing.T) {
+	t.Parallel()
+	p, _ := harnessprofile.Builtin("kimi-code")
+	for text, where := range map[string]string{
+		"model = \"m\"\napi_key = placeholdervalue\n": `(line 2, at the key "api_key")`,
+		"[a]\napi_key = 0123456789\n":                 `(line 2, at the key "a.api_key")`,
+		"placeholdervalue\n":                          "(line 1",
+	} {
+		_, err := p.FileRule("config.toml").Login([]byte(text))
+		if err == nil || !strings.Contains(err.Error(), "not TOML "+where) {
+			t.Errorf("%q is refused as %v, want %s", text, err, where)
+			continue
+		}
+		for _, value := range []string{"= placeholdervalue", "\"placeholdervalue\" instead", "0123456789"} {
+			if strings.Contains(err.Error(), value) {
+				t.Errorf("%q is refused with its value: %v", text, err)
+			}
+		}
+	}
+}

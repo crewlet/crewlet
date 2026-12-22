@@ -720,6 +720,8 @@ func claudePack(paths Paths, at packAt, shed trimPoints) string {
 func claudeHeldTar(cfg, staged string) string {
 	q := shellword.Quote
 	plain := strconv.FormatInt(heldPlainMax, 10)
+	const files = `find "$@" -type f -print0`
+	inodes, sizes := shellword.OverFound(files, `ls -i`), shellword.OverFound(files, `wc -c`)
 	return strings.Join([]string{
 		`( st=` + q(staged),
 		`why() { printf '%s\n' "$*" > "$st/error"; exit 1; }`,
@@ -749,7 +751,7 @@ func claudeHeldTar(cfg, staged string) string {
 		// another pack's marker; what the walk could not set stays ahead, and
 		// the checks read it as written.
 		`: > "$st/now" || why "the pack could not write the reference it tells the box's future by"`,
-		`find "$@" ! -type l -newer "$st/now" -exec touch -c {} + 2> /dev/null`,
+		shellword.OverFound(`find "$@" ! -type l -newer "$st/now" -print0`, `touch -c`) + ` 2> /dev/null`,
 		// THE MARKER, and the wait for the box's own find.
 		`: > "$st/marker" && touch "$st/clock" || why 'the pack could not write its marker'`,
 		`i=0; until [ -n "$(find "$st/clock" -newer "$st/marker" 2> /dev/null)" ]; do ` +
@@ -762,16 +764,15 @@ func claudeHeldTar(cfg, staged string) string {
 		// names them, as tar names its members; their inodes and sizes as ls
 		// and wc print them, compared only with what the same command prints
 		// after the tar. Each list is read through a pipe, refused where its
-		// find exited otherwise than 0 — a find that could not walk the whole
-		// session, or whose `-exec` failed, leaves a file out of every check
-		// made of the list — or where it holds no line, and kept; as every
-		// list below is.
+		// find or a batch of its files failed ([shellword.OverFound]), since a
+		// file it misses is in no check made of the list, or where it holds no
+		// line, and kept; as every list below is.
 		`v=$(find "$@" -type f 2> /dev/null) && [ -n "$v" ] || why 'the files of the session could not be listed'`,
 		`keep "$st/files" "$v" 'the files of the session could not be listed'`,
-		`v=$(find "$@" -type f -exec ls -i {} + 2> /dev/null) && v=$(lines "$v" | sed 's/^ *//') && ` +
+		`v=$(` + inodes + ` 2> /dev/null) && v=$(lines "$v" | sed 's/^ *//') && ` +
 			`[ -n "$v" ] || why 'the files of the session could not be listed'`,
 		`keep "$st/inodes" "$v" 'the files of the session could not be listed'`,
-		`v=$(find "$@" -type f -exec wc -c {} + 2> /dev/null) && v=$(lines "$v" | sed -e 's/^ *//' ` +
+		`v=$(` + sizes + ` 2> /dev/null) && v=$(lines "$v" | sed -e 's/^ *//' ` +
 			`-e '/^[0-9]* total$/d') && [ -n "$v" ] || why 'the files of the session could not be listed'`,
 		`keep "$st/sizes" "$v" 'the files of the session could not be listed'`,
 		// Each size is added only where it has no more digits than the bound
@@ -795,13 +796,13 @@ func claudeHeldTar(cfg, staged string) string {
 		`while IFS= read -r f; do [ -e "$f" ] || [ -L "$f" ] || why "a file was removed while the session ` +
 			`was packed: $f"; done < "$st/files" || why "the pack could not read back its list of the session's files"`,
 		// REPLACED.
-		`v=$(find "$@" -type f -exec ls -i {} + 2> /dev/null) && v=$(lines "$v" | sed 's/^ *//') && ` +
+		`v=$(` + inodes + ` 2> /dev/null) && v=$(lines "$v" | sed 's/^ *//') && ` +
 			`[ -n "$v" ] || why 'the files of the session could not be listed again'`,
 		`keep "$st/inodes.after" "$v" 'the files of the session could not be listed again'`,
 		`if differs "the files' inodes before and after tar" "$st/moved" -vxF -f "$st/inodes.after" "$st/inodes"; ` +
 			`then read -r n f < "$st/moved"; why "a file was replaced by another while the session was packed: $f"; fi`,
 		// SHRANK.
-		`v=$(find "$@" -type f -exec wc -c {} + 2> /dev/null) && v=$(lines "$v" | sed -e 's/^ *//' ` +
+		`v=$(` + sizes + ` 2> /dev/null) && v=$(lines "$v" | sed -e 's/^ *//' ` +
 			`-e '/^[0-9]* total$/d') && [ -n "$v" ] || why 'the files of the session could not be listed again'`,
 		`keep "$st/sizes.after" "$v" 'the files of the session could not be listed again'`,
 		`if differs "the files' sizes before and after tar" "$st/resized" -vxF -f "$st/sizes.after" "$st/sizes"; ` +
@@ -852,7 +853,7 @@ func claudeHeldTar(cfg, staged string) string {
 
 // heldTools are the tools [claudeHeldTar] reads a session with beside tar and
 // gzip, which [claudePack] asks the box for itself.
-const heldTools = "find ls wc sed grep head cksum touch sleep"
+const heldTools = "find xargs ls wc sed grep head cksum touch sleep"
 
 // heldClockWaits is how many sleeps of a tenth of a second [claudeHeldTar]
 // makes, at most, waiting for its box's find to read a file written after its

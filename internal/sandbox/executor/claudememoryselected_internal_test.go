@@ -62,3 +62,42 @@ func TestAClaudeRunWatchesItsSelectorOnlyWhereItsTranscriptIsTrimmed(t *testing.
 		}
 	}
 }
+
+// SUBAGENTS' RECORDS THE SELECTOR'S READ MISSED ARE SAID UNREAD, never read as
+// holding no trace; and a session with no subagents, or whose subagents left
+// none, says nothing.
+//
+// Mutations, each red: say nothing where a batch failed; take grep's no match,
+// or a session with no subagents, for a failure.
+func TestAClaudeRunsUnreadSubagentsAreSaid(t *testing.T) {
+	t.Parallel()
+	const pick = `{"attachment":{"type":"relevant_memories"},"timestamp":"2999-01-01T00:00:00.000Z"}` + "\n"
+	const noXargs = "xargs() { return 127; }\n"
+	for name, tc := range map[string]struct {
+		prelude, sub   string
+		picked, unread bool
+	}{
+		"read":                   {sub: pick, picked: true},
+		"holding no trace":       {sub: "{}\n"},
+		"no subagents":           {},
+		"missed":                 {prelude: noXargs, sub: pick, unread: true},
+		"none, and none to miss": {prelude: noXargs},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			paths := Paths{Home: t.TempDir()}
+			put(t, paths.WorkDir(), "claude-memory-seen", "")
+			session := filepath.Join(paths.ClaudeConfigDir(), "projects", claudeProjectDir)
+			put(t, session, "x.jsonl", "{}\n")
+			if tc.sub != "" {
+				put(t, filepath.Join(session, "x", "subagents"), "agent-a.jsonl", tc.sub)
+			}
+			out, errText, code := codexShell(t, paths.Home, tc.prelude+unreadRecordShell+claudeMemorySelected(paths)+
+				"s=x cmad=1 ck= cp= cm= cw=\ncmselected")
+			if picked, unread := code == 0, strings.Contains(out, lostUnreadMark); picked != tc.picked || unread != tc.unread {
+				t.Errorf("the read said %q (exit %d, %s): a pick %v, records unread %v; want %v, %v", out, code, errText,
+					picked, unread, tc.picked, tc.unread)
+			}
+		})
+	}
+}

@@ -49,11 +49,17 @@ func TestAFindingLeadsWithItsHeadlineNumbersAndOnePrimaryAction(t *testing.T) {
 		{advisor.Fix{Kind: advisor.FixExternalStep, URL: "https://example.com"}, ActionStep},
 		{advisor.Fix{Kind: advisor.FixAskCrewlet, Prompt: "Draft a policy"}, ActionAsk},
 		{advisor.Fix{Kind: advisor.FixAtlasAct}, ActionFix},
+		{advisor.Fix{Kind: advisor.FixDraftIssue}, ActionFix},
 	} {
 		a := actionsOf(c.fix)
 		if a.Primary == nil || a.Primary.Kind != c.kind || a.Primary.Label == "" || a.Secondary == nil {
 			t.Errorf("%s: actions = %+v, want one %s", c.fix.Kind, a, c.kind)
 		}
+	}
+	// A DRAFT'S PRESS SAYS WHAT IT OPENS, where a kind with none of its own
+	// reads "See the fix".
+	if p := actionsOf(advisor.Fix{Kind: advisor.FixDraftIssue}).Primary; p == nil || p.Label != "Draft the issue" {
+		t.Errorf("a draft's press is %+v, want one that says it drafts an issue", p)
 	}
 	if a := actionsOf(advisor.Fix{Kind: advisor.FixNone}); a.Primary != nil {
 		t.Errorf("a fix that is nobody's offers %+v", a.Primary)

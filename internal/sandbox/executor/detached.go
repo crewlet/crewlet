@@ -950,7 +950,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}
 	out := r.harness.Output(paths)
 	inner := withBoxBin("sh "+shellword.Quote(paths.HarnessScript()), paths)
-	script, err := wrapperScript(inner, out, r.harness.Pins(ctx, req, paths), paths, hooks, directHosts(req), req.Env)
+	script, err := wrapperScript(inner, out, r.movedPins(setup.placing, paths, r.harness.Pins(ctx, req, paths)), paths, hooks, directHosts(req), req.Env)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}

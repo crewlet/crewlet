@@ -155,6 +155,12 @@ export const STORAGE_KEYS = {
    * was typed, and filing it, discarding it or closing the tab lets it go.
    */
   newTaskDraft: "crewlet.worklet.new_task_draft",
+  /**
+   * The PREFIX of an issue drafted for a likely bug in Crewlet, once somebody
+   * changed it, in `sessionStorage`: what it is about follows
+   * (`lib/issueDraft.ts`). Discarding it or closing the tab lets it go.
+   */
+  issueDrafts: "crewlet.issue_drafts/",
   /** How the Artifacts gallery is drawn, `grid` or `list` (`routes/artifacts/Gallery.tsx`). */
   artifactsShape: "crewlet.artifacts.shape",
   /**

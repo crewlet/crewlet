@@ -71,6 +71,7 @@ import { useBrowserWatch } from "./browser/watch.ts";
 import { QueryState, SeatChip } from "~/components/common.tsx";
 import { withoutActor } from "~/lib/words.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
+import { IssueDrafts } from "~/components/IssueDraft.tsx";
 import { PhaseCard } from "~/components/PhaseCard.tsx";
 import { conversationLabel, conversationRole } from "~/lib/conversationKey.ts";
 import {
@@ -1976,6 +1977,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
           error={error}
           refusal={refusal}
           loading={loading}
+          held={events.length > 0 || phases.length > 0}
           // GATED ON WHAT THE PAGE HOLDS, not on the query's answer alone: a
           // turn deep-linked the moment it started answers with nothing while
           // phase after phase streams in.
@@ -2055,28 +2057,31 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                     <Card.Header icon={<BrainGlyph size="sm" />} count={own.length}>
                       <Card.Title>Phases</Card.Title>
                     </Card.Header>
-                    <div className="col gap-2">
-                      {own.map((p, i) => (
-                        <PhaseCard
-                          key={p.key}
-                          record={p}
-                          launches={launches.get(p.key)}
-                          // THE FIRST PHASE, THE ONE THAT IS RUNNING, AND THE ONE
-                          // A PARKED TURN PARKED IN. A watch link lands here
-                          // (`lib/turns.ts`' `watchLink`) to see what the turn is
-                          // doing now, and with only the first open that was a
-                          // phase that finished minutes ago, the one it is on a
-                          // closed row under it. A phase that goes live while the
-                          // page is open is a new key, so it mounts (and opens)
-                          // then; one that completes keeps its key and its card,
-                          // and the card latches, so finishing never closes it
-                          // under a reader. A parked turn has no live phase: its
-                          // executor's card is opened instead, under its live output.
-                          defaultOpen={i === 0 || p.live || p.key === parkedPhase}
-                        />
-                      ))}
-                      {!own.length && <span className="t-caption">No phase completed.</span>}
-                    </div>
+                    <IssueDrafts>
+                      <div className="col gap-2">
+                        {own.map((p, i) => (
+                          <PhaseCard
+                            key={p.key}
+                            record={p}
+                            launches={launches.get(p.key)}
+                            issueDrafts
+                            // THE FIRST PHASE, THE ONE THAT IS RUNNING, AND THE ONE
+                            // A PARKED TURN PARKED IN. A watch link lands here
+                            // (`lib/turns.ts`' `watchLink`) to see what the turn is
+                            // doing now, and with only the first open that was a
+                            // phase that finished minutes ago, the one it is on a
+                            // closed row under it. A phase that goes live while the
+                            // page is open is a new key, so it mounts (and opens)
+                            // then; one that completes keeps its key and its card,
+                            // and the card latches, so finishing never closes it
+                            // under a reader. A parked turn has no live phase: its
+                            // executor's card is opened instead, under its live output.
+                            defaultOpen={i === 0 || p.live || p.key === parkedPhase}
+                          />
+                        ))}
+                        {!own.length && <span className="t-caption">No phase completed.</span>}
+                      </div>
+                    </IssueDrafts>
                   </Card>
 
                   {story.did.length > 0 && (

@@ -17,6 +17,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -542,15 +543,22 @@ func grokPackAt(paths Paths, at packAt, trim trimPoints) string {
 // store under the shell word in to what a resume reads (the helper's `cut`,
 // on a copy moved over it only once whole) and says so in trw: the staged
 // members' bytes before and after ([trimMarked]). A cut the helper refuses
-// leaves the copy whole, for the take to refuse. Measured on 2.0.15: a store
+// leaves the copy whole, for the take to refuse, and a cut whose bytes were not
+// counted is put back whole, never tarred unsaid. Measured on 2.0.15: a store
 // cut so, restored in another home, sent every request the whole one did,
 // through a resume, a compaction asked for and one a turn ran into.
 func grokTrimmed(helper, in, staged string) string {
-	sz := `$(find ` + in + ` -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')`
-	cut := shellword.Quote(staged + "/cut.sqlite")
-	return `{ trz=` + sz + ` && cp ` + in + `/"$s"/session.sqlite ` + cut + ` && ` + helper + ` cut ` + cut +
-		` 2> /dev/null && mv -f ` + cut + ` ` + in + `/"$s"/session.sqlite && trk=` + sz +
-		` && ` + sizeBelow("trk", "trz") + ` && trw="$trz $trk"; rm -f ` + cut + `; }`
+	sz := `$(` + stagedBytes(in) + ` 2> /dev/null)`
+	store, cut, whole := in+`/"$s"/session.sqlite`, shellword.Quote(staged+"/cut.sqlite"), shellword.Quote(staged+"/whole.sqlite")
+	return `{ trz=` + sz + ` && cp ` + store + ` ` + cut + ` && ` + helper + ` cut ` + cut +
+		` 2> /dev/null && mv -f ` + store + ` ` + whole + ` && { mv -f ` + cut + ` ` + store + ` && trk=` + sz +
+		` && ` + sizeBelow("trk", "trz") + ` && trw="$trz $trk" || mv -f ` + whole + ` ` + store + `; }; rm -f ` + cut + ` ` + whole + `; }`
+}
+
+// stagedBytes is a command printing the bytes of every file under the shell word
+// in, and failing where it did not count each, so no trim is judged by less.
+func stagedBytes(in string) string {
+	return shellword.OverFoundInto(`find `+in+` -type f -print0`, `cat`, `wc -c | tr -d ' '`)
 }
 
 // grokTrimStaged is the shell a pack runs once its members are staged under
@@ -560,8 +568,8 @@ func grokTrimmed(helper, in, staged string) string {
 // twy to say a cut here keeps no whole archive ([sandbox.WholePlain]), and is
 // always true. ONLY PAST A POINT, so every other pack is the one it was.
 func grokTrimStaged(at trimPoints, helper, in, staged string) string {
-	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && tsz=$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ') && %s 2> /dev/null; then %s; fi; }`,
-		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, sizePast("tsz", at.plain),
+	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && tsz=$(%s 2> /dev/null) && %s 2> /dev/null; then %s; fi; }`,
+		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), stagedBytes(in), sizePast("tsz", at.plain),
 		grokTrimmed(helper, in, staged))
 }
 
@@ -909,12 +917,12 @@ func grokLeftOut(kept, live []byte, names, rules []string, helper string, keptKn
 	}
 	settings, own := map[string]any{}, map[string]any{}
 	if _, err := toml.Decode(string(live), &settings); err != nil {
-		return nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML, "+
-			"so a cut-off run's servers cannot be taken out of them: %w; fix the file in the box", err)
+		return nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML%s, "+
+			"so a cut-off run's servers cannot be taken out of them; fix the file in the box", harnessprofile.TOMLFault(err))
 	}
 	if _, err := toml.Decode(string(kept), &own); err != nil {
 		return nil, fmt.Errorf("executor: the box's own Grok Build settings kept by a cut-off run do not read as "+
-			"TOML: %w; remove that run's work directory's grok-config-box.toml", err)
+			"TOML%s; remove that run's work directory's grok-config-box.toml", harnessprofile.TOMLFault(err))
 	}
 	if servers, ok := settings["mcp_servers"].(map[string]any); ok {
 		theirs, _ := own["mcp_servers"].(map[string]any)
@@ -992,8 +1000,8 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 	var ids []string
 	merged := map[string]any{}
 	if _, err := toml.Decode(string(boxOwn), &merged); err != nil {
-		return nil, nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML, "+
-			"so the run's cannot be added to them: %w; fix the file in the box's image", err)
+		return nil, nil, fmt.Errorf("executor: the box's Grok Build settings (~/.grok/config.toml) do not read as TOML%s, "+
+			"so the run's cannot be added to them; fix the file in the box's image", harnessprofile.TOMLFault(err))
 	}
 	ours := map[string]any{}
 	if _, err := toml.Decode(own, &ours); err != nil {
@@ -1104,9 +1112,9 @@ func grokMemoryUnset(ctx context.Context, box sandbox.Sandbox, paths Paths, boxO
 	for _, f := range append(files, managedFiles...) {
 		settings := map[string]any{}
 		if _, err := toml.Decode(string(f.raw), &settings); err != nil {
-			return false, fmt.Errorf("executor: the box's Grok Build settings %s do not read as TOML, so "+
-				"whether they turn its memory on or off is not known: %w; fix the file in the box's image",
-				f.path, err)
+			return false, fmt.Errorf("executor: the box's Grok Build settings %s do not read as TOML%s, so "+
+				"whether they turn its memory on or off is not known; fix the file in the box's image",
+				f.path, harnessprofile.TOMLFault(err))
 		}
 		if grokMemorySet(settings) {
 			return false, nil

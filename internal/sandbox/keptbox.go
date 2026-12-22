@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // A CONVERSATION'S BOX OUTLIVES ITS TURN (ADR-0204; docs/concepts/code-sandbox.md,
@@ -625,6 +628,40 @@ func (c *Coordinator) prepareKept(ctx context.Context, m *Manager, run PendingRu
 	return keeper.KeepBox(ctx, run.SandboxID, values)
 }
 
+// keepSaidBytes is the most of a failed scan's words its error carries: the
+// first lines, which name what failed.
+const keepSaidBytes = 1 << 10
+
+// withoutValues is text, what a keep's failed scan said, as the engine logs it:
+// each of values the box was handed replaced, a value of several lines by each
+// ([valueLines]), since a file's name may hold one and the log's own redaction
+// knows a credential by its shape alone. REPLACED FIRST, THEN CUT: a cut
+// through a value would leave its opening.
+func withoutValues(text string, values []string) string {
+	lines := valueLines(values)
+	// The longest first: one may open with another.
+	slices.SortFunc(lines, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(lines))
+	for _, l := range lines {
+		pairs = append(pairs, l, redact.Marker+"handed value]")
+	}
+	return textcut.Within(strings.NewReplacer(pairs...).Replace(text), keepSaidBytes)
+}
+
+// valueLines is what a kept home is searched for: each line of values at least
+// eight bytes long, once.
+func valueLines(values []string) []string {
+	var lines []string
+	for _, v := range values {
+		for l := range strings.SplitSeq(v, "\n") {
+			if len(l) >= 8 && !slices.Contains(lines, l) {
+				lines = append(lines, l)
+			}
+		}
+	}
+	return lines
+}
+
 // notKept says why a box that could be kept is reclaimed instead.
 func (c *Coordinator) notKept(ctx context.Context, run PendingRun, err error) {
 	log.WarnContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
@@ -876,9 +913,9 @@ type keptTake struct {
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
 	// row keeps ([BoxRef.Since]).
 	since coord.Stored[coord.InRuns]
-	// setupLost is each shared memory scope the take's revert could not
+	// reverted is each shared memory scope the take's revert could not
 	// bring back to the box's last setup ([SetupReverter]).
-	setupLost []string
+	reverted SetupReverted
 }
 
 // takeKept takes the box the turn's base turn left, for a launch that continues
@@ -1047,9 +1084,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: loss}
 	}
 	var runner Runner
-	var setupLost []string
+	var reverted SetupReverted
 	if err == nil {
-		runner, setupLost, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
+		runner, reverted, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
 	}
 	if err != nil && box != nil {
 		r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
@@ -1069,7 +1106,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
 	_, homeOnly := keeper.(homeKeeper)
-	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, setupLost: setupLost,
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, reverted: reverted,
 		homeOnly: homeOnly}
 }
 
@@ -1095,35 +1132,35 @@ func (c *Coordinator) unrecorded(ctx context.Context, m *Manager, ended time.Tim
 // launch: its harness's shared memory brought back to the setup of the last
 // launch in it, whose record's digest from is ([SetupReverter]), FIRST, so the
 // steps then run again over what a new box's would. It answers the launch's
-// runner and the scopes the revert lost; [ErrSetupUnknown] is a box not to be
+// runner and the scopes the revert could not bring back; [ErrSetupUnknown] is a box not to be
 // taken.
 func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox, from string,
-	steps []SetupStep) (Runner, []string, error) {
+	steps []SetupStep) (Runner, SetupReverted, error) {
 	runner, err := m.RunnerFor(req.Spec.Harness)
 	if err != nil {
-		return nil, nil, err
+		return nil, SetupReverted{}, err
 	}
-	var lost []string
+	var reverted SetupReverted
 	if reverter, ok := runner.(SetupReverter); ok {
-		if lost, err = reverter.RevertSetup(ctx, box, from); err != nil {
-			return nil, nil, err
+		if reverted, err = reverter.RevertSetup(ctx, box, from); err != nil {
+			return nil, SetupReverted{}, err
 		}
 	}
 	stop := keepProvisioning(ctx, box)
 	defer stop()
-	return runner, lost, ApplySetup(ctx, box, steps, req.Spec.Env)
+	return runner, reverted, ApplySetup(ctx, box, steps, req.Spec.Env)
 }
 
 // SetupReverter is a runner that brings a box a next turn takes, kept or
 // restored from its seal, back to the box's last setup before its steps run
 // again: each shared scope of its harness's memory to what the listing of the
 // launch whose record digest from names holds, judged by content and put back
-// from that launch's copy. lost names each scope it could not;
+// from that launch's copy. It answers each scope it could not;
 // [ErrSetupUnknown] is a last listing not had, whose box is not taken.
 // RevertsSetup says whether the harness has such a scope, so a box naming no
 // record is refused before it is taken.
 type SetupReverter interface {
-	RevertSetup(ctx context.Context, box Sandbox, from string) (lost []string, err error)
+	RevertSetup(ctx context.Context, box Sandbox, from string) (SetupReverted, error)
 	RevertsSetup() bool
 }
 

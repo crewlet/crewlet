@@ -39,8 +39,8 @@ func TestTheAnswersVerdictIsTheLaunchsWhateverItsBoxHoldsAtOver(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rig := newCoordRig(t)
-			run := answeredAndFinishing(t, rig, tc.answer)
-			rig.pushes.answer([]PushedRef{{Repo: "app", Ref: "refs/heads/fix", New: oidA, Pushes: 1}}, 0, nil)
+			run := answeredAndFinishing(t, rig, tc.answer, withNative)
+			rig.pushes.answer([]PushedRef{{Repo: "web", Ref: "refs/heads/fix", New: oidA, Pushes: 1}}, 0, nil)
 			passesOver(t, rig, run, PassDone, "", tc.over)
 			recs := rig.collected()
 			if len(recs) != 1 {

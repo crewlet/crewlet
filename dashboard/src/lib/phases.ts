@@ -187,6 +187,33 @@ export interface Round {
   declined: boolean;
 }
 
+/** Whose fault a review said a step looks like (`runstep.Cause`), a word this
+ *  build doesn't know kept as it came. */
+export type StepCause = "agent" | "setup" | "crewlet" | (string & {});
+
+/** One step of the run a review judged, and what the review said of it. */
+export interface StepMark {
+  /** The tool as the run's harness names it, and the first line of what it was
+   *  given, "" where its stream doesn't say. */
+  tool: string;
+  call: string;
+  made: number;
+  failed: number;
+  /** It went well after it last failed. */
+  worked: boolean;
+  /** The first line of why it last failed, and the last that says something. */
+  first: string;
+  last: string;
+  /** What ran it: the coding harness by its id, that harness's release, and the
+   *  kind of box (`run_in`). Each "" where its record doesn't say. */
+  harness: string;
+  release: string;
+  runIn: string;
+  cause: StepCause;
+  /** The review's own sentence, "" where it gave none. */
+  why: string;
+}
+
 export interface PhaseRecord {
   /** `turn|phase|iteration`. The SAME value live and finished. A launch's is
    *  its round's with its job after it — see [launchKey]. */
@@ -286,6 +313,12 @@ export interface PhaseRecord {
   rescueFired: boolean;
   decision: string;
   notes: string;
+  /**
+   * What a review said of the steps that went wrong in the run it judged: a
+   * model's reading of what a tool printed, so said to be one wherever it is
+   * shown. Empty on a review that marked none and on every other phase.
+   */
+  stepMarks: StepMark[];
   conversationKey: string;
   toolsAvailable: string[];
   /** The harness an executor ran as, on the record that collected its run and on
@@ -501,6 +534,34 @@ function droppedCalls(v: unknown): DroppedCalls[] {
       failed: num(e.failed),
     }))
     .filter((e) => e.calls > 0);
+}
+
+/** A review's mark as the wire carries it (`runstep.Mark`), or null for one with
+ *  no step or no cause, which says nothing. */
+export function stepMark(v: unknown): StepMark | null {
+  if (!v || typeof v !== "object") return null;
+  const m = v as Record<string, unknown>;
+  const step = (m.step ?? {}) as Record<string, unknown>;
+  const mark = {
+    tool: str(step.tool),
+    call: str(step.call),
+    made: num(step.made),
+    failed: num(step.failed),
+    worked: step.worked === true,
+    first: str(step.first),
+    last: str(step.last),
+    harness: str(step.harness),
+    release: str(step.release),
+    runIn: str(step.run_in),
+    cause: str(m.cause),
+    why: str(m.why),
+  };
+  return mark.tool !== "" && mark.cause !== "" ? mark : null;
+}
+
+/** A review's marks as `step_marks` carries them. */
+function stepMarks(v: unknown): StepMark[] {
+  return Array.isArray(v) ? v.flatMap((m) => stepMark(m) ?? []) : [];
 }
 
 function num(v: unknown): number {
@@ -820,6 +881,7 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     rescueFired: false,
     decision: "",
     notes: "",
+    stepMarks: [],
     conversationKey: "",
     toolsAvailable: [],
     harness: "",
@@ -921,6 +983,7 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     rescueFired: p.rescue_fired === true,
     decision: String(p.decision ?? ""),
     notes: String(p.notes ?? ""),
+    stepMarks: stepMarks(p.step_marks),
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: Array.isArray(p.tools_available) ? (p.tools_available as string[]) : [],
     harness: String(p.harness ?? ""),
@@ -1033,6 +1096,7 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     rescueFired: false,
     decision: "",
     notes: String(p.notes ?? ""),
+    stepMarks: [],
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: [],
     harness: String(p.harness ?? ""),
@@ -1647,6 +1711,30 @@ export function decisionLabel(phase: string, decision: string, rescued = false):
 export function decisionWord(phase: string, decision: string, rescued = false): string {
   if (!decision) return "";
   return decisionMeaning(phase, decision, rescued)?.word ?? humanize(decision).toLowerCase();
+}
+
+/** Whose fault a review said a step looks like, in words. */
+const CAUSES: Record<string, string> = {
+  agent: "Agent’s mistake",
+  setup: "Setup problem",
+  crewlet: "Likely Crewlet bug",
+};
+
+/** A mark's cause as its tag says it, one a newer build named made readable. */
+export function causeLabel(cause: StepCause): string {
+  return CAUSES[cause] ?? humanize(cause);
+}
+
+/** What became of the times a marked step was made. */
+export function stepCounts(m: Pick<StepMark, "made" | "failed" | "worked">): string {
+  if (m.failed === 0) return `Made ${plural(m.made, "time")}`;
+  const often =
+    m.failed < m.made
+      ? `Failed ${m.failed} of ${plural(m.made, "time")}`
+      : m.made === 1
+        ? "Failed"
+        : `Failed all ${plural(m.made, "time")}`;
+  return m.worked ? `${often}, then worked` : often;
 }
 
 /**

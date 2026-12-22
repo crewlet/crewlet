@@ -154,6 +154,16 @@ type Review struct {
 
 `submit_review` refuses a `final_artifact` past 256 KiB (what a run's own report may weigh) and `notes` or `completed_work` past 32 KiB each (what an executor's whole submission may weigh), naming the field, its size and its bound. The artifact is the turn's answer on every record and reply, and the notes are every later round's brief, so a cut at each reader would give each a different opening of one text.
 
+**It may also mark steps.** `marks` names any step under `## Steps that failed or repeated` that should not have gone wrong, by its number, with whose fault it looks like and a sentence of why:
+
+| `cause` | Whose fault |
+|---|---|
+| `agent` | The agent's own mistake |
+| `setup` | Something the people who run the agent can change: a tool, an access, a limit or an instruction that is missing or wrong |
+| `crewlet` | The engine looks broken: one of its own tools, or what it told the agent |
+
+A mark never touches the decision ([ADR-2982](../../adr/2982-a-reviews-marks-are-evidence-and-never-cost-it-its-decision.md)): the runner reads the two apart, and drops and logs (`review_marks_dropped`) a mark it can't read rather than refusing the submission. The marks are kept on the review's record (`step_marks`) and its card says they are the reviewer's opinion. Nothing is changed, filed or sent on one. The [Advisor](../guides/advisor.md#a-step-that-keeps-going-wrong) counts a step that keeps going wrong, for a person to act on, and a step marked `crewlet` offers a person [the draft of an issue](../guides/advisor.md#a-likely-bug-in-crewlet).
+
 - `done` → return `FinalArtifact` (fallback: the executor's text), unless the post-review override overturns it.
 - `self_iterate` → record the round in the [prior-work ledger](#prior-work-ledger-across-self_iterate-rounds) and loop back. Capped at `turn_engine.max_iterations` (default 3); two unchanged-artifact rounds publish a `turn.guard_breach(kind="stall")` and end the turn `failed` (engine-driven, not an LLM decision).
 - `failed` → the reviewer's own judgement that another round would not change the answer. No guard fired, so none is reported.
@@ -1072,7 +1082,7 @@ Every figure below is measured by the process doing the work, at the frame that 
 | | `session_taken_bytes` / `session_not_kept` | What the collection [took of the launch's session](code-sandbox.md#each-launchs-session-kept) to be kept: its sealed size, or why none was taken, cut to 1 KiB; whether it then landed is logged after the read (`executor_session_kept`, `executor_session_not_kept`); absent where nothing was taken |
 | `prefetch_summary` | `started_at` / `duration_ms` | The context assembly: the stretch between `agent_turn_started` and the first phase opening, which reads a thread, the seat's open asks and the atlas, and calls no model |
 
-Every one of these is **additive and optional**: a figure nothing measured is absent, decodes as absent and re-encodes as absent (a zero start is omitted, not written as the year 1), so a timeline reads a missing figure as "not recorded". Every backend reports the cache counts on its completion; the runner's own tally of a turn carries them too,.
+Every one of these is **additive and optional**: a figure nothing measured is absent, decodes as absent and re-encodes as absent (a zero start is omitted, not written as the year 1), so a timeline reads a missing figure as "not recorded". Every backend reports the cache counts on its completion; the runner's own tally of a turn carries them too.
 
 ### Turn source (the triggering event)
 

@@ -272,6 +272,7 @@ type Kind string
 // [AlarmReference], whose suite refuses a rule whose meaning nobody wrote.
 const (
 	KindApplyLag            Kind = "apply_lag"
+	KindLogStopped          Kind = "log_stopped"
 	KindReadRefusals        Kind = "read_refusals"
 	KindBarrierSlow         Kind = "barrier_slow"
 	KindLogHeadroom         Kind = "log_headroom"
@@ -362,8 +363,16 @@ type Reading struct {
 	// is judged by it.
 	Up []Kind
 
-	// ApplyLag is how old the oldest unapplied record is.
+	// ApplyLag is how far this node's furthest-behind log is behind, by the
+	// figure a request is refused on: the backlog over the drain rate, or how
+	// long the checkpoint has been frozen while it owed work, whichever is
+	// larger. A log Stopped names is left out of it.
 	ApplyLag time.Duration
+
+	// Stopped is the stop one log's applier stays at until somebody acts
+	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
+	// every log's copy is judged on its own (ADR-0079).
+	Stopped *Halt
 
 	// RefusalsSince is how long reads have been refused for a reason other
 	// than ordinary lag. Zero when nothing is being refused.
@@ -1120,6 +1129,28 @@ var table = []rule{
 			"deferral grace, is its copy wrong rather than behind: that log's copy " +
 			"then goes out of service, and its operations go to the other data " +
 			"nodes until the copy recovers; the node's seats stay.",
+	},
+	{
+		// Per log, and at once: nothing the node does on its own ends a halt
+		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
+		// [KindReadRefusals], so one stop is one alarm.
+		kind:  KindLogStopped,
+		title: "A server stopped applying changes",
+		person: "A server can no longer take in some of the company's changes, so it stopped answering for them. " +
+			"Follow the steps in its details.",
+		perLog: true,
+		fires: func(r Reading) (string, bool) {
+			if r.Stopped == nil {
+				return "", false
+			}
+			return r.Stopped.said(), true
+		},
+		remedy: "Do what each log's line says. Upgrading the node ends the stop only " +
+			"where the line says a newer build wrote the record. Until it ends, this " +
+			"node's copy of that log is out of service: the log's operations go to the " +
+			"other data nodes, or are refused where there is none, while every other " +
+			"log's copy keeps serving and the node keeps its seats. `crewlet retention " +
+			"status` on this node gives the applier's own words for it.",
 	},
 	{
 		kind:  KindReadRefusals,

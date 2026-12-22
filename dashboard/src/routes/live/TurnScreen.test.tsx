@@ -24,7 +24,7 @@ import { Router } from "~/app/router.tsx";
 import { HOLD_FRAMES } from "~/lib/scroller.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, QueryError, Store } from "~/protocol/index.ts";
 import type { EventRecord, TurnAnswer } from "~/protocol/index.ts";
 import { engineFile } from "~/test/engineFiles.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
@@ -52,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -950,6 +951,65 @@ test("phases that land while the turn's read is out cost one read after it, and 
   expect(screen.getByText(/middle not shown/), "the read out lands").toBeTruthy();
   expect(asked, "and one read after it, for the phases it was sent before").toBe(3);
 });
+
+// WHAT SOMEBODY WRITES IN A DRAFT ISSUE IS THEIRS WHATEVER ELSE THE PAGE DOES: a read
+// again that fails draws the refusal above it and leaves the field they are in; a
+// tab looked at and left, and a card folded and opened, give it back as they left it.
+//
+// Mutations, each red: offer no draft on this page; draw the refusal in the turn's
+// place; keep nothing of what was written.
+test("a draft issue somebody is writing outlives a failed read, a tab and a fold", async () => {
+  onTab("transcript");
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  const review = phase("2026-09-13T10:05:00Z", 5_000, {
+    phase: "review",
+    step_marks: [
+      {
+        step: { tool: "mcp__crewlet__work_update", made: 1, failed: 1, last: "no such column" },
+        cause: "crewlet",
+      },
+    ],
+  });
+  let refuses = false;
+  (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what: string) =>
+    what !== "turn"
+      ? Promise.resolve({})
+      : refuses
+        ? Promise.reject(new QueryError("timeout"))
+        : Promise.resolve({ turn_id: TURN, nodes: [], events: [review], truncated: false });
+  frame(store, socket);
+  fireEvent.click(await screen.findByRole("button", { name: "Draft an issue for Crewlet" }));
+  const title = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Title" });
+  const written = title()!;
+  fireEvent.change(written, { target: { value: "Mine." } });
+
+  refuses = true;
+  const next = phase("2026-09-13T10:06:00Z", 1_000, { iteration: 2 });
+  act(() => store.applyEvent({ ...next, failed: false }));
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(title()).toBe(written);
+
+  for (const [away, back] of [
+    [
+      () => fireEvent.click(screen.getByRole("tab", { name: "Timeline" })),
+      () => fireEvent.click(screen.getByRole("tab", { name: "Transcript" })),
+    ],
+    [fold, fold],
+  ] as const) {
+    away();
+    await waitFor(() => expect(title()).toBeNull());
+    back();
+    await waitFor(() => expect(title()?.value).toBe("Mine."));
+  }
+});
+
+/** Press the head of the review's card, which folds it or opens it again. */
+function fold() {
+  fireEvent.click(
+    [...document.querySelectorAll(".phase-head")].find((h) => /review/i.test(h.textContent!))!,
+  );
+}
 
 /** A record of a person's hold of the browser, as the engine's own type writes it. */
 const HELD = engineFile<Record<string, Record<string, unknown>>>(

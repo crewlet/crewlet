@@ -243,8 +243,14 @@ type Count struct {
 	// Read is what the link has taken off the sender's socket.
 	Read int64
 	// Carried is what it has written to the far side's socket, once the
-	// link's pace let it cross.
+	// link's pace let it cross: a piece is counted once its write has
+	// returned.
 	Carried int64
+	// Begun is Carried and the pieces being written. The far side can act on
+	// a piece before its write returns, so a case that says something had NOT
+	// yet crossed when the far side acted reads this: Carried may then be a
+	// piece short.
+	Begun int64
 }
 
 // Crossing is a piece of a connection's bytes the link has just written to
@@ -488,6 +494,7 @@ func (l *Link) countLocked(account string, way Way) Count {
 			if g.way == way {
 				c.Read += g.taken.Load()
 				c.Carried += g.carried.Load()
+				c.Begun += g.begun.Load()
 			}
 		}
 	}
@@ -752,6 +759,7 @@ func (l *Link) untrack(p *pair) {
 		c := a.ended[g.way]
 		c.Read += g.taken.Load()
 		c.Carried += g.carried.Load()
+		c.Begun += g.begun.Load()
 		a.ended[g.way] = c
 	}
 }
@@ -961,9 +969,9 @@ type leg struct {
 	way      Way
 	src, dst net.Conn
 	how      carrier
-	// taken is what the leg has read of its source, and carried what it
-	// has written to its destination.
-	taken, carried atomic.Int64
+	// taken is what the leg has read of its source, begun what it has begun
+	// to write to its destination, and carried what it has written.
+	taken, begun, carried atomic.Int64
 	// sniff reads the account the connection binds out of what the node
 	// sends; nil once that is decided, and on the broker's direction.
 	sniff *sniffer
@@ -1074,11 +1082,14 @@ func (g *leg) deliver(l *Link, stop <-chan struct{}) {
 		// THE SHARED PACER DECIDES WHEN; this writes what it has carried
 		// at once, so a destination slow to read holds back its own
 		// connection and none of the others.
-		g.flow.out.deliver(g.dst, 0, stop, nil, func(n int) { g.wrote(l, n) })
+		g.flow.out.deliver(g.dst, 0, stop, nil, g.begin, func(n int) { g.wrote(l, n) })
 		return
 	}
-	g.own.deliver(g.dst, g.how.rate, stop, hold, func(n int) { g.wrote(l, n) })
+	g.own.deliver(g.dst, g.how.rate, stop, hold, g.begin, func(n int) { g.wrote(l, n) })
 }
+
+// begin counts n bytes the leg is about to write to its destination.
+func (g *leg) begin(n int) { g.begun.Add(int64(n)) }
 
 // wrote counts n bytes the leg has written to its destination, makes room
 // for as many more on a fifo pacer, and hands the crossing to whoever watches
@@ -1454,9 +1465,9 @@ func (b *backlog) next(stop <-chan struct{}) (chunk, bool) {
 // no burst through at once; a rate of 0 carries it at once. hold, where it is
 // not nil, is how long a chunk is still to be held back before it starts to
 // cross ([Link.Delay]), and a chunk with a due instant is held until it
-// ([Link.Lag]). wrote is told each chunk's size once it is written. It
-// returns once stop is closed or a write fails.
-func (b *backlog) deliver(dst io.Writer, rate int64, stop <-chan struct{}, hold func() time.Duration, wrote func(int)) {
+// ([Link.Lag]). begin is told each chunk's size before it is written, and
+// wrote once it is. It returns once stop is closed or a write fails.
+func (b *backlog) deliver(dst io.Writer, rate int64, stop <-chan struct{}, hold func() time.Duration, begin, wrote func(int)) {
 	for {
 		c, ok := b.next(stop)
 		if !ok {
@@ -1494,6 +1505,7 @@ func (b *backlog) deliver(dst io.Writer, rate int64, stop <-chan struct{}, hold 
 				return
 			}
 		}
+		begin(len(c.bytes))
 		if _, err := dst.Write(c.bytes); err != nil {
 			return
 		}

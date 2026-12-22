@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -68,14 +69,15 @@ func ArgsOf(tool Callable, thirdParty bool, raw map[string]any) toolargs.Args {
 
 // Invoke calls a tool, holding a first-party call to the schema the tool
 // advertises ([CheckArgs]): a value the tool would misread is refused before
-// it runs (refused is true, and the tool was never called), and every other
-// finding rides on the tool's own answer ([withFaults]). The answer's images
-// are held to [mcp.CheckImages] as it returns ([withImages]). An error is the
-// caller's context ending, as a tool's own call reports it.
+// it runs (refused is true, and the tool was never called), one it drops
+// ([Dropping]) is not, and every finding but a misread rides on the tool's own
+// answer ([withFaults]). The answer's images are held to [mcp.CheckImages] as it
+// returns ([withImages]). An error is the caller's context ending, as a tool's
+// own call reports it.
 func Invoke(ctx context.Context, in Invocation) (res Result, refused bool, err error) {
 	var faults []ArgFault
 	if !in.ThirdParty {
-		faults = CheckArgs(in.Name, in.Tool.Parameters(), in.Args.Map())
+		faults = droppable(in.Tool, CheckArgs(in.Name, in.Tool.Parameters(), in.Args.Map()))
 	}
 	if misread(faults) {
 		// THE PERSON'S WORDS beside the model's (ADR-0060): a surface
@@ -89,6 +91,40 @@ func Invoke(ctx context.Context, in Invocation) (res Result, refused bool, err e
 		return res, false, err
 	}
 	return withFaults(in, withImages(in, res), faults), false, nil
+}
+
+// Dropping is a tool that reads some of its arguments as their schema declares
+// them or not at all: what it can't read there it leaves out, and the call
+// stands. So a wrong type in one is [Outside], the tool's to decide, never the
+// [Misread] that refuses the call.
+//
+// For what rides BESIDE the point of a call and may not cost it, such as the
+// marks on a review (ADR-2982). Never for a value the call acts on: dropping one
+// does something other than was asked.
+type Dropping interface {
+	// Drops names those arguments, by their key at the top of the call.
+	Drops() []string
+}
+
+// droppable is faults with each misread of an argument that tool drops, through
+// every [Wrapper] around it, as one the tool decides.
+func droppable(tool Callable, faults []ArgFault) []ArgFault {
+	for tool != nil {
+		if d, ok := tool.(Dropping); ok {
+			for i, f := range faults {
+				if f.Finding == Misread && slices.ContainsFunc(d.Drops(), f.in) {
+					faults[i].Finding = Outside
+				}
+			}
+			return faults
+		}
+		w, ok := tool.(Wrapper)
+		if !ok {
+			return faults
+		}
+		tool = w.Unwrap()
+	}
+	return faults
 }
 
 // withImages is a tool's answer as it may be sent: the answer itself, or, where

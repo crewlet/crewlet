@@ -27,6 +27,12 @@ func TestARoundsReviewIsToldTheStepsOfEveryJobOfIt(t *testing.T) {
 			rig := newCoordRig(t)
 			ctx := t.Context()
 			first := rig.launch("t1")
+			// WHAT RAN IT beside each, off the run ([PendingRun.withSteps]).
+			step := func(call string) runstep.Step {
+				s := failedStep(call)
+				s.Harness, s.RunIn = first.Harness, first.Placement
+				return s
+			}
 			held := func(ctx context.Context) []runstep.Step {
 				steps, _ := rig.getIn(ctx, "t1").StepsOfRound()
 				return steps
@@ -37,7 +43,7 @@ func TestARoundsReviewIsToldTheStepsOfEveryJobOfIt(t *testing.T) {
 			if err := rig.coordinator.OnCompleted(ctx, payload, ev); err != nil {
 				t.Fatalf("OnCompleted: %v", err)
 			}
-			if got := held(ctx); !slices.Equal(got, []runstep.Step{failedStep("before the question")}) {
+			if got := held(ctx); !slices.Equal(got, []runstep.Step{step("before the question")}) {
 				t.Fatalf("the parked run holds %+v, want its job's step", got)
 			}
 
@@ -63,7 +69,7 @@ func TestARoundsReviewIsToldTheStepsOfEveryJobOfIt(t *testing.T) {
 			if err := rig.coordinator.OnCompleted(ctx, payload, ev); err != nil {
 				t.Fatalf("OnCompleted: %v", err)
 			}
-			want := []runstep.Step{failedStep("before the question"), failedStep("after the answer")}
+			want := []runstep.Step{step("before the question"), step("after the answer")}
 			calls := rig.resumer.calls()
 			if len(calls) != 1 {
 				t.Fatalf("resumed %d times, want once", len(calls))
@@ -101,7 +107,10 @@ func TestAJobsStepsAreToldOnceThoughItsPassesAreReadAfterItsAnswer(t *testing.T)
 	rig := newCoordRig(t)
 	run := inItsPasses(t, rig)
 	turns, pass := failedStep("the turn's"), failedStep("a pass's")
-	want := []runstep.Step{turns}
+	// WHAT RAN IT beside it, off the run ([PendingRun.withSteps]).
+	told := turns
+	told.Harness, told.RunIn = run.Harness, run.Placement
+	want := []runstep.Step{told}
 	resumed := false
 	rig.resumer.mu.Lock()
 	rig.resumer.during = func(ctx context.Context, handed PendingRun) {
@@ -124,7 +133,7 @@ func TestAJobsStepsAreToldOnceThoughItsPassesAreReadAfterItsAnswer(t *testing.T)
 		}
 	}
 	rig.resumer.mu.Unlock()
-	rig.runner.Answers(Result{Success: true, Steps: want})
+	rig.runner.Answers(Result{Success: true, Steps: []runstep.Step{turns}})
 	if err := rig.complete("t1"); err != nil {
 		t.Fatalf("the answer's completion: %v", err)
 	}

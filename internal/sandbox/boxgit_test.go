@@ -10,9 +10,9 @@ import (
 // key: each key's values in order.
 func gitConfigOf(t *testing.T, env map[string]string) map[string][]string {
 	t.Helper()
-	n, err := strconv.Atoi(env[gitConfigCount])
+	n, err := strconv.Atoi(env[GitConfigCountVar])
 	if err != nil {
-		t.Fatalf("%s = %q: %v", gitConfigCount, env[gitConfigCount], err)
+		t.Fatalf("%s = %q: %v", GitConfigCountVar, env[GitConfigCountVar], err)
 	}
 	out := map[string][]string{}
 	for i := range n {

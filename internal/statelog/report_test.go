@@ -901,6 +901,8 @@ func TestTheAlarmsRaisedPerLogAreTheOnesTheTableFlags(t *testing.T) {
 	d.Decision = statelog.Trim(in.Terms())
 	d.BlockedSince = reportAt.Add(-(replayWindow + statelog.TrimInterval + time.Hour))
 	d.BackupAt, d.BackupAge = time.Time{}, nil
+	// ITS APPLIER AT A STOP somebody has to end.
+	d.Stopped = &statelog.Halt{Cause: statelog.StopHole, At: statelog.Position{Stream: d.Stream, Generation: 1, Seq: 9}}
 	// HOLDING A RECORD PAST THE GRACE, and unable to read its floor.
 	d.DeferredAge = statelog.DeferralGrace + time.Minute
 	d.FloorUnknownFor = statelog.FloorCacheStale + time.Second

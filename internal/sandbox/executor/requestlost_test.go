@@ -774,6 +774,34 @@ func TestAnEarlierAntigravityRunsLogMarksNoLaterRun(t *testing.T) {
 	}
 }
 
+// A BOX'S LOG FILTER A PERSON HIDES FROM THE MODEL'S COMMANDS STAYS HIDDEN:
+// Codex lays `set` over what `exclude` took out, so the script hands back only
+// what the home's own policy lets through.
+//
+// Mutation: hand every name back, and the hidden filter is on the command line.
+func TestACodexRunHandsBackNoLogFilterItsHomeHides(t *testing.T) {
+	t.Parallel()
+	runner, b, record := shellCodexBox(t)
+	for file, body := range map[string]string{b.Home() + "/scenario.sh": "true\n",
+		executor.PathsFor(b).CodexLiveConfig(): "[shell_environment_policy]\nexclude = [\"RUST_*\"]\n"} {
+		if err := b.WriteFile(t.Context(), file, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seat := seatEnv()
+	seat["CODEX_API_KEY"], seat["RUST_LOG"], seat["LOG_FORMAT"] = "sign-in-placeholder", "trace", "pretty"
+	handle, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "begin", Env: launchEnv(t, executor.CodexName, runner, b, seat)})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	awaitOver(t, runner, b, handle, time.Minute, "a stand-in that does nothing takes seconds")
+	said := strings.Join(recorded(t, record, "server-argv"), "\n")
+	if strings.Contains(said, "shell_environment_policy.set.RUST_LOG") ||
+		!strings.Contains(said, `shell_environment_policy.set.LOG_FORMAT="pretty"`) {
+		t.Errorf("the server was started with\n%s\nwant the box's format handed back and its hidden filter not", said)
+	}
+}
+
 // A BOX'S OWN RUST_LOG REACHES THE MODEL'S COMMANDS as it set it, beside the
 // filter the run's server logs its retries by, which reaches none of them.
 // At any level the box sets, trace included, the server's WebSocket library logs
@@ -814,7 +842,7 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",tungstenite=error,codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace\njson\n" {
 			t.Errorf("RUST_LOG=%q: the server logs by %q", own, got)
 		}
-		if excluded := codexShellExcluded(t, argv); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {
+		if excluded := codexShellExcluded(t, codexConfigSeen(t, record)); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {
 			t.Errorf("the server's filter reaches the model's commands: %v", excluded)
 		}
 	}

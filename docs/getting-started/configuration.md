@@ -1414,10 +1414,10 @@ store:
                                     #   holds
 #   max_transfers: 0                #   clones, fetches and pushes served at
                                     #   once; 0 is four a process slot and no
-                                    #   more than one per 512 MiB of the memory
-                                    #   the executor's pools leave: a transfer
-                                    #   holds memory for its whole life, so
-                                    #   size it to memory
+                                    #   more than the memory the node's lines
+                                    #   leave backs: a transfer holds memory
+                                    #   for its whole life, so size it to
+                                    #   memory
 #   max_checks: 4                   #   the company's checks this node runs at
                                     #   once, a box each; unset is a
                                     #   quarter of its cores, at least one; 0

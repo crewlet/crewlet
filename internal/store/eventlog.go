@@ -312,6 +312,13 @@ type ListQuery struct {
 	// the same mark then hid.
 	Failed *bool
 
+	// Marked selects the reviews that marked a problem ([MarkedProblems] of the
+	// row's tags), by the column node/0090 ships and its partial index: a week
+	// holds thousands of phase records and few of them marked one. Phase records
+	// alone carry marks, so name no Type beside it, which offers the planner
+	// every phase record's index as well.
+	Marked bool
+
 	// TurnID selects one RUN of a turn — every phase of it, its own
 	// completion record, and the fallbacks and breaches that happened
 	// inside it. A row whose event carries no turn_id field — a cron fire,
@@ -460,10 +467,10 @@ INSERT INTO crewlet_events (
 	calls, spend_stage, answered_by, node, meet_id,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
 	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
-	spend_gap_expected
+	spend_gap_expected, step_marked
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -660,6 +667,9 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		r.segment.start, r.segment.ms,
 		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
 		string(spend.Gap), spend.GapExpected,
+		// WHETHER ITS REVIEW MARKED A STEP, off the `step_marks` tag. See
+		// node/0090.
+		tags[stepMarksTagKey] != "",
 	); err != nil {
 		return err
 	}
@@ -944,6 +954,10 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 		}
 		where = append(where, expr)
 		args = append(args, failedArgs...)
+	}
+	if q.Marked {
+		// A LITERAL, which is its partial index's own predicate: see addIndexed.
+		where = append(where, col("step_marked")+" = 1")
 	}
 	if unfed := events.Unfed(); q.FeedOnly && len(unfed) > 0 {
 		where = append(where, col("event_type")+" NOT IN ("+

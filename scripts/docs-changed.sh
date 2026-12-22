@@ -9,7 +9,8 @@
 # generated reference page. It is `yes` when that record cannot be read, when
 # docs/, README.md, schema/ or skills/ differ between that commit and the
 # image's, and when `crewlet reference` prints something else: a metric or an
-# alarm added in Go alone changes a page and none of those paths.
+# alarm added, or a memory line moved, in Go alone changes a page and none of
+# those paths.
 #
 # Compared with what is PUBLISHED, never with the commit before: a site build
 # that failed or was superseded is then asked for again by the next image.
