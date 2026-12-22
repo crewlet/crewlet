@@ -227,7 +227,9 @@ var allowed = []Allowance{
 	// lines and `--- PASS: TestTheContainerModeRunsTheSameProtocol` — so each
 	// entry covers a workstation without docker or podman, or, where its Why
 	// says so, one whose containers cannot reach it at their network's gateway.
-	// If one ever starts skipping in CI, this gate is what says so.
+	// This gate lets an environment skip by without a word, in CI too: what
+	// catches a runner without one is imagetest.Require, which every case here
+	// takes its runtime from and which fails it on a GitHub runner.
 	// -----------------------------------------------------------------
 	{
 		Package: "internal/e2e",
