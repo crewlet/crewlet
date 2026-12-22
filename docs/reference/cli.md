@@ -1198,8 +1198,10 @@ the copy: the engine finishes what it started, so an expired wait would leave a
 good backup called a failure. It is set far past any plausible duration.
 
 One backup runs at a time on a node: asked while another runs, the node answers
-`409 backup_running`, writes nothing, and the command says so. Refusals caused
-by the fleet's state print the node's hint:
+`409 backup_running`, writes nothing, and the command says so. A disk with no
+room for the backup answers `507 backup_no_room`: the command prints how much the
+backup needs and how much is free, and nothing of the backup is kept. Refusals
+caused by the fleet's state print the node's hint:
 
 - `409 record_unreadable`: a log the backup replays holds a newer build's record; take it from a node running that build.
 - `409 record_unverified`: a record signed under a key this node does not hold; add the key to its `secrets.keys` and restart, or take it from a node that holds it.

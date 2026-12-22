@@ -220,6 +220,55 @@ func TestABackupTheFleetsStateRefusesSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// A BACKUP A DISK HAS NO ROOM FOR SAYS WHICH DISK AND HOW MUCH, in words and in
+// bytes, with what to do about it: 507, never the path, which is the log's. One
+// stopped part-way says nothing of a need nobody measured.
+//
+// Mutation: answer it as every other failure and it is a 500 that says nothing;
+// send the error's own text and the path is in the body.
+func TestABackupWithNoRoomSaysHowMuchItNeeds(t *testing.T) {
+	t.Parallel()
+	const dir = "/mnt/backups/one"
+	for name, c := range map[string]struct {
+		err   *backup.NoRoomError
+		says  []string
+		needs any
+	}{
+		"the backup's disk": {&backup.NoRoomError{Dir: dir, Needs: 5<<30 + 1, Leaves: 1 << 30, Free: 3 << 30},
+			[]string{"5121 MiB", "3 GiB", "name a directory on another disk"}, float64(5<<30 + 1)},
+		"a database's disk": {&backup.NoRoomError{Dir: dir, Database: dir + "/store.db", Needs: 2 << 30, Free: 1 << 30},
+			[]string{"2 GiB", "1 GiB", "databases"}, float64(2 << 30)},
+		"stopped part-way": {&backup.NoRoomError{Dir: dir, Free: 3 << 30},
+			[]string{"3 GiB", "removed", "name a directory on another disk"}, nil},
+		"stopped by one of two disks": {&backup.NoRoomError{Dir: dir, Free: 3 << 30, Temporary: true},
+			[]string{"3 GiB", "removed", "temporary files"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newApp(t, api.Options{Bootstrap: guarded(), Backup: &fakeBackup{err: fmt.Errorf("take: %w", c.err)}})
+			status, body := post(t, a, "/backup?dir="+dir, "t0ken")
+			if status != http.StatusInsufficientStorage || body["error"] != "backup_no_room" {
+				t.Fatalf("answered %d %v, want 507 backup_no_room", status, body["error"])
+			}
+			if body["needed_bytes"] != c.needs || body["free_bytes"] != float64(c.err.Free) {
+				t.Errorf("needed_bytes = %v and free_bytes = %v, want %v and %d", body["needed_bytes"],
+					body["free_bytes"], c.needs, c.err.Free)
+			}
+			hint, _ := body["hint"].(string)
+			for _, want := range c.says {
+				if !strings.Contains(hint, want) {
+					t.Errorf("hint %q does not say %q", hint, want)
+				}
+			}
+			for key, said := range body {
+				if words, ok := said.(string); ok && strings.Contains(words, dir) {
+					t.Errorf("%s names the path: %q", key, words)
+				}
+			}
+		})
+	}
+}
+
 // A BACKUP ASKED FOR WHILE ONE RUNS IS A 409. Nothing is wrong with the node
 // or the command — the first one is still copying — and a 500 would send an
 // operator whose cron overlapped to the engine's logs for a backup that is in
