@@ -375,7 +375,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		planner, record, err := w.planHarness(ctx, c, harnessPlanner{ctx: ctx, objects: objects, formats: w.formats,
 			snap: snap, turn: turn, op: op}, edit, uploaded)
 		if err != nil {
-			return w.landedUnplanned(ctx, c, op, subject, scope, err)
+			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
 		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
 		if op != OpHarnessApply && len(record.Put)+len(record.Remove) == 0 {
@@ -484,11 +484,18 @@ func (w *Writer) planHarness(ctx context.Context, c Call, from harnessPlanner, e
 // since a caller told of the failure would name files the set keeps. The
 // publisher reads the ledger before it asks for a decision
 // ([statelog.SnapshotRows.Snapshot]), so a held operation answers and any other
-// meets the plan's error. Only here: a plan that succeeds asks nothing.
+// meets the plan's error. Only here: a plan that succeeds asks nothing. One that
+// yields to an operation that landed needs no plan either ([errHarnessYields]).
 func (w *Writer) landedUnplanned(ctx context.Context, c Call, op OpKind, subject Subject, scope ScopeSet,
-	planErr error) (HarnessResult, error) {
+	unless string, planErr error) (HarnessResult, error) {
 	if op != OpHarnessApply {
 		return HarnessResult{}, planErr
+	}
+	switch lands, err := w.lands(ctx, unless); {
+	case err != nil:
+		return HarnessResult{}, errors.Join(planErr, err)
+	case lands:
+		return HarnessResult{}, errHarnessYields
 	}
 	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,
 		func(*sql.Tx, statelog.Stamp) (statelog.Decision, error) { return statelog.Decision{}, planErr }))

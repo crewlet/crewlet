@@ -123,7 +123,7 @@ func (unopened) OpenHarnessFile(context.Context, executordomain.HarnessFile) (st
 // that never landed answers the plan's own error, and publishes nothing.
 //
 // Mutations, each red: answer the plan's error without asking the ledger;
-// answer every failed plan as landed.
+// answer every failed plan as landed; yield only where a plan is made.
 func TestAnApplyItCannotPlanAgainIsAnsweredFromTheLedger(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -142,6 +142,14 @@ func TestAnApplyItCannotPlanAgainIsAnsweredFromTheLedger(t *testing.T) {
 	if res := again(t, blind, call, ht); !slices.Equal(res.LeftOut.Files, want) || res.Position != first.Position {
 		t.Errorf("the second copy answers %+v left out at %v, want the first's %+v at %v", res.LeftOut.Files,
 			res.Position, want, first.Position)
+	}
+
+	yields := ht
+	yields.Unless = call.OpID
+	if res, err := blind.ApplyHarnessTurn(t.Context(), engineCall(), yields); err != nil || !res.Yielded ||
+		!slices.Equal(res.LeftOut.Files, want) {
+		t.Errorf("an apply that yields to the landed one answered (%+v, %v), want it yielding with %+v left out", res,
+			err, want)
 	}
 }
 
@@ -186,6 +194,38 @@ func TestAnApplyYieldsToTheOperationItNamesOnceThatLanded(t *testing.T) {
 	}
 	applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", nil, some("B"))))
 	yields(engineCall(), nil)
+}
+
+// THE OPERATION IT YIELDS TO IS LOOKED FOR WHERE THE APPLY IS DECIDED, so one
+// that landed after the plan is seen. Node b plans while its rows hold nothing
+// of the final take, which node a landed; the log refuses b's append, b catches
+// up and decides again. The final take changed no file, so nothing else of the
+// set tells the plan is stale.
+//
+// Mutation: ask the ledger before the publish, not in its decision.
+func TestATakeThatLandedSinceThePlanIsYieldedToInTheDecision(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	a, b := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	turn, finalCall := newTurnID(), engineCall()
+	final, untaken := turnOf(turn), turnOf(turn)
+	final.LeftOut.Add("memory/z.bin", executorkeep.LeftNotText)
+	untaken.LeftOut.Add("memory", executorkeep.LeftUntaken)
+	untaken.Unless = finalCall.OpID
+	if _, err := harnessWriter(t, a, objects).ApplyHarnessTurn(t.Context(), finalCall, final); err != nil {
+		t.Fatal(err)
+	}
+	if left := harnessSet(t, b).LeftOut; left != nil {
+		t.Fatalf("node b already holds %+v, so the untaken apply would not be planned behind the final one", left)
+	}
+	res, err := harnessWriter(t, b, objects).ApplyHarnessTurn(t.Context(), engineCall(), untaken)
+	if err != nil || !res.Yielded || !slices.Equal(res.LeftOut.Files, final.LeftOut.Files) {
+		t.Errorf("it answered (%+v, %v), want it yielding with %+v left out", res, err, final.LeftOut.Files)
+	}
+	if left := harnessSet(t, b).LeftOut; left == nil || !slices.Equal(left.Files, final.LeftOut.Files) {
+		t.Errorf("the set names %+v left out, want the final take's %+v", left, final.LeftOut.Files)
+	}
 }
 
 // WHAT A TURN READ IS NEVER UNSAID by a later apply of the same turn that knows
