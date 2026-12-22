@@ -10,6 +10,9 @@
   - `internal/sandbox/executor.TestARunsTrustsReachTheHelperInTheShapeItReads`
   - `internal/notehelper.TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest`
   - `internal/notehelper.TestALaunchWhoseTrustsWereNotReadAddsNoCheckout`
+  - `internal/notehelper.TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow`
+  - `internal/copilottrust.TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow`
+  - `internal/sandbox/executor.TestACopilotRunIsPinnedToItsHomeAndTrustsByNoSwitch`
   - `internal/engine.TestATrustLoadsUnderTheKeyItWasFiledUnder`
   - `internal/engine.TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName`
   - `internal/engine.TestALaunchWhoseTrustsCannotBeReadCarriesThemUnread`
@@ -54,9 +57,20 @@ directory and gates no headless start, so it gates nothing here. The run's
 start directory stays its own run directory: starting in a checkout would
 load that checkout whatever its trust.
 
-**An untrusted checkout runs nothing, and the run is told.** Its instructions
-and skills are text, handed as rules and copies; a rule names each checkout
-whose config did not load and why. A start whose trusts the coordination
+**GitHub Copilot CLI starts in the run's first checkout, trusted or not.** The
+config its trust gates is what Copilot loads there only in a trusted folder
+(`repoconfig.Roots`), its hooks and `.mcp.json` servers among it; the
+instructions, skills and agents Copilot reads there load either way. Its gate
+is the folder's own entry in Copilot's `trustedFolders`, a list every start
+sets to exactly what the seat's trust says then, whoever wrote it. A start
+that is a link to the workspace or a folder above it is trusted in no box,
+since every checkout would be trusted with it. On a `direct` box, whose risk
+is the person's, the entries outside the workspace and the start's own folder
+stay beside it, and one above the workspace is honoured. No other checkout's config loads.
+
+**The run is told whose config did not load, and why.** An untrusted
+checkout's instructions and skills are text, and still reach the run: handed
+as rules and copies, or read by a harness that starts there. A start whose trusts the coordination
 store could not answer loads no checkout's config and says so, never reading
 the silence as "trusts nothing". A config holding what no digest can stand for
 (a link leaving its roots, a pipe or device, a path that is not UTF-8, or one

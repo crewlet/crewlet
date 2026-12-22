@@ -728,7 +728,7 @@ func TestTheListOfCheckoutsThatDidNotLoadIsOneRuleKeptWhole(t *testing.T) {
 	for i := range 40 {
 		lines = append(lines, "- `"+strings.Repeat("c", i+1)+"` (/h): its antigravity-cli config is not trusted")
 	}
-	list := rc.list(lines)
+	list := rc.list(lines, "")
 	if len(list) > rc.RuleMax {
 		t.Errorf("the list is %d bytes, past %d", len(list), rc.RuleMax)
 	}

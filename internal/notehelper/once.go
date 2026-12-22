@@ -54,6 +54,7 @@ var oneShots = map[string]oneShot{
 	"hook-beat":         {run: runHookBeat},
 	"agy-save":          {run: runAgySave},
 	"repo-config":       {run: runRepoConfig},
+	"checkout-start":    {run: runCheckoutStart, config: true},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
 }

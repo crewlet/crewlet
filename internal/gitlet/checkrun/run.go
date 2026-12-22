@@ -301,6 +301,7 @@ func (a *attempt) spec(company Company, cell sandbox.Placement, host sandbox.Eng
 	// is never Direct ([sandbox.Manager.AcquireBox]), so its home is the
 	// default one.
 	env[sandbox.GitAccessFileVar] = sandbox.DefaultHome + "/" + sandbox.GitAccessFile
+	env[sandbox.WorkspaceVar] = sandbox.Workspace(sandbox.DefaultHome)
 	setup := []sandbox.SetupStep{sandbox.GitAccessStep(token)}
 	// RECORDED ON THE BOX, so the box an attempt leaves is told from a live one
 	// and reclaimed (package doc, "A box its attempt left").
