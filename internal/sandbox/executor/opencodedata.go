@@ -29,18 +29,19 @@ var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPEN
 
 // openCodeOwnData is the shell a script with the run's environment starts with before
 // it runs OpenCode (one without: [openCodeRunData]). A DATABASE NOT KNOWN TO LIE IN
-// THE HOME IS LEFT ALONE: it may be a person's or another box's too, and a run removes
-// every login its database holds ([openCodeForgetLogins]) and deletes sessions. So
-// OpenCode is given a data directory of the box's own ([Paths.OpenCodeData]), by
-// XDG_DATA_HOME, which moves its log too (measured on 2.3.2). OPENCODE_DB, which names
-// the database whatever that says, relative to the data directory, is unset where it
-// leads out, its value kept as croleft for the launch to name ([openCodeDocs]).
+// THE HOME IS LEFT ALONE, as a person's or another box's: a run removes every login its
+// database holds ([openCodeForgetLogins]) and deletes sessions. So OpenCode gets a data
+// directory of the box's own ([Paths.OpenCodeData]), by XDG_DATA_HOME, which moves its
+// log too. OPENCODE_DB names the database whatever that says, relative to the data
+// directory: unset where it leads out, its value kept as croleft for the launch to name
+// ([openCodeDocs]), and where empty, with which 2.3.2 does not start (both measured).
 //
 // crodb is the database's file, its links followed ([homeFileShell]): beside it
 // SQLite keeps what it has not written back yet.
 func openCodeOwnData(paths Paths) string {
 	return homeInsideShell(paths.Home) + homeFileShell + `croleft=; if crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; then crodb=$crof
 else export ` + openCodeDataWas + `="${XDG_DATA_HOME-}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `; crodb="` + openCodeDataDir + `/opencode.db"; fi
+[ -n "${OPENCODE_DB-}" ] || unset OPENCODE_DB
 case ${OPENCODE_DB-} in '' | :memory:) cronamed= ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
 if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; export ` + openCodeDBWas + `="$OPENCODE_DB"; unset OPENCODE_DB; fi; fi
 `
