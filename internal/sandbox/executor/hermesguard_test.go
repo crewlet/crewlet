@@ -781,7 +781,7 @@ func TestAHermesRunNeverSwitchesItsPluginOnOverADisable(t *testing.T) {
 				if want := file + ": its plugins.disabled names crewlet-runner"; res.Success || !strings.Contains(res.Error, want) {
 					t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, want)
 				}
-				if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != off {
+				if now := boxFileIfAny(box.Home() + "/.hermes/config.yaml"); now != off {
 					t.Errorf("the home's configuration became %s", now)
 				}
 				plant(t, box, map[string]string{".hermes/config.yaml": free,

@@ -794,12 +794,12 @@ class PlatformConfig:
 class GatewayConfig:
     platforms: dict
 def load_gateway_config(*, strict=False):
-    from hermes_cli.config import _deep_merge, read_raw_config
+    from hermes_cli.config import _deep_merge, read_user_config_raw
     from hermes_cli import managed_scope
     from hermes_cli.plugins import discover_plugins
     from gateway.platform_registry import platform_registry
     discover_plugins()
-    config = _deep_merge(read_raw_config(), managed_scope.load_managed_config())
+    config = _deep_merge(read_user_config_raw(), managed_scope.load_managed_config())
     names = {p.value for p in Platform} | platform_registry.registered_names()
     gateway = config.get("gateway") or {}
     stated = {}
@@ -1212,7 +1212,7 @@ func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the install refused the run: %v: %s", err, out)
 				}
-				if said := strings.Contains(string(out), "the run's MCP servers as the run wrote them was not checked (JSONDecodeError: "); said != c.unread {
+				if said := strings.Contains(string(out), "the run's MCP servers as the run wrote them was not checked (JSONDecodeError)"); said != c.unread {
 					t.Errorf("the install said the check was not made: %v, want %v: %s", said, c.unread, out)
 				}
 				return
