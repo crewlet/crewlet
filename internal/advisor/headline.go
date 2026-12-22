@@ -122,6 +122,13 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("No verified backup is recorded, so the engine keeps %s until one is.",
 				countSaid(int(n("logs")), "log", "logs"))
 		},
+		ClassBackupUnproven: func(_ Finding, who string, n func(string) int64) string {
+			if n("failed_tests") > 1 {
+				return fmt.Sprintf("%s's last %d backups failed their test restore.", who, n("failed_tests"))
+			}
+			return fmt.Sprintf("No backup of %s has passed a test restore in the %s since one was due.", who,
+				countSaid(int(n("due_hours")), "hour", "hours"))
+		},
 		ClassSandboxOutOfMemory: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s's sandbox ran out of memory in %s this week.", who,
 				countSaid(int(n("runs")), "run", "runs"))

@@ -5016,11 +5016,13 @@ design, reads as one sentence, not a table of `sole_node`).
 
 The record reads `backups`. **Take a backup** asks the node serving the page for
 a copy (`POST /backup`) in a directory on **that node's host**; the dialog names
-the host first, since nothing is downloaded. It offers a fresh directory beside
-that node's last copy when it has one (stamped to the second, never one a backup
-already went to, nothing when that copy sat directly under `/`). A relative path
-is refused before the round trip; the engine's refusal of a directory (occupied,
-or one its host cannot create or write) is said on the field.
+the host first, since nothing is downloaded. On a node with a schedule the field
+starts blank and may stay so: the copy then goes with that schedule's own, and the
+notice says where. On any other it offers a fresh directory beside that node's
+last copy when it has one (stamped to the second, never one a backup already went
+to, nothing when that copy sat directly under `/`), and one has to be named. A
+relative path is refused before the round trip; the engine's refusal of a
+directory (occupied, or one its host cannot create or write) is said on the field.
 - A backup already running on that node (`409 backup_running`) is said as that,
   not as a failed copy.
 - A disk with no room for it (`507 backup_no_room`) is said with the engine's
@@ -5037,13 +5039,27 @@ not stop the copy, and the outcome arrives as a notice either way. Figures:
 - **Oldest backup in use**: the oldest any log's trim reads (each log reads the
   newest counted backup covering it, so under `operator` there is one per log
   acknowledged; the stalest is the one the backup-age alarm leads with).
-- **Backups that count**: the `backup_floor` policy in words ("Any node's" or
-  "Confirmed only").
-- How many were requested and failed, over the span the event log reads (named
-  from the `event_history_seconds` the engine reports, not written into the
-  screen, or "in the newest N" when the history filled its page).
-- **Backup owner** (`retention.backup_owner`, "Nobody named" where nobody is,
-  with where that is set in words).
+- **Backup runs**: how many ran and failed, and how many failed their test
+  restore where any did, over the span the event log reads (named from the
+  `event_history_seconds` the engine reports, not written into the screen, or "in
+  the newest N entries" when the history filled its page).
+
+**Backup schedule** is a row per data node, drawn even where nothing is backed up
+yet: where it stands in words, when it next takes one, when one last passed its
+test restore, how often, how many it keeps, their size and the directory. "Off" (a
+schedule somebody switched off) and "Not reported yet" are two rows, never one. A
+backup that was due and is not there is a warning only for what does not pass by
+itself, no room and a copy that failed, and its row then says since when, why, and
+what to do; a node waiting for another backup, catching up or stopping says so and
+asks for nobody. **Tested** is a time, "Not yet", or a warning with its reason under
+the row: "Failed", "No room", "Not run", or "Overdue" once the node calls its
+backups unproven, which is what the Advisor sends a person here for. One backup that
+failed says that another is taken and tested by itself; what keeps that from
+happening is said instead of it.
+
+**Backup policy** has **Backups that count**, the `backup_floor` policy in words
+("Any node's verified copy" or "Copies an operator confirmed"), and **Backup
+owner** (`retention.backup_owner`) only where somebody is named.
 
 **An alarm or a trim check the page can clear says so first**: the backup alarm
 points at Take a backup, the backup check links the dialog that takes one, and
@@ -5061,9 +5077,13 @@ and the two lists are not drawn. Otherwise:
   acknowledgement, never 0), reach, and whether the trim counts it. A row reads
   **counted · newest** where some log's trim reads it (the engine's choice, not
   the latest date), so a newer copy nobody verified reads **not verified**.
-- **Backup history**: every backup a person asked any node for over the event
-  log's 30 days, with the node that holds it, the person, the directory and
-  whether its manifest was written. A failure is drawn as one.
+- **Backup history**: every backup over the event log's 30 days, with the node
+  that holds it, the person who asked or "On schedule", the directory and whether
+  its manifest was written; and every test restore, naming itself in its outcome
+  ("Test passed", "Test failed") beside the backup it read. A failure is drawn as
+  one, and what nobody asked for says why under its row: whoever asks for a backup
+  is told as it fails, and nobody was there for that one. "Test not run" is a
+  warning: it says nothing about the backup.
 
 Neither table is derived from the other: the register keeps only each node's
 newest point and each log's newest acknowledgement, so a failed night shows in

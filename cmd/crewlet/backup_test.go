@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 // asked for.
 type backupNode struct {
 	server *httptest.Server
+	asked  bool
 	dir    string
 	token  string
 	answer map[string]any
@@ -23,13 +25,14 @@ func newBackupNode(t *testing.T) *backupNode {
 	n := &backupNode{status: http.StatusOK}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /backup", func(w http.ResponseWriter, r *http.Request) {
-		n.dir = r.URL.Query().Get("dir")
+		n.asked, n.dir = true, r.URL.Query().Get("dir")
 		n.token = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(n.status)
 		body := n.answer
 		if body == nil {
 			body = map[string]any{
+				"dir":         cmp.Or(n.dir, "/var/lib/crewlet/backups/node-0/one"),
 				"taken_at":    "2026-08-30T12:00:00Z",
 				"finished_at": "2026-08-30T12:00:02Z",
 				"node_id":     "node-0",
@@ -93,6 +96,31 @@ func TestBackupSendsTheDestinationAndReportsWhatWasCaptured(t *testing.T) {
 	if !strings.Contains(stdout, "bucket crewlet_token_windows") {
 		t.Errorf("the coordination bucket is not named as one:\n%s", stdout)
 	}
+	if strings.Contains(stdout, "scheduled backups") {
+		t.Errorf("a backup into a directory of its own is said to go as the scheduled ones do:\n%s", stdout)
+	}
+}
+
+// LEFT OUT, THE DIRECTORY IS THE NODE'S, and the report says where that was and
+// that the backup will not stay: an operator reading only "written" would count
+// on a file that is gone within days.
+//
+// Mutation: print the flag rather than the node's answer, and it says nowhere.
+func TestABackupWithNoDirectorySaysWhereTheNodePutIt(t *testing.T) {
+	t.Parallel()
+	node := newBackupNode(t)
+	stdout, _, err := cli(t, "backup", bootstrapForURL(t, node.server.URL))
+	if err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	if !node.asked || node.dir != "" {
+		t.Errorf("the node was asked %v, for %q; want asked, naming no directory", node.asked, node.dir)
+	}
+	for _, want := range []string{"/var/lib/crewlet/backups/node-0/one", "scheduled backups", "Copy it elsewhere"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the report never says %q:\n%s", want, stdout)
+		}
+	}
 }
 
 // A BACKUP WHOSE OBJECTS RIDE THE BROKER'S OWN BUCKET NAMES THE STREAM they
@@ -120,17 +148,36 @@ func TestABackupOfObjectsInAStreamReportsTheStream(t *testing.T) {
 	}
 }
 
-// A missing -dir is refused before anything is sent: there is no sensible
-// default for "where should this company's entire durable state be written".
-func TestBackupWithoutADestinationIsRefused(t *testing.T) {
+// AN EMPTY -dir IS REFUSED BEFORE ANYTHING IS SENT, where leaving it out is not: a
+// script whose variable is unset meant a disk of its own, and would find its
+// backups gone.
+//
+// Mutation: read the two alike, and the node takes one.
+func TestABackupIntoAnEmptyDirIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{"", "  "} {
+		node := newBackupNode(t)
+		_, _, err := cli(t, "backup", bootstrapForURL(t, node.server.URL), "-dir", dir)
+		if err == nil || !strings.Contains(err.Error(), "leave -dir out") {
+			t.Errorf("-dir %q: %v, want a refusal saying it may be left out", dir, err)
+		}
+		if node.asked {
+			t.Errorf("-dir %q: the node was asked for a backup", dir)
+		}
+	}
+}
+
+// A NODE THAT RUNS NO SCHEDULE HAS NOWHERE OF ITS OWN, and its answer says to name
+// a directory.
+func TestABackupOfANodeWithNoScheduleSaysToNameADirectory(t *testing.T) {
 	t.Parallel()
 	node := newBackupNode(t)
+	node.status = http.StatusBadRequest
+	node.answer = map[string]any{"error": "no_destination",
+		"detail": "this node takes no backups on a schedule to put one beside; name an absolute directory"}
 	_, _, err := cli(t, "backup", bootstrapForURL(t, node.server.URL))
-	if err == nil {
-		t.Fatal("a backup with no destination was accepted")
-	}
-	if node.dir != "" {
-		t.Errorf("the node was contacted anyway, with dir=%q", node.dir)
+	if err == nil || !strings.Contains(err.Error(), "name an absolute directory") {
+		t.Errorf("backup = %v, want the node's own word on what to do", err)
 	}
 }
 

@@ -27,30 +27,41 @@ import (
 func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) error {
 	var dir *string
 	var wait *time.Duration
+	var flags *flag.FlagSet
 	client, err := nodeClientFor(environ, args, "backup", stderr, func(fs *flag.FlagSet) {
+		flags = fs
 		dir = fs.String("dir", "",
-			"absolute directory ON THE ENGINE'S HOST to write the backup into; required")
+			"absolute directory ON THE ENGINE'S HOST to write the backup into; left out, it goes "+
+				"beside the node's scheduled backups and is removed in time as they are")
 		wait = fs.Duration("wait", backupWait,
 			"how long to wait for the copy before giving up on the answer")
 	})
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(*dir) == "" {
-		fmt.Fprintln(stderr, "usage: crewlet backup [<config.yaml>] -dir <absolute path>")
-		return fmt.Errorf("name where the backup should go with -dir")
-	}
+	ask := "/backup"
+	named := false
+	flags.Visit(func(f *flag.Flag) { named = named || f.Name == "dir" })
+	switch {
+	case !named:
+	case strings.TrimSpace(*dir) == "":
+		// NOT THE SAME AS LEFT OUT: a script whose variable is unset meant a
+		// disk of its own, and the schedule's keeps a backup only for days.
+		return fmt.Errorf("-dir is empty. Name an absolute path, or leave -dir out to put the " +
+			"backup beside the node's scheduled ones")
 	// POSIX semantics deliberately, via path rather than filepath: what is
 	// being judged is a path on the ENGINE's host, and the engine ships for
 	// linux and darwin only. Using this machine's rules to judge another
 	// machine's path is the kind of thing that is right until somebody runs
 	// the CLI from somewhere unexpected.
-	if !path.IsAbs(*dir) {
+	case !path.IsAbs(*dir):
 		// Caught here as well as by the node, because the node's refusal
 		// travels as an HTTP error and this one can say the thing that
 		// actually matters: the path is resolved somewhere else.
 		return fmt.Errorf("-dir %s is relative, and it is resolved on the engine's "+
 			"host rather than in this shell. Give an absolute path", *dir)
+	default:
+		ask += "?dir=" + url.QueryEscape(*dir)
 	}
 
 	// DECODED INTO A SHAPE OF THIS COMMAND'S OWN rather than into
@@ -64,6 +75,7 @@ func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) e
 		Messages uint64 `json:"messages"`
 	}
 	var manifest struct {
+		Dir        string    `json:"dir"`
 		TakenAt    time.Time `json:"taken_at"`
 		FinishedAt time.Time `json:"finished_at"`
 		NodeID     string    `json:"node_id"`
@@ -88,8 +100,7 @@ func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) e
 			} `json:"lost"`
 		} `json:"objects"`
 	}
-	if err := client.patiently(*wait).post(context.Background(),
-		"/backup?dir="+url.QueryEscape(*dir), &manifest); err != nil {
+	if err := client.patiently(*wait).post(context.Background(), ask, &manifest); err != nil {
 		return err
 	}
 
@@ -98,7 +109,11 @@ func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) e
 	// estate silently absent because this node does not run one — looks
 	// exactly like success.
 	fmt.Fprintf(stdout, "Backup written to %s on %s in %s\n",
-		*dir, manifest.NodeID, manifest.FinishedAt.Sub(manifest.TakenAt).Round(time.Millisecond))
+		manifest.Dir, manifest.NodeID, manifest.FinishedAt.Sub(manifest.TakenAt).Round(time.Millisecond))
+	if !named {
+		fmt.Fprintln(stdout, "It is one of that node's scheduled backups now, and goes as newer ones "+
+			"take their place. Copy it elsewhere to keep it.")
+	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "\nWHAT\tFILE\tSIZE\tCONTENTS")
 	if len(manifest.Stores) == 0 {
