@@ -574,6 +574,62 @@ test("findings of one class are one row, each subject inside it with its own fix
   expect(within(inside).getByRole("button", { name: /More for Seat 3/ })).toBeDefined();
 });
 
+// WHAT THE WHOLE COMPANY IS THE SUBJECT OF is told apart by what each says: two bugs of
+// Crewlet's own had no name inside their row, and its line was the first one's alone.
+// They are counted as findings, since they are about one company, and the row's own line
+// is the sentence they share.
+test("findings of one class about the company are each named by their own headline", async () => {
+  const bug = (what: string) =>
+    finding({
+      class: "engine.defect",
+      key: `engine.defect:company:#${what}`,
+      title: "Crewlet hit a bug in its own code.",
+      headline: `Crewlet first met this bug of its own 2 days ago: ${what}.`,
+      severity: "note",
+      subject: { kind: "company", id: "", name: "", seat: "", unit: "", schedule: "" },
+      stats: [{ key: "first_met_hours", label: "First met", value: 48, unit: "hours", was: null, better: null }],
+    });
+  const { answer } = engine([bug("a panic in the scheduler"), bug("a lost message")]);
+  mount(answer);
+  fireEvent.click(await screen.findByRole("button", { name: /Details/ }));
+  const lines = [...document.querySelectorAll(".crewlet-attention-list__line")].map(
+    (l) => l.textContent,
+  );
+  expect(lines).toEqual(["Worth knowing: 2 findings: Crewlet hit a bug in its own code."]);
+  const inside = await screen.findByRole("list", { name: "Each of the 2 findings" });
+  const said = [
+    "Crewlet first met this bug of its own 2 days ago: a panic in the scheduler.",
+    "Crewlet first met this bug of its own 2 days ago: a lost message.",
+  ];
+  expect(
+    within(inside)
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual(said);
+  for (const name of said)
+    expect(within(inside).getByRole("button", { name: `More for ${name}` })).toBeDefined();
+});
+
+// ANOTHER SENTENCE IS ANOTHER CONDITION, whatever its class: agents paused for two reasons
+// read as one row under the first reason.
+test("findings of one class that say something else are rows of their own", async () => {
+  const paused = (because: string) =>
+    finding({ class: "seat.paused", title: `Paused because ${because}.`, severity: "costs" });
+  const { answer } = engine([
+    paused("its sign-in was refused"),
+    paused("its sandbox ran out of memory"),
+    paused("its sign-in was refused"),
+  ]);
+  mount(answer);
+  await screen.findByText(/ran out of memory/);
+  const lines = [...document.querySelectorAll(".crewlet-attention-list__line")].map(
+    (l) => l.textContent,
+  );
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toContain("2 seats: Paused because its sign-in was refused.");
+  expect(lines[1]).toContain("Paused because its sandbox ran out of memory.");
+});
+
 // ASK CREWLET ABOUT THIS opens the finding's own page with the question in the
 // box of a new conversation, for the person to send: never sent for them,
 // never asked in the conversation open, and never naming the finding by its
