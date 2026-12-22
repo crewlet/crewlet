@@ -1452,7 +1452,8 @@ func TestAPullEndedAsAFailureReportsIt(t *testing.T) {
 // gives back every record from before it; one the pull's buffer kept across
 // the failure would reach it as though delivered after. Staged with a record
 // buffered for a request outliving its fetch, the consumer recreated from the
-// start: the fetch reports the failure, then the new consumer's first record.
+// start: the fetch reports the failure, and the next that the new consumer
+// counts from its own start, where a kept record would have been its answer.
 //
 // Mutations: leave what the failed fetch held for the next, and that hands
 // over the record from before; record no failure from a refusing status, and
@@ -1533,14 +1534,17 @@ func TestAFailedPullHandsBackWhatItHeld(t *testing.T) {
 		domainConsumerConfig(cons.Name(), 0)); err != nil {
 		t.Fatalf("create the consumer again: %v", err)
 	}
-	got, err = cons.Fetch(t.Context(), 10, 1<<20, 5*time.Second)
-	if err != nil {
-		t.Fatalf("the fetch after the consumer came back: %v", err)
+	// ONE MORE FAILED FETCH: nobody put this reader back, so to it the new consumer is
+	// one that counts 1 after 2, and may stand past records it never had. A record the
+	// pull held across its failure would be handed over here instead.
+	if got, err := cons.Fetch(t.Context(), 10, 1<<20, 5*time.Second); !errors.Is(err, jsapi.ErrDeliveryLost) {
+		t.Fatalf("the first fetch from a consumer made anew under its reader answered %v and %v, "+
+			"want it refused", seqsOf(got), err)
 	}
-	if seqOf(got) != 1 {
-		t.Fatalf("the first record handed over after the failure is %d, want the new "+
-			"consumer's first delivery, 1 — a record the pull held across its failure "+
-			"reached the reader as though delivered after it", seqOf(got))
+	// IN ANY ORDER: what that fetch was handed went back, and may come behind the rest.
+	again := seqsOf(fetchAll(t, cons, 2))
+	if slices.Sort(again); !slices.Equal(again, []uint64{1, 2}) {
+		t.Fatalf("the new consumer handed over %v, want each of 1 and 2 once", again)
 	}
 }
 
@@ -1774,6 +1778,36 @@ func TestADeliveryThatNeverArrivedFailsTheFetch(t *testing.T) {
 	}
 }
 
+// A CONSUMER MADE ANEW UNDER ITS READER FAILS THE FETCH: another handle placed it at 8,
+// past records this reader never had, and its count starts again. Put back at its
+// checkpoint, the reader has them all.
+//
+// Mutation: take only a step up for a loss, and the fetch answers 9 and 10 after 3.
+func TestAConsumerMadeAnewUnderItsReaderFailsTheFetch(t *testing.T) {
+	t.Parallel()
+	q, log := openDomain(t, "CREWLET_ANEW_LOG", "crewlet.anew.log")
+	appendN(t, log, "crewlet.anew.log.task", 10)
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_ANEW_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, cons, 3)); !slices.Equal(got, []uint64{1, 2, 3}) {
+		t.Fatalf("the reader was handed %v, want 1 to 3", got)
+	}
+	if _, err := q.DomainConsumer(t.Context(), "CREWLET_ANEW_LOG", "node-a", 8); err != nil {
+		t.Fatalf("place the consumer through another handle: %v", err)
+	}
+	if got, fetchErr := cons.Fetch(t.Context(), 10, 0, 0); !errors.Is(fetchErr, jsapi.ErrDeliveryLost) {
+		t.Fatalf("a reader standing at 3 was handed %v (%v) by a consumer placed at 8", seqsOf(got), fetchErr)
+	}
+	if err := cons.ResumeAt(t.Context(), 3); err != nil {
+		t.Fatalf("ResumeAt: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, cons, 7)); !slices.Equal(got, []uint64{4, 5, 6, 7, 8, 9, 10}) {
+		t.Fatalf("a reader put back at 3 was handed %v, want 4 to 10", got)
+	}
+}
+
 // A CONSUMER LOST BEFORE IT DELIVERED ANYTHING COMES BACK: its reader's pull is refused
 // as one not yet reachable is, so putting the reader back rebuilds it all the same.
 //
@@ -1844,7 +1878,8 @@ func TestARecordHandedOverAsTheContextEndsIsNotDropped(t *testing.T) {
 // between the two, which the reader of a log with gaps would then have passed.
 //
 // Mutations: every gap a loss, and the first case fails; none on a first delivery, and
-// the second reads past what it never had.
+// the second reads past what it never had; only a step up a loss, and a count gone back
+// is read past.
 func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
 	t.Parallel()
 	delivery := func(p *puller, times, seq, n uint64) {
@@ -1872,11 +1907,19 @@ func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
 				t.Errorf("a first delivery of record %d, its %dth, counted %d: lost %v (%v), want %v",
 					tc.seq, tc.times, tc.n, got, p.failure, tc.lost)
 			}
-			// ONCE ONE ARRIVED, every gap is a loss.
+			// ONCE ONE ARRIVED, every count but the next is a loss: past it, the same
+			// again, and gone back.
+			for _, n := range []uint64{tc.n + 2, tc.n + 2, 1} {
+				p.failure = nil
+				after := p.arrived
+				delivery(p, 2, tc.seq+1, n)
+				if !errors.Is(p.failure, jsapi.ErrDeliveryLost) {
+					t.Errorf("a delivery counted %d was taken for the next after %d", n, after)
+				}
+			}
 			p.failure = nil
-			delivery(p, 2, tc.seq+1, tc.n+2)
-			if !errors.Is(p.failure, jsapi.ErrDeliveryLost) {
-				t.Errorf("a gap behind the first delivery was read past (%v)", p.failure)
+			if delivery(p, 1, tc.seq+2, 2); p.failure != nil {
+				t.Errorf("the next delivery was refused (%v)", p.failure)
 			}
 		})
 	}
