@@ -1852,7 +1852,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	result.SearchSkipped = rec.searchSkipped()
 	result.SearchUnremoved = rec.unremoved
-	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX OR MAY HAVE LOST, logged for whoever runs the
 	// node: the run started all the same, and one that succeeds shows its error
 	// stream to nobody.
 	if rec.unchecked != "" {

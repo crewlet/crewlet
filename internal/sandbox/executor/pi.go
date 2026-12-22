@@ -301,6 +301,11 @@ const piDamaged = 40
 // damaged is given up.
 const piUnchecked = "the Pi session it continues was not checked for damage: this box's node could not read it"
 
+// piEarlier is what it says where a damaged copy gave way to an archive that
+// does not end as it does: the model is not told what the archive lacks.
+const piEarlier = "this box's copy of the Pi session was damaged, so the run continues from one saved in an earlier run, " +
+	"and what the session did after that may be missing"
+
 // piNotASession opens the one line pi prints on its error stream, before the
 // file's path, where the file `--session` names has no valid header: exit 1, no
 // request and nothing on its own stream (measured on 1.6.0 and 1.11.0). A missing
@@ -325,8 +330,8 @@ func (Pi) refusedResume(stderr string) string {
 // [claudeSessionGate]: the box's copy is continued unless a carried archive
 // holds what it does not; that archive is restored once it holds the session
 // with a conversation in it, its digest recorded; else the minted session
-// starts and says why. NEITHER IS CONTINUED DAMAGED ([piWholeProgram]): a copy
-// that is gives way to the archive. A new session's file is its header alone.
+// starts, its file a header alone, and says why. NEITHER IS CONTINUED DAMAGED
+// ([piWholeProgram]): a copy that is gives way to the archive ([piEarlier]).
 //
 // A RESTORED FILE NAMES THIS BOX'S WORKING DIRECTORY in its header, written
 // again: pi continues a session only where its header says it was. NO LINE IS
@@ -370,11 +375,13 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 		q(`"id":"`+session.ID+`"`))
 	line(`  if ! head -n 1 %s | grep -qF "\"cwd\":\"$pd\"}"; then { piheader "$s" && tail -n +2 %s; } > %s.next && mv -f %s.next %s || return 1; fi`,
 		from, from, from, from, from)
+	// A damaged copy with the archive's own last line held nothing after it.
+	line(`  [ -z "$m" ] || [ "$(tail -n 1 "$f" | cksum)" = "$(tail -n 1 %s | cksum)" ] || o=1`, from)
 	// THE BOX'S OWN COPY GOES only now, once the archive is known to hold a
 	// conversation.
 	line(`  mv -f %s "$f"`, from)
 	line(`}`)
-	line(`s=%s k=yes w= u= h= d= x= m= e= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
+	line(`s=%s k=yes w= u= h= d= x= m= e= o= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
 	// EXACTLY THE SUPPORTED RELEASE, the box's and the writer's of the copy
 	// it holds; a carried archive's writer was judged before the launch
 	// ([Pi.Continues]).
@@ -402,6 +409,8 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`fi`)
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
+	line(`  [ -z "$o" ] || u="$u${u:+; }"%s`, q(piEarlier))
+	line(`  [ -z "$u" ] || printf 'crewlet: %%s\n' "$u" >&2`)
 	line(`  set -- "$@" --session "$f"`)
 	if rewired {
 		line(`  rm -f %s`, q(paths.PiExtensionFresh()))

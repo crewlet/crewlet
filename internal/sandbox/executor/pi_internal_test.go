@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -294,16 +295,17 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 }
 
 // A PI SESSION IS CONTINUED ONLY WHERE PI READS ALL OF IT, the box's own copy
-// as much as a carried archive's: one whose header pi refuses, or whose way
-// from its last entry to its root is broken, gives way to the archive carried,
-// even one this box has restored before, and else to a fresh session that says
-// why. What pi passes over without losing the rest is no damage: a torn last
-// line, an unknown type, a message of no shape, a later version, a break before
-// what the newest compaction kept with no system message after it.
+// as much as a carried archive's: one whose header pi refuses, or whose way from
+// its last entry to its root is broken, gives way to the archive carried, which
+// the run says unless both end alike, and else to a fresh session that says why.
+// What pi passes over without losing the rest is no damage: a torn last line, an
+// unknown type, a message of no shape, a later version, a break before what the
+// newest compaction kept with no system message after it.
 //
 // Mutation: check one copy, the header or the chain alone, or the header by its
-// id's text; take a break before what was kept for damage always or never, or
-// one after it for none; start at a line that does not parse: a case goes red.
+// id's text; take a break before what was kept for damage always or never, or one
+// after it for none; start at a line that does not parse; say an earlier archive
+// never or always, or in place of what was not checked: a case goes red.
 func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
@@ -360,20 +362,20 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		}
 		return paths
 	}
-	continues := func(t *testing.T, paths Paths, want []byte) {
+	continues := func(t *testing.T, paths Paths, want []byte, says string) {
 		t.Helper()
-		if got := piGate(t, paths.Home, cwd, piSupported(), session); !slices.Equal(got,
-			[]string{id, "yes", "", "--session", paths.PiSessionFile(id)}) {
-			t.Fatalf("the gate settled %q, want the session continued", got)
+		got, said := piGateUnder(t, os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
+		if !slices.Equal(got, []string{id, "yes", "", "--session", paths.PiSessionFile(id)}) || said != says {
+			t.Fatalf("the gate settled %q and says %q, want the session continued and %q", got, said, says)
 		}
-		got, err := os.ReadFile(paths.PiSessionFile(id))
+		held, err := os.ReadFile(paths.PiSessionFile(id))
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, got, _ = bytes.Cut(got, []byte("\n"))
-		if _, want, _ = bytes.Cut(want, []byte("\n")); !bytes.Equal(got, want) {
+		_, held, _ = bytes.Cut(held, []byte("\n"))
+		if _, want, _ = bytes.Cut(want, []byte("\n")); !bytes.Equal(held, want) {
 			t.Errorf("the session's lines after its header are not those of the copy to continue:\n%s",
-				firstApart(string(got), string(want)))
+				firstApart(string(held), string(want)))
 		}
 	}
 	fresh := func(t *testing.T, paths Paths, why string) {
@@ -402,7 +404,13 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fresh(t, box(t, damaged, nil, false), "its copy in this box is damaged, and no archive of it was carried here")
-			continues(t, box(t, damaged, whole, true), whole)
+			says := piEarlier
+			if lines := bytes.SplitAfter(whole, []byte("\n")); bytes.HasSuffix(damaged, lines[len(lines)-2]) {
+				says = ""
+			}
+			continues(t, box(t, damaged, whole, true), whole, says)
+			later := piTreeLine("message", "cccc0002", "01011f0d", `"message":{"role":"user","content":"since then"}`)
+			continues(t, box(t, slices.Concat(damaged, later), whole, true), whole, piEarlier)
 			fresh(t, box(t, nil, damaged, false), "its archive is damaged")
 			fresh(t, box(t, damaged, damaged, false), "its copy in this box is damaged, and its archive is damaged")
 		})
@@ -421,8 +429,8 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			continues(t, box(t, read, nil, false), read)
-			continues(t, box(t, nil, read, false), read)
+			continues(t, box(t, read, nil, false), read, "")
+			continues(t, box(t, nil, read, false), read, "")
 		})
 	}
 	// THREE ANSWERS: a check that could not be made gives up no session.
@@ -434,6 +442,14 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		got, unchecked := piGateUnder(t, bin+":"+os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
 		if len(got) != 5 || got[0] != id || got[1] != "yes" || unchecked != piUnchecked {
 			t.Fatalf("the gate settled %q, unchecked %q; want the session continued and said unchecked", got, unchecked)
+		}
+		// The box's copy damaged and the archive not read: both are said.
+		writeHostProgram(t, filepath.Join(bin, "node"), fmt.Appendf(nil, "#!/bin/sh\n[ ! -e %[1]s ] || exit 1\n: > %[1]s\nexit %[2]d\n",
+			shellword.Quote(filepath.Join(bin, "asked")), piDamaged), 0o700)
+		paths = box(t, slices.Concat(whole, piTreeLine("message", "cccc0003", "01011f0d", `"message":{}`)), whole, false)
+		got, unchecked = piGateUnder(t, bin+":"+os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
+		if len(got) != 5 || got[0] != id || got[1] != "yes" || unchecked != piUnchecked+"; "+piEarlier {
+			t.Fatalf("the gate settled %q, unchecked %q; want the archive continued and both said", got, unchecked)
 		}
 	})
 }
