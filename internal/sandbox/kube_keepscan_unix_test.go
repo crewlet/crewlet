@@ -45,10 +45,7 @@ func scanTools(t *testing.T) map[string]string {
 func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 	t.Parallel()
 	const word, every = "a-word-of-its-own", 10
-	script, err := kubeKeepScan([]string{word})
-	if err != nil {
-		t.Fatal(err)
-	}
+	script, values := kubeKeepScan([]string{word})
 	// The sweep before it ends processes, so the scan alone is run.
 	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
 	_, scan, ok := strings.Cut(script, from)
@@ -85,7 +82,7 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 				// The least stack bounds a command to 128 KiB.
 				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -s 512; exec /bin/sh -c \"$1\"", "sh", //nolint:gosec // the scan's own script
 					xargs+"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
-				cmd.Env = append(os.Environ(), "PATH="+search)
+				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
 				out, err := cmd.Output()
 				if tc.refused != "" {
 					if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) {
@@ -122,10 +119,7 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 	t.Parallel()
 	const word = "a-word-of-its-own"
-	script, err := kubeKeepScan([]string{word})
-	if err != nil {
-		t.Fatal(err)
-	}
+	script, values := kubeKeepScan([]string{word})
 	// The sweep before it ends processes, so the scan alone is run.
 	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
 	_, scan, ok := strings.Cut(script, from)
@@ -160,7 +154,7 @@ func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 				t.Cleanup(func() { _ = setDirMode(dir, 0o700) })
 				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", //nolint:gosec // the scan's own script
 					"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+tc.before+scan)
-				cmd.Env = append(os.Environ(), "PATH="+search)
+				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
 				out, err := cmd.Output()
 				exit := (*exec.ExitError)(nil)
 				if failed := errors.As(err, &exit); failed == tc.passes || (err != nil && !failed) {

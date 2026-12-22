@@ -1,0 +1,180 @@
+//go:build unix
+
+package sandbox
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/redact/redacttest"
+	"github.com/crewlet/crewlet/internal/sandbox/homecache"
+)
+
+// A KEPT HOME LOSES THE SAME FILES WHEREVER ITS BOX RAN: the host's scan
+// ([homecache.Scrub]) and the pod's ([kubeKeepScan], with each kind of tool a box
+// has) each remove every file holding a value as any JSON encoder writes it, one
+// naming it, and one holding an indented key, and leave a value cut short and another key's file.
+//
+// Mutations, each red: look for the values as they are in either scan; for a key's
+// armour.
+func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
+	t.Parallel()
+	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
+	values := []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`, `ends-in-one\`,
+		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[anchor].b*c$(d)|{2}?", "not\xffutf8\xfe8"}
+	secrets := append(slices.Clone(values), begin+"headline0000\nkeyline00001\nkeyline2==\n"+end)
+	files := map[string]string{}
+	var want []string
+	for i, value := range values {
+		for text := range redacttest.Spellings(value) {
+			name := fmt.Sprintf("value-%d-%d", i, len(files))
+			files[name], want = `{"at":"`+text+`"}`+"\n", append(want, name)
+		}
+		files[fmt.Sprintf("clean-%d", i)] = value[:len(value)-1] + "\n"
+	}
+	files["deploy.yaml"] = "key: |\n  headline0000\n  keyline00001\n  keyline2==\n"
+	files["plain-value-0123"] = "x"
+	want = append(want, "deploy.yaml", "(a name in it)")
+	files["clean-key"] = begin + "anotherline0\nanotherline1\n" + end
+	files["clean-words"] = "the box runs a tool\n"
+	home := func(t *testing.T) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "home")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	held := func(t *testing.T, removed []string) {
+		t.Helper()
+		for _, name := range slices.Concat(want, removed) {
+			if in, out := slices.Contains(want, name), slices.Contains(removed, name); in != out {
+				t.Errorf("%s, holding %q: removed %v, want %v", name, files[name], out, in)
+			}
+		}
+	}
+
+	t.Run("the host's", func(t *testing.T) {
+		t.Parallel()
+		removed, _, err := homecache.Scrub(home(t), secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held(t, removed)
+	})
+	for tools, search := range scanTools(t) {
+		t.Run("the pod's with "+tools, func(t *testing.T) {
+			t.Parallel()
+			held(t, podRemoves(t, search, home(t), secrets))
+		})
+	}
+}
+
+// A VALUE OF NO LETTER AND NO DIGIT IS LOOKED FOR IN EVERY FILE of a pod's home,
+// since it has no core for the scan to look for first ([redact.Core]).
+//
+// Mutation: leave a value of no core out of the first look.
+func TestAPodsScanFindsAValueOfNoLetter(t *testing.T) {
+	t.Parallel()
+	for tools, search := range scanTools(t) {
+		dir := t.TempDir()
+		for name, body := range map[string]string{"held": `{"at":"\u0026&\u003c<\\\\\u0026&\u003c<"}`, "clean": "a & b < c\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if removed := podRemoves(t, search, dir, []string{`&&<<\&&<<`, "plain-value-0123"}); !slices.Equal(removed, []string{"held"}) {
+			t.Errorf("with %s it removed %v, want the one file holding the value", tools, removed)
+		}
+	}
+}
+
+// A POD'S SCAN TAKES MORE VALUES THAN ONE ARGUMENT HOLDS, each looked for: they
+// come on its stdin, and its script stays the size it is.
+//
+// Mutation: write the values into the script.
+func TestAPodsScanTakesMoreValuesThanAnArgumentHolds(t *testing.T) {
+	t.Parallel()
+	var secrets []string
+	total := 0
+	for i := range 1200 {
+		secrets = append(secrets, fmt.Sprintf("value-%04d-%s", i, strings.Repeat("0123456789", 11)))
+		total += len(secrets[i])
+	}
+	if total <= 128<<10 {
+		t.Fatalf("the premise: %d bytes of values fit an argument", total)
+	}
+	for tools, search := range scanTools(t) {
+		dir := t.TempDir()
+		for name, body := range map[string]string{"held": secrets[len(secrets)-1], "clean": "value-9999-0123456789"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if removed := podRemoves(t, search, dir, secrets); !slices.Equal(removed, []string{"held"}) {
+			t.Errorf("with %s it removed %v, want the one file holding the last value", tools, removed)
+		}
+	}
+}
+
+// A POD'S SCAN FAILS ON A LIST IT CANNOT GO BY, where its home holds nothing yet
+// to judge too: one with a pattern grep refuses, one cut short, and none.
+//
+// Mutations, each red: try the patterns on no line; count no lines.
+func TestAPodsScanFailsOnAListItCannotGoBy(t *testing.T) {
+	t.Parallel()
+	for tools, search := range scanTools(t) {
+		for name, list := range map[string]string{"refused": "(\ncore\n", "cut short": "pattern\n", "none": ""} {
+			if out, err := podScan(t, search, t.TempDir(), []string{"plain-value-0123"}, list); err == nil {
+				t.Errorf("a list %s with %s: the scan passed and said %q", name, tools, out)
+			}
+		}
+	}
+}
+
+// podRemoves is what [kubeKeepScan]'s script removes of the home at dir for
+// secrets, run here with the tools search names.
+func podRemoves(t *testing.T, search, dir string, secrets []string) []string {
+	t.Helper()
+	_, list := kubeKeepScan(secrets)
+	out, err := podScan(t, search, dir, secrets, list)
+	if err != nil {
+		t.Fatalf("the scan: %v", err)
+	}
+	removed, _, err := kubeScanSaid(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return removed
+}
+
+// podScan is what [kubeKeepScan]'s script for secrets says of the home at dir,
+// handed list on its stdin and run here with the tools search names.
+func podScan(t *testing.T, search, dir string, secrets []string, list string) (string, error) {
+	t.Helper()
+	script, _ := kubeKeepScan(secrets)
+	// The scan alone: the sweep before it ends processes, and is held apart.
+	script = strings.TrimPrefix(script, kubeSweep(sweepEnd))
+	if strings.Contains(script, "/proc") {
+		t.Fatal("the scan's script does not begin with the sweep")
+	}
+	state := t.TempDir()
+	script = strings.NewReplacer(KubeBoxStateDir, state, DefaultHome, dir).Replace(script)
+	run := exec.CommandContext(t.Context(), "/bin/sh", "-c", script) //nolint:gosec // the scan's own script
+	run.Env, run.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(list)
+	out, err := run.Output()
+	if left, _ := os.ReadDir(state); len(left) != 0 {
+		t.Errorf("the scan left %v in the box's state directory", left)
+	}
+	return string(out), err
+}

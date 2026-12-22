@@ -3,7 +3,6 @@ package sandbox
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -763,11 +762,9 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 	if err != nil {
 		return KeptFacts{}, kubeRefusal(ctx, "read the box's home claim", err)
 	}
-	script, err := kubeKeepScan(secrets)
-	if err != nil {
-		return KeptFacts{}, err
-	}
-	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds()})
+	script, values := kubeKeepScan(secrets)
+	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds(),
+		Stdin: strings.NewReader(values)})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))
 	}
@@ -1052,40 +1049,35 @@ const (
 	kubeScanBytes   = "bytes "
 )
 
-// kubeKeepScan is the keep's script, run in the box as its own user: the job's
-// group ended, then every file, link and directory of the home whose name,
-// link or contents hold one of secrets ([valueLines]), as it is or as any JSON
-// encoder writes it ([redact.Pattern]), removed, each said relative to the home ("(a
-// name in it)" where its name holds one), and the bytes of the regular files that
-// stay. It covers every file of the home whatever their number, and fails where it
-// cannot ([shellword.OverFound]). The values ride a quoted here-document into the
-// box's state directory, never its home, and are removed after. The scan is
-// hygiene, not a boundary: the box's own code wrote the home and may hide a value
-// in any encoding it likes.
-func kubeKeepScan(secrets []string) (string, error) {
+// kubeKeepScan is the keep's script, run in the box as its own user, and what it
+// reads on stdin: the job's group ended, then every file, link and directory of
+// the home whose name, link or contents hold one of secrets ([valueLines]), as it
+// is or as any JSON encoder writes it ([redact.Pattern]), removed, each said
+// relative to the home ("(a name in it)" where its name holds one), and the bytes
+// of the regular files that stay. It covers every file of the home whatever their
+// number, and fails where it cannot ([shellword.OverFound]). The values come on
+// stdin, since a command's argument holds 128 KiB, and stand in the box's state
+// directory, never its home, for the scan alone. The scan is hygiene, not a
+// boundary: the box's own code wrote the home and may hide a value in any encoding
+// it likes.
+func kubeKeepScan(secrets []string) (script, values string) {
 	var patterns, cores []string
 	for _, v := range valueLines(secrets) {
 		patterns, cores = append(patterns, redact.Pattern(v)), append(cores, redact.Core(v))
 	}
-	var end string
-	for end == "" || slices.Contains(patterns, end) {
-		var tag [8]byte
-		if _, err := rand.Read(tag[:]); err != nil {
-			return "", fmt.Errorf("sandbox: drawing the keep scan's delimiter: %w", err)
-		}
-		end = "CREWLET_" + hex.EncodeToString(tag[:])
-	}
 	q := shellword.Quote
-	pat := KubeBoxStateDir + "/keep-scan"
 	var b strings.Builder
 	b.WriteString(kubeSweep(sweepEnd))
-	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "\n")
+	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(KubeBoxStateDir+"/keep-scan") + "\n")
 	if len(patterns) > 0 {
-		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
-			strings.Join(patterns, "\n") + "\n" + end + "\ncat > \"$C\" << '" + end + "'\n" +
-			strings.Join(cores, "\n") + "\n" + end + "\n[ -s \"$P\" ] && [ -s \"$C\" ] || exit 1\n" +
-			// A pattern grep refuses would read as every file holding it.
-			"LC_ALL=C; export LC_ALL\n: | grep -qE -f \"$P\"; [ $? -eq 1 ] || exit 1\n")
+		values = strings.Join(slices.Concat(patterns, cores), "\n") + "\n"
+		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\nLC_ALL=C; export LC_ALL\n" +
+			// The patterns, then as many cores, counted: a list cut short fails it.
+			`awk -v n=` + strconv.Itoa(len(patterns)) + ` -v p="$P" 'NR <= n { print > p; next } { print }
+END { exit (NR != 2 * n) }' > "$C" && [ -s "$P" ] || exit 1` + "\n" +
+			// A pattern grep refuses would read as every file holding it; busybox's
+			// reads its patterns only once it has a line.
+			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
 		// contents, for the patterns only where a value's core is: busybox's
@@ -1115,7 +1107,7 @@ done' sh "$P" "$C" "$H"`) + " || exit 1\n")
 	// POSIX ls -n's fifth field is a file's size: no du or stat in the image.
 	b.WriteString(shellword.OverFoundInto(`find "$H" -type f -print0`, `ls -ln`,
 		`awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'`) + " || exit 1\n")
-	return b.String(), nil
+	return b.String(), values
 }
 
 // kubeScanSaid is what [kubeKeepScan] said: the paths it removed, sorted, and
