@@ -555,7 +555,9 @@ func onceWatchedAgain(f *kubeFixture, do func(pod string)) {
 // stopped launch, and a case goes red.
 func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 	t.Parallel()
-	const long = 1 << 20
+	// MORE CALLS THAN THE WAIT HOLDS, four in 3 s as [kubeBackOff] spaces them, and
+	// an end to them: a take that goes on past its wait is told, never hangs.
+	const wait, away = 3 * time.Second, 6
 	for name, c := range map[string]struct{ verb, resource string }{
 		"reading the claim":            {"get", "persistentvolumeclaims"},
 		"making the pod":               {"create", "pods"},
@@ -571,15 +573,19 @@ func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 			if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
 				t.Fatal(err)
 			}
-			sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 3*time.Second, time.Hour, time.Second, time.Hour)
-			f.cluster.Fail(c.verb, c.resource, long, false)
+			sandbox.WaitKubeHomesWithin(homes.KubeBoxes, wait, time.Hour, time.Second, time.Hour)
+			f.cluster.Fail(c.verb, c.resource, away, false)
 			_, _, err := homes.TakeBox(t.Context(), record, conversing("t2"))
+			if f.cluster.Failing() == 0 {
+				t.Fatalf("the take asked for the call %d times and then went on (%v), want it ended with its wait of %s",
+					away, err, wait)
+			}
 			var lost interface{ Loss() executorkeep.BoxLoss }
 			if !errors.Is(err, sandbox.ErrBoxGone) || !errors.As(err, &lost) ||
 				lost.Loss() != executorkeep.BoxClaimUnreachable {
 				t.Fatalf("the take of an API server that stays away = %v; want the home unreachable", err)
 			}
-			if n := long - f.cluster.Failing(); n < 2 {
+			if n := away - f.cluster.Failing(); n < 2 {
 				t.Errorf("the call was made %d times, want it asked again within the wait", n)
 			}
 			if pods := f.cluster.Pods(); len(pods) != 0 {
