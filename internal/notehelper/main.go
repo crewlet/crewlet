@@ -263,15 +263,10 @@
 // the working directory the thread starts in) and every server's tools as the
 // server names them (mcpServerStatus/list, which starts each server once, as
 // the thread does again), names them as Codex does, and refuses, naming the
-// server and the layer that declares it: a server whose namespace is the
-// bridge's; one of whose tools joins to a bridge tool's name; one it could
-// not list whose namespace opens one; the bridge served other than at the
-// run's own address (its SHA-256 on the config, since the address carries the
-// job's token) or turned off, as a managed layer above the run's own can do;
-// and a feature that renames the tools or lets a server change them after the
-// check (non_prefixed_mcp_tool_names, multi_environment_mcp,
-// mcp_tool_list_changed), which the run pins off on its command line where no
-// managed layer turns them on.
+// server and the layer that declares it, whatever would hide or rename a
+// bridge's tool ([bridgeRefusals], [placeRefusals]) and each feature that could
+// ([codexRenamingFeatures]), which the run pins off on its command line where
+// no managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //
