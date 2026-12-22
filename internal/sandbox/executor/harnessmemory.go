@@ -801,9 +801,8 @@ var harnessMemory = map[string]memoryStore{
 		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
 		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
 		// dream, so the next reads what changed since (read, scheduleDream,
-		// prepareDreamBaseline). Of two dreams at once the first applied's
-		// baseline stands beside the later's meta.json, so the next dream reads
-		// some notes again.
+		// prepareDreamBaseline). Of two dreams at once the first applied's stands
+		// beside the later's meta.json, and the next reads some notes again.
 		Unloaded: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/dream-baseline.json",
 			qwenUserMeta},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]);

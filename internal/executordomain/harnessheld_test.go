@@ -42,22 +42,16 @@ func byPath(files []executorkeep.LeftOut) []executorkeep.LeftOut {
 	})
 }
 
-// A TURN'S CHANGE IS JUDGED AS ONE WHERE ITS FILES HANG TOGETHER, so no text it
-// moved and no file's line is lost with the part that was left out:
-//   - what it REMOVED, a file or an entry, stands as stored where a file it
-//     changed was not kept, for the text may be in that file alone, and is named
-//     (removal_held); a removal that met another change, or a place left out,
-//     holds nothing;
-//   - an index's LINE stands with its file: a file whose change was left out
-//     keeps the line it is stored with, and never sits under the turn's;
-//   - a SKILL stands whole where any file of it was changed, added or deleted
-//     meanwhile, one the turn left alone included.
+// A TURN'S CHANGE IS JUDGED AS ONE WHERE ITS FILES HANG TOGETHER: what it
+// removed stands, named removal_held, where a file it changed was not kept; an
+// index's line stands with its file; and a skill stands whole where any file of
+// it met another's change ([harnessPlanner]).
 //
 // Mutations, each red: hold no removal; hold no entry; hold for every reason;
-// hold for a removal left out; hold for a take's own naming no more; take a
-// standing file's line; write the turn's line over it; judge a skill's files
-// alone; read no file beside the turn's; pass a file another added;
-// split a skill an older build does not say the rest of.
+// hold for a removal left out; hold for no naming of a take's; take a standing
+// file's line; write the turn's line over it; judge a skill's files alone; read
+// no file beside the turn's; pass a file another added; split a skill an older
+// build does not say the rest of.
 func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	t.Parallel()
 	const (
