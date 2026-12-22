@@ -550,7 +550,7 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		return
 	}
 	var err error
-	if w.Earlier, err = e.runSteers.earlierRun(ctx, handle, id); err != nil {
+	if w.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
 		log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
 			"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run of the "+
 				"message; the next read weighs the wake again")

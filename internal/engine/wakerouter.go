@@ -843,7 +843,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			continue
 		}
 		var err error
-		if wake.Earlier, err = e.runSteers.earlierRun(ctx, handle, id); err != nil {
+		if wake.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
 			log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
 				"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run "+
 					"of the message; the next read files the wake again")

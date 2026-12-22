@@ -441,8 +441,8 @@ type Result struct {
 	// Answered is which of the answers it owes each round of the turn
 	// delivered, in order ([AnswersOf]). EVERY ROUND'S, unlike Delivered: a
 	// round sent back after it answered is told not to answer again, so the
-	// last round alone would say its writer still waits. By round, since an
-	// answer given before a message was read is none to it.
+	// last round alone would say its writer still waits. By round and by when
+	// it was given, since an answer from before a message was read is none to it.
 	Answered []RoundAnswers
 
 	// PickupAnswer is how a work pickup's turn left its item, as the last

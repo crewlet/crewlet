@@ -437,7 +437,7 @@ const MaxWakeRunes = 1000
 
 // EarlierRun is a run of the seat's that read a message and ended without
 // answering it: the facts whoever reads the message next is told, which judges
-// them. The zero value is none.
+// them.
 type EarlierRun struct {
 	Turn      string               `json:"turn"`
 	Outcome   executorkeep.Outcome `json:"outcome"`
@@ -528,9 +528,10 @@ type Wake struct {
 	// turn's end, so false on a run still to end.
 	Answered bool
 
-	// Earlier is the run that read it before this one and ended without
-	// answering it, the zero value for none.
-	Earlier EarlierRun
+	// Earlier is the runs that read it before this one and ended without
+	// answering it: the first and, where there were more, the last. Nil for
+	// none.
+	Earlier []EarlierRun
 
 	// Meet and Seq are the meet it was said in and its place in the meet's one
 	// order, "" and 0 for a wake from no meet.

@@ -3,6 +3,7 @@ package ledger
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // Call is one tool invocation, as the ledger needs it.
@@ -91,6 +92,13 @@ type Call struct {
 	// (internal/agent/turn's Record). ADDITIVE ON THE WIRE, as ArgsUnread is:
 	// a build before it drops the key and reads the call unmarked.
 	Late bool `json:"Late,omitempty"`
+
+	// StartedAt is when the call was handed to the seat's surface, on the clock
+	// of the node that served it, zero where nothing measured it. A closed round
+	// keeps it so a later one can tell an answer posted before a message was read
+	// from one posted after (internal/agent/turn's AnswersOf). ADDITIVE ON THE
+	// WIRE, as ArgsUnread is.
+	StartedAt time.Time `json:"StartedAt,omitzero"`
 }
 
 // FormatOptions controls how a run of calls renders.

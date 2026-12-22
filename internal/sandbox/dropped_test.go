@@ -15,7 +15,12 @@ import (
 // no error, which its caller reads as an ending already made; and one past what
 // a value may hold is refused, leaving those kept.
 //
-// Mutation: report a copy kept that the store undid, and the gone run's is.
+// ONCE ITS ENDING TAKES THEM THEY ARE THE ENDING'S: those it gives back, in one
+// write that refuses every later copy, whatever a repeat names, and one asked to
+// be forgotten is answered as taken, never removed.
+//
+// Mutations: report a copy kept that the store undid, and the gone run's is; take
+// without closing, and a copy joins or leaves what the ending publishes.
 func TestACopyOfADroppedDeliveryLastsAsLongAsItsRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -40,15 +45,54 @@ func TestACopyOfADroppedDeliveryLastsAsLongAsItsRun(t *testing.T) {
 	if kept, err := store.KeepDropped(ctx, "t1", huge); !errors.Is(err, sandbox.ErrDroppedFull) || kept {
 		t.Errorf("a copy past the part's bound = %v, %v, want ErrDroppedFull", kept, err)
 	}
-	got, err := store.Dropped(ctx, "t1")
-	if err != nil || len(got) != 2 || string(got[0].Sealed) != "one" || got[1].Wake != "w2" {
-		t.Fatalf("the run keeps %+v (%v), want the first copy of each wake in order", got, err)
+	for _, c := range []sandbox.DroppedCopy{copyOf("w4", "four"), copyOf("w5", "five")} {
+		if kept, err := store.KeepDropped(ctx, "t1", c); err != nil || !kept {
+			t.Fatalf("keeping %s: %v, %v", c.Wake, kept, err)
+		}
 	}
-	if err := store.ForgetDropped(ctx, "t1", "w1"); err != nil {
+	if _, taken, err := store.ForgetDropped(ctx, "t1", "w2"); err != nil || taken {
+		t.Fatalf("forgetting w2 = %v, %v, want it removed", taken, err)
+	}
+	for _, wakes := range [][]string{{"w4", "w2", "w1"}, {"w5"}} {
+		got, err := store.TakeDropped(ctx, "t1", wakes)
+		if err != nil || len(got) != 2 || string(got[0].Sealed) != "one" || got[1].Wake != "w4" {
+			t.Fatalf("the ending takes %+v (%v), want the first copy of w1, then w4", got, err)
+		}
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", copyOf("w6", "six")); err != nil || kept {
+		t.Errorf("a copy kept after the ending took them = %v, %v, want none kept", kept, err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", copyOf("w4", "again")); err != nil || !kept {
+		t.Errorf("a taken copy kept again = %v, %v, want it standing", kept, err)
+	}
+	if c, taken, err := store.ForgetDropped(ctx, "t1", "w4"); err != nil || !taken || string(c.Sealed) != "four" {
+		t.Errorf("forgetting a taken copy = %+v, %v, %v, want it answered as taken", c, taken, err)
+	}
+	if _, taken, err := store.ForgetDropped(ctx, "t1", "w5"); err != nil || taken {
+		t.Errorf("forgetting a copy the ending left = %v, %v, want it not taken", taken, err)
+	}
+	if got, err := store.TakeDropped(ctx, "t1", nil); err != nil || len(got) != 2 {
+		t.Errorf("the ending repeated takes %+v (%v), want the same two", got, err)
+	}
+}
+
+// A PART CLOSED EMPTY STAYS CLOSED: an ending that found no copy still refuses
+// one kept behind it, which nothing would publish.
+//
+// Mutation: write nothing where there is no copy to take, and one is kept.
+func TestAnEndingThatFoundNoCopyRefusesOneKeptBehindIt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
+		CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = store.Dropped(ctx, "t1"); err != nil || len(got) != 1 || got[0].Wake != "w2" {
-		t.Errorf("after forgetting one the run keeps %+v (%v), want the other", got, err)
+	if got, err := store.TakeDropped(ctx, "t1", []string{"w1"}); err != nil || len(got) != 0 {
+		t.Fatalf("a run with no copy = %+v, %v", got, err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", sandbox.DroppedCopy{Wake: "w1", Sealed: []byte("one")}); err != nil || kept {
+		t.Errorf("a copy kept behind the ending = %v, %v, want none", kept, err)
 	}
 }
 

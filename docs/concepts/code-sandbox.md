@@ -3470,30 +3470,47 @@ being let go: answered twice at worst, never not at all.
 **A run that ends without answering a message it read gives it back**, so it runs
 once as its writer's own turn: every one it read when it is lost, stopped or
 abandoned, and, when its turn completed, each owed an answer that was not
-delivered. A message is answered by a delivery where its writer waits, made in
-the round that read it or a later one; one answer there counts for everybody
-waiting there. Not a message it handed back already, nor a meet's. A person who
-stops a run, or the turn it came back to, ends their own messages with it: they
-start no turn, their receipt says `stopped` and `agent_turn_joined` records them
-`stopped`. Everybody else's is given back, and so is a stopper's where the engine
-cannot match the two by name and kind.
+delivered. A message is answered by a delivery on the backend its writer waits on,
+made in a later round than the one that read it, or in that round by a call that
+started after the read; one answer there counts for everybody waiting there. The
+times are those of the nodes that served the run, so one that changed nodes
+between the read and an answer within their clocks' difference may be judged
+either way. Not a message it handed back already, nor a meet's. A person who
+stops a run, or the turn it came back to, ends with it their own messages that a
+step of it read: they start no turn, not even one an earlier run handed them back
+to, their receipt says `stopped` and `agent_turn_joined` records them `stopped`.
+One no step read, or whose read was never confirmed, still runs as its own turn.
+Everybody else's is given back, and so is a stopper's where the engine cannot
+match the two by name and kind.
 
 Whoever reads the message next, its own turn or another run it joins, is told
 which turn read it before, how that ended, who stopped it, and that it may
 already have acted on what it read; what is left to do is the reader's to judge.
+Of several, it is told of the first and the last.
 
 Usually the delivery is still on the seat's inbox, and the ledger's hand-back
 mark is all it needs. A run parked on a person's answer lets the inbox go, though,
 and its joined deliveries are dropped then. So a drop first keeps a copy of the
 delivery beside the run's record, sealed for that run and message, and only then
 marks it dropped; a copy that cannot be kept leaves the delivery to run. The
-run's ending marks each unanswered message given back first and lists the copies
-after, whatever the marks answered, and publishes each copy as a message of its
-own. In that order neither can miss the other, and the copy lasts as long as the
-record, however long the run is parked, where a ledger mark lasts seven days. A
-copy whose seal is not this run's for this message is never published
-(`steer_wake_not_given_back`). An ending that cannot give a message back is not
-finished: it is retried, its error saying what it waits for.
+run's ending marks each unanswered message given back first, and then takes the
+copies in one write that closes them to any later drop, whatever the marks
+answered. A copy it took is published as a message of its own and its delivery
+runs nothing; a copy a drop took back first is not, and the delivery runs. The
+copy lasts as long as the record, however long the run is parked, where a ledger
+mark lasts seven days. A message whose copy does not open as this run's, or that
+was dropped with none, has no turn left to run it, which is said
+(`steer_wake_not_given_back`) and never reported handed back. An ending that
+cannot give a message back is not finished: it is retried, its error saying what
+it waits for. For a key this node does not hold it waits fifteen minutes from
+when it was decided, saying which at the first try (`run_ending_key_unknown`),
+since the seat's whole inbox waits behind it, the messages that do open
+included; then it gives those back and ends without the other, whose receipt
+keeps saying the run took it in.
+
+During a rolling upgrade a node of an older build that brings the turn back
+records neither who stopped it there nor which messages it answered, so the
+stopper's own message, or an answered one, may run once more.
 
 **What the run wrote** is kept on its call log: each bridged call whose write
 landed adds the record it wrote, named exactly as a wake about that record is.
@@ -4928,9 +4945,10 @@ What an operator should recognize:
 - **`joined_drop_not_recorded`** (a log line, at warning, with `trigger`): a run read a message, and the completion ledger did not record its delivery dropped, so it also runs as a turn of its own. Look at the coordination store's health.
 - **`joined_drop_not_kept`** (a log line, at warning, with `trigger` and `turn_id`): a run read a message, and no copy of its delivery could be kept beside the run's record, so the delivery was not dropped and also runs as a turn of its own. Look at the coordination store's health.
 - **`joined_drop_copy_left`** (a log line, at warning, with `trigger` and `turn_id`): a delivery ran after all, and the copy kept of it could not be removed, so the message runs again if its run ends without answering it. Look at the coordination store's health.
-- **`steer_wake_not_given_back`** (a log line, at error, with `turn_id`, `wake_id` and `why`): a run ended without answering a message whose delivery the inbox may have dropped, and there is no copy of it that opens, so no turn answers it. Ask its writer to send it again; a copy that does not verify was not written by this company's engine.
-- **`delivery_marks_unreadable`** (a log line, at warning, with `deliveries`): the completion ledger said deliveries were worked and could not be read for whether a run handed them back, so each runs, a second time at worst. Look at the coordination store's health.
-- **`steer_wake_takeover_unrecorded`** (a log line, at warning, with `trigger` where one is known): the run answered a message another run had handed back, and the completion ledger did not record it, so the message also runs as its writer's own turn. Look at the coordination store's health.
+- **`run_ending_key_unknown`** (a log line, at warning, once a message, with `turn_id`, `agent`, `wake_id`, `key`, `held_keys` and `until`): a run ended and a message it read is sealed under a key this node does not hold, so the ending is retried until `until`, fifteen minutes from its decision, and the seat's other messages wait behind it. Add `key` to `secrets.keys`; past `until` the run ends without the message (`steer_wake_not_given_back`).
+- **`steer_wake_not_given_back`** (a log line, at error, with `turn_id`, `wake_id` and `why`): a run ended without answering a message, and no turn is left to run it: its delivery was dropped and there is no copy of it that opens, the run's record names no seat, or it is sealed under a key this node still did not hold fifteen minutes after the ending was decided (`run_ending_key_unknown`). Ask its writer to send it again. For a missing key, put the key back in `secrets.keys`; a copy that does not verify was not written by this company's engine.
+- **`delivery_marks_unreadable`** (a log line, at warning, with `deliveries`): the completion ledger could not be read for whether a run handed deliveries back or runs them from a copy, so each runs, a second time at worst, or for every run that read a message before, so its turn may be told of fewer. Look at the coordination store's health.
+- **`steer_wake_takeover_unrecorded`** (a log line, at warning, with `turn_id`): the run answered messages another run may have handed back, and the completion ledger did not record them so; each that was also runs as its writer's own turn. Look at the coordination store's health.
 - **`steer_wake_end_unrecorded`** (a log line, with `wake_id` where one wake's): no `agent_turn_joined` record says what became of a wake (read, or left to a turn of its own when its job ended); the wake's delivery is worked or left exactly as it would be. Look at the queue's health.
 - **`seat_wake_joined`** (a log line, at info, with `turn_id`, `job`, `wake_id` and `rule`) and **`seat_wake_left_queued`** (at info for a refusal, with `reason` and `error`; at debug otherwise, with `reason`): what a busy seat's router decided for a [wake](#notes-to-a-running-run) on its held inbox, once per wake and job; **`seat_wake_not_filed`** (at warning): the run's record could not be reached, so the next read files the wake again.
 - **`steer_receipt_unread`** (a log line, at info, with `point`, `takes` and `detail`): a read of a Claude Code job's box, at its collection, a stop or a loss (`point`), decided none of the job's hooks' serves ([Claude Code's hooks](#claude-codes-hooks)), for the reason `detail` gives: its thread was not read whole or within its 27 seconds, it compacted or rooted again, or its release is one whose resume the engine has not read. Those notes stay served and unconfirmed: the review reads them, a continuation tells them as notes it may already show, and the run's ending reports them `unconfirmed`. Many of them on one release say a Claude Code the engine has not read: pin the image's release to one it has.

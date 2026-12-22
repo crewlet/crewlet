@@ -29,6 +29,20 @@ type DroppedCopy struct {
 // droppedPart is the part's value.
 type droppedPart struct {
 	Copies []DroppedCopy `json:"copies"`
+
+	// Closed says the run's ending took the copies ([PendingStore.TakeDropped]):
+	// those it holds are published in their deliveries' place, and none is added
+	// or removed again.
+	Closed bool `json:"closed,omitempty"`
+}
+
+// holds is wake's copy in the part, and whether it has one.
+func (p droppedPart) holds(wake string) (DroppedCopy, bool) {
+	at := slices.IndexFunc(p.Copies, func(d DroppedCopy) bool { return d.Wake == wake })
+	if at < 0 {
+		return DroppedCopy{}, false
+	}
+	return p.Copies[at], true
 }
 
 // ErrDroppedFull is a copy the part has no room for ([RowBytes], every copy of
@@ -42,15 +56,15 @@ func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, c DroppedCo
 		return false, errors.New("sandbox: a copy of a dropped delivery names its turn, its wake and its seal")
 	}
 	// SET ON EVERY ASK of the decision, which runs again on a lost race.
-	var wrote bool
+	var wrote, stands bool
 	_, changed, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunDropped,
 		func(current coord.Record, found bool) ([]byte, error) {
-			wrote = false
+			wrote, stands = false, false
 			part, err := droppedOf(turnID, current, found)
 			if err != nil {
 				return nil, err
 			}
-			if slices.ContainsFunc(part.Copies, func(d DroppedCopy) bool { return d.Wake == c.Wake }) {
+			if _, stands = part.holds(c.Wake); stands || part.Closed {
 				return nil, nil
 			}
 			part.Copies = append(part.Copies, c)
@@ -67,38 +81,62 @@ func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, c DroppedCo
 	if err != nil {
 		return false, fmt.Errorf("sandbox: keep a copy of delivery %s beside run %s: %w", c.Wake, turnID, err)
 	}
-	return !wrote || changed, nil
+	return stands || wrote && changed, nil
 }
 
-// Dropped is every copy kept beside turnID's record. See the contract on
+// TakeDropped closes the part on the copies of wakes. See the contract on
 // [PendingStore].
-func (s *CoordStore) Dropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
-	record, found, err := s.runs.SandboxRunPart(ctx, turnID, coord.RunDropped)
-	if err != nil {
-		return nil, fmt.Errorf("sandbox: read the dropped deliveries kept beside run %s: %w", turnID, err)
-	}
-	part, err := droppedOf(turnID, record, found)
-	return part.Copies, err
-}
-
-// ForgetDropped removes wake's copy. See the contract on [PendingStore].
-func (s *CoordStore) ForgetDropped(ctx context.Context, turnID, wake string) error {
+func (s *CoordStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {
+	var taken []DroppedCopy
 	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunDropped,
 		func(current coord.Record, found bool) ([]byte, error) {
 			part, err := droppedOf(turnID, current, found)
 			if err != nil {
 				return nil, err
 			}
-			left := slices.DeleteFunc(slices.Clone(part.Copies), func(d DroppedCopy) bool { return d.Wake == wake })
-			if len(left) == len(part.Copies) {
+			if part.Closed {
+				taken = part.Copies
 				return nil, nil
 			}
-			return json.Marshal(droppedPart{Copies: left})
+			taken = slices.DeleteFunc(part.Copies, func(d DroppedCopy) bool { return !slices.Contains(wakes, d.Wake) })
+			return json.Marshal(droppedPart{Copies: taken, Closed: true})
 		})
 	if err != nil {
-		return fmt.Errorf("sandbox: remove the copy of delivery %s kept beside run %s: %w", wake, turnID, err)
+		return nil, fmt.Errorf("sandbox: take the dropped deliveries kept beside run %s: %w", turnID, err)
 	}
-	return nil
+	return taken, nil
+}
+
+// ForgetDropped removes wake's copy, or answers it as taken. See the contract
+// on [PendingStore].
+func (s *CoordStore) ForgetDropped(ctx context.Context, turnID, wake string) (DroppedCopy, bool, error) {
+	var (
+		copied DroppedCopy
+		taken  bool
+	)
+	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunDropped,
+		func(current coord.Record, found bool) ([]byte, error) {
+			copied, taken = DroppedCopy{}, false
+			part, err := droppedOf(turnID, current, found)
+			if err != nil {
+				return nil, err
+			}
+			held, ok := part.holds(wake)
+			switch {
+			case !ok:
+				return nil, nil
+			case part.Closed:
+				copied, taken = held, true
+				return nil, nil
+			}
+			return json.Marshal(droppedPart{
+				Copies: slices.DeleteFunc(part.Copies, func(d DroppedCopy) bool { return d.Wake == wake })})
+		})
+	if err != nil {
+		return DroppedCopy{}, false, fmt.Errorf("sandbox: remove the copy of delivery %s kept beside run %s: %w",
+			wake, turnID, err)
+	}
+	return copied, taken, nil
 }
 
 // droppedOf is the part record holds, empty where there is none.

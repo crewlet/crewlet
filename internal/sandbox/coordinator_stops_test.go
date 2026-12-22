@@ -1633,16 +1633,16 @@ func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c Droppe
 	return s.inner.KeepDropped(ctx, turnID, c)
 }
 
-func (s *refusingStore) Dropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
-	if s.called("Dropped") {
+func (s *refusingStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {
+	if s.called("TakeDropped") {
 		return nil, errRefusedCall
 	}
-	return s.inner.Dropped(ctx, turnID)
+	return s.inner.TakeDropped(ctx, turnID, wakes)
 }
 
-func (s *refusingStore) ForgetDropped(ctx context.Context, turnID, wake string) error {
+func (s *refusingStore) ForgetDropped(ctx context.Context, turnID, wake string) (DroppedCopy, bool, error) {
 	if s.called("ForgetDropped") {
-		return errRefusedCall
+		return DroppedCopy{}, false, errRefusedCall
 	}
 	return s.inner.ForgetDropped(ctx, turnID, wake)
 }

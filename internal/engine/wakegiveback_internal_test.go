@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
@@ -23,7 +26,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // dispatcher is swe's dispatch over r's ledger, its marks and its run records.
@@ -200,7 +205,11 @@ func TestAnAnsweredMessageIsNotGivenBack(t *testing.T) {
 			r := newRouterRig(t)
 			asked := r.publish(t, "lead", "chat:C1", "for the release", 7, tc.asks)
 			r.readWakes(t, 1)
-			if err := r.runs.ended(ctx, r.endingRow(t, tc.end, nil)); err != nil {
+			row := r.endingRow(t, tc.end, nil)
+			if tc.asks {
+				answerWakes(&row)
+			}
+			if err := r.runs.ended(ctx, row); err != nil {
 				t.Fatalf("ended: %v", err)
 			}
 			d := r.dispatcher()
@@ -218,8 +227,8 @@ type goneRun struct{ runs *runSteers }
 func (g goneRun) keepCopy(ctx context.Context, _ string, ev *events.Event) error {
 	return g.runs.keepCopy(ctx, "run-gone", ev)
 }
-func (g goneRun) forgetCopy(ctx context.Context, _, trigger string) {
-	g.runs.forgetCopy(ctx, "run-gone", trigger)
+func (g goneRun) forgetCopy(ctx context.Context, _, trigger string) bool {
+	return g.runs.forgetCopy(ctx, "run-gone", trigger)
 }
 
 // WHAT ASKED FOR NOTHING IS GIVEN BACK ONLY BY A RUN CUT SHORT: a completed one
@@ -311,28 +320,41 @@ func (r *routerRig) owedRow(t *testing.T, end string, facts sandbox.EndFacts) sa
 }
 
 // A COMPLETED TURN GIVES BACK ONLY THE MESSAGES IT DID NOT ANSWER, one by one: a
-// message is answered by a delivery where its writer waits in the round that read
-// it or a later one, the last or not, never by an earlier one or by one
-// elsewhere.
+// message is answered by a delivery on its writer's surface made after a step read
+// it, in that round or a later one, the last or not, never by an earlier one, by
+// one of no known time in that round, or by one elsewhere. Whatever the turn's
+// Delivered says, which counts an answer from before the read.
 //
-// Mutations: mark every wake by the turn's Delivered alone, and a message a
-// sent-back round answered runs again; count any round's answer, and one that
-// arrived after the answer is lost.
+// Mutations: mark every wake by the turn's Delivered alone, and one read after its
+// surface was answered is lost; count any answer of the round that read it, or any
+// round's, and the same; count none of that round's, and an answered one runs again.
 func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 	t.Parallel()
 	chat, tracker := turn.ToolReply("chatlet"), turn.ToolReply("work")
-	at := func(round int, answers ...turn.Reply) turn.RoundAnswers {
-		return turn.RoundAnswers{Round: round, Answers: answers}
+	readAt := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
+	before, after := readAt.Add(-time.Minute), readAt.Add(time.Minute)
+	at := func(round int, started time.Time, answers ...turn.Reply) []turn.RoundAnswers {
+		out := turn.RoundAnswers{Round: round}
+		for _, a := range answers {
+			out.Answers = append(out.Answers, turn.GivenAnswer{Reply: a, StartedAt: started})
+		}
+		return []turn.RoundAnswers{out}
 	}
 	for name, tc := range map[string]struct {
 		answered []turn.RoundAnswers
+		inReview bool
 		back     bool
 	}{
-		"answered in the round that read it, then sent back": {answered: []turn.RoundAnswers{at(2, chat)}},
-		"answered in a later round":                          {answered: []turn.RoundAnswers{at(3, chat, tracker)}},
-		"answered only before it was read":                   {answered: []turn.RoundAnswers{at(1, chat)}, back: true},
-		"only somebody waiting elsewhere answered":           {answered: []turn.RoundAnswers{at(2, tracker)}, back: true},
-		"nobody answered":                                    {back: true},
+		"answered after its read, then sent back":         {answered: at(2, after, chat)},
+		"answered in a later round":                       {answered: at(3, after, chat, tracker)},
+		"answered in a later round, at no known time":     {answered: at(3, time.Time{}, chat)},
+		"answered in that round before its read":          {answered: at(2, before, chat), back: true},
+		"answered in that round at no known time":         {answered: at(2, time.Time{}, chat), back: true},
+		"answered only in an earlier round":               {answered: at(1, after, chat), back: true},
+		"only somebody waiting elsewhere answered":        {answered: at(2, after, tracker), back: true},
+		"nobody answered":                                 {back: true},
+		"read by the review, answered by the round alone": {answered: at(2, after, chat), inReview: true, back: true},
+		"read by the review, answered by the round after": {answered: at(3, after, chat), inReview: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -344,11 +366,14 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 			for i, n := range run.Steer.Notes {
 				if n.IsWake() {
 					read := *n.Read
-					read.Iteration, read.Phase = 2, string(types.PhaseExecute)
+					read.Iteration, read.Phase, read.At = 2, string(types.PhaseExecute), readAt
+					if tc.inReview {
+						read.Phase = string(types.PhaseReview)
+					}
 					run.Steer.Notes[i].Read = &read
 				}
 			}
-			row := r.owedRow(t, `{"outcome":"completed"}`,
+			row := r.owedRow(t, `{"outcome":"completed","delivered":true}`,
 				sandbox.EndFacts{Answered: r.runs.answeredWakes(run, tc.answered)})
 			if err := r.runs.ended(ctx, row); err != nil {
 				t.Fatalf("ended: %v", err)
@@ -372,8 +397,8 @@ func TestARunIsToldOfTheRunThatReadItsMessageBefore(t *testing.T) {
 	ctx := t.Context()
 	r := newRouterRig(t)
 	again := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
-	fact := `{"turn":"run-0","outcome":"stopped","stopped_by":"pm"}`
-	if err := r.ledger.Record(ctx, "swe", givenBackKey(again.ID.String()), fact, time.Now().UTC()); err != nil {
+	fact := `[{"turn":"run-0","outcome":"stopped","stopped_by":"pm"}]`
+	if err := r.ledger.Record(ctx, "swe", givenBackKey(again.ID.String(), ""), fact, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	r.runs.claimingIn(marksFailing{r.ledger})
@@ -427,11 +452,11 @@ func TestAnEndingAfterTheDropsMarkExpiredGivesBackTheCopy(t *testing.T) {
 	}
 }
 
-// THE ENDING LISTS THE COPIES AFTER IT MARKS, whatever the marks answer: a drop
-// that lands between the two is there to be listed, its copy kept before its
+// THE ENDING TAKES THE COPIES AFTER IT MARKS, whatever the marks answer: a drop
+// that lands between the two is there to be taken, its copy kept before its
 // mark, and one that lands after reads the ending's mark and keeps the delivery.
 //
-// Mutation: list the copies before the marks, and the first case is lost.
+// Mutation: take the copies before the marks, and the first case is lost.
 func TestADropAsItsRunEndsNeverLosesTheMessage(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -451,7 +476,7 @@ func TestADropAsItsRunEndsNeverLosesTheMessage(t *testing.T) {
 			drop := func() { kept, _ = r.keeps(ctx, d, asked) }
 			if tc.key == nil {
 				// BEFORE ANYTHING READS IT: a read's own write goes on behind it.
-				r.runs.store = listedThen{PendingStore: r.store, before: drop}
+				r.runs.store = takenThen{PendingStore: r.store, before: drop}
 			}
 			r.readWakes(t, 1)
 			if tc.key != nil {
@@ -467,23 +492,432 @@ func TestADropAsItsRunEndsNeverLosesTheMessage(t *testing.T) {
 	}
 }
 
-// listedThen is a run store on which before happens just before the dropped
-// deliveries are listed.
-type listedThen struct {
+// takenThen is a run store on which before happens just before an ending takes the
+// dropped deliveries.
+type takenThen struct {
 	sandbox.PendingStore
 	before func()
 }
 
-func (l listedThen) Dropped(ctx context.Context, turnID string) ([]sandbox.DroppedCopy, error) {
+func (l takenThen) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]sandbox.DroppedCopy, error) {
 	l.before()
-	return l.PendingStore.Dropped(ctx, turnID)
+	return l.PendingStore.TakeDropped(ctx, turnID, wakes)
+}
+
+// A DROP AND AN ENDING ACROSS EACH OTHER RUN THE MESSAGE ONCE. The dispatch read
+// no hand-back, the ending marks one, the drop keeps its copy, the ending takes
+// it, and the drop's mark then meets the ending's: the copy runs and the delivery
+// does not, the run's record still there or gone by then.
+//
+// Mutations: keep the delivery whatever became of its copy, and both run; drop the
+// ledger's word of a copy published, and both run once the record is gone.
+func TestADropAcrossItsRunsEndingRunsTheMessageOnce(t *testing.T) {
+	t.Parallel()
+	for name, gone := range map[string]bool{"the record still there": false, "the record gone": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			asked := r.postChatlet(t, "lead", "chat:C1", "and also bump the version", 7)
+			across := &endedAcross{runs: r.runs, gone: gone}
+			// BEFORE ANYTHING READS IT: a read's own write goes on behind it.
+			r.runs.store = takenThen{PendingStore: r.store, before: func() { across.keep() }}
+			r.readWakes(t, 1)
+			across.end = func() error { return r.runs.ended(ctx, r.endingRow(t, `{"outcome":"lost"}`, nil)) }
+			d := r.dispatcher()
+			d.Dropped = across
+			kept, _ := r.keeps(ctx, d, asked)
+			if across.err != nil {
+				t.Fatalf("ended: %v", across.err)
+			}
+			copied := r.republished()[givenBackID("run-1", asked.ID.String())]
+			if copied == nil || len(kept) != 0 {
+				t.Fatalf("dispatch kept %d and the ending published the copy: %v, want the copy alone", len(kept),
+					copied != nil)
+			}
+			if again, _ := r.keeps(ctx, d, asked); len(again) != 0 {
+				t.Error("the delivery, come round again, runs beside its copy")
+			}
+			if runs, _ := r.keeps(ctx, d, copied); len(runs) != 1 {
+				t.Error("the published copy was dropped")
+			}
+		})
+	}
+}
+
+// endedAcross is copies whose run ends inside the drop that keeps one: the copy
+// lands between the ending's marks and its take, and the run's record is gone
+// after it where gone says so.
+type endedAcross struct {
+	runs *runSteers
+	gone bool
+	end  func() error
+	keep func()
+	err  error
+}
+
+func (e *endedAcross) keepCopy(ctx context.Context, turnID string, ev *events.Event) error {
+	var err error
+	e.keep = func() { err = e.runs.keepCopy(ctx, turnID, ev) }
+	e.err = e.end()
+	return err
+}
+
+func (e *endedAcross) forgetCopy(ctx context.Context, turnID, trigger string) bool {
+	if e.gone {
+		turnID = "run-gone"
+	}
+	return e.runs.forgetCopy(ctx, turnID, trigger)
+}
+
+// A NODE THAT DIES BETWEEN THE COPY AND ITS MARK RUNS THE MESSAGE ONCE. The
+// delivery comes round again, after the ending or between its mark and its take:
+// after it the copy ran and the delivery is dropped; before the take the delivery
+// runs and takes its copy back.
+//
+// Mutations: publish a copy without marking its delivery worked, or keep a
+// delivery handed back without asking for its copy, and a case runs it twice.
+func TestANodeThatDiesBeforeItsDropsMarkRunsTheMessageOnce(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ duringEnding, kept, published bool }{
+		"redelivered after the ending":            {published: true},
+		"redelivered before the copies are taken": {duringEnding: true, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			asked := r.postChatlet(t, "lead", "chat:C1", "and also bump the version", 7)
+			d := r.dispatcher()
+			var kept []*events.Event
+			redeliver := func() { kept, _ = r.keeps(ctx, d, asked) }
+			if tc.duringEnding {
+				r.runs.store = takenThen{PendingStore: r.store, before: redeliver}
+			}
+			r.readWakes(t, 1)
+			if err := r.runs.keepCopy(ctx, "run-1", asked); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.runs.ended(ctx, r.endingRow(t, `{"outcome":"lost"}`, nil)); err != nil {
+				t.Fatalf("ended: %v", err)
+			}
+			if !tc.duringEnding {
+				redeliver()
+			}
+			if published := len(r.republished()) == 1; (len(kept) == 1) != tc.kept || published != tc.published {
+				t.Errorf("the delivery runs: %v, its copy: %v; want %v, %v", len(kept) == 1, published, tc.kept,
+					tc.published)
+			}
+		})
+	}
+}
+
+// A COPY OF A MESSAGE THE RUN HANDED BACK ITSELF IS NOT THE ENDING'S TO PUBLISH:
+// left by a drop that never marked, it goes as the ending takes the rest, and the
+// delivery runs.
+//
+// Mutation: take every copy whatever the ending gives back, and the delivery is
+// dropped for a copy nothing publishes.
+func TestAHandedBackMessagesCopyIsLeftToItsDelivery(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	handed := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.post(t, "lead", "chat:C1", "and tag it", 8)
+	r.readWakes(t, 1)
+	if err := r.runs.keepCopy(ctx, "run-1", handed); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runs.handBack(ctx, "run-1", r.job, []string{handed.ID.String()}); err != nil {
+		t.Fatalf("handBack: %v", err)
+	}
+	if err := r.runs.ended(ctx, r.endingRow(t, `{"outcome":"lost"}`, nil)); err != nil {
+		t.Fatalf("ended: %v", err)
+	}
+	if kept, _ := r.keeps(ctx, r.dispatcher(), handed); len(kept) != 1 || len(r.republished()) != 0 {
+		t.Errorf("%d deliveries kept and %d copies published, want the delivery alone", len(kept), len(r.republished()))
+	}
+}
+
+// A MESSAGE HANDED BACK BEFORE ITS WRITER STOPS THE NEXT RUN THAT READ IT ENDS
+// WITH THAT STOP: the turn the hand-back left it runs nothing, which the ledger
+// says before the ending is done.
+//
+// Mutations: skip settleHandedBack for a stopper's own messages, and it runs
+// against the stop; log its failure, and the ending is done without it.
+func TestAStopEndsAMessageAnotherRunHandedBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	own := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	if err := r.runs.handBack(ctx, "run-1", r.job, []string{own.ID.String()}); err != nil {
+		t.Fatalf("handBack: %v", err)
+	}
+	r.readOnSecondRun(t, own)
+	row := mustRow(t, r.store, "run-2")
+	row.Ending = &sandbox.RecordedEnding{ID: "e-2", At: time.Now().UTC()}
+	row.OwedEnd, row.Stop = []byte(`{"outcome":"stopped","stopped_by":"lead"}`), stopBy("lead")
+	refusing, key := &ledgerRefusing{Completions: r.ledger}, handedBackWorkedKey(own.ID.String())
+	refusing.refused.Store(&key)
+	r.runs.claimingIn(refusing)
+	if err := r.runs.ended(ctx, row); err == nil || !strings.Contains(err.Error(), "whose stop ends") {
+		t.Fatalf("ended = %v, want it to fail while the ledger does not take the stop", err)
+	}
+	r.runs.claimingIn(r.ledger)
+	if err := r.runs.ended(ctx, row); err != nil {
+		t.Fatalf("ended: %v", err)
+	}
+	if kept, _ := r.keeps(ctx, r.dispatcher(), own); len(kept) != 0 {
+		t.Error("a message its writer stopped runs the turn an earlier hand-back left it")
+	}
+}
+
+// A MESSAGE UNDER A KEY THIS NODE LACKS HOLDS THE ENDING, AND NOT FOR EVER. Its
+// record is all that says it went unanswered, so the ending waits for the key,
+// saying once which key, and that the seat's mail waits; past [lostKeyWait] it ends
+// without it, never reported given back. With the key back it is given back.
+//
+// Mutations: skip a wake that does not open, and the record goes with it; wait
+// with no bound, and a run whose key is gone never ends; warn at every try, or
+// without the key.
+func TestAnEndingWaitsForAMessagesKeyAndNotForEver(t *testing.T) {
+	logs := captureSteerLogs(t)
+	ctx := t.Context()
+	r := newRouterRig(t)
+	asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	keyless, _ := steersOver(t, recordseal.OneKey("k-other", "another fleet's key material"), r.store)
+	keyless.claimingIn(r.ledger)
+	row := r.endingRow(t, `{"outcome":"lost"}`, nil)
+	for range 2 {
+		if err := keyless.ended(ctx, row); !errors.Is(err, errWakeKeyUnknown) || !strings.Contains(err.Error(), "secrets.keys") {
+			t.Fatalf("ended = %v, want it to wait for the key and say where it goes", err)
+		}
+	}
+	var warned []string
+	for line := range strings.SplitSeq(logs.String(), "\n") {
+		if strings.Contains(line, `"run_ending_key_unknown"`) {
+			warned = append(warned, line)
+		}
+	}
+	key := recordseal.ClaimedKeyID(wakeItems(row.Steer.Notes)[0].Wake.Wakes[0].Sealed)
+	if len(warned) != 1 || key == "" || !strings.Contains(warned[0], `"key":"`+key+`"`) ||
+		!strings.Contains(warned[0], "the seat's other messages wait") {
+		t.Errorf("two tries warned %q, want once, naming key %q and what waits", warned, key)
+	}
+	if by := r.marks(t, handedBackKey(asked.ID.String())); len(by) != 0 {
+		t.Fatalf("the message is marked %v by an ending that could not read it", by)
+	}
+	late := row
+	late.Ending = &sandbox.RecordedEnding{ID: "e-1", At: row.Ending.At.Add(-2 * lostKeyWait)}
+	if err := keyless.ended(ctx, late); err != nil {
+		t.Errorf("ended two waits after it was decided = %v, want it done without the message", err)
+	}
+	if got := r.joinedAs(t)[asked.ID.String()]; got != types.JoinDelivered {
+		t.Errorf("the message lost is recorded %q, want its read alone", got)
+	}
+	if err := r.runs.ended(ctx, row); err != nil {
+		t.Fatalf("with the key back: %v", err)
+	}
+	if kept, _ := r.keeps(ctx, r.dispatcher(), asked); len(kept) != 1 {
+		t.Error("the message is not given back once its key is")
+	}
+}
+
+// NOTHING IS REPORTED GIVEN BACK THAT NO TURN IS LEFT TO RUN: its receipt and its
+// record would promise a turn that never comes. Dropped with no copy, or with a
+// copy and no seat to publish it to, the run ends all the same.
+//
+// Mutations: report every wake the ending marked, and each says handed back; fail
+// the ending on the seat, and it never ends.
+func TestWhatNoTurnIsLeftToRunIsNotReportedGivenBack(t *testing.T) {
+	t.Parallel()
+	for name, stage := range map[string]func(*testing.T, *routerRig, *events.Event, *sandbox.PendingRun){
+		"dropped with no copy": func(t *testing.T, r *routerRig, asked *events.Event, _ *sandbox.PendingRun) {
+			if err := r.ledger.Record(t.Context(), "swe", handedBackKey(asked.ID.String()), droppedAsJoined,
+				time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no seat to publish to": func(t *testing.T, r *routerRig, asked *events.Event, row *sandbox.PendingRun) {
+			if kept, _ := r.keeps(t.Context(), r.dispatcher(), asked); len(kept) != 0 {
+				t.Fatal("the joined delivery was kept")
+			}
+			row.AgentID = "nobody"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRouterRig(t)
+			asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			r.readWakes(t, 1)
+			row := r.endingRow(t, `{"outcome":"lost"}`, nil)
+			stage(t, r, asked, &row)
+			if err := r.runs.ended(t.Context(), row); err != nil {
+				t.Fatalf("ended: %v", err)
+			}
+			if got := r.joinedAs(t)[asked.ID.String()]; got != types.JoinDelivered || len(r.republished()) != 0 {
+				t.Errorf("the message is recorded %q with %d published, want its read alone", got, len(r.republished()))
+			}
+			select {
+			case got := <-r.handed:
+				t.Errorf("its receipt is marked %q", got.as)
+			default:
+			}
+		})
+	}
+}
+
+// THE NEXT READER IS TOLD OF THE FIRST RUN THAT READ THE MESSAGE AND OF THE LAST:
+// the one between is left out, and a run that ends again adds nothing.
+//
+// Mutations: keep the first run's fact alone, and the last, which may have acted
+// since, is not told; write every run under one key, and the same.
+func TestAMessageGivenBackAgainTellsOfTheFirstRunAndTheLast(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	id := asked.ID.String()
+	runs := []steer.EarlierRun{{Turn: "run-a", Outcome: executorkeep.OutcomeLost},
+		{Turn: "run-b", Outcome: executorkeep.OutcomeFailed},
+		{Turn: "run-c", Outcome: executorkeep.OutcomeStopped, StoppedBy: "pm"}}
+	for _, this := range append(runs, runs[2]) {
+		known, err := r.runs.earlierRuns(ctx, "swe", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lastTurn(known) == this.Turn {
+			known = []steer.EarlierRun{runs[0], runs[1]}
+		}
+		ident := runIdentity{turn: steer.Turn{AgentHandle: "swe", TurnID: this.Turn}}
+		if _, err := r.runs.markGivenBack(ctx, ident, []givenBackMark{{trigger: id, after: lastTurn(known),
+			runs: withEarlierRun(known, this)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []steer.EarlierRun{runs[0], runs[2]}
+	if got, err := r.runs.earlierRuns(ctx, "swe", id); err != nil || !slices.Equal(got, want) {
+		t.Errorf("the next run is told %+v (%v), want %+v", got, err, want)
+	}
+	_, told := r.keeps(ctx, r.dispatcher(), asked)
+	if len(told) != 2 || told[0].Turn != "run-a" || told[1].Turn != "run-c" || told[1].StoppedBy != "pm" {
+		t.Errorf("its own turn is told %+v, want run-a, then run-c stopped by pm", told)
+	}
+}
+
+// WHAT A TURN IS TOLD OF AN EARLIER RUN REACHES IT: from the ledger to the
+// request a dispatch hands its turn, from that request to the task the turn
+// reads, and to the wake a triage weighs and files.
+//
+// Mutations: leave EarlierRuns off the request, off the task, or Earlier off the
+// triage's wake, and one of the three says nothing.
+func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
+	t.Parallel()
+	fact := `[{"turn":"run-0","outcome":"lost"}]`
+	t.Run("the request and its task", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		ledger := ledgerstore.NewMemoryCompletions()
+		asked := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
+			Sender: "lead", Body: "and also bump the version", Addressed: true}, events.TraceContext{})
+		if err := ledger.Record(ctx, "swe", givenBackKey(asked.ID.String(), ""), fact, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := starting(t, refusingModels(t))
+		var task string
+		d := &Dispatcher{Completions: ledger, Ledgered: inbox.Ledgered,
+			Turn: func(ctx context.Context, req Request) (turn.Result, error) {
+				tel, err := e.describeTurn(ctx, e.Company(), req)
+				task = tel.task
+				return turn.Result{}, err
+			}}
+		if got := d.Dispatch(ctx, "swe", []*events.Event{asked}); got.Err != nil {
+			t.Fatalf("Dispatch: %v", got.Err)
+		}
+		if !strings.Contains(task, "Your earlier turn run-0 read this message") {
+			t.Errorf("the turn's task says nothing of run-0:\n%s", task)
+		}
+	})
+	t.Run("a triaged wake", func(t *testing.T) {
+		t.Parallel()
+		r := newTriageRig(t, decisionRun("input", "a fact the release needs"))
+		asked := r.publish(t, "boss", "chat:C1", "the freeze moved to Friday", 7, false)
+		if err := r.ledger.Record(t.Context(), "swe", givenBackKey(asked.ID.String(), ""), fact,
+			time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+		var filed []steer.Wake
+		for _, n := range mustRow(t, r.store, "run-1").Steer.Notes {
+			filed = append(filed, r.runs.openWakes("run-1", n)...)
+		}
+		if len(filed) != 1 || lastTurn(filed[0].Earlier) != "run-0" {
+			t.Errorf("the triage filed %+v, want the message told of run-0", filed)
+		}
+	})
+}
+
+// A NODE'S DISPATCHER KEEPS A COPY OF WHAT IT DROPS AS JOINED, in the engine's
+// own run steers: without them every message dropped at a park is lost.
+//
+// Mutation: leave Dropped out of buildDispatcher, and this goes red.
+func TestANodesDispatcherKeepsCopiesOfWhatItDrops(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, r.e.backends)
+	if d.Dropped != droppedCopies(r.runs) {
+		t.Errorf("the dispatcher keeps its copies in %v, want the engine's run steers", d.Dropped)
+	}
+}
+
+// A RESUMED TURN'S END NAMES THE MESSAGES IT ANSWERED on the run's record, as the
+// ending reads them.
+//
+// Mutation: owe the end without them in recordResume, and each is given back.
+func TestAResumedTurnsEndNamesTheMessagesItAnswered(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet: sandboxtest.Fleet(nil), Answers: testAnswers(), Queue: r.q, Pending: r.store, Manager: manager,
+		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(coordinator.Stop)
+	r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
+	chat := turn.ToolReply("chatlet")
+	r.e.recordResume(ctx, resumeInput{Run: mustRow(t, r.store, "run-1")}, turn.Result{Decision: phase.Done,
+		Answered: []turn.RoundAnswers{{Round: 9, Answers: []turn.GivenAnswer{{Reply: chat}}}}}, chat)
+	row := mustRow(t, r.store, "run-1")
+	for _, n := range wakeItems(row.Steer.Notes) {
+		for _, w := range n.Wake.Wakes {
+			if !w.Answered {
+				t.Errorf("the end owed on the record (%s) does not name message %s answered", row.OwedEnd, w.ID)
+			}
+		}
+	}
 }
 
 // A COPY NOBODY SEALED FOR THIS RUN AND MESSAGE IS NEVER PUBLISHED: unsealed,
 // sealed for another run, or filed under another message's id.
 //
-// Mutation: drop openCopy's check of what the seal names, and the last two are
-// published as the writer's words.
+// Nor is it reported given back.
+//
+// Mutations: drop openCopy's check of what the seal names, and the last two are
+// published as the writer's words; report it given back all the same.
 func TestAForgedCopyIsNeverPublished(t *testing.T) {
 	t.Parallel()
 	for name, forge := range map[string]func(*testing.T, *routerRig, string) []byte{
@@ -510,6 +944,9 @@ func TestAForgedCopyIsNeverPublished(t *testing.T) {
 			}
 			if got := r.republished(); len(got) != 0 {
 				t.Errorf("the ending published %d forged messages", len(got))
+			}
+			if got := r.joinedAs(t)[asked.ID.String()]; got != types.JoinDelivered {
+				t.Errorf("agent_turn_joined records it %q, though no turn is started from the copy", got)
 			}
 		})
 	}
@@ -548,9 +985,9 @@ func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 		"the marks are not read": {func(r *routerRig, _ *copiesFailing, _ string) {
 			r.runs.claimingIn(marksFailing{r.ledger})
 		}, "waits to read which unanswered messages"},
-		"the copies are not read": {func(_ *routerRig, copies *copiesFailing, _ string) {
+		"the copies are not taken": {func(_ *routerRig, copies *copiesFailing, _ string) {
 			copies.on.Store(true)
-		}, "waits to read the deliveries dropped"},
+		}, "waits to take the deliveries dropped"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -577,7 +1014,7 @@ func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 	}
 }
 
-// copiesFailing is a run store that keeps and lists no dropped delivery while on.
+// copiesFailing is a run store that keeps and takes no dropped delivery while on.
 // Installed before the run reads anything, as a read's own write goes on behind
 // it.
 type copiesFailing struct {
@@ -592,11 +1029,11 @@ func (c *copiesFailing) KeepDropped(ctx context.Context, turnID string, d sandbo
 	return c.PendingStore.KeepDropped(ctx, turnID, d)
 }
 
-func (c *copiesFailing) Dropped(ctx context.Context, turnID string) ([]sandbox.DroppedCopy, error) {
+func (c *copiesFailing) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]sandbox.DroppedCopy, error) {
 	if c.on.Load() {
 		return nil, errStoreDown
 	}
-	return c.PendingStore.Dropped(ctx, turnID)
+	return c.PendingStore.TakeDropped(ctx, turnID, wakes)
 }
 
 // A DELIVERY WHOSE COPY CANNOT BE KEPT IS NOT DROPPED: with the run still to end,

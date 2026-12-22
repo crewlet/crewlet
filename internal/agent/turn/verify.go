@@ -3,6 +3,7 @@ package turn
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -224,7 +225,16 @@ func (r Reply) Unanswered(calls []ledger.Call, s Surface) (Reply, bool) {
 // RoundAnswers is the answers one round of a turn delivered, of those it owes.
 type RoundAnswers struct {
 	Round   int
-	Answers []Reply
+	Answers []GivenAnswer
+}
+
+// GivenAnswer is an answer a round delivered, and when the last call that did
+// started ([ledger.Call.StartedAt]): the zero time where no record says, as of
+// one the round's record did not keep, or one whose words are older than its
+// run ([ledger.Call.Withheld], held for a person's approval).
+type GivenAnswer struct {
+	Reply     Reply
+	StartedAt time.Time
 }
 
 // AnswersOf is which answers reply owes each of a turn's rounds delivered: its
@@ -249,12 +259,20 @@ func AnswersOf(closed []ledger.Iteration, round int, w Work, s Surface, reply Re
 // ([deliveredOn]), an item's only where w found it answered typed. AN ANSWER
 // OWED ANYWHERE is judged too, though reply holds none beside an answer on a
 // surface ([Reply.With]): a writer owed one is answered by any delivery.
-func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []Reply {
-	var out []Reply
+func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswer {
+	var out []GivenAnswer
 	for _, one := range append(reply.Owed(), ToolReply("")) {
-		if deliveredOn(calls, s, one) && !UntypedPickup(w, one) && !slices.ContainsFunc(out, one.Equal) {
-			out = append(out, one)
+		if !deliveredOn(calls, s, one) || UntypedPickup(w, one) ||
+			slices.ContainsFunc(out, func(a GivenAnswer) bool { return a.Reply.Equal(one) }) {
+			continue
 		}
+		given := GivenAnswer{Reply: one}
+		for _, c := range calls {
+			if !c.Withheld && c.StartedAt.After(given.StartedAt) && deliveredOn([]ledger.Call{c}, s, one) {
+				given.StartedAt = c.StartedAt
+			}
+		}
+		out = append(out, given)
 	}
 	return out
 }

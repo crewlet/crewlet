@@ -1014,8 +1014,9 @@ func TestAMessageWhoseOwnTurnRanIsNotHandedBack(t *testing.T) {
 // owing, true of one that owed nobody, and says nothing of this message.
 //
 // Mutation: record the message worked as run-2 reads it, or answer true from
-// answeredBy, and every case but the first goes red; ask Delivered alone, and
-// those delivered are. Drop takenOver from ended, and the first is.
+// answeredBy, and every case but the answered one goes red; ask Delivered, which
+// an answer from before the read makes true, and its surface's is. Drop takenOver
+// from ended, and the answered one is.
 func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 	t.Parallel()
 	e, _ := loggingEngine(t)
@@ -1028,11 +1029,13 @@ func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const answered = "answered"
 	for name, tc := range map[string]struct {
 		end  string
 		runs int
 	}{
-		"answered":                  {`{"outcome":"completed","delivered":true}`, 0},
+		answered:                    {`{"outcome":"completed"}`, 0},
+		"its surface answered":      {`{"outcome":"completed","delivered":true}`, 1},
 		"answered, then broke":      {`{"outcome":"failed","delivered":true}`, 1},
 		"lost, its own answered":    {`{"outcome":"lost","delivered":true}`, 1},
 		"stopped, its own answered": {`{"outcome":"stopped","delivered":true}`, 1},
@@ -1061,6 +1064,9 @@ func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 			row := mustRow(t, r.store, "run-2")
 			row.Ending = &sandbox.RecordedEnding{ID: "e-2", At: time.Now().UTC()}
 			row.OwedEnd = []byte(tc.end)
+			if name == answered {
+				answerWakes(&row)
+			}
 			if err := r.runs.ended(ctx, row); err != nil {
 				t.Fatalf("ended: %v", err)
 			}
@@ -1122,6 +1128,15 @@ func TestARunsEndReportsNothingOfAWakeItHandedBack(t *testing.T) {
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
 	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 1 {
 		t.Error("after the run's end the handed-back delivery does not run")
+	}
+}
+
+// answerWakes marks every wake of row answered, as its turn's end does.
+func answerWakes(row *sandbox.PendingRun) {
+	for _, n := range wakeItems(row.Steer.Notes) {
+		for i := range n.Wake.Wakes {
+			n.Wake.Wakes[i].Answered = true
+		}
 	}
 }
 

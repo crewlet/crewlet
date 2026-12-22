@@ -237,6 +237,7 @@ func TestAWakeIsClaimedOnlyOnceReadAndEveryWakeIsReportedOnce(t *testing.T) {
 	ending.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)}
 	// ANSWERED, or the wake it read is given back, a fourth end of its own.
 	ending.OwedEnd = []byte(`{"outcome":"completed","delivered":true}`)
+	answerWakes(&ending)
 	for range 2 {
 		if err := runs.ended(ctx, ending); err != nil {
 			t.Fatal(err)

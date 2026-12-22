@@ -2926,17 +2926,22 @@ type PendingStore interface {
 	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
 	// as joined to turnID's run, beside the record and for as long as it stands
 	// ([coord.RunDropped]), and reports whether it is kept: false, with no
-	// error, where the run has no record left to keep it. One already kept for
-	// the wake stands. A copy the part has no room for is [ErrDroppedFull].
+	// error, where the run has no record left to keep it or its ending took the
+	// copies already. One already kept for the wake stands. A copy the part has
+	// no room for is [ErrDroppedFull].
 	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
 
-	// Dropped is every copy kept beside turnID's record, oldest first; none
-	// where the run has none.
-	Dropped(ctx context.Context, turnID string) ([]DroppedCopy, error)
+	// TakeDropped takes the copies kept beside turnID's record for its ending to
+	// publish: in ONE WRITE it closes them to every later [KeepDropped] and
+	// [ForgetDropped], keeps those of wakes and removes the rest, and answers
+	// those kept, oldest first. Taken once: an ending repeated is answered the
+	// same copies, whatever wakes it names.
+	TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error)
 
 	// ForgetDropped removes the copy kept for wake beside turnID's record, whose
-	// delivery was not dropped after all. None there is no error.
-	ForgetDropped(ctx context.Context, turnID, wake string) error
+	// delivery was not dropped after all; none there is no error. One the run's
+	// ending TOOK first stays, answered with true: the ending publishes it.
+	ForgetDropped(ctx context.Context, turnID, wake string) (taken DroppedCopy, ok bool, err error)
 
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has

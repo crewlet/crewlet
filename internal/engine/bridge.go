@@ -53,11 +53,11 @@ func bridgedCalls(logged []sandbox.BridgeCall) []runner.BridgedCall {
 				Withheld:   call.Withheld(),
 				ArgsUnread: unread,
 				Late:       call.Late,
+				StartedAt:  call.StartedAt,
 			},
 			Seq:         call.Seq,
 			Appended:    call.Appended,
 			Abandoned:   call.Abandoned,
-			StartedAt:   call.StartedAt,
 			Duration:    time.Duration(call.DurationMS) * time.Millisecond,
 			Origin:      call.Origin,
 			Server:      call.Server,
@@ -92,8 +92,8 @@ func unfinishedCalls(entries []sandbox.BridgeCall) []runner.BridgedCall {
 	for _, entry := range entries {
 		out = append(out, runner.BridgedCall{
 			Call: ledger.Call{Name: entry.Name, Result: runner.UnfinishedNote, Failed: true,
-				Digest: entry.Digest, Unfinished: true},
-			Seq: entry.Seq, StartedAt: entry.StartedAt, CallID: entry.CallID,
+				Digest: entry.Digest, Unfinished: true, StartedAt: entry.StartedAt},
+			Seq: entry.Seq, CallID: entry.CallID,
 		})
 	}
 	return out

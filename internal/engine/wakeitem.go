@@ -57,34 +57,34 @@ var steerStoppedNamespace = uuid.MustParse("3f9a7c15-6e2d-5b84-a1c3-7d8e9f0a1b2c
 // wakeSealBody is the body a wake's seal covers. A FIXED STRUCT AND NO
 // omitempty, so the bytes are a function of the values alone.
 type wakeSealBody struct {
-	TurnID       string           `json:"turn_id"`
-	Job          string           `json:"job"`
-	ID           string           `json:"id"`
-	Triggers     []string         `json:"triggers"`
-	Keys         []string         `json:"keys"`
-	By           string           `json:"by"`
-	ByKind       string           `json:"by_kind"`
-	WorkingFor   string           `json:"working_for"`
-	Conversation string           `json:"conversation"`
-	Partition    string           `json:"partition"`
-	Label        provenance.Label `json:"label"`
-	OwesAnswer   bool             `json:"owes_answer"`
-	At           time.Time        `json:"at"`
-	Owes         string           `json:"owes"`
-	Seen         string           `json:"seen"`
-	Text         string           `json:"text" untrusted:"fence"`
-	Cut          int              `json:"cut"`
-	Relation     steer.Relation   `json:"relation"`
-	OtherPin     bool             `json:"other_pin"`
-	Name         string           `json:"name" untrusted:"name"`
-	Platform     string           `json:"platform"`
-	Account      string           `json:"account" untrusted:"name"`
-	WritesFor    steer.Principal  `json:"writes_for"`
-	RunsFor      steer.Principal  `json:"runs_for"`
-	Message      string           `json:"message"`
-	Earlier      steer.EarlierRun `json:"earlier"`
-	Meet         string           `json:"meet"`
-	Seq          int              `json:"seq"`
+	TurnID       string             `json:"turn_id"`
+	Job          string             `json:"job"`
+	ID           string             `json:"id"`
+	Triggers     []string           `json:"triggers"`
+	Keys         []string           `json:"keys"`
+	By           string             `json:"by"`
+	ByKind       string             `json:"by_kind"`
+	WorkingFor   string             `json:"working_for"`
+	Conversation string             `json:"conversation"`
+	Partition    string             `json:"partition"`
+	Label        provenance.Label   `json:"label"`
+	OwesAnswer   bool               `json:"owes_answer"`
+	At           time.Time          `json:"at"`
+	Owes         string             `json:"owes"`
+	Seen         string             `json:"seen"`
+	Text         string             `json:"text" untrusted:"fence"`
+	Cut          int                `json:"cut"`
+	Relation     steer.Relation     `json:"relation"`
+	OtherPin     bool               `json:"other_pin"`
+	Name         string             `json:"name" untrusted:"name"`
+	Platform     string             `json:"platform"`
+	Account      string             `json:"account" untrusted:"name"`
+	WritesFor    steer.Principal    `json:"writes_for"`
+	RunsFor      steer.Principal    `json:"runs_for"`
+	Message      string             `json:"message"`
+	Earlier      []steer.EarlierRun `json:"earlier"`
+	Meet         string             `json:"meet"`
+	Seq          int                `json:"seq"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.

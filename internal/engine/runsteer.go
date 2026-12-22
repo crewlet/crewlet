@@ -258,7 +258,8 @@ func (s steerSeals) Domains() []string {
 
 // newRunSteers is a node's run steers over its run store and its queue.
 func newRunSteers(seals steerSeals, store sandbox.PendingStore, pub queue.Publisher) *runSteers {
-	return &runSteers{note: seals.note, seat: seals.seat, wake: seals.wake, dropped: seals.dropped, store: store, pub: pub, now: time.Now}
+	return &runSteers{note: seals.note, seat: seals.seat, wake: seals.wake, dropped: seals.dropped,
+		store: store, pub: pub, now: time.Now}
 }
 
 // claimingIn is s recording the wakes its runs read in completions, the
