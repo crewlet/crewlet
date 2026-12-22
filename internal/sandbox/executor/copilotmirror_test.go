@@ -18,9 +18,10 @@ const mirrorOf = "https://github.com/acme/app.git"
 
 // copilotMirrorStandIn is a Copilot that records each launch's arguments,
 // session and GIT_CONFIG_GLOBAL, runs $HOME/probe.sh as its own process would
-// run git, and prints a run that answered. Where $HOME/leaky is, it ends as the
-// run's extension ends a launch whose configuration leaked, which it can only
-// where the extension it was given knows the mark.
+// run git, and prints a run that answered, failing after it where $HOME/fails
+// is. Where $HOME/leaky is, it ends as the run's extension ends a launch whose
+// configuration leaked, which it can only where the extension it was given
+// knows the mark; where $HOME/stays is, it takes no signal and goes on.
 const copilotMirrorStandIn = `#!/bin/sh
 case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
@@ -35,7 +36,9 @@ if [ -e "$HOME/leaky" ] && [ -n "${GIT_CONFIG_GLOBAL-}" ] &&
 fi
 d="$COPILOT_HOME/session-state/$id"; mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
 [ ! -f "$HOME/probe.sh" ] || sh "$HOME/probe.sh" > "$s/probe" 2>&1
-printf '%s\n' '{"type":"assistant.message","data":{"content":"done"}}' '{"type":"result","exitCode":0}'
+printf '%s\n' '{"type":"assistant.message","data":{"content":"done"}}'
+[ ! -e "$HOME/fails" ] || { printf '%s\n' '{"type":"result","exitCode":1}'; exit 1; }
+printf '%s\n' '{"type":"result","exitCode":0}'
 `
 
 // mirrorRig is a real box a Copilot stand-in runs in, holding the checkouts
@@ -84,11 +87,16 @@ func (r *mirrorRig) run(dir string, args ...string) string {
 	return string(out)
 }
 
+// request is a run with app mirrored.
+func (r *mirrorRig) request() sandbox.RunRequest {
+	return sandbox.RunRequest{Brief: "go", Env: map[string]string{sandbox.GitURLVar: r.gitlet},
+		GitHubMirrors: map[string]string{"app": mirrorOf}}
+}
+
 // start runs a launch to its end with app mirrored, unless edit says otherwise.
 func (r *mirrorRig) start(edit func(*sandbox.RunRequest)) sandbox.Result {
 	r.t.Helper()
-	req := sandbox.RunRequest{Brief: "go", Env: map[string]string{sandbox.GitURLVar: r.gitlet},
-		GitHubMirrors: map[string]string{"app": mirrorOf}}
+	req := r.request()
 	if edit != nil {
 		edit(&req)
 	}
@@ -322,17 +330,33 @@ func TestACopilotReleaseThatLeaksTheMirrorRunsWithoutIt(t *testing.T) {
 	}
 }
 
-// A RUN THAT WENT ON IS NEVER RUN AGAIN: a Copilot that stayed past its
-// extension's signal answers the brief, so the mark starts no second launch.
+// A RUN THAT WENT ON IS NEVER RUN AGAIN: a Copilot that ignores its
+// extension's signal answers the brief, and the mark starts no second launch,
+// whether the run then succeeds or fails for a reason of its own. The mark is
+// gone once it is over.
 //
-// Mutation: start again on the mark alone.
+// Mutation: start again on the mark alone, or on the mark and a failure.
 func TestACopilotRunThatAnsweredPastALeakIsNotRunTwice(t *testing.T) {
 	t.Parallel()
-	r := newMirrorRig(t)
-	plantFile(t, r.box.Home()+"/leaky", "")
-	plantFile(t, r.box.Home()+"/stays", "")
-	r.start(nil)
-	if launches := strings.Fields(r.seen("launches")); len(launches) != 1 {
-		t.Fatalf("the run made the launches %q, want the one that answered", launches)
+	for name, fails := range map[string]bool{"it succeeds": false, "it fails after its answer": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newMirrorRig(t)
+			for file, there := range map[string]bool{"leaky": true, "stays": true, "fails": fails} {
+				if there {
+					plantFile(t, r.box.Home()+"/"+file, "")
+				}
+			}
+			_, res := runToEnd(t, r.runner, r.box, r.request())
+			if res.Success == fails {
+				t.Errorf("the run ended %v %q, want its own end", res.Success, res.Error)
+			}
+			if launches := strings.Fields(r.seen("launches")); len(launches) != 1 || strings.HasSuffix(launches[0], "|unset") {
+				t.Errorf("the run made the launches %q, want the one mapped launch that answered", launches)
+			}
+			if _, err := os.Stat(executor.PathsFor(r.box).CopilotMapSeen()); !os.IsNotExist(err) {
+				t.Errorf("the run left its mark (%v)", err)
+			}
+		})
 	}
 }

@@ -87,7 +87,9 @@ func copilotMap(paths Paths, mirrors map[string]string) string {
 // found the variable outside Copilot and ended it before its first request
 // (copilot_steer.js, THE MIRROR'S CONFIGURATION SEEN): it says so once, with
 // the release, and starts the run again without the mapping. NEVER ONE THAT WENT
-// ON: a launch that answered did its work, whatever the mark says.
+// ON: a launch that answered did its work, whatever the mark says. A wrapper
+// between Copilot and its extension, which 1.0.129 has none of, would take the
+// signal in Copilot's place.
 func copilotMapSeen(paths Paths) string {
 	return fmt.Sprintf(`if [ -z "$endedas" ] && [ -z "$nm" ] && [ -f %s ] && [ "$code" != 0 ] && ! fresh | grep -qF '"type":"assistant.message"'; then nm=1; `+
 		`printf '{"type":"%s","data":{"mirror":true,"release":"%%s"}}\n' "$mr"; `+
