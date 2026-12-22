@@ -379,8 +379,8 @@ type LaunchRequest struct {
 	// what this check refuses by.
 	//
 	// AND BEFORE IT TAKES A BOX, past each wait the seat may move in
-	// ([launchHolds.wait]). A seat that moves later stops no launch: its job is
-	// the next holder's to adopt, where refusing it would delete the taken home.
+	// ([launchHolds.wait]). A seat that moves later stops no launch, or the taken
+	// home would go: its next holder adopts a running job, and ends a launching one.
 	Fence func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
@@ -1225,7 +1225,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, err
 	}
 	defer c.launchTakes(req.Turn.TurnID)()
-	req.holds = &launchHolds{of: &c.boxClaims, fence: req.Fence}
+	req.holds = &launchHolds{of: &c.boxClaims, turn: req.Turn.TurnID, fence: req.Fence}
 	defer req.holds.end()
 	took := c.takeKept(ctx, m, req, opened)
 	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason

@@ -48,6 +48,21 @@ func linkedBoxes(t *testing.T, n int, target string, dirs bool) ([]sandbox.Sandb
 	return boxes, paths
 }
 
+// directBoxHere is a new direct box and its paths.
+func directBoxHere(t *testing.T) (sandbox.Sandbox, Paths) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	return box, PathsFor(box)
+}
+
 // sharedLeft is what of a shared hold of target stands beside it.
 func sharedLeft(t *testing.T, target string) []string {
 	t.Helper()
@@ -1724,7 +1739,7 @@ func TestAFirstHoldWhoseLockWasBrokenMakesNoSharedCopy(t *testing.T) {
 				"rm": real["rm"] + dropped + "exit $s\n", "cat": real["cat"] + look + "exit $s\n"} {
 				writeHostProgram(t, bin+"/"+name, []byte("#!/bin/sh\n"+body), 0o700)
 			}
-			err := execOK(t.Context(), pathBox{Sandbox: boxes[0], bin: bin},
+			err := execOK(t.Context(), pathBox{homeBox: asHomeBox(boxes[0]), bin: bin},
 				holdHomeShell(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box), "holding")
 			if err == nil || !strings.Contains(err.Error(), "the lock was broken from under the hold") {
 				t.Errorf("the hold whose lock was broken answered %v, want it stopped saying so", err)
@@ -1780,13 +1795,13 @@ func TestARunWhoseTokenWasLostReleasesItsBoxsEntryAlone(t *testing.T) {
 
 // pathBox is a box whose commands run with bin first on their PATH.
 type pathBox struct {
-	sandbox.Sandbox
+	homeBox
 
 	bin string
 }
 
 func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	return b.Sandbox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+`:"$PATH"; `+cmd, opts)
+	return b.homeBox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+`:"$PATH"; `+cmd, opts)
 }
 
 // A HOLD THAT HELD LOGS WHAT IT KEPT AS LIVE: an entry whose time no stat
@@ -1805,7 +1820,7 @@ func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
 	bin := t.TempDir()
 	writeHostProgram(t, bin+"/stat", []byte("#!/bin/sh\nexit 1\n"), 0o700)
 	live := s.paths[0].CopilotSettings()
-	if err := holdHome(t.Context(), pathBox{Sandbox: s.boxes[0], bin: bin}, live, s.paths[0].CopilotHeldSettings()); err != nil {
+	if err := holdHome(t.Context(), pathBox{homeBox: asHomeBox(s.boxes[0]), bin: bin}, live, s.paths[0].CopilotHeldSettings()); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(logs.lines("executor_home_hold_said"), "")
@@ -1845,6 +1860,114 @@ func TestAPutBackTheEngineRunsLogsWhatItSaid(t *testing.T) {
 		got := strings.Join(logs.lines("executor_home_hold_said")[before:], "")
 		if !strings.Contains(got, "nothing was written back") || !strings.Contains(got, "harness="+CopilotName) {
 			t.Errorf("%s logged %q, want what its put-back said, naming the harness", name, got)
+		}
+	}
+}
+
+// A CLEAR TELLS AN EDIT IT TAKES BACK: a home file edited since a killed run's
+// last sign of life goes back to what the person had before that run, and the
+// log names the file, never a word of it. A file last changed while the run
+// lived is the run's, and goes back unsaid.
+//
+// Not parallel: it captures the process-wide logger.
+//
+// Mutation: put it back unsaid, or say it whatever its time, and this goes red.
+func TestAClearTellsAnEditItTakesBack(t *testing.T) {
+	var logs logBuffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	const person, edited = `{"theme":"dark"}`, `{"theme":"since"}`
+	for name, since := range map[string]time.Duration{"edited since": time.Hour, "changed by the run": -time.Hour} {
+		s := newSharedBoxes(t, 1, person)
+		s.hold(0)
+		putAt(t, s.target, edited)
+		last := time.Now().Add(-2 * time.Hour)
+		for at, when := range map[string]time.Time{s.entries()[0]: last, s.target: last.Add(since)} {
+			if err := os.Chtimes(at, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := len(logs.lines("executor_home_hold_said"))
+		if _, err := (&Runner{harness: Copilot{}}).ClearArtifacts(t.Context(), s.boxes[0]); err != nil {
+			t.Fatalf("%s: the clear: %v", name, err)
+		}
+		if got := readAt(s.target); got != person {
+			t.Errorf("%s: the clear left %q, want the person's own %q", name, got, person)
+		}
+		said := strings.Join(logs.lines("executor_home_hold_said")[before:], "")
+		if told := strings.Contains(said, s.paths[0].CopilotSettings()+" changed after the run"); told != (since > 0) {
+			t.Errorf("%s: the clear logged %q; want the edit told: %v", name, said, since > 0)
+		}
+		if strings.Contains(said, "theme") {
+			t.Errorf("%s: the log holds words of the file: %q", name, said)
+		}
+	}
+}
+
+// A LINK LEADING NOWHERE IS HELD WHEREVER IT LED: one into a directory the box
+// cannot write (a /nix/store path since collected) is set aside whole, the run
+// writes its own in its place, and it comes back as it was, for a file any
+// runner holds and for Codex's configuration. One leading to a file that
+// stands there is refused still, nothing held, as the run would write to it.
+//
+// Mutations, each red: refuse the link leading nowhere; set aside, or hold, one
+// that leads to a closed file.
+func TestALinkLeadingNowhereIsHeldWhereverItLed(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	for name, c := range map[string]struct {
+		live, held func(Paths) string
+		hold       func(ctx context.Context, box sandbox.Sandbox, p Paths) error
+	}{
+		"a file any runner holds": {Paths.CopilotSettings, Paths.CopilotHeldSettings,
+			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+				return holdHome(ctx, box, p.CopilotSettings(), p.CopilotHeldSettings())
+			}},
+		"Codex's configuration": {Paths.CodexLiveConfig, Paths.CodexHomeConfig,
+			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+				_, err := codexHomeConfig(ctx, box, p)
+				return err
+			}},
+	} {
+		for stands, content := range map[string]string{"gone": "", "standing": "the person's"} {
+			t.Run(name+", its target "+stands, func(t *testing.T) {
+				t.Parallel()
+				box, p := directBoxHere(t)
+				live, closed := c.live(p), filepath.Join(t.TempDir(), "store")
+				target := closed + "/settings"
+				if err := os.Mkdir(closed, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if content != "" {
+					putAt(t, target, content)
+				}
+				linkTo(t, target, live)
+				if err := os.Chmod(closed, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+				err := c.hold(t.Context(), box, p)
+				if content != "" {
+					if at, lerr := os.Readlink(live); err == nil || !strings.Contains(err.Error(), "cannot be held") || lerr != nil || at != target {
+						t.Fatalf("the hold = %v, the link leading to %q (%v); want it refused, nothing held", err, at, lerr)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("the hold of a link leading nowhere: %v", err)
+				}
+				if err := box.WriteFile(t.Context(), live, []byte("the run's")); err != nil {
+					t.Fatalf("the run's own in its place: %v", err)
+				}
+				if err := execOK(t.Context(), box, putBackHome(live, c.held(p), p.Box, sandbox.HomeLeftSettings), "putting back"); err != nil {
+					t.Fatal(err)
+				}
+				if at, err := os.Readlink(live); err != nil || at != target {
+					t.Errorf("after the put-back the link leads to %q (%v), want %q as it was", at, err, target)
+				}
+			})
 		}
 	}
 }
@@ -1916,7 +2039,7 @@ func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
 		bin := stand(t, "cat", "[ ! -e "+q(p.JobRefused())+" ] || echo '1 4242' > "+q(p.JobScript())+"\nexec REAL \"$@\"")
 		var ended []int
 		if err := (&Runner{harness: Copilot{}}).endBegun(t.Context(),
-			publishingBox{pathBox{boxes[0], bin}, &ended}, p); err != nil {
+			publishingBox{pathBox{asHomeBox(boxes[0]), bin}, &ended}, p); err != nil {
 			t.Fatal(err)
 		}
 		if len(ended) != 1 || ended[0] != 4242 {
@@ -1929,7 +2052,7 @@ func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
 		p := paths[0]
 		putAt(t, p.WorkDir()+"/any", "")
 		bin := stand(t, "mv", "REAL \"$@\" && : > "+q(p.JobRefused()))
-		res, err := pathBox{boxes[0], bin}.Exec(t.Context(), "trap 'echo put-back' EXIT\n"+
+		res, err := pathBox{asHomeBox(boxes[0]), bin}.Exec(t.Context(), "trap 'echo put-back' EXIT\n"+
 			endPrologue(p, sandbox.JobStopGrace)+"echo harness\n", sandbox.ExecOptions{})
 		if err != nil {
 			t.Fatal(err)

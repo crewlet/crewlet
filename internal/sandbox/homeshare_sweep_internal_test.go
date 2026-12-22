@@ -15,7 +15,7 @@ import (
 // and why the file is none a person keeps. The runners' are held by
 // [HomeFiles] whole (the executor package's own sweep).
 var boxFileAccess = map[string]string{
-	"sandbox.ReplaceHomeFile":         "the first try of a home file's write, tried again through its links",
+	"sandbox.replaceHomeFile":         "a file of a box whose home files cannot be wrapped, written as the box writes any",
 	"sandbox.EnsureBrowser":           "the browser helper's folder, in the work directory",
 	"engine.runBox.Open":              "a file a turn publishes from its workspace, refused where it is a link",
 	"engine.shotBox.Replace":          "screenshots in a directory the engine just made, in the workspace",
@@ -33,7 +33,7 @@ var fileMethods = map[string]bool{"ReadFile": true, "WriteFile": true, "WriteStr
 // NO PART OF THE ENGINE REACHES A HOME FILE AROUND ITS LINKS: outside the
 // runners, every read and write of a [Sandbox]'s files, and every box handed
 // on as something that reads or writes them, is [ReadHomeFile]'s,
-// [ReplaceHomeFile]'s, a wrapper's own, or in [boxFileAccess] with why its
+// [replaceHomeFile]'s, a wrapper's own, or in [boxFileAccess] with why its
 // file is none a person keeps; and each entry there is still made.
 //
 // Mutation: read a token file, or write a step's, through the box itself, and

@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -364,6 +365,30 @@ func TestAHomeFileAskedThroughANewlineIsRefusedByName(t *testing.T) {
 	if got, err := h.ReadFile(t.Context(), DefaultHome+"/.a\nb/f"); !errors.As(err, &refused) ||
 		refused.Refusal != PathDenied || !strings.Contains(err.Error(), "newline") {
 		t.Errorf("ReadFile through ~/.a\\nb = %q, %v; want it refused naming the newline", got, err)
+	}
+}
+
+// shelllessBox is a box whose execs find no shell.
+type shelllessBox struct{ *FakeSandbox }
+
+func (shelllessBox) Exec(context.Context, string, ExecOptions) (ExecResult, error) {
+	return ExecResult{ExitCode: 127, Stderr: "sh: not found"}, nil
+}
+
+// A STREAM TO A NEW FILE THE BOX COULD NOT RESOLVE SAYS WHAT FAILED, naming the
+// file: no refusal of the box's own came before it, as nothing was there.
+//
+// Mutation: hand the resolution no refusal to name, and this goes red.
+func TestAStreamToANewFileTheBoxCouldNotResolveNamesIt(t *testing.T) {
+	t.Parallel()
+	h, err := NewHomeFiles(shelllessBox{NewFakeSandbox("box-1")}, DefaultHome+"/.crewlet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.WriteStream(t.Context(), DefaultHome+"/new.json", strings.NewReader("x"))
+	if err == nil || strings.Contains(err.Error(), "%!w") || !strings.Contains(err.Error(), "new.json was not written") ||
+		!strings.Contains(err.Error(), "sh: not found") {
+		t.Errorf("WriteStream = %v; want it to name the file and what the box said", err)
 	}
 }
 

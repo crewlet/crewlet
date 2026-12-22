@@ -259,6 +259,10 @@ func (b hostHomed) WriteStream(ctx context.Context, p string, content io.Reader)
 	return b.homeBox.WriteStream(ctx, b.in(p), content)
 }
 
+func (b hostHomed) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	return b.homeBox.ReplaceFileStaged(ctx, b.in(p), content, b.in(stage))
+}
+
 func (b hostHomed) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
 	return b.homeBox.WriteFileStaged(ctx, b.in(p), content, b.in(stage))
 }

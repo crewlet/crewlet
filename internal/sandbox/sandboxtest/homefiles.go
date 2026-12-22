@@ -68,9 +68,10 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 	}
 }
 
-// StagedWrites is a box's write through a staged name its caller gives
+// StagedWrites is a box's writes through a staged name their caller gives
 // ([sandbox.HomeFiles]), which a box that wraps another forwards.
 type StagedWrites interface {
+	ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error
 	WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error
 	WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error
 }
@@ -141,6 +142,13 @@ func (w *watched) WriteFile(ctx context.Context, path string, content []byte) er
 		w.mu.Unlock()
 	}
 	return w.Sandbox.WriteFile(ctx, path, content)
+}
+
+func (w *watched) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	if err := w.staging(ctx, stage, bytes.NewReader(content)); err != nil {
+		return err
+	}
+	return w.landing(stage, w.staged.ReplaceFileStaged(ctx, path, content, stage))
 }
 
 func (w *watched) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
@@ -1131,11 +1139,14 @@ func testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone(t *testing.T, box sa
 	}
 }
 
-// writeAs is content written to path through h by how, WriteFile or
-// WriteStream.
+// writeAs is content written to path through h by how, WriteFile, WriteStream
+// or ReplaceHomeFile.
 func writeAs(ctx context.Context, h *sandbox.HomeFiles, how, path, content string) error {
-	if how == "WriteFile" {
+	switch how {
+	case "WriteFile":
 		return h.WriteFile(ctx, path, []byte(content))
+	case "ReplaceHomeFile":
+		return sandbox.ReplaceHomeFile(ctx, h, path, []byte(content))
 	}
 	return h.WriteStream(ctx, path, strings.NewReader(content))
 }
@@ -1148,13 +1159,14 @@ func writeAs(ctx context.Context, h *sandbox.HomeFiles, how, path, content strin
 // stands for the home; a new pod over a kept kubernetes home is
 // TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome.
 //
-// Mutation: record after staging, drop the record in a defer, or keep the
-// record through a clear, and a row goes red.
+// Mutation: record after staging, drop the record in a defer, keep the record
+// through a clear, or write a file the engine keeps whole by the box's own
+// write, and a row goes red.
 func testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage(t *testing.T, box sandbox.Sandbox, _ InPlace) {
 	w, h := homeFiles(t, box)
 	target := homePath(box, ".config/tool/settings.json")
 	write(t, box, target, []byte("old"))
-	for _, how := range []string{"WriteFile", "WriteStream"} {
+	for _, how := range []string{"WriteFile", "WriteStream", "ReplaceHomeFile"} {
 		stage := killedWrite(t, w, func() { _ = writeAs(t.Context(), h, how, target, how) })
 		if got := read(t, box, target); got != "old" {
 			t.Errorf("a %s killed before its rename left the target holding %q, want %q", how, got, "old")

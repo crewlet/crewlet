@@ -572,8 +572,14 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 	} {
 		writeHostProgram(t, filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700)
 	}
-	script := claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace)
-	cmd := exec.Command(sh, "-c", script) //nolint:gosec // the script under test
+	// From a file, as a box runs it: one argument holds 128 KiB at most, less
+	// than Claude Code's script under a case's long paths.
+	script := filepath.Join(bin, "script.sh")
+	if err := os.WriteFile(script, []byte(claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "",
+		sandbox.JobStopGrace)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, script) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 	cmd.Stdin = strings.NewReader("x")
 	out, err := os.Create(filepath.Join(bin, "out"))

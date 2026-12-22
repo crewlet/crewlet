@@ -387,6 +387,22 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 	return s.writeStream(ctx, p, content, true)
 }
 
+// ReplaceFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
+// refused where stage is taken ([stagedWrites]).
+func (s *FakeSandbox) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if err := stagedBeside(p, p, stage); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, link := s.links[path.Clean(stage)]
+	taken := link || s.existsLocked(stage)
+	s.mu.Unlock()
+	if taken {
+		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+	}
+	return s.writeStream(ctx, p, bytes.NewReader(content), false)
+}
+
 // WriteStream stores what content yields, read whole BEFORE the box's lock is
 // taken (a source is the caller's and may be slow), so a source that fails part
 // way leaves the file as it was, as every real backend's staged write does

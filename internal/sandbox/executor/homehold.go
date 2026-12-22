@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -158,7 +159,8 @@ func heldOurs(failed string) string {
 
 // heldReap is the shell, under the lock of the shared hold "$k" names, that
 // sorts its entries: "$o"'s, where set, the run's own (m); each other one live
-// (b) or dead, removed (r). An entry holds its holder's host and held path.
+// (b) or dead, removed (r); hed stays set where the held file "$t" changed after
+// every entry's last touch ([heldEdited]). An entry holds its holder's host and held path.
 // The holder's token record at that path naming the entry, where this host
 // sees it, proves it live; otherwise the lease alone decides
 // ([heldLapseSeconds]), on every host: a host name may name two machines (a
@@ -166,8 +168,8 @@ func heldOurs(failed string) string {
 // entry whose time no stat here reads (`-c %Y`, or a BSD's `-f %m`) is kept
 // as live, said on the error stream.
 func heldReap() string {
-	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r=; for f in "$k.d"/*; do `+
-		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
+	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r= hed=1; for f in "$k.d"/*; do `+
+		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; [ "$t" -nt "$f" ] || hed=; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; `+
 		`if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
 		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `+
@@ -202,6 +204,18 @@ const heldCopy = heldMode + `hcopy() { cp "$1" "$2" || return 1; hmode "$1"; [ -
 // heldKeeps is what [heldBack] answers where the person's own is still held.
 const heldKeeps = "4"
 
+// heldEdited is the shell function `hedited NAMED` saying that a file given back
+// after a run that died holding it had changed since that run's last sign of
+// life, its entry's last touch ([heldReap] sets hed): a person may have edited
+// it, and nothing else would tell them their edit went. Said by the clear of a
+// killed run (che set, [Runner.ClearArtifacts]) and by whoever drops a dead
+// holder (r); a run that ends puts its own back unsaid, as its harness may have
+// written the file last. A harness's write in a killed run's last minute reads
+// as one, so the words claim no more than they know. Nothing of the file is said.
+const heldEdited = `hedited() { [ -z "${hed-}" ] || [ -z "${che-}${r-}" ] || ` +
+	`echo "crewlet: $1 changed after the run that held it was last seen alive, and is given back as it was before that run: ` +
+	`an edit made to it since is gone, so make it again" >&2; }; `
+
 // heldBack is the shell function `hback FILE COPY NONE NAMED` giving FILE back
 // as the person had it: COPY's bytes and mode, or no file where NONE stands.
 // WHERE THE RUN CHANGED NOTHING, NOTHING IS WRITTEN: a file closed to writes (a
@@ -212,11 +226,11 @@ const heldKeeps = "4"
 // starts from the person's own and never takes the run's for it; COPY is opened
 // as the words ask FILE to be, so giving it back closes nothing again. Any
 // other failure is said and fails.
-var heldBack = `hback() { if ` + liveFileOnly(`"$1"`) + ` 2> /dev/null; then if [ -e "$3" ]; then ` +
-	`rm -f "$1" 2> /dev/null && return 0; elif [ ! -e "$2" ]; then return 0; else ` +
+var heldBack = heldEdited + `hback() { if ` + liveFileOnly(`"$1"`) + ` 2> /dev/null; then if [ -e "$3" ]; then ` +
+	`rm -f "$1" 2> /dev/null && { hedited "$4"; return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
 	`hmode "$2"; hbm=$hmo; hmode "$1"; hbs=; hbc=$(od -An -v -tx1 "$2") && hbo=$(od -An -v -tx1 "$1" 2> /dev/null) && ` +
 	`[ "$hbo" = "$hbc" ] && hbs=1; { [ -n "$hbs" ] || cat "$2" > "$1"; } 2> /dev/null && ` +
-	`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || chmod "$hbm" "$1" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; return 0; }; ` +
+	`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || chmod "$hbm" "$1" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; [ -n "$hbs" ] || hedited "$4"; return 0; }; ` +
 	`if [ -f "$1" ] && [ ! -w "$1" ]; then echo "crewlet: $4 was not put back: it changed under a run and is read-only. ` +
 	`Make it writable (chmod u+w) for the next launch to put your own back from $2, or delete $2 to keep the file as it is" >&2; ` +
 	`chmod u+w "$2" 2> /dev/null; return ` + heldKeeps + `; fi; fi; fi; echo "crewlet: $4 was not put back from $2" >&2; return 1; }; `
@@ -344,10 +358,10 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // holdHomeBytes is [holdHome], answering the home's own bytes as held, nil
 // where it had none: read from the hold's own answer, never from the held
 // copy, a record a run could have left lost. A file whose write through its
-// links would be refused is refused first ([sandbox.HomeFiles.Writable]),
+// links would be refused is refused first ([homeHeldWritable]),
 // nothing held: the launch writes the run's own there next.
 func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
-	if err := sandbox.HomeWritable(ctx, box, live); err != nil {
+	if err := homeHeldWritable(ctx, box, live); err != nil {
 		return nil, fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
 	}
 	res, err := box.Exec(ctx, holdHomeShell(live, held, box.ID()), sandbox.ExecOptions{})
@@ -362,6 +376,24 @@ func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) 
 		return []byte(body), nil
 	}
 	return nil, nil
+}
+
+// homeHeldWritable refuses live, a file of the home's a launch holds and then
+// writes, where a write through its links would be refused
+// ([sandbox.HomeFiles.Writable]), but for one closed to it that is a link
+// leading nowhere: the hold sets that link aside whole ([heldLink]) and the
+// launch writes in its place, never where it led.
+func homeHeldWritable(ctx context.Context, box sandbox.Sandbox, live string) error {
+	refused := sandbox.HomeWritable(ctx, box, live)
+	if refused == nil || sandbox.HomeHoldable(ctx, box, live) != nil {
+		return refused
+	}
+	l := shellword.Quote(live)
+	res, err := box.Exec(ctx, `if [ -L `+l+` ] && [ ! -e `+l+` ]; then echo aside; fi`, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "aside" {
+		return nil
+	}
+	return errors.Join(refused, err)
 }
 
 // holdSaid is what a hold that held, or a put-back that put back, said on its

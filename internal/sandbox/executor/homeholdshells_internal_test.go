@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -260,6 +261,51 @@ func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
 				}
 				if left, _ := filepath.Glob(p.CopilotHeldSettings() + "*"); len(left) != 0 || len(sharedLeft(t, s.target)) != 0 {
 					t.Errorf("still held after the put-back: %q", left)
+				}
+			})
+		}
+	})
+}
+
+// AN EDIT TAKEN BACK IS SAID ONLY WHERE THE RUN HOLDING THE FILE IS DEAD, UNDER
+// EVERY SHELL A BOX MAY RUN: by a clear, and by another box's hold that drops
+// the dead holder; a run that ends is alive, and its harness may have written
+// the file last.
+//
+// Mutations, each red: say it at every put-back; at none; at the clear alone.
+func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for name, c := range map[string]struct {
+			by    int
+			first string
+			told  bool
+		}{"the clear": {0, "chl=1; che=1; ", true}, "the run's own end": {0, "", false},
+			"another box's hold": {1, "", true}} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				const person = `{"theme":"dark"}`
+				s := newSharedBoxes(t, 2, person)
+				s.hold(0)
+				p := s.paths[c.by]
+				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings)
+				if c.by == 1 {
+					cmd = holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
+					if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
+						t.Fatal(err)
+					}
+				}
+				last := time.Now().Add(-2 * heldLapseSeconds * time.Second)
+				if err := os.Chtimes(s.entries()[0], last, last); err != nil {
+					t.Fatal(err)
+				}
+				putAt(t, s.target, `{"theme":"since"}`)
+				code, _, said := saidUnder(t, argv, "", c.first+cmd)
+				if code != 0 || strings.Contains(said, "changed after the run") != c.told {
+					t.Errorf("exit %d saying %q; want the edit told: %v", code, said, c.told)
+				}
+				if got := readAt(s.target); got != person {
+					t.Errorf("the file holds %q, want the person's own %q", got, person)
 				}
 			})
 		}
