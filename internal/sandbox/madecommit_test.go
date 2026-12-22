@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,6 +194,12 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 			r.repo = tree
 			return r.own(t, "d", "mine")
 		},
+		"a commit on no branch, in a worktree outside the workspace": func(t *testing.T, r *madeRig) string {
+			tree := filepath.Join(t.TempDir(), "tree")
+			r.run(t, "worktree", "add", "-q", "--detach", tree)
+			r.repo = tree
+			return r.own(t, "d", "mine")
+		},
 		"a commit pushed from a shallow clone": func(t *testing.T, r *madeRig) string {
 			r.repo = r.clone(t, "shallow", "--depth=1")
 			r.run(t, "checkout", "-q", "-b", "feat")
@@ -250,12 +257,29 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 			return r.ahead
 		},
 	}
+	// `git history` is newer than the oldest git a box may run.
+	const pinned = "pinned"
+	latest := map[string]func(t *testing.T, r *madeRig) string{
+		"a reword of history": func(t *testing.T, r *madeRig) string {
+			was := r.own(t, "d", "mine")
+			r.git = r.git.Env("GIT_EDITOR=sed -i '1s/^/again: /'")
+			r.run(t, "history", "reword", "HEAD")
+			if r.head(t) == was {
+				t.Fatal("the reword made no commit")
+			}
+			return r.head(t)
+		},
+	}
 	gits := map[string]func(testing.TB) *gittest.Client{
-		"pinned":       func(t testing.TB) *gittest.Client { return gittest.NewClient(t) },
+		pinned:         func(t testing.TB) *gittest.Client { return gittest.NewClient(t) },
 		"client floor": func(t testing.TB) *gittest.Client { return gittest.NewClientWith(t, gittest.ClientFloor(t)) },
 	}
 	for on, git := range gits {
 		for want, cases := range map[bool]map[string]func(*testing.T, *madeRig) string{true: created, false: moved} {
+			if want && on == pinned {
+				cases = maps.Clone(cases)
+				maps.Copy(cases, latest)
+			}
 			for name, act := range cases {
 				t.Run(on+"/"+name, func(t *testing.T) {
 					t.Parallel()

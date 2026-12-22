@@ -119,6 +119,7 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 				box := made.(*sandbox.FakeSandbox)
 				box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 					asked.Add(1)
+					//fixedwait:measure a slow machine only shortens what is left, so it fails nothing
 					if by, ok := ctx.Deadline(); !ok || time.Until(by) > findMakerTimeout {
 						t.Errorf("a box is asked until %v, want %v at most", by, findMakerTimeout)
 					}
