@@ -298,6 +298,9 @@ func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			link := filepath.Join(p.CodexSessions(), placed)
+			if err := os.Remove(filepath.Dir(link)); err != nil { // empty since its file went
+				t.Fatal(err)
+			}
 			for _, launch := range []string{"first", "next"} {
 				if err := os.WriteFile(p.CodexConfig(), []byte("the run's\n"), 0o600); err != nil {
 					t.Fatal(err)
