@@ -401,7 +401,7 @@ func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) 
 		"line ends of Windows":          {before: "plugins:\r\n  enabled:\r\n    - one\r\n", after: "plugins:\r\n  enabled:\r\n    - crewlet-runner\r\n    - one\r\n"},
 		"the plugin there":              {before: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n", after: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n"},
 		"null written out":              {before: "plugins: null\ndisplay: y\n", says: alone},
-		"not YAML":                      {before: "plugins: {enabled: [one\n", says: "/.hermes/config.yaml does not read as YAML ("},
+		"not YAML":                      {before: "plugins: {enabled: [one\n", says: "/.hermes/config.yaml does not read as YAML at line "},
 		"no place for it":               {before: `{"plugins": {"enabled": null}}`, says: alone},
 		"a list written as a string":    {before: "plugins:\n  enabled: \"['one']\"\n", says: noList},
 		"a map for a list":              {before: "plugins:\n  enabled:\n    one: 1\n", says: noList},
@@ -499,6 +499,49 @@ func TestAHermesThatCannotEditItsConfigurationNeedsThePluginNamedInIt(t *testing
 		}
 		if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != config {
 			t.Errorf("the config.yaml reads %q, want %q", got, config)
+		}
+	}
+}
+
+// A REFUSAL OVER A CONFIG.YAML THAT IS NO YAML NAMES THE PLACE, NOT THE TEXT,
+// which can be a key of the person's: neither the line at fault nor the values of
+// a repeated key reach the run's error, its error stream or its session record,
+// at the box's first run and once the plugin is enabled.
+//
+// Mutation: say the reader's own error in either refusal.
+func TestARefusalOverAHermesConfigurationThatIsNoYAMLNamesThePlaceAlone(t *testing.T) {
+	t.Parallel()
+	const kept = "not-for-the-log"
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	for config, at := range map[string]string{
+		"display: y\nkey: [" + kept + "\n":           "line 2, column 22",
+		"key: " + kept + "\nkey: " + kept + "-too\n": "line 2, column 1",
+	} {
+		for _, enabled := range []bool{false, true} {
+			runner, box, bin := hermesGuardBoxAt(t)
+			// A plain install has no PyYAML: there Hermes's own reader finds the fault.
+			reader := "raise ImportError('no yaml here')\n"
+			if enabled {
+				reader = "from hermes_yaml import YAMLError, safe_load\n"
+			}
+			if err := os.WriteFile(bin+"/py/yaml.py", []byte(reader), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			paths := executor.PathsFor(box)
+			plant(t, box, map[string]string{".hermes/config.yaml": config})
+			if enabled {
+				plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+			if want := "/.hermes/config.yaml does not read as YAML at " + at; res.Success || !strings.Contains(res.Error, want) {
+				t.Errorf("enabled %v: the run answered %v, %q, want it refused with %q", enabled, res.Success, res.Error, want)
+			}
+			for where, said := range map[string]string{"error": res.Error, "error stream": boxFileIfAny(paths.Err()),
+				"session record": boxFileIfAny(paths.SessionRecord())} {
+				if strings.Contains(said, kept) {
+					t.Errorf("enabled %v: the run's %s quotes the file:\n%s", enabled, where, said)
+				}
+			}
 		}
 	}
 }
