@@ -1209,6 +1209,7 @@ func (p *harnessPlanner) together(t HarnessTurn) {
 		case changed && f.Removed() && p.losses.holds && p.stored(at.Path) != nil:
 			why = executorkeep.LeftRemovalHeld
 		}
+		why = why.ForWith()
 		for _, f := range t.Files {
 			if _, known := p.losses.files[f.Path]; !known && at.Holds(f.Path) {
 				p.loseWith(f, why)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -79,14 +80,15 @@ type MemoryTake struct {
 	Together []executorkeep.Together
 
 	// Unheard is what of the memory the harness did not read and may have
-	// dropped, in words for the log, though the take keeps the rest: empty for
-	// nothing.
+	// dropped, or why nothing kept with a store is ([MemoryTake.Asked]), in
+	// words for the log, though the take keeps the rest: empty for nothing.
 	Unheard string
 
-	// Check asks what the harness itself left whether the take may be kept, nil
-	// for one with nothing to ask: words for the log ([MemoryTake.Unheard]), or
-	// why none of it is. CALLED BY THE TAKE'S READER, once the box's record is
-	// known for the launch's own (Launch), which the asking goes by.
+	// Check asks what the harness itself left whether the take's stores may be
+	// kept, with what is kept with them (Together), nil for one with nothing to
+	// ask: words for the log (Unheard), or why none of that is. CALLED BY THE
+	// TAKE'S READER ([MemoryTake.Asked]), once the box's record is known for the
+	// launch's own (Launch), which the asking goes by.
 	Check func(ctx context.Context) (string, error)
 
 	// Web says the run's stream shows the harness's own web tool, which reads
@@ -96,6 +98,48 @@ type MemoryTake struct {
 
 // Empty reports whether the take carries nothing to apply or name.
 func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() }
+
+// Asked is t once its harness was asked (Check): where that refuses it, less each
+// change of a store other files are kept with and of those, each named for what
+// became of the store, else [executorkeep.LeftUntaken]. THE REST STAYS: a note a
+// person asked for is in no store, and the run's copy is the only one. An error is
+// ctx's end, before there was an answer.
+func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
+	if t.Check == nil {
+		return t, nil
+	}
+	said, err := t.Check(ctx)
+	switch {
+	case err == nil:
+		t.Unheard = said
+		return t, nil
+	case ctx.Err() != nil:
+		return MemoryTake{}, err
+	}
+	t.Unheard = err.Error()
+	left := executorkeep.LeftOuts{}
+	left.Join(t.LeftOut)
+	kept, stores := make([]executorkeep.FileChange, 0, len(t.Changes)), maps.Clone(t.Stores)
+	for _, f := range t.Changes {
+		of := slices.IndexFunc(t.Together, func(at executorkeep.Together) bool {
+			return f.Path == at.Path || at.Holds(f.Path)
+		})
+		if of < 0 {
+			kept = append(kept, f)
+			continue
+		}
+		why := executorkeep.LeftUntaken
+		for _, l := range t.LeftOut.Files {
+			if l.Path == t.Together[of].Path {
+				why = l.Why.ForWith()
+			}
+		}
+		LeaveOut(&left, f, why, nil)
+		delete(stores, f.Path)
+	}
+	t.Changes, t.LeftOut, t.Stores = kept, left, stores
+	return t, nil
+}
 
 // MemoryOutcome is what came of a take, as the run's record keeps it
 // ([PendingStore.RecordMemoryTake]).
@@ -345,7 +389,7 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 	defer room.release()
 	take, state, err := c.readMemory(taking, due, box, over, &room)
 	if take.Unheard != "" && state == executorkeep.TakeFinal {
-		log.WarnContext(ctx, "harness_memory_partly_read", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+		log.WarnContext(ctx, "harness_memory_partly_kept", "seat", due.row.AgentHandle, "run", due.row.TurnID,
 			"harness", take.Harness, "detail", take.Unheard)
 	}
 	switch {
@@ -429,10 +473,9 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 		return take.leftAll(executorkeep.LeftUnbased), executorkeep.TakeUnbased, nil
 	case !over:
 		return take.leftAll(executorkeep.LeftStillRunning), executorkeep.TakeStillRunning, nil
-	case take.Check != nil:
-		if take.Unheard, err = take.Check(ctx); err != nil {
-			return MemoryTake{}, "", err
-		}
+	}
+	if take, err = take.Asked(ctx); err != nil {
+		return MemoryTake{}, "", err
 	}
 	return take, executorkeep.TakeFinal, nil
 }
@@ -577,7 +620,7 @@ func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why execut
 
 	why = f.LeftFor(why, executorkeep.WrittenAgain(kept, f.Path))
 	if f.Binary {
-		left.AddSized(f.Path, why, f.Size)
+		left.AddStore(f.Path, why, f.Size)
 		return
 	}
 	left.Add(f.Path, why)

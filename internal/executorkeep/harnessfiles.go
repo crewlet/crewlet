@@ -622,7 +622,8 @@ const (
 	// failed or ran out of its time, what to scrub it of was not known, or the
 	// box or its record of its launch was gone. So is what the seat held at a
 	// link the run made below a memory directory, or the skill it lies in, which
-	// no take follows. What the run changed there is not known, and the stored
+	// no take follows; and a store the harness may have dropped threads from,
+	// with what is kept with it ([LeftOutReason.ForWith]). What the run changed there is not known, and the stored
 	// copy stands.
 	LeftUntaken LeftOutReason = "untaken"
 )
@@ -697,6 +698,17 @@ func (c FileChange) LeftFor(why LeftOutReason, again bool) LeftOutReason {
 	return why
 }
 
+// ForWith is why a file kept with a store ([Together]) left out for r is named: a
+// reason that speaks of the store alone holds none of the turn's removals, and the
+// turn may have moved a text into that file.
+func (r LeftOutReason) ForWith() LeftOutReason {
+	switch r {
+	case LeftStoreRefused, LeftNotRestored, LeftStateFile:
+		return LeftUntaken
+	}
+	return r
+}
+
 // HoldsRemovals reports whether a turn that left a file out for r keeps, as
 // stored, every file and entry it removed. A newer build's reason does: a
 // removal held is said and made again, and lost text is neither.
@@ -733,7 +745,7 @@ type LeftOut struct {
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
-// the order it met them, and how many more, past that bound or a reason's
+// the order it met them, a take's stores before the rest, and how many more, past that bound or a reason's
 // own ([LeftOuts.Count]), sent even at none so a reader never guesses at a
 // missing count.
 type LeftOuts struct {
@@ -750,6 +762,20 @@ func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why
 // AddSized names p left out for why, of size bytes, 0 for not sized ([LeftOut.Size]).
 func (l *LeftOuts) AddSized(p string, why LeftOutReason, size int64) {
 	l.add(LeftOut{Path: p, Why: why, Size: size})
+}
+
+// AddStore names the store p left out for why, of size bytes, BEFORE THE REST, so
+// a reader of the named ones alone knows it: what is kept with it ([Together])
+// goes by what became of it.
+func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
+	var named LeftOuts
+	named.AddSized(p, why, size)
+	l.Files = append(named.Files, l.Files...)
+	if len(l.Files) > LeftOutNamedMax {
+		last := l.Files[LeftOutNamedMax]
+		l.Files = l.Files[:LeftOutNamedMax]
+		l.add(last)
+	}
 }
 
 func (l *LeftOuts) add(f LeftOut) {

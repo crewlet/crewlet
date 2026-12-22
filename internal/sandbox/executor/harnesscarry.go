@@ -160,7 +160,8 @@ type memoryLaunch struct {
 	Unread bool `json:"unread,omitempty"`
 
 	// Unready is why the launch could not hand the harness the threads its
-	// memory is of ([memoryThreads]), empty where it did: nothing is taken.
+	// memory is of ([memoryThreads]), empty where it did: nothing made from them
+	// is kept ([memoryThreads.check]).
 	Unready string `json:"unready,omitempty"`
 
 	// Handed is what it handed the harness of them.
@@ -2104,12 +2105,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
-	// A HARNESS THAT MAY HAVE DROPPED WHAT NOBODY REMOVED keeps nothing, no
-	// change and no removal: read as the run's, it would empty the seat's memory.
-	if rec.Unready != "" {
-		return sandbox.MemoryTake{}, fmt.Errorf("executor: the launch could not hand %s the threads its memory is "+
-			"of: %s", r.harness.Name(), rec.Unready)
-	}
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
@@ -2322,7 +2317,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		return left || seeded[p] || held.holds(p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
-		take.LeftOut.AddSized(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
+		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
 	}
 	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room,
 		releases: row.Releases}
