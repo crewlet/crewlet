@@ -41,11 +41,31 @@ func (r *routerRig) readWakes(t *testing.T, items int) tookWakes {
 	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 	select {
 	case got := <-r.handed:
+		r.awaitReads(t, got)
 		return got
 	case <-ctx.Done():
 		t.Fatal("no queued line was taken down for the read")
 		return tookWakes{}
 	}
+}
+
+// awaitReads waits until the record of each of got's reads is published, which
+// follows the read off its path ([runSteers.joined]), where the runs publish to a [pub].
+func (r *routerRig) awaitReads(t *testing.T, got tookWakes) {
+	t.Helper()
+	out, watched := r.runs.pub.(*pub)
+	if !watched {
+		return
+	}
+	waitFor(t, "the reads' records", func() bool {
+		recorded := map[string]bool{}
+		for _, ev := range out.sent() {
+			if j, ok := events.DataAs[*types.AgentTurnJoined](ev); ok {
+				recorded[j.WakeID] = true
+			}
+		}
+		return !slices.ContainsFunc(got.wakes, func(w steer.Wake) bool { return !recorded[w.ID] })
+	})
 }
 
 // serveWakes has a hook take the items waiting on run-1's record and answers
