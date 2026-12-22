@@ -118,10 +118,16 @@ type MergedEntry struct {
 
 // Merged is one file after a merge: its content, nil where the file goes;
 // its entries in file order; and whether it differs from the kept copy.
+//
+// Overtaken is that some change of a late turn's stands as stored instead,
+// another turn's or a person's ([MergeStanding]); OvertakenText that text the
+// turn wrote is among what was not kept, not removals alone.
 type Merged struct {
 	Content *string
 	Entries []MergedEntry
 	Changed bool
+
+	Overtaken, OvertakenText bool
 }
 
 // ErrUnsplit reports a copy its format could not split into entries a merge
@@ -259,11 +265,10 @@ type Stands func(e Entry, removed bool) bool
 // the rest of a newer group would be a state its harness never wrote; nor is it
 // held to late.
 //
-// late is a turn whose capture waited to be applied: an entry the base held and
-// stored does not stays gone, though the turn rewrote it, since a person may
-// have deleted it after the turn ended. It decides an entry whose key a rewrite
-// keeps (an index's line, a usage record); one keyed by its text is a new entry
-// once rewritten.
+// late is a turn whose capture waited to be applied: an entry changed, added or
+// deleted since the base, by another turn or a person, stands so
+// ([ChangedMeanwhile]), and the merge says it was [Merged.Overtaken]. What else
+// the turn changed lands, what it added included.
 func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands,
 	late bool) (Merged, error) {
 	decides, own := f.(Resolver)
@@ -287,11 +292,14 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	}
 	was := byKey(s)
 	after := byKey(c)
+	var overtook map[string]bool
+	if late {
+		overtook = overtaken(f, base, s, c)
+	}
 	wrote := map[string]bool{}
 	for _, e := range c {
 		prior, had := before[e.Key]
-		_, kept := was[e.Key]
-		if (had && prior == FileDigest(e.Text)) || (late && had && !kept) || stands(e, false) {
+		if (had && prior == FileDigest(e.Text)) || overtook[e.Key] || stands(e, false) {
 			continue
 		}
 		wrote[e.Key] = true
@@ -303,7 +311,7 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 		out = make([]Entry, 0, len(s)+len(c))
 		for _, e := range s {
 			_, kept := after[e.Key]
-			if _, had := before[e.Key]; had && !kept && !stands(e, true) {
+			if _, had := before[e.Key]; had && !kept && !overtook[e.Key] && !stands(e, true) {
 				continue
 			}
 			if wrote[e.Key] {
@@ -313,10 +321,17 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 		}
 		out = placeNew(out, c, wrote)
 	}
-	return finish(f, stored, out, func(e Entry) bool {
+	m := finish(f, stored, out, func(e Entry) bool {
 		prior, ok := was[e.Key]
 		return wrote[e.Key] && (!ok || prior != e.Text)
-	}), nil
+	})
+	m.Overtaken = len(overtook) > 0
+	for key := range overtook {
+		if _, written := after[key]; written {
+			m.OvertakenText = true
+		}
+	}
+	return m, nil
 }
 
 // ChangedMeanwhile reports whether a turn's change to a file kept whole met

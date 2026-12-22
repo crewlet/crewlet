@@ -110,6 +110,7 @@
 // changed or deleted by another since, what was applied first stands and the
 // turn's change is named [LeftChangedMeanwhile], where a merge by entry holds
 // both. The turn applied first is over, so its loss would be named on no run.
+// A LATE capture's entries are held so too, each on its own ([MergeStanding]).
 //
 // FILES OF A TURN THAT HANG TOGETHER ARE JUDGED TOGETHER, so nothing goes with
 // the part left out (ADR-0211): where a file the turn changed was not kept,

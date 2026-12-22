@@ -71,11 +71,11 @@ type HarnessTurn struct {
 	// none, and like Beside no record carries it.
 	Unless string
 
-	// Late is that the capture waited to be applied, its turn over: an entry its
-	// box was given that the set holds no more stays gone though the turn rewrote
-	// it ([executorkeep.MergeStanding]), and one of a job that started before the
-	// seat was last removed is refused [ErrSeatRemoved]. Like Beside, no record
-	// carries it.
+	// Late is that the capture waited to be applied, its turn over: an entry
+	// another turn or a person changed or deleted since its box was given it
+	// stands so, its file named ([executorkeep.MergeStanding]), and a capture of
+	// a job that started before the seat was last removed is refused
+	// [ErrSeatRemoved]. Like Beside, no record carries it.
 	Late bool
 }
 
@@ -1340,7 +1340,8 @@ func (p *harnessPlanner) changedMeanwhile(f executorkeep.FileChange, was *Harnes
 // merge is [executorkeep.MergeStanding] of f in its format, and in the whole
 // file where that format cannot split a copy, which
 // [harnessPlanner.changedMeanwhile] then judges as one. A file an entry's
-// removal is held in is named.
+// removal is held in is named, and so is one where part of a late turn's change
+// was overtaken ([executorkeep.Merged.Overtaken]).
 func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *string) (executorkeep.Merged,
 	string, error) {
 
@@ -1359,7 +1360,32 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 		m, err = executorkeep.MergeOn(executorkeep.WholeFile, stored, whole, captured)
 		format = executorkeep.WholeFile.Name()
 	}
+	if err == nil && m.Overtaken && !p.noRoom[f.Path] {
+		p.overtaken(f, m)
+	}
 	return m, format, err
+}
+
+// overtaken names f, a file merged by entry of which m keeps part of the turn's
+// change and another's stands for the rest, sized as a whole file changed
+// meanwhile is. Where text the turn wrote is not kept, the rest is planned again
+// with its removals held, as [harnessPlanner.lose] has it.
+func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Merged) {
+	why, size := f.LeftFor(executorkeep.LeftChangedMeanwhile), f.Size
+	switch was := p.stored(f.Path); {
+	case f.StateFile:
+		size = 0
+	case f.Removed() && was != nil:
+		size = was.Size
+	}
+	if m.Content == nil {
+		p.leaveSized(f.Path, why, size)
+	} else {
+		p.leftOut.AddSized(f.Path, why, size)
+	}
+	if m.OvertakenText && why.HoldsRemovals() && !p.losses.holds {
+		p.losses.holds, p.losses.grew = true, true
+	}
 }
 
 // applyTurn plans a turn's capture, file by file in path order, after what
