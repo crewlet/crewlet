@@ -15,9 +15,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// late is ht as a capture that waited is applied.
+// late is ht as a capture that waited is applied, taken before anything the set
+// holds was changed.
 func late(ht executordomain.HarnessTurn) executordomain.HarnessTurn {
-	ht.Late = true
+	return takenAt(ht, time.Unix(1, 0).UTC())
+}
+
+// takenAt is ht as a capture that waited since it was taken at.
+func takenAt(ht executordomain.HarnessTurn, at time.Time) executordomain.HarnessTurn {
+	ht.TakenAt = at
 	return ht
 }
 
@@ -57,7 +63,7 @@ func TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote(t *testing.T) {
 // named on the apply and on the log's row. In order the turn's own text lands
 // and nothing is named.
 //
-// Mutations, each red: drop Late on its way to the merge; hold every apply to
+// Mutations, each red: drop its take's instant on its way to the merge; hold every apply to
 // the late rule; name the file on no row, or with no size.
 func TestALateApplyNeverUndoesWhatWasDoneSince(t *testing.T) {
 	t.Parallel()
@@ -105,7 +111,9 @@ func TestALateApplyNeverUndoesWhatWasDoneSince(t *testing.T) {
 				}
 				applyTurn(t, w, turnOf(newTurnID(), change(c.path, c.format, given, c.of("given", "theirs"))))
 				mine := turnOf(newTurnID(), change(c.path, c.format, given, c.of("mine", "mine")))
-				mine.Late = waited
+				if waited {
+					mine = late(mine)
+				}
 				res := applyTurn(t, w, mine)
 				if f, _ := fileIn(harnessSet(t, n), c.path); f.Content != want {
 					t.Errorf("the file holds %q; want %q", f.Content, want)

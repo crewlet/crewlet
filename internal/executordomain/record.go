@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = harnessBinaryVersion
+const RecordVersion = harnessAsOfVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -109,13 +109,13 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files is stamped at: the op's own ([harnessVersion]) or, where it writes an
-// executable, an unloaded or a binary file or sizes one left out, that field's
-// ([harnessExecutableVersion], [harnessUnloadedVersion],
-// [harnessBinaryVersion]). Exported for the gate that writes any of them only
+// executable, an unloaded or a binary file, sizes one left out or lands late,
+// that field's ([harnessExecutableVersion], [harnessUnloadedVersion],
+// [harnessBinaryVersion], [harnessAsOfVersion]). Exported for the gate that writes any of them only
 // once every node applying the log reads them all (statelog.Readers), so a
 // rolling upgrade defers none of a seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
-	harnessBinaryVersion)
+	harnessBinaryVersion, harnessAsOfVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -186,6 +186,13 @@ const deliveredAlsoVersion = 24
 // view would hand a model, or a left-out file unsized. Gated as
 // [HarnessRecordVersion] is.
 const harnessBinaryVersion = 25
+
+// harnessAsOfVersion stamps a late apply's record, which says the instant its
+// change is of ([HarnessFiles.AsOf]). An older build retains it: applied without
+// it, its rows would call the change newer than every take before the apply, and
+// a writer there would hold a later capture back for it. Gated as
+// [HarnessRecordVersion] is.
+const harnessAsOfVersion = 26
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -290,6 +297,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "binary"}},
 	{Name: "HarnessFiles.LeftOut.Files.Size", Since: harnessBinaryVersion,
 		Path: []string{"mutation", "left_out", "files", "size"}},
+	{Name: "HarnessFiles.AsOf", Since: harnessAsOfVersion, Op: string(OpHarnessApply),
+		Path: []string{"mutation", "as_of"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},

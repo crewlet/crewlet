@@ -6,14 +6,24 @@ import (
 	"testing"
 )
 
+// changedSince is [Since] of a file changed since the take, each entry too, where
+// late says the turn waited, and none for one in order.
+func changedSince(late bool) Since {
+	if !late {
+		return nil
+	}
+	return func(string) bool { return true }
+}
+
 // A LATE CHANGE NEVER UNDOES WHAT WAS DONE SINCE ITS BASE, entry by entry, in
 // every format whose key a rewrite keeps: the turn is over, so an entry deleted
 // or rewritten since stands so, though the turn rewrote or removed it, and the
 // merge says so. An entry only the turn changed, added or removed is as the turn
 // left it, and one only another changed is theirs. In order the turn's own word
-// stands for each, as written after.
+// stands for each, as written after, and so does a late one's on an entry the
+// other changed before the take.
 //
-// Mutations, each red: write an entry stored lacks; write or remove one another
+// Mutations, each red: ask since of no entry; write an entry stored lacks; write or remove one another
 // rewrote; hold back one the turn added, or one nobody else changed; hold a turn
 // in order to the late rule; say nothing of what was held back.
 func TestALateChangeNeverUndoesWhatWasDoneSince(t *testing.T) {
@@ -41,15 +51,22 @@ func TestALateChangeNeverUndoesWhatWasDoneSince(t *testing.T) {
 			captured := of("amine", "bmine", "dmine", "emine", "fgiven")
 			for late, want := range map[bool]string{true: of("btheirs", "ctheirs", "dmine", "emine", "ftheirs"),
 				false: of("amine", "bmine", "dmine", "emine", "ftheirs")} {
-				m, err := MergeStanding(f, &stored, &given, &captured, nil, late)
+				m, err := MergeStanding(f, &stored, &given, &captured, nil, changedSince(late))
 				if err != nil || shown(m) != want || m.Overtaken != late || m.OvertakenText != late {
 					t.Errorf("late %v, the file merged as %q, overtaken %v, its text %v, %v; want %q, %v", late, shown(m),
 						m.Overtaken, m.OvertakenText, err, want, late)
 				}
 			}
+			ahead := BaseOf(f, of("bgiven")).Entries
+			before := ahead[len(ahead)-1].Key
+			if m, err := MergeStanding(f, &stored, &given, &captured, nil, func(key string) bool { return key != before }); err !=
+				nil || shown(m) != of("bmine", "ctheirs", "dmine", "emine", "ftheirs") || !m.Overtaken {
+				t.Errorf("with one entry changed before the take the file merged as %q, overtaken %v, %v; want the turn's "+
+					"word on that one alone", shown(m), m.Overtaken, err)
+			}
 			removed := of("bgiven")
 			base := BaseOf(f, of("bgiven", "cgiven"))
-			m, err := MergeStanding(f, &stored, &base, &removed, nil, true)
+			m, err := MergeStanding(f, &stored, &base, &removed, nil, changedSince(true))
 			if err != nil || shown(m) != stored || !m.Overtaken || m.OvertakenText {
 				t.Errorf("a late removal of what another rewrote merged as %q, overtaken %v, its text %v, %v; want "+
 					"what is stored, overtaken, and no text lost", shown(m), m.Overtaken, m.OvertakenText, err)
@@ -62,9 +79,10 @@ func TestALateChangeNeverUndoesWhatWasDoneSince(t *testing.T) {
 // put a new entry in the gap of one that was deleted or reworded since, the gap
 // stands as stored, since the new one may be that entry reworded. An entry added
 // or removed anywhere else, and a rewrite of what is still there, land, and what
-// was already stored is no loss.
+// was already stored is no loss. An entry the turn only removed that was reworded
+// since stands so, and the file is named.
 //
-// Mutations, each red: judge the entries by key alone; write the ambiguous gap's
+// Mutations, each red: say nothing of a removed entry reworded since; judge the entries by key alone; write the ambiguous gap's
 // added entries, or make its removals; cut at the entries both hold though their
 // order moved; hold back an addition in a gap that removed nothing; name a file
 // whose added entry is stored already.
@@ -83,7 +101,8 @@ func TestALateRewriteOfAnEntryKeyedByItsTextIsKnownByItsPlace(t *testing.T) {
 	}{
 		"reworded, and deleted since":            {"X B", "B", "X1 B", "B", true, true},
 		"reworded, and reworded since":           {"X B", "X2 B", "X1 B", "X2 B", true, true},
-		"removed, and reworded since":            {"X B", "X2 B", "B", "X2 B", false, false},
+		"removed, and reworded since":            {"X B", "X2 B", "B", "X2 B", true, false},
+		"removed, and deleted since":             {"X B", "B", "B", "B", false, false},
 		"an addition beside a deletion":          {"X B", "B", "X B N", "B N", false, false},
 		"a rewrite beside a deletion":            {"X M Y", "M Y", "X M Y1", "M Y1", false, false},
 		"a rewrite of what is all still there":   {"X Y B", "X Y B T", "X1 B", "X1 B T", false, false},
@@ -102,7 +121,8 @@ func TestALateRewriteOfAnEntryKeyedByItsTextIsKnownByItsPlace(t *testing.T) {
 			if c.want != "" {
 				want = *file(c.want)
 			}
-			m, err := MergeStanding(HermesMemoryEntries, file(c.stored), &base, file(c.captured), nil, true)
+			m, err := MergeStanding(HermesMemoryEntries, file(c.stored), &base, file(c.captured), nil,
+				changedSince(true))
 			got := ""
 			if m.Content != nil {
 				got = *m.Content
@@ -142,7 +162,7 @@ func TestALineAppendedBelowAnOpenLastLineChangesOnlyItself(t *testing.T) {
 				{a + bOpen, a, []MergedEntry{{Key: "a.md"}}},
 			} {
 				for _, late := range []bool{true, false} {
-					m, err := MergeStanding(f, &deleted, &base, &turn.left, nil, late)
+					m, err := MergeStanding(f, &deleted, &base, &turn.left, nil, changedSince(late))
 					if err != nil || shown(m) != turn.want || m.Overtaken || !slices.Equal(m.Entries, turn.entries) {
 						t.Errorf("%s, the base's last line %s, late %v: %q merged as %q, %+v, overtaken %v, %v; want %q "+
 							"and nothing overtaken", f.Name(), name, late, turn.left, shown(m), m.Entries, m.Overtaken, err,
@@ -151,7 +171,7 @@ func TestALineAppendedBelowAnOpenLastLineChangesOnlyItself(t *testing.T) {
 				}
 			}
 			changed := a + "- [b](b.md) — mine"
-			if m, err := MergeStanding(f, &given, &base, &changed, nil, false); err != nil || shown(m) != changed {
+			if m, err := MergeStanding(f, &given, &base, &changed, nil, nil); err != nil || shown(m) != changed {
 				t.Errorf("%s, the base's last line %s: a line the turn reworded merged as %q, %v; want %q", f.Name(), name,
 					shown(m), err, changed)
 			}
@@ -176,12 +196,12 @@ func TestAFormatDecidingItsOwnEntriesDecidesALateOne(t *testing.T) {
 	stored := qwenMeta(t, "version", 1)
 	left := qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-20T08:00:00.000Z", "lastDreamStatus", "noop")
 	base := BaseOf(QwenMemoryMeta, given)
-	inOrder, err := MergeStanding(QwenMemoryMeta, &stored, &base, &left, nil, false)
+	inOrder, err := MergeStanding(QwenMemoryMeta, &stored, &base, &left, nil, nil)
 	if err != nil || shown(inOrder) != left {
 		t.Fatalf("the premise: in order the metadata merged as %q, %v; want the newer dream's %q", shown(inOrder), err,
 			left)
 	}
-	if late, lateErr := MergeStanding(QwenMemoryMeta, &stored, &base, &left, nil, true); lateErr != nil ||
+	if late, lateErr := MergeStanding(QwenMemoryMeta, &stored, &base, &left, nil, changedSince(true)); lateErr != nil ||
 		shown(late) != shown(inOrder) || !slices.Equal(late.Entries, inOrder.Entries) {
 		t.Errorf("late it merged as %q, its entries %+v, %v; want as in order, %q, %+v", shown(late), late.Entries,
 			lateErr, shown(inOrder), inOrder.Entries)

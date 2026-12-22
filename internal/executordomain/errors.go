@@ -47,7 +47,7 @@ var (
 		"an object the write names yet")
 
 	// ErrSeatRemoved reports a late apply of a harness's files whose job
-	// started before its seat was last removed ([HarnessTurn.Late]): a new seat
+	// started before its seat was last removed ([HarnessTurn.TakenAt]): a new seat
 	// of the same handle is not given the old one's memory. No later try lands.
 	ErrSeatRemoved = errors.New("executordomain: the seat was removed after the " +
 		"job started")

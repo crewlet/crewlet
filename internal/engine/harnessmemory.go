@@ -262,7 +262,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	}
 	c = w.sealStores(ctx, c, ahead)
 	if behind == nil {
-		res, err := w.apply(applying, c, false)
+		res, err := w.apply(applying, c, time.Time{})
 		switch {
 		case err == nil && res.Yielded:
 			return res.LeftOut, executorkeep.TakeFinal
@@ -292,9 +292,10 @@ func withoutLast(ctx context.Context, keep time.Duration) (context.Context, cont
 
 // apply is one attempt at c, each store of it sealed already: once every node
 // applying the log reads a record of harness files, each file the request has
-// no room for sealed first. Late is that c waited. AN ERROR IS NOTHING KNOWN TO
-// BE ON THE LOG, an outcome it did not say among them.
-func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture, late bool) (
+// no room for sealed first. TakenAt is when c was taken, zero unless it waited.
+// AN ERROR IS NOTHING KNOWN TO BE ON THE LOG, an outcome it did not say among
+// them.
+func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture, takenAt time.Time) (
 	executordomain.HarnessResult, error) {
 
 	if readers := w.readers(ctx); !readers.reads {
@@ -306,7 +307,7 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 		return executordomain.HarnessResult{}, err
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Late: late}
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, TakenAt: takenAt}
 	if c.State != executorkeep.TakeFinal {
 		final := c
 		final.State = executorkeep.TakeFinal

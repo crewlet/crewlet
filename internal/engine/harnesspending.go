@@ -237,7 +237,7 @@ var errPendingRefused = errors.New("engine: the capture may not wait")
 
 // file files c to wait under opID, or says why it may not. THE NEWEST IS
 // REFUSED at every bound, never the oldest dropped: what waits is applied in
-// the order it was taken, and each later one was made on the one before.
+// the order it was taken, the later capture's word last.
 func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryCapture) error {
 	leave, err := p.filing.enter(ctx)
 	if err != nil {
@@ -349,9 +349,10 @@ type pendingEnd struct {
 }
 
 // drain applies what waits of handle's memory of harness, in the order it was
-// taken. IT STOPS AT THE FIRST THAT CANNOT BE ENDED, answering why: a later
-// capture was made on the ones before it. An ended one still filed, its run's
-// row not marked yet ([harnessPending.settle]), holds nothing up.
+// taken. IT STOPS AT THE FIRST THAT CANNOT BE ENDED, answering why: applied
+// before it, a later capture would lose to it what both changed. An ended one
+// still filed, its run's row not marked yet ([harnessPending.settle]), holds
+// nothing up.
 func (p harnessPending) drain(ctx context.Context, handle, harness string) error {
 	heads, err := p.waiting(ctx, handle, harness)
 	if err != nil {
@@ -403,7 +404,7 @@ func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead)
 	}
 	writing, cancel := context.WithTimeout(ctx, harnessPendingWrite)
 	defer cancel()
-	res, err := p.writes.apply(writing, c, true)
+	res, err := p.writes.apply(writing, c, h.ID.TakenAt)
 	switch {
 	case errors.Is(err, executordomain.ErrSeatRemoved):
 		warnDropped(ctx, h, err.Error())
@@ -566,7 +567,7 @@ func (p harnessPending) drop(ctx context.Context, h coord.HarnessPendingHead, c 
 			OpID: executordomain.HarnessApplyOpID(at, h.ID.Handle, h.ID.Harness, h.Turn, h.Launch,
 				executorkeep.TakeDropped)},
 			executordomain.HarnessTurn{Handle: h.ID.Handle, Harness: h.ID.Harness, Provenance: provenance,
-				LeftOut: left, Unless: h.ID.OpID, Late: true})
+				LeftOut: left, Unless: h.ID.OpID, TakenAt: h.ID.TakenAt})
 	}
 	res, err := tell(provenance, left)
 	if c != nil && errors.Is(err, executordomain.ErrInvalid) {

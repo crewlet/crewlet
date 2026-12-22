@@ -109,6 +109,12 @@
   - `internal/executordomain.TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote`
   - `internal/executordomain.TestALateApplyNeverUndoesWhatWasDoneSince`
   - `internal/executordomain.TestATextALateTurnLostHoldsItsRemovals`
+  - `internal/executordomain.TestTwoRunsFromOneBaseLandAlikeHoweverTheyWaited`
+  - `internal/executordomain.TestALineACaptureAheadWroteIsJudgedByItsOwnTurn`
+  - `internal/executordomain.TestAPersonsDeleteStandsOnlyAfterTheTake`
+  - `internal/executordomain.TestAFileALateRunRemovedStandsWithANewerLine`
+  - `internal/executordomain.TestARowsInstantIsNeverLoweredOnAnyNode`
+  - `internal/executorkeep.TestALineAppendedBelowAnOpenLastLineChangesOnlyItself`
   - `internal/executordomain.TestARowNamesNoStoreItsObjectStoreLacks`
   - `internal/executordomain.TestACaptureOfANewerBuildIsNotRefusedForGood`
   - `internal/executordomain.TestALateApplyIsRefusedOnceItsSeatWasRemoved`
@@ -437,22 +443,37 @@ process the run left behind writes after the job's last read is not kept.
 
 A capture no data node could take when its job ended may be applied later, for
 up to the operation ledger's horizon. Its turn is over by then, which changes
-what may be written for it, so the request says it is late (`HarnessTurn.Late`).
+what may be written for it, so the request says when it was taken
+(`HarnessTurn.TakenAt`).
 
-- **What was done to an entry since stands.** In order a turn's word on an entry
-  is the last one, whatever else was done to it; late it is the older one. So an
-  entry deleted or rewritten since the turn's base stays so, whether the turn
-  rewrote or removed it, as a file kept whole does, and its file is named
-  `changed_meanwhile`. What only the turn changed lands, what it added included.
-  It holds of every format merged by entry, not a list of them. A format that
-  decides each entry itself (Qwen Code's memory metadata) decides these too.
+- **It lands as if it had landed when it was taken.** What another turn or a
+  person did to an entry after that stands, whether the turn rewrote or removed
+  it, and its file is named `changed_meanwhile`. What was done before, or by a
+  capture taken before it, is judged in order, so of two that waited the later has
+  the last word, as it would have had. What only the turn changed lands, what it
+  added included. It holds of every format merged by entry, not a list of them. A
+  format that decides each entry itself (Qwen Code's memory metadata) decides
+  these too, and of a file kept whole the first change applied stands, late or
+  not.
+- **The set's rows say what each was last changed as of**: a late record's take
+  (`as_of`), any other's own broker instant, never lowered, and one instant a set
+  for the files it lost. An entry is as of the turn that wrote it, and as of its
+  file where it is gone or names none. So where somebody else touched the file
+  after the take, an entry that a capture ahead removed stands removed and is
+  named. A take's instant is its node's clock's: what was done within that
+  clock's error of a take may be judged on its other side.
+- **A file a newer index line names stands.** A late turn that removed a file
+  whose line another turn wrote after the take never saw that line, so the file
+  stays with it and is named `changed_meanwhile`.
 - **An entry with no name but its text is known by its place.** Hermes Agent's
   memories have no key a rewrite keeps, so a rewrite is one entry gone and
   another come. Hermes rewrites in place and appends what it adds (0.23.4, read):
   between two entries the turn left alone, a new one beside one deleted since may
   be that one reworded, so where nothing tells which is whose, all between them
   stands as stored, and all the file where the turn moved entries. It does not
-  catch a turn that removes an entry and appends its rewording at the end.
+  catch a turn that removes an entry and appends its rewording at the end. Such a
+  file is judged whole: in order unless it was changed after the take. An entry
+  the turn only removed, reworded since, stands and its file is named.
 - **Text lost so holds the turn's removals**, as every change not kept does: the
   turn may have moved a note's text into the entry that did not land.
 - **A removed seat's capture is refused for good** (`ErrSeatRemoved`): a new
@@ -509,7 +530,8 @@ node that launches or takes from the seat and by the maintenance duty. Nothing
 excludes two of them: the operation makes the second write the first's. The
 order is the instant of filing, never earlier than what already waits, so one
 node's slow clock does not reorder a seat's captures. An entry that cannot be
-ended holds up those behind it, since each was made on what the one before left.
+ended holds up those behind it: applied after them, it would lose to them what
+both changed.
 A record that does not read is not among them: nothing will ever apply it. While
 a fleet mixes builds, a node of one without this queue takes from the seat
 without looking at it, so its newer text may land first, which the older,
@@ -523,9 +545,9 @@ node lacks is no such end, since another may hold it. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
 would say for good that something waits.
 
-**Past a bound the newest is refused.** Dropping the oldest would take from the
-seat the change the later ones were made on. The bounds are what the
-coordination store can give up without failing the leases and run records it
+**Past a bound the newest is refused**, named on its own run as it ends.
+Dropping the oldest would lose what its run was told waits. The bounds are what
+the coordination store can give up without failing the leases and run records it
 holds beside them.
 
 **A database waits as its object, named by the entry's head**, which the

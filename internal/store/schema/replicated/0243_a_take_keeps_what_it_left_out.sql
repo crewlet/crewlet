@@ -33,3 +33,25 @@ CREATE TABLE executor_harness_left_out (
     PRIMARY KEY (agent_handle, harness, op_id)
 );
 CREATE INDEX executor_harness_left_out_newest_idx ON executor_harness_left_out (agent_handle, harness, version); -- a set's takes, the newest first
+
+-- What a late apply is of. A capture that waited lands as if it had when it was
+-- taken, so a set's rows say the instant each was last changed AS OF: a late
+-- record's take (its `as_of`), any other record's own broker instant. A maximum
+-- on a file, over the records that wrote it, and on a turn, over its records;
+-- never lowered. 0 is the row's own `written_at` or `at`, which is every in-order
+-- record's, so a row an older build wrote says the same.
+--
+-- A FILE REMOVED HAS NO ROW LEFT, so executor_harness_removals keeps one instant a
+-- set: the newest that any file it lost was changed or removed as of. Written by
+-- the same records as the files' rows, on every data node alike, and deleted with
+-- the seat. A late record is stamped at executor record version 26, which an older
+-- build retains.
+ALTER TABLE executor_harness_files ADD COLUMN as_of INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE executor_harness_turns ADD COLUMN as_of INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE executor_harness_removals (
+    agent_handle TEXT    NOT NULL,
+    harness      TEXT    NOT NULL,
+    as_of        INTEGER NOT NULL,
+    PRIMARY KEY (agent_handle, harness)
+);

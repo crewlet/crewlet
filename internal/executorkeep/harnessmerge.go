@@ -215,6 +215,14 @@ func (b FileBase) Whole() FileBase {
 	return FileBase{Digest: b.Digest, Entries: []EntryDigest{{Digest: b.Digest}}, Executable: b.Executable}
 }
 
+// Says reports whether e is an entry of b in format f, as b had it; false for
+// no base, or one that keyed no entry.
+func (b *FileBase) Says(f Format, e Entry) bool {
+	return b != nil && slices.ContainsFunc(b.Entries, func(was EntryDigest) bool {
+		return was.Key == e.Key && sameText(f, e.Text, was.Digest)
+	})
+}
+
 // Within reports whether b names a digest and entries a set could hold, each
 // key once and of [ValidEntryKey]'s alphabet, and any text kept within
 // [BaseValueMaxBytes] and its entry's digest's: a base a writer can trust to
@@ -272,7 +280,7 @@ func Merge(f Format, stored, base, captured *string) (Merged, error) {
 // a new entry is placed after the entry captured had before it ([placeNew]).
 // A file left with no entry goes. A [Resolver] decides each entry itself.
 func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged, error) {
-	return MergeStanding(f, stored, base, captured, nil, false)
+	return MergeStanding(f, stored, base, captured, nil, nil)
 }
 
 // Stands reports whether an entry a turn changed, or removed, stands as stored
@@ -285,18 +293,19 @@ type Stands func(e Entry, removed bool) bool
 // MergeStanding is [MergeOn] with each entry stands reports left as stored
 // has it, absent where stored has none; nil reports none. A [Resolver] is never
 // asked: its entries are facts written together, not text, and one kept beside
-// the rest of a newer group would be a state its harness never wrote; nor is it
-// held to late.
+// the rest of a newer group would be a state its harness never wrote; nor is
+// since.
 //
-// late is a turn whose capture waited to be applied: an entry changed, added or
-// deleted since the base, by another turn or a person, stands so
-// ([ChangedMeanwhile]), and the merge says it was [Merged.Overtaken]. What else
-// the turn changed lands, what it added included.
+// since is given for a capture that waited to be applied, where somebody changed
+// the file after it was taken: an entry changed, added or deleted since the base
+// ([ChangedMeanwhile]) stands so where since says that was after the take, and
+// the merge says it was [Merged.Overtaken]. What else the turn changed lands,
+// what it added included. Nil is a turn applied in order.
 func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands,
-	late bool) (Merged, error) {
+	since Since) (Merged, error) {
 	decides, own := f.(Resolver)
 	if own {
-		stands, late = nil, false // each entry is its own to decide, whoever wrote it
+		stands, since = nil, nil // each entry is its own to decide, whoever wrote it
 	}
 	if stands == nil {
 		stands = func(Entry, bool) bool { return false }
@@ -316,8 +325,8 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	was := byKey(s)
 	after := byKey(c)
 	var overtook map[string]bool
-	if late {
-		overtook = overtaken(f, base, s, c)
+	if since != nil {
+		overtook = overtaken(f, base, s, c, since)
 	}
 	wrote := map[string]bool{}
 	for _, e := range c {

@@ -553,7 +553,7 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Unloaded: true, Binary: true, StateFile: true}},
 		LeftOut: harnessLeftOuts(),
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
-		Unless:  "op-final", Late: true}
+		Unless:  "op-final", TakenAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,

@@ -29,6 +29,8 @@ const (
 	harnessTurnsKey   = "sqlite_autoindex_executor_harness_turns_1"
 	harnessLeftKey    = "sqlite_autoindex_executor_harness_left_out_1"
 
+	harnessRemovalsKey = "sqlite_autoindex_executor_harness_removals_1"
+
 	// harnessTurnIdx is a set's entries by the turn that wrote them:
 	// whether any still names a turn.
 	harnessTurnIdx = "executor_harness_entries_turn_idx"
