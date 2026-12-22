@@ -870,7 +870,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			settings.Sessions = paths.CopilotHome() + "/" + copilotSessionState
 			settings.Armed = paths.CopilotArmed()
 			if len(req.GitHubMirrors) > 0 {
-				settings.Mapping, settings.MapSeen = copilotMapVar, paths.CopilotMapSeen()
+				settings.Mapping = copilotMapWatchOf(paths)
 			}
 		}
 		if err := writeCopilotExtension(ctx, box, paths.CopilotExtension()+"/extension.mjs", req.Steer,

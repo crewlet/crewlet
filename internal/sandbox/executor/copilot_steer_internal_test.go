@@ -113,7 +113,8 @@ type copilotProbe struct {
 //
 // env, where given, is added to its environment, and it runs under a shell in
 // Copilot's place, which reports `terminated` when it is sent SIGTERM and then
-// ends the extension.
+// ends the extension and itself, or, with PROBE_STAYS set, goes on. With
+// PROBE_DELETE_HANGS set, its session's delete is never answered.
 func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...string) *copilotProbe {
 	t.Helper()
 	node := prereqtest.OnPath(t, "node", "the Copilot notes extension's probe runs it under node",
@@ -158,10 +159,10 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 	cmd := exec.Command(node, filepath.Join(dir, "ext", "extension.mjs")) //nolint:gosec // the suite's own probe
 	if len(env) > 0 {
 		cmd = exec.Command("/bin/sh", "-c", `exec 3<&0
-trap 'echo "{\"op\":\"terminated\"}"; kill -9 "$c"; exit 0' TERM
+trap 'echo "{\"op\":\"terminated\"}"; [ -n "$PROBE_STAYS" ] || { kill -9 "$c"; exit 0; }' TERM
 "$@" <&3 3<&- & c=$!
 exec 3<&- < /dev/null
-wait "$c"`, "copilot", node, filepath.Join(dir, "ext", "extension.mjs")) //nolint:gosec // the suite's own probe
+while kill -0 "$c" 2> /dev/null; do wait "$c"; done`, "copilot", node, filepath.Join(dir, "ext", "extension.mjs")) //nolint:gosec // the suite's own probe
 	}
 	p.cmd = cmd
 	cmd.Env = append(append(os.Environ(), "NODE_NO_WARNINGS=1", "SESSION_ID="+copilotProbeSession), env...)

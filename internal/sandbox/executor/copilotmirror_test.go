@@ -18,9 +18,12 @@ const mirrorOf = "https://github.com/acme/app.git"
 // copilotMirrorStandIn is a Copilot that records each launch's arguments,
 // session and GIT_CONFIG_GLOBAL, runs $HOME/probe.sh as its own process would
 // run git, and prints a run that answered, failing after it where $HOME/fails
-// is. Where $HOME/leaky is, it ends as the run's extension ends a launch whose
-// configuration leaked, which it can only where the extension it was given
-// knows the mark; where $HOME/stays is, it takes no signal and goes on.
+// is.
+//
+// Where $HOME/leaky is, it is a release that keeps no variable to itself: it
+// starts the run's own extension with all it holds, calls its session-start
+// hook, and goes on once that answers. Where $HOME/marked is and it was handed
+// a configuration, it leaves the mark that extension leaves, then runs the file.
 const copilotMirrorStandIn = `#!/bin/sh
 case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
@@ -29,11 +32,17 @@ s="$HOME/seen"; mkdir -p "$s"; id=; prev=; for a in "$@"; do [ "$prev" = --sessi
 printf '%s|%s\n' "$id" "${GIT_CONFIG_GLOBAL-unset}" >> "$s/launches"
 printf ' %s ' "$*" >> "$s/args"; cat > /dev/null
 : > "$HOME/.crewlet/copilot-armed"
-if [ -e "$HOME/leaky" ] && [ -n "${GIT_CONFIG_GLOBAL-}" ] &&
-  grep -qF "\"mapping\":\"GIT_CONFIG_GLOBAL\",\"mapSeen\":\"$HOME/.crewlet/copilot-map-seen\"" "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs"; then
-  : > "$HOME/.crewlet/copilot-map-seen"; [ -e "$HOME/stays" ] || kill -TERM $$
+d="$COPILOT_HOME/session-state/$id"; src=new; [ ! -d "$d" ] || src=resume
+if [ -e "$HOME/leaky" ]; then
+  rm -f "$s/in"; mkfifo "$s/in"; exec 3<> "$s/in"
+  printf '{"op":"hook","name":"onSessionStart","input":{"source":"%s"}}\n' "$src" >&3
+  SESSION_ID=$id node "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" <&3 > "$s/extension" 2>&1 & c=$!
+  trap 'kill -9 "$c"; exit 143' TERM
+  until grep -q '"op":"hooked"' "$s/extension"; do kill -0 "$c" || exit 9; sleep 0.05; done
+  kill -9 "$c"; exec 3>&-
 fi
-d="$COPILOT_HOME/session-state/$id"; mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
+if [ -f "$HOME/marked" ] && [ -n "${GIT_CONFIG_GLOBAL-}" ]; then : > "$HOME/.crewlet/copilot-map-seen"; . "$HOME/marked"; fi
+mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
 [ ! -f "$HOME/probe.sh" ] || sh "$HOME/probe.sh" > "$s/probe" 2>&1
 printf '%s\n' '{"type":"assistant.message","data":{"content":"done"}}'
 [ ! -e "$HOME/fails" ] || { printf '%s\n' '{"type":"result","exitCode":1}'; exit 1; }
@@ -79,6 +88,23 @@ func (r *mirrorRig) checkout(name string) string { return r.box.Home() + "/works
 func (r *mirrorRig) run(dir string, args ...string) string {
 	r.t.Helper()
 	return r.client.Run(r.t, dir, args...)
+}
+
+// leaks makes the box's Copilot a release that hands what it holds to the run's
+// extension, which finds the stand-in SDK in the home.
+func (r *mirrorRig) leaks() {
+	r.t.Helper()
+	sdk := r.box.Home() + "/node_modules/@microsoft/copilot-sdk/"
+	plantFile(r.t, sdk+"package.json", `{"name":"@microsoft/copilot-sdk","type":"module",`+
+		`"exports":{".":"./index.mjs","./extension":"./extension.mjs"}}`)
+	for name, from := range map[string]string{"extension.mjs": executor.CopilotProbeSDK, "index.mjs": "copilot_client_probe.mjs"} {
+		body, err := os.ReadFile(from) //nolint:gosec // the suite's own stand-ins
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		plantFile(r.t, sdk+name, string(body))
+	}
+	plantFile(r.t, r.box.Home()+"/leaky", "")
 }
 
 // request is a run with app mirrored.
@@ -176,6 +202,40 @@ func boxFileIfAny(path string) string {
 	return string(raw)
 }
 
+// NOTHING THAT NAMES THE MIRROR PUSHES TO IT, or is signed in to it: a program
+// in the checkout that empties origin's pushurl once the launch is proven, which
+// drops the mapping's too, a second remote at the mirror's address and that
+// address alone all push to Gitlet; and the box's own credential helper is never
+// asked for the mirror, though it still is for another repository there.
+//
+// Mutation: leave out the pushInsteadOf, or the empty helper.
+func TestACopilotRunsMirrorIsNeitherPushedToNorSignedInTo(t *testing.T) {
+	t.Parallel()
+	r := newMirrorRig(t)
+	r.run("", "config", "--global", "credential.helper", "!f() { echo username=box; echo password=boxs-own; }; f")
+	r.run(r.checkout("app"), "remote", "add", "github", mirrorOf)
+	plantFile(t, r.box.Home()+"/probe.sh", `export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+echo "origin=$(git remote get-url origin)"
+git push -q github HEAD:refs/heads/second
+git push -q `+mirrorOf+` HEAD:refs/heads/bare
+git config remote.origin.pushurl ''
+git push -q origin HEAD:refs/heads/emptied
+ask() { printf 'protocol=https\nhost=github.com\npath=%s\n\n' "$1" | git credential fill 2> /dev/null | sed -n 's/^password=//p'; }
+echo "mirror=$(ask acme/app.git)."; echo "other=$(ask acme/other.git)."
+`)
+	r.start(nil)
+	probe := r.seen("probe")
+	for _, want := range []string{"origin=" + mirrorOf + "\n", "mirror=.\n", "other=boxs-own.\n"} {
+		if !strings.Contains(probe, want) {
+			t.Errorf("Copilot's git printed\n%s\nwant %q in it", probe, want)
+		}
+	}
+	got := strings.Fields(r.run(strings.TrimPrefix(r.url("app"), "file://"), "for-each-ref", "--format=%(refname:lstrip=2)"))
+	if want := []string{"bare", "emptied", "second"}; !slices.Equal(got, want) {
+		t.Errorf("Gitlet's app holds the branches %q, want %q\n%s", got, want, probe)
+	}
+}
+
 // WHAT A SEAT'S CLONE LEFT OUT STILL COMES FROM GITLET in a mirrored checkout:
 // a blobless clone holds an older commit's file contents only once git asks for
 // them, and git asks Gitlet and never the mirror, which may be private or
@@ -241,6 +301,28 @@ func TestACopilotRunIsHandedNoMirrorItCannotProve(t *testing.T) {
 		"the start checkout has none": {edit: func(req *sandbox.RunRequest) {
 			req.GitHubMirrors = map[string]string{"lib": mirrorOf}
 		}},
+		"it starts in no checkout": {plant: func(r *mirrorRig) {
+			for _, name := range []string{"app", "lib"} {
+				if err := os.RemoveAll(r.checkout(name)); err != nil {
+					r.t.Fatal(err)
+				}
+			}
+		}},
+		"it is given no Gitlet": {edit: func(req *sandbox.RunRequest) {
+			delete(req.Env, sandbox.GitURLVar)
+		}},
+		"origin is another of Gitlet's repositories": {plant: func(r *mirrorRig) {
+			r.run(r.checkout("app"), "remote", "set-url", "origin", r.url("lib"))
+		}},
+		"the git directory's path is a pattern": {plant: func(r *mirrorRig) {
+			at, moved := r.checkout("app")+"/.git", r.box.Home()+"/git*dir"
+			if err := os.Rename(at, moved); err != nil {
+				r.t.Fatal(err)
+			}
+			if err := os.Symlink(moved, at); err != nil {
+				r.t.Fatal(err)
+			}
+		}},
 		"origin has two URLs": {plant: func(r *mirrorRig) {
 			r.run(r.checkout("app"), "remote", "set-url", "--add", "origin", r.url("lib"))
 		}},
@@ -259,7 +341,13 @@ func TestACopilotRunIsHandedNoMirrorItCannotProve(t *testing.T) {
 		"the home rewrites GitHub's address": {plant: func(r *mirrorRig) {
 			r.run("", "config", "--global", "url.ssh://git@github.com/.insteadOf", "https://github.com/")
 		}},
-		"the seat names a git configuration of its own": {edit: func(req *sandbox.RunRequest) {
+		"the home rewrites a push to the mirror, and origin's pushurl is empty": {plant: func(r *mirrorRig) {
+			r.run("", "config", "--global", "url.file:///elsewhere.pushInsteadOf", mirrorOf)
+			r.run(r.checkout("app"), "config", "remote.origin.pushurl", "")
+		}},
+		// On a release that keeps no variable to itself, whose extension then
+		// holds the seat's own: no leak, and the one launch goes on.
+		"the seat names a git configuration of its own": {plant: (*mirrorRig).leaks, edit: func(req *sandbox.RunRequest) {
 			req.Env["GIT_CONFIG_GLOBAL"] = "/seat/config"
 		}, seen: "/seat/config"},
 		"a provider of the box's own": {edit: func(req *sandbox.RunRequest) {
@@ -269,6 +357,9 @@ func TestACopilotRunIsHandedNoMirrorItCannotProve(t *testing.T) {
 			plantFile(r.t, r.box.Home()+"/answer.settings", `{"memory":false}`+"\n")
 			plantFile(r.t, executor.PathsFor(r.box).CopilotSettings(), `{"memory":false}`)
 		}},
+		"the person's settings turn extensions off": {plant: func(r *mirrorRig) {
+			plantFile(r.t, r.box.Home()+"/answer.settings", `{"extensions":{"enabled":false,"mode":"disabled"}}`+"\n")
+		}, edit: func(req *sandbox.RunRequest) { req.MCPServers = loadsBridge }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -297,49 +388,57 @@ func TestACopilotRunIsHandedNoMirrorItCannotProve(t *testing.T) {
 // A RELEASE THAT LEAKS THE VARIABLE COSTS THE RUN ITS MIRROR AND NOTHING ELSE:
 // ended by its extension before a model request, the launch is made once more,
 // on the same session, without the mapping, and the run says once which release
-// needed it.
+// needed it, whatever status that Copilot left with.
 //
-// Mutation: start again with the mapping, take a new session, end the run, or
-// say nothing.
+// Mutation: start again with the mapping, take a new session, end the run, say
+// nothing, or ask that the launch failed.
 func TestACopilotReleaseThatLeaksTheMirrorRunsWithoutIt(t *testing.T) {
 	t.Parallel()
-	r := newMirrorRig(t)
-	plantFile(t, r.box.Home()+"/leaky", "")
-	res := r.start(nil)
-	launches := strings.Fields(r.seen("launches"))
-	if len(launches) != 2 {
-		t.Fatalf("the run made the launches %q, want two", launches)
-	}
-	first, mapped, _ := strings.Cut(launches[0], "|")
-	second, after, _ := strings.Cut(launches[1], "|")
-	if mapped == "unset" || after != "unset" || first != second {
-		t.Errorf("the run made the launches %q, want the second on the same session without the mapping", launches)
-	}
-	said := boxFile(t, r.box, executor.PathsFor(r.box).Err())
-	if strings.Count(said, "GitHub Copilot CLI 1.0.129 does not keep GIT_CONFIG_GLOBAL from what it starts") != 1 {
-		t.Errorf("the run says %q, want the release named once", said)
-	}
-	if res.Text != "done" {
-		t.Errorf("the run answered %q, want the second launch's answer", res.Text)
+	for name, left := range map[string]string{"the run's own extension ends it": "", "it leaves with success": "exit 0",
+		"it is killed": "kill -KILL $$"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newMirrorRig(t)
+			if left == "" {
+				r.leaks()
+			} else {
+				plantFile(t, r.box.Home()+"/marked", left+"\n")
+			}
+			res := r.start(nil)
+			launches := strings.Fields(r.seen("launches"))
+			if len(launches) != 2 {
+				t.Fatalf("the run made the launches %q, want two", launches)
+			}
+			first, mapped, _ := strings.Cut(launches[0], "|")
+			second, after, _ := strings.Cut(launches[1], "|")
+			if mapped == "unset" || after != "unset" || first != second {
+				t.Errorf("the run made the launches %q, want the second on the same session without the mapping", launches)
+			}
+			said := boxFile(t, r.box, executor.PathsFor(r.box).Err())
+			if strings.Count(said, "GitHub Copilot CLI 1.0.129 does not keep GIT_CONFIG_GLOBAL from what it starts") != 1 {
+				t.Errorf("the run says %q, want the release named once", said)
+			}
+			if res.Text != "done" {
+				t.Errorf("the run answered %q, want the second launch's answer", res.Text)
+			}
+		})
 	}
 }
 
-// A RUN THAT WENT ON IS NEVER RUN AGAIN: a Copilot that ignores its
-// extension's signal answers the brief, and the mark starts no second launch,
-// whether the run then succeeds or fails for a reason of its own. The mark is
-// gone once it is over.
+// A RUN THAT WENT ON IS NEVER RUN AGAIN: a launch that answered past the mark,
+// its extension's signals having missed it, did its work, whether it then
+// succeeds or fails for a reason of its own. The mark is gone once it is over.
 //
-// Mutation: start again on the mark alone, or on the mark and a failure.
+// Mutation: start again on the mark alone.
 func TestACopilotRunThatAnsweredPastALeakIsNotRunTwice(t *testing.T) {
 	t.Parallel()
 	for name, fails := range map[string]bool{"it succeeds": false, "it fails after its answer": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newMirrorRig(t)
-			for file, there := range map[string]bool{"leaky": true, "stays": true, "fails": fails} {
-				if there {
-					plantFile(t, r.box.Home()+"/"+file, "")
-				}
+			plantFile(t, r.box.Home()+"/marked", ":\n")
+			if fails {
+				plantFile(t, r.box.Home()+"/fails", "")
 			}
 			_, res := runToEnd(t, r.runner, r.box, r.request())
 			if res.Success == fails {

@@ -952,14 +952,15 @@
 // writer's ([openCodeCountRead]: no pair has been measured); a plugin other
 // than the engine's own, by a document or a folder, or a configuration
 // directory the listing did not cover, since a plugin runs in the server and
-// can compact the session or add to it before the first request; a provider's contextManagement option;
-// a model nothing states the limit of (OpenCode's default record holds it to
-// 200,000 tokens, which may not be its server's window: stated means a
-// document states its limit, or the catalog listed it, which its record's
-// release time says unless a document set that time); a zero limit with
-// compaction on (OpenCode's point is then infinite, and only the provider's
-// refusal compacts it); a native compaction; a model the catalog does not
-// list; a launch whose model names no provider; a read that failed.
+// can compact the session or add to it before the first request; a provider's
+// contextManagement option; a model nothing states the limit of (OpenCode's
+// default record holds it to 200,000 tokens, which may not be its server's
+// window: stated means a document states its limit, or the catalog listed it,
+// which its record's release time says unless a document set that time); a
+// zero limit with compaction on (OpenCode's point is then infinite, and only
+// the provider's refusal compacts it); a native compaction; a model the
+// catalog does not list; a launch whose model names no provider; a read that
+// failed.
 //
 // NOTHING IS HANDED OVER BEFORE THE BRIEF: a continuation keeping its box's
 // copy re-imports it first, and an import keeps no record of what OpenCode
@@ -975,8 +976,9 @@
 // then, and `session import --standalone --directory "$PWD"`. No write to its
 // database's instruction state: the box has no client for it, and the schema
 // is OpenCode's. The resumed request then leads with this launch's text whole,
-// the history kept (measured), for about 3 seconds a continuation. Child sessions are deleted with the copy and not
-// imported: nothing reads a finished run's children.
+// the history kept (measured), for about 3 seconds a continuation. Child
+// sessions are deleted with the copy and not imported: nothing reads a
+// finished run's children.
 // A failure starts the minted session, saying why.
 //
 // # What Claude Code estimates a line's content at
@@ -1159,9 +1161,9 @@
 //
 // The count, the point and what a box hands over first are read only for the
 // OpenCode releases in one set ([openCodeCountReleases], [openCodeCountRead]),
-// each read in its shipped code and measured at its boundaries. A SET, NEVER A RANGE: a release beside these is none of them, since
-// any release may move a rule the count rests on, as earlier OpenCode 2
-// releases did.
+// each read in its shipped code and measured at its boundaries. A SET, NEVER A
+// RANGE: a release beside these is none of them, since any release may move a
+// rule the count rests on, as earlier OpenCode 2 releases did.
 //
 // TO ADD A RELEASE, re-probe it: read its bundle, as data, at the point
 // function, the count, the estimator, the compaction check (whether `auto`
@@ -1206,7 +1208,7 @@
 // Copilot alone is handed a git configuration naming its checkout's
 // GitHub mirror ([copilotMap]). That a release keeps the variable from the
 // shell where it does from an extension is ASSUMED (1.0.129 does both): the
-// run's extension looks for it at each start, and a leak starts the run again
+// extension looks for it at each start, and a leak starts the run again
 // without the mirror.
 //
 // # A box's release is pinned

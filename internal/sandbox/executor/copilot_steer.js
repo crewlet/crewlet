@@ -106,10 +106,11 @@
 // THE MIRROR'S CONFIGURATION SEEN. A run whose first checkout is mirrored on
 // GitHub hands Copilot alone a variable naming a git configuration
 // (copilotmirror.go), which Copilot keeps from its shell and from this process
-// alike (measured on 1.0.129). Where this process holds it as the session
-// starts, the release keeps it from neither: the attempt is ended before its
-// first model request, which Copilot holds for the hook, and the run's script
-// starts it again without the configuration.
+// alike (measured on 1.0.129). Where this process holds one of this run's as
+// the session starts, the release keeps it from neither: the attempt is ended
+// before its first model request, which Copilot holds for the hook, and the
+// run's script starts it again without the configuration. A value the seat set
+// itself is no leak.
 
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -122,10 +123,6 @@ const config = /*crewlet:config*/ null
 // pollAbortMs bounds one poll: the route holds an empty one ten seconds
 // (internal/api/mcpbridge, pollHold), and the same again is room for a relay.
 const pollAbortMs = 20_000
-
-// leavingMs is how long a launch being ended is given no answer: many times the
-// 2 s a deleted launch takes to exit on 1.0.129, for a loaded box.
-const leavingMs = 30_000
 
 // stopAskMs bounds the ask made as the main agent stops. A waiting note is
 // answered at once; an empty ask is held by the route, so this is what every
@@ -217,7 +214,6 @@ async function arm({
   sessions,
   armed,
   mapping,
-  mapSeen,
   ending: endMark,
   graceMs: grace,
 }) {
@@ -463,26 +459,35 @@ async function arm({
     }
   }
 
-  // mapLeaked is whether this process holds the variable Copilot was to keep
-  // from what it starts (THE MIRROR'S CONFIGURATION SEEN, above).
+  // mapLeaked is whether this process holds the configuration Copilot was to
+  // keep from what it starts (THE MIRROR'S CONFIGURATION SEEN, above).
   const mapLeaked = () =>
-    typeof mapping === "string" && mapping !== "" && typeof mapSeen === "string" && process.env[mapping] !== undefined
+    typeof mapping?.dir === "string" && String(process.env[mapping.var] ?? "").startsWith(mapping.dir + "/")
 
   // leaveMapped ends this attempt before its first model request, which Copilot
   // holds for this hook: the mark for the script, a new session deleted, and
   // Copilot ended: this process's parent, which the SDK joins the session
-  // through, or 1 where Copilot is gone already. No answer while Copilot leaves
-  // (leavingMs), so no request goes; one that stays gets it, and the run goes
-  // on as it is, which the script then never starts again.
+  // through, by SIGTERM and, where it stays, SIGKILL. The hook is answered only
+  // then: a launch let go on would work in a session already deleted.
   const leaveMapped = async () => {
+    const copilot = process.ppid
+    const end = (signal) => {
+      // STILL THIS PROCESS'S PARENT: once Copilot is gone, another is.
+      if (copilot <= 1 || process.ppid !== copilot) return
+      try {
+        process.kill(copilot, signal)
+      } catch {}
+    }
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     try {
-      writeFileSync(mapSeen, "")
+      writeFileSync(mapping.seen, "")
     } catch {
       return // no mark, no second start: the run goes on as it is
     }
-    if (source === "new") await removeRefused()
-    if (process.ppid > 1) process.kill(process.ppid, "SIGTERM")
-    await new Promise((resolve) => setTimeout(resolve, leavingMs))
+    if (source === "new") await Promise.race([removeRefused(), wait(mapping.deleteMs)])
+    end("SIGTERM")
+    await wait(mapping.leaveMs)
+    end("SIGKILL")
   }
 
   // unbridged stops the run once for the agent agentId's server under a

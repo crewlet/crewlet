@@ -502,17 +502,18 @@ func copilotProvidersFileModel(model string, env map[string]string) bool {
 // who wrote what it recalls, so the seat can judge exposure. "user" is what
 // every run is offered; "repository" only one whose first checkout, where it
 // starts, is of github.com or push mirrored there (copilotmirror.go), which
-// the prompt, written before the box exists, cannot know, so it says both. Written before a launch picks the chain's member too, it says what
-// becomes of what Copilot saves, true for a run of any member and for a
-// Copilot run offered no memory tool, and names no tool (ADR-0214). The
-// account is the run's sign-in, its entry's unless the seat's env signs in
-// (entryEnv). Measured, testdata/copilot/1.0.129/memory/measured.txt; read,
-// GitHub's copilot-memory and `copilot help config`.
+// the prompt, written before the box exists, cannot know, so it says both.
+// Written before a launch picks the chain's member too, it says what becomes
+// of what Copilot saves, true for a run of any member and for a Copilot run
+// offered no memory tool, and names no tool (ADR-0214). The account is the
+// run's sign-in, its entry's unless the seat's env signs in (entryEnv).
+// Measured, testdata/copilot/1.0.129/memory/measured.txt; read, GitHub's
+// copilot-memory and `copilot help config`.
 const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
 	"as a \"user\" preference (\"repository\", offered only to a run started inside a checkout of a github.com " +
-	"repository or one mirrored there, is kept for everyone who can read that GitHub repository). A preference sits on the GitHub account a Copilot run " +
-	"signs in as, usually its model entry's and so shared with other seats: every seat and person on that " +
-	"account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
+	"repository or one mirrored there, is kept for everyone who can read that GitHub repository). A preference " +
+	"sits on the GitHub account a Copilot run signs in as, usually its model entry's and so shared with other " +
+	"seats: every seat and person on that account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
 	"or Enterprise its organization's or enterprise's admins can see, export and delete it. What Copilot " +
 	"recalls under <memories> was written by anyone on that account, not only this seat. Choose what to save " +
 	"with that in mind."

@@ -100,16 +100,26 @@ type copilotExtensionSettings struct {
 	Kept     string   `json:"kept"`
 	Sessions string   `json:"sessions"`
 	Armed    string   `json:"armed"`
-	// Mapping is the variable naming the git configuration Copilot alone is
-	// handed ([copilotMap]), "" for a run handed none; MapSeen the mark the
-	// extension writes where it holds that variable too.
-	Mapping string `json:"mapping,omitempty"`
-	MapSeen string `json:"mapSeen,omitempty"`
+	// Mapping is the git configuration Copilot alone may be handed
+	// ([copilotMap]), nil for a run with no mirror.
+	Mapping *copilotMapWatch `json:"mapping,omitempty"`
 	// Ending is the mark the script writes as the engine ends the run
 	// ([Paths.CopilotEnding]); GraceMs the most the extension stays past
 	// Copilot's SIGTERM ([sandbox.JobStopGrace]).
 	Ending  string `json:"ending"`
 	GraceMs int64  `json:"graceMs"`
+}
+
+// copilotMapWatch is how the extension tells that a release leaked the
+// mapping: Var holds a file under Dir, where only [copilotMap] writes, and never
+// the seat's own value. Seen is the mark it then writes, DeleteMs and LeaveMs
+// [copilotMapDelete] and [copilotMapLeave].
+type copilotMapWatch struct {
+	Var      string `json:"var"`
+	Dir      string `json:"dir"`
+	Seen     string `json:"seen"`
+	DeleteMs int64  `json:"deleteMs"`
+	LeaveMs  int64  `json:"leaveMs"`
 }
 
 // copilotUnbridgedMessage opens the error copilot_steer.js logs as it stops a
