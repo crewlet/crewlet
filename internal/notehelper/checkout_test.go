@@ -738,8 +738,8 @@ func TestOneFiringsCopiesAreBound(t *testing.T) {
 // name with its SKILL.md renamed, and no staging is left (that a name is
 // listed before its copy is written: TestACopyThatNeverLandsIsTakenOffTheList).
 //
-// Mutation: leave a copy never built listed, build it in place, or keep the
-// staging, and a check goes red.
+// Mutation: leave a copy never built listed, build it in place, keep the
+// staging, or take out a file that stands in its place, and a check goes red.
 func TestACopyIsListedBeforeItIsWrittenAndAppearsWhole(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/one/SKILL.md": "---\nname: one\n---\n",
@@ -764,7 +764,7 @@ func TestACopyIsListedBeforeItIsWrittenAndAppearsWhole(t *testing.T) {
 		}
 	}
 	if err := os.Remove(staging); err != nil {
-		t.Fatal(err)
+		t.Fatalf("what stood in the staging directory's place is gone: %v", err)
 	}
 	r.launchSaying(t)
 	if got := read(t, r.skills+"/repo:one/SKILL.md") + read(t, r.skills+"/repo:one/a"); got != "---\nname: \"repo:one\"\n---\nA" {
@@ -1146,7 +1146,7 @@ func TestAFIFOSwappedInAfterThePlanNeverBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if _, err := copyPlanned(plan, codexSpec(r.skills), filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
+	if _, err := copyPlanned(t.Context(), plan, codexSpec(r.skills), filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
 		t.Errorf("a copy built over a FIFO succeeded")
 	}
 	if _, err := os.Lstat(filepath.Join(r.skills, "repo:s")); !os.IsNotExist(err) {
@@ -1200,7 +1200,7 @@ func TestAFileSwappedAfterThePlanIsNeverReadThrough(t *testing.T) {
 			swap(t, filepath.Join(root, ".codex/skills/s/data"))
 			spec := codexSpec(r.skills)
 			var errs bytes.Buffer
-			if _, err := copyPlanned(plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
+			if _, err := copyPlanned(t.Context(), plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
 				t.Errorf("a copy built over a swapped file succeeded")
 			}
 			if _, err := os.Lstat(filepath.Join(r.skills, "repo:s")); !os.IsNotExist(err) {
@@ -1392,8 +1392,8 @@ func TestNothingIsEverBuiltInsideASkillsDirectory(t *testing.T) {
 }
 
 // A COPY ACROSS FILESYSTEMS IS LEFT OUT, SAID: where no one rename can move a
-// copy into the run's skills directory (EXDEV: one linked or mounted
-// elsewhere), the skill is left out with the typed error and a line naming
+// copy into the run's skills directory (EXDEV), from beside it either (one
+// mounted on its own), the skill is left out with the typed error and a line naming
 // both directories, and nothing is copied there in parts or left built.
 //
 // Mutation: fall back to a copy, or lose the type, and a check goes red. Not
@@ -1404,20 +1404,23 @@ func TestACopyAcrossFilesystemsIsLeftOutSaid(t *testing.T) {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EXDEV}
 	}
 	t.Cleanup(func() { renameCopy = renameNoReplace })
-	staging := filepath.Join(r.state, stagingDir)
+	real, err := filepath.EvalSymlinks(filepath.Dir(r.skills))
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(real, codexSpec(r.skills).Staging)
 	said := r.launchSaying(t)
 	if want := "the skill " + filepath.Join(r.workdir(t), "repo/.codex/skills/s") + " is left out: the run's skills " +
 		"directory " + r.skills + " is on another filesystem than " + staging; !strings.Contains(said, want) {
 		t.Errorf("the launch said %q, want %q", said, want)
 	}
-	for _, dir := range []string{r.skills, staging} {
-		if _, err := os.Lstat(filepath.Join(dir, "repo:s")); !os.IsNotExist(err) {
+	for _, dir := range []string{filepath.Join(r.skills, "repo:s"), staging, filepath.Join(r.state, stagingDir)} {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 			t.Errorf("%s holds the skill not moved (%v)", dir, err)
 		}
 	}
 	root := filepath.Join(r.work, "repo")
-	real, err := filepath.EvalSymlinks(root)
-	if err != nil {
+	if real, err = filepath.EvalSymlinks(root); err != nil {
 		t.Fatal(err)
 	}
 	plan, _, err := planSkill(filepath.Join(root, ".codex/skills/s"), real, "repo:s")
@@ -1425,7 +1428,7 @@ func TestACopyAcrossFilesystemsIsLeftOutSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	var other *otherFilesystemError
-	if _, err = copyPlanned(plan, codexSpec(r.skills), staging, &skips{stderr: io.Discard}); !errors.As(err, &other) ||
+	if _, err = copyPlanned(t.Context(), plan, codexSpec(r.skills), staging, &skips{stderr: io.Discard}); !errors.As(err, &other) ||
 		!errors.Is(err, syscall.EXDEV) {
 		t.Errorf("the copy failed with %v, want an otherFilesystemError that is EXDEV", err)
 	}
@@ -1540,24 +1543,24 @@ func TestOneFiringsListingIsBound(t *testing.T) {
 	}
 }
 
-// A COPY FOR SKILLS ON ANOTHER FILESYSTEM IS BUILT BESIDE THEM: where the
-// run's state is on another filesystem than the skills directory, a copy is
-// built in the staging beside the skills directory's real path, outside it,
-// and moved into place by one rename, the staging removed once emptied and
-// recorded for the run's script to keep live.
+// A COPY FOR SKILLS NO RENAME LEADS TO FROM THE STATE IS BUILT BESIDE THEM:
+// where the rename out of the run's state crosses a filesystem, two mounts of
+// one disk included, a copy is built again in the staging beside the skills
+// directory's real path, outside it, and moved into place by one rename, and the
+// firing's next one there at once; the staging is removed once emptied and
+// recorded for the run's script to keep live, and nothing is said.
 //
-// Mutation: build in the state whatever the filesystems, or record nothing,
-// and a check goes red. Not parallel: it stands in for onOneFilesystem and renameCopy.
+// Mutations, each red: give up where the first rename fails; try the state for
+// each skill; record nothing. Not parallel: it stands in for renameCopy.
 func TestACopyForSkillsOnAnotherFilesystemIsBuiltBesideThem(t *testing.T) {
-	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\n---\n"})
-	oneFilesystem := onOneFilesystem
-	onOneFilesystem = func(os.FileInfo, os.FileInfo) bool { return false }
+	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\n---\n",
+		"repo/.codex/skills/t/SKILL.md": "---\nname: t\n---\n"})
 	var from []string
 	renameCopy = func(old, to string) error {
 		from = append(from, old)
-		return renameNoReplace(old, to)
+		return outOfTheState(r.state, old, to)
 	}
-	t.Cleanup(func() { onOneFilesystem, renameCopy = oneFilesystem, renameNoReplace })
+	t.Cleanup(func() { renameCopy = renameNoReplace })
 	if said := r.launchSaying(t); said != "" {
 		t.Errorf("the launch said %q", said)
 	}
@@ -1566,18 +1569,33 @@ func TestACopyForSkillsOnAnotherFilesystemIsBuiltBesideThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	beside := filepath.Join(filepath.Dir(real), codexSpec(r.skills).Staging)
-	if want := []string{filepath.Join(beside, "repo:s")}; !slices.Equal(from, want) {
+	if want := []string{filepath.Join(r.state, stagingDir, "repo:s"), filepath.Join(beside, "repo:s"),
+		filepath.Join(beside, "repo:t")}; !slices.Equal(from, want) {
 		t.Errorf("the copies were built at %q, want %q", from, want)
 	}
 	if got := read(t, r.skills+"/repo:s/SKILL.md"); got != "---\nname: \"repo:s\"\n---\n" {
 		t.Errorf("the copy reads %q", got)
 	}
-	if _, err := os.Lstat(beside); !os.IsNotExist(err) {
-		t.Errorf("the staging beside the skills is left (%v)", err)
+	for _, staging := range []string{beside, filepath.Join(r.state, stagingDir)} {
+		if _, err := os.Lstat(staging); !os.IsNotExist(err) {
+			t.Errorf("the staging %s is left (%v)", staging, err)
+		}
 	}
 	if got := read(t, r.state+stagingRecord); got != beside+"\n" {
 		t.Errorf("the staging recorded for the run's script to keep live is %q, want %q", got, beside)
 	}
+}
+
+// outOfTheState is a rename where state is on another mount than the skills; with
+// no to, one not made.
+func outOfTheState(state, from, to string) error {
+	if strings.HasPrefix(from, state+string(filepath.Separator)) {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EXDEV}
+	}
+	if to == "" {
+		return nil
+	}
+	return renameNoReplace(from, to)
 }
 
 // A RUN'S COPY IS BUILT WHERE NO OTHER RUN BUILDS: two runs share one skills
@@ -1586,7 +1604,7 @@ func TestACopyForSkillsOnAnotherFilesystemIsBuiltBesideThem(t *testing.T) {
 // first lands whole.
 //
 // Mutation: build both in a directory of one name, and it goes red. Not
-// parallel: it stands in for onOneFilesystem and renameCopy.
+// parallel: it stands in for renameCopy.
 func TestARunsCopyIsBuiltWhereNoOtherRunBuilds(t *testing.T) {
 	files := map[string]string{"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\n---\n",
 		"repo/.codex/skills/s/data": "DATA"}
@@ -1611,21 +1629,22 @@ func TestARunsCopyIsBuiltWhereNoOtherRunBuilds(t *testing.T) {
 	if err = os.Rename(data+".new", data); err != nil {
 		t.Fatal(err)
 	}
-	oneFilesystem := onOneFilesystem
-	onOneFilesystem = func(os.FileInfo, os.FileInfo) bool { return false }
 	renameCopy = func(from, to string) error {
+		if err := outOfTheState(first.state, from, ""); err != nil {
+			return err
+		}
 		spec := codexSpec(second.skills)
 		spec.Staging = ".staging-other"
-		staging, err := stagingFor(second.state, spec)
+		staging, err := newCopyStaging(second.state, spec).beside()
 		if err != nil || filepath.Dir(staging) != filepath.Dir(filepath.Dir(from)) {
 			t.Errorf("the second run builds in %q (%v), want it beside the first's %q", staging, err, from)
 		}
-		if _, err = copyPlanned(plan, spec, staging, &skips{stderr: io.Discard}); err == nil {
+		if _, err = copyPlanned(t.Context(), plan, spec, staging, &skips{stderr: io.Discard}); err == nil {
 			t.Error("the second run's copy of a changed file was made, so this case shows nothing")
 		}
 		return renameNoReplace(from, to)
 	}
-	t.Cleanup(func() { onOneFilesystem, renameCopy = oneFilesystem, renameNoReplace })
+	t.Cleanup(func() { renameCopy = renameNoReplace })
 	if said := first.launchSaying(t); said != "" {
 		t.Errorf("the first run's launch said %q", said)
 	}
@@ -1639,12 +1658,11 @@ func TestARunsCopyIsBuiltWhereNoOtherRunBuilds(t *testing.T) {
 // skills, where another run would take it for a dead one's.
 //
 // Mutation: build there all the same, and it goes red. Not parallel: it
-// stands in for onOneFilesystem.
+// stands in for renameCopy.
 func TestAStagingThatCannotBeRecordedIsNotBuiltIn(t *testing.T) {
 	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\n---\n"})
-	oneFilesystem := onOneFilesystem
-	onOneFilesystem = func(os.FileInfo, os.FileInfo) bool { return false }
-	t.Cleanup(func() { onOneFilesystem = oneFilesystem })
+	renameCopy = func(from, to string) error { return outOfTheState(r.state, from, to) }
+	t.Cleanup(func() { renameCopy = renameNoReplace })
 	if err := os.MkdirAll(r.state+stagingRecord, 0o700); err != nil {
 		t.Fatal(err)
 	}

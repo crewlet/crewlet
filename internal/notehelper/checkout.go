@@ -53,7 +53,7 @@ type checkoutSpec struct {
 	SkillSep           skillSep          `json:"skillSep,omitempty"`
 	Gated              bool              `json:"gated,omitempty"`
 	// Staging is the name of the directory beside Skills its copies are built
-	// in where the state is on another filesystem ([stagingFor]), "" for none.
+	// in where no rename leads there from the state ([copyStaging]), "" for none.
 	Staging string `json:"staging,omitempty"`
 	// Share is how the run shares Skills with other runs ([copyShare]), nil
 	// where Skills is its own, its copies then listed in Copied. copies is the
@@ -724,15 +724,14 @@ func readNested(path string) (nestedConfig, error) {
 // handCheckouts claims, under state's lock, each checkout under work no launch
 // or firing has handed yet ([checkoutNames]) whose clone has finished
 // ([cloneFinished]) and whose skills fit what is left of this firing's bound
-// ([copyRoom]), planned before it is claimed ([planCheckoutSkills]); one that
-// does not fit waits for a later firing's fresh room, except that a fresh room
-// takes a checkout whose skills alone pass it with those that fit, and one with
-// no skills is claimed whatever is left, in its order. The claims
-// are recorded in state before anything is handed: each one's instructions
-// within the harness's limit, as a session started in it reads them, all of
-// theirs within firing ([fitFiring]), and its skills copied as
-// `<tag>:<skill>` ([copyPlanned]). What it leaves out is
-// said to said, and kept where said asks, under the lock.
+// ([copyRoom]), planned before ([planCheckoutSkills]); one that does not fit
+// waits for a later firing's fresh room, which takes one whose skills alone pass
+// it with those that fit, and one that needs a shared directory's lock for a
+// firing that has it ([lockWait]), unsaid. The claims are recorded in state before
+// anything is handed: each one's instructions within the harness's limit, as a
+// session started in it reads them, all of theirs within firing ([fitFiring]), and
+// its skills copied as `<tag>:<skill>` ([copyPlanned]). What it leaves out is said
+// to said, and kept where said asks, under the lock.
 func handCheckouts(ctx context.Context, state, work string, first []string, spec checkoutSpec, firing *firingBound,
 	said *skips) ([]handedCheckout, error) {
 	spec.held = &homeNames{}
@@ -769,6 +768,26 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		was[name] = true
 	}
 	room, spent := newCopyRoom(), false
+	staging, stagingErr, asked := newCopyStaging(state, spec), error(nil), false
+	defer func() {
+		if spec.copies != nil {
+			said.sayAll(spec.copies.release())
+		}
+	}()
+	// lockable takes the shared directory's lock, once a firing, and is whether a
+	// checkout with skills may be claimed: where it was not had for a reason a
+	// later firing meets too, the skills are left out, said.
+	lockable := func() bool {
+		if spec.Share != nil && !asked {
+			asked = true
+			if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
+				if err := spec.copies.takeBack(ctx, state, staging, said); err != nil {
+					said.say("the copies the run made before could not be looked over: %v", err)
+				}
+			}
+		}
+		return !errors.Is(stagingErr, errLockAwaited)
+	}
 	var claimed []string
 	plans := map[string][]plannedSkill{}
 	parts := map[string][]instructionPart{}
@@ -817,7 +836,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		// before it is handed.
 		planSaid := &skips{stderr: io.Discard}
 		planned, past := planCheckoutSkills(filepath.Join(work, name), tags.peek(name), spec.handedTo(name), planSaid)
-		if (past || !room.fits(planned)) && room.used || !answers(name) {
+		if (past || !room.fits(planned)) && room.used || len(planned) > 0 && !lockable() || !answers(name) {
 			continue
 		}
 		said.sayAll(planSaid.lines)
@@ -846,16 +865,6 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return nil, err
 	}
 	handed := make([]handedCheckout, 0, len(claimed))
-	staging, stagingErr := stagingFor(state, spec)
-	copies := slices.ContainsFunc(claimed, func(name string) bool { return len(plans[name]) > 0 })
-	if spec.Share != nil && stagingErr == nil && copies {
-		if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
-			defer func() { said.sayAll(spec.copies.release()) }()
-			if err = spec.copies.takeBack(state, staging, said); err != nil {
-				said.say("the copies the run made before could not be looked over: %v", err)
-			}
-		}
-	}
 	var records []copyRecord
 	for _, name := range claimed {
 		root := filepath.Join(work, name)
@@ -873,7 +882,10 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		for _, p := range plans[name] {
 			skill, uncopied := handedSkill{}, stagingErr
 			if uncopied == nil {
-				skill, uncopied = copyPlanned(p, spec.handedTo(name), staging, said)
+				uncopied = staging.with(func(dir string) (err error) {
+					skill, err = copyPlanned(ctx, p, spec.handedTo(name), dir, said)
+					return err
+				})
 			}
 			if uncopied != nil {
 				said.say("the skill %s is left out: %v", p.src, uncopied)
