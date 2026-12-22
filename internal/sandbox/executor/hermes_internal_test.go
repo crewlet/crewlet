@@ -64,7 +64,7 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{"cp -R", "hermes plugins enable", "hermes chat"} {
+	for _, step := range []string{"cp -R", "hcarry plugon", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}
@@ -515,6 +515,126 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 	writeHostProgram(t, filepath.Join(bin, "hermes"), []byte(launcher), 0o700)
 }
 
+// hermesYAMLStandIn is Hermes's reader and editor of YAML, for JSON and for block
+// maps, lists of scalars and lists on one line, with comments: the editor gives
+// the place of each map, list and key as ruamel.yaml does.
+const hermesYAMLStandIn = `import json, re
+class YAMLError(ValueError):
+    """Quotes the line at fault and gives its place, as ruamel.yaml's errors do."""
+    def __init__(self, problem, text, pos):
+        self.problem_mark = Mark(text, pos)
+        super().__init__("%s: %s" % (problem, text.split("\n")[self.problem_mark.line]))
+class Mark:
+    def __init__(self, text, pos):
+        self.line, self.col = self.line, self.column = place(text, pos)
+        self.keys = {}
+    def key(self, name):
+        return self.keys[name]
+class Map(dict):
+    pass
+class Seq(list):
+    pass
+def place(text, pos):
+    return text.count("\n", 0, pos), pos - text.rfind("\n", 0, pos) - 1
+def made(kind, text, pos):
+    out = kind()
+    out.lc = Mark(text, pos)
+    return out
+def scalar(word):
+    if word.startswith("!!int "):
+        return int(word[6:])
+    try:
+        return json.loads(word) if word else None
+    except ValueError:
+        return word
+def once(out, key, held, text, pos):
+    if held is not out:
+        raise YAMLError("found duplicate key %r with value %r (original value: %r)" % (key, out[key], held), text, pos)
+def skip(text, pos):
+    while text[pos].isspace():
+        pos += 1
+    return pos
+def flow(text, pos):
+    pos = skip(text, pos)
+    if text[pos] == '"':
+        return json.JSONDecoder().raw_decode(text, pos)
+    if text[pos] not in "{[":
+        word = re.compile(r"[^][{}:,\s]+").match(text, pos)
+        if word is None:
+            raise YAMLError("no value", text, pos)
+        return scalar(word[0]), word.end()
+    out, close = (made(Map, text, pos), "}") if text[pos] == "{" else (made(Seq, text, pos), "]")
+    pos = skip(text, pos + 1)
+    while text[pos] != close:
+        start = pos
+        value, pos = flow(text, pos)
+        if close == "]":
+            out.append(value)
+        else:
+            pos = skip(text, pos)
+            if text[pos] != ":":
+                raise YAMLError("no key", text, start)
+            out.lc.keys[value] = place(text, start)
+            held = out.get(value, out)
+            out[value], pos = flow(text, pos + 1)
+            once(out, value, held, text, start)
+        pos = skip(text, pos)
+        if text[pos] == ",":
+            pos = skip(text, pos + 1)
+    return out, pos + 1
+def inline(text, pos):
+    rest = text[pos:].split("\n", 1)[0]
+    return flow(text, pos)[0] if rest[:1] and rest[0] in '{["' else scalar(re.split(r"(?:^|\s)#", rest)[0].strip())
+def block(text, rows):
+    start, col, body = rows[0]
+    item = body[:2] == "- "
+    out = made(Seq if item else Map, text, start)
+    while rows and rows[0][1] == col and (rows[0][2][:2] == "- ") == item:
+        start, _, body = rows.pop(0)
+        if item:
+            out.append(inline(text, start + 2))
+            continue
+        key = re.match(r"([\w.-]+):(?: +|$)", body)
+        if key is None:
+            raise YAMLError("no key", text, start)
+        out.lc.keys[key[1]] = place(text, start)
+        nested = key.end() == len(body) and rows and (rows[0][1] > col or rows[0][1] == col and rows[0][2][:2] == "- ")
+        held = out.get(key[1], out)
+        out[key[1]] = block(text, rows) if nested else inline(text, start + key.end())
+        once(out, key[1], held, text, start)
+    return out
+def load(text):
+    try:
+        return whole(text)
+    except IndexError:
+        raise YAMLError("the text ends inside a value", text, len(text) - 1) from None
+def whole(text):
+    rows, pos = [], 0
+    for line in text.split("\n"):
+        body = re.split(r"(?:^|\s)#", line)[0].strip()
+        if body:
+            col = len(line) - len(line.lstrip())
+            rows.append((pos + col, col, body))
+        pos += len(line) + 1
+    if not rows:
+        return None
+    if rows[0][2][0] == "{":
+        out, pos = flow(text, rows[0][0])
+        rows = [r for r in rows if r[0] >= pos]
+    else:
+        out = block(text, rows)
+    if rows:
+        raise YAMLError("what belongs to no key", text, rows[0][0])
+    return out
+def safe_load(text):
+    return json.loads(json.dumps(load(text)))
+class Editor:
+    def load(self, text):
+        return load(text)
+def roundtrip_yaml():
+    return Editor()
+`
+
 // hermesSystemScope is the stand-in's `/etc/hermes`.
 func hermesSystemScope(bin string) string { return filepath.Join(bin, "etc-hermes") }
 
@@ -560,6 +680,12 @@ class PluginManager:
         return {server: plugin for plugin, servers in declared().items() for server in servers}
 def get_plugin_manager():
     return PluginManager()
+def discover_plugins(force=False):
+    from gateway.platform_registry import platform_registry
+    root = os.path.join(os.environ["HERMES_HOME"], "plugins")
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if name.endswith("-chat"):
+            platform_registry.names.add(name)
 def _resolve_hook_callback_timeout():
     from hermes_cli.config import load_config
     plugins = load_config().get("plugins")
@@ -572,8 +698,9 @@ def _resolve_hook_callback_timeout():
     return 30.0 if timeout < 0 else min(timeout, 600.0)
 `,
 		"tools/__init__.py": "",
-		"hermes_cli/config.py": `import copy, json, os
+		"hermes_cli/config.py": `import copy, os
 from pathlib import Path
+import hermes_yaml
 from hermes_cli import managed_scope
 DEFAULT_CONFIG = {"model": {"default": "stand-in-default"}}
 def _deep_merge(base, override):
@@ -589,11 +716,13 @@ def get_config_path():
     from pathlib import Path
     return Path(os.environ.get("HERMES_HOME", "/nonexistent"), "config.yaml")
 def read_raw_config():
-    path = get_config_path()
-    return json.load(open(path)) if path.is_file() else {}
+    try:
+        return read_user_config_raw()
+    except ValueError:
+        return {}
 def read_user_config_raw(config_path=None):
     path = config_path or get_config_path()
-    return json.load(open(path)) if path.is_file() else {}
+    return hermes_yaml.safe_load(path.read_text()) or {} if path.is_file() else {}
 def load_config():
     return _deep_merge(_deep_merge(copy.deepcopy(DEFAULT_CONFIG), read_raw_config()), managed_scope.load_managed_config())
 `,
@@ -634,19 +763,63 @@ def _load_mcp_config():
 // suspicious-entry scan (its shell egress and indicator rules) and the cost
 // table's checks; the cli toolsets with MCP servers merged in (no_mcp, an
 // allowlist naming servers, else every enabled one) less disabled toolsets;
-// and the plugin gate (disabled wins, else opt-in by plugins.enabled).
+// the plugin gate (disabled wins, else opt-in by plugins.enabled); and the chat
+// platforms a gateway connects, each later shape of its block over the earlier
+// (gateway.platforms, platforms, gateway.<name>, <name>), a variable in
+// the environment turning one on where no block states it (read off its source).
 var hermesGuardStandIn = map[string]string{
+	"gateway/platform_registry.py": `class PlatformRegistry:
+    names = set()
+    def registered_names(self):
+        return set(self.names)
+platform_registry = PlatformRegistry()
+`,
+	"gateway/config.py": `import os
+from dataclasses import dataclass
+from enum import Enum
+class Platform(Enum):
+    LOCAL = "local"
+    TELEGRAM = "telegram"
+    SLACK = "slack"
+    API_SERVER = "api_server"
+    @classmethod
+    def _missing_(cls, value):
+        from gateway.platform_registry import platform_registry
+        if value not in platform_registry.registered_names():
+            return None
+        member = object.__new__(cls)
+        member._name_, member._value_ = value.upper(), value
+        return cls._value2member_map_.setdefault(value, member)
+@dataclass
+class PlatformConfig:
+    enabled: bool = False
+@dataclass
+class GatewayConfig:
+    platforms: dict
+def load_gateway_config(*, strict=False):
+    from hermes_cli.config import load_config
+    from hermes_cli.plugins import discover_plugins
+    from gateway.platform_registry import platform_registry
+    discover_plugins()
+    config = load_config()
+    names = {p.value for p in Platform} | platform_registry.registered_names()
+    gateway = config.get("gateway") or {}
+    stated = {}
+    for blocks in (gateway.get("platforms") or {}, config.get("platforms") or {}, gateway, config):
+        for name, block in blocks.items():
+            if name in names and isinstance(block, dict) and "enabled" in block:
+                stated[name] = bool(block["enabled"])
+    for name, token in (("telegram", "TELEGRAM_BOT_TOKEN"), ("slack", "SLACK_BOT_TOKEN")):
+        if os.environ.get(token):
+            stated.setdefault(name, True)
+    return GatewayConfig({Platform(name): PlatformConfig(on) for name, on in stated.items()})
+`,
 	"hermes_constants.py": `import os
 from pathlib import Path
 def get_default_hermes_root(*, home=None):
     return Path(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
 def get_hermes_home():
     return Path(os.environ["HERMES_HOME"])
-`,
-	"hermes_yaml.py": `import json
-YAMLError = ValueError
-def safe_load(text):
-    return json.loads(text) if text.strip() else None
 `,
 	"agent/stream_diag.py":       "",
 	"agent/conversation_loop.py": "raise RuntimeError('the agent loop is read, never run')\n",
@@ -669,11 +842,19 @@ def gateway_profile_home(home):
 def discover_gateway_endpoint(profile_home, *, timeout=2.0):
     return None
 `,
-	"utils/__init__.py": `def is_truthy_value(value, default=False):
+	"utils/__init__.py": `import os
+def is_truthy_value(value, default=False):
     if value is None:
         return default
     return str(value).strip().lower() in ("1", "true", "yes", "on")
+def atomic_write_text(path, content, *, encoding="utf-8", preserve_mode=False, create_mode=None):
+    real = os.path.realpath(path)
+    mode = os.stat(real).st_mode & 0o777 if preserve_mode and os.path.exists(real) else create_mode
+    with open(os.open(real + ".next", os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding=encoding) as f:
+        f.write(content)
+    os.replace(real + ".next", real)
 `,
+	"hermes_yaml.py":    hermesYAMLStandIn,
 	"agent/__init__.py": "",
 	"agent/secret_scope.py": `def load_env_file(env_path):
     out = {}
@@ -874,6 +1055,12 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 			t.Errorf("disabled toolsets = %v, want the box's and then Hermes's own browser", got.Agent.Disabled)
 		}
 	})
+	t.Run("a list written as a string", func(t *testing.T) {
+		written := map[string][]byte{"config.yaml": []byte(`{"agent": {"disabled_toolsets": "[\"homeassistant\", \"tts\"]"}}`)}
+		if got, _, _ := install(t, written, false); !slices.Equal(got.Agent.Disabled, []string{"homeassistant", "tts", "browser"}) {
+			t.Errorf("disabled toolsets = %v, want the box's, read as Hermes reads the string, and then Hermes's own browser", got.Agent.Disabled)
+		}
+	})
 	t.Run("no managed scope, web denied", func(t *testing.T) {
 		got, env, kept := install(t, nil, true)
 		if want := []string{"moa", "web", "browser", "x_search"}; !slices.Equal(got.Agent.Disabled, want) {
@@ -1036,7 +1223,7 @@ func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the install refused the run: %v: %s", err, out)
 				}
-				if said := strings.Contains(string(out), "the run's MCP servers as the run wrote them was not checked (JSONDecodeError: "); said != c.unread {
+				if said := strings.Contains(string(out), "the run's MCP servers as the run wrote them was not checked (JSONDecodeError)"); said != c.unread {
 					t.Errorf("the install said the check was not made: %v, want %v: %s", said, c.unread, out)
 				}
 				return
@@ -1069,11 +1256,7 @@ func hermesGateWith(t *testing.T, home, release, config string, req sandbox.RunR
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	bin := hermesLauncherStandIn(t)
 	paths := Paths{Home: home}
-	for _, dir := range []string{paths.WorkDir(), paths.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, paths)
 	if err := os.WriteFile(paths.HermesCarry(), hermesCarryScript, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1557,11 +1740,7 @@ func TestAHermesSessionCutOffInItsFirstLaunchStillContinues(t *testing.T) {
 	home := t.TempDir()
 	paths := Paths{Home: home}
 	bin := hermesLauncherStandIn(t)
-	for _, dir := range []string{paths.WorkDir(), paths.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, paths)
 	for path, body := range map[string][]byte{paths.HermesCarry(): hermesCarryScript, paths.HermesOverlayStaged(): []byte("{}")} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
@@ -1571,7 +1750,7 @@ func TestAHermesSessionCutOffInItsFirstLaunchStillContinues(t *testing.T) {
 	first := hermesCarryRun(paths) + hermesSessionGate(req, Session{ID: hermesFixtureTitle}, paths, false)
 	cmd := exec.Command(sh, "-c", first)
 	cmd.Dir = home
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the first launch's gate failed: %v: %s", err, out)
 	}

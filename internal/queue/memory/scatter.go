@@ -233,7 +233,14 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 			// WHAT ARRIVED, NOT AN ERROR. A deadline reached
 			// mid-scatter is the ordinary outcome this verb is
 			// written for, and only the caller knows what a
-			// missing answer costs it.
+			// missing answer costs it. ALL OF WHAT ARRIVED: with
+			// a reply and the deadline both here, the select above
+			// takes either, so the replies here now are read out.
+			for range len(answers) {
+				if !each(<-answers) {
+					return nil
+				}
+			}
 			return nil
 		}
 	}

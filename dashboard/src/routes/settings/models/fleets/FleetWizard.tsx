@@ -1,8 +1,9 @@
 /**
  * Create a fleet, or edit one from its Settings, step by step as Add model is
- * made (`SetupWizard`): Members (the first one sets the class, and the name
- * follows it until it is typed), Utilization (Balanced, or Sequential with its
- * order) and Review. The steps live in the address (`?fleet=new&step=…`).
+ * made (`SetupWizard`): Members (the first one sets the harness, and the name
+ * follows its model until it is typed), Utilization (Balanced, or Sequential
+ * with its order) and Review. The steps live in the address
+ * (`?fleet=new&step=…`).
  *
  * CREATING A FLEET MOVES NO SEAT: seats and helpers are put on it under Who
  * runs on which model.
@@ -39,7 +40,6 @@ import { modelMark } from "../modelPicker.tsx";
 import {
   KIND_WORDS,
   STRATEGY_WORDS,
-  classOf,
   keyFromName,
   kindOf,
   misfitOf,
@@ -51,7 +51,7 @@ import {
 
 type Step = "members" | "utilization" | "review";
 
-/** What the flow holds until it saves: the typed name (null while it follows the class), the members in order and the strategy. */
+/** What the flow holds until it saves: the typed name (null while it follows the first member's model), the members in order and the strategy. */
 interface FleetDraft {
   name: string | null;
   members: string[];
@@ -70,7 +70,7 @@ const HEADINGS: Record<Step, string> = {
 };
 const LEADS: Record<Step, string> = {
   members:
-    "The models this fleet spreads work across, all of one model class. Optional: add them later from its Settings.",
+    "The models this fleet spreads work across, all on one harness: a seat on it may run on any of them. Optional: add them later from its Settings.",
   utilization: "How new work is spread across the members.",
   review: "What this creates. Put seats on it under Who runs on which model.",
 };
@@ -99,9 +99,7 @@ export function FleetWizard({ data, editing }: { data: ModelsData; editing: Flee
   const first = members[0] ? (byKey.get(members[0]) ?? null) : null;
   const name =
     typedName ??
-    (first
-      ? suggestedName(classOf(first.model), editing?.key ?? null, data.fleets?.fleets ?? [])
-      : "");
+    (first ? suggestedName(first.modelName, editing?.key ?? null, data.fleets?.fleets ?? []) : "");
   const problem = nameProblem(name, editing?.key ?? null, data.fleets?.fleets ?? []);
   const index = STEPS.indexOf(step);
   // WHAT IS BEING SET UP reaches Ask Crewlet, read-only: the flow's own steps change it.
@@ -241,7 +239,7 @@ export function FleetWizard({ data, editing }: { data: ModelsData; editing: Flee
         <>
           <FormField
             label="Fleet name"
-            helper="Suggested from the class of its first member."
+            helper="Suggested from its first member's model."
             error={tried && problem ? problem : undefined}
           >
             {(field) => (
@@ -321,7 +319,7 @@ export function FleetWizard({ data, editing }: { data: ModelsData; editing: Flee
   );
 }
 
-/** A model to take into the fleet: held where it runs another class than the first member. */
+/** A model to take into the fleet, said by the model it runs: held where it is on another harness than the first member. */
 function MemberChoice({
   model,
   first,
@@ -346,7 +344,7 @@ function MemberChoice({
           <span className="mono">{model.key}</span>
         </span>
       }
-      description={misfit ?? `${KIND_WORDS[kindOf(model)]} · ${classOf(model.model)}`}
+      description={misfit ?? `${KIND_WORDS[kindOf(model)]} · ${model.modelName}`}
     />
   );
 }

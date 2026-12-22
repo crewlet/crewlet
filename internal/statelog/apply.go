@@ -71,6 +71,14 @@ type Fetcher interface {
 	// path. An error is "not known": it closes the run and never claims the loop
 	// level.
 	Pending(ctx context.Context) (uint64, error)
+
+	// ResumeAt has the next Fetch begin with the first record after `after` and go on
+	// in the log's order, whatever was delivered before it; what was is not delivered
+	// again behind it. Free where nothing was fetched since the consumer was placed there.
+	//
+	// FOR A COMPACTED LOG, whose loop can't tell a record that arrives late from a copy
+	// of one it applied ([Runner.unwind]).
+	ResumeAt(ctx context.Context, after uint64) error
 }
 
 // CheckpointLog is the log read BY POSITION and by instant, to verify the
@@ -1726,12 +1734,22 @@ func (r *Runner) Run(ctx context.Context) error {
 		// checkpoint, and deduplicated against another history's records at the
 		// same sequences, mixing two histories undetectably.
 		if doubts := r.doubted(); doubts != trusted {
-			failed := r.unwind(ctx, beside, tail, &buffer)
-			tail, trusted = nil, doubts
+			failed, unplaced := r.unwind(ctx, beside, tail, &buffer)
+			tail = nil
 			if failed != nil {
 				if stopped := r.faulted(ctx, sideBeside, failed); stopped != nil {
 					return stopped
 				}
+			}
+			if unplaced != nil {
+				// NOT TRUSTED YET, so the next pass asks again before it fetches.
+				if stopped := r.faulted(ctx, sideFetch, unplaced); stopped != nil {
+					return stopped
+				}
+			} else {
+				trusted = doubts
+			}
+			if failed != nil || unplaced != nil {
 				pause = r.backOff(ctx, pause)
 				continue
 			}

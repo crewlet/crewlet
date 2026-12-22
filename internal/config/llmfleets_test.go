@@ -81,17 +81,3 @@ func TestSuggestFleetKeyIsAValidFreeKey(t *testing.T) {
 		}
 	}
 }
-
-// The class a fleet holds one of comes from the model id, the id itself when
-// no family names it.
-func TestModelClass(t *testing.T) {
-	t.Parallel()
-	for model, want := range map[string]string{
-		"opus": "Claude Opus", "claude-sonnet-5": "Claude Sonnet", "claude-haiku-4-5": "Claude Haiku",
-		"gpt-5-codex": "GPT-5 Codex", "openrouter/qwen3": "openrouter/qwen3",
-	} {
-		if got := config.ModelClass(model); got != want {
-			t.Errorf("ModelClass(%q) = %q, want %q", model, got, want)
-		}
-	}
-}

@@ -158,6 +158,13 @@ func (l *suiteLog) Fetch(ctx context.Context, maxMessages, _ int, wait time.Dura
 	}
 }
 
+func (l *suiteLog) ResumeAt(_ context.Context, after uint64) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.next = after + 1
+	return nil
+}
+
 func (l *suiteLog) Pending(context.Context) (uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

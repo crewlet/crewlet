@@ -12,7 +12,6 @@ const fleet = (over: Partial<Fleet>): Fleet => ({
   key: "claude-opus",
   name: "Claude Opus",
   is_default: false,
-  class: "Claude Opus",
   harness: "claude-code",
   strategy: "balanced",
   threshold_points: 5,

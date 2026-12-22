@@ -1131,6 +1131,15 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 // frame is signed and stamped as every record on this log is.
 func publishTurns(t *testing.T, running *runningLog, node, day string, turns int) statelog.Result {
 	t.Helper()
+	res, err := askTurns(t.Context(), running, node, day, turns)
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
+	}
+	return res
+}
+
+// askTurns is [publishTurns] answering whatever the publisher did.
+func askTurns(ctx context.Context, running *runningLog, node, day string, turns int) (statelog.Result, error) {
 	opID := fmt.Sprintf("usage-test-%s-%s-%d", node, day, turns)
 	rec := usage.Record{
 		RecordEnvelope: usage.RecordEnvelope{OpID: opID, Writer: node,
@@ -1140,13 +1149,13 @@ func publishTurns(t *testing.T, running *runningLog, node, day string, turns int
 	}
 	body, err := rec.Encode()
 	if err != nil {
-		t.Fatalf("encode the seat-day: %v", err)
+		return statelog.Result{}, fmt.Errorf("encode the seat-day: %w", err)
 	}
 	env, err := usage.Domain{}.Envelope(body)
 	if err != nil {
-		t.Fatalf("read the seat-day's envelope: %v", err)
+		return statelog.Result{}, fmt.Errorf("read the seat-day's envelope: %w", err)
 	}
-	res, err := running.publisher.Publish(t.Context(), statelog.Request{
+	return running.publisher.Publish(ctx, statelog.Request{
 		Subject: env.Subject, Scope: env.Scope,
 		OpID:    opID,
 		Pattern: statelog.PatternAdditive,
@@ -1157,10 +1166,6 @@ func publishTurns(t *testing.T, running *runningLog, node, day string, turns int
 			return statelog.Decision{Payload: payload}, err
 		},
 	})
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
-	}
-	return res
 }
 
 // A REANCHOR OF THE USAGE LOG LETS TODAY'S SPEND MOVE AGAIN.

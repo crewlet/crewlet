@@ -64,14 +64,14 @@ func sealedNote(t *testing.T, wire *steerWire, req steer.Request) (steer.Request
 
 // ask scatters one note the way steer_turn does, signed on wire, and returns
 // every reply it believes.
-func ask(t *testing.T, q interface {
-	Ask(context.Context, string, []byte, int) ([][]byte, error)
-}, wire *steerWire, turnID string, want int) []steer.Reply {
+//
+// NO DEADLINE: the in-memory broker ends an ask for any number of replies once
+// every node serving the subject has answered or refused, so what comes back is
+// the whole fleet's answer. A deadline would only cut a slow node's off.
+func ask(t *testing.T, q *memory.Queue, wire *steerWire, turnID string) []steer.Reply {
 	t.Helper()
 	req, sealed := sealedNote(t, wire, founderNote(turnID))
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	replies, err := q.Ask(ctx, topics.SeatSteer, sealed, want)
+	replies, err := q.Ask(t.Context(), topics.SeatSteer, sealed, 0)
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
@@ -112,8 +112,8 @@ func steerClients(t *testing.T, n int) []*memory.Queue {
 
 // ONLY THE SEAT HOLDER ANSWERS A STEER.
 //
-// Two nodes serve the subject; one runs the turn. A scatter that waits out its
-// whole deadline (want 0) must collect exactly ONE reply — the running node's.
+// Two nodes serve the subject; one runs the turn. A scatter that hears both out
+// must collect exactly ONE reply — the running node's.
 // A second answer from a node that does not run the turn would be a node
 // claiming to have handed a note to a turn it cannot reach.
 func TestOnlyTheSeatHolderAnswersASteer(t *testing.T) {
@@ -126,7 +126,7 @@ func TestOnlyTheSeatHolderAnswersASteer(t *testing.T) {
 	box := steer.New()
 	running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
 
-	got := ask(t, other, idle.wire, "run-1", 0)
+	got := ask(t, other, idle.wire, "run-1")
 	if len(got) != 1 {
 		t.Fatalf("%d nodes answered for one running turn: %+v", len(got), got)
 	}
@@ -140,7 +140,7 @@ func TestOnlyTheSeatHolderAnswersASteer(t *testing.T) {
 	}
 	// NOBODY ANSWERS for a turn no node runs or remembers — which the tool
 	// reports as unknown, never as not running.
-	if got := ask(t, other, idle.wire, "run-unknown", 0); len(got) != 0 {
+	if got := ask(t, other, idle.wire, "run-unknown"); len(got) != 0 {
 		t.Errorf("a turn nobody runs was answered: %+v", got)
 	}
 }
@@ -387,7 +387,7 @@ func TestANoteUnderAnUnheldKeyIsAnsweredUnverified(t *testing.T) {
 	box := steer.New()
 	running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
 
-	got := ask(t, clients[2], asking.wire, "run-1", 0)
+	got := ask(t, clients[2], asking.wire, "run-1")
 	if len(got) != 1 || got[0].Unverified == nil || got[0].Status != "" || got[0].Agent != "" {
 		t.Fatalf("a note under an unheld key was answered %+v, want the running node "+
 			"alone saying it could not verify it", got)

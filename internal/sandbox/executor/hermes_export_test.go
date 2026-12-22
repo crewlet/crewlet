@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,9 @@ import (
 // HermesArchiveFormat is the layout a Hermes run packs its session in.
 const HermesArchiveFormat = hermesArchiveFormat
 
+// HermesFixtureTitle is the title of the captured fixtures' session.
+const HermesFixtureTitle = hermesFixtureTitle
+
 // HermesStandIn is a new directory holding a stand-in of Hermes 0.23.3's
 // launcher and of the modules the run's carry script reads, the box's managed
 // scope at system ([hermesLauncherStandIn]).
@@ -24,6 +29,21 @@ func HermesStandIn(t *testing.T, system string) string {
 	bin := t.TempDir()
 	hermesLauncherIn(t, bin, system)
 	return bin
+}
+
+// HermesHomeInBox makes a Hermes home in the box at p as a run's script leaves
+// it: `.hermes` in the home, the run's own path a link to it ([hermesOwnHome]),
+// which a box's later launch finds there.
+func HermesHomeInBox(t *testing.T, p Paths) {
+	t.Helper()
+	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(p.HermesHome(), p.HermesRunHome()); err != nil && !errors.Is(err, fs.ErrExist) {
+		t.Fatal(err)
+	}
 }
 
 // HermesModules is where each release that moved them keeps the modules a run

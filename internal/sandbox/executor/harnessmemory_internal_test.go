@@ -230,23 +230,23 @@ func memoryScopePaths(paths Paths) []string {
 
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
-// at the row's value: Qwen Code's system-tier settings, its defaults file and
-// the variables its wrapper unsets, Codex's `-c` command line, Copilot's and
-// Grok's command lines, Grok's settings file and Hermes's managed overlay. A
-// row's word for its layer is thus the launch's, not a claim beside it.
+// at the row's value: Qwen Code's system-tier settings and its defaults file,
+// Codex's `-c` command line, Copilot's and Grok's command lines, Grok's settings
+// file and Hermes's managed overlay. A row's word for its layer is thus the
+// launch's, not a claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture,
 // `--enable-memory` from copilotScript, `--memory-flush` from grokScript,
-// memory_v2.enabled from grokConfig, enableStructuredRecall or enableTeamMemory
-// from qwenSettings, or either variable from Qwen Code's Unset; write its
-// enableAutoSkill false; pin a switch at a layer its launch does not write.
+// memory_v2.enabled from grokConfig or enableManagedAutoMemory from
+// qwenSettings; write Qwen Code's enableAutoSkill false; pin a switch at a layer
+// its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
 	req := sandbox.RunRequest{Brief: "x", Model: "m"}
 	written := map[string]map[memoryLayer]map[string]string{
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true)),
-			layerDefaults: flatSettings(t, qwenDefaults()), layerEnv: harnessEnvironment(t, QwenCode{}, req, paths)},
+			layerDefaults: flatSettings(t, qwenDefaults())},
 		CodexName:   {layerCLIFlag: codexOverrides(codexServerFlags(t, req, paths))},
 		CopilotName: {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
 		HermesName:  {layerManaged: flatSettings(t, hermesOverlayOf(t))},
@@ -272,21 +272,6 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	if pins == 0 {
 		t.Fatal("no row pins a switch; the sweep reads nothing")
 	}
-}
-
-// harnessEnvironment is what h's wrapper does to the harness's environment
-// for req ([harnessSwitches]): each variable it unsets at "", then each it
-// pins at its value.
-func harnessEnvironment(t *testing.T, h Harness, req sandbox.RunRequest, paths Paths) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	for _, name := range h.Output(paths).Unset {
-		out[name] = ""
-	}
-	for _, p := range h.Pins(t.Context(), req, paths) {
-		out[p.Name] = p.Value
-	}
-	return out
 }
 
 // flatSettings is v as JSON, each leaf by its dotted key and its value as

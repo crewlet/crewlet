@@ -329,12 +329,11 @@ retention:
 
 Free text: a person, a team, a scheduler's name. The engine does not run your
 backups (`crewlet backup` is a node-client command because the coordination
-broker binds no socket), but the fleet can name who owns them in four places: `crewlet
+broker binds no socket), but the fleet can name who owns them in three places: `crewlet
 validate` warns whenever it is unset (under either `backup_floor`), and
 so does every start of every node in a `config_advisory` line; `crewlet retention
-status` names it in the backup term's remedy; the retention answer
-renders it; and **`crewlet backup`'s manifest records it**, which makes it
-durable evidence.
+status` names it in the backup term's remedy; and the retention answer
+carries it, which **Settings › Backups & retention** shows.
 
 ## The trim floor
 

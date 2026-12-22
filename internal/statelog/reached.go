@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -184,18 +185,18 @@ func (c *checkpoints) holds() bool {
 
 // unwind gives back to the broker every record this loop holds past the moment
 // it last trusted the log ([Runner.doubtLocked]): its own, the reorder buffer's,
-// and those waiting beside it once the transaction in flight there returns,
-// leaving the reached position at its checkpoint and answering its failure.
+// and those waiting beside it once the transaction in flight there returns, whose
+// failure is failed. The reached position goes back to the checkpoint; unplaced is a
+// compacted log's consumer that could not. Every loop begins here (loading the
+// checkpoint is a doubt).
 //
-// EVERYTHING: a verification vouches only up to the checkpoint's record, and the
-// top held record vouches for none below it. A restored log may hold other
-// records at the held sequences, dropped as redeliveries of kept ones and
-// mixing two histories' rows undetectably. The transaction beside is awaited,
-// as it cannot be called back and the verification compares the checkpoint it
-// leaves; a batch it had not taken goes back with the rest, which
+// EVERYTHING: the checkpoint's record vouches for none past it, and a restored log's
+// other records at the held sequences would be dropped as redeliveries, mixing two
+// histories' rows undetectably. The transaction beside is awaited, as it cannot be
+// called back; a batch it had not taken goes back too, which
 // [Runner.mayCommitBeside] keeps it from taking meanwhile.
 func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
-	buffer *reorderBuffer) error {
+	buffer *reorderBuffer) (failed, unplaced error) {
 
 	taken, failed := beside.settle()
 	back := slices.Concat(taken, held, buffer.held)
@@ -217,8 +218,19 @@ func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
 				"the checkpoint is compared with the log's before anything past it "+
 				"is applied")
 	}
+	if r.spec.Replay == ReplayCompacted {
+		// THE CONSUMER GOES BACK TO THE CHECKPOINT, never the records to the broker:
+		// it would deliver them behind newer ones already on their way. A strict loop
+		// waits at the hole that leaves. This one has none to see, so it would apply
+		// the newer ones, pass the late ones with its checkpoint and acknowledge them
+		// as copies of what it applied, their rows missing for good.
+		if err := r.fetch.ResumeAt(ctx, at.Seq); err != nil {
+			unplaced = fmt.Errorf("statelog: put %s's consumer back at %s: %w", r.spec.Name, at, err)
+		}
+		return failed, unplaced
+	}
 	r.giveBack(ctx, back)
-	return failed
+	return failed, nil
 }
 
 // giveBack hands each record back to the broker unconsumed ([Message.Release]).

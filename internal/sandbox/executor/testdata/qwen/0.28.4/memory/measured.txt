@@ -3,60 +3,38 @@
 # home, <ws> the working directory (<home>/workspace), <base> QWEN_CODE_MEMORY_BASE_DIR (<home>/.qwen-memory), <key>
 # the workspace's key.
 #
-# tier: the run's system tier a case ran under (qwenSettings with no MCP server, skill or hook) by its memory block,
-# managed memory on; a case with it off flips enableManagedAutoMemory. pinned is the one the run writes, its dream
-# and skill review left to Crewlet's defaults file beside it ({"memory":{"enableManagedAutoDream":true,
-# "enableAutoSkill":true,"autoSkillConfirm":false}}), present in its cases. Its case lines were measured under it
-# again on 0.28.4, each as before, and on 0.30.9 alike (no notebook_edit offered); its root lines under the tier
-# that held both off, which no prompt or catalog differs by: both run after the turn.
+# tier: the run's system tier a case ran under, by its memory block, managed memory on; a case with it off flips
+# enableManagedAutoMemory. The root lines ran under "stated", which states structured recall and team memory off, its
+# dream and skill review left to Crewlet's defaults file beside it: neither changes where the project's notes lie.
 tier	before	{"enableAutoSkill":false,"enableManagedAutoDream":false,"enableManagedAutoMemory":true}
-tier	pinned	{"enableManagedAutoMemory":true,"enableStructuredRecall":false,"enableTeamMemory":false}
+tier	stated	{"enableManagedAutoMemory":true,"enableStructuredRecall":false,"enableTeamMemory":false}
 #
-# case: the tier; managed memory; the helper's guard, run first as the run's script runs it (passed or refused; - not
-# run), Qwen Code run either way; what else the box or the harness's environment held; team where the main
-# request's prompt named team memory's directory, <ws>/.qwen/team-memory (no repository holds <ws>); the main
-# request's tools.
-case	before	on	-	-	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	before	off	-	-	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	before	on	-	QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 in the harness's environment	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	before	on	-	<ws>/.qwen/settings.json memory.enableStructuredRecall true	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	before	on	-	<home>/.qwen/settings.json memory.enableStructuredRecall true	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	before	on	-	<ws>/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	before	on	-	<ws>/.qwen/settings.json and <home>/.qwen/settings.json memory.enableStructuredRecall true, QWEN_CODE_MEMORY_STRUCTURED_RECALL=0 in the harness's environment	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	before	off	-	QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 in the harness's environment	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	before	on	-	QWEN_CODE_MEMORY_TEAM=1 in the harness's environment	team	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	before	on	-	<home>/.qwen/settings.json memory.enableStructuredRecall and enableTeamMemory true	team	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	before	on	-	<ws>/.qwen/settings.json memory.enableStructuredRecall and enableTeamMemory true	team	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	pinned	on	passed	<home>/.qwen/settings.json memory.enableStructuredRecall, enableTeamMemory and enableTeamMemorySync true	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	pinned	on	passed	<ws>/.qwen/settings.json memory.enableStructuredRecall, enableTeamMemory and enableTeamMemorySync true	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	pinned	on	passed	<ws>/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=0 and QWEN_CODE_MEMORY_TEAM=0	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	pinned	on	passed	<home>/.qwen/settings.json env.QWEN_CODE_MEMORY_STRUCTURED_RECALL "1", <ws>/.qwen/settings.json the key as the number 1	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	pinned	off	passed	<ws>/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 and QWEN_CODE_MEMORY_TEAM=1	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
-case	pinned	on	refused	<ws>/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 and QWEN_CODE_MEMORY_TEAM=1	team	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	pinned	on	refused	<home>/.qwen/settings.json env.QWEN_CODE_MEMORY_TEAM "1", <ws>/.qwen/settings.json env.QWEN_CODE_MEMORY_STRUCTURED_RECALL "1"	team	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	pinned	on	refused	<ws>/.env setting neither variable, <home>/.qwen/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
-case	pinned	on	refused	no <ws>/.env, <home>/.qwen/.env setting neither variable, <home>/.env QWEN_CODE_MEMORY_TEAM=1	team	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+# case: the tier; managed memory; what else the box or the harness's environment held; team where the main request's
+# prompt named team memory's directory, <ws>/.qwen/team-memory (no repository holds <ws>); the main request's tools.
+case	before	on	-	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+case	before	off	-	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+case	before	on	QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 in the harness's environment	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
+case	before	on	<ws>/.qwen/settings.json memory.enableStructuredRecall true	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
+case	before	on	<home>/.qwen/settings.json memory.enableStructuredRecall true	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
+case	before	on	<ws>/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1	-	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
+case	before	on	<ws>/.qwen/settings.json and <home>/.qwen/settings.json memory.enableStructuredRecall true, QWEN_CODE_MEMORY_STRUCTURED_RECALL=0 in the harness's environment	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+case	before	off	QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 in the harness's environment	-	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+case	before	on	QWEN_CODE_MEMORY_TEAM=1 in the harness's environment	team	edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+case	before	on	<home>/.qwen/settings.json memory.enableStructuredRecall and enableTeamMemory true	team	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
+case	before	on	<ws>/.qwen/settings.json memory.enableStructuredRecall and enableTeamMemory true	team	edit glob grep_search manage_memory notebook_edit read_file run_shell_command search_memory skill tool_call tool_search write_file
 #
 # root: where a case put the project's notes, the seat's own restored beforehand under <base>/projects/<key>/memory
-# with an index line of their own: the tier; managed memory; the guard (- where only the harness's environment held
-# the variable, which the guard does not read); what else the box or the harness's environment held; the project
-# memory directory the main request's prompt named, - for no memory prompt; read where its catalog held the seat's
-# index line, unread where it did not, - for no memory prompt. In every case with a memory prompt the stand-in's note,
+# with an index line of their own: the tier; managed memory; what else the box or the harness's environment held; the
+# project memory directory the main request's prompt named, - for no memory prompt; read where its catalog held the
+# seat's index line, unread where it did not, - for no memory prompt. In every case with a memory prompt the stand-in's note,
 # written where the prompt said, and the index the runtime rebuilt after it landed in that directory.
-root	pinned	on	passed	-	<base>/projects/<key>/memory	read
-root	pinned	on	-	QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment	<ws>/.qwen/memory	unread
-root	pinned	on	refused	<ws>/.qwen/settings.json env.QWEN_CODE_MEMORY_LOCAL "1"	<ws>/.qwen/memory	unread
-root	pinned	off	-	QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment	-	-
-root	pinned	on	passed	<ws>/.qwen/memory holding notes of its own	<base>/projects/<key>/memory	read
+root	stated	on	-	<base>/projects/<key>/memory	read
+root	stated	on	QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment	<ws>/.qwen/memory	unread
+root	stated	on	<ws>/.qwen/settings.json env.QWEN_CODE_MEMORY_LOCAL "1"	<ws>/.qwen/memory	unread
+root	stated	off	QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment	-	-
+root	stated	on	<ws>/.qwen/memory holding notes of its own	<base>/projects/<key>/memory	read
 # The last case's prompt catalogued only the run's two indexes, and its recall's selector was offered the seat's note
 # and the working directory's alike (it picked none).
-#
-# guard: what the guard said of each case it refused, by the case's held column (exit 3; the run is not started).
-guard	<ws>/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1 and QWEN_CODE_MEMORY_TEAM=1	crewlet: Qwen Code would start with memory on that the run keeps off: <ws>/.env's QWEN_CODE_MEMORY_STRUCTURED_RECALL is "1", which turns on its structured recall over the run's settings, with memory tools and a memory prompt of its own; <ws>/.env's QWEN_CODE_MEMORY_TEAM is "1", which turns on its team memory over the run's settings, kept in .qwen/team-memory at the root of the repository holding the working directory, else in the working directory. Remove the entry. The run was not started.
-guard	<home>/.qwen/settings.json env.QWEN_CODE_MEMORY_TEAM "1", <ws>/.qwen/settings.json env.QWEN_CODE_MEMORY_STRUCTURED_RECALL "1"	crewlet: Qwen Code would start with memory on that the run keeps off: <ws>/.qwen/settings.json's env.QWEN_CODE_MEMORY_STRUCTURED_RECALL is "1", which turns on its structured recall over the run's settings, with memory tools and a memory prompt of its own; <home>/.qwen/settings.json's env.QWEN_CODE_MEMORY_TEAM is "1", which turns on its team memory over the run's settings, kept in .qwen/team-memory at the root of the repository holding the working directory, else in the working directory. Remove the entry. The run was not started.
-guard	<ws>/.env setting neither variable, <home>/.qwen/.env QWEN_CODE_MEMORY_STRUCTURED_RECALL=1	crewlet: Qwen Code would start with memory on that the run keeps off: <home>/.qwen/.env's QWEN_CODE_MEMORY_STRUCTURED_RECALL is "1", which turns on its structured recall over the run's settings, with memory tools and a memory prompt of its own. Remove the entry. The run was not started.
-guard	no <ws>/.env, <home>/.qwen/.env setting neither variable, <home>/.env QWEN_CODE_MEMORY_TEAM=1	crewlet: Qwen Code would start with memory on that the run keeps off: <home>/.env's QWEN_CODE_MEMORY_TEAM is "1", which turns on its team memory over the run's settings, kept in .qwen/team-memory at the root of the repository holding the working directory, else in the working directory. Remove the entry. The run was not started.
-guard	<ws>/.qwen/settings.json env.QWEN_CODE_MEMORY_LOCAL "1"	crewlet: Qwen Code would start with memory on that the run keeps off: <ws>/.qwen/settings.json's env.QWEN_CODE_MEMORY_LOCAL is "1", which turns on its local memory, which keeps and reads the project's notes in the working directory's .qwen/memory in place of the run's. Remove the entry. The run was not started.
 #
 # Behind tool_search (memory on and off): agent autofix_pr cron_create cron_delete cron_list enter_worktree
 # exit_worktree get_goal list_agents loop_wakeup monitor read_mcp_resource record_artifact report_findings
