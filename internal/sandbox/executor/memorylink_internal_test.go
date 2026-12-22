@@ -934,3 +934,59 @@ func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 		}
 	}
 }
+
+// A LISTING ENDS AS A WHOLE ONE ONLY WHERE IT HOLDS EVERY FILE, however many
+// there are, under every shell and busybox's own tools. The stack's limit sets
+// how long a command may be, so at its least a few thousand files are past it.
+//
+// Mutation, red: hand the script its files with find's own -exec.
+func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
+	t.Parallel()
+	const files = 6000
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	for i := range files {
+		put(t, filepath.Join(paths.Home, "notes"), "a-note-the-seat-keeps-"+strconv.Itoa(i)+".md", "")
+	}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
+	for _, sh := range boxShellsAndTools(t) {
+		argv := append([]string{"sh", "-c", `ulimit -s 512; exec "$@"`, "_"}, sh.argv...)
+		read, err := listMemory(t.Context(), underShellBox{Sandbox: box, argv: argv}, paths, row, nil, nil)
+		if err != nil || len(read.files) != files && len(read.unlisted) == 0 {
+			t.Errorf("%s: the listing ended whole with %d files of %d (%v)", sh.name, len(read.files), files, err)
+		}
+		if len(read.files) != files {
+			t.Errorf("%s: the listing holds %d files, want %d", sh.name, len(read.files), files)
+		}
+	}
+}
+
+// A BOX WITH NO xargs LOSES NOTHING OF THE SEAT'S: its listing hands no file
+// over, so a take names each scope unlisted and changes nothing, and a launch
+// goes on, restoring nothing where it could not read what stands there.
+//
+// Mutation, red: end a scope whose files were not handed over.
+func TestABoxWithNoXargsLosesNothingOfTheSeats(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box, mem := storesBox(t), s.memory()
+			first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+			without := underShellBox{Sandbox: box, argv: []string{"sh", "-c", `xargs() { return 127; }; eval "$2"`, "sh"}}
+			take, err := s.runner.TakeMemory(t.Context(), without, nil, nil)
+			if why := leftByPath(take)[s.scope.stored()]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftUnlisted {
+				t.Errorf("the take changes %v and names the scope %q (%v), want none and %q", keysOf(changesByPath(take)), why, err,
+					executorkeep.LeftUnlisted)
+			}
+			if slices.ContainsFunc(s.row.Scopes, func(sc memoryScope) bool { return sc.Shared }) {
+				return // its clear fails the launch, which shows it no owner
+			}
+			launchMemory(t, s.runner, without, mem, sandbox.MemorySetup{From: first})
+			if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
+				t.Errorf("the take after that box's launch changes %v (%v), want none", keysOf(changesByPath(take)), err)
+			}
+		})
+	}
+}

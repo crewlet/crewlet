@@ -427,7 +427,7 @@ func memoryPart(out, part string) (cut, shell string) {
 // so is every scope of a missing root, unless what is above hides it
 // ([memoryReached]). Whatever a run left at out, in within, is removed first.
 func memoryListCommand(root, within, out string, scopes []memoryListScope, each string) string {
-	q, piece := shellword.Quote, out+".part"
+	q, piece, tmp := shellword.Quote, out+".part", memoryListTmp(out)
 	ends, reached := "", ""
 	for _, s := range scopes {
 		if s.parent != "" {
@@ -441,19 +441,19 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 	}
 	bounded, part := memoryPart(out, piece)
-	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + memoryFew() + part + clearLaunchFiles(within, out, piece) +
-		`; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
+	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + memoryFew() + part + memoryFiles(tmp) + `each=` + q(each) + `; ` + clearLaunchFiles(within, out, piece, tmp) +
+		`; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
 		q(root) + ` 2>/dev/null || { ` + reached + `printf '%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
 	find := func(s memoryListScope) string {
 		if s.enter {
-			return `find -H `
+			return `-H `
 		}
-		return `find `
+		return ``
 	}
 	for _, s := range scopes {
 		if s.parent != "" {
-			cmd += `; { if [ -d ` + q(s.parent) + ` ]; then ` + find(s) + q(s.parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
-				q(s.key) + ` -exec printf 'S%s\0' {} +; fi && printf 'D%s\0' ` + q(s.stored) + `; }` + bounded + `part ""`
+			cmd += `; { if [ -d ` + q(s.parent) + ` ]; then files 'shift; printf "S%s\0" "$@"' ` + find(s) + q(s.parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
+				q(s.key) + `; fi && printf 'D%s\0' ` + q(s.stored) + `; }` + bounded + `part ""`
 		}
 	}
 	for _, s := range scopes {
@@ -462,19 +462,19 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		// WHAT IS AT NO DIRECTORY has no end where the scope is a link to one
 		// entered, or something above hides it ([memoryListScope]).
-		linked, few, missing := `find `+q(s.dir)+` -exec sh -c `+q(each)+` _ {} +`, ``, ``
+		linked, few, missing := `files "$each" `+q(s.dir)+` -prune`, ``, ``
 		if s.enter {
 			linked, few = `false`, `{ [ ! -L `+q(s.dir)+` ] || few `+q(s.dir)+`; } && `
 		}
 		if s.above {
 			missing = `; else reached ` + q(s.dir)
 		}
-		list := `if [ -d ` + q(s.dir) + ` ]; then ` + few + find(s) + q(s.dir) + ` ! -type d -exec sh -c ` + q(each) +
-			` _ {} +; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
+		list := `if [ -d ` + q(s.dir) + ` ]; then ` + few + `files "$each" ` + find(s) + q(s.dir) + ` ! -type d` +
+			`; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
 		if s.file {
-			// A FILE SCOPE IS ITS ONE PATH, never walked: each reads what stands
-			// there, a directory or a link as no file.
-			list = `if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then sh -c ` + q(each) + ` _ ` + q(s.dir) +
+			// A FILE SCOPE IS ITS ONE PATH, never walked: what stands there is
+			// read, a directory or a link as no file.
+			list = `if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then files "$each" ` + q(s.dir) + ` -prune` +
 				missing + `; fi`
 		}
 		list = `{ ` + list + ` && printf 'E%s\0' ` + q(s.stored) + `; }` + bounded + `part ` + q(s.dir)
@@ -483,8 +483,11 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		cmd += "; " + list
 	}
-	return cmd + `; rm -f -- ` + q(piece)
+	return cmd + `; rm -rf -- ` + q(piece) + ` ` + q(tmp)
 }
+
+// memoryListTmp is the directory the listing out is written with ([memoryListEach]).
+func memoryListTmp(out string) string { return out + ".d" }
 
 // memoryInCheckout is a test that the scope at abs lies in a checkout under
 // the box's workspace, a directory between the two holding a `.git`, and ""
@@ -530,7 +533,17 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
 	return out
 }
 
-// memoryListEach is the listing's script over the files it is handed: `F`,
+// memoryFiles is the shell function `files`: a listing's script, its first
+// argument, over what find prints of the rest, with tmp, a directory of the
+// listing's own, its own first argument. It fails where a file was not handed
+// over ([shellword.OverFound]), so a listing that misses one never ends whole. A
+// path too long for a batch fails its scope: no program opens a path that long
+// by its name, and no record could hold it.
+func memoryFiles(tmp string) string {
+	return `files() { e=$1; shift; ` + shellword.OverFound(`find "$@" -print0`, `sh -c "$e" _ `+shellword.Quote(tmp)) + `; }; `
+}
+
+// memoryListEach is the listing's script over the files [memoryFiles] hands it: `F`,
 // its path, its size and its bytes for a regular file within the per-file
 // bound, `X` for `F` where its owner's executable bit is set; `B` and its
 // path for one past it; `L` and its path for a link, anything else, never
@@ -539,7 +552,7 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
 // never `[ -x ]`, which says no on a noexec mount and so would drop it.
 func memoryListEach() string {
 	limit := int64(executorkeep.HarnessFileMaxBytes)
-	return `for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
+	return `shift; for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
 		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$f"; ` +
 		`elif ` + sizeWithin("n", limit) + `; then k=F; [ -z "$(find "$f" -prune -perm -100)" ] || k=X; ` +
 		`printf "$k"'%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
@@ -556,7 +569,7 @@ const memorySkillHeadBytes = 4000 * 4
 // its path for a link, `B` for every other file, named and never read.
 func memoryNameEach() string {
 	limit := int64(memorySkillHeadBytes)
-	return `for f; do if [ -L "$f" ]; then printf 'L%s\0' "$f"; continue; fi; case ${f##*/} in ` + executorkeep.SkillFile + `) ;; *) printf 'B%s\0' "$f"; continue;; esac; ` +
+	return `shift; for f; do if [ -L "$f" ]; then printf 'L%s\0' "$f"; continue; fi; case ${f##*/} in ` + executorkeep.SkillFile + `) ;; *) printf 'B%s\0' "$f"; continue;; esac; ` +
 		`if [ ! -f "$f" ]; then printf 'B%s\0' "$f"; continue; fi; ` +
 		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then n=` +
 		strconv.FormatInt(limit, 10) + `; elif ` + sizeWithin("n", limit) + `; then :; else printf 'B%s\0' "$f"; ` +
@@ -1146,8 +1159,8 @@ const memorySetupReadMaxBytes = 2 * 2 * memoryListingMaxBytes
 // one, read in one listing; a file it is not, or missing, is not in it.
 func readSetupFiles(ctx context.Context, box sandbox.Sandbox, paths Paths, dir string,
 	files []string) (map[string]setupFile, error) {
-	q, out, each := shellword.Quote, paths.memorySetupRead(), memoryListEach()
-	cmds := []string{clearLaunchFiles(paths.WorkDir(), out) + "; mkdir -p -- " + q(path.Dir(out)) + " && : > " + q(out)}
+	q, out, tmp := shellword.Quote, paths.memorySetupRead(), memoryListTmp(paths.memorySetupRead())
+	cmds := []string{clearLaunchFiles(paths.WorkDir(), out, tmp) + "; mkdir -p -- " + q(tmp) + " && : > " + q(out)}
 	for len(files) > 0 {
 		n, size := 0, 0
 		for ; n < len(files) && (n == 0 || size+len(files[n]) < memoryCommandBytes); n++ {
@@ -1157,11 +1170,12 @@ func readSetupFiles(ctx context.Context, box sandbox.Sandbox, paths Paths, dir s
 		for i, f := range files[:n] {
 			args[i] = q(f)
 		}
-		cmds = append(cmds, `{ cd -- `+q(dir)+` 2>/dev/null || exit 0; LC_ALL=C sh -c `+q(each)+` _ `+
-			strings.Join(args, " ")+` >> `+q(out)+`; }`)
+		// find fails for a file that is missing, which has no record.
+		cmds = append(cmds, `{ cd -- `+q(dir)+` 2>/dev/null || exit 0; LC_ALL=C; export LC_ALL; `+memoryFiles(tmp)+`files `+
+			q(memoryListEach())+` `+strings.Join(args, " ")+` -prune >> `+q(out)+` 2>/dev/null; :; }`)
 		files = files[n:]
 	}
-	for _, cmd := range cmds {
+	for _, cmd := range append(cmds, "rm -rf -- "+q(tmp)) {
 		if err := execOK(ctx, box, cmd, "reading the box's setup files"); err != nil {
 			return nil, err
 		}
