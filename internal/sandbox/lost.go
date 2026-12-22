@@ -149,6 +149,8 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	var (
 		result Result
 		read   bool
+		// unread is why nothing was read of its box.
+		unread = errors.New(loss.Cause.Why())
 	)
 	if loss.Cause.LeavesBox() {
 		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
@@ -170,10 +172,18 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, ErrBoxHostSilent), !verdict.givenUp:
 			return nil, c.collectFailedAt(ctx, run, err, verdict)
 		default:
+			unread = err
 			log.WarnContext(ctx, "sandbox_lost_run_unread", "turn_id", run.TurnID,
 				"launch_id", run.LaunchID, "error", err.Error(),
 				"detail", "what the lost job did could not be read off its box, so its spend "+
 					"is not charged; its round is carried on all the same")
+		}
+	}
+	if !read {
+		// WHAT IT CHANGED OF ITS HARNESS'S MEMORY IS NAMED before the relaunch
+		// replaces the launch's record ([Coordinator.memoryUnread]).
+		if err := c.memoryUnread(ctx, run, fmt.Errorf("the lost run's box was not read: %w", unread)); err != nil {
+			return nil, c.collectFailed(ctx, run, err)
 		}
 	}
 	// ITS CALLS STILL IN FLIGHT, waited for on the run's log before the round

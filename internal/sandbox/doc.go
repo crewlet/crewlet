@@ -267,8 +267,8 @@
 // # Box read budget
 //
 // [BoxReadBudget] allows for all the read may do: a slow host is not a stopped
-// one. The harness's memory is taken BEFORE the session, whose slow take left it
-// no time, and never from the session's ([Coordinator.memoryContext]).
+// one. The harness's memory is taken BEFORE the session, never on its time
+// ([Coordinator.memoryContext]); an older asker's wait counts less of it.
 //
 // # Collection failures
 //

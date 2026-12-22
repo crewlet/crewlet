@@ -1042,8 +1042,8 @@ type FakeRunner struct {
 	Thread ThreadTraits
 
 	// Memory, when set, is the harness memory a read takes of a job's box
-	// ([FakeRunner.TakeMemory]), keeping its stores in room; unset, a take
-	// finds nothing.
+	// ([FakeRunner.TakeMemory]), keeping its stores in room; unset, the
+	// harness carries no memory.
 	Memory func(ctx context.Context, box Sandbox, room MemoryRoom) MemoryTake
 
 	// Fresh is what [FakeRunner.StartsFresh] answers: the harness this fake
@@ -1528,6 +1528,19 @@ func (r *FakeRunner) PassMark(context.Context, Sandbox, RunHandle) (PassMark, bo
 		return PassMark{}, false, nil
 	}
 	return *r.finishes, true, nil
+}
+
+// FakeMemoryPlace is the one directory a [FakeRunner] with Memory keeps the
+// seat's memory in.
+const FakeMemoryPlace = "memory"
+
+// MemoryPlaces is [FakeMemoryPlace] for a harness whose memory is carried
+// ([FakeRunner.Memory]), and nothing for one that has none ([MemoryTaker]).
+func (r *FakeRunner) MemoryPlaces() []string {
+	if r.Memory == nil {
+		return nil
+	}
+	return []string{FakeMemoryPlace}
 }
 
 // Poll reports the job ended once [FakeRunner.Finish] has been called — or,

@@ -221,6 +221,38 @@ var runCases = []fleetCase{{
 		}
 	},
 }, {
+	// A WRITE UNDER A CONTEXT THAT HAS ENDED LANDS NOTHING and asks no decision,
+	// in every backend: one that let it land would hide, from every test over
+	// it, a teardown that writes under the context of what it tears down.
+	name: "a write under an ended context lands nothing",
+	fn: func(h *fleetHarness) {
+		h.createRun("turn-1", `{"status":"running"}`)
+		ctx, cancel := context.WithCancel(h.ctx)
+		cancel()
+		if created, err := h.f.CreateSandboxRun(ctx, "turn-2", []byte(`{}`), nil); created ||
+			!errors.Is(err, coord.ErrUnavailable) {
+			h.t.Errorf("CreateSandboxRun = %v, %v, want nothing and coord.ErrUnavailable", created, err)
+		}
+		if _, changed, err := h.f.MutateSandboxRun(ctx, "turn-1", func(coord.Record) (coord.SandboxRunChange, error) {
+			h.t.Error("a change under an ended context was decided")
+			return coord.SandboxRunChange{Put: []byte(`{}`)}, nil
+		}); changed || !errors.Is(err, coord.ErrUnavailable) {
+			h.t.Errorf("MutateSandboxRun = %v, %v, want nothing and coord.ErrUnavailable", changed, err)
+		}
+		if _, changed, err := h.f.MutateSandboxRunPart(ctx, "turn-1", coord.RunLog, func(coord.Record, bool) ([]byte, error) {
+			h.t.Error("a part's change under an ended context was decided")
+			return []byte(`{}`), nil
+		}); changed || !errors.Is(err, coord.ErrUnavailable) {
+			h.t.Errorf("MutateSandboxRunPart = %v, %v, want nothing and coord.ErrUnavailable", changed, err)
+		}
+		if _, found := h.run("turn-2"); found {
+			h.t.Error("the refused create left a run")
+		}
+		if record, _ := h.run("turn-1"); string(record.Value) != `{"status":"running"}` {
+			h.t.Errorf("the refused change left %s", record.Value)
+		}
+	},
+}, {
 	// A DECISION IS TAKEN ON WHAT THE LAST WRITE LEFT. Every mutation on a
 	// run is a conditional flip whose condition is one of the run's OWN
 	// fields — the at-most-once tail claim above all — so the record a

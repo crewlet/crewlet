@@ -460,14 +460,15 @@ func boxLoginPath(box Sandbox, rel string) string {
 // runs no setup and resumes the previous job's session, which holds that job's
 // lines, so it also carries what prior's job and those before it handed the box
 // ([PriorBox.Handed]). It is "" where none can be kept: a company that keeps no
-// session ([Coordinator.capturing]), or, logged and refusing every capture of the
+// session ([Coordinator.capturing]) of a harness whose memory is not taken
+// either ([Coordinator.takesMemory]), or, logged and refusing every capture of the
 // job rather than one scrubbed of less, a continued box whose record says nothing
 // of its set or holds a seal this node cannot open, secrets past
 // [MaxHandedBytes], or a keyring that cannot seal.
 func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map[string]string,
 	prior PriorBox, continues bool, renewed HandedSecrets) string {
 
-	if !c.capturing() {
+	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
 		return ""
 	}
 	handed := handedSecrets(req, env).union(renewed)
@@ -488,7 +489,7 @@ func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map
 	}
 	log.WarnContext(ctx, "executor_session_scrub_unsealed", "turn_id", req.Turn.TurnID, "error", err.Error(),
 		"detail", "the secrets the launch handed its box could not be kept for its session's scrub, so no "+
-			"capture of this job is kept")
+			"capture of this job is kept, nor what it changes of its harness's memory")
 	return ""
 }
 

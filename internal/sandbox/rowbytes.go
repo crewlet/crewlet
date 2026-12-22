@@ -112,8 +112,8 @@ const (
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
 	// ([PendingRun.MemoryAuthors], [PendingRun.MemoryLeftOut],
-	// [LaunchRecord.MemoryLaunch]), moved out of the room a later build adds
-	// keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
+	// [LaunchRecord.MemoryLaunch], [LaunchRecord.MemoryTaken]), moved out of the
+	// room a later build adds keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
 	// and executorkeep.TurnMoreAuthorsMax hashes past them,
 	// executorkeep.LeftOutNamedMax paths at their bound in the byte that
 	// escapes the most, and a digest, which TestARunsMemoryFieldsFitTheirFigure
