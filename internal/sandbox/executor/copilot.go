@@ -779,8 +779,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if err != nil {
 		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
 	}
-	listed, err := copilottrust.Folders(login)
-	if err != nil {
+	if _, err = copilottrust.Folders(login); err != nil {
 		return "", fmt.Errorf("executor: Copilot's config %s %w", paths.CopilotConfig(), err)
 	}
 	if len(login) == 0 {
@@ -802,7 +801,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// THE HELPER SETS THE FOLDERS COPILOT TRUSTS, where it reads the checkout's
 	// config; a box without it starts in no checkout and trusts none.
 	if helperErr != nil {
-		if err = copilotTrustUnhelped(ctx, box, paths, login, listed, req.Placement == sandbox.Direct); err != nil {
+		if err = copilotTrustUnhelped(ctx, box, paths, login, req.Placement == sandbox.Direct); err != nil {
 			return "", err
 		}
 	}

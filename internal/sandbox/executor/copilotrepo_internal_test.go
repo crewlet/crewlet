@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -439,6 +440,124 @@ func (r *lockRig) waits() (<-chan struct{}, func(cmd string) string) {
 	}()
 	poll := "sleep " + heldLockPoll + ";"
 	return waits, func(cmd string) string { return strings.ReplaceAll(cmd, poll, "echo > "+at+"; "+poll) }
+}
+
+// unhelpedBox is a box no note helper is built for, whose every command goes through
+// before first.
+type unhelpedBox struct {
+	noHelperBox
+	before func(cmd string) string
+}
+
+func (b unhelpedBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	return b.noHelperBox.Exec(ctx, b.before(cmd), opts)
+}
+
+// unhelped is a box no note helper is built for whose Copilot trusts a folder of its
+// workspace, a launch's write of its config with before seeing each command, the
+// config.json, and what that reads as under a sign-in, the folder in it or not.
+func unhelped(t *testing.T) (launch func(before func(string) string) error, file string, reads func(token string, listed bool) string) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	paths := PathsFor(box)
+	file = paths.CopilotConfig()
+	reads = func(token string, listed bool) string {
+		folder := ""
+		if listed {
+			folder = `"` + sandbox.Workspace(paths.Home) + `/app"`
+		}
+		return `{"copilotTokens":"` + token + `","trustedFolders":[` + folder + `]}`
+	}
+	putAt(t, file, reads("stale", true))
+	runner := Copilot{policy: copilotPolicy{file: box.Home() + "/no-policy.json", owner: os.Getuid()}}
+	return func(before func(string) string) error {
+		_, err := runner.WriteConfig(t.Context(), unhelpedBox{noHelperBox{asHomeBox(box)}, before},
+			sandbox.RunRequest{Placement: sandbox.Container}, Session{}, paths)
+		return err
+	}, file, reads
+}
+
+// A SIGN-IN REFRESHED AS A START WITH NO NOTE HELPER DECIDES ITS FOLDERS IS KEPT: the
+// start reads the file again and decides anew, five times at most, and then fails
+// naming the file, which still holds the newest sign-in. No lock is left.
+//
+// Mutations, each red: write what the first read made; leave out the bound's error;
+// keep the lock.
+func TestASignInRefreshedAsAnUnhelpedStartDecidesIsKept(t *testing.T) {
+	t.Parallel()
+	for refreshes, sets := range map[int]bool{0: true, copilotTrustTries - 1: true, copilotTrustTries: false} {
+		launch, file, reads := unhelped(t)
+		asked, token := 0, "stale"
+		err := launch(func(cmd string) string {
+			if strings.Contains(cmd, "printf 'shared") { // the start has read the file, and asks of its folders
+				if asked++; asked <= refreshes {
+					token = "refreshed-" + strconv.Itoa(asked)
+					putAt(t, file, reads(token, true))
+				}
+			}
+			return cmd
+		})
+		if sets && err != nil || !sets && (err == nil || !strings.Contains(err.Error(), file)) {
+			t.Errorf("after %d refreshes the start answered %v, want it done: %t, else a refusal naming %s", refreshes, err, sets, file)
+		}
+		if got, want := readAt(file), reads(token, !sets); got != want {
+			t.Errorf("after %d refreshes the file reads %s, want %s", refreshes, got, want)
+		}
+		if left, err := filepath.Glob(file + heldShared + "*"); err != nil || len(left) > 0 {
+			t.Errorf("after %d refreshes the lock left %v (%v)", refreshes, left, err)
+		}
+	}
+}
+
+// A START WITH NO NOTE HELPER WAITS FOR THE FILE'S LOCK TOO, and looks at the file
+// once it has it: what the run that held the lock wrote stays.
+//
+// Mutations, each red: write without the lock; look before it is had.
+func TestAnUnhelpedStartWaitsForTheFilesLock(t *testing.T) {
+	t.Parallel()
+	launch, file, reads := unhelped(t)
+	r := newLockRig(t, "")
+	r.k = file + heldShared
+	held, release := r.fifo("held"), r.fifo("release")
+	_, stderr, holder := r.take("", "echo > "+shellword.Quote(held)+"; read -r x < "+shellword.Quote(release))
+	select {
+	case <-said(held):
+	case err := <-holder:
+		t.Fatalf("the hold did not take the lock: %v\n%s", err, stderr)
+	}
+	waits, saying := r.waits()
+	done := make(chan error, 1)
+	go func() { done <- launch(saying) }()
+	select {
+	case <-waits:
+	case err := <-done:
+		t.Errorf("the start did not wait for the lock (%v)", err)
+		done <- err
+	}
+	if got, want := readAt(file), reads("stale", true); got != want {
+		t.Errorf("under another's lock the file became %s, want %s", got, want)
+	}
+	putAt(t, file, reads("refreshed", true))
+	if err := os.WriteFile(release, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-holder; err != nil {
+		t.Errorf("the hold failed: %v\n%s", err, stderr)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("the start that waited failed: %v", err)
+	}
+	if got, want := readAt(file), reads("refreshed", false); got != want {
+		t.Errorf("the start leaves the file %s, want %s", got, want)
+	}
 }
 
 // WHERE A DIRECTORY TAKES NO NEW FILE THE LOCK'S SHELL SAYS SO AT ONCE, rather than
