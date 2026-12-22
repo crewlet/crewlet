@@ -548,6 +548,7 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexRequestsRead(paths))
+	b.WriteString(codexAskedRead(paths))
 	b.WriteString(codexShells(paths))
 	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
 	b.WriteString(recordsRead())
@@ -567,8 +568,9 @@ const codexFrameLog = "tungstenite=error"
 // sends again, a sub-agent's too, which nothing else states: its core's where a
 // reply was cut off (but a compaction's of its own making, [codexResentNotice]),
 // and its HTTP client's where the connection broke before one, by `is_connect`
-// alone, since its line of one answered holds the answer's headers; and each
-// request over ([codexStep]). None holds a request's headers or body (its source).
+// alone, since its line of one answered holds the answer's headers; each request
+// over ([codexStep]), and each one's tokens ([codexRequestLog]). None holds a
+// request's headers or body (its source).
 //
 // It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
 // opens a record; codexRetryRecord matches any above, which never leave the box;
@@ -576,12 +578,13 @@ const codexFrameLog = "tungstenite=error"
 // codexRefusedLine the core's of one refused, which bills nothing. On 0.171.0.
 const (
 	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug," +
-		"codex_core::post_sampling_token_estimate=trace"
+		"codex_core::post_sampling_token_estimate=trace," + codexRequestLog
 	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
 	codexLogUnformed = "the server's log was not in the expected form"
-	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\)"\|` + codexStepOpens
-	codexStepOpens   = `"message":"post sampling token estimate"`
-	codexLostLine    = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
+	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\)"\|` +
+		codexStepOpens
+	codexStepOpens = `"message":"post sampling token estimate"`
+	codexLostLine  = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
 		`.*"target":"codex_core::responses_retry"` +
 		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
 	codexRefusedLine = `"\(sampling\|compact\)_error":"[^"]*status:* [0-9]`

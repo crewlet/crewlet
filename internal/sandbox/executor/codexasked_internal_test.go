@@ -1,0 +1,119 @@
+package executor
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+)
+
+const (
+	askedRoot   = "01a29ca5-faac-75d3-bf6c-1040af96c113"
+	askedMemory = "01a29ca5-fc3e-7961-b107-0fd21a8ea7f7"
+	askedSub    = "01a29ca5-0000-7961-b107-0fd21a8ea7f7"
+)
+
+// codexTelemetry is a line of the app-server's log as Codex 0.171.0 writes one
+// of its telemetry's: an event of thread's on model, its own keys fields.
+func codexTelemetry(target, event, fields, thread, model string) string {
+	return `{"timestamp":"2026-12-22T07:27:33.257035Z","level":"INFO","fields":{"event.name":"codex.` + event + `",` + fields +
+		`,"event.timestamp":"2026-12-22T07:27:33.257Z","conversation.id":"` + thread + `","app.version":"0.171.0",` +
+		`"originator":"codex_exec","terminal.type":"unknown","model":"` + model + `","slug":"` + model + `"},"target":"` + target + `"}`
+}
+
+// codexAnsweredAt is a reply's line, its tokens the input and output given,
+// and a tenth of the input cached.
+func codexAnsweredAt(target, thread, model string, in, out int) string {
+	return codexTelemetry(target, "sse_event", fmt.Sprintf(`"event.kind":"response.completed","input_token_count":"%d",`+
+		`"output_token_count":"%d","cached_token_count":%d,"cache_write_token_count":0,"reasoning_token_count":1,`+
+		`"tool_token_count":"%d","ttft_ms":0,"model_reasoning_effort":"low"`, in, out, in/10, in+out), thread, model)
+}
+
+// codexAcceptedAt is a request's line, its answer's status given.
+func codexAcceptedAt(thread, model string, status int) string {
+	return codexTelemetry("codex_otel.trace_safe", "api_request", fmt.Sprintf(`"duration_ms":"12",`+
+		`"http.response.status_code":%d,"attempt":0,"auth.header_attached":true,"endpoint":"/responses",`+
+		`"auth.env_openai_api_key_present":false,"auth.request_id":"req-private"`, status), thread, model)
+}
+
+// recordedReply is the rollout line of the reply [codexAnsweredAt] logs.
+func recordedReply(n int, thread, turn, root string, in, out int) string {
+	return fmt.Sprintf(`{"type":"`+codexRolloutEvent+`","line":{"timestamp":"t","ordinal":%d,"type":"token_usage_record",`+
+		`"payload":{"thread_id":%q,"turn_id":%q,"root_turn_id":%q,"response_id":"r%d","usage":{"input_tokens":%[6]d,`+
+		`"cached_input_tokens":%[7]d,"cache_write_input_tokens":0,"output_tokens":%[8]d,"reasoning_output_tokens":1,`+
+		`"total_tokens":%[9]d},"turn_token_usage":{"input_tokens":%[6]d,"cached_input_tokens":%[7]d,"output_tokens":%[8]d}}}}`,
+		n, thread, turn, root, n, in, in/10, out, in+out)
+}
+
+// A CODEX RUN IS CHARGED WHAT ITS MEMORY SPENT, which no rollout records: each
+// reply its server logged and no rollout does, once, though the first of the
+// memory's two passes asks under the run's own thread, and may ask the run's own
+// model. The run's own replies and its sub-agents' are charged once, by their
+// rollouts. A request of the memory's left unanswered marks the figure cut; a
+// refused one, and the warm-up Codex sends on the run's thread, do not.
+//
+// Mutations, each red: charge every logged reply, or the ones logged for a
+// second telemetry target; tell the memory's by its thread alone; mark a
+// refused request, or the run's own warm-up; or mark none.
+func TestACodexRunIsChargedWhatItsMemorySpent(t *testing.T) {
+	t.Parallel()
+	const safe, private = "codex_otel.trace_safe", "codex_otel.log_only"
+	warmUp := codexTelemetry(safe, "websocket_request", `"duration_ms":"3","success":"true"`, askedRoot, "gpt-run")
+	run := []string{codexAcceptedAt(askedRoot, "gpt-run", 200), codexAnsweredAt(safe, askedRoot, "gpt-run", 100, 10),
+		codexAcceptedAt(askedSub, "gpt-run", 200), codexAnsweredAt(safe, askedSub, "gpt-run", 200, 20)}
+	records := `{"type":"thread.started","thread_id":"` + askedRoot + `"}` + "\n" +
+		`{"type":"` + codexRolloutEvent + `","line":{"timestamp":"t","ordinal":1,"type":"turn_context","payload":{"model":"gpt-run"}}}` + "\n" +
+		recordedReply(2, askedRoot, "t1", "t1", 100, 10) + "\n" + recordedReply(3, askedSub, "s1", "t1", 200, 20) + "\n" +
+		`{"type":"turn.completed"}` + "\n"
+	for name, c := range map[string]struct {
+		log     []string
+		in, out int
+		gap     types.SpendGap
+	}{
+		"no memory": {in: 300, out: 30},
+		"both passes": {log: []string{
+			codexAcceptedAt(askedRoot, "gpt-small", 200), codexAnsweredAt(safe, askedRoot, "gpt-small", 1000, 100),
+			codexAcceptedAt(askedMemory, "gpt-large", 200), codexAnsweredAt(safe, askedMemory, "gpt-large", 2000, 200)},
+			in: 3300, out: 330},
+		"the run's own model": {log: []string{codexAcceptedAt(askedRoot, "gpt-run", 200),
+			codexAnsweredAt(safe, askedRoot, "gpt-run", 1000, 100)}, in: 1300, out: 130},
+		"two replies alike": {log: []string{codexAnsweredAt(safe, askedRoot, "gpt-run", 100, 10)}, in: 400, out: 40},
+		"logged twice":      {log: []string{codexAnsweredAt(private, askedMemory, "gpt-large", 2000, 200)}, in: 300, out: 30},
+		"refused":           {log: []string{codexAcceptedAt(askedMemory, "gpt-large", 429)}, in: 300, out: 30},
+		"the warm-up":       {log: []string{warmUp}, in: 300, out: 30},
+		"left unanswered": {log: []string{codexAcceptedAt(askedMemory, "gpt-large", 200)}, in: 300, out: 30,
+			gap: types.SpendCut},
+		"left unanswered under the run's thread": {log: []string{codexAcceptedAt(askedRoot, "gpt-small", 200)}, in: 300,
+			out: 30, gap: types.SpendCut},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()),
+				"plain words\n"+strings.Join(append(run[:len(run):len(run)], c.log...), "\n")+"\n")
+			out, said, code := codexShell(t, paths.Home, unreadRecordShell+codexAskedRead(paths))
+			if code != 0 || said != "" || strings.Contains(out, "private") {
+				t.Fatalf("the read ended %d, saying %q, and wrote %q", code, said, out)
+			}
+			for order, stream := range map[string]string{"after": records + out, "before": out + records} {
+				d := &codexEvents{}
+				if err := eachLine(strings.NewReader(stream), d, maxLineBytes); err != nil {
+					t.Fatal(err)
+				}
+				res := d.Result()
+				if spent, ok := d.runSpend(); ok {
+					res = spent.on(res)
+				}
+				gap, why := d.spendGap()
+				if res.InputTokens != c.in || res.OutputTokens != c.out || gap != c.gap ||
+					(gap != "") != (why == types.SpendWhyMemoryUncounted) {
+					t.Errorf("its log read %s the rollouts: %d in, %d out, gap %q (%s); want %d, %d, %q", order,
+						res.InputTokens, res.OutputTokens, gap, why, c.in, c.out, c.gap)
+				}
+			}
+		})
+	}
+}
