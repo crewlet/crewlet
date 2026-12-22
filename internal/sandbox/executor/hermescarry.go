@@ -336,14 +336,25 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // one of its servers otherwise than written (the carry script's `servers`),
 // naming what declares it. On guarded, Crewlet's own servers, a switch off, a
 // tool filter or a header is left to [hermesGuard]. An answer the check cannot
-// read refuses nothing. Why: code-sandbox.md, "The box's Hermes must run the
+// read refuses nothing, and is said ([hermesUnchecked]). Why: code-sandbox.md, "The box's Hermes must run the
 // run's servers as the overlay writes them".
 func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) string {
 	q := shellword.Quote
 	names, _ := json.Marshal(guarded) // names always marshal
 	return fmt.Sprintf("if [ \"$(hcarry overlay %[1]s %[2]s %[3]s)\" != 'crewlet-carry ok' ]; then echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1; fi\n"+
-		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; esac\n"+
-		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)))
+		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; %[5]s esac\n"+
+		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)),
+		hermesUnchecked(paths, "Hermes Agent runs the run's MCP servers as the run wrote them"))
+}
+
+// hermesUnchecked is the rest of a `case` on the carry script's answer: nothing
+// on `ok`, and on an answer it cannot read, a failure's, the run goes on and its
+// error stream says that whether what holds was not checked, and why. A release
+// that moved what a check reads would otherwise end the check for good without
+// a word (1.0.0 did).
+func hermesUnchecked(paths Paths, what string) string {
+	return fmt.Sprintf(`'crewlet-carry ok') ;; *) printf 'crewlet: whether %%s could not be checked, so the run starts unchecked: %%s\n' %s "$(tail -n 1 %s | head -c 500)" >&2;;`,
+		shellword.Quote(what), shellword.Quote(paths.HermesCarryErrors()))
 }
 
 // hermesRestore is the restore of a carried archive of session sid: unpacked in

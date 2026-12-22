@@ -24,10 +24,10 @@ Loaded in the run's gateway, it does these things for the run its settings file 
   rewrites the same one (security guidance on a risky write), that clone's instructions are not handed during
   the run; the plugin never orders itself ahead of another, which would drop that plugin's words.
 
-What it reads of Hermes's own code beyond its hooks (the carry script's checkout_gate, Hermes's result
-budget and its subdirectory hint tracker) is in the carry script's CHECKOUT_INTERNALS, checked at every
-launch: a Hermes release bump re-checks that list, and a launch on a release that moved a part hands no
-checkout and marks the hand off (nested-off).
+What it reads of Hermes's own code beyond its hooks, the carry script's checkout_gate, is in that script's
+CHECKOUT_INTERNALS, checked at every launch: a Hermes release bump re-checks that list, and a launch on a
+release that moved a part hands no checkout and marks the hand off (nested-off). Hermes's result budget and
+its subdirectory hint tracker are not in it, since a hand keeps to a floor without them (_room).
 
 The routes carry the job's token, so each is read from its file at each use and never logged.
 """
@@ -397,7 +397,10 @@ def _room(tool, args, result, window, calls):
     results first (measured on 0.23.3: a clone handed 86,283 characters beside four 45,687-character reads was
     spilled). Within its share it is never the batch's largest while the batch passes its budget."""
     try:
-        from tools.budget_config import budget_for_context_window
+        try:
+            from tools.results import budget_for_context_window  # since 1.0.0
+        except ImportError:
+            from tools.budget_config import budget_for_context_window
         budget = budget_for_context_window(int(window) if window else None)
         room = min(budget.resolve_threshold(tool), budget.default_result_size,
                    budget.turn_budget // max(calls, 1) - _hints(tool, args))

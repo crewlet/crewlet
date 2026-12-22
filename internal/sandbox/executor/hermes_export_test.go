@@ -26,6 +26,22 @@ func HermesStandIn(t *testing.T, system string) string {
 	return bin
 }
 
+// HermesSince1 moves the modules of the stand-in in bin to where Hermes keeps
+// them since 1.0.0, each as it is (read in 0.23.4 and 1.0.8).
+func HermesSince1(t *testing.T, bin string) {
+	t.Helper()
+	for from, to := range map[string]string{"tools/budget_config.py": "tools/results.py",
+		"tools/mcp_tool_config.py": "tools/mcp/transport.py"} {
+		to = filepath.Join(bin, "py", to)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(bin, "py", from), to); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // hermesFixture is one of the captures measured on Hermes Agent release.
 func hermesFixture(t *testing.T, release, name string) []byte {
 	t.Helper()

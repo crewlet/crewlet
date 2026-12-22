@@ -352,6 +352,51 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 	}
 }
 
+// A HERMES THAT MOVED WHAT ONLY SIZES A HAND STILL HANDS ITS CHECKOUTS, at launch
+// and during the run: its result budget where 1.0.0 put it, and its budget or its
+// hint tracker in no place the runner knows, where a hand keeps to the floor.
+//
+// Mutation: list either among what checkout handing cannot do without
+// (CHECKOUT_INTERNALS), and its case hands nothing.
+func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
+	t.Parallel()
+	for name, gone := range map[string]string{"the budget in 1.0's place": "",
+		"the budget in neither place": "tools/results.py", "no hint tracker": "agent/subdirectory_hints.py"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesCheckoutBox(t)
+			executor.HermesSince1(t, bin)
+			if gone != "" {
+				if err := os.Remove(filepath.Join(bin, "py", gone)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
+			late := t.TempDir()
+			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
+				plantFile(t, filepath.Join(late, rel), body)
+			}
+			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
+				"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+			errs := boxFile(t, box, executor.PathsFor(box).Err())
+			if !res.Success {
+				t.Fatalf("the run failed: %s\n%s", res.Error, errs)
+			}
+			var prompt string
+			seenBy(t, box, "prompt", &prompt)
+			if !strings.Contains(prompt, "REPO-AGENTS") {
+				t.Errorf("the launch handed no checkout: %q\n%s", prompt, errs)
+			}
+			var nested map[string]*string
+			seenBy(t, box, "nested", &nested)
+			if got := nested["main-1"]; got == nil || !strings.Contains(*got, "LATE-INSTRUCTIONS") {
+				t.Errorf("the clone was not handed: %v\n%s", got, errs)
+			}
+		})
+	}
+}
+
 // A HERMES WHOSE CONTRACT CODE MOVED IS REFUSED AS BEFORE: the code the run's
 // own contract reads (here, the managed scope the overlay installs through)
 // is judged where it is read, so the overlay refuses the run as it always

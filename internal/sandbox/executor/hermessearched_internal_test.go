@@ -820,7 +820,7 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 	p := PathsFor(sandbox.NewFakeSandbox("b"))
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	gate := strings.Index(script, hermesSessionGate(req, Session{ID: "s"}, p, false))
-	taken, guard := strings.Index(script, hermesSearched(p, searched)), strings.Index(script, hermesGuard(req))
+	taken, guard := strings.Index(script, hermesSearched(p, searched)), strings.Index(script, hermesGuard(p, req))
 	if gate < 0 || taken <= gate || guard <= taken {
 		t.Errorf("the run's script takes its searched sessions in at %d, want after its session gate (%d) "+
 			"and before its guard (%d)", taken, gate, guard)

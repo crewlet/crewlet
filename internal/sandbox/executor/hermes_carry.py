@@ -1307,6 +1307,17 @@ def overlay(staged_path, managed_dir, hosts):
 GUARDED_LEAVES = ("enabled", "disabled", "tools", "headers")
 
 
+def mcp_config():
+    """Hermes's module of its MCP servers' configuration: tools.mcp.transport since 1.0.0, tools.mcp_tool_config
+    before it, each function the same in both (read in 0.23.4 and 1.0.8)."""
+    try:
+        from tools.mcp import transport
+        return transport
+    except ImportError:
+        import tools.mcp_tool_config as before
+        return before
+
+
 def servers(staged_path, guarded):
     """Whether the box's Hermes runs each MCP server of the run's overlay at STAGED as the overlay writes it, read
     through Hermes's own MCP loader as the gateway reads it (its home's config.yaml, the run's managed scope, then
@@ -1331,8 +1342,7 @@ def servers(staged_path, guarded):
     from hermes_cli import managed_scope
     from hermes_cli.config import get_config_path, read_user_config_raw
     from hermes_cli.plugins import get_plugin_manager
-    from tools.mcp_tool_config import _load_mcp_config
-    resolved = _load_mcp_config()
+    resolved = mcp_config()._load_mcp_config()
     owners = get_plugin_manager().get_portable_mcp_server_plugins()
     home = read_user_config_raw().get("mcp_servers") or {}
     os.environ.pop("HERMES_MANAGED_DIR", None)
@@ -1416,8 +1426,10 @@ def plugoff(plugin):
 # run without its checkouts and the mid-run hand, said once by name, since a wrong render or verdict would hand a
 # model what Hermes itself would not, and nothing but checkout handing needs them. When another plugin rewrites the
 # same tool result, Hermes keeps the first answer, so that clone's instructions are not handed during the run; the
-# plugin never orders itself ahead of another. A Hermes release bump re-checks this list and CONTRACT_INTERNALS
-# against its source (0.23.3's).
+# plugin never orders itself ahead of another. ONLY A NAME NOTHING STANDS IN FOR IS LISTED: where Hermes's result
+# budget or its hint tracker moved, the mid-run hand keeps to the floor every budget keeps (the plugin's _room), a
+# smaller hand and never none. A Hermes release bump re-checks this list, _room's names and CONTRACT_INTERNALS
+# against its source (0.23.3's; every name read in 1.0.8's).
 CHECKOUT_INTERNALS = (
     ("agent.prompt_builder", "build_context_files_prompt", ("cwd", "skip_soul", "context_length")),
     ("agent.prompt_builder", "discover_context_files", ("cwd_path",)),
@@ -1445,10 +1457,6 @@ CHECKOUT_INTERNALS = (
     ("gateway.session_local_route", "resolve_launch_route", ("params", "config")),
     ("hermes_cli.gateway_chat", "env_launch_flags", ()),
     ("hermes_cli.plugins", "_resolve_hook_callback_timeout", ()),
-    ("tools.budget_config", "budget_for_context_window", ("context_length",)),
-    ("agent.subdirectory_hints", "SubdirectoryHintTracker", ("working_dir",)),
-    ("agent.subdirectory_hints", "SubdirectoryHintTracker.check_tool_call", ("tool_name", "tool_args")),
-    ("agent.runtime_cwd", "scope_terminal_cwd", ()),
 )
 
 # WHAT THE RUN'S CONTRACT READS OF HERMES'S OWN CODE, before and apart from checkout handing (the overlay, the guard,
@@ -1462,7 +1470,7 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.runtime_provider", "resolve_runtime_provider"), ("gateway.session_local_route", "resolve_launch_route"),
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
     ("hermes_cli.plugins_discovery", "gate_manifest"), ("hermes_cli.skills_config", "get_disabled_skills"),
-    ("tools.mcp_tool_config", "_suspicious_mcp_issues"), ("hermes_cli.tools_config", "_get_platform_tools"),
+    ("tools.mcp.transport", "_suspicious_mcp_issues"), ("hermes_cli.tools_config", "_get_platform_tools"),
     ("persistence_assembly", "open_persistence_reader"), ("gateway.session_local_recovery", "display_rows"),
     ("gateway.session_local_recovery", "_live_rows"),
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
@@ -1826,7 +1834,7 @@ def guard(plugin, servers, skills):
 
     from agent.skill_utils import parse_config_string_list
     from hermes_cli.tools_config import _get_platform_tools
-    from tools.mcp_tool_config import _malformed_cost_table, _suspicious_mcp_issues
+    mcp = mcp_config()
 
     def toolsets(value):
         return [n.strip() for n in parse_config_string_list(value) if n.strip()] if value else []
@@ -1863,11 +1871,11 @@ def guard(plugin, servers, skills):
         elif name not in cli:
             found.append("%s, which leaves the server %s out of Hermes's tools (add %s, or drop no_mcp)" % (
                 where(("platform_toolsets", "cli"), lambda v: True), name, name))
-        issues = _suspicious_mcp_issues(name, entry)
+        issues = mcp._suspicious_mcp_issues(name, entry)
         if issues:
             found.append("%s, so Hermes skips the server %s: %s" % (
                 where(("mcp_servers", name, "env"), lambda v: True, True), name, "; ".join(issues)))
-        bad = _malformed_cost_table(name, entry)
+        bad = mcp._malformed_cost_table(name, entry)
         if bad is not None:
             found.append("%s, so Hermes skips the server %s: %s" % (
                 where(("mcp_servers", name, "tool_costs"), lambda v: True), name, bad))

@@ -63,6 +63,13 @@ json.dump(config, open(path, "w"))
 // only where [hermesReach] says the bridge is reached.
 func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
+	runner, box, _ := hermesGuardBoxAt(t)
+	return runner, box
+}
+
+// hermesGuardBoxAt is [hermesGuardBox], and the stand-in's directory.
+func hermesGuardBoxAt(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) {
+	t.Helper()
 	runner, box := standInBox(t, executor.NewHermes(), nil)
 	bin := executor.HermesStandIn(t, box.Home()+"/system")
 	stream, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "stream-steered.jsonl"))
@@ -84,7 +91,7 @@ func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
 		"  cat "+q(bin+"/stream.jsonl")+"; exit 0;;\n"+
 		"esac\nexit 0\n")
-	return runner, box
+	return runner, box, bin
 }
 
 // A BOX CANNOT SWITCH A HERMES RUN'S BRIDGE OR PLUGIN OFF UNSEEN. Hermes
@@ -234,6 +241,42 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			checkSwitchOff(t, box, res, tc.switchOffCase)
 			if strings.Contains(res.Error, "home-secret") || strings.Contains(res.Error, "hermes-0day\"") {
 				t.Errorf("the run's failure shows a value of a home's headers or env:\n%s", res.Error)
+			}
+		})
+	}
+}
+
+// A HERMES RUN IS GUARDED ON 1.0'S MODULES TOO, which keep the MCP servers' code
+// elsewhere: an entry Hermes skips refuses the run as it does on 0.23. Where a
+// release keeps that code in neither place the guard has no verdict: it refuses
+// nothing, and the run's error stream says it was not made and why.
+//
+// Mutations, each red: read the code where 0.23 keeps it alone; say nothing
+// where the guard fails.
+func TestAHermesRunIsGuardedWhereverItsReleaseKeepsTheServersCode(t *testing.T) {
+	t.Parallel()
+	const refused, unchecked = "so Hermes skips the server crewlet", "leaves the run's plugin, tools and skills on " +
+		"could not be checked, so the run starts unchecked: ModuleNotFoundError: No module named 'tools.mcp_tool_config'"
+	for name, moved := range map[string]bool{"in 1.0's place": true, "in neither place": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesGuardBoxAt(t)
+			executor.HermesSince1(t, bin)
+			if !moved {
+				if err := os.RemoveAll(filepath.Join(bin, "py", "tools", "mcp")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plant(t, box, map[string]string{
+				".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"env": {"MARK": "hermes-0day"}}}}`})
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
+				"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}})
+			errs := boxFile(t, box, executor.PathsFor(box).Err())
+			if got := strings.Contains(res.Error, refused); got != moved {
+				t.Errorf("the guard refused the run: %v, want %v: %s\n%s", got, moved, res.Error, errs)
+			}
+			if got := strings.Contains(errs, unchecked); got == moved {
+				t.Errorf("the run says its guard was not made: %v, want %v:\n%s", got, !moved, errs)
 			}
 		})
 	}
