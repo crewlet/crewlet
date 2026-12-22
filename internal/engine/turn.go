@@ -1741,10 +1741,10 @@ const (
 // taken and does not show decides nothing, the copy left for the next try.
 //
 // A COPY FIRST ([droppedCopies]), then the mark, so a run that ends without
-// answering finds the copy of every delivery marked dropped, one an earlier try
-// marked among them. One that could not be kept runs. A delivery not marked is
-// dropped all the same where the run's ending took that copy first
-// ([Dispatcher.runsFromCopy]).
+// answering finds the copy of every delivery marked dropped. Kept again for one
+// marked already, it changes nothing, and the order never rests on the mark. One
+// that could not be kept runs. One not marked is dropped all the same where the
+// run's ending took that copy first ([Dispatcher.runsFromCopy]).
 func (d *Dispatcher) dropJoined(ctx context.Context, handle string, ev *events.Event,
 	marked map[string]string) deliveryFate {
 

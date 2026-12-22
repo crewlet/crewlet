@@ -2097,6 +2097,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// record. First that the box answered, which ends any run of failed
 	// collections behind this one ([Release.Collected]).
 	run.Collected = true
+	run.RoundSteps = run.withSteps(result)
 	// AND WHEN, the first time: the instant a later collection reads the job's
 	// ending against ([LaunchRecord.CollectedAt]).
 	if run.Launch.CollectedAt.IsZero() {
@@ -3332,6 +3333,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		// from the row ([PendingRun.AudienceHandles]).
 		Answerers: c.audience.ResolveAudience(run, run.Audience),
 		AskedAt:   asked,
+		Steps:     run.RoundSteps,
 	})
 	// Freed and opened as one move: between two writes the seat would read idle
 	// and the answer would run as an unrelated turn. Made in the step ending the
@@ -4368,21 +4370,27 @@ func (c *Coordinator) leadsAt(ctx context.Context, run PendingRun) TurnLeads {
 // does with the job's round ([LaunchRecord.ResumeCarry]), as it begins
 // ([ResumeRequest.Begin]), under the claimant's lease. An unsaid carry is none.
 //
+// The round's steps go in the same write ([PendingRun.RoundSteps]), for the review
+// of a round another job carries on.
+//
 // BEST EFFORT, AND BOUNDED ([resumeCarryRecordBudget] plus the row's crossing,
-// [Coordinator.rowContext]): nothing the turn does reads it, only readers of
+// [Coordinator.rowContext]): nothing this segment does reads it, only readers of
 // whether a relaunch would continue the job's session, so an untaken record is
-// logged and read as not said, undecided either way.
+// logged and read as not said, undecided either way; and that later review, which
+// takes a missing step for no evidence, is not told this job's.
 func (c *Coordinator) markResumeBegun(ctx context.Context, run PendingRun, carry ResumeCarry) {
 	if !carry.Valid() {
 		return
 	}
 	ctx, cancel := c.rowContext(ctx, resumeCarryRecordBudget)
 	defer cancel()
-	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), carry); err != nil {
+	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), carry,
+		run.RoundSteps); err != nil {
 		log.WarnContext(ctx, "sandbox_resume_carry_unrecorded", "turn_id", run.TurnID,
 			"carry", string(carry), "error", err.Error(),
 			"detail", "what the resumed turn does with its job's round was not recorded on the run; while "+
-				"the turn runs, whether a relaunch continues the job's session reads as not said")
+				"the turn runs, whether a relaunch continues the job's session reads as not said, and the "+
+				"review of a round another job carries on is not told this job's failed steps")
 	}
 }
 

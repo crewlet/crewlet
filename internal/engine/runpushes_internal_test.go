@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -319,13 +320,14 @@ func TestRunPushesRefusesWhatItCannotRead(t *testing.T) {
 
 // THE RESUMED EXECUTOR'S RECORD CARRIES THE RUN'S WHOLE ACCOUNT: the box off
 // the run's row, the refs its report named, what its push record says it
-// pushed, and who held its browser in its round, a hand-back with what the
-// person said they did, each as the resume handed it over; holds the row keeps
-// of another round are none of this one's.
+// pushed, who held its browser in its round, a hand-back with what the person
+// said they did, and the round's failed and repeated steps, each as the resume
+// handed it over; holds and steps the row keeps of another round are none of
+// this one's.
 //
 // Mutation: drop the push record from runRecordOf, or from accountOf; drop
-// the holds, their dropped count or a hand-back's result from runRecordOf;
-// read them whatever round they name — each red.
+// the holds, the steps, either's dropped count or a hand-back's result from
+// runRecordOf; read them whatever round they name — each red.
 func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 	t.Parallel()
 	run := pushedRun()
@@ -337,6 +339,10 @@ func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 		{Launch: runLaunch, Epoch: 5, Seat: "ana", From: from.Add(time.Minute), To: from.Add(2 * time.Minute),
 			EndedBy: coord.ControlHandedBack, Result: browser.HandBackCouldnt},
 		{Launch: runLaunch, Epoch: 6, Seat: "kim", From: from.Add(time.Hour)}}}
+	steps := []runstep.Step{{Tool: "Bash", Call: "go test ./...", Made: 2, Failed: 2, At: 9, Of: 12,
+		First: "Exit code 1", Last: "FAIL a 0.1s"}}
+	run.RoundSteps = &sandbox.RoundSteps{Round: runLaunch, Job: runLaunch, Steps: []sandbox.KeptStep{{Step: steps[0]}},
+		Dropped: 4}
 	pushed := []sandbox.PushedRef{{Repo: "web", Ref: "refs/heads/seats/swe/ENG-42", Old: gitlet.ZeroOID,
 		New: oidOf("3"), Pushes: 3}}
 	got := runRecordOf(run, accountOf(sandbox.ResumeRequest{
@@ -351,7 +357,8 @@ func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 	if got.Harness != "claude-code" || got.SandboxID != "box-1" || got.LaunchID != runLaunch ||
 		!slices.Equal(got.DeliveredRefs, []string{"https://example.com/pr/9"}) || got.RefsElided != 1 ||
 		!slices.Equal(got.Pushed, want) || got.PushedElided != 2 || got.PushedUnread != "" ||
-		!slices.Equal(got.BrowserHolds, holds) || got.BrowserHoldsDropped != 2 {
+		!slices.Equal(got.BrowserHolds, holds) || got.BrowserHoldsDropped != 2 ||
+		!slices.Equal(got.Steps, steps) || got.StepsDropped != 4 {
 		t.Errorf("the resumed record = %+v, want the run's box and its whole account", got)
 	}
 	unread := runRecordOf(run, accountOf(sandbox.ResumeRequest{Run: run, PushedUnread: "Gitlet is down"}))
@@ -360,8 +367,8 @@ func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 	}
 	run.Round = "0190d8f0-0000-7000-8000-0000000000f2"
 	if next := runRecordOf(run, accountOf(sandbox.ResumeRequest{Run: run})); next.BrowserHolds != nil ||
-		next.BrowserHoldsDropped != 0 {
-		t.Errorf("a new round's record carries %+v and %d dropped of the round before", next.BrowserHolds,
-			next.BrowserHoldsDropped)
+		next.BrowserHoldsDropped != 0 || next.Steps != nil || next.StepsDropped != 0 {
+		t.Errorf("a new round's record carries %+v and %d dropped, %+v and %d dropped, of the round before",
+			next.BrowserHolds, next.BrowserHoldsDropped, next.Steps, next.StepsDropped)
 	}
 }

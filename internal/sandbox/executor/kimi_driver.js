@@ -288,6 +288,12 @@ const bindBoundMs = 10_000
 // earlier run's turns (measured on 2.7.2).
 const kept = new Set(["turn.started", "turn.updated", "turn.ended", "item.started", "item.ended", "context", "notice"])
 
+// given reports the one update kept: what a call was given, said as it starts
+// running, where its `item.started` comes while the model still writes it
+// (measured on 2.7.2). A call's line in the transcript waits for it
+// (kimievents.go).
+const given = (event) => event?.type === "item.updated" && event.set?.input !== undefined
+
 // LOST is the line that says Kimi lost a model request and sent it again
 // (requestlost.go, lostRequestMark).
 const LOST = '{"type":"crewlet.request_lost"}'
@@ -865,7 +871,7 @@ async function subscribe() {
         named.forEach((id) => agents.add(id))
         if (named.length > 0) ask(named)
         const main = event?.agent_id === undefined || event.agent_id === "main"
-        if (main && kept.has(event?.type)) process.stdout.write(text.replace(/\n/g, " ") + "\n")
+        if (main && (kept.has(event?.type) || given(event))) process.stdout.write(text.replace(/\n/g, " ") + "\n")
         // EVERY AGENT'S STEPS COUNT toward the cap, the main agent's alone printed.
         stepped(event)
         if (!main) return

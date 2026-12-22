@@ -271,13 +271,8 @@ func TestAHashNoSkillAnswersIsWarnedOfWithHermessRelease(t *testing.T) {
 	}
 	put(t, home, "skills/.bundled_manifest", "alpha:"+betaBundled+"\nbeta:"+alphaBundled+"\n")
 	put(t, home, "skills/apps/beta/notes.md", "a note\n")
-	hermes := filepath.Join(PathsFor(box).BinDir(), "hermes")
-	if err := os.MkdirAll(filepath.Dir(hermes), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(hermes, []byte("#!/bin/sh\necho 'Hermes Agent v9.8.7 (2030.1.1)'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(PathsFor(box).BinDir(), "hermes"),
+		[]byte("#!/bin/sh\necho 'Hermes Agent v9.8.7 (2030.1.1)'\n"), 0o700)
 	var out bytes.Buffer
 	logging.Configure(slog.LevelWarn, logging.FormatText, &out)
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })

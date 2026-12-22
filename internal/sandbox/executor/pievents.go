@@ -390,9 +390,7 @@ func (d *piEvents) started(ev piLine) {
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(ev.ToolCallID, d.seq)
 	}
-	for _, l := range activityline.Call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args)) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args), ev.Args)
 }
 
 // completed adds a call's end.
@@ -402,16 +400,32 @@ func (d *piEvents) completed(ev piLine) {
 		d.seq++
 		seq = d.seq
 	}
+	code, printed := piExit(ev)
 	if !ev.IsError {
-		d.transcript.add(activityline.OK(seq, activityline.Took{}))
+		d.transcript.exited(seq, code, printed, activityline.Took{})
 		return
 	}
 	var result struct {
 		Content json.RawMessage `json:"content"`
 	}
 	_ = json.Unmarshal(ev.Result, &result)
-	d.transcript.add(activityline.Failed(seq, firstNonBlank(firstLine(piText(result.Content), transcriptDetailLimit),
-		"failed"), activityline.Took{}))
+	d.transcript.failed(seq, firstNonBlank(exitFailure(code, printed), piText(result.Content), "failed"),
+		activityline.Took{})
+}
+
+// piExit is what the command of a finished `bash` call exited with and printed,
+// 0 for a call of any other tool, whose structured content is its server's.
+func piExit(ev piLine) (code int, printed string) {
+	var result struct {
+		Shell struct {
+			Output   string `json:"output"`
+			ExitCode int    `json:"exit_code"`
+		} `json:"structuredContent"`
+	}
+	if ev.ToolName != "bash" || json.Unmarshal(ev.Result, &result) != nil {
+		return 0, ""
+	}
+	return result.Shell.ExitCode, result.Shell.Output
 }
 
 // piSubject is a call's input as a transcript names it: the field that says
@@ -542,7 +556,7 @@ func (d *piEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}

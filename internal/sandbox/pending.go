@@ -1788,6 +1788,13 @@ type PendingRun struct {
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
 
+	// RoundSteps is the steps of the round's collected jobs that failed or were
+	// made over and over, for the round's review, written as a job parks on a
+	// question or its turn resumes ([PendingStore.MarkAwaiting],
+	// [PendingStore.MarkResumeBegun]). Cleared by a new round; read through
+	// [PendingRun.StepsOfRound].
+	RoundSteps *RoundSteps `json:"round_steps,omitempty"`
+
 	// Meets is every meet between seats the run is in (internal/meet), oldest
 	// first, at most [MaxRunMeets]: written by the join that puts it in one,
 	// cleared by its leave ([PendingRun.JoinMeet], [PendingRun.LeaveMeet]).
@@ -3299,8 +3306,11 @@ type PendingStore interface {
 	// whether this call recorded it. Only while the run is [StatusResumed] on that job,
 	// ending undecided, under a fence no newer lease outranks. FALSE IS NOT AN ERROR:
 	// moved on, already said, or gone. A carry that is not [ResumeCarry.Valid] is an
-	// error.
-	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry) (bool, error)
+	// error. IN THE SAME WRITE it puts steps, the round's with the job's among them,
+	// on the row ([PendingRun.RoundSteps]), which a job carrying the round on keeps;
+	// nil leaves the row's.
+	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry,
+		steps *RoundSteps) (bool, error)
 
 	// WatchNotes follows one run's notes: the record's state when the watch began
 	// ([NotesView.Found] false where it has none), then each state it reaches as
@@ -3416,6 +3426,11 @@ type Clarification struct {
 	// AskedAt is when the question was put, taken before it was announced
 	// ([PendingRun.AskedAt]). Required.
 	AskedAt time.Time
+
+	// Steps is the round's steps with the asking job's among them
+	// ([PendingRun.RoundSteps]), for the review of the round its answer carries
+	// on. Nil leaves the row's as they are.
+	Steps *RoundSteps
 }
 
 // RecordedAnswer is a person's reply, recorded on the run it answers before

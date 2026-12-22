@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -708,6 +709,12 @@ type RunRecord struct {
 	// the round's reviewer.
 	BrowserHolds        []turn.BrowserHold
 	BrowserHoldsDropped int
+
+	// Steps are the steps of the round's jobs that failed or were made over and
+	// over, and StepsDropped how many more there were ([turn.Work.Steps],
+	// sandbox.PendingRun.RoundSteps), carried to the round's reviewer.
+	Steps        []runstep.Step
+	StepsDropped int
 }
 
 // Sandboxed reports whether the record names the run's harness or its box: whether
@@ -1009,7 +1016,11 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// apart from a call started before the take reached its box.
 		BrowserHolds:        w.run.BrowserHolds,
 		BrowserHoldsDropped: w.run.BrowserHoldsDropped,
-		Rescued:             !submitted,
+		// AND WHAT WENT WRONG IN ITS OWN STEPS, its shell's and its editor's among
+		// them, which are in no call either.
+		Steps:        w.run.Steps,
+		StepsDropped: w.run.StepsDropped,
+		Rescued:      !submitted,
 	}, describe(w.surface)
 }
 
@@ -1035,13 +1046,15 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 	// summary.
 	offer := r.cfg.Skills.Offer()
 	system := prompts.BuildReview(r.cfg.Seat, prompts.ReviewInput{
-		Intent:            w.Summary,
-		Outcome:           string(w.Outcome),
-		Rescued:           w.Rescued,
-		Evidence:          w.Evidence,
-		OpenQuestions:     w.OpenQuestions,
-		Produced:          reviewArtifact(w),
-		ToolLog:           reviewLog(w),
+		Intent:        w.Summary,
+		Outcome:       string(w.Outcome),
+		Rescued:       w.Rescued,
+		Evidence:      w.Evidence,
+		OpenQuestions: w.OpenQuestions,
+		Produced:      reviewArtifact(w),
+		ToolLog:       reviewLog(w),
+		RunSteps: prompts.RunSteps(w.Steps, w.StepsDropped, r.cfg.Seat.Role.Handle(),
+			r.cfg.Turn.Context.FenceBoundary()),
 		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),

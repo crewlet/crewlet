@@ -1139,6 +1139,9 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 			EndedBy: h.EndedBy, Result: h.Result})
 	}
 	record.BrowserHoldsDropped = dropped
+	// AND WHAT WENT WRONG IN THE ROUND'S OWN STEPS, every job's of it, which no
+	// call of the run's shows either.
+	record.Steps, record.StepsDropped = run.StepsOfRound()
 	return record
 }
 

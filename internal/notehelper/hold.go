@@ -95,57 +95,58 @@ type holdWord struct {
 var errHoldSourceGone = errors.New("what the run was holding is gone with its harness's server")
 
 // holdSource is what an adapter says its run is doing now: the report to make,
-// nil for nothing to ask, and a wake as it changes. A source that is gone for
-// good says so ([errHoldSourceGone]) and the client stops.
+// nil for nothing to ask, and its changes. A source that is gone for good says
+// so ([errHoldSourceGone]) and the client stops.
 type holdSource struct {
-	mu      sync.Mutex
-	report  *holdReport
-	put     bool
-	gone    error
+	mu     sync.Mutex
+	report *holdReport
+	put    bool
+	gone   error
+	// changed is closed by the next change, which makes another: handed out
+	// with what it follows ([holdSource.now]), it never tells of a change
+	// already read, which would send the same report again.
 	changed chan struct{}
 }
 
-func newHoldSource() *holdSource { return &holdSource{changed: make(chan struct{}, 1)} }
+func newHoldSource() *holdSource { return &holdSource{changed: make(chan struct{})} }
 
-// set says r is what the run is doing now, nil for nothing to ask; the client
-// is woken only by a change.
+// set says r is what the run is doing now, nil for nothing to ask: a change
+// only where it is not what was said last.
 func (s *holdSource) set(r *holdReport) {
 	s.mu.Lock()
-	same := s.put && reflect.DeepEqual(s.report, r)
-	if !same {
-		s.report, s.put = r, true
+	defer s.mu.Unlock()
+	if s.put && reflect.DeepEqual(s.report, r) {
+		return
 	}
-	s.mu.Unlock()
-	if !same {
-		s.wake()
-	}
+	s.report, s.put = r, true
+	s.change()
 }
 
 // fail ends the source with err.
 func (s *holdSource) fail(err error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.gone = err
-	s.mu.Unlock()
-	s.wake()
+	s.change()
 }
 
-func (s *holdSource) wake() {
-	select {
-	case s.changed <- struct{}{}:
-	default:
-	}
+// change tells whoever read the source before it; s.mu is held.
+func (s *holdSource) change() {
+	close(s.changed)
+	s.changed = make(chan struct{})
 }
 
-// now is the report to make and whether one was ever said, or the source's end.
-func (s *holdSource) now() (*holdReport, bool, error) {
+// now is the report to make and whether one was ever said, or the source's
+// end, and what the next change closes.
+func (s *holdSource) now() (r *holdReport, put bool, changed <-chan struct{}, gone error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.report == nil {
-		return nil, s.put, s.gone
+	if s.report != nil {
+		said := *s.report
+		said.Work = append([]heldWork{}, s.report.Work...)
+		r = &said
 	}
-	r := *s.report
-	r.Work = append([]heldWork{}, s.report.Work...)
-	return &r, s.put, s.gone
+	return r, s.put, s.changed, s.gone
 }
 
 // holder reports one run to its hold route.
@@ -198,21 +199,17 @@ func (h *holder) outlived() error {
 func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
 	var failed time.Duration
 	for {
-		select {
-		case <-src.changed:
-		default:
-		}
 		if err := h.outlived(); err != nil {
 			return holdWord{}, err
 		}
-		r, put, err := src.now()
+		r, put, changed, err := src.now()
 		switch {
 		case err != nil:
 			return holdWord{}, err
 		case r == nil && once && put:
 			return holdWord{Do: "none"}, nil
 		case r == nil:
-			if !h.pause(ctx, src, 0, true) {
+			if !pause(ctx, changed, 0) {
 				return holdWord{}, ctx.Err()
 			}
 			continue
@@ -225,7 +222,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			case err != nil:
 				h.keep(0, false, false)
 				failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-				if !h.pause(ctx, src, failed, true) {
+				if !pause(ctx, changed, failed) {
 					return holdWord{}, ctx.Err()
 				}
 				continue
@@ -247,35 +244,30 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			return word, nil
 		case word.Do == "say" && !once && give != nil && give(word), word.Do == "hold":
 			failed = 0
-			if !h.pause(ctx, src, h.wait(word), true) {
+			if !pause(ctx, changed, h.wait(word)) {
 				return holdWord{}, ctx.Err()
 			}
 			continue
 		}
 		failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-		if !h.pause(ctx, src, cmp.Or(after, failed), false) {
+		if !pause(ctx, nil, cmp.Or(after, failed)) {
 			return holdWord{}, ctx.Err()
 		}
 	}
 }
 
-// pause waits d (for good with 0), cut short by a change of src where early;
-// false where ctx ended first.
-func (h *holder) pause(ctx context.Context, src *holdSource, d time.Duration, early bool) bool {
+// pause waits d (for good with 0), cut short as changed closes (nil for a wait
+// nothing cuts short); false where ctx ended first.
+func pause(ctx context.Context, changed <-chan struct{}, d time.Duration) bool {
 	var timer <-chan time.Time
 	if d > 0 {
 		t := time.NewTimer(d)
 		defer t.Stop()
 		timer = t.C
 	}
-	var changed <-chan struct{}
-	if early {
-		changed = src.changed
-	}
 	select {
 	case <-timer:
 	case <-changed:
-		src.wake() // read again at the loop's head
 	case <-ctx.Done():
 		return false
 	}
