@@ -1112,6 +1112,8 @@ type Engine struct {
 	// usageEvery is Options.usageEvery, and usageSettled Options.usageSettled.
 	usageEvery   time.Duration
 	usageSettled func()
+	// collectorWait is Options.collectorWait.
+	collectorWait func(context.Context, time.Duration)
 	// resumeGate is Options.resumeGate.
 	resumeGate func(sandbox.TurnGate) sandbox.TurnGate
 	// controlHandler is Options.controlHandler.
@@ -1467,6 +1469,11 @@ type Options struct {
 	// sweepEvery is the seat host's placement cadence
 	// ([node.Config.SweepInterval]), zero for [seat.SweepInterval].
 	sweepEvery time.Duration
+
+	// collectorWait is how the object collector's loop waits between two of its
+	// turns ([collectorPoll]), nil for [sleep], so a case can see each turn end
+	// and ask for the next.
+	collectorWait func(context.Context, time.Duration)
 
 	// cacheDisk is what sizing the code cache reads of this node's disk in
 	// place of the disk itself ([Engine.cacheVolume]), nil for the disk, so a
@@ -1833,6 +1840,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mirrorSeams:         opts.mirrorSeams,
 		usageEvery:          opts.usageEvery,
 		usageSettled:        opts.usageSettled,
+		collectorWait:       opts.collectorWait,
 		resumeGate:          opts.resumeGate,
 		controlHandler:      opts.controlHandler,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
