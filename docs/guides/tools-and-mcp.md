@@ -608,6 +608,8 @@ names under its label. Each call that reaches the engine is audited as
 `repo_config_trust_acted`. An administrator lists every seat's trusts and
 revokes one on **Settings › Access › Repository configs** or the seat's
 Settings tab, or through [`/setup/access/repo-config-trusts`](../reference/api-endpoints.md#a-seats-trusted-repository-configs).
+Each job a turn starts is handed the trust as it is then, so one given or
+withdrawn while it waited to start counts for it.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a

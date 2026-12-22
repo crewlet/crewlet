@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"testing"
@@ -36,7 +37,7 @@ func TestARunIsHandedItsTrustsWithEachGrantKeyedByItsID(t *testing.T) {
 	} {
 		rig := newWaiterRig(t)
 		req := withRepos(t, launchReq("t-"+tc.name), granted("web", webRepoID), read)
-		req.RepoConfig = tc.trusts
+		req.RepoConfig = func(context.Context) *RepoConfigTrusts { return tc.trusts }
 		if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("%s: Launch: %v", tc.name, err)
 		}

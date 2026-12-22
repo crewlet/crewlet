@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
 // inItsPasses launches t1 on rig and has its job's harness found in its passes
@@ -457,6 +459,134 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 			}
 		})
 	}
+}
+
+// relaunchedOverPasses launches t1 on rig, has its job answer and end its
+// passes, and launches it again from its resumed frame, which waits for them
+// and collects them; with makes each launch's request. It answers the jobs
+// started.
+func relaunchedOverPasses(t *testing.T, rig *coordRig, with func(*LaunchRequest)) []RunRequest {
+	t.Helper()
+	ctx := t.Context()
+	launch := func() LaunchResult {
+		t.Helper()
+		req := launchReq("t1")
+		with(&req)
+		made, err := rig.coordinator.Launch(ctx, rig.manager, req)
+		if err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		return made
+	}
+	first := launch()
+	rig.suspend("t1")
+	if _, won, err := rig.pending.MarkFinishing(ctx, "t1", first.LaunchID,
+		[]HarnessPass{PassMemory}, time.Minute); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(first.LaunchID),
+		rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if won, err := rig.pending.EndPasses(ctx, "t1", first.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed it"})
+	rig.coordinator.frameBegins("t1")
+	defer rig.coordinator.frameEnds("t1")
+	launch()
+	return rig.runner.Started()
+}
+
+// A RELAUNCH STARTS FROM WHAT ITS TURN'S PASSES SAVED (ADR-2865). The harness
+// saves the seat's memory after its answer, so the turn's next job is handed
+// the memory as it is once those passes are collected, read once a launch: one
+// read as the request was built is the memory before them, and the job's own
+// change to a file they changed would then be dropped. Which of the seat's
+// sessions the job searches is asked of that same memory.
+//
+// Mutations, each red: read the memory as [Coordinator.Launch] begins; read it
+// twice; ask the search of no memory.
+func TestARelaunchStartsFromWhatItsTurnsPassesSaved(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		stored := &memoryApplies{}
+		rig.coordinator.memory = stored
+		rig.coordinator.searches = &searchedLog{}
+		rig.runner.Searches, rig.runner.Search = true, SessionSearch{None: "none is due"}
+		rig.runner.MemoryRecords = true
+		rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake {
+			return MemoryTake{Harness: "claude-code", Launch: FakeMemoryLaunch("cmd-1"),
+				Changes: []executorkeep.FileChange{memoryChange("notes.md", "saved after the answer")}}
+		}
+		reads := 0
+		started := relaunchedOverPasses(t, rig, func(req *LaunchRequest) {
+			req.Memory = func(context.Context) *HarnessMemory {
+				reads++
+				mem := &HarnessMemory{}
+				for _, c := range stored.applied() {
+					for _, f := range c.Changes {
+						mem.Files = append(mem.Files, HarnessMemoryFile{Path: f.Path, Content: *f.Captured})
+					}
+				}
+				return mem
+			}
+		})
+		if len(started) != 2 || reads != 2 {
+			t.Fatalf("%d jobs started over %d reads of the seat's memory, want two jobs and one read each",
+				len(started), reads)
+		}
+		if got := started[0].Memory; got == nil || len(got.Files) != 0 {
+			t.Fatalf("the first job was handed %+v, want the seat's empty memory", got)
+		}
+		if got := started[1].Memory; got == nil || len(got.Files) != 1 ||
+			got.Files[0].Content != "saved after the answer" {
+			t.Errorf("the relaunch was handed %+v, want what the first job's passes saved", got)
+		}
+		if got := rig.runner.SearchedOn(); len(got) != 2 || got[0] != started[0].Memory || got[1] != started[1].Memory {
+			t.Errorf("the launches asked what to search of %+v, want the memory each job was handed", got)
+		}
+	})
+}
+
+// A RELAUNCH STARTS WITH ITS SEAT'S TRUSTS AS THEY ARE THEN. A person may
+// withdraw a trust in a repository's own config, or give one, while the launch
+// waits for the turn's previous job; its next job is handed what the seat
+// trusts once that wait is over, read once a launch.
+//
+// Mutations, each red: read the trusts as [Coordinator.Launch] begins; read
+// them twice.
+func TestARelaunchStartsWithItsSeatsTrustsAsTheyAreThen(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		withdrawn := RepoConfigTrusted{RepoKey: "git:example.com/acme/lib", Digest: "d0"}
+		given := RepoConfigTrusted{RepoKey: "git:example.com/acme/lib", Digest: "d1"}
+		now := []RepoConfigTrusted{withdrawn}
+		rig.coordinator.memory = &memoryApplies{}
+		// ASKED WHILE THE RELAUNCH WAITS: the previous job is being collected.
+		rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake {
+			now = []RepoConfigTrusted{given}
+			return MemoryTake{}
+		}
+		reads := 0
+		started := relaunchedOverPasses(t, rig, func(req *LaunchRequest) {
+			req.RepoConfig = func(context.Context) *RepoConfigTrusts {
+				reads++
+				return &RepoConfigTrusts{Harness: repoconfig.AntigravityCLI, Trusted: now}
+			}
+		})
+		if len(started) != 2 || reads != 2 {
+			t.Fatalf("%d jobs started over %d reads of the seat's trusts, want two jobs and one read each",
+				len(started), reads)
+		}
+		for i, want := range []RepoConfigTrusted{withdrawn, given} {
+			if got := started[i].RepoConfig; got == nil || !slices.Equal(got.Trusted, []RepoConfigTrusted{want}) {
+				t.Errorf("job %d was handed the trusts %+v, want %+v alone", i+1, got, want)
+			}
+		}
+	})
 }
 
 // A RETIRED SEAT'S RUN HAS ITS PASSES CUT (ADR-2865). The retirement reclaims
