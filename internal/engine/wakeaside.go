@@ -29,9 +29,10 @@ import (
 // whose run the listing did not name, and for the seat's own choice), the rule
 // its count names, whether that conversation's run is parked waiting on another
 // run (ADR-0176), which its writer is told, whether it only goes on waiting as
-// it did, with nothing to count or tell, and whether a model was asked, which
-// takes long enough for what was read before it to have changed. An answer
-// naming no key starts a turn beside the seat's runs.
+// it did, with nothing to count or tell, and whether a model was asked, by it or
+// by the router it waited for, which takes long enough for what was read before
+// it to have changed. An answer naming no key starts a turn beside the seat's
+// runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
@@ -41,14 +42,15 @@ type besideAnswer struct {
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
-// answers of evs, carried out. A delivery waiting aside whose every wake the
-// routing settled (a lead's steer filed, noise absorbed) is acknowledged as the
-// ledger says; one past what the inbox keeps aside holds the inbox and defers.
+// answers of evs, carried out, and of one that waits on nothing, whether a model
+// was asked first. A delivery waiting aside whose every wake the routing settled
+// (a lead's steer filed, noise absorbed) is acknowledged as the ledger says; one
+// past what the inbox keeps aside holds the inbox and defers.
 func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*events.Event,
-	held *holding) (queue.Result, bool) {
+	held *holding) (result queue.Result, waits, asked bool) {
 
 	if d.Beside == nil {
-		return queue.Result{}, false
+		return queue.Result{}, false, false
 	}
 	at, err := d.Beside(ctx, handle, evs)
 	if err != nil {
@@ -58,17 +60,17 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 			d.NoteDeferred(handle)
 		}
 		return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's runs "+
-			"work this delivery could not be read: %s", handle, err)), true
+			"work this delivery could not be read: %s", handle, err)), true, false
 	}
 	if at.Key == "" {
-		return queue.Result{}, false
+		return queue.Result{}, false, at.Asked
 	}
 	if surviving, skipped := d.dropWorked(ctx, handle, evs); len(surviving) == 0 {
 		held.events = nil
 		d.noteSkipped(ctx, handle, evs, surviving, skipped)
-		return queue.Ack(), true
+		return queue.Ack(), true, false
 	}
-	return d.waitAside(ctx, handle, evs, at, "it waits for the seat's run it relates to"), true
+	return d.waitAside(ctx, handle, evs, at, "it waits for the seat's run it relates to"), true, false
 }
 
 // waitAside sets evs aside on handle's inbox under at, for reason, or holds the
@@ -123,12 +125,16 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		at = besideAnswer{Key: conversation, Run: runWorking(runs, conversation), Rule: ruleConversation,
 			Waits: waitingIn(listed, conversation)}
 	}
+	asked := false
 	if len(runs) > 0 {
+		// THE ROUTER'S QUESTIONS COUNT AS ITS OWN: the router reads the inbox as
+		// a message lands on it, so a delivery often waits here while it asks.
+		route := e.seatRoute(handle)
+		before := route.memo.asked.Load()
 		wrote, ok := e.writtenOf(ctx, handle, runs)
 		if !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
-		route := e.seatRoute(handle)
 		route.mu.Lock()
 		route.memo.prune(runs)
 		read := &routeRead{wrote: wrote}
@@ -144,6 +150,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		}
 		e.fileSteers(ctx, handle, read, route.memo)
 		route.mu.Unlock()
+		asked = route.memo.asked.Load() != before
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
 	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs); carried && at.Key == "" {
@@ -158,6 +165,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			at = besideAnswer{}
 		}
 	}
+	at.Asked = asked
 	return at, nil
 }
 

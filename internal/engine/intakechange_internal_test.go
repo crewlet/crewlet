@@ -34,21 +34,16 @@ import (
 // a turn runs on a paused seat.
 func TestWorkASeatTakesOnMeetsWhatCameWhileItDecided(t *testing.T) {
 	t.Parallel()
-	seat := seatOf("swe")
 	pause := func(stop bool) func(context.Context, *Engine) {
-		return func(ctx context.Context, e *Engine) {
-			e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: seat, Pause: &coord.SeatPause{Seat: seat, By: "jane",
-				ByKind: iam.ActorHuman, StopRunning: stop, At: time.Now()}})
-		}
+		return func(ctx context.Context, e *Engine) { foldPause(ctx, e, stop) }
 	}
-	resume := func(ctx context.Context, e *Engine) { e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: seat}) }
 	for name, tc := range map[string]struct {
 		run         llmtest.Run
 		comes, ends func(context.Context, *Engine)
 	}{
-		"a person's pause": {run: intakeRun(intakeNow), comes: pause(false), ends: resume},
+		"a person's pause": {run: intakeRun(intakeNow), comes: pause(false), ends: foldResume},
 		"a pause that stops the decision too": {run: llmtest.Run{Responses: []llmtest.Response{{}},
-			Err: errors.New("the seat was stopped")}, comes: pause(true), ends: resume},
+			Err: errors.New("the seat was stopped")}, comes: pause(true), ends: foldResume},
 		"a hold on the company": {run: intakeRun(intakeNow),
 			comes: func(ctx context.Context, e *Engine) { e.adoptCompanyHold(ctx, billingHold()) },
 			ends:  func(ctx context.Context, e *Engine) { e.adoptCompanyHold(ctx, nil) }},
@@ -58,16 +53,7 @@ func TestWorkASeatTakesOnMeetsWhatCameWhileItDecided(t *testing.T) {
 			ctx := t.Context()
 			var r *routerRig
 			tc.run.Responses[0].Writing = func() { tc.comes(ctx, r.e) }
-			r, _, ran := intakeRigWith(t, func(r *routerRig, d *Dispatcher) {
-				takeInbox(t, r.e, r.q, seat)
-				d.Park, d.Pause = r.e.park, r.e.holdInbox
-				d.Conditions = func(handle string) inbox.Conditions {
-					paused, _ := r.e.pauseOfHandle(handle)
-					hold, _ := r.e.companyHeld()
-					return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true,
-						Paused: paused, Held: hold != nil}
-				}
-			}, tc.run)
+			r, _, ran := intakeRigWith(t, screensHolds(t), tc.run)
 			ev := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
 			if got := ran(); len(got) != 0 {
 				t.Fatalf("turns ran on %v, want none on a seat that may start none", got)
@@ -80,6 +66,34 @@ func TestWorkASeatTakesOnMeetsWhatCameWhileItDecided(t *testing.T) {
 				t.Errorf("the seat was asked %d times of work it had let start, want once", asked)
 			}
 		})
+	}
+}
+
+// foldPause is a person's pause of swe's seat reaching e, its running work
+// stopped with it where stop; foldResume is them resuming it.
+func foldPause(ctx context.Context, e *Engine, stop bool) {
+	seat := seatOf("swe")
+	e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: seat, Pause: &coord.SeatPause{Seat: seat, By: "jane",
+		ByKind: iam.ActorHuman, StopRunning: stop, At: time.Now()}})
+}
+
+func foldResume(ctx context.Context, e *Engine) {
+	e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: seatOf("swe")})
+}
+
+// screensHolds has a dispatcher screen swe's inbox by a person's pause and the
+// company's hold, and park what may not start, as the node holding the seat does.
+func screensHolds(t *testing.T) func(*routerRig, *Dispatcher) {
+	return func(r *routerRig, d *Dispatcher) {
+		t.Helper()
+		takeInbox(t, r.e, r.q, seatOf("swe"))
+		d.Park, d.Pause = r.e.park, r.e.holdInbox
+		d.Conditions = func(handle string) inbox.Conditions {
+			paused, _ := r.e.pauseOfHandle(handle)
+			hold, _ := r.e.companyHeld()
+			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true,
+				Paused: paused, Held: hold != nil}
+		}
 	}
 }
 

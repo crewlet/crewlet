@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -303,12 +304,14 @@ func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
 // routeMemo is what a router remembers across reads, by job: the wakes
 // decided, each wake's triage verdict and how many triages each job made; and,
 // by turn and lead, a steer note's wakes whose filing the store did not
-// answer, filed as exactly that note again.
+// answer, filed as exactly that note again. asked counts every triage as it
+// ends, read without the lock the rest is kept under ([seatRoute]).
 type routeMemo struct {
 	decided    map[string]map[string]bool
 	verdicts   map[string]map[string]triageVerdict
 	triaged    map[string]int
 	unanswered map[string][]string
+	asked      atomic.Uint64
 }
 
 func newRouteMemo() *routeMemo {
@@ -336,6 +339,7 @@ func (m *routeMemo) keep(job, id string, v triageVerdict) {
 	}
 	m.verdicts[job][id] = v
 	m.triaged[job]++
+	m.asked.Add(1)
 }
 
 // prune forgets every job and turn runs no longer holds.

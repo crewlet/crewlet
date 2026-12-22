@@ -243,22 +243,13 @@ func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator)
 // run leaves, or drop the unread follow-up with the read one, and this goes red.
 func TestABusySeatsWakeIsRoutedSetAsideAndReadmittedAsTheRunLeaves(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	r, coordinator := besideRig(t)
 	ran := subscribeBeside(t, r)
 
 	read := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
-	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
-	viewHolds(t, box, 1)
-	taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
-	if !strings.Contains(taken, "use staging") {
+	if taken := readByRun(t, r); !strings.Contains(taken, "use staging") {
 		t.Fatalf("the hook was not handed the follow-up set aside: %s", taken)
 	}
-	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 
 	unread := r.post(t, "lead", "chat:C1", "and ping me after", 8)
 	other := r.post(t, "ceo", "chat:C1", "and fix the logo", 9)
@@ -326,6 +317,121 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	if got := ran(); len(got) != 2 || !slices.Equal(got[1], []string{after.ID.String()}) {
 		t.Fatalf("after the run left, turns ran on %v, want the review it never read, readmitted", got)
 	}
+}
+
+// A WAKE ROUTED AS ITS SEAT IS PAUSED STARTS NO TURN, WHOEVER ASKED. A model is
+// asked about it, for up to [decisionTimeout]; the run it relates to stops
+// meanwhile, and a person's pause keeps the wake from starting as it does any
+// other. The seat's router asks as often as the delivery does, since it reads the
+// inbox as a message lands, and the delivery waits for it. Once the seat is
+// resumed the wake runs, once, and no model is asked of it again.
+//
+// Mutation: start it on what the gates answered before the model was asked, or
+// count only what the delivery asked itself, and a turn runs on a paused seat.
+func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	for name, byRouter := range map[string]bool{
+		"asked by the delivery":                   false,
+		"asked by the router the delivery awaits": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, coordinator := besideRig(t)
+			asking, awaited := make(chan struct{}), make(chan struct{})
+			asked := decisionRun("request", "it asks for work of its own")
+			asked.Responses[0].Writing = func() {
+				if byRouter {
+					close(asking)
+					<-awaited
+				}
+				foldPause(ctx, r.e, false)
+				runLeaves(t, r, coordinator)
+			}
+			newTriageRigFor(t, r, asked)
+			ev := r.post(t, "boss", "chat:C2", "and add a down step", 7)
+
+			var router sync.WaitGroup
+			if byRouter {
+				router.Go(func() {
+					route := r.e.seatRoute("swe")
+					route.mu.Lock()
+					defer route.mu.Unlock()
+					r.e.routeSeat(ctx, "swe", r.subject, r.group, route.memo)
+				})
+				<-asking
+				// The delivery reads each run's log, then waits for the router.
+				r.e.runSteers.store = runLogRead{PendingStore: r.store,
+					meanwhile: sync.OnceFunc(func() { close(awaited) })}
+			}
+			ran := subscribeBeside(t, r, screensHolds(t))
+			router.Wait()
+			if got := ran(); len(got) != 0 {
+				t.Fatalf("turns ran on %v, want none on a paused seat", got)
+			}
+			foldResume(ctx, r.e)
+			if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{ev.ID.String()}) {
+				t.Fatalf("once the seat was resumed turns ran on %v, want the message, once", got)
+			}
+			if asked := len(r.model.Seen()); asked != 1 {
+				t.Errorf("a model was asked %d times of one message, want once", asked)
+			}
+		})
+	}
+}
+
+// A WAKE ITS RUN READ WHILE ANOTHER WAS ROUTED IS NOT RUN AGAIN. A lead's two
+// messages come as one delivery: the first is input and joins the run, which reads
+// it and stops while a model is asked about the second. The second alone starts a
+// turn.
+//
+// Mutation: start the delivery on what the ledger said before the model was asked,
+// and the message the run read is worked twice.
+func TestAWakeItsRunReadWhileAnotherWasRoutedIsNotRunAgain(t *testing.T) {
+	t.Parallel()
+	r, coordinator := besideRig(t)
+	second := decisionRun("request", "it asks for work of its own")
+	second.Responses[0].Writing = func() {
+		if taken := readByRun(t, r); !strings.Contains(taken, "the EU region") {
+			t.Errorf("the run was not handed the message that joined it: %s", taken)
+		}
+		runLeaves(t, r, coordinator)
+	}
+	newTriageRigFor(t, r, decisionRun("input", "a fact the work needs"), second)
+	r.post(t, "boss", "chat:C2", "the customer is on the EU region", 7)
+	unread := r.post(t, "boss", "chat:C2", "and add a down step", 8)
+	ran := subscribeBeside(t, r)
+	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{unread.ID.String()}) {
+		t.Fatalf("turns ran on %v, want the message the run never read, alone", got)
+	}
+}
+
+// runLogRead is a run store that has something happen as a run's log is read,
+// before it answers.
+type runLogRead struct {
+	sandbox.PendingStore
+	meanwhile func()
+}
+
+func (s runLogRead) TurnLog(ctx context.Context, run sandbox.PendingRun) (sandbox.BridgeLog, error) {
+	s.meanwhile()
+	return s.PendingStore.TurnLog(ctx, run)
+}
+
+// readByRun has run-1 read the one wake filed for it, recorded as worked by its
+// turn, and answers what its hook was handed.
+func readByRun(t *testing.T, r *routerRig) string {
+	t.Helper()
+	ctx := t.Context()
+	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+	viewHolds(t, box, 1)
+	taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
+	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
+	return taken
 }
 
 // subscribeBeside subscribes to swe's inbox a dispatcher screening with r's

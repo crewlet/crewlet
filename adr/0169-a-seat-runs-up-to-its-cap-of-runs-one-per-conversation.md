@@ -29,6 +29,8 @@
   - `internal/engine.TestANodePutsNewWorkToItsSeatAndAPublishedCompanyEndsTheWait`
   - `internal/engine.TestWorkASeatTakesOnMeetsWhatCameWhileItDecided`
   - `internal/engine.TestWorkASeatLetStartIsNotWeighedAgain`
+  - `internal/engine.TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn`
+  - `internal/engine.TestAWakeItsRunReadWhileAnotherWasRoutedIsNotRunAgain`
   - `internal/engine.TestARevisionPublishedAsASeatIsAskedEndsItsChoice`
   - `internal/sandbox.TestAFullListHoldsTheInboxOnlyWhileItIsFull`
   - `internal/agent/prompts.TestAnIntakeReasonsFromWhatEachWayCostsNeverFromARule`
@@ -81,7 +83,7 @@ A meet's call is answered at once for each seat it calls, and starts nothing whe
 
 **The engine keeps the promises the answer cannot.** Work that waits is set aside under one key of the seat (`sandbox.AnyRunKey`), handed back each time a run of the seat leaves `Holding`, whatever its others do, and weighed again. It starts unasked once every run that was working when it was first weighed has left, so a seat can put work off and never for good. A writer's newer message in a conversation is regrouped with their waiting one, or it would run ahead of it; another writer's is a turn of its own (ADR-0109), so it is weighed by itself. A decision stands while the same runs work, a seat is asked at most sixteen times between two changes of them, and a decision nobody made starts the work, as `fixed` does. The writer is told in the engine's words which way it went. Work let start is not weighed again, whatever hands it back (its launch refused, a pause), so it cannot be put off beside one run after another. What was decided is kept by the node that asked, until the message is gone: a node that takes the seat over, or restarts, weighs what waited as new work.
 
-**A decision takes up to ninety seconds, and what changes meanwhile counts.** Every gate that can keep a turn from starting is passed again once a seat was asked, so a pause or a hold on the company that came as it decided keeps the work from starting as it keeps any other. A wait is recorded before the setting is read again, so a revision that ends the choice either finds the wait or is seen by it. And an inbox that keeps no more aside is held only while that is so: a hand-back that makes room lifts the hold, and so does the end of a seat's choice, since what found no room may have waited by it.
+**A decision takes up to ninety seconds, and what changes meanwhile counts.** Every gate that can keep a turn from starting is passed again once a model was asked about a delivery: whether the seat takes it on, or what it is to a run ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), by the delivery or by the seat's router it waited for. So a pause or a hold on the company that came meanwhile keeps the work from starting as it keeps any other, and a message a run read meanwhile is not run again. A wait is recorded before the setting is read again, so a revision that ends the choice either finds the wait or is seen by it. And an inbox that keeps no more aside is held only while that is so: a hand-back that makes room lifts the hold, and so does the end of a seat's choice, since what found no room may have waited by it.
 
 **The question holds every running task's words, whoever they are from.** One requester's words never reach another's run (ADR-0109). These reach one call that starts nothing and holds no tool but its answer, one of three words; its reason goes to the node's log alone, so none of them reaches another requester.
 
