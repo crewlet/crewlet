@@ -381,8 +381,16 @@ func heldRefresh(paths Paths) string {
 	// still with a machine that sleeps, whose lease is then renewed in its first
 	// second awake. A clock set back renews it too, and where none is read the
 	// sleeps are counted.
-	loop := fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
-		`trap 'exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
+	//
+	// IT BEGINS AGAIN WHERE ITS SHELL GIVES UP, the lease else ending with the run
+	// at work: one failed fork, in a box at its process limit, exits dash and
+	// busybox's sh, a longer limit bash too. As it exits it runs itself again in
+	// its own process, which takes no fork: so there is never a second one, its mark
+	// still names it, and it needs nobody to look for it. Told to end, its script
+	// gone or no `sleep` to run, it ends (hrz).
+	loop := fmt.Sprintf(`hm=$3 hx=$5 hs=$6 hw=$7 hrz=; trap '[ -n "$hrz" ] || exec sh -c "eval \"\$1\"" crewlet-held-refresh "$@"; `+
+		`[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
+		`trap 'hrz=1; exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
 		`hrn=0 hrl=; while kill -0 "$hs" 2> /dev/null; do hrw=$(date +%%s) || hrw=; hra=$hrl; %[7]s; `+
 		`if [ "$hrn" -le 0 ] || [ "$hrg" -ge %[1]d ] || [ "$hrg" -lt 0 ]; then hrn=%[1]d hrl=$hrw; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
@@ -390,12 +398,12 @@ func heldRefresh(paths Paths) string {
 		`[ ! -e "$hre" ] && [ -f "$hrc%[6]s" ] && [ ! -L "$hrc%[6]s" ] || continue; `+
 		`{ IFS= read -r hrp; IFS= read -r hrq; } < "$hrc%[6]s" && "$hrp" -adapter copies-retake -config "$hrq" || :; done; `+
 		`for hrr in "$hw"/*%[5]s; do [ -f "$hrr" ] && [ ! -L "$hrr" ] || continue; touch -c -- "$(cat "$hrr")" 2> /dev/null; done; `+
-		`fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
+		`fi; hrn=$((hrn-1)); sleep 1 || case $? in 126|127) break;; esac; done; hrz=1`,
 		heldRefreshSeconds, heldToken, heldTarget, heldShared, stagingRecord, copyRetake, heldAge)
 	q := shellword.Quote
 	m := q(paths.HeldRefresh())
-	return `hrx=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); if [ -n "$hrx" ]; then hrp=$({ sh -c ` + q(loop) +
-		` crewlet-held-refresh -refresh ` + m + ` -refresh-nonce "$hrx" "$$" ` + q(paths.WorkDir()) +
+	return `hrx=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); if [ -n "$hrx" ]; then hrp=$({ sh -c 'eval "$1"' crewlet-held-refresh ` + q(loop) +
+		` -refresh ` + m + ` -refresh-nonce "$hrx" "$$" ` + q(paths.WorkDir()) +
 		` 3>&1 > /dev/null 2>&1 < /dev/null & } | { read -r hrp; echo "$hrp"; }); [ -n "$hrp" ] && ` +
 		`printf '%s %s' "$hrp" "$hrx" > ` + m + `.next && mv -f ` + m + `.next ` + m + " || :; fi\n"
 }
