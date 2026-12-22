@@ -29,12 +29,12 @@ import (
 // or why none (Unswitched), an off row's pins; a vendor row's Told, and only a
 // vendor row OffWhen and Kept; its memory's own calls (a counted one its
 // reader); each pin's layer and what is above it; a carried path a Never glob
-// names; an on row's web marks, or why none (NoWebMarks).
-//
+// names; an on row's web marks, or why none (NoWebMarks); a file scope never
+// keyed, placed, shared, stated, announced or the root ([memoryScope.File]).
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none or vendor row; leave a background unsaid; give an
-// on or vendor row neither pins nor Unswitched, or both, or an off row one;
-// drop WebMarks, a vendor row's Told or Kept; carry a path no glob names.
+// on or vendor row neither pins nor Unswitched, or both, or an off row one; drop
+// WebMarks, Told or Kept; carry a path no glob names; share a file scope.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -129,6 +129,11 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			if !s.Kind.Valid() || (s.Dir != "" && !executorkeep.ValidHarnessPath(s.Dir)) {
 				t.Errorf("%s's scope %q is of kind %q: a scope is a clean relative directory of a known kind",
 					name, s.Dir, s.Kind)
+			}
+			if s.File && (s.Dir == "" || s.placed() || s.Refuses != nil || s.Shared || s.Dir == row.StatedScope ||
+				s.Dir == row.Announces) {
+				t.Errorf("%s's file scope %q is keyed, placed, shared, stated, announced or the root: each names a "+
+					"directory, and a file scope is one file", name, s.Dir)
 			}
 		}
 	}
@@ -225,23 +230,23 @@ func memoryScopePaths(paths Paths) []string {
 
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
-// at the row's value: Qwen Code's system-tier settings and the variables its
-// wrapper unsets, Codex's `-c` command line, Copilot's and Grok's command
-// lines, Grok's settings file and Hermes's managed overlay. A row's word for
-// its layer is thus the launch's, not a claim beside it.
+// at the row's value: Qwen Code's system-tier settings, its defaults file and
+// the variables its wrapper unsets, Codex's `-c` command line, Copilot's and
+// Grok's command lines, Grok's settings file and Hermes's managed overlay. A
+// row's word for its layer is thus the launch's, not a claim beside it.
 //
-// Mutations, each red: drop `features.memories=false` from codexPosture; drop
-// `--enable-memory` from copilotScript; drop `--memory-flush` from grokScript
-// or memory_v2.enabled from grokConfig; drop enableStructuredRecall or
-// enableTeamMemory from qwenSettings, or either variable from Qwen Code's
-// Unset; pin a row's switch at a layer its launch does not write.
+// Mutations, each red: drop `features.memories=false` from codexPosture,
+// `--enable-memory` from copilotScript, `--memory-flush` from grokScript,
+// memory_v2.enabled from grokConfig, enableStructuredRecall or enableTeamMemory
+// from qwenSettings, or either variable from Qwen Code's Unset; write its
+// enableAutoSkill false; pin a switch at a layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
 	req := sandbox.RunRequest{Brief: "x", Model: "m"}
 	written := map[string]map[memoryLayer]map[string]string{
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true)),
-			layerEnv: harnessEnvironment(t, QwenCode{}, req, paths)},
+			layerDefaults: flatSettings(t, qwenDefaults()), layerEnv: harnessEnvironment(t, QwenCode{}, req, paths)},
 		CodexName:   {layerCLIFlag: codexOverrides(codexPosture(req))},
 		CopilotName: {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
 		HermesName:  {layerManaged: flatSettings(t, hermesOverlayOf(t))},
