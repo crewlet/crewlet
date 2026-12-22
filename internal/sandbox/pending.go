@@ -1539,7 +1539,7 @@ type PendingRun struct {
 	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
 	// changed, or an apply no data node took. Nil where nothing was.
-	MemoryLeftOut *executorkeep.LeftOuts `json:"memory_left_out,omitempty"`
+	MemoryLeftOut *RunLeftOut `json:"memory_left_out,omitempty"`
 
 	// Repos are the run's grants on Gitlet: none at a fresh launch, one more with
 	// every `code_checkout` the job's box makes ([PendingStore.GrantRepo],

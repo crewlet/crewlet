@@ -213,7 +213,7 @@ func copyVolumeErrno(err error) syscall.Errno {
 func (a storeRebuildAnswer) err(name string, s scrubber) error {
 	switch {
 	case a.Volume != "":
-		return fmt.Errorf("executor: the session store %s was not rebuilt, since the volume under its copy "+
+		return fmt.Errorf("executor: the store %s was not rebuilt, since the volume under its copy "+
 			"refused it: %s: %w", memberNamed(name), keptString(s, a.Volume), a.VolumeErrno)
 	case a.Refused != "":
 		return errStoreRefused(name, "%s", keptString(s, a.Refused))

@@ -104,7 +104,30 @@
 // file past [HarnessFileMaxBytes], not text (a reader hands it to a model), at
 // no valid path, or, in path order, past the set's bytes, files or entries
 // ([HarnessSetMaxBytes] and its siblings, each with its reason); the newest
-// apply's naming is kept beside the set. Each entry names the turn that wrote
+// apply's naming is kept beside the set.
+//
+// A FILE KEPT WHOLE IS HELD TO THE COPY ITS LAUNCH RESTORED ([ChangedMeanwhile]):
+// changed or deleted by another since, what was applied first stands and the
+// turn's change is named [LeftChangedMeanwhile], where a merge by entry holds
+// both. The turn applied first is over, so its loss would be named on no run.
+//
+// FILES OF A TURN THAT HANG TOGETHER ARE JUDGED TOGETHER, so nothing goes with
+// the part left out (ADR-0211): where a file the turn changed was not kept,
+// what it removed stands as stored ([LeftOutReason.HoldsRemovals]), for the
+// text may be in that file alone, unless it is one its harness's row declares
+// state ([LeftStateFile]); an index's line stands with the file it names
+// ([MergeStanding]); and a skill met by another change stands whole.
+//
+// A STORE IS A BINARY FILE KEPT WHOLE ([FileChange.Binary]): a harness's own
+// SQLite database, which the take rebuilds clean of every scrubbed value before
+// it leaves the box, then seals once into its object. It is kept or not on
+// digests alone, never read nor handed to a model, and its row carries no
+// bytes. A set's stores are bounded together, apart from its text
+// ([HarnessStoresMaxBytes], for the collector's grace), and none is evicted.
+// One the rebuild refuses is named [LeftStoreRefused]; one a restore could not
+// write as stored is [LeftNotRestored], and its stored copy stands.
+//
+// Each entry names the turn that wrote
 // it ("" for a person's edit) and each turn what it read ([TurnProvenance]),
 // so a reader tells a memory written from an outsider's words apart. Nothing
 // ages the files out: a person deletes them, or they go with the seat.
@@ -149,8 +172,8 @@
 // goes below 0, which Qwen reads as a broken file. The user file's status and
 // pendingReason follow updatedAt: Qwen derives them from the count again at
 // the next note written (read: 0.28.4's recordUserAutoMemoryMutation). A copy
-// not in Qwen's layout merges whole ([ErrUnsplit]), the later take's file
-// standing.
+// not in Qwen's layout merges whole ([ErrUnsplit]): where both sides changed
+// it, what was applied first stands ([ChangedMeanwhile]).
 //
 // # A harness searches the seat's other sessions
 //

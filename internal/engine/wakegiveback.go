@@ -607,6 +607,9 @@ func (s *runSteers) publishKept(ctx context.Context, run sandbox.PendingRun, ide
 				"its delivery's place: %w", run.TurnID, w.ID, err)
 		}
 	}
+	if s.intakes != nil {
+		s.intakes.copied(ident.turn.AgentHandle, w.ID, ev.ID.String())
+	}
 	if err := s.pub.Publish(ctx, topics.AgentInbox(seat), ev); err != nil {
 		return false, fmt.Errorf("engine: ending turn %s waits to publish unanswered message %s again: %w",
 			run.TurnID, w.ID, err)

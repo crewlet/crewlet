@@ -2,12 +2,15 @@ package engine
 
 import (
 	"context"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -45,15 +48,22 @@ func newMeetRig(t *testing.T) *meetRig {
 // answers for the engine booted.
 func newMeetRigAt(t *testing.T, depth func(*Engine) int) *meetRig {
 	t.Helper()
+	return newMeetRigOf(t, meetCompanyDoc, depth)
+}
+
+// newMeetRigOf is [newMeetRigAt] of the company doc, which has lead, swe and qa.
+func newMeetRigOf(t *testing.T, doc string, depth func(*Engine) int) *meetRig {
+	t.Helper()
 	r := newDrainRig(t)
-	r.doc = meetCompanyDoc
+	r.doc = doc
 	// Every run reads notes, so a run on the work is one a meet joins.
 	r.runner.TakesNotes = true
 	e := r.start(t)
 	waitHeld(t, e, "qa")
-	eventually(t, "the seats' pause copy to be read", func() bool {
-		_, known := e.pauseOfHandle("qa")
-		return known
+	eventually(t, "the pauses and the company's hold to be read", func() bool {
+		_, pauses := e.pauseOfHandle("qa")
+		_, hold := e.companyHeld()
+		return pauses && hold
 	})
 	rt := e.sandbox.Load()
 	run := sandbox.PendingRun{TurnID: "lead-turn", AgentHandle: "lead", Role: "Lead", Harness: "claude-code",
@@ -150,30 +160,88 @@ func TestACallPastTheDepthCapAsksNoHolder(t *testing.T) {
 	}
 }
 
-// THE ROOM DECISION SEES THE CALL: the one seam a seat that weighs a call for
-// itself decides in is handed the meet's title and conversation, and what it
-// answers is the seat's answer, with no slot claimed.
-func TestTheRoomDecisionSeesTheCall(t *testing.T) {
+// A CALL CUT ONCE ITS MEET IS WRITTEN STILL STARTS ITS SEATS: the record names swe
+// called, its slot is held for it, and nobody else would start it or say that
+// nothing did. The cut lands on the first of the meet's rows, and the feed holds
+// the rest of them too.
+//
+// Mutation: go on under the call's own context, for the rows or for the starts,
+// and this goes red.
+func TestACallCutOnceItsMeetIsWrittenStillStartsItsSeats(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
-	caller, err := r.e.callerRun(t.Context(), "lead-turn")
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	var said atomic.Bool
+	r.e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		switch ev.Type {
+		case (types.MeetCalled{}).EventType():
+			cut()
+		case (types.MeetMessageSent{}).EventType():
+			said.Store(true)
+		}
+	})
+	got, err := r.e.callMeet(ctx, meetCalling{Turn: "lead-turn", Summary: "the release plan",
+		Message: "Can we ship on Friday?", Seats: []meetInvite{{Seat: "swe"}}})
+	if err != nil || got.Meet == nil || ctx.Err() == nil || got.Seats[0].State != meet.StateCalled {
+		t.Fatalf("the call, cut: %v, was answered %+v, %v; want swe called", ctx.Err(), got, err)
+	}
+	if !said.Load() {
+		t.Error("the feed holds no row of the meet's first message")
+	}
+	eventually(t, "swe to be recorded joined", func() bool {
+		return r.participant(t, got.Meet.ID, "swe").State == meet.StateJoined
+	})
+}
+
+// A START THAT COULD NOT BE PUBLISHED GIVES ITS CLAIM BACK: its seat is declined,
+// on the record and in what the caller is told, and the slot is free at once
+// rather than when the claim lapses. One whose start reached it, whatever the
+// publish answered, keeps its place. Neither seat here is in the company by now,
+// so neither has a topic to be started on.
+//
+// Mutation: keep the claim, tell the caller the seat is called, or decline one
+// that joined, and this goes red.
+func TestAStartThatCouldNotBePublishedGivesItsClaimBack(t *testing.T) {
+	t.Parallel()
+	ctx, id := t.Context(), uuid.New()
+	r := newMeetRig(t)
+	caller, err := r.e.callerRun(ctx, "lead-turn")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var seen meet.Call
-	h := meetHolder{e: r.e, room: func(_ context.Context, _ string, call meet.Call) (meet.Reason, error) {
-		seen = call
-		return meet.ReasonAtCapacity, nil
-	}}
-	got := h.decide(t.Context(), uuid.New(), caller, "the release plan", []string{"swe"})
-	if len(got) != 1 || got[0] != declined("swe", meet.ReasonAtCapacity) {
-		t.Errorf("swe answered %+v, want the room's decline", got)
+	claim, err := r.rt.coordinator.ClaimMeet("swe", "chatlet:c1", id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if seen.Summary != "the release plan" || seen.Conversation != "chatlet:c1" || seen.Caller.Seat != "lead" {
-		t.Errorf("the room was handed %+v, want the call's title, conversation and caller", seen)
+	m, _, err := meet.Open(id, meetCallOf(caller, id, "the release plan"), []meet.Participant{
+		{Seat: "gone", State: meet.StateCalled}, {Seat: "reached", State: meet.StateCalled}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := r.e.meets.Create(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := r.e.joinMeetSeat(ctx, id, "reached", meet.HowStarted, "", "run-2"); err != nil || !joined {
+		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
+	}
+	reached := meetSeatAnswer{Seat: "reached", State: meet.StateCalled, Claim: uuid.New()}
+	c := standingCall{caller: caller, invites: []meetInvite{{Seat: "gone"}, {Seat: "reached"}},
+		asked: []meetAsked{{seats: []string{"gone", "reached"}}}, answers: map[string]meetSeatAnswer{
+			"gone": {Seat: "gone", State: meet.StateCalled, Claim: claim}, "reached": reached}}
+
+	r.e.startMeetSeats(ctx, m, c, m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
 	if n := r.reserved("swe"); n != 0 {
-		t.Errorf("a seat the room declined holds %d claimed slots", n)
+		t.Errorf("a start nobody was told of still holds %d slots", n)
+	}
+	if got := c.called(&m).Seats; !slices.Equal(got, []meetSeatAnswer{declined("gone", meet.ReasonUnavailable), reached}) {
+		t.Errorf("the caller is told %+v, want the seat nothing starts declined and the other as it was", got)
+	}
+	if p := r.participant(t, id, "gone"); p.State != meet.StateDeclined || p.Reason != meet.ReasonUnavailable {
+		t.Errorf("the seat nothing starts is %s %s on the record, want declined unavailable", p.State, p.Reason)
+	}
+	if p := r.participant(t, id, "reached"); p.State != meet.StateJoined {
+		t.Errorf("the seat its start reached is %s %s on the record, want still joined", p.State, p.Reason)
 	}
 }
 
@@ -303,10 +371,21 @@ func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
 		t.Fatalf("the premise: admit swe's turn on the meet's conversation: %v", err)
 	}
 	t.Cleanup(release)
+	if p := r.runsStart(t); p.State != meet.StateLeft || p.Reason != meet.ReasonAtCapacity {
+		t.Errorf("swe refused its turn is %s %s, want left at_capacity", p.State, p.Reason)
+	}
+}
+
+// runsStart is swe's place in a meet of lead's once swe, called and recorded
+// joined in the turn run-1, has had that turn run. qa is called too, so the meet
+// is open whichever of the others leaves it first: a hold on the company takes
+// lead out as well.
+func (r *meetRig) runsStart(t *testing.T) meet.Participant {
+	t.Helper()
 	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
 		Conversation: "chatlet:c1"}
-	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled}},
-		time.Now())
+	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled},
+		{Seat: "qa", State: meet.StateCalled}}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +398,43 @@ func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
 	r.e.runMeetStart(t.Context(), "swe", m, "run-1", []*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
-	if p := r.participant(t, m.ID, "swe"); p.State != meet.StateLeft || p.Reason != meet.ReasonAtCapacity {
-		t.Errorf("swe refused its turn is %s %s, want left at_capacity", p.State, p.Reason)
+	return r.participant(t, m.ID, "swe")
+}
+
+// A START OF A SEAT HELD SINCE ITS CALL RUNS NO TURN: a pause or the company's
+// hold that lands while the start is on its way finds the seat joined in no meet
+// to take it out of, so the start's own turn reads both again before it runs, and
+// the seat leaves for the one that holds it. Unheld, the turn runs.
+//
+// Mutation: run the turn on what the call read, and a turn starts on a paused
+// seat.
+func TestAStartOfASeatHeldSinceItsCallRunsNoTurn(t *testing.T) {
+	t.Parallel()
+	for what, tc := range map[string]struct {
+		holds func(*testing.T, *meetRig)
+		why   meet.Reason
+	}{
+		"held by nothing":  {holds: func(*testing.T, *meetRig) {}},
+		"a person's pause": {func(t *testing.T, r *meetRig) { r.pause(t, "swe") }, meet.ReasonPaused},
+		"a hold on the company": {func(t *testing.T, r *meetRig) {
+			r.e.adoptCompanyHold(t.Context(), billingHold())
+		}, meet.ReasonCompanyHeld},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			r := newMeetRig(t)
+			var ran atomic.Bool
+			r.e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+				if start, ok := events.DataAs[*types.AgentTurnStarted](ev); ok && start.TurnID == "run-1" {
+					ran.Store(true)
+				}
+			})
+			tc.holds(t, r)
+			p := r.runsStart(t)
+			if held := tc.why != ""; ran.Load() == held || held && (p.State != meet.StateLeft || p.Reason != tc.why) {
+				t.Errorf("swe's turn ran: %v, leaving it %s %q; want %v, for %q", ran.Load(), p.State, p.Reason,
+					!held, tc.why)
+			}
+		})
 	}
 }

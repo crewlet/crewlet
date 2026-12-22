@@ -159,6 +159,10 @@ type runSteers struct {
 	// so. Nil tells nobody.
 	handedOver func(ctx context.Context, handle string, took tookWakes)
 
+	// intakes is what each seat weighed of its messages, for an ending to keep of
+	// one it gives back as a copy and drop of the rest. Nil keeps nothing.
+	intakes *intakeMemo
+
 	// warned is every note whose seal this node has logged it cannot open, so
 	// a view that follows a busy record does not say so on every write.
 	warned sync.Map
@@ -281,6 +285,12 @@ func (s *runSteers) seeingThrough(seen *ledgerstore.SeenThrough) *runSteers {
 // ([runSteers.handedOver]).
 func (s *runSteers) telling(handedOver func(ctx context.Context, handle string, took tookWakes)) {
 	s.handedOver = handedOver
+}
+
+// weighedIn has s keep what intakes holds of the messages its runs took
+// ([runSteers.intakes]).
+func (s *runSteers) weighedIn(intakes *intakeMemo) {
+	s.intakes = intakes
 }
 
 // RunSteers is where a person's note to a turn whose executor is out is filed
@@ -1190,7 +1200,13 @@ func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
 		return err
 	}
 	s.takenOver(ctx, run)
-	return s.giveBack(ctx, run)
+	if err := s.giveBack(ctx, run); err != nil {
+		return err
+	}
+	if s.intakes != nil {
+		s.intakes.ended(run.AgentHandle, run.TurnID)
+	}
+	return nil
 }
 
 // noteEnd is what an ending reports of n, at the step its record names

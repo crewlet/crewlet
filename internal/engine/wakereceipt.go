@@ -65,10 +65,16 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	}
 	// A HAND-BACK LEAVES THE LINE AS THE JOIN LEFT IT: the message's own turn
 	// says it when it runs, and its receipt says it waits for that turn. A stop
-	// leaves it so too: no turn follows.
-	if len(triggers) > 0 && (took.as == chatlet.TakenJoined || took.as == chatlet.TakenAbsorbed) {
+	// leaves it so too: no turn follows, so its writer's next message waits for none.
+	switch {
+	case len(triggers) == 0, took.as == chatlet.TakenStopped:
+	case took.as == chatlet.TakenHandedBack:
+		e.intakes.handBack(handle, triggers)
+	default:
 		e.settleWaiting(ctx, handle, triggers)
-		e.intakes.forget(handle, triggers)
+		// KEPT, NOT FORGOTTEN: the run may hand it back, and weighed as new beside
+		// the runs there then, it could wait past those it was first weighed beside.
+		e.intakes.take(handle, triggers, took.turn)
 	}
 	if took.as == chatlet.TakenAbsorbed || len(people) == 0 {
 		return

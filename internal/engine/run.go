@@ -1871,6 +1871,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	steers.runs = e.runSteers
 	// A wake a run reads takes its message's queued line down (queued.go).
 	e.runSteers.telling(e.tookOver)
+	e.runSteers.weighedIn(&e.intakes)
 	// The settles those records take off the path that took end with the node:
 	// each asks its store until it answers, no longer than this node's
 	// teardown, which is when its store goes. Every take is asked once more as

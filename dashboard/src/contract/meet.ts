@@ -22,6 +22,8 @@ export const MEET_REASONS = {
   unavailable: "Whether it could join couldn’t be read.",
   no_node: "No node holds its seat.",
   conversation_held: "A person is holding the conversation its turn would continue.",
+  finishing_work: "It is finishing its current work first.",
+  saving_usage: "It is keeping what’s left of its usage for its current work.",
   // Why it left one it was in.
   ended: "Its run ended.",
   lost: "Its run was lost.",
