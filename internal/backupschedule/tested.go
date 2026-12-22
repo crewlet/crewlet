@@ -253,7 +253,7 @@ func (s *Schedule) tested(ctx context.Context, on shelf, c held, m memory, err e
 	s.tests.retry, s.tests.failures = time.Time{}, 0
 	s.remember(ctx, m)
 	// A FAILED ONE CHANGES WHAT IS KEPT, and when the next is due.
-	if now, err := s.finished(ctx); err == nil {
+	if now, unread := s.finished(ctx); unread == nil {
 		s.stand(ctx, now)
 	}
 	s.show(m, "", 0, 0)
