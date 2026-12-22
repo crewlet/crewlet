@@ -231,7 +231,6 @@ var linkedHomes = map[string]linkedHome{
 			hermes := shellword.Quote(bin + "/hermes")
 			writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 				"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n--run-module) exec "+hermes+" \"$@\";;\n"+
-				"plugins) [ \"$2\" = enable ] && exec "+hermes+" --run-module cProfile -o /dev/null "+shellword.Quote(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 				"chat) cat "+shellword.Quote(bin+"/stream.jsonl")+";;\nesac\nexit 0\n")
 			return runner, b
 		},

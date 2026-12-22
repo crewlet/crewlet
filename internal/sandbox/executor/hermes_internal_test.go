@@ -64,7 +64,7 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{"cp -R", "hermes plugins enable", "hermes chat"} {
+	for _, step := range []string{"cp -R", "hcarry plugon", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}
@@ -515,6 +515,107 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 	writeHostProgram(t, filepath.Join(bin, "hermes"), []byte(launcher), 0o700)
 }
 
+// hermesYAMLStandIn is Hermes's reader and editor of YAML, for JSON and for block
+// maps, lists of scalars and lists on one line, with comments: the editor gives
+// the place of each map, list and key as ruamel.yaml does.
+const hermesYAMLStandIn = `import json, re
+class Mark:
+    def __init__(self, text, pos):
+        self.line, self.col = place(text, pos)
+        self.keys = {}
+    def key(self, name):
+        return self.keys[name]
+class Map(dict):
+    pass
+class Seq(list):
+    pass
+def place(text, pos):
+    return text.count("\n", 0, pos), pos - text.rfind("\n", 0, pos) - 1
+def made(kind, text, pos):
+    out = kind()
+    out.lc = Mark(text, pos)
+    return out
+def scalar(word):
+    try:
+        return json.loads(word) if word else None
+    except ValueError:
+        return word
+def skip(text, pos):
+    while text[pos].isspace():
+        pos += 1
+    return pos
+def flow(text, pos):
+    pos = skip(text, pos)
+    if text[pos] == '"':
+        return json.JSONDecoder().raw_decode(text, pos)
+    if text[pos] not in "{[":
+        word = re.compile(r"[^][{}:,\s]+").match(text, pos)
+        if word is None:
+            raise ValueError("no value at %d" % pos)
+        return scalar(word[0]), word.end()
+    out, close = (made(Map, text, pos), "}") if text[pos] == "{" else (made(Seq, text, pos), "]")
+    pos = skip(text, pos + 1)
+    while text[pos] != close:
+        start = pos
+        value, pos = flow(text, pos)
+        if close == "]":
+            out.append(value)
+        else:
+            pos = skip(text, pos)
+            if text[pos] != ":":
+                raise ValueError("no key at %d" % start)
+            out.lc.keys[value] = place(text, start)
+            out[value], pos = flow(text, pos + 1)
+        pos = skip(text, pos)
+        if text[pos] == ",":
+            pos = skip(text, pos + 1)
+    return out, pos + 1
+def inline(text, pos):
+    rest = text[pos:].split("\n", 1)[0]
+    return flow(text, pos)[0] if rest[:1] and rest[0] in '{["' else scalar(re.split(r"(?:^|\s)#", rest)[0].strip())
+def block(text, rows):
+    start, col, body = rows[0]
+    item = body[:2] == "- "
+    out = made(Seq if item else Map, text, start)
+    while rows and rows[0][1] == col and (rows[0][2][:2] == "- ") == item:
+        start, _, body = rows.pop(0)
+        if item:
+            out.append(inline(text, start + 2))
+            continue
+        key = re.match(r"([\w.-]+):(?: +|$)", body)
+        if key is None:
+            raise ValueError("no key at %d" % start)
+        out.lc.keys[key[1]] = place(text, start)
+        nested = key.end() == len(body) and rows and (rows[0][1] > col or rows[0][1] == col and rows[0][2][:2] == "- ")
+        out[key[1]] = block(text, rows) if nested else inline(text, start + key.end())
+    return out
+def load(text):
+    rows, pos = [], 0
+    for line in text.split("\n"):
+        body = re.split(r"(?:^|\s)#", line)[0].strip()
+        if body:
+            col = len(line) - len(line.lstrip())
+            rows.append((pos + col, col, body))
+        pos += len(line) + 1
+    if not rows:
+        return None
+    if rows[0][2][0] == "{":
+        out, pos = flow(text, rows[0][0])
+        rows = [r for r in rows if r[0] >= pos]
+    else:
+        out = block(text, rows)
+    if rows:
+        raise ValueError("what stands at %d belongs to no key" % rows[0][0])
+    return out
+def safe_load(text):
+    return json.loads(json.dumps(load(text)))
+class Editor:
+    def load(self, text):
+        return load(text)
+def roundtrip_yaml():
+    return Editor()
+`
+
 // hermesSystemScope is the stand-in's `/etc/hermes`.
 func hermesSystemScope(bin string) string { return filepath.Join(bin, "etc-hermes") }
 
@@ -575,8 +676,9 @@ def _resolve_hook_callback_timeout():
     return 30.0 if timeout < 0 else min(timeout, 600.0)
 `,
 		"tools/__init__.py": "",
-		"hermes_cli/config.py": `import copy, json, os
+		"hermes_cli/config.py": `import copy, os
 from pathlib import Path
+import hermes_yaml
 from hermes_cli import managed_scope
 DEFAULT_CONFIG = {"model": {"default": "stand-in-default"}}
 def _deep_merge(base, override):
@@ -592,11 +694,10 @@ def get_config_path():
     from pathlib import Path
     return Path(os.environ.get("HERMES_HOME", "/nonexistent"), "config.yaml")
 def read_raw_config():
-    path = get_config_path()
-    return json.load(open(path)) if path.is_file() else {}
+    return read_user_config_raw()
 def read_user_config_raw(config_path=None):
     path = config_path or get_config_path()
-    return json.load(open(path)) if path.is_file() else {}
+    return hermes_yaml.safe_load(path.read_text()) or {} if path.is_file() else {}
 def load_config():
     return _deep_merge(_deep_merge(copy.deepcopy(DEFAULT_CONFIG), read_raw_config()), managed_scope.load_managed_config())
 `,
@@ -694,11 +795,19 @@ from pathlib import Path
 def get_default_hermes_root(*, home=None):
     return Path(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
 `,
-	"utils/__init__.py": `def is_truthy_value(value, default=False):
+	"utils/__init__.py": `import os
+def is_truthy_value(value, default=False):
     if value is None:
         return default
     return str(value).strip().lower() in ("1", "true", "yes", "on")
+def atomic_write_text(path, content, *, encoding="utf-8", preserve_mode=False, create_mode=None):
+    real = os.path.realpath(path)
+    mode = os.stat(real).st_mode & 0o777 if preserve_mode and os.path.exists(real) else create_mode
+    with open(os.open(real + ".next", os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding=encoding) as f:
+        f.write(content)
+    os.replace(real + ".next", real)
 `,
+	"hermes_yaml.py":    hermesYAMLStandIn,
 	"agent/__init__.py": "",
 	"agent/secret_scope.py": `def load_env_file(env_path):
     out = {}
