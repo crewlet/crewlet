@@ -119,6 +119,8 @@
   - `internal/executordomain.TestATakeThatLeftNothingOutIsKnownWhileItIsTheNewest`
   - `internal/estate.TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter`
   - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
+  - `internal/api/queries.TestWhatEveryTakeLeavesOutIsOneLine`
+  - `internal/api/queries.TestMemoryThatWaitsIsSaidOnItsSeatsPage`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -487,6 +489,11 @@ where an earlier read of its job had named files. What it costs: where the first
 take ran past the horizon and the second was minted afresh, or a node stops
 between the run's record and the log, the earlier row stands beside the later.
 So it does where no node could apply the second and it may not wait either.
+
+**The seat's page says a file and reason once**, with how many takes left it out
+and the last one's turn, however many rows name it: a database its harness can
+never carry would else bury a change that was lost. Its instant is the apply's,
+which may be days after the run.
 
 ## Amendment: a capture no node applied waits in the coordination store
 

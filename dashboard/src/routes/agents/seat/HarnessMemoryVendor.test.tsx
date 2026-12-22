@@ -1,7 +1,7 @@
 /**
- * Where a vendor keeps a seat's harness memory, as the mounted panel reads it:
- * off the `seat_harness_memory` answer, never off the seat's model entries,
- * which only an admin is sent.
+ * Where a vendor keeps a seat's harness memory, and what of it waits, as the
+ * mounted panel reads them: off the `seat_harness_memory` answer, never off the
+ * seat's model entries, which only an admin is sent.
  *
  * Its own file because it mocks the screen's query hook.
  */
@@ -13,13 +13,22 @@ import type { Seat } from "~/lib/seats.ts";
 import { HarnessMemory } from "./HarnessMemory.tsx";
 
 const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
-const answer = vi.hoisted(() => ({ kept: [] as string[] }));
+const answer = vi.hoisted(() => ({
+  kept: [] as string[],
+  waiting: { runs: 0, since: null as string | null, unread: 0 },
+}));
 
 vi.mock("~/lib/useQuery.ts", () => ({
   useQuery: (what: string) => {
     const ok = (data: unknown) => ({ data, loading: false, error: null, refusal: null });
     if (what === "seat_harness_memory") {
-      return ok({ handle: "ana", harnesses: [], vendor_kept: answer.kept, read_level: "local" });
+      return ok({
+        handle: "ana",
+        harnesses: [],
+        vendor_kept: answer.kept,
+        waiting: answer.waiting,
+        read_level: "local",
+      });
     }
     // THE MODEL ENTRIES NAME A COPILOT ONE, which the panel must not read.
     if (what === "llm_entries") return ok({ entries: [{ key: "gh", harness: "copilot" }] });
@@ -35,6 +44,7 @@ vi.mock("~/lib/store-hooks.ts", () => ({
 afterEach(() => {
   cleanup();
   answer.kept = [];
+  answer.waiting = { runs: 0, since: null, unread: 0 };
 });
 
 /** A seat as a reader without admin is sent it: no model entries in its raw document. */
@@ -66,4 +76,20 @@ test("a seat whose Copilot entry is offered no vendor memory says nothing of one
   );
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
   expect(screen.queryByText(/GitHub/)).toBeNull();
+});
+
+// MEMORY THAT WAITS IS SAID WHERE NO SET IS KEPT YET, a seat's first run ending
+// with no data node to apply it: the panel is empty, and not for want of memory.
+//
+// Mutation: say what waits beside a set's files alone.
+test("a seat with no set yet is still told that memory waits", () => {
+  answer.waiting = { runs: 1, since: new Date(0).toISOString(), unread: 0 };
+  render(
+    <Router>
+      <HarnessMemory seat={seat} now={2 * 60 * 60 * 1000} />
+    </Router>,
+  );
+  expect(screen.getByText("Memory not applied yet")).toBeTruthy();
+  expect(screen.getByText(/What 1 run saved waits for a data node/)).toBeTruthy();
+  expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
 });

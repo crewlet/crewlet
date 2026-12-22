@@ -399,6 +399,11 @@ type Sources struct {
 	// `seat_harness_file` unregistered.
 	HarnessMemory SeatHarnessMemory
 
+	// HarnessWaiting is the harness memory taken from a seat's runs that waits
+	// in the coordination store for a node to apply it. Nil, or one that does
+	// not answer, leaves a seat's `waiting` null: not known.
+	HarnessWaiting HarnessWaiting
+
 	// HarnessFormats splits a harness file into entries by the format its
 	// row names, as the executor log's writer does (executordomain.WriterDeps):
 	// nil is the builtin set.

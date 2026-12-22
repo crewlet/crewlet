@@ -2151,6 +2151,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// A seat's harness files: rows through the estate router, a
 			// file kept in an object opened under this node's keyring.
 			HarnessMemory: harnessMemoryReads(e),
+			// What of it waits for a node to apply it.
+			HarnessWaiting: e.Backends().Fleet,
 			// Whether a launch continues each one (a relaunch of its turn or
 			// its conversation's next), decided as the launch decides: off the
 			// fleet's run records and the member the node holding the seat
