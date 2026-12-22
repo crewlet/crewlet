@@ -1089,7 +1089,8 @@ func kubeKeepScan(secrets []string) (script, values string) {
 		// Names first, deepest first, so a directory's own name is judged after
 		// what it holds, and links by their target: one the scan cannot read
 		// fails it, and it says where. A batch's names at once for the cores, and
-		// each alone only where one is there, as the contents are below.
+		// each alone unless every name was handed over and none holds one, as the
+		// contents are below.
 		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '`+kubeScanGone+`
 P=$1; C=$2; H=$3; shift 3
 holds() {
@@ -1097,11 +1098,12 @@ holds() {
   if [ "$s" -eq 0 ]; then printf "%s\n" "$1" | grep -qE -f "$P"; s=$?; fi
   return "$s"
 }
-for f; do printf "%s\n" "${f##*/}"; done 2> /dev/null | grep -qF -f "$C"; any=$?
+any=$({ { for f; do printf "%s\n" "${f##*/}" || exit 1; done; printf "%s " "$?" >&3; } |
+  grep -qF -f "$C"; printf "%s " "$?" >&3; } 3>&1 2> /dev/null)
 for f; do
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
   if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
-  s=1; if [ "$any" -ne 1 ]; then holds "$n"; s=$?; fi
+  s=1; if [ "$any" != "0 1 " ]; then holds "$n"; s=$?; fi
   case $s in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
   [ -L "$f" ] || continue
   l=$(readlink "$f" 2> /dev/null) || fail "a link in $d could not be read"
