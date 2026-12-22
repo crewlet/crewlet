@@ -898,12 +898,13 @@ func Register(r *Registry, s Sources) {
 		// THE COMPANY'S CONSENT and what it shares, an administrator's as the setting is.
 		r.Register("diagnostics_insights", Requires(iam.GrantAdmin), s.insightsReading)
 	}
-	if s.Backups != nil && s.Events != nil {
+	if s.Backups != nil && s.Events != nil && s.Coord != nil && s.NodeStatuses != nil {
 		// THE DEPLOYMENT'S, for retention's reason and more: every row
 		// names a directory on a named host that holds the company's
-		// sealed credentials. Gated on BOTH halves, since an answer with
-		// the register and no history would read as a fleet nobody ever
-		// asked for a backup.
+		// sealed credentials. Gated on ALL of it, since an answer with the
+		// register and no history would read as a fleet nothing ever backed
+		// up, and one with no status records as a fleet whose nodes do not
+		// back themselves up.
 		r.Register("backups", Requires(iam.GrantAdmin), s.backups)
 	}
 	if s.FleetBroker != nil {
