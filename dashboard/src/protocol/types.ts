@@ -4694,9 +4694,11 @@ export interface ChatAnswer {
 
 /** What a seat's running turn did with a message it took instead of a turn
  *  of its own: took it into the work (`joined`), read it there, finding it
- *  asks nothing (`absorbed`), or read it and handed it back to wait for a turn
- *  of its own, which answers it (`handed_back`, replacing `joined`). OPEN. */
-export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | (string & {});
+ *  asks nothing (`absorbed`), read it and handed it back to wait for a turn of
+ *  its own, which answers it (`handed_back`, replacing `joined`), or read it and
+ *  was stopped by its sender before answering (`stopped`, replacing `joined`).
+ *  OPEN. */
+export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | "stopped" | (string & {});
 
 /** A seat's running turn having taken a message it was reached by, while it
  *  has not answered it. */
