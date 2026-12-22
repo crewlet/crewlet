@@ -23,7 +23,7 @@ const codexMaterializer = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.log\"\n" +
 
 // codexDated is where [codexBox] writes the thread's rollout in p's box.
 func codexDated(p Paths) string {
-	return filepath.Join(p.CodexSessions(), "2026", "11", "21", "rollout-2026-11-21T18-33-59-"+codexThread+".jsonl")
+	return filepath.Join(p.CodexSessions(), codexOwnPath)
 }
 
 // codexCompressedBox is a box home whose only copy of codexThread is
@@ -103,8 +103,8 @@ func TestACodexSessionItsHomeCompressedContinues(t *testing.T) {
 }
 
 // A STALE COMPRESSED CODEX COPY DOES NOT DEFEAT A CARRIED ARCHIVE: a resume
-// takes a dated `.zst` of the thread over the restored rollout at the
-// sessions root (measured on 0.171.0), so the restore removes compressed
+// takes a dated `.zst` of the thread over a rollout at the sessions root
+// (measured on 0.171.0), so the restore removes compressed
 // copies with plain ones, and the run resumes what was carried.
 //
 // Mutation: remove only `.jsonl` copies, and the stale `.zst` is left.
@@ -126,7 +126,7 @@ func TestAStaleCompressedCodexCopyDoesNotDefeatACarriedArchive(t *testing.T) {
 	if _, err := os.Stat(codexDated(p) + ".zst"); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("the stale compressed copy is left, and a resume would take it over the carried one")
 	}
-	if got := codexFile(t, codexRestoredRollout(p, codexThread)); !bytes.Equal(got, whole) {
+	if got := codexFile(t, codexDated(p)); !bytes.Equal(got, whole) {
 		t.Error("the restored rollout is not the carried one")
 	}
 }
@@ -146,7 +146,7 @@ func TestACodexPackOfASessionItsHomeCompressed(t *testing.T) {
 	if _, errText, code := codexShell(t, p.Home, pack); code != 0 {
 		t.Fatalf("the pack exited %d: %s", code, errText)
 	}
-	if members := codexMembers(t, codexFile(t, p.SessionPackHeld("p"))); members[codexArchiveMember(codexThread)] != string(whole) {
+	if members := codexMembers(t, codexFile(t, p.SessionPackHeld("p"))); members[codexOwnPath] != string(whole) {
 		t.Error("the pack is not the compressed rollout's lines")
 	}
 

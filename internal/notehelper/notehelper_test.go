@@ -162,6 +162,41 @@ func TestTheRouteIsNeverPrinted(t *testing.T) {
 	}
 }
 
+// A HELPER THAT SAYS IT HAS JOINED TAKES THE TURN STARTED AFTER, whatever the
+// harness lists: Codex can leave a continued thread's running turn out of its
+// list, so the run's script starts the turn once the mark is there. The mark
+// comes only after the list was asked for; the turn started then, which no
+// list names, is handed its note and held to its cap.
+//
+// Mutation: write the mark before the join, or never, or take the turn in
+// flight from the list alone, and this goes red.
+func TestAHelperThatSaysItHasJoinedTakesTheTurnStartedAfter(t *testing.T) {
+	t.Parallel()
+	bridge := newFakeBridge(t, testToken)
+	app := newFakeAppServer(t, "", 0)
+	dir := t.TempDir()
+	threadFile, mark := filepath.Join(dir, "thread.id"), filepath.Join(dir, "joined")
+	app.joinMark = mark
+	writeThread(t, threadFile, "thread-A")
+	bridge.add(note{Seq: 1, ID: "note-1", Message: "hello"})
+	startHelperWith(t, bridge, app, threadFile, "-notes-env", "NOTES_ROUTE", "-step-cap", "1",
+		"-cap-marker", filepath.Join(dir, "capped"), "-joined", mark)
+	app.joinedTurn()
+	app.startTurn(t, "thread-A", "turn-new")
+	steers := app.steers.await(func(s []steer) bool { return len(s) == 1 })
+	if steers[0].ExpectedTurnID != "turn-new" {
+		t.Errorf("the note was steered to turn %q, want the one started after the join", steers[0].ExpectedTurnID)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("the helper hands notes over and never said it joined: %v", err)
+	}
+	if early := app.marked.all(); len(early) != 1 || early[0] {
+		t.Errorf("the mark was there as each list was asked for: %v, want one list, before it", early)
+	}
+	tokens(t, app, "thread-A", "turn-new", 100)
+	app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 && c[0].TurnID == "turn-new" })
+}
+
 // THE POLLS CARRY THE RUN'S TOKEN, AND A 503 IS PAUSED ON, NOT THE END: the
 // bridge turns a poll away with a 503 while an opening ends or a node stops,
 // and the helper asks again and hands the note over.

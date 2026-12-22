@@ -133,14 +133,19 @@ type SessionSearcher interface {
 	// searched session is read, never resumed, so it sends no call on any route
 	// ([EntryContinues]).
 	TakesSearched(archive SessionArchive) bool
+
+	// LearnedSessions is, for a harness with a use for each session once, when
+	// each session mem says it has used already had been kept then, of those
+	// kept at since or later, mem read in room; nil for any other harness.
+	LearnedSessions(ctx context.Context, mem *HarnessMemory, room MemoryRoom, since time.Time) (map[string]time.Time,
+		error)
 }
 
 // SessionSearch is which of the seat's other sessions one run searches
 // ([SessionSearcher]): the zero value, every one.
 type SessionSearch struct {
-	// After is the instant a session must have been kept after ([keptAt]), zero
-	// for any.
-	After time.Time
+	// Kept is when a session must have been kept ([keptAt]), zero for any.
+	Kept executorkeep.SearchedKept
 
 	// Fewest is how many the run must be handed for the harness to search at
 	// all: where fewer can be, it is handed none.

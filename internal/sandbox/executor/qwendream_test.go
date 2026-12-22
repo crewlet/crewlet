@@ -99,7 +99,7 @@ func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 			handed := 0
 			for _, kept := range tc.Kept {
 				//fixedwait:stated a case's hours before this test's own fixed now, against the instant the runner read from one
-				if ago(kept).After(search.After) {
+				if ago(kept).After(search.Kept.After) {
 					handed++
 				}
 			}
@@ -168,7 +168,7 @@ func TestAQwenRunIsHandedNoSessionWhileItsDreamIsNotDue(t *testing.T) {
 			false, time.Time{}, sameAgain, "run"},
 	} {
 		search, _ := executor.NewQwenCode().SessionSearch(tc.memory, nil, tc.goesOn, now)
-		if (search.None == "") != tc.due || !search.After.Equal(tc.after) || !strings.Contains(search.None, tc.why) {
+		if (search.None == "") != tc.due || !search.Kept.After.Equal(tc.after) || !strings.Contains(search.None, tc.why) {
 			t.Errorf("%s: the launch searches %+v, want due %v, after %v, saying %q", name, search, tc.due, tc.after, tc.why)
 		}
 	}
@@ -394,7 +394,7 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 	meta := func(session string) string {
 		return `{"lastDreamAt":"` + dreamt.Format("2006-01-02T15:04:05.000Z") + `","lastDreamSessionId":"` + session + `"}`
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), record), nil, "", next); search.None != "" || !search.After.Equal(kept) {
+	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), record), nil, "", next); search.None != "" || !search.Kept.After.Equal(kept) {
 		t.Errorf("after the run handed them dreamed the launch searches %+v, want after %v (%s)", search, kept, record)
 	}
 	if search, _ := runner.SessionSearch(qwenMemoryOf("", record), nil, "", dreamt); search.None == "" {
@@ -407,7 +407,7 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 		t.Fatalf("the second run went on in %s, want the first's session %s", again.SessionID, res.SessionID)
 	}
 	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), dreamRecordOf(t, runner, box)), nil, "", next); search.None != "" ||
-		!search.After.IsZero() {
+		!search.Kept.After.IsZero() {
 		t.Errorf("after a dream of the session's later run, handed none, the launch searches %+v, want all the seat's", search)
 	}
 }
@@ -469,7 +469,7 @@ exit 0
 		}
 	}
 	search, _ := runner.SessionSearch(qwenMemoryOf(taken[qwenMetaStored], taken[qwenDreamStored]), nil, "", time.Now().Add(48*time.Hour))
-	if search.None != "" || !search.After.Equal(kept) {
+	if search.None != "" || !search.Kept.After.Equal(kept) {
 		t.Errorf("two days on the launch searches %+v, want after %v (%v)", search, kept, taken)
 	}
 }
