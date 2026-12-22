@@ -868,13 +868,38 @@ const (
 	TakenAbsorbed Taken = "absorbed"
 	// TakenHandedBack is a message the running work read and handed back to
 	// its writer: it waits for a turn of its own, which answers it. It
-	// replaces a take of [TakenJoined], and nothing replaces it
+	// replaces a take of [TakenJoined], and only [TakenStopped] replaces it
 	// ([HandedBackVersion]).
 	TakenHandedBack Taken = "handed_back"
+	// TakenStopped is a message the running work read and its sender stopped
+	// before it was answered: it ended with the stop, and no turn answers it.
+	// It replaces a take of [TakenJoined], or of [TakenHandedBack] where another
+	// run of the seat had read the message since, and nothing replaces it
+	// ([StoppedVersion]).
+	TakenStopped Taken = "stopped"
 )
 
-// Valid reports whether t is one of the three.
-func (t Taken) Valid() bool { return t == TakenJoined || t == TakenAbsorbed || t == TakenHandedBack }
+// takens is every take a receipt may record.
+var takens = []Taken{TakenJoined, TakenAbsorbed, TakenHandedBack, TakenStopped}
+
+// Valid reports whether t is one this build records.
+func (t Taken) Valid() bool { return slices.Contains(takens, t) }
+
+// replaces reports whether t is recorded over a receipt's take was, "" for one
+// that holds none, which every take is: a joined message handed back or stopped
+// is no longer the running work's to answer, and one stopped waits for no turn
+// it was handed back to.
+func (t Taken) replaces(was Taken) bool {
+	switch was {
+	case "":
+		return true
+	case TakenJoined:
+		return t == TakenHandedBack || t == TakenStopped
+	case TakenHandedBack:
+		return t == TakenStopped
+	}
+	return false
+}
 
 // Validate refuses a take this build will not write.
 func (r ReceiptTake) Validate() error {
@@ -884,8 +909,7 @@ func (r ReceiptTake) Validate() error {
 	case r.Handle == "":
 		return invalid("handle", "a take names no seat, and whose receipt it marks is what the row holds")
 	case !r.As.Valid():
-		return invalid("as", "a take is %q, not %s", r.As, words.Or([]Taken{TakenJoined, TakenAbsorbed,
-			TakenHandedBack}))
+		return invalid("as", "a take is %q, not %s", r.As, words.Or(takens))
 	}
 	return nil
 }

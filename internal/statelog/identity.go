@@ -260,7 +260,8 @@ func (d divergedLog) err(stream string) error {
 
 // ErrLogTruncated reports a log that has lost records a PEER's rows hold: a
 // node on the same stream, in the same generation and not evicted, stands past
-// the log's end, or says the log diverged from its rows.
+// the log's end, says the log diverged from its rows, or has a checkpoint this node
+// found another record at.
 //
 // A finding about the FLEET, not this node: its rows are the log's own
 // history, so its reads are served, but its writes wait for the operator's
@@ -270,29 +271,32 @@ func (d divergedLog) err(stream string) error {
 var ErrLogTruncated = errors.New("statelog: the log lost records a peer's rows hold")
 
 // Truncation is what established that the log lost records a peer's rows hold:
-// the peer, its checkpoint, where the log ends, and whether the peer reported
-// the log diverged from its rows rather than standing past its end.
+// the peer, its checkpoint, where the log ends, and whether the log holds another
+// record there, by the peer's word or this node's look, rather than ending below it.
 type Truncation struct {
 	Peer     string
 	Seq      uint64
 	Last     uint64
 	Diverged bool
+
+	// since is when the runner holding this verdict first held one
+	// ([Runner.Rewound]).
+	since time.Time
 }
 
 // err is the one sentence every refusal over a truncated log carries.
 func (t Truncation) err(stream string) error {
 	what := fmt.Sprintf("stands at sequence %d of %s, which ends at %d", t.Seq, stream, t.Last)
 	if t.Diverged {
-		what = fmt.Sprintf("reports that %s holds, at its checkpoint %d, another "+
-			"record than the one it consumed there", stream, t.Seq)
+		what = fmt.Sprintf("applied another record at %d than %s now holds there", t.Seq, stream)
 	}
 	return fmt.Errorf("%w: peer %s %s — the broker was restored from a copy older "+
 		"than that node's rows, which hold records the log lost; a write from here "+
 		"would be applied nowhere if the operator keeps those rows (a restored "+
 		"reanchor of that node), so this node refuses its writes of the log until "+
-		"the operator decides — `crewlet retention reanchor -stream %s` on that "+
-		"node, its rows replaced with a peer's, or its eviction (`crewlet "+
-		"retention evict`) — and serves its reads, which are the log's own history",
+		"the operator decides — `crewlet retention reanchor -stream %s` on the "+
+		"one node chosen for every such log, that peer's rows replaced with "+
+		"another's, or its eviction (`crewlet retention evict`) — and serves its reads, which are the log's own history",
 		ErrLogTruncated, t.Peer, what, stream)
 }
 
@@ -310,13 +314,13 @@ func HoldsRecord(ctx context.Context, log LogReader, seq uint64, storedAt time.T
 	if err != nil {
 		return false, fmt.Errorf("statelog: read the record at sequence %d: %w", seq, err)
 	}
-	return ok && sameRecord(held, storedAt), nil
+	return ok && SameRecord(held, storedAt), nil
 }
 
-// sameRecord reports whether two broker instants name one record at one
-// sequence — at the resolution a checkpoint row keeps, for the reason
+// SameRecord reports whether two broker instants name one record at one
+// sequence, at the resolution a checkpoint row keeps, for the reason
 // [identityResolution] gives.
-func sameRecord(a, b time.Time) bool {
+func SameRecord(a, b time.Time) bool {
 	return a.Truncate(identityResolution).Equal(b.Truncate(identityResolution))
 }
 
@@ -494,6 +498,10 @@ func pastEnd(checkpoint, last uint64) bool { return checkpoint > last }
 type aheadOfLog struct {
 	at   Position
 	last uint64
+
+	// since is when an applier's verdict of it began ([Runner.Rewound]), zero
+	// on a fence's own reading.
+	since time.Time
 }
 
 // err is the one sentence every refusal over a checkpoint past the log's end

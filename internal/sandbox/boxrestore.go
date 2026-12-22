@@ -415,9 +415,9 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	box, err := c.openRestore(ctx, sealer, req, rest, row)
 	release()
 	var runner Runner
-	var lost []string
+	var reverted SetupReverted
 	if err == nil {
-		runner, lost, err = readyTaken(ctx, m, req, box, row.MemoryLaunch, slices.Concat(credentials, rest[prefix:]))
+		runner, reverted, err = readyTaken(ctx, m, req, box, row.MemoryLaunch, slices.Concat(credentials, rest[prefix:]))
 	}
 	if err != nil {
 		if box != nil {
@@ -431,7 +431,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	log.InfoContext(ctx, "sandbox_sealed_restored", "turn_id", req.Turn.TurnID, "sandbox_id", box.ID(),
 		"sealed_turn", row.Turn, "base", string(row.Base), "sealed_bytes", row.Object.Size)
 	return keptTake{box: box, runner: runner, outcome: executorkeep.BoxRestored, sealed: &row,
-		since: sealedSince(row), setupLost: lost}, true
+		since: sealedSince(row), reverted: reverted}, true
 }
 
 // revertsSetup says whether a box taken for harness is brought back to its

@@ -174,8 +174,9 @@ func play(t *testing.T, req runner.AgentRunRequest, r run) []runner.BridgedCall 
 		// ONE AT A TIME, so the log takes each in the order the bridge
 		// admitted it: its place in both orders is the same.
 		out = append(out, runner.BridgedCall{
-			Call: ledger.Call{Name: c.Name, Args: c.Arguments, Result: res.Output, Failed: res.Failed},
-			Seq:  i + 1, Appended: i + 1, StartedAt: began.UTC(), Duration: time.Since(began),
+			Call: ledger.Call{Name: c.Name, Args: c.Arguments, Result: res.Output, Failed: res.Failed,
+				StartedAt: began.UTC()},
+			Seq: i + 1, Appended: i + 1, Duration: time.Since(began),
 			Origin: res.Origin, Server: res.Server,
 		})
 	}

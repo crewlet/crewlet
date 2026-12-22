@@ -29,10 +29,10 @@ import (
 // job's session here ([recordConfirmer]). The model writes no user record, and a
 // tool's output sits in a tool_result record, never read.
 
-// notesHeld is the inbox ids of takes the session's chat file holds, matched
+// notesHeld is the notes of takes the session's chat file holds, matched
 // in serve order ([recordConfirmer]). No chat file holds none.
 func (QwenCode) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
-	takes []ServedTake, summary *summaryRead) ([]string, error) {
+	takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 
 	if !sandbox.ValidSessionID(session.ID) {
 		return nil, summary.failedBy(fmt.Errorf("%q is no session id Qwen Code is created under", session.ID))
@@ -131,22 +131,25 @@ func qwenChatFile(ctx context.Context, box sandbox.Sandbox, session string) (str
 	return "", fmt.Errorf("%d chat files name the session %s", len(files), session)
 }
 
-// qwenNotesHeld is the inbox ids of takes, in serve order, whose items the
-// session read from r holds as a current instruction: each record, at or past
-// the line from where the takes' run began, matches the first unmatched take
-// after the last one matched with its handed text's digest, so two takes of
-// identical text need two records; a take kept names (a hook kept it from the
-// model, which Qwen Code records all the same) is never held. A match is
-// settled only by the next assistant record; a compaction before it keeps it
-// only where the note survives plain in the history (ADR-0177). A match no
-// reply follows is not held, so the note is served again. A line past bound,
-// or one that does not decode, drops every pending match: it may have been a
-// compaction. The record is walked for notes ([lineWalk.noteLine]), and every
+// qwenNotesHeld is the notes of takes, in serve order, whose items the session
+// read from r holds as a current instruction: each record, at or past the line
+// from where the takes' run began, matches the first unmatched take after the
+// last one matched with its handed text's digest, seen at the record's own time
+// (written once the step's tool results are), so two of one text need two; a take kept names
+// (a hook kept it from the model, which Qwen Code records all the same) is never
+// held. A match is settled only by the next assistant record; a compaction before
+// it keeps it only where the note survives plain in the history (ADR-0177). A
+// match no reply follows is not held, so the note is served again. A line past
+// bound, or one that does not decode, drops every pending match: it may have been
+// a compaction. The record is walked for notes ([lineWalk.noteLine]), and every
 // line for the newest summary where summary is not nil ([qwenSummaryCapture]).
 func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, kept map[string]bool, from, bound int,
-	summary *summaryRead) ([]string, error) {
-	type match struct{ id, digest string }
-	var settled []string
+	summary *summaryRead) ([]heldNote, error) {
+	type match struct {
+		heldNote
+		digest string
+	}
+	var settled []heldNote
 	var pending []match
 	next, at := 0, -1
 	var w lineWalk
@@ -190,7 +193,7 @@ func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, kept ma
 			// before it (measured on 0.28.4: session/cancel after a first
 			// chunk, then a resumed request): it settles as any reply does.
 			for _, m := range pending {
-				settled = append(settled, m.id)
+				settled = append(settled, m.heldNote)
 			}
 			pending = pending[:0]
 		case l.typ == "system" && l.subtype == "chat_compression":
@@ -208,7 +211,7 @@ func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, kept ma
 			for i := next; i < len(takes); i++ {
 				if takes[i].Digest == digest {
 					if next = i + 1; !kept[takes[i].InboxID] {
-						pending = append(pending, match{takes[i].InboxID, digest})
+						pending = append(pending, match{heldNote{takes[i].InboxID, recordInstant(l.at)}, digest})
 					}
 					break
 				}
@@ -227,6 +230,7 @@ func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, kept ma
 // where each member of those is of its whole-line decode's kind ([fieldKind]).
 type qwenNoteLine struct {
 	typ, subtype     string
+	at               string
 	whole, handedSet bool
 	handed           framedDigest
 	kept             qwenPreserved
@@ -240,7 +244,7 @@ type qwenNoteLine struct {
 // (encoding/json) matched a name in any case (`Subtype`) and merged an object
 // written twice: Qwen Code writes neither.
 func (l *qwenNoteLine) read(w *lineWalk) error {
-	l.typ, l.subtype, l.whole, l.handedSet = "", "", true, false
+	l.typ, l.subtype, l.at, l.whole, l.handedSet = "", "", "", true, false
 	l.kept.reset()
 	l.sum.lineStart()
 	return w.members(func(name string, k jsonscan.Kind) error {
@@ -251,6 +255,10 @@ func (l *qwenNoteLine) read(w *lineWalk) error {
 			l.typ, ok, err = w.wordField(k)
 		case "subtype":
 			l.subtype, ok, err = w.wordField(k)
+		case "timestamp":
+			// NOT HELD TO ITS KIND: it dates a note and decides none.
+			l.at, _, err = w.wordField(k)
+			return err
 		case "systemPayload":
 			ok, err = true, l.kept.read(w, k, l.sum)
 		case "message":

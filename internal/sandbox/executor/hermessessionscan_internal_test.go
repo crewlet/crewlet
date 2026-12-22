@@ -222,12 +222,12 @@ func TestACollectionsReadOfAHermesSessionIsItsWholeLineRead(t *testing.T) {
 			for _, asked := range [][]ServedTake{takes, takes[2:], takes[:1]} {
 				want, wantErr := hermesNotesHeldWhole(strings.NewReader(record), asked, from)
 				got, err := hermesNotesHeld(t.Context(), strings.NewReader(record), asked, from, nil)
-				if !slices.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+				if !slices.Equal(inboxesOf(got), want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 					t.Errorf("%s from %d of %d: held %v (%v), want %v (%v)", name, from, len(asked), got, err, want,
 						wantErr)
 				}
 				got, err = hermesNotesHeld(t.Context(), &exportPieces{r: strings.NewReader(record), n: 17}, asked, from, nil)
-				if !slices.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+				if !slices.Equal(inboxesOf(got), want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 					t.Errorf("%s from %d of %d in pieces: held %v (%v), want %v (%v)", name, from, len(asked), got,
 						err, want, wantErr)
 				}
@@ -252,7 +252,7 @@ func TestAHermesReceiptReadPastItsUIDsBoundIsRefused(t *testing.T) {
 			`"finish_reason": "stop", "message_uid": "r"}}` + "\n"
 		got, err := hermesNotesHeld(t.Context(), strings.NewReader(record), takes, 0, nil)
 		switch {
-		case extra == 0 && (err != nil || !slices.Equal(got, []string{"one"})):
+		case extra == 0 && (err != nil || !slices.Equal(inboxesOf(got), []string{"one"})):
 			t.Errorf("a record at the bound holds %v (%v), want its note", got, err)
 		case extra == 1 && (!errors.Is(err, errHermesRecordUIDs) || got != nil):
 			t.Errorf("a record past the bound holds %v (%v), want it refused", got, err)

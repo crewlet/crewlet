@@ -210,6 +210,154 @@ func TestAMessageARunHandedBackKeepsItsPlaceAheadOfTheNextOne(t *testing.T) {
 	}
 }
 
+// watchedPublish is a publisher that has something happen before each publish.
+type watchedPublish struct {
+	queue.Publisher
+	before func(ev *events.Event)
+}
+
+func (w watchedPublish) Publish(ctx context.Context, topic string, ev *events.Event) error {
+	w.before(ev)
+	return w.Publisher.Publish(ctx, topic, ev)
+}
+
+// A MESSAGE ITS RUN'S ENDING GIVES BACK AS A COPY WAITS AS THE MESSAGE DID, though
+// its delivery was dropped while the run was parked: ahead of its writer's next one,
+// from before the copy is on the inbox, and no longer than the runs it came to. One
+// the ending does not give back holds nothing.
+//
+// Mutations: forget a run's message as its delivery goes, or keep nothing for its
+// copy, and the copy is weighed as new; say so only after the publish, and the next
+// one may be weighed first; let the stopped one wait, or keep it past the ending,
+// and the next one waits for a message nobody runs.
+func TestACopyARunsEndingPublishesWaitsAsItsMessageDid(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		end    string
+		stop   *sandbox.RunStop
+		copied bool
+	}{
+		"lost":                    {`{"outcome":"lost"}`, nil, true},
+		"stopped by its writer":   {`{"outcome":"stopped","stopped_by":"lead"}`, stopBy("lead"), false},
+		"stopped by someone else": {`{"outcome":"stopped","stopped_by":"pm"}`, stopBy("pm"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			memo, beside := &r.e.intakes, []string{"run-2"}
+			r.runs.weighedIn(memo)
+			asked := r.postChatlet(t, "lead", "chat:C1", "and also bump the version", 7)
+			id, copied := asked.ID.String(), givenBackID("run-1", asked.ID.String()).String()
+			memo.next("swe", []string{id}, "chat:C1", beside)
+			memo.wait("swe", []string{id}, "chat:C1", beside)
+			// NO RECEIPT IS WRITTEN: the rig keeps no chat.
+			tookOver := func(took tookWakes) {
+				for i := range took.wakes {
+					took.wakes[i].Message = ""
+				}
+				r.e.tookOver(ctx, "swe", took)
+			}
+			tookOver(r.readWakes(t, 1))
+			// AS THE ENGINE HAS IT: told of each hand-back while the run ends.
+			r.runs.telling(func(_ context.Context, _ string, took tookWakes) { tookOver(took) })
+			if kept, _ := r.keeps(ctx, r.dispatcher(), asked); len(kept) != 0 {
+				t.Fatal("the joined delivery was kept, so the case drops nothing")
+			}
+			r.e.deliveryGone(ctx, "swe", []*events.Event{asked})
+			out := r.runs.pub
+			r.runs.pub = watchedPublish{Publisher: out, before: func(ev *events.Event) {
+				if ev.ID.String() != copied {
+					return
+				}
+				if step := memo.next("swe", []string{"next"}, "chat:C1", beside); step != intakeRegroup {
+					t.Errorf("as the copy is published its writer's next message met step %d, want waiting for it", step)
+				}
+				memo.forget("swe", []string{"next"})
+			}}
+			row := r.endingRow(t, tc.end, tc.stop)
+			for range 2 {
+				if err := r.runs.ended(ctx, row); err != nil {
+					t.Fatalf("ended: %v", err)
+				}
+			}
+			if !tc.copied {
+				if step := memo.next("swe", []string{"next"}, "chat:C1", beside); step != intakeAsk {
+					t.Errorf("behind a message its writer's stop ended the next one met step %d, want asked", step)
+				}
+				if got := len(memo.seats["swe"].waits); got != 1 {
+					t.Errorf("the seat keeps %d messages, want the next one alone", got)
+				}
+				return
+			}
+			if step := memo.next("swe", []string{copied}, "chat:C1", beside); step != intakeAsk {
+				t.Errorf("beside the run its message came to the copy met step %d, want asked", step)
+			}
+			if step := memo.next("swe", []string{copied}, "chat:C1", []string{"run-3"}); step != intakeDue {
+				t.Errorf("past the run its message came to the copy met step %d, want started unasked", step)
+			}
+			if got := len(memo.seats["swe"].waits); got != 1 {
+				t.Errorf("the seat keeps %d messages, want the copy alone", got)
+			}
+		})
+	}
+}
+
+// WHAT A SEAT WEIGHED OF A MESSAGE ITS RUN TOOK IS FORGOTTEN AS THAT RUN ENDS,
+// whatever else the run's record holds: an absorbed message is on none, and a
+// lead's filed as a steer note that was read leaves nothing to report.
+//
+// Mutation: have the ending told only of a run with a note to report, or a wake,
+// and each such message is kept until the seat is let go.
+func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		as   chatlet.Taken
+		note bool
+	}{
+		"absorbed":             {as: chatlet.TakenAbsorbed},
+		"read as a steer note": {as: chatlet.TakenJoined, note: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			c := newSteerCase(t, nil)
+			memo := &c.e.intakes
+			c.e.runSteers.weighedIn(memo)
+			parkOnARun(t, c.e, c.rig, "run-1")
+			memo.next("swe", []string{"w1"}, "chat:C1", []string{"run-1"})
+			memo.wait("swe", []string{"w1"}, "chat:C1", []string{"run-1"})
+			if tc.note {
+				c.file(t, "run-1", "w1", "use the staging database")
+				store := c.e.sandbox.Load().pending
+				row := mustRow(t, store, "run-1")
+				if took, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"w1"}, Launch: row.LaunchID,
+					Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
+						Launch: row.LaunchID}}); err != nil || len(took) != 1 {
+					t.Fatalf("the run read %d notes (%v), want the one filed", len(took), err)
+				}
+			}
+			c.e.tookOver(ctx, "swe", tookWakes{turn: "run-1", as: tc.as,
+				wakes: []steer.Wake{{ID: "w1", Triggers: []string{"w1"}}}})
+			memo.forget("swe", []string{"w1"})
+			kept := func() int {
+				memo.mu.Lock()
+				defer memo.mu.Unlock()
+				return len(memo.seats["swe"].waits)
+			}
+			if kept() != 1 {
+				t.Fatal("what the run took was forgotten as its delivery went, so the case asserts nothing")
+			}
+			pause := janeStops()
+			c.e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+			stopFinished(t, c.e, "run-1")
+			if got := kept(); got != 0 {
+				t.Errorf("the seat still keeps %d messages the ended run took, want none", got)
+			}
+		})
+	}
+}
+
 // A MESSAGE A GATE DROPPED HOLDS NONE OF ITS CONVERSATION BACK. What another turn
 // answered while it waited is dropped from its delivery as that is handed back:
 // its writer is told nothing of a wait from then on, not from when the rest has

@@ -608,7 +608,7 @@ func TestAStoreFailureAnswersEmptyNeverAnError(t *testing.T) {
 			t.Errorf("a take the record could not serve at %s answered %q", event, got)
 		}
 	}
-	if err := inbox.Read(t.Context(), []string{"n-1"}); err == nil {
+	if err := inbox.Read(t.Context(), []string{"n-1"}, nil); err == nil {
 		t.Error("a read that could not be written answered done")
 	}
 	if _, waiting := recordedNotes(t, store, "run-1"); !slices.Equal(waiting, []string{"n-1"}) {
@@ -916,7 +916,7 @@ func TestARelaunchsBriefTellsANoteAHooksServePlacedAtThatPlace(t *testing.T) {
 	serve := func(take string, ids ...string) {
 		t.Helper()
 		if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: ids, Launch: launch,
-			Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: take,
+			Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: take,
 				Boundary: string(types.SteerBoundaryToolBatch), Iteration: 1}}); err != nil {
 			t.Fatal(err)
 		}
@@ -1113,7 +1113,7 @@ func lostTakes(t *testing.T, store sandbox.PendingStore, runs *runSteers, ids ..
 	for _, id := range ids {
 		fileSealed(t, runs, "run-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 		if _, err := store.TakeNotes(t.Context(), "run-1", sandbox.NoteTake{IDs: []string{id}, Launch: launch,
-			Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
+			Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
 				Boundary: string(types.SteerBoundaryRound), Take: "take-" + id}}); err != nil {
 			t.Fatal(err)
 		}
@@ -1184,7 +1184,7 @@ func servedHooks(t *testing.T, store sandbox.PendingStore, runs *runSteers, ids 
 		fileSealed(t, runs, "run-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 		call := servedCall(id)
 		if _, err := store.ServeHook(t.Context(), "run-1", sandbox.HookServe{IDs: []string{id}, Launch: launch,
-			Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
+			Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
 				Boundary: string(types.SteerBoundaryToolBatch), Call: &call}}); err != nil {
 			t.Fatal(err)
 		}
@@ -1441,7 +1441,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 			for _, id := range []string{"n-1", "n-2", "n-3"} {
 				fileSealed(t, runs, "run-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 				if _, err := store.ServeHook(t.Context(), "run-1", sandbox.HookServe{IDs: []string{id},
-					Launch: launch, Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
+					Launch: launch, Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
 						Boundary: string(types.SteerBoundaryToolBatch)}}); err != nil {
 					t.Fatal(err)
 				}
@@ -1532,7 +1532,7 @@ func TestAPolledNoteIsServedOnItsRecordBeforeItIsAnswered(t *testing.T) {
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-2", Text: "and tag the release", By: "founder"})
 	// THE LATER NOTE SERVED ALREADY, by an earlier poll.
 	if served, err := store.ServeNotes(ctx, "run-1", sandbox.NoteServe{IDs: []string{"n-2"}, Launch: launch,
-		Statuses: steerTakeStatuses}); err != nil || len(served) != 1 {
+		Statuses: sandbox.ItemStatuses}); err != nil || len(served) != 1 {
 		t.Fatalf("serving n-2 = %+v, %v", served, err)
 	}
 
@@ -1564,7 +1564,7 @@ func TestAPolledNoteIsServedOnItsRecordBeforeItIsAnswered(t *testing.T) {
 		t.Errorf("the resume carries the served notes %v, want n-1 and n-2", got)
 	}
 	// CONFIRMED: read by the job, still served.
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 	if row, _, _ := store.Get(ctx, "run-1"); row.Steer.Notes[0].Waiting() ||
@@ -1619,7 +1619,7 @@ func TestAConfirmationWhoseAnswerWasLostReportsItsNoteOnce(t *testing.T) {
 			if notes, _ := inbox.Wait(ctx, 0); len(notes) != 1 {
 				t.Fatalf("the poll was answered %+v, want n-1", notes)
 			}
-			if err := inbox.Read(ctx, []string{"n-1"}); (err == nil) != tc.answered {
+			if err := inbox.Read(ctx, []string{"n-1"}, nil); (err == nil) != tc.answered {
 				t.Fatalf("the confirmation answered %v, want it answered done: %v", err, tc.answered)
 			}
 			if read := readOn(ctx, store, "run-1", "n-1"); read == nil || read.Launch != launch ||
@@ -1628,7 +1628,7 @@ func TestAConfirmationWhoseAnswerWasLostReportsItsNoteOnce(t *testing.T) {
 			}
 			if tc.again {
 				viewHolds(t, inbox, 0)
-				if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+				if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 					t.Fatalf("the confirmation made again answered %v", err)
 				}
 			}
@@ -1687,13 +1687,13 @@ func TestAConfirmationAnInboxServingNoJobCannotTakeSaysSo(t *testing.T) {
 
 	// THE OPENING'S END CLOSED THE INBOX the route found serving.
 	served.Close()
-	if err := served.Read(ctx, []string{"n-1"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := served.Read(ctx, []string{"n-1"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Errorf("a confirmation reaching a closed inbox answered %v, want ErrNoteUntaken", err)
 	}
 	// AN INBOX NOT YET BOUND takes no read either.
 	unbound := runs.inbox(identityOfRun(mustRow(t, store, "run-1")), 1, executor.ClaudeCodeName)
 	t.Cleanup(unbound.Close)
-	if err := unbound.Read(ctx, []string{"n-1"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := unbound.Read(ctx, []string{"n-1"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Errorf("a confirmation reaching an inbox not yet bound answered %v, want ErrNoteUntaken", err)
 	}
 	if n := mustRow(t, store, "run-1").Steer.Notes[0]; !n.Waiting() || n.Served != launch {
@@ -1707,7 +1707,7 @@ func TestAConfirmationAnInboxServingNoJobCannotTakeSaysSo(t *testing.T) {
 	// which records it.
 	recovered := boundInbox(t, runs, store, "run-1", launch)
 	viewHolds(t, recovered, 1)
-	if err := recovered.Read(ctx, []string{"n-1"}); err != nil {
+	if err := recovered.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation made again answered %v", err)
 	}
 	if read := readOn(ctx, store, "run-1", "n-1"); read == nil || read.Launch != launch ||
@@ -1751,7 +1751,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 		sandbox.Fence{}); err != nil || !ok {
 		t.Fatalf("ClaimForResume = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"n-1"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Errorf("a confirmation its job's record no longer takes answered %v, want ErrNoteUntaken", err)
 	}
 	if n := mustRow(t, store, "run-1").Steer.Notes[0]; !n.Waiting() || n.Served != launch {
@@ -1768,7 +1768,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 		sandbox.Release{Launch: launch, To: sandbox.StatusRunning}); err != nil || !ok {
 		t.Fatalf("ReleaseClaim = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation made again answered %v", err)
 	}
 	if read := readOn(ctx, store, "run-1", "n-1"); read == nil || read.Launch != launch ||
@@ -1778,7 +1778,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 	// AND MADE ONCE MORE, by the inbox that still sees the note waiting: its
 	// take leaves the note, which its job read already, and it is answered
 	// done.
-	if err := stale.Read(ctx, []string{"n-1"}); err != nil {
+	if err := stale.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Errorf("a confirmation of a note its job read already answered %v, want it done", err)
 	}
 }
@@ -1809,14 +1809,14 @@ func TestAConfirmationIsJudgedByTheRecordReadAfterItsTake(t *testing.T) {
 		t.Fatalf("the poll was answered %+v, want n-1 and n-2", notes)
 	}
 	// N-1 CONFIRMED, the answer lost on its way back to the plugin.
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation of n-1 answered %v", err)
 	}
 	viewHolds(t, inbox, 1)
 
 	// MADE AGAIN WITH N-2, which OpenCode delivered since: the view shows n-2
 	// alone waiting, so the record is read before the take.
-	if err := inbox.Read(ctx, []string{"n-1", "n-2"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1", "n-2"}, nil); err != nil {
 		t.Errorf("a confirmation whose take recorded every note of it still waiting answered %v, "+
 			"want it done", err)
 	}
@@ -1852,7 +1852,7 @@ func TestAConfirmationTurnedAwayStillReportsWhatItsJobReadBefore(t *testing.T) {
 		t.Fatalf("the poll was answered %+v, want n-1 and n-2", notes)
 	}
 	// N-1 CONFIRMED AND REPORTED, the answer lost on its way back to the plugin.
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation of n-1 answered %v", err)
 	}
 	eventually(t, "n-1's report", func() bool { return len(steered(p)) == 1 })
@@ -1863,7 +1863,7 @@ func TestAConfirmationTurnedAwayStillReportsWhatItsJobReadBefore(t *testing.T) {
 		sandbox.Fence{}); err != nil || !ok {
 		t.Fatalf("ClaimForResume = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"n-1", "n-2"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := inbox.Read(ctx, []string{"n-1", "n-2"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Fatalf("a confirmation its job's record no longer takes answered %v, want ErrNoteUntaken", err)
 	}
 	// N-1 REPORTED AGAIN, as one record: the same id at the same instant.
@@ -2027,7 +2027,9 @@ func (h *heldInbox) Wait(context.Context, int) ([]mcpbridge.SteerNote, <-chan st
 	return nil, h.release
 }
 
-func (h *heldInbox) Read(context.Context, []string) error { return mcpbridge.ErrNoteUntaken }
+func (h *heldInbox) Read(context.Context, []string, map[string]time.Time) error {
+	return mcpbridge.ErrNoteUntaken
+}
 
 func (h *heldInbox) Again(context.Context, []string) (map[string]string, []string, error) {
 	return nil, nil, mcpbridge.ErrNoteUntaken
@@ -2181,7 +2183,7 @@ func TestAnEndingExpiresWaitingNotesOnceUnderStableIDs(t *testing.T) {
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-read", Text: "use staging", By: "founder"})
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-unread", Text: "and tag it", By: "founder"})
 	if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"n-read"}, Launch: launch,
-		Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
+		Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
 			Launch: launch}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2239,7 +2241,7 @@ func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 	take := func(id, name string) {
 		t.Helper()
 		if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{id}, Launch: launch,
-			Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
+			Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
 				Boundary: string(types.SteerBoundaryRound), Take: name}}); err != nil {
 			t.Fatal(err)
 		}
@@ -2250,7 +2252,7 @@ func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: []string{"n-absent"}, Launch: launch,
-		Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "absent",
+		Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "absent",
 			Boundary: string(types.SteerBoundaryToolBatch), Iteration: 1}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2259,7 +2261,7 @@ func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.ServeNotes(ctx, "run-1", sandbox.NoteServe{IDs: []string{"n-handed"}, Launch: launch,
-		Statuses: steerTakeStatuses}); err != nil {
+		Statuses: sandbox.ItemStatuses}); err != nil {
 		t.Fatal(err)
 	}
 	run := mustRow(t, store, "run-1")
@@ -2338,7 +2340,7 @@ func TestAMarkedNoteIsDeliveredWhereALaterLaunchToldItAgain(t *testing.T) {
 			take := func(id, name string) {
 				t.Helper()
 				if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{id}, Launch: launch,
-					Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview),
+					Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview),
 						Iteration: 1, Round: 1, Boundary: string(types.SteerBoundaryRound), Take: name}}); err != nil {
 					t.Fatal(err)
 				}
@@ -2346,7 +2348,7 @@ func TestAMarkedNoteIsDeliveredWhereALaterLaunchToldItAgain(t *testing.T) {
 			placeOf := 1
 			if tc.hook {
 				if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: []string{"n-1"}, Launch: launch,
-					Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "lost",
+					Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "lost",
 						Boundary: string(types.SteerBoundaryToolBatch), Iteration: 1}}); err != nil {
 					t.Fatal(err)
 				}
@@ -2503,7 +2505,7 @@ func TestAMarkedNoteIsToldAgainByTheNextLaunchThroughTheRealTurn(t *testing.T) {
 	c.file(t, "run-1", "n-1", "use the staging database")
 	pending := c.e.sandbox.Load().pending
 	if _, err := pending.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"n-1"}, Launch: first,
-		Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview), Iteration: 1,
+		Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview), Iteration: 1,
 			Round: 1, Boundary: string(types.SteerBoundaryRound), Take: "lost"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -3129,7 +3131,7 @@ func TestAnEndingReportsAHookServedNoteAtItsServe(t *testing.T) {
 	serve := func(take string, call int, boundary types.SteerBoundary, iteration int, ids ...string) {
 		t.Helper()
 		if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: ids, Launch: launch,
-			Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: take, Boundary: string(boundary),
+			Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: take, Boundary: string(boundary),
 				Iteration: iteration, Call: &sandbox.NoteCall{Session: "mcp-session-1", ID: fmt.Sprint(call)}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -3194,7 +3196,7 @@ func TestAnEndingReportsAHookServedNoteAMarkedTakeReadAtItsServe(t *testing.T) {
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "deploy to prod", By: "founder"})
 	if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: []string{"n-1"}, Launch: launch,
-		Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-1",
+		Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-1",
 			Boundary: string(types.SteerBoundaryToolBatch), Iteration: 3}}); err != nil {
 		t.Fatal(err)
 	}
@@ -3263,7 +3265,7 @@ func TestAnItemForAJobNeverLeavesIt(t *testing.T) {
 		if want := []string{"i-read", "i-waiting", "n-1"}; !slices.Equal(ids, want) {
 			t.Fatalf("the job's poll was answered %v, want its own items and the person's note: %v", ids, want)
 		}
-		if err := inbox.Read(ctx, []string{"i-read", "n-1"}); err != nil {
+		if err := inbox.Read(ctx, []string{"i-read", "n-1"}, nil); err != nil {
 			t.Fatalf("Read: %v", err)
 		}
 		if read := readOn(ctx, store, "run-1", "i-read"); read == nil || read.Launch != launch ||

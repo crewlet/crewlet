@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"slices"
 	"sync"
 )
@@ -17,7 +18,8 @@ const maxIntakeAsks = 16
 // never runs before their waiting one. KEPT UNTIL THE MESSAGE IS GONE
 // ([Engine.deliveryGone]) or its seat let go, never only until its turn starts or
 // a run takes it ([Engine.tookOver]): a launch refused hands it back, and so may
-// the run, and weighed anew each time it might wait for good.
+// the run, and weighed anew each time it might wait for good. One a run took is
+// kept past its delivery, until that run has ended: its ending may publish a copy.
 type intakeMemo struct {
 	mu    sync.Mutex
 	seats map[string]*seatIntake
@@ -36,18 +38,18 @@ type seatIntake struct {
 // intakeWait is one message its seat weighed: the partition its inbox drains it
 // in ([notify.KeyOf]), its place among the seat's, the runs working when it was
 // first weighed, those it was last put off beside, nil for one not decided on,
-// whether it was let start, which ends its waiting by the seat's choice, and
-// whether a run has it, which ends that until the run hands it back.
+// whether it was let start, which ends its waiting by the seat's choice, and the
+// turn whose run has it, which ends that until the run hands it back.
 type intakeWait struct {
 	partition   string
 	place       int
 	first, last []string
 	started     bool
-	taken       bool
+	taker       string
 }
 
 // waits reports whether w waits by its seat's choice.
-func (w intakeWait) waits() bool { return !w.started && !w.taken }
+func (w intakeWait) waits() bool { return !w.started && w.taker == "" }
 
 // intakeStep is what a delivery meets before anybody is asked about it.
 type intakeStep int
@@ -82,7 +84,7 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 		if !waits {
 			continue
 		}
-		w.taken = false // Here to be weighed, it is no run's.
+		w.taker = "" // Here to be weighed, it is no run's.
 		s.waits[id] = w
 		if w.started || !slices.ContainsFunc(w.first, func(run string) bool { return slices.Contains(working, run) }) {
 			return intakeDue
@@ -181,19 +183,45 @@ func (m *intakeMemo) start(handle string, ids []string) {
 	m.mark(handle, ids, func(w *intakeWait) { w.started = true })
 }
 
-// take records that a run of handle's seat took ids: until it hands them back
+// take records that turn's run, of handle's seat, took ids: until it hands them back
 // ([intakeMemo.handBack]) they hold none of their conversation back. They are then
 // weighed again, their writer told anew, to wait no longer than the runs they were
 // first weighed beside.
-func (m *intakeMemo) take(handle string, ids []string) {
-	m.mark(handle, ids, func(w *intakeWait) { w.taken, w.last = true, nil })
+func (m *intakeMemo) take(handle string, ids []string, turn string) {
+	m.mark(handle, ids, func(w *intakeWait) { w.taker, w.last = turn, nil })
 }
 
 // handBack records that the run that took ids of handle's seat handed them back:
 // they wait again AT ONCE, though their inbox keeps them until that run has left, or
 // their writer's newer message would run ahead of them meanwhile.
 func (m *intakeMemo) handBack(handle string, ids []string) {
-	m.mark(handle, ids, func(w *intakeWait) { w.taken = false })
+	m.mark(handle, ids, func(w *intakeWait) { w.taker = "" })
+}
+
+// copied records that the run that took message id of handle's seat gives it back
+// as a copy, as, its delivery being gone: the copy waits in its place from now on,
+// before it is on the inbox, or their writer's newer message would run ahead of it.
+func (m *intakeMemo) copied(handle, id, as string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.seats[handle]
+	if s == nil {
+		return
+	}
+	if w, weighed := s.waits[id]; weighed {
+		w.taker = ""
+		s.waits[as] = w
+		delete(s.waits, id)
+	}
+}
+
+// ended drops what turn's run took of handle's messages and did not hand back.
+func (m *intakeMemo) ended(handle, turn string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.seats[handle]; s != nil {
+		maps.DeleteFunc(s.waits, func(_ string, w intakeWait) bool { return w.taker == turn })
+	}
 }
 
 // mark sets, with set, each of ids that handle's seat weighed.
@@ -212,13 +240,16 @@ func (m *intakeMemo) mark(handle string, ids []string, set func(*intakeWait)) {
 	}
 }
 
-// forget drops ids of handle: they are gone.
+// forget drops ids of handle: they are gone, less those a run has until it ends
+// ([intakeMemo.ended]).
 func (m *intakeMemo) forget(handle string, ids []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if s := m.seats[handle]; s != nil {
 		for _, id := range ids {
-			delete(s.waits, id)
+			if s.waits[id].taker == "" {
+				delete(s.waits, id)
+			}
 		}
 	}
 }

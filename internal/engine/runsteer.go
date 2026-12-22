@@ -56,10 +56,9 @@ const SteerSeatDomain = "seat.steer.seat"
 // own, so no note opens as a wake nor a wake as a person's note.
 const SteerWakeDomain = "seat.wake.item"
 
-// steerTakeStatuses are the statuses a run's own harness takes notes in: from the
-// launch that opens its job — the job may be working before its turn has
-// parked into the record — to the claim of its completion.
-var steerTakeStatuses = []string{sandbox.StatusLaunching, sandbox.StatusRunning}
+// SteerDroppedDomain is the key domain a copy of a dropped delivery is sealed in
+// beside a run's record: its own, so nothing else opens as words to publish.
+const SteerDroppedDomain = "seat.wake.dropped"
 
 // steerDeliveredNamespace and steerEndedNamespace derive the ids a note's
 // records are published under: delivered by a run's inbox, from the turn and
@@ -134,6 +133,9 @@ type runSteers struct {
 	seat *sealPair
 	wake *sealPair
 
+	// dropped seals the copies of dropped deliveries (wakegiveback.go).
+	dropped *sealPair
+
 	store sandbox.PendingStore
 	pub   queue.Publisher
 	now   func() time.Time
@@ -151,6 +153,10 @@ type runSteers struct {
 	// queued behind the busy seat is queued no longer, and its receipt says
 	// so. Nil tells nobody.
 	handedOver func(ctx context.Context, handle string, took tookWakes)
+
+	// intakes is what each seat weighed of its messages, for an ending to keep of
+	// one it gives back as a copy and drop of the rest. Nil keeps nothing.
+	intakes *intakeMemo
 
 	// warned is every note whose seal this node has logged it cannot open, so
 	// a view that follows a busy record does not say so on every write.
@@ -218,10 +224,10 @@ func newSealPair(domain string, ring recordseal.Keyring) (*sealPair, error) {
 	return &sealPair{signer: signer, verifier: verifier}, nil
 }
 
-// steerSeals is the three seals a run's record carries notes and wakes under,
+// steerSeals is the seals a run's record carries notes, wakes and copies under,
 // built over the fleet keyring before anything is opened, as every channel's
 // are.
-type steerSeals struct{ note, seat, wake *sealPair }
+type steerSeals struct{ note, seat, wake, dropped *sealPair }
 
 func newSteerSeals(ring recordseal.Keyring) (steerSeals, error) {
 	note, err := newSealPair(SteerNoteDomain, ring)
@@ -236,18 +242,23 @@ func newSteerSeals(ring recordseal.Keyring) (steerSeals, error) {
 	if err != nil {
 		return steerSeals{}, err
 	}
-	return steerSeals{note: note, seat: seat, wake: wake}, nil
+	dropped, err := newSealPair(SteerDroppedDomain, ring)
+	if err != nil {
+		return steerSeals{}, err
+	}
+	return steerSeals{note: note, seat: seat, wake: wake, dropped: dropped}, nil
 }
 
 // Domains is the key domains the seals sign in, for the gate that holds every
 // channel's domains apart.
-func (s steerSeals) Domains() (string, string, string) {
-	return SteerNoteDomain, SteerSeatDomain, SteerWakeDomain
+func (s steerSeals) Domains() []string {
+	return []string{SteerNoteDomain, SteerSeatDomain, SteerWakeDomain, SteerDroppedDomain}
 }
 
 // newRunSteers is a node's run steers over its run store and its queue.
 func newRunSteers(seals steerSeals, store sandbox.PendingStore, pub queue.Publisher) *runSteers {
-	return &runSteers{note: seals.note, seat: seals.seat, wake: seals.wake, store: store, pub: pub, now: time.Now}
+	return &runSteers{note: seals.note, seat: seals.seat, wake: seals.wake, dropped: seals.dropped,
+		store: store, pub: pub, now: time.Now}
 }
 
 // claimingIn is s recording the wakes its runs read in completions, the
@@ -269,6 +280,12 @@ func (s *runSteers) seeingThrough(seen *ledgerstore.SeenThrough) *runSteers {
 // ([runSteers.handedOver]).
 func (s *runSteers) telling(handedOver func(ctx context.Context, handle string, took tookWakes)) {
 	s.handedOver = handedOver
+}
+
+// weighedIn has s keep what intakes holds of the messages its runs took
+// ([runSteers.intakes]).
+func (s *runSteers) weighedIn(intakes *intakeMemo) {
+	s.intakes = intakes
 }
 
 // RunSteers is where a person's note to a turn whose executor is out is filed
@@ -1153,9 +1170,10 @@ func (s *runSteers) publish(ctx context.Context, ident runIdentity, note steer.N
 // the ending and the note, at the ending's own instant, so a repeat publishes
 // the same records. THE ONE PUBLISHER of these for a note that reached a
 // record, so none is reported twice. A note that does not open gets no record.
-// Every wake is ended too ([runSteers.endWakes], [runSteers.takenOver]).
+// Every wake is ended too ([runSteers.endWakes], [runSteers.takenOver]). Called at
+// every run's end, so on an engine that hands its runs nothing it does nothing.
 func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
-	if run.Ending == nil {
+	if s == nil || run.Ending == nil {
 		return nil
 	}
 	ident := identityOfRun(run)
@@ -1178,6 +1196,12 @@ func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
 		return err
 	}
 	s.takenOver(ctx, run)
+	if err := s.giveBack(ctx, run); err != nil {
+		return err
+	}
+	if s.intakes != nil {
+		s.intakes.ended(run.AgentHandle, run.TurnID)
+	}
 	return nil
 }
 
@@ -1888,8 +1912,7 @@ func (i *runInbox) bound() (string, *noteWatch) {
 // liveFor reports whether a view of the record is one the job's harness takes notes
 // from: the job's own, working, its ending not decided.
 func liveFor(view sandbox.NotesView, launch string) bool {
-	return view.Found && !view.EndingDecided && view.LaunchID == launch &&
-		slices.Contains(steerTakeStatuses, view.Status)
+	return view.Found && !view.EndingDecided && view.LaunchID == launch && view.TakesItems
 }
 
 // Take answers one hook of the run's main agent — see [mcpbridge.SteerInbox]:
@@ -1938,7 +1961,7 @@ func (i *runInbox) Take(ctx context.Context, event string, call *sandbox.NoteCal
 	take := takeName()
 	cancelLost := servesOfCalls(notes, launch, cancelled, "")
 	served, err := i.steers.store.ServeHook(ctx, i.ident.turn.TurnID, sandbox.HookServe{
-		IDs: ids, Launch: launch, Statuses: steerTakeStatuses,
+		IDs: ids, Launch: launch, Statuses: sandbox.ItemStatuses,
 		Serve:     sandbox.HookServed{Take: take, Boundary: string(boundary), Iteration: i.round, Call: call},
 		Cancelled: cancelled, Unanswered: unanswered, Wakes: wakesHanded(candidates),
 	})
@@ -1997,7 +2020,7 @@ func (i *runInbox) candidates(ctx context.Context, event, launch string, watch *
 				"which its review reads")
 		return types.SteerBoundaryFinish, nil, nil
 	}
-	if !found || run.Ending != nil || run.LaunchID != launch || !slices.Contains(steerTakeStatuses, run.Status) {
+	if !found || run.Ending != nil || run.LaunchID != launch || !run.TakesItems() {
 		return types.SteerBoundaryFinish, nil, nil
 	}
 	return types.SteerBoundaryFinish, run.Steer.Notes, slices.DeleteFunc(
@@ -2257,7 +2280,7 @@ func (i *runInbox) Wait(ctx context.Context, after int) ([]mcpbridge.SteerNote, 
 	served := map[string]bool{}
 	if len(unserved) > 0 {
 		marked, err := i.steers.store.ServeNotes(ctx, i.ident.turn.TurnID, sandbox.NoteServe{
-			IDs: unserved, Launch: launch, Statuses: steerTakeStatuses, Wakes: wakesHanded(due),
+			IDs: unserved, Launch: launch, Statuses: sandbox.ItemStatuses, Wakes: wakesHanded(due),
 			Inbox: i.inboxItems(launch, due, messages)})
 		if err != nil {
 			log.WarnContext(ctx, "steer_notes_unserved", "turn_id", i.ident.turn.TurnID, "error", err.Error(),
@@ -2294,7 +2317,7 @@ func (i *runInbox) Again(ctx context.Context, ids []string) (map[string]string, 
 		return nil, nil, mcpbridge.ErrNoteUntaken
 	}
 	granted, spent, err := i.steers.store.AgainNotes(ctx, i.ident.turn.TurnID, sandbox.NoteAgain{IDs: ids,
-		Launch: launch, Statuses: steerTakeStatuses})
+		Launch: launch, Statuses: sandbox.ItemStatuses})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2340,7 +2363,7 @@ func (i *runInbox) Folded(ctx context.Context, ids []string) {
 // waits for a key this node lacks, [runSteers.waitsForItsKey]) is turned away
 // to ask again, never answered done. The package doc's "An OpenCode
 // confirmation is recorded once, and reported" says why.
-func (i *runInbox) Read(ctx context.Context, ids []string) error {
+func (i *runInbox) Read(ctx context.Context, ids []string, seen map[string]time.Time) error {
 	launch, watch := i.bound()
 	switch {
 	case launch == "":
@@ -2372,7 +2395,7 @@ func (i *runInbox) Read(ctx context.Context, ids []string) error {
 			}
 		}
 	}
-	taken, err := i.confirm(ctx, launch, candidates)
+	taken, err := i.confirm(ctx, launch, candidates, seen)
 	if err != nil || len(taken) == len(ids) {
 		return err
 	}
@@ -2467,8 +2490,8 @@ func waitsUntaken(run sandbox.PendingRun, candidates []openedNote) bool {
 // recorded leaves the notes waiting and answers the take's error, so the plugin
 // confirms again; so does one the store does not answer, and that confirmation
 // finds what the take recorded ([runInbox.confirmedBefore]).
-func (i *runInbox) confirm(ctx context.Context, launch string, candidates []openedNote) ([]sandbox.RunNote,
-	error) {
+func (i *runInbox) confirm(ctx context.Context, launch string, candidates []openedNote,
+	seen map[string]time.Time) ([]sandbox.RunNote, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -2481,7 +2504,7 @@ func (i *runInbox) confirm(ctx context.Context, launch string, candidates []open
 	// ITS HARNESS'S OWN WORD THAT IT DELIVERED THEM, so a late call among them
 	// is told as one the job's session holds ([sandbox.NoteTake.Confirms]).
 	taken, err := i.steers.store.TakeNotes(ctx, i.ident.turn.TurnID, sandbox.NoteTake{
-		IDs: ids, Launch: launch, Statuses: steerTakeStatuses, Read: read, Confirms: true,
+		IDs: ids, Launch: launch, Statuses: sandbox.ItemStatuses, Read: read, Confirms: true, Seen: seen,
 	})
 	if err != nil {
 		settled, settleErr := i.steers.settleOnce(context.WithoutCancel(ctx), i.ident.turn.TurnID,

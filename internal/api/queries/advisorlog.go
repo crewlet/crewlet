@@ -445,6 +445,19 @@ type AdvisorFindingDetail struct {
 	Episodes []AdvisorEpisode      `json:"episodes"`
 }
 
+// findingRow is the finding id names, as the log keeps it, with its history. An
+// id no finding has is refused as the absence it is.
+func (s Sources) findingRow(ctx context.Context, id string) (advisordomain.FindingRow, []advisordomain.HistoryRow, error) {
+	row, history, err := s.Advisor.Finding(ctx, id, advisorFresh)
+	switch {
+	case errors.Is(err, advisordomain.ErrNotFound):
+		return row, nil, &NotFound{Reason: "advisor_finding", Detail: "No finding of the Advisor's has the id " + id + "."}
+	case err != nil:
+		return row, nil, advisorUnreadable(err)
+	}
+	return row, history, nil
+}
+
 // advisorFinding answers `advisor_finding`: the finding `id` names, with its
 // history and the key's earlier episodes.
 func (s Sources) advisorFinding(ctx context.Context, p Params) (any, error) {
@@ -453,12 +466,9 @@ func (s Sources) advisorFinding(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	row, history, err := s.Advisor.Finding(ctx, id, advisorFresh)
-	switch {
-	case errors.Is(err, advisordomain.ErrNotFound):
-		return nil, &NotFound{Reason: "advisor_finding", Detail: "No finding of the Advisor's has the id " + id + "."}
-	case err != nil:
-		return nil, advisorUnreadable(err)
+	row, history, err := s.findingRow(ctx, id)
+	if err != nil {
+		return nil, err
 	}
 	f, err := v.finding(row)
 	if err != nil {

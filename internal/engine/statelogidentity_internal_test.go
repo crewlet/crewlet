@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -385,7 +386,11 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 		t.Fatalf("OpenBackends again: %v", err)
 	}
 	t.Cleanup(func() { back2.Close(context.Background()) })
-	e2, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back2})
+	recorder, err := metrics.New()
+	if err != nil {
+		t.Fatalf("recorder: %v", err)
+	}
+	e2, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back2, Metrics: recorder})
 	if err != nil {
 		t.Fatalf("New again: %v", err)
 	}
@@ -408,6 +413,8 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 	waitUntil(t, 10*time.Second, "the applier to load its checkpoint", func() bool {
 		return running.runner.Committed().Seq == ahead
 	})
+
+	requireLogTruncatedAlone(t, e2, end, ahead)
 
 	// AN ORDINARY EXPECTATION the log would accept: the restored log holds
 	// node-x's last record at exactly the sequence this node's row names.
@@ -455,6 +462,44 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 				"the checkpoint past the end", row)
 		}
 	}
+}
+
+// requireLogTruncatedAlone holds what an operator is told of the tracker's log
+// ending at end below this node's checkpoint: once a minute has passed, one
+// `log_truncated` naming the node itself, since a single data node has no peer to
+// raise it, and no `read_refusals` for the reads it refuses over the same thing.
+func requireLogTruncatedAlone(t *testing.T, e *Engine, end, checkpoint uint64) {
+	t.Helper()
+	r := quietRetention(t, e)
+	var refusal *statelog.Refused
+	if _, err := r.state.Domain(worklet.Domain{}.Name()).reader.Read(t.Context(),
+		statelog.Query{Level: statelog.ReadLinearizable},
+		func(*sql.Tx) error { return nil }); !errors.As(err, &refusal) || refusal.Code != statelog.RefuseWrongStream {
+		t.Fatalf("a read past the log's end = %v, want it refused %s", err, statelog.RefuseWrongStream)
+	}
+	if rep := r.Report(t.Context()); alarmed(rep, statelog.KindLogTruncated) ||
+		alarmed(rep, statelog.KindReadRefusals) {
+		t.Errorf("inside the grace, where a member may only be catching up, it raised %+v", rep.Alarms)
+	}
+	later := time.Now().Add(statelog.StallGrace + statelog.AlarmInterval)
+	r.now = func() time.Time { return later }
+	rep := r.Report(t.Context())
+	if alarmed(rep, statelog.KindReadRefusals) || alarmed(rep, statelog.KindLogStopped) {
+		t.Errorf("one rewound log raised another alarm beside log_truncated: %+v", rep.Alarms)
+	}
+	for _, a := range rep.Alarms {
+		if a.Kind != statelog.KindLogTruncated {
+			continue
+		}
+		for _, want := range []string{"this node, " + r.nodeID + ",", fmt.Sprintf("ends at %d", end),
+			fmt.Sprintf("up to %d", checkpoint)} {
+			if !strings.Contains(a.Detail, want) {
+				t.Errorf("log_truncated says %q, want it to say %q", a.Detail, want)
+			}
+		}
+		return
+	}
+	t.Fatalf("a single data node past its log's end raised no log_truncated: %+v", rep.Alarms)
 }
 
 // THE BOOT HANDS THE APPLIER WHERE THE LOG ENDS, beside the checkpoint, before

@@ -251,7 +251,7 @@ func (row memoryStore) settle(places map[string]string, left map[string]executor
 	var taken []string
 	for _, s := range row.Scopes {
 		if !s.placed() {
-			taken = append(taken, s.Dir)
+			taken = append(taken, s.at())
 		}
 	}
 	for _, s := range row.Scopes {

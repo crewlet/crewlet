@@ -473,6 +473,69 @@ func TestAQwenRunIsCountedByTheLargerOfItsStreamAndChatFile(t *testing.T) {
 	}
 }
 
+// A QWEN CODE RUN IN ITS PASSES IS JUDGED BY ITS TURN (ADR-2865): by the exit
+// status its marker states and the requests its stream shows, both written
+// before the passes began. Neither the end the engine asks of them, which the box
+// records and the wrapper's exit status shows, nor their own requests, which the
+// chat file counts beside the turn's, fails the run it answered. A turn past its
+// cap by its own stream fails, and so does a run ended on request with no passes,
+// whose session alone is one cut off.
+//
+// Mutation: fail a run in its passes on its job's end or its wrapper's status,
+// judge its cap by the chat file's count, or call its session cut off for the
+// request that ended its passes, and a case goes red.
+func TestAQwenRunInItsPassesIsJudgedByItsTurn(t *testing.T) {
+	t.Parallel()
+	runner := executor.New(executor.QwenCode{})
+	chat := recordFixtures[qwenChatRow]
+	const steps = 2
+	for _, c := range []struct {
+		name     string
+		handle   sandbox.RunHandle
+		ended    string
+		success  bool
+		exceeded bool
+	}{
+		{name: "its answer, read as they run", success: true,
+			handle: sandbox.RunHandle{TurnCap: steps, InPasses: true, Finishing: true}},
+		{name: "asked to end them", ended: "asked", success: true,
+			handle: sandbox.RunHandle{TurnCap: steps, InPasses: true}},
+		{name: "killed as it outlived the request", ended: "killed", success: true,
+			handle: sandbox.RunHandle{TurnCap: steps, InPasses: true}},
+		{name: "past its cap in its turn", ended: "asked", exceeded: true,
+			handle: sandbox.RunHandle{TurnCap: steps - 1, InPasses: true}},
+		{name: "asked to end with no passes", ended: "asked", handle: sandbox.RunHandle{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := recordBox(t, runner, chat)
+			p := executor.PathsFor(b)
+			record, _ := fixtureRecord(chat, steps+3, 0)
+			b.Put(chat.path(p), record)
+			b.Put(executor.QwenCode{}.Output(p).Stdout, requestStreams[executor.QwenCodeName](steps))
+			b.Put(p.Findings(), "Outcome: succeeded")
+			b.Put(p.Finishing(), `{"v":1,"code":0,"passes":["memory"],"bound_s":300}`)
+			if c.ended != "" {
+				b.Put(p.JobEnded(), c.ended)
+				b.Put(p.ExitCode(), "143")
+			}
+			res, err := runner.Collect(t.Context(), b, c.handle, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			if res.Success != c.success || res.TurnCapExceeded != c.exceeded || c.success && res.Error != "" {
+				t.Errorf("collected success %v, past its cap %v, saying %q; want %v, %v", res.Success,
+					res.TurnCapExceeded, res.Error, c.success, c.exceeded)
+			}
+			if res.JobEnd != sandbox.JobEnd(c.ended) || res.ScriptFinished != (c.ended != "") ||
+				res.HarnessCutOff != (c.ended != "" && !c.handle.InPasses) {
+				t.Errorf("the job's end reads %q, its script finished %v, its session cut off %v; want the box's "+
+					"record of each", res.JobEnd, res.ScriptFinished, res.HarnessCutOff)
+			}
+		})
+	}
+}
+
 // AN OPENCODE RUN IS COUNTED BY THE LARGER OF ITS STREAM AND ITS COUNT
 // PLUGIN'S COUNTER, live and at its collection alike: the stream shows the
 // main session's steps alone, the counter each request the server answered,

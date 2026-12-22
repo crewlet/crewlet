@@ -96,6 +96,7 @@ var documented = []documentedDetector{
 	{ClassScheduleLoad, sourceFires, scheduleLoad, nil},
 	{ClassScheduleOverdue, sourceSkips, scheduleOverdue, nil},
 	{ClassTurnFailed, sourceFailures, turnFailed, nil},
+	{ClassStepRepeated, sourceMarks, stepRepeated, nil},
 	{ClassAddSeat, sourceStaffing, addSeat, func(c *config.Company, ev Evidence) string {
 		return ev.StaffingWeek.unjudged(c, 1)
 	}},
@@ -158,6 +159,10 @@ var stallWords = map[Class]said{
 	ClassTurnFailed: {"Agents' turns keep failing for the same reason.",
 		"The work those turns were for was not finished, whatever they spent on it. The reason is the " +
 			"one Crewlet recorded as each of them ended."},
+	ClassStepRepeated: {"The same step keeps going wrong in agents' turns.",
+		"Every turn that meets it pays for it again. A step is one command or tool call of an agent's " +
+			"run. Whose fault it was is what each turn's review made of it, and a model wrote that, so " +
+			"read the steps before you act on it."},
 }
 
 // stallFinding is an owner's finding of class in its class's words.

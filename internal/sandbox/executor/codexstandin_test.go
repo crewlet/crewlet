@@ -336,8 +336,8 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the guard) records argv, directory, home,
-// environment and requests and prints record/config-read, else the run's layers; `--listen`
+// `app-server` over stdio (the guard) records argv, directory, home, environment and
+// requests (none under the box's own home) and prints record/config-read, else the run's layers; `--listen`
 // records argv and runs this binary as the server; `exec` appends its argv to
 // record/execs and its environment to record/env-every, the first records argv,
 // stdin and environment, clones ([codexStandInClone]), answers `done` on its
@@ -359,9 +359,12 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 		`{"timestamp":"2026-11-22T09:00:01.000Z","ordinal":91,"type":"token_usage_record","payload":{"turn_id":"t9","response_id":"resp_1","usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340},"turn_token_usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340}}}`,
 		`{"timestamp":"2026-11-22T09:00:02.000Z","ordinal":92,"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400},"rate_limits":{"limit_id":"codex","primary":{"used_percent":37.5,"window_minutes":300,"resets_at":1795287240},"secondary":{"used_percent":12,"window_minutes":10080,"resets_at":1795372440}}}}`,
 	}, "\n")
-	script := fmt.Sprintf(`#!/bin/sh
-rec=%[1]s
-dies() { sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
+	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s
+dies() { [ ! -e "$rec/await-guard" ] || { i=0; until [ -s "$rec/resumes" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -s "$rec/resumes" ] || : > "$rec/helper-unjoined"; }; sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
+if [ "$1" = app-server ] && [ "$2" != --listen ] && [ "$CODEX_HOME" = %[12]s ]; then
+  i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
+  printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; exit 0
+fi
 if [ "$1" = app-server ] && [ "$2" != --listen ]; then
   printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"; env > "$rec/guard-env"
   cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml" 2> /dev/null
@@ -420,7 +423,7 @@ esac
 exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
 		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
-		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()))
+		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()))
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 

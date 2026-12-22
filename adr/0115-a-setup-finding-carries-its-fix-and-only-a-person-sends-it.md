@@ -56,6 +56,8 @@ wrong, why it costs the company, where in the document it sits, and its fix.
 
 **Amended by ADR-0164.** Findings are kept by a background duty and re-derived on every run of their class, and a fix is sent only after the engine has re-checked its finding against the latest records. Detectors still call no model and the engine still sends nothing.
 
+**Amended by ADR-2996.** A detector still calls no model. It may count the marks a turn's review made, which a model wrote, on that record's terms.
+
 ## Why the obvious alternatives are wrong
 
 **Applying a fix the engine is sure of.** A grant, a model, a schedule or a

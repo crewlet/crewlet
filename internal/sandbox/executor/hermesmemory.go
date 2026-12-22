@@ -46,8 +46,11 @@ func hermesCuratorCarried() []string {
 
 // hermesOthers implements [memoryOthers] for Hermes's skills: a file in a
 // directory of a seeded or hub-installed name, or in no skill's directory (a
-// seeded category's DESCRIPTION.md), is the harness's. A skill under a
-// delivered skill's name is the take's to refuse ([memoryStore.shadowing]).
+// seeded category's DESCRIPTION.md), is the harness's; never a link in none
+// that no such name has, as Hermes copies what it seeds: a run made it, over
+// the seat's skill maybe, and kept, it would stand in the seat's way at every
+// launch. A skill under a delivered skill's name is the take's to refuse
+// ([memoryStore.shadowing]).
 // The curator's files are the seat's, an archived built-in too
 // ([hermesCuratorFiles]).
 func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool,
@@ -101,7 +104,9 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 			continue
 		}
 		dir, ok := hermesSkillOf(p, names)
-		if _, its := theirs[names[dir]]; !ok || its {
+		_, its := theirs[names[dir]]
+		_, itsLink := theirs[path.Base(p)]
+		if its || !ok && (itsLink || !slices.Contains(read.links, p)) {
 			seeded[p] = true
 		}
 	}

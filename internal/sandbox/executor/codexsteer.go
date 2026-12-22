@@ -57,11 +57,11 @@ func (Codex) pollCeiling() int { return codexSteerMaxCodePoints }
 // (ADR-0177 §3). A compaction before that reply drops the match: the next
 // request may carry the note only inside the summary.
 
-// notesHeld is the inbox ids of takes, in serve order, that Codex's rollout of
+// notesHeld is the notes of takes, in serve order, that Codex's rollout of
 // session shows reached the model ([codexNotesHeld]): the helper never
 // confirms, so the record is the one confirm path ([recordConfirmer]).
 func (Codex) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
-	takes []ServedTake, summary *summaryRead) ([]string, error) {
+	takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 
 	find := codexRolloutPath(PathsFor(box), session.ID)
 	if find == "" {
@@ -133,25 +133,26 @@ func codexRunFrom(ctx context.Context, box sandbox.Sandbox, session string) (int
 	return n, nil
 }
 
-// codexNotesHeld is the inbox ids of takes, in serve order, whose items the
-// rollout r holds past its first from lines as a person's message that a reply
-// of the model followed with no compaction between ([codexConversation]): each
-// such message matches the first unmatched take after the last one matched
-// with its digest, so a take Codex never recorded leaves the later ones to be
-// matched, unheld itself. Whether 0.171.0 can accept a turn/steer and not
-// record it was not measured; the helper takes an accepted steer as delivered,
-// so the match never assumes. summary, if not nil, takes the newest
+// codexNotesHeld is the notes of takes, in serve order, whose items the rollout r
+// holds past its first from lines as a person's message that a reply of the model
+// followed with no compaction between ([codexConversation]): each such message
+// matches the first unmatched take after the last one matched with its digest, so
+// a take Codex never recorded leaves the later ones to be matched, unheld itself.
+// Each is seen at its line's time, written after the tool output of the step
+// before it ([CodexSteerInstruction]). Whether 0.171.0 can accept a turn/steer
+// and not record it was not measured; the helper takes an accepted steer as
+// delivered, so the match never assumes. summary, if not nil, takes the newest
 // compaction's summary.
 func codexNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, from int,
-	summary *summaryRead) ([]string, error) {
-	var settled, pending []string
+	summary *summaryRead) ([]heldNote, error) {
+	var settled, pending []heldNote
 	next := 0
-	_, err := codexConversation(ctx, r, from, summary, func(kind codexTurnKind, digest string) {
+	_, err := codexConversation(ctx, r, from, summary, func(kind codexTurnKind, digest, at string) {
 		switch kind {
 		case codexPersonsWords:
 			for i := next; i < len(takes); i++ {
 				if takes[i].Digest == digest {
-					pending, next = append(pending, takes[i].InboxID), i+1
+					pending, next = append(pending, heldNote{takes[i].InboxID, recordInstant(at)}), i+1
 					break
 				}
 			}
@@ -184,15 +185,15 @@ const (
 )
 
 // codexConversation hands each the lines of the rollout r past its first from
-// that make the conversation the model reads, in order, a person's words by
-// their digest ([ItemDigest]), on the notes walk ([lineWalk.setupNotes]): no
-// line is held. It reports whether the last line was torn, which is never
-// read; a fragment is passed over as Codex passes it, and a line past its
-// bound fails the read ([errCodexRolloutLine]). Every compaction, from the
-// first line on, is read into summary where it is not nil
+// that make the conversation the model reads, in order, a person's words by their
+// digest ([ItemDigest]), each with its line's timestamp, on the notes walk
+// ([lineWalk.setupNotes]): no line is held. It reports whether the last line was
+// torn, which is never read; a fragment is passed over as Codex passes it, and a
+// line past its bound fails the read ([errCodexRolloutLine]). Every compaction,
+// from the first line on, is read into summary where it is not nil
 // ([codexCompaction]).
 func codexConversation(ctx context.Context, r io.Reader, from int, summary *summaryRead,
-	each func(kind codexTurnKind, digest string)) (bool, error) {
+	each func(kind codexTurnKind, digest, at string)) (bool, error) {
 	var w lineWalk
 	w.setupNotes(bufio.NewReaderSize(r, lineChunkBytes), codexWalkBound)
 	w.passImages()
@@ -229,7 +230,7 @@ func codexConversation(ctx context.Context, r io.Reader, from int, summary *summ
 // envelope a note's confirm reads ([codexRecordOf]'s fields), and the item its
 // payload decodes as ([codexItemWire]'s), its person's words digested as read.
 type codexNoteLine struct {
-	typ                        string
+	typ, at                    string
 	compactionOutput, fragment bool
 	itemTook                   bool
 	itemType, role             string
@@ -243,7 +244,7 @@ type codexNoteLine struct {
 
 // start starts the line.
 func (l *codexNoteLine) start() {
-	l.typ, l.compactionOutput, l.fragment = "", false, false
+	l.typ, l.at, l.compactionOutput, l.fragment = "", "", false, false
 	if l.compaction != nil {
 		l.compaction.start()
 	}
@@ -269,7 +270,7 @@ func (l *codexNoteLine) read(w *lineWalk) error {
 		var err error
 		switch name {
 		case "timestamp":
-			ok, err = w.typedField(k, fieldString)
+			l.at, ok, err = w.wordField(k)
 		case "type":
 			l.typ, ok, err = w.wordField(k)
 		case "payload":
@@ -375,9 +376,9 @@ func (l *codexNoteLine) contentPart(w *lineWalk, k jsonscan.Kind) (bool, error) 
 }
 
 // tell hands each what the line is to the conversation the model reads.
-func (l *codexNoteLine) tell(each func(kind codexTurnKind, digest string)) {
+func (l *codexNoteLine) tell(each func(kind codexTurnKind, digest, at string)) {
 	if l.typ == "compacted" {
-		each(codexCompacted, "")
+		each(codexCompacted, "", l.at)
 		return
 	}
 	if l.typ != "response_item" || !l.itemTook {
@@ -385,9 +386,9 @@ func (l *codexNoteLine) tell(each func(kind codexTurnKind, digest string)) {
 	}
 	switch {
 	case l.itemType == "message" && l.meta.persons(l.role):
-		each(codexPersonsWords, hex.EncodeToString(l.words.Sum(nil)))
+		each(codexPersonsWords, hex.EncodeToString(l.words.Sum(nil)), l.at)
 	case codexReply(l.itemType, l.role) && !l.compactionOutput:
-		each(codexModelReply, "")
+		each(codexModelReply, "", l.at)
 	}
 }
 

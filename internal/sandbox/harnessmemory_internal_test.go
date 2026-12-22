@@ -659,6 +659,39 @@ func memoryRig(t *testing.T) (*coordRig, *memoryApplies, *memoryBox) {
 	return rig, writes, box
 }
 
+// WHAT PASSES CHANGED IN A BOX NOBODY READ IS NAMED UNTAKEN on the run's row, as a
+// stop's and a loss's is: their collection is the job's last read (ADR-2865).
+//
+// Mutation: collect lost passes without naming it, and the row says nothing was
+// left out.
+func TestPassesLostWithTheirBoxNameTheMemoryUntaken(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		ctx := t.Context()
+		rig, writes, _ := memoryRig(t)
+		run := rig.get("t1")
+		if _, won, err := rig.pending.MarkFinishing(ctx, "t1", run.LaunchID, []HarnessPass{PassMemory},
+			time.Hour); err != nil || !won {
+			t.Fatalf("MarkFinishing = %v, %v", won, err)
+		}
+		if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassLost, "its box is gone"); err != nil || !won {
+			t.Fatalf("EndPasses = %v, %v", won, err)
+		}
+		if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), rigLease, passesAt{}); err != nil {
+			t.Fatalf("collectPasses: %v", err)
+		}
+		if got := writes.applied(); len(got) != 1 || got[0].State != executorkeep.TakeUntaken {
+			t.Errorf("the memory handed over is %+v, want one take, untaken", got)
+		}
+		if got := leftOnRow(rig.get("t1")); !slices.Equal(got, untakenPlace()) {
+			t.Errorf("the run says %+v was left out, want %+v", got, untakenPlace())
+		}
+	})
+}
+
 // memoryBox is what a [memoryRig]'s box answers each take of its memory: err,
 // or take, once during has run. order is each take made of it.
 type memoryBox struct {

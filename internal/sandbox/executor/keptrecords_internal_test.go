@@ -28,6 +28,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryOwnerRead":      Paths.memoryOwnerRead,
 	"memorySetupCopy":      Paths.memorySetupCopy,
 	"memorySetupRead":      Paths.memorySetupRead,
+	"memoryStoreRead":      Paths.memoryStoreRead,
 	"memoryStated":         func(p Paths) string { return p.memoryStated("x") },
 	"claudeMemoryDir":      Paths.claudeMemoryDir,
 	"sessionReportStaging": Paths.sessionReportStaging,

@@ -510,7 +510,7 @@ func exitFailure(code int, printed string) string {
 	if code == 0 {
 		return ""
 	}
-	why := "exit code " + strconv.Itoa(code)
+	why := runstep.ExitCode + strconv.Itoa(code)
 	if printed = strings.TrimSpace(printed); printed != "" {
 		why += ": " + printed
 	}

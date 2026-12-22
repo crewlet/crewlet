@@ -672,13 +672,15 @@ func (e *Engine) executorSessionStore() (*executordomain.SessionStore, error) {
 // carries it: an error's text has no bound of its own.
 //
 // DECIDED ONCE: a turn whose row owes an end already keeps that one.
-func (e *Engine) oweExecutorEnd(ctx context.Context, run sandbox.PendingRun, ending executorkeep.Ending) {
+func (e *Engine) oweExecutorEnd(ctx context.Context, run sandbox.PendingRun, ending executorkeep.Ending,
+	facts sandbox.EndFacts) {
+
 	rt := e.sandbox.Load()
 	if rt == nil {
 		return
 	}
 	ending.Failure = executorkeep.Excerpt(ending.Failure, executorkeep.FailureMaxBytes)
-	owed, err := rt.coordinator.OweEnd(ctx, run.TurnID, ending)
+	owed, err := rt.coordinator.OweEnd(ctx, run.TurnID, ending, facts)
 	if err == nil && owed {
 		return
 	}
@@ -687,7 +689,9 @@ func (e *Engine) oweExecutorEnd(ctx context.Context, run sandbox.PendingRun, end
 			"error", err.Error(), "detail", "the turn's end could not be written on its run's record, so it is "+
 				"recorded on the executor log now")
 	}
-	e.endTurnNow(ctx, runTurnEnd(run, ending))
+	end := runTurnEnd(run, ending)
+	end.Facts = facts
+	e.endTurnNow(ctx, end)
 }
 
 // endTurnNow records a turn's end for a turn with no run record left to owe it
@@ -837,6 +841,16 @@ func stoppedEnding(res turn.Result, reply turn.Reply, stop error) executorkeep.E
 		ending.StoppedBy, ending.StopReason = pause.By, pause.Reason
 	}
 	return ending
+}
+
+// stopFacts is who stopped a turn under its own frame, for its run's ending to
+// match with the writers of the messages the run read ([stoppedByWriter]).
+func stopFacts(stop error) sandbox.EndFacts {
+	pause, ok := stopOf(stop)
+	if !ok {
+		return sandbox.EndFacts{}
+	}
+	return sandbox.EndFacts{Stop: &sandbox.FrameStop{By: pause.By, ByKind: string(pause.ByKind)}}
 }
 
 // runDelivered is whether the party waiting on run's turn has its answer, for

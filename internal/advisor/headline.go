@@ -210,6 +210,10 @@ func headlines() map[Class]headlineFunc {
 			}
 			return failed + "."
 		},
+		ClassStepRepeated: func(_ Finding, _ string, n func(string) int64) string {
+			return fmt.Sprintf("The same step went wrong in %s this week, and %s.",
+				turnsOfAgents(n("turns"), n("seats")), pointedTo(n("setup_turns"), n("agent_turns"), n("bug_turns"), n("seats")))
+		},
 		ClassSandboxUnstartable: paused,
 		ClassModelsCredential:   paused,
 		ClassAtlasOwnerGone:     atlasCounted,
