@@ -64,7 +64,7 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{"cp -R", "hermes plugins enable", "hermes chat"} {
+	for _, step := range []string{"cp -R", "hcarry plugon", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}
@@ -515,6 +515,68 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 	writeHostProgram(t, filepath.Join(bin, "hermes"), []byte(launcher), 0o700)
 }
 
+// hermesYAMLStandIn is Hermes's reader and editor of YAML, for JSON and for block
+// maps and lists of scalars with comments: the editor gives the place of each
+// list as ruamel.yaml does, and its dump lays the file out anew, a plain `y` read
+// back as true, as 0.23.3's does (measured).
+const hermesYAMLStandIn = `import json
+class Mark:
+    def __init__(self, line, col):
+        self.line, self.col = line, col
+class Map(dict):
+    lc = Mark(0, 0)
+class Seq(list):
+    lc = Mark(0, 0)
+class Plain(str):
+    pass
+def scalar(word, line, col):
+    if word[:1] == "[" and word[-1:] == "]":
+        out = Seq(scalar(w.strip(), line, col) for w in word[1:-1].split(",") if w.strip())
+        out.lc = Mark(line, col)
+        return out
+    try:
+        return json.loads(word)
+    except ValueError:
+        return Plain(word) if word else None
+def block(rows):
+    line, col, body = rows[0]
+    out = Seq() if body[:2] == "- " else Map()
+    out.lc = Mark(line, col)
+    while rows and rows[0][1] == col and (rows[0][2][:2] == "- ") == isinstance(out, Seq):
+        line, _, body = rows.pop(0)
+        if isinstance(out, Seq):
+            out.append(scalar(body[2:].strip(), line, col + 2))
+            continue
+        key, found, word = body.partition(":")
+        if not found:
+            raise ValueError("no key on line %d" % line)
+        nested = rows and (rows[0][1] > col or rows[0][1] == col and rows[0][2][:2] == "- ")
+        out[key] = block(rows) if not word and nested else scalar(word.strip(), line, col + body.find(word.strip() or ":", len(key) + 1))
+    return out
+def load(text):
+    if text.lstrip()[:1] == "{":
+        return json.loads(text, object_hook=Map)
+    rows = [(n, len(l) - len(l.lstrip()), l.split(" #")[0].strip()) for n, l in enumerate(text.splitlines())]
+    rows = [r for r in rows if r[2] and r[2][0] != "#"]
+    out = block(rows) if rows else None
+    if rows:
+        raise ValueError("line %d belongs to no key" % rows[0][0])
+    return out
+def safe_load(stream):
+    return json.loads(json.dumps(load(stream)))
+class Editor:
+    def load(self, text):
+        return load(text)
+    def dump(self, doc, out):
+        def anew(v):
+            if isinstance(v, dict):
+                return {k: anew(w) for k, w in v.items()}
+            return [anew(w) for w in v] if isinstance(v, list) else True if v == "y" and isinstance(v, Plain) else v
+        out.write(json.dumps(anew(doc)))
+def roundtrip_yaml():
+    return Editor()
+`
+
 // hermesSystemScope is the stand-in's `/etc/hermes`.
 func hermesSystemScope(bin string) string { return filepath.Join(bin, "etc-hermes") }
 
@@ -575,8 +637,9 @@ def _resolve_hook_callback_timeout():
     return 30.0 if timeout < 0 else min(timeout, 600.0)
 `,
 		"tools/__init__.py": "",
-		"hermes_cli/config.py": `import copy, json, os
+		"hermes_cli/config.py": `import copy, os
 from pathlib import Path
+import hermes_yaml
 from hermes_cli import managed_scope
 DEFAULT_CONFIG = {"model": {"default": "stand-in-default"}}
 def _deep_merge(base, override):
@@ -592,11 +655,10 @@ def get_config_path():
     from pathlib import Path
     return Path(os.environ.get("HERMES_HOME", "/nonexistent"), "config.yaml")
 def read_raw_config():
-    path = get_config_path()
-    return json.load(open(path)) if path.is_file() else {}
+    return read_user_config_raw()
 def read_user_config_raw(config_path=None):
     path = config_path or get_config_path()
-    return json.load(open(path)) if path.is_file() else {}
+    return hermes_yaml.safe_load(path.read_text()) or {} if path.is_file() else {}
 def load_config():
     return _deep_merge(_deep_merge(copy.deepcopy(DEFAULT_CONFIG), read_raw_config()), managed_scope.load_managed_config())
 `,
@@ -694,11 +756,19 @@ from pathlib import Path
 def get_default_hermes_root(*, home=None):
     return Path(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
 `,
-	"utils/__init__.py": `def is_truthy_value(value, default=False):
+	"utils/__init__.py": `import os
+def is_truthy_value(value, default=False):
     if value is None:
         return default
     return str(value).strip().lower() in ("1", "true", "yes", "on")
+def atomic_write_text(path, content, *, encoding="utf-8", preserve_mode=False, create_mode=None):
+    real = os.path.realpath(path)
+    mode = os.stat(real).st_mode & 0o777 if preserve_mode and os.path.exists(real) else create_mode
+    with open(os.open(real + ".next", os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding=encoding) as f:
+        f.write(content)
+    os.replace(real + ".next", real)
 `,
+	"hermes_yaml.py":    hermesYAMLStandIn,
 	"agent/__init__.py": "",
 	"agent/secret_scope.py": `def load_env_file(env_path):
     out = {}

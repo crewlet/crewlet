@@ -32,6 +32,8 @@
 #   hermes_carry.py guard PLUGIN SERVERS SKILLS     whether the box's Hermes would start with the run's plugin
 #                                                   and its servers (JSON: each name's own header names) as the
 #                                                   run wrote them, and its skills listed
+#   hermes_carry.py plugoff PLUGIN                  whether a file of the box's own disables PLUGIN
+#   hermes_carry.py plugon PLUGIN                   PLUGIN in the plugins.enabled of the run home's config.yaml
 #   hermes_carry.py gate PEEK OUT MODEL BOUND       what Hermes makes of each checkout PEEK's roots name at the
 #                                                   window it resolves for MODEL, the note helper's gate, written
 #                                                   to OUT (checkout_gate); `off <why>` where Hermes's hook bound is
@@ -44,7 +46,7 @@
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
-# own plugin or servers off, or `crewlet-carry connects <names>` where a home of the run's own would connect them.
+# own plugin or servers off (plugoff and plugon answer it too), or `crewlet-carry connects <names>` where a home of the run's own would connect them.
 # overlay answers `crewlet-carry unasked` where such a home's chat platforms cannot be stated off.
 # Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the script reads of Hermes's own
 # code for checkout handing, CONTRACT_INTERNALS what the rest reads.
@@ -52,13 +54,14 @@
 # A dump is JSON lines: the store's schema ({"ddl", "kind"}, never the full-text index's own tables, which
 # its triggers fill again), the store's own bookkeeping rows whole, then the session's rows ({"t", "r"}),
 # and the launch Hermes froze with it ({"crewlet_policy"}). Text, so the engine's scrub can rewrite it.
-# Standard library only, but for overlay, route, servers and guard, which read the box's configuration through
-# Hermes's own modules, and live, which counts what Hermes answers through its own.
+# Standard library only, but for overlay, route, servers, guard, plugoff and plugon, which read the box's configuration
+# through Hermes's own modules, and live, which counts what Hermes answers through its own.
 import ast
 import base64
 import fnmatch
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -1553,15 +1556,98 @@ def box_layers():
 
 
 def plugoff(plugin):
-    """Whether a file of the box's own disables plugin before the run first enables it, which Hermes's
-    `plugins enable` would undo (measured on 0.23.3): each such file and key, or ok. A `plugins.enabled` list
-    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled."""
+    """Whether a file of the box's own disables plugin before the run first enables it: each such file and key, or
+    ok. A `plugins.enabled` list without it is no switch-off: it is Hermes's opt-in list, which every plugin joins
+    as it is enabled (plugon)."""
     held = []
     for file, doc in box_layers()[0]:
         disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
         if isinstance(disabled, list) and plugin in disabled:
             held.append("%s: its plugins.disabled names %s" % (file, plugin))
     return "ok" if not held else "refused " + " and ".join(held)
+
+
+def plugon(plugin):
+    """plugin first in the plugins.enabled of the run home's config.yaml, whole or not at all, through a link too: ok,
+    or refused and why. Never `hermes plugins enable`, which has Hermes's package manager settle the install's
+    environment and can build another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a
+    start counts none (read in 0.23.3, 0.23.4 and 1.0.0)."""
+    from hermes_cli.config import get_config_path
+    from hermes_yaml import safe_load
+    from utils import atomic_write_text
+    path = Path(get_config_path())
+    why = unreadable(str(path))
+    if why:
+        return "refused " + why
+    text = ""
+    if path.exists():
+        with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
+            text = f.read()
+    config = safe_load(text)
+    config = {} if config is None else config
+    section = config.get("plugins") if isinstance(config, dict) else config
+    section = {} if section is None else section
+    held = section.get("enabled") if isinstance(section, dict) else None
+    if not isinstance(section, dict) or not isinstance(held, (list, str, type(None))):
+        return "refused the plugins.enabled of %s is no list of names" % home_file(path)
+    if isinstance(held, list) and plugin in held:
+        return "ok"
+    names = [plugin] + (held if isinstance(held, list) else [n for n in toolset_names(held) if n])
+    config["plugins"] = dict(section, enabled=names)
+    for edit in enabled_inserted, enabled_rewritten:
+        try:
+            edited = edit(text, names)
+            whole = edited is not None and repr(safe_load(edited)) == repr(config)
+        except Exception:
+            whole = False  # an edit that does not read back, or no edit of this file
+        if whole:
+            os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
+            atomic_write_text(path, edited, preserve_mode=True, create_mode=0o600)
+            return "ok"
+    return "refused %s could not take %s in its plugins.enabled with the rest as it is (add it there yourself)" % (
+        home_file(path), plugin)
+
+
+def enabled_inserted(text, names):
+    """text with names[0] first in its plugins.enabled list, or that list at its end, every other byte as it was, by
+    the places Hermes's own YAML editor gives; None where it holds the key otherwise. Not that editor's dump, which
+    lays the whole file out anew and on 0.23.3 reads back a plain `y` as true (measured)."""
+    from hermes_yaml import roundtrip_yaml
+    doc = roundtrip_yaml().load(text)
+    section = doc.get("plugins") if doc is not None else None
+    lines = text.split("\n")
+    end = "\r" if lines[0].endswith("\r") else ""
+    if section and isinstance(section.get("enabled"), list):
+        at = section["enabled"].lc
+        line = lines[at.line]
+        if line[at.col] == "[":
+            lines[at.line] = line[:at.col + 1] + names[0] + (", " if names[1:] else "") + line[at.col + 1:]
+        else:
+            lines.insert(at.line, " " * at.col + "- " + names[0] + end)
+        return "\n".join(lines)
+    if doc is not None and ("plugins" in doc or lines[doc.lc.line][doc.lc.col] == "{"):
+        return None
+    if lines[-1]:
+        lines[-1] += end
+        lines.append("")
+    pad = " " * (doc.lc.col if doc is not None else 0)
+    return "\n".join(lines) + "".join(pad + row + end + "\n" for row in
+                                      ["plugins:", "  enabled:"] + ["    - " + name for name in names])
+
+
+def enabled_rewritten(text, names):
+    """text with names for its plugins.enabled, as Hermes's own YAML editor writes a file it edits: comments, order and
+    quotes kept, lists indented its way."""
+    from hermes_yaml import roundtrip_yaml
+    editor = roundtrip_yaml()
+    doc = editor.load(text)
+    if doc.get("plugins"):
+        doc["plugins"]["enabled"] = names
+    else:
+        doc["plugins"] = {"enabled": names}
+    out = io.StringIO()
+    editor.dump(doc, out)
+    return out.getvalue()
 
 
 # WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the
@@ -1612,7 +1698,8 @@ CHECKOUT_INTERNALS = (
 CONTRACT_INTERNALS = (
     ("hermes_cli.managed_scope", "get_managed_dir"), ("hermes_cli.managed_scope", "load_managed_config"),
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
-    ("hermes_cli.config", "read_user_config_raw"),
+    ("hermes_cli.config", "read_user_config_raw"), ("hermes_yaml", "safe_load"), ("hermes_yaml", "roundtrip_yaml"),
+    ("utils", "atomic_write_text"),
     ("hermes_cli.config", "get_config_path"), ("hermes_cli.config", "DEFAULT_CONFIG"),
     ("hermes_cli.runtime_provider", "resolve_runtime_provider"), ("gateway.session_local_route", "resolve_launch_route"),
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
@@ -2060,7 +2147,8 @@ def guard(plugin, servers, skills):
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
             "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "plugoff": (plugoff, 1), "connects": (connects, 0), "gate": (gate, 4)}
+            "guard": (guard, 3), "plugoff": (plugoff, 1), "plugon": (plugon, 1),
+            "connects": (connects, 0), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -2068,7 +2156,7 @@ if __name__ == "__main__":
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | connects | "
-                         "gate PEEK OUT MODEL BOUND\n")
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | plugon PLUGIN | "
+                         "connects | gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
     sys.stdout.write("crewlet-carry %s\n" % command[0](*sys.argv[2:]))

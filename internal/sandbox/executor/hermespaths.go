@@ -128,7 +128,7 @@ func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched"
 func (p Paths) HermesSearchedHeld() string { return p.WorkDir() + "/hermes-searched-held" }
 
 // HermesEnabled marks that the box's Hermes configuration enables the runner's
-// plugin, so later runs in the box skip the enabling command.
+// plugin, so later runs in the box leave that file alone.
 func (p Paths) HermesEnabled() string { return p.WorkDir() + "/hermes-plugin-enabled" }
 
 // HermesNoteHelper is the note helper a Hermes run writes at every launch

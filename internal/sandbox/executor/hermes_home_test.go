@@ -11,13 +11,13 @@ import (
 )
 
 // hermesLoadsStandIn is the `hermes` a Hermes run's row runs: it answers the
-// release and the plugin's enabling, writes the run's overlay as the carry
+// release and the plugin's enabling as the carry script's `plugon` would, writes the run's overlay as the carry
 // script's `overlay` would, answers the checkout gate and what its gateway
 // connects with none, and for `chat` records its argv, environment and brief
 // with the overlay it was handed, then answers as a finished run.
 const hermesLoadsStandIn = "#!/bin/sh\n" +
 	"case \"$1\" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) ;;\n" +
-	"--run-module) shift 4; [ \"$2\" != connects ] || { echo 'crewlet-carry none'; exit 0; }; [ \"$2\" != gate ] || { echo '{}' > \"$4\"; echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" = overlay ] || exit 0; mkdir -p \"$4\" && cp \"$3\" \"$4/config.yaml\" && " +
+	"--run-module) shift 4; [ \"$2\" != connects ] || { echo 'crewlet-carry none'; exit 0; }; [ \"$2\" != gate ] || { echo '{}' > \"$4\"; echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" != plugon ] || { echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" = overlay ] || exit 0; mkdir -p \"$4\" && cp \"$3\" \"$4/config.yaml\" && " +
 	"echo 'crewlet-carry ok'; exit 0;;\n" +
 	"*) exit 0;; esac\n" +
 	"cp \"$HERMES_MANAGED_DIR/config.yaml\" \"$HOME/observed.overlay\"\n" + observedRun

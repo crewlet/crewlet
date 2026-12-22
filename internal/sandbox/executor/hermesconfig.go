@@ -314,8 +314,8 @@ func hermesRoutes(write func(string, []byte, string) error, req sandbox.RunReque
 
 // hermesInstall is the part of a run's script that installs what WriteConfig
 // staged into the Hermes home, after the release gate: the plugin, enabled
-// once per box with Hermes's own command (which adds it to the box's list and
-// keeps the rest); the skills an earlier run installed removed and the run's
+// once per box by its name in the home's config.yaml, the rest of that file
+// kept; the skills an earlier run installed removed and the run's
 // own installed beside the box's ([Paths.HermesSkills]).
 func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	q := shellword.Quote
@@ -326,13 +326,15 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	line(`mkdir -p %s %s && rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes plugin could not be installed, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesRunHome()+"/plugins"), q(paths.HermesSkills()), q(paths.HermesPlugin()), q(stage+"/plugin"),
 		q(paths.HermesPlugin()))
-	// NOT OVER A PERSON'S DISABLE: `plugins enable` takes the plugin out of a
-	// box file's `plugins.disabled` (measured on 0.23.3), so a box that
-	// disables it before its first run is refused rather than switched back on.
+	// NOT OVER A PERSON'S DISABLE: a box that disables the plugin before its first
+	// run is refused. Then the carry script writes the plugin's name into the run
+	// home's config.yaml itself: NEVER `hermes plugins enable`, which settles the
+	// whole install's Python environment too, through a linked `installs` the
+	// person's own (read in 0.23.3's code).
 	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not load the run'"'"'s own plugin: %%s, which the run never switches back on (remove it). The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; esac; }`,
 		q(paths.HermesEnabled()), hermesPluginName)
-	line(`[ -e %s ] || { hermes plugins enable %s < /dev/null > /dev/null 2>&1 && : > %s; } || { echo 'crewlet: hermes plugins enable %s failed, so the run does not start' >&2; exit 1; }`,
-		q(paths.HermesEnabled()), hermesPluginName, q(paths.HermesEnabled()), hermesPluginName)
+	line(`[ -e %[1]s ] || { po=$(hcarry plugon %[2]s); case "$po" in 'crewlet-carry ok') : > %[1]s;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; false;; *) echo 'crewlet: %[2]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; false;; esac; } || exit 1`,
+		q(paths.HermesEnabled()), hermesPluginName)
 	line(`if [ -s %[1]s ]; then while IFS= read -r s; do case "$s" in ''|*/*|.*) ;; *) rm -rf %[2]s/"$s";; esac; done < %[1]s; fi`,
 		installed, q(paths.HermesSkills()))
 	line(`: > %s.next || exit 1`, installed)
