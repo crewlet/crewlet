@@ -23,6 +23,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -1395,18 +1396,24 @@ func (b noHelperBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOpti
 // A CONFIG COPILOT COULD NOT READ REFUSES THE RUN BEFORE ANYTHING IS WRITTEN:
 // no JSON object, a trustedFolders that is no list, or a link leading nowhere,
 // each naming the file (and the key). A BOX WITH NO NOTE HELPER starts in no
-// checkout, so its engine leaves the folders Copilot trusts without the ones
-// an earlier start or a run left, through a link into the file it leads to.
+// checkout, so its engine leaves Copilot trusting no folder there, whatever a
+// link in one may lead to in the box, and on a direct box the person's alone,
+// through a link into the file it leads to.
 //
-// Mutations, each red: replace an unreadable file; leave the entries where no
+// Mutations, each red: replace an unreadable file; judge another box's entries
+// by this host's files; leave the entries where no
 // helper sets them; put a file in a link's place; create a file through a link
 // leading nowhere.
 func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
+	if copilottrust.MaxBytes != hostbox.MaxCredentialBytes {
+		t.Errorf("a config.json is read to %d bytes, want a login file's bound, %d", copilottrust.MaxBytes, hostbox.MaxCredentialBytes)
+	}
 	header := "// User settings belong in settings.json.\n// This file is managed automatically.\n"
 	for _, bad := range []struct{ home, key string }{{home: "not json"}, {home: "[1]"}, {home: "null"},
 		{home: `{"trustedFolders":"/srv"}`, key: copilottrust.Key},
 		{home: `{"trustedFolders":[1]}`, key: copilottrust.Key},
-		{home: header + `{"a":1}` + "\n// a comment Copilot did not write\n"}} {
+		{home: header + `{"a":1}` + "\n// a comment Copilot did not write\n"},
+		{home: `{"a":"` + strings.Repeat("a", hostbox.MaxCredentialBytes) + `"}`}} {
 		box := sandbox.NewFakeSandbox("b")
 		paths := PathsFor(box)
 		box.Put(paths.CopilotConfig(), bad.home)
@@ -1451,23 +1458,28 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 		}
 		return box, paths, target
 	}
-	write := func(t *testing.T, box sandbox.Sandbox, paths Paths) error {
+	write := func(t *testing.T, box sandbox.Sandbox, paths Paths, placement sandbox.Placement) error {
 		runner := Copilot{policy: copilotPolicy{file: box.Home() + "/no-policy.json", owner: os.Getuid()}}
-		_, err := runner.WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths)
+		_, err := runner.WriteConfig(t.Context(), box, sandbox.RunRequest{Placement: placement}, Session{}, paths)
 		return err
 	}
 	t.Run("no helper, a linked config", func(t *testing.T) {
 		box, paths, target := linked(t, "")
 		content := `{"a":1,"trustedFolders":["/srv/mine","` + box.Home() + "/" + sandbox.WorkspaceSubdir + `/app","` +
 			box.Home() + `"]}`
-		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := write(t, noHelperBox{box}, paths); err != nil {
-			t.Fatalf("WriteConfig through a linked config.json: %v", err)
-		}
-		if raw, _ := os.ReadFile(target); string(raw) != `{"a":1,"trustedFolders":["/srv/mine"]}` {
-			t.Errorf("the linked file = %s, want it without the folders a run left", raw)
+		for placement, want := range map[sandbox.Placement]string{
+			sandbox.Container: `{"a":1,"trustedFolders":[]}`,
+			sandbox.Direct:    `{"a":1,"trustedFolders":["/srv/mine","` + box.Home() + `"]}`,
+		} {
+			if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := write(t, noHelperBox{box}, paths, placement); err != nil {
+				t.Fatalf("WriteConfig through a linked config.json: %v", err)
+			}
+			if raw, _ := os.ReadFile(target); string(raw) != want {
+				t.Errorf("in a %s box the linked file = %s, want %s", placement, raw, want)
+			}
 		}
 		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("config.json is no longer a link (%v)", err)
@@ -1478,7 +1490,7 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 	})
 	t.Run("a link leading nowhere", func(t *testing.T) {
 		box, paths, target := linked(t, "")
-		err := write(t, box, paths)
+		err := write(t, box, paths, sandbox.Direct)
 		if err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
 			!strings.Contains(err.Error(), "leads to no file") {
 			t.Errorf("WriteConfig through a link leading nowhere = %v, want a refusal naming %s",

@@ -204,12 +204,13 @@ func copilotTrusts(t *testing.T, root string) *sandbox.RepoConfigLaunch {
 // one box's runs in turn, trusted then withdrawn, each start in the checkout,
 // the second with no folder trusted, the script's own switch gone and the run
 // told why its config did not load; a switch the seat's env sets reaches
-// neither. The guard asks Copilot of the repository's settings there too, so
-// one that switches the bridge off refuses the run naming its file.
+// neither. The guard asks Copilot of the repository's settings where they load,
+// so a trusted one that switches the bridge off refuses the run naming its
+// file, and an untrusted one's stop nothing.
 //
 // Mutations, each red: start in the workspace; leave the first run's entry;
 // set the script's switch whatever the mark; keep the seat's; ask the guard in
-// the workspace.
+// the workspace; ask it whatever the trust.
 func TestACopilotRunStartsInItsCheckoutTrustedOnlyWhileItsSeatTrustsIt(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
@@ -254,9 +255,39 @@ func TestACopilotRunStartsInItsCheckoutTrustedOnlyWhileItsSeatTrustsIt(t *testin
 
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/copilot", strings.Replace(copilotLoadsStandIn, "#!/bin/sh\n",
 		"#!/bin/sh\ncase \"$* $PWD\" in *\"--json --repo $HOME/workspace/app\") echo '{\"disabledMcpServers\":[\"crewlet\"]}'; exit 0;; esac\n", 1))
-	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
+		RepoConfig: copilotTrusts(t, start)})
 	if err == nil || !strings.Contains(err.Error(), ".github/copilot/settings.json") {
 		t.Errorf("a repository's settings switching the bridge off started the run (%v), want a refusal naming them", err)
+	}
+}
+
+// AN ENTRY ABOVE THE WORKSPACE IS THE PERSON'S ON A DIRECT BOX ALONE: there it
+// stays and trusts the start, and in any other box's copy of the file it goes,
+// with the trust it gave.
+//
+// Mutation: tell the helper no placement, or the wrong one, and this is red.
+func TestACopilotRunCountsThePersonsFoldersOnADirectBoxAlone(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
+	home, h := box.Home(), executor.PathsFor(box).CopilotHome()
+	plantFile(t, home+"/workspace/app/.mcp.json", `{"mcpServers":{}}`)
+	plantCopilotClone(t, home+"/workspace/app")
+	for _, tc := range []struct {
+		placement sandbox.Placement
+		folders   []string
+	}{{sandbox.Direct, []string{home}}, {sandbox.Container, nil}} {
+		plantFile(t, h+"/config.json", `{"trustedFolders":["`+home+`"]}`)
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Placement: tc.placement,
+			RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.Copilot}}})
+		folders, err := copilottrust.Folders([]byte(boxFile(t, box, home+"/seen/config")))
+		if err != nil || !slices.Equal(folders, tc.folders) {
+			t.Errorf("%s: copilot started trusting %q (%v), want %q", tc.placement, folders, err, tc.folders)
+		}
+		if told := strings.Contains(boxFile(t, box, home+"/seen/instructions"), "- `app` ("); told == (tc.folders != nil) {
+			t.Errorf("%s: the run is told its checkout's config did not load %t", tc.placement, told)
+		}
 	}
 }
 

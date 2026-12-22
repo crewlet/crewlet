@@ -258,7 +258,7 @@ func copilotAttempts(paths Paths, harness string) string {
 // checkout holds never ends a session it could go on without. It names that
 // checkout not started in in the session's kept names ([copilotKeptSets]), as
 // a new session's relaunch does, so no later resume tries it again; it fails
-// where the run started in none, or in one with no set to leave out. The
+// where the run started in none. The
 // refused resume left only its brief in the journal, which the next resumes
 // (measured on 1.0.129), so nothing is deleted.
 func copilotStartLeft(paths Paths) string {

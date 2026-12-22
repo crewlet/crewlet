@@ -80,6 +80,11 @@ const (
 // and why; a handed rule is `<tag>-<n>.md`, so none takes its name.
 const repoConfigList = "crewlet-repo-config.md"
 
+// repoConfigListLeft is [repoConfigList] for a launch attempt that leaves the
+// checkout the run would start in for the workspace, whose config then does not
+// load either.
+const repoConfigListLeft = "crewlet-repo-config-left.md"
+
 // minRuleMax is the least RuleMax a launch takes: room for the list's opening
 // and the line that ends one cut short, whatever the checkouts.
 const minRuleMax = 1 << 10
@@ -226,7 +231,7 @@ func (rc *launchRepoConfig) start(state, work string, first []string, gitlet str
 		fmt.Fprintf(stderr, "notehelper: the seat's trusts in repositories' %s config could not be read, so no "+
 			"checkout's config loads at this start\n", rc.Harness)
 	}
-	if list := rc.list(listed); list != "" {
+	if list := rc.list(listed, ""); list != "" {
 		return roots, rc.writeRule(state, repoConfigList, list)
 	}
 	return roots, nil
@@ -796,11 +801,18 @@ func (rc *launchRepoConfig) keyOf(name, root, gitlet string) (string, error) {
 
 // list is the rule naming listed, within RuleMax: the lines that fit, then
 // one counting the rest; "" where nothing is listed and the trusts were read.
+// Where they were not, it names loaded, the one checkout whose config loads all
+// the same, by the home's own trust, "" for none.
 // The lines quote what the repositories wrote (a checkout's name, a file's
 // path, a link's target), so they are fenced as a repository's words
 // (ADR-0040) under a token minted for this list, which no line can close.
-func (rc *launchRepoConfig) list(listed []string) string {
+func (rc *launchRepoConfig) list(listed []string, loaded string) string {
 	front := rc.front()
+	if rc.Unread && loaded != "" {
+		return front + fmt.Sprintf("Your seat's trusts in repositories' %s config could not be read at this "+
+			"start, so of your checkouts' only `%s`'s loaded, which the home's own settings trust: each other loads "+
+			"at a start that reads its trust.\n", rc.Harness, loaded)
+	}
 	if rc.Unread {
 		return front + fmt.Sprintf("Your seat's trusts in repositories' %s config could not be read at this "+
 			"start, so no checkout's config loaded: each loads at a start that reads its trust.\n", rc.Harness)

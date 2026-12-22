@@ -807,10 +807,15 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	handing := helperErr == nil
 	extended := handing && len(guarded.off) == 0
 	// THE HELPER SETS THE FOLDERS COPILOT TRUSTS, where it reads the checkout's
-	// config; a box without it starts in no checkout and trusts none.
+	// config; a box without it starts in no checkout and trusts none. NO ENTRY
+	// STAYS THERE but on a direct box, whose files this process sees: what a
+	// link in one leads to is any other box's own to say.
 	if helperErr != nil {
-		config, changed, serr := copilottrust.Set(login, copilottrust.Kept(listed, copilottrust.Run{
-			Workspace: path.Join(paths.Home, sandbox.WorkspaceSubdir), Person: req.Placement == sandbox.Direct}))
+		var folders []string
+		if req.Placement == sandbox.Direct {
+			folders = copilottrust.Kept(listed, copilottrust.Run{Workspace: sandbox.Workspace(paths.Home), Person: true})
+		}
+		config, changed, serr := copilottrust.Set(login, folders)
 		if serr == nil && changed {
 			serr = writeHome(ctx, box, paths, paths.CopilotConfig(), config)
 		}

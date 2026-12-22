@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,7 @@ import (
 // is theirs.
 //
 // Mutations, each red: only ever add the start's entry; compare an entry as
-// written alone; keep one that is no absolute path; drop the person's.
+// written alone; take a `..` after a link one way alone; keep one that is no absolute path; drop the person's.
 func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -37,6 +38,7 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 	}
 	toApp, toHome := link(app, filepath.Join(away, "to-app")), link(home, filepath.Join(away, "to-home"))
 	link(filepath.Join(away, "repo"), linked)
+	below, out := link(lib, filepath.Join(away, "below")), link(filepath.Join(away, "repo"), filepath.Join(work, "out"))
 	other := filepath.Join(away, "other")
 	for _, tc := range []struct {
 		name   string
@@ -53,6 +55,9 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 		{"below the start", []string{app + "/sub"}, Run{Start: app}, nil},
 		{"a link to the start", []string{toApp}, Run{Start: app}, nil},
 		{"a trailing slash and a step up", []string{app + "/", work + "/../workspace/app"}, Run{Start: app}, nil},
+		{"a step up from where a link leads", []string{below + "/../app"}, Run{Start: app, Person: true}, nil},
+		{"a step up past a link's own name", []string{out + "/../app"}, Run{Start: app, Person: true}, nil},
+		{"a step up in the person's own", []string{away + "/other/../mine"}, Run{Start: app}, []string{away + "/other/../mine"}},
 		{"no absolute path", []string{".", "app", "~", ""}, Run{Start: app, Person: true}, nil},
 		{"the home, left by a run", []string{home, "/", toHome}, Run{Start: app}, nil},
 		{"the home, the person's", []string{home, toHome}, Run{Start: app, Person: true}, []string{home, toHome}},
@@ -89,6 +94,7 @@ func TestSettingTheTrustedFoldersKeepsEveryOtherByte(t *testing.T) {
 	}{
 		{"no file", "", []string{"/w/app"}, `{"trustedFolders":["/w/app"]}` + "\n"},
 		{"comments alone", comments, []string{"/w/app"}, comments + `{"trustedFolders":["/w/app"]}` + "\n"},
+		{"a comment line with no end", "// managed", []string{"/w/app"}, "// managed\n" + `{"trustedFolders":["/w/app"]}` + "\n"},
 		{"no key", comments + "{\n  \"copilotTokens\": {\"h\": \"t<&>\"}\n}\n", []string{"/w/app"},
 			comments + "{\"trustedFolders\":[\"/w/app\"],\n  \"copilotTokens\": {\"h\": \"t<&>\"}\n}\n"},
 		{"an empty object", "{ }", []string{"/w/app"}, `{"trustedFolders":["/w/app"] }`},
@@ -149,6 +155,33 @@ func TestAConfigCopilotCouldNotReadIsRefused(t *testing.T) {
 				t.Errorf("the refusal %q names no fix, or quotes the login", err)
 			}
 		})
+	}
+	// WHOLE OR NOT AT ALL: one of the bound is read, one past it refused by its size.
+	file := filepath.Join(t.TempDir(), "config.json")
+	for _, size := range []int{MaxBytes, MaxBytes + 1, MaxBytes + 4096} {
+		body := `{"copilotTokens":"sk-secret","trustedFolders":["/w/app"]}`
+		body = body[:1] + strings.Repeat(" ", size-len(body)) + body[1:]
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := Read(f)
+		_ = f.Close()
+		if size == MaxBytes {
+			if folders, ferr := Folders(raw); err != nil || ferr != nil || !slices.Equal(folders, []string{"/w/app"}) {
+				t.Errorf("a config of the bound lists %q (%v, %v)", folders, err, ferr)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(size)) || strings.Contains(err.Error(), "remove") {
+			t.Errorf("a config of %d bytes answers %v, want it refused by its size, never told to remove it", size, err)
+		}
+		if _, err = Folders([]byte(body)); err == nil {
+			t.Errorf("the folders of a config of %d bytes were read", size)
+		}
 	}
 	long, _ := json.Marshal(map[string]string{Key: strings.Repeat("é", 4000)})
 	if _, err := Folders(long); err == nil || len(err.Error()) > 1000 {

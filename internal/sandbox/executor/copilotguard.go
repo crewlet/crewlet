@@ -193,6 +193,9 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %w", what, err)
 	}
+	if res.ExitCode == copilotNoStart {
+		return nil, fmt.Errorf("executor: %s", firstLine(strings.TrimPrefix(res.Stderr, "notehelper: "), transcriptDetailLimit))
+	}
 	if res.ExitCode != 0 {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+
 			"--json` from %s on)", what, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit), copilotFloor())
@@ -200,10 +203,14 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	return copilotGuardSections(res.Stdout), nil
 }
 
+// copilotNoStart is the guard's exit where the helper could not name the
+// checkout the run starts in, never one of Copilot's answer to it.
+const copilotNoStart = 4
+
 // copilotGuardCommand is the shell printing, each after its mark, what the
 // box's Copilot reads of the user settings (a copy of the home's, byte for
 // byte, in a home of its own, [Paths.CopilotGuardDir]) and what it warned of
-// them, and, where the start directory is in a repository, what it reads of
+// them, and, where the run starts in a checkout whose config loads, what it reads of
 // the repository's (`--repo`, `--local`), each its `config --list --json`;
 // and the policy file's kind, owner and content. It follows
 // [copilotAskPrologue]. A home's mcp-config.json Copilot rejects is not asked
@@ -223,10 +230,12 @@ func copilotGuardCommand(paths Paths, policy string) string {
 	line(`  echo %s; echo "$f"`, q(copilotGuardMark+"file"))
 	line(`  echo %s`, q(copilotGuardMark+"settings"))
 	line(`  ask`)
-	// WHERE THE RUN STARTS, as the helper names it (checkout-start): the
-	// repository's tiers are read of the directory Copilot is asked in.
-	line(`  gs=; [ ! -f %[1]s ] || { chmod 700 %[1]s && gs=$(%[1]s -adapter checkout-start -config %[2]s < /dev/null); } || exit 1`,
-		q(paths.CopilotNoteHelper()), q(paths.CopilotCheckoutLaunch()))
+	// THE CHECKOUT WHOSE SETTINGS COPILOT APPLIES, as the helper names it
+	// (checkout-start): the repository's tiers are read of the directory Copilot
+	// is asked in, and an untrusted start's are none the run goes by: a
+	// disabledMcpServers there has no effect in an untrusted folder (1.0.129).
+	line(`  gs=; [ ! -f %[1]s ] || { chmod 700 %[1]s && gs=$(%[1]s -adapter checkout-start -config %[2]s < /dev/null); } || exit %[3]d`,
+		q(paths.CopilotNoteHelper()), q(paths.CopilotCheckoutLaunch()), copilotNoStart)
 	line(`  [ -z "$gs" ] || cd "$gs" || exit 1`)
 	// A REPOSITORY'S TIERS ONLY UNDER A `.git` (measured on 1.0.129: a
 	// worktree's file, a directory with git off PATH; one naming no repository

@@ -1288,6 +1288,16 @@ func readBounded(path string, n int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, n))
 }
 
+// readWhole is the regular file at path, refused where it is longer than n
+// bytes: for a file whose first part alone would answer another question.
+func readWhole(path string, n int64) ([]byte, error) {
+	raw, err := readBounded(path, n+1)
+	if err == nil && int64(len(raw)) > n {
+		return nil, fmt.Errorf("%s is longer than the %d bytes it is read to", path, n)
+	}
+	return raw, err
+}
+
 // errNotRegular is a path opened for its bytes that holds no regular file.
 var errNotRegular = errors.New("is not a regular file")
 

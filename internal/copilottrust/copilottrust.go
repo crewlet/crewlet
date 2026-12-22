@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,11 @@ import (
 
 // Key is the config.json key Copilot reads its trusted folders from.
 const Key = "trustedFolders"
+
+// MaxBytes is the most bytes of a config.json read: the bound of any login file
+// (hostbox.MaxCredentialBytes, held equal by the executor's tests), far past
+// the few kilobytes Copilot keeps in one.
+const MaxBytes = 1 << 20
 
 // Run is what a start decides trust by: Workspace, the directory its
 // checkouts sit in; Start, the checkout it starts in, "" for none; Trusted,
@@ -47,7 +53,8 @@ type Run struct {
 // are an entry at or below the workspace or naming Start; one above either,
 // where it is no person's; and one that is no absolute path, since what it
 // trusts would follow the directory Copilot starts in. Links are followed
-// either way, as Copilot follows them.
+// either way, as Copilot follows them, and a `..` after one is taken both ways
+// ([within]): an entry is kept only where no reading of it is the engine's.
 func Kept(listed []string, r Run) []string {
 	var kept []string
 	for _, e := range listed {
@@ -71,12 +78,13 @@ func Trusts(folders []string, dir string) bool {
 }
 
 // within reports whether p is dir or lies below it, as either is written or
-// as its links resolve. Directories are compared as files too, so a spelling
+// as its links resolve, a `..` in p dropping the name before it as written or
+// stepping up from where that name leads. Directories are compared as files too, so a spelling
 // in another case on a file system that folds it is the same directory.
 func within(p, dir string) bool {
 	d := resolved(dir)
 	info, err := os.Stat(d)
-	for _, at := range []string{filepath.Clean(p), resolved(p)} {
+	for _, at := range []string{filepath.Clean(p), resolved(filepath.Clean(p)), resolved(p)} {
 		for {
 			if at == d || at == filepath.Clean(dir) {
 				return true
@@ -96,16 +104,37 @@ func within(p, dir string) bool {
 	return false
 }
 
-// resolved is p with its links resolved as far as it exists, the rest as written.
+// maxLinks is the most links [resolved] follows, the kernel's own bound (path_resolution(7)).
+const maxLinks = 40
+
+// resolved is the absolute path p with its links resolved as the kernel does,
+// each followed before a `..` after it steps up, as far as p exists, the rest
+// as written.
 func resolved(p string) string {
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
+	at, pending, links := "/", strings.Split(p, "/"), 0
+	for len(pending) > 0 {
+		name := pending[0]
+		pending = pending[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, name)
+		target, err := os.Readlink(next)
+		if err != nil || links == maxLinks {
+			at = next
+			continue
+		}
+		links++
+		if filepath.IsAbs(target) {
+			at = "/"
+		}
+		pending = slices.Concat(strings.Split(target, "/"), pending)
 	}
-	if up := filepath.Dir(p); up != p {
-		return filepath.Join(resolved(up), filepath.Base(p))
-	}
-	return p
+	return at
 }
 
 // Folders is the folders raw, a config.json, lists, under every spelling of
@@ -113,6 +142,9 @@ func resolved(p string) string {
 // error follows the file's name in a sentence, and quotes nothing of the file
 // but the key's own value.
 func Folders(raw []byte) ([]string, error) {
+	if len(raw) > MaxBytes {
+		return nil, tooLong(int64(len(raw)))
+	}
 	lists, err := listsOf(raw[len(commentLines(raw)):])
 	if err != nil {
 		return nil, err
@@ -129,6 +161,30 @@ func Folders(raw []byte) ([]string, error) {
 		}
 	}
 	return folders, nil
+}
+
+// tooLong refuses a config.json of size bytes, which is never read in part: what
+// lies past the part read would trust folders all the same.
+func tooLong(size int64) error {
+	return fmt.Errorf("is %d bytes, more than the %d a login file is read to: it is Copilot's own file, holding its "+
+		"sign-in, so take out what Copilot did not write there", size, MaxBytes)
+}
+
+// Read is the config.json in file whole, refused past [MaxBytes] as [Folders]
+// refuses one; its error follows the file's name in a sentence.
+func Read(file *os.File) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(file, MaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("could not be read: %w", err)
+	}
+	if len(raw) <= MaxBytes {
+		return raw, nil
+	}
+	size := int64(len(raw))
+	if info, serr := file.Stat(); serr == nil {
+		size = max(size, info.Size())
+	}
+	return nil, tooLong(size)
 }
 
 // list is one member of a config.json that lists trusted folders: its name as
@@ -158,8 +214,8 @@ func listsOf(body []byte) ([]list, error) {
 		err = errors.New("it holds null")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("holds no JSON object after its comment lines (%w): fix the file, or remove it "+
-			"from the box", err)
+		return nil, fmt.Errorf("holds no JSON object after its comment lines (%w): fix the file, which holds "+
+			"Copilot's sign-in", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if _, err = dec.Token(); err != nil {
@@ -220,6 +276,10 @@ func Set(raw []byte, folders []string) ([]byte, bool, error) {
 		}
 		member := slices.Concat([]byte(`"`+Key+`":`), value)
 		if len(bytes.TrimSpace(body)) == 0 {
+			// A LAST COMMENT LINE WITH NO END would take the object into itself.
+			if len(header) > 0 && !bytes.HasSuffix(header, []byte("\n")) {
+				header = append(header, '\n')
+			}
 			return slices.Concat(header, []byte("{"), member, []byte("}\n")), true, nil
 		}
 		open := bytes.IndexByte(body, '{') + 1

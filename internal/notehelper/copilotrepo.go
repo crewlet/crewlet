@@ -97,12 +97,16 @@ func copilotLaunch(config string, keep int, keptFrom string, stderr io.Writer) (
 	if err != nil {
 		return 0, err
 	}
-	started, err := copilotStart(c.State, handed, sets, kept)
+	started, err := copilotStart(c.State, handed, kept)
 	if err != nil {
 		return 0, err
 	}
 	var sections, dirs, names, all []string
-	if list, rerr := os.ReadFile(filepath.Join(c.State, repoConfigList)); rerr == nil {
+	listed := repoConfigList
+	if !started {
+		listed = repoConfigListLeft
+	}
+	if list, rerr := os.ReadFile(filepath.Join(c.State, listed)); rerr == nil {
 		sections = append(sections, strings.TrimSuffix(string(list), "\n"))
 	} else if !errors.Is(rerr, fs.ErrNotExist) {
 		return 0, rerr
@@ -117,9 +121,9 @@ func copilotLaunch(config string, keep int, keptFrom string, stderr io.Writer) (
 			names = append(names, copilotNotStarted+s.name)
 		}
 		switch {
-		case !kept[s.name]:
+		case !kept[s.name] && (s.section != "" || s.dir != ""):
 			sections = append(sections, checkoutHeader(s.name, s.root)+copilotPointer)
-		case s.section != "":
+		case kept[s.name] && s.section != "":
 			sections = append(sections, checkoutHeader(s.name, s.root)+"\n\n"+s.section)
 		}
 		if kept[s.name] {
@@ -147,7 +151,9 @@ func copilotLaunch(config string, keep int, keptFrom string, stderr io.Writer) (
 }
 
 // copilotSets is each handed checkout's launch set, in the launch's order,
-// those with neither instructions nor an instruction directory left out. The
+// those with neither instructions nor an instruction directory left out but the
+// checkout to start in, whose skills and servers count toward Copilot's static
+// budget too, so a launch it refuses there can leave it. The
 // directory is handed by its real path, and only while that stays in the
 // checkout: Copilot walks what it is named, so a link out would hand another
 // tree. A real path holding `,` cannot be named in Copilot's list of
@@ -165,7 +171,7 @@ func copilotSets(handed []launched, say bool, stderr io.Writer) []copilotSet {
 					dir, h.Root)
 			}
 		}
-		if s.section != "" || s.dir != "" {
+		if s.section != "" || s.dir != "" || s.start {
 			sets = append(sets, s)
 		}
 	}
@@ -177,12 +183,12 @@ func copilotSets(handed []launched, say bool, stderr io.Writer) []copilotSet {
 // run's working directory; and reports whether it is that checkout. One not
 // started in is no longer handed, so the first firing after a tool hands its
 // skills, which Copilot would have listed itself.
-func copilotStart(state string, handed []launched, sets []copilotSet, kept map[string]bool) (bool, error) {
+func copilotStart(state string, handed []launched, kept map[string]bool) (bool, error) {
 	dir, trusted := "", false
 	at := slices.IndexFunc(handed, func(h launched) bool { return h.Start })
 	if at >= 0 {
 		h := handed[at]
-		if held := slices.ContainsFunc(sets, func(s copilotSet) bool { return s.start }); !held || kept[h.Name] {
+		if kept[h.Name] {
 			dir, trusted = h.Root, h.Trusted
 		} else if err := unclaim(state, h.Name); err != nil {
 			return false, err
