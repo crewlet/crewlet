@@ -577,10 +577,10 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftPlaceUntimed:      false,
 }
 
-// LeftFor is why f, not kept for why, is named: a state file for being one,
+// LeftFor is why c, not kept for why, is named: a state file for being one,
 // whatever for, since nothing the turn removed waits for it.
-func (f FileChange) LeftFor(why LeftOutReason) LeftOutReason {
-	if f.StateFile {
+func (c FileChange) LeftFor(why LeftOutReason) LeftOutReason {
+	if c.StateFile {
 		return LeftStateFile
 	}
 	return why
