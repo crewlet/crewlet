@@ -3,6 +3,7 @@ package redact
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -103,6 +104,53 @@ func spelledMost(v string) int {
 		}
 	}
 	return n
+}
+
+// letters is the escapes that spell a character by a letter, not by its hex.
+var letters = map[rune]string{'\b': "b", '\f': "f", '\n': "n", '\r': "r", '\t': "t"}
+
+// Pattern is v as a POSIX extended regular expression, for a box with grep
+// alone: every spelling [Known] finds, at any depth. A [plain] character stands
+// for itself, any other for itself or for its escape, each after a run of
+// backslashes. It reads bytes, so grep runs in the C locale.
+func Pattern(v string) string {
+	var b strings.Builder
+	for at, r := range v {
+		if plain(r) {
+			b.WriteRune(r)
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(v[at:])
+		raw := v[at : at+size]
+		switch {
+		case r == '\\':
+			raw = `\\+`
+		case r == '^':
+			raw = `\\*\^`
+		case r >= ' ' && r < 0x7f:
+			// In brackets, never behind a backslash: `\<` is an operator of GNU's.
+			raw = `\\*[` + raw + `]`
+		case r == utf8.RuneError && size == 1:
+			raw += "|\ufffd"
+		}
+		b.WriteString("(" + raw)
+		if l := letters[r]; l != "" {
+			b.WriteString(`|\\+` + l)
+		}
+		b.WriteByte('|')
+		for _, unit := range utf16.Encode([]rune{r}) {
+			b.WriteString(`\\+u`)
+			for _, digit := range fmt.Sprintf("%04x", unit) {
+				if digit >= 'a' {
+					b.WriteString("[" + string(digit) + string(digit-0x20) + "]")
+				} else {
+					b.WriteRune(digit)
+				}
+			}
+		}
+		b.WriteByte(')')
+	}
+	return b.String()
 }
 
 // KeyLines is the body of every private key value holds in PEM armour, a line at

@@ -26,6 +26,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox/homecache"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -1054,7 +1055,8 @@ const (
 // kubeKeepScan is the keep's script, run in the box as its own user: the job's
 // group ended, then every file, link and directory of the home whose name,
 // link or contents hold one of secrets (each at least eight bytes; a value of
-// several lines by each line of eight or more) removed, each said relative to
+// several lines by each line of eight or more but a key's armour), as it is or as
+// any JSON encoder writes it ([redact.Pattern]), removed, each said relative to
 // the home ("(a name in it)" where its name holds one), and the bytes of the
 // regular files that stay. The values ride a quoted here-document into the
 // box's state directory, never its home, and are removed after. The scan is
@@ -1062,10 +1064,18 @@ const (
 // value in any encoding it likes.
 func kubeKeepScan(secrets []string) (string, error) {
 	var patterns []string
+	add := func(v string) {
+		if p := redact.Pattern(v); len(v) >= 8 && !slices.Contains(patterns, p) {
+			patterns = append(patterns, p)
+		}
+	}
 	for _, s := range secrets {
-		for _, line := range strings.Split(s, "\n") {
-			if len(line) >= 8 && !slices.Contains(patterns, line) {
-				patterns = append(patterns, line)
+		for line := range strings.Lines(s) {
+			if len(redact.Unarmoured(line)) > 0 {
+				add(strings.TrimSpace(line))
+			}
+			for _, body := range redact.KeyLines(line) {
+				add(body)
 			}
 		}
 	}
@@ -1084,7 +1094,9 @@ func kubeKeepScan(secrets []string) (string, error) {
 	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "\n")
 	if len(patterns) > 0 {
 		b.WriteString("trap 'rm -f \"$P\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
-			strings.Join(patterns, "\n") + "\n" + end + "\n[ -s \"$P\" ] || exit 1\n")
+			strings.Join(patterns, "\n") + "\n" + end + "\n[ -s \"$P\" ] || exit 1\n" +
+			// A pattern grep refuses would read as every file holding it.
+			"LC_ALL=C; export LC_ALL\n: | grep -qE -f \"$P\"; [ $? -eq 1 ] || exit 1\n")
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
 		// contents. grep's status 2 (unreadable) removes too.
@@ -1093,14 +1105,14 @@ P=$1; H=$2; shift 2
 for f; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
-  if printf "%s\n" "$n" | grep -qF -f "$P"; then
+  if printf "%s\n" "$n" | grep -qE -f "$P"; then
     rm -rf "$f" && printf "removed %s\n" "${r:+$r/}(a name in it)"; continue
   fi
   if [ -L "$f" ]; then
-    ls -ld "$f" | grep -qF -f "$P" && rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; continue
+    ls -ld "$f" | grep -qE -f "$P" && rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; continue
   fi
   [ -f "$f" ] || continue
-  grep -qF -f "$P" "$f" 2> /dev/null; s=$?
+  grep -qE -f "$P" "$f" 2> /dev/null; s=$?
   if [ "$s" -ne 1 ]; then rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; fi
 done' sh "$P" "$H" {} + || exit 1
 `)

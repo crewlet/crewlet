@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestAKnownValueIsFoundAsAnyEncoderWritesIt(t *testing.T) {
 
 // EVERY CHARACTER BUT A LETTER AND A DIGIT IS FOUND ESCAPED, each the only one of
 // its value, first in it and within it, in either case of hex: by a text's
-// finder and by a file's.
+// finder, by a file's, and by the pattern a box's grep reads.
 //
 // Mutation: take any one of them for a letter ([plain]), and it goes red.
 func TestEveryCharacterAnEncoderMayEscapeIsFoundEscaped(t *testing.T) {
@@ -58,6 +59,11 @@ func TestEveryCharacterAnEncoderMayEscapeIsFoundEscaped(t *testing.T) {
 				}
 				if !known.Within([]byte(text)) {
 					t.Errorf("%q is not seen within %q", value, text)
+				}
+				grep := exec.CommandContext(t.Context(), "grep", "-qE", redact.Pattern(value)) //nolint:gosec // the case's own pattern
+				grep.Env, grep.Stdin = append(grep.Environ(), "LC_ALL=C"), strings.NewReader(text+"\n")
+				if err := grep.Run(); err != nil {
+					t.Errorf("grep does not find %q in %q by %q: %v", value, text, redact.Pattern(value), err)
 				}
 			}
 		}
