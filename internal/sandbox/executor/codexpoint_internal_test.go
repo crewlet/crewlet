@@ -69,20 +69,22 @@ var codexPointCatalogue = `{"models":[
 {"slug":"raisable","context_window":272000,"max_context_window":872000,"comp_hash":"3000"},
 {"slug":"limited","context_window":500000,"auto_compact_token_limit":400000,"comp_hash":"3000"},
 {"slug":"budgeted","context_window":500000,"comp_hash":"3000","model_messages":{"token_budget":{"enabled":true}}},
+{"slug":"reserved","context_window":500000,"effective_context_window_percent":80,"comp_hash":"3000"},
 {"slug":"windowless","comp_hash":"3000"},
 {"slug":"hashless","context_window":300000,"comp_hash":null}]}`
 
 // A CODEX POINT IS THE BOX'S OWN WORD: nine tenths of the window its catalogue
-// gives the launch's model, whatever the model, moved and limited as its
-// configuration says and Codex takes it, anchored on that model's hash. And no
+// gives the launch's model, whatever the model, or what of it that model may use
+// where that is less, moved and limited as its configuration says and Codex takes
+// it, anchored on that model's hash. And no
 // point where the box states none this build can use: no answer, no model, one
 // its catalogue lacks or gives no window, a limit that counts a part of the
 // session, a token budget, another release. A mark quotes nothing of the
 // configuration but the model, since it can hold a credential.
 //
 // Mutation: read the window or the limit of a table, take a limit past nine
-// tenths or a window past the catalogue's most, pass over either answer
-// missing, or quote the configuration, and its row goes red.
+// tenths or past the usable part, or a window past the catalogue's most, pass
+// over either answer missing, or quote the configuration, and its row goes red.
 func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 	t.Parallel()
 	const secret = "a-credential-of-the-box"
@@ -112,6 +114,11 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 		{name: "the catalogue's limit", config: config("limited", ""), tokens: 400_000, anchor: "3000"},
 		{name: "the configuration's over the catalogue's",
 			config: config("limited", `,"model_auto_compact_token_limit":420000`), tokens: 420_000, anchor: "3000"},
+		{name: "a usable part under nine tenths", config: config("reserved", ""), tokens: 400_000, anchor: "3000"},
+		{name: "of a window the configuration sets", config: config("reserved", `,"model_context_window":300000`),
+			tokens: 240_000, anchor: "3000"},
+		{name: "a limit past it", config: config("reserved", `,"model_auto_compact_token_limit":430000`),
+			tokens: 400_000, anchor: "3000"},
 		{name: "a budget the configuration turns off", config: config("budgeted", `,"features":{"token_budget":false}`),
 			tokens: 450_000, anchor: "3000"},
 		{name: "one its table turns off", config: config("budgeted", `,"features":{"token_budget":{"enabled":false}}`),

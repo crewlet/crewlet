@@ -47,6 +47,12 @@ const codexPointRelease = "release "
 // it compacts, whatever limit is set (measured on both releases).
 const codexCompactTenths = 9
 
+// codexUsableHundredths is the part of a model's window Codex takes for usable
+// where the catalogue names none, and compacts at whatever limit is set. Read in
+// 0.171.0's source, not measured: every model of both releases says 95, above
+// the nine tenths.
+const codexUsableHundredths = 95
+
 // readBoxPoint implements [boxPointHarness]: the point at which box's Codex
 // compacts on the launch's model, a mark where it states none this build can
 // use, and an error where the box could not be asked.
@@ -147,13 +153,14 @@ type codexPointConfig struct {
 }
 
 // codexModel is the part of a catalogue's entry that says where Codex compacts
-// on its model: its window and the largest a configuration may raise it to, a
-// limit of its own, the word its compaction goes by, and whether it runs under
-// a token budget.
+// on its model: its window, the largest a configuration may raise it to and how
+// much of it is usable, a limit of its own, the word its compaction goes by, and
+// whether it runs under a token budget.
 type codexModel struct {
 	Slug     string `json:"slug"`
 	Window   int64  `json:"context_window"`
 	Max      *int64 `json:"max_context_window"`
+	Usable   *int64 `json:"effective_context_window_percent"`
 	Limit    *int64 `json:"auto_compact_token_limit"`
 	Hash     string `json:"comp_hash"`
 	Messages struct {
@@ -182,16 +189,15 @@ func (c codexPointConfig) budgeted(m codexModel) bool {
 }
 
 // codexPointOf is the point the question's two answers state, as Codex decides
-// it before a turn (measured on both releases): the newest reply's
-// total against the limit the configuration sets, else the catalogue's, held to
-// nine tenths of the model's window, which the configuration may move up to the
-// catalogue's maximum. AND WHATEVER THE TOTAL, Codex first summarises a session
-// whose last turn ran on a model of another `comp_hash`, on that model: the
-// point's anchor, which the count's must be ([codexCounting.hash]).
-//
-// NO POINT for a model neither names, or the catalogue does not list by that
-// name, and where the limit may count a part of the session or a budget is on. A
-// configuration can hold a credential, so nothing of it but the model is quoted.
+// it before a turn (measured on both releases): its count ([codexCounting])
+// against the configuration's limit, else the catalogue's, held to the usable
+// part and nine tenths of the model's window, which the configuration may move up
+// to the catalogue's maximum. AND WHATEVER THE COUNT, it first summarises a
+// session last run on a model of another `comp_hash`: the point's anchor
+// ([codexCounting.hash]), none for a model with none, which asks for no such
+// summary. NO POINT for a model neither names, or the catalogue does not list by
+// that name, and where the limit may count a part of the session or a budget is
+// on. A configuration can hold a credential: nothing of it but the model is quoted.
 func codexPointOf(settled, listed []byte) sandbox.BoxPoint {
 	config, ok := codexPointConfigOf(settled)
 	if !ok {
@@ -229,7 +235,11 @@ func codexPointOf(settled, listed []byte) sandbox.BoxPoint {
 	if window <= 0 {
 		return pointMarked(sandbox.PointDefaulted, fmt.Sprintf("nothing states the window of %s", *config.Model))
 	}
-	point, limit := window*codexCompactTenths/10, model.Limit
+	usable := int64(codexUsableHundredths)
+	if model.Usable != nil {
+		usable = *model.Usable
+	}
+	point, limit := min(window*codexCompactTenths/10, window*usable/100), model.Limit
 	if config.Limit != nil {
 		limit = config.Limit
 	}
