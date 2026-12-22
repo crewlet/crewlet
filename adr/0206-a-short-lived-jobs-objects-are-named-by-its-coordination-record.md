@@ -9,6 +9,7 @@
   - `internal/objstore/collect.TestTheRecordsAreReadOnceAPass`
   - `internal/objstore/collect.TestARecordThatBecomesARowMidPassKeepsItsObject`
   - `internal/coord.TestEveryObjectANewerBuildsRecordNamesIsKept`
+  - `internal/coord.TestAWaitingRecordKeepsTheShapeAnOlderNodeReads`
   - `internal/coord/kv.TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing`
   - `internal/engine.TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits`
   - `internal/engine.TestAFinalPassMovesTheDatabasesThatWait`
@@ -28,13 +29,18 @@ coordination store, not by a replicated row. Two are:
   is sealed in. Its row names that object once a node applies it. The record's
   head lists every object it names, whatever each is for, and the collector
   reads that list alone, so an older build keeps what a newer one's record names.
+  A node removes a record whose key or head it cannot read, so neither changes
+  shape under this class: a build that needs another shape files another class of
+  record. A head it reads, of a newer version or naming a format it does not know,
+  waits for a node that can apply it.
 
 The object collector reads those records beside the declared reference tables
 (`collect.Records`): an object a record names is kept from collection, and goes
 at the first pass after no record names it. It is nothing else's: never
 audited, carried by a backup or counted against the company's storage limit.
 Records that cannot be read fail the pass, which deletes nothing, and so does one
-waiting memory whose head does not read. ADR-0027's rule holds as for a row: a
+waiting memory whose head does not read, which the engine's sweep removes a day
+after it was taken: no node can apply it. ADR-0027's rule holds as for a row: a
 record names only a key minted within `objstore.RecordWithin` of its write, so no
 record comes to name a key the collector judges.
 

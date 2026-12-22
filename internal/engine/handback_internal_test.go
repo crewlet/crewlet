@@ -109,7 +109,9 @@ func TestAHandedBackDeliveryReachesThePeerOnceAfterItsNak(t *testing.T) {
 		switch ev.ID {
 		case handedBack.ID:
 			if deliveries.Add(1) == 1 {
-				reached <- f.carried()
+				// BEGUN, NOT CARRIED: the piece that brought the Nak may not
+				// be counted carried yet.
+				reached <- f.begun()
 			}
 		default:
 			select {
@@ -123,7 +125,7 @@ func TestAHandedBackDeliveryReachesThePeerOnceAfterItsNak(t *testing.T) {
 	}
 	at := awaited(t, reached, "the peer to be delivered the handed-back message")
 	if got := at - start; got < outlastingBytes {
-		t.Errorf("the peer was delivered the message with %d bytes of the %d-byte upload carried: "+
+		t.Errorf("the peer was delivered the message with %d bytes of the %d-byte upload begun: "+
 			"before the Nak behind it could arrive", got, outlastingBytes)
 	}
 	if err := awaited(t, uploaded, "the upload"); err != nil {

@@ -165,6 +165,42 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	}
 }
 
+// WHAT ANOTHER NODE MAY STILL APPLY WAITS FOR IT: a capture of a format a newer
+// build knows, and one whose database this node's object store does not hold yet,
+// wait at the take and past the day a record nobody can read is kept, and land once
+// a node can apply them. Mutations, each red: end the take at such a refusal; drop
+// the entry at one.
+func TestWhatAnotherNodeMayApplyWaitsForIt(t *testing.T) {
+	t.Parallel()
+	for name, refuse := range map[string]error{
+		"a format of a newer build":  fmt.Errorf("%w: file %q", executordomain.ErrUnknownFormat, "t1.md"),
+		"an object not in the store": fmt.Errorf("%w: object %s", executordomain.ErrObjectNotHeld, "k"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			c := r.run("t1")
+			r.log.refuse = refuse
+			r.take(c)
+			r.now = r.now.Add(2 * harnessPendingUnread)
+			if _, err := r.sweep(t.Context()); !errors.Is(err, refuse) {
+				t.Fatalf("the sweep answered %v, want the refusal it met", err)
+			}
+			if said := r.says("t1"); said["t1.md"] != executorkeep.LeftPending || len(r.heads()) != 1 {
+				t.Fatalf("its run says %v with %d waiting, want it to wait and one", said, len(r.heads()))
+			}
+			r.log.refuse = nil
+			if err := r.drains(); err != nil {
+				t.Fatal(err)
+			}
+			if said := r.says("t1"); len(said) != 0 || len(r.heads()) != 0 {
+				t.Errorf("once a node applies it its run says %v with %d waiting, want nothing and none", said,
+					len(r.heads()))
+			}
+		})
+	}
+}
+
 // A TAKE APPLIES WHAT WAITS BEFORE ITS OWN CHANGES. Mutation: apply its own
 // first.
 func TestATakeAppliesWhatWaitsBeforeItsOwn(t *testing.T) {
@@ -469,35 +505,46 @@ func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 	}
 }
 
-// A RECORD THAT DOES NOT READ GOES WITH ITS SEAT, or past the horizon every other
-// ends at, and not before. Mutations, each red: remove it at the first sweep;
-// keep it past the horizon; leave it when its seat goes.
-func TestARecordThatDoesNotReadGoesAtTheHorizonOrWithItsSeat(t *testing.T) {
+// A RECORD THAT DOES NOT READ GOES A DAY AFTER ITS CAPTURE OR WITH ITS SEAT, and at
+// once where its key does not say when it was taken, since the collector deletes
+// nothing while it is there. Mutations, each red: remove it at the first sweep;
+// keep it past the day; keep one of no age; leave it when its seat goes.
+func TestARecordThatDoesNotReadGoesInADayOrWithItsSeat(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		end  func(*pendingRig) error
-		gone bool
+		end     func(*pendingRig) error
+		ageless bool
+		gone    bool
 	}{
-		"a sweep before the horizon": {func(r *pendingRig) error { _, err := r.sweep(r.t.Context()); return err }, false},
-		"a sweep past the horizon": {func(r *pendingRig) error {
-			r.now = r.now.Add(statelog.MintHorizon + time.Hour)
-			_, err := r.sweep(r.t.Context())
-			return err
-		}, true},
-		"its seat removed":    {func(r *pendingRig) error { return r.discard(r.t.Context(), "ana") }, true},
-		"another one removed": {func(r *pendingRig) error { return r.discard(r.t.Context(), "ben") }, false},
+		"a sweep within the day":                {end: sweepAfter(23 * time.Hour)},
+		"a sweep past the day":                  {end: sweepAfter(25 * time.Hour), gone: true},
+		"a sweep of one whose key gives no age": {end: sweepAfter(0), ageless: true, gone: true},
+		"its seat removed":                      {end: func(r *pendingRig) error { return r.discard(r.t.Context(), "ana") }, gone: true},
+		"another one removed":                   {end: func(r *pendingRig) error { return r.discard(r.t.Context(), "ben") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
 			at := capturedOf(1, 10)
 			at.MintedAt = r.now
-			store := &unreadPendings{HarnessPendings: r.fleet, op: r.writes.OpID(at)}
+			store := &unreadPendings{HarnessPendings: r.fleet}
+			if !c.ageless {
+				store.op = r.writes.OpID(at)
+			}
 			r.store = store
 			if err := c.end(r); err != nil || store.gone != c.gone {
 				t.Errorf("it answered %v and removed the record: %v, want %v", err, store.gone, c.gone)
 			}
 		})
+	}
+}
+
+// sweepAfter is one sweep, d after the rig's start.
+func sweepAfter(d time.Duration) func(*pendingRig) error {
+	return func(r *pendingRig) error {
+		r.now = r.now.Add(d)
+		_, err := r.sweep(r.t.Context())
+		return err
 	}
 }
 
@@ -530,6 +577,12 @@ func TestWhatThisNodeCannotEndIsLeftWaiting(t *testing.T) {
 			}
 			if said := r.says("t1"); said["t1.md"] != executorkeep.LeftPending {
 				t.Errorf("its run says %v, want that it waits", said)
+			}
+			// NEVER TAKEN FOR ONE NOBODY CAN READ, which goes after a day.
+			r.now = r.now.Add(2 * harnessPendingUnread)
+			if _, err := r.sweep(t.Context()); err == nil || len(r.log.ops) != 0 || len(r.heads()) != 1 {
+				t.Errorf("a sweep two days on answered %v, told the log %v and left %d waiting, want why, nothing "+
+					"and one", err, r.log.ops, len(r.heads()))
 			}
 		})
 	}
@@ -660,7 +713,7 @@ func TestTwoTakesNeverBothFillTheLastPlace(t *testing.T) {
 		t.Errorf("%d of %d takes at once were filed, want %d", len(heads), tried, coord.MaxHarnessPendingCaptures)
 	}
 	for i := range heads[1:] {
-		if heads[i+1].ID.TakenAt.Compare(heads[i].ID.TakenAt) <= 0 {
+		if heads[i+1].ID.TakenAt.Equal(heads[i].ID.TakenAt) {
 			t.Errorf("two were filed at %s, so their order is not told", heads[i].ID.TakenAt)
 		}
 	}

@@ -215,7 +215,10 @@ type HarnessPendingListing struct {
 	Unread []UnreadHarnessPending
 }
 
-// UnreadHarnessPending is a waiting record whose head does not read.
+// UnreadHarnessPending is a waiting record whose key or head does not read. THE
+// ENGINE REMOVES ONE, so neither ever changes shape under this class
+// (TestAWaitingRecordKeepsTheShapeAnOlderNodeReads). A head that reads and is of a
+// newer version is no such record: it waits for a node of that build.
 type UnreadHarnessPending struct {
 	// Key is its key as the store holds it, and ID what the key names: zero
 	// where it names no capture.

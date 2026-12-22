@@ -50,6 +50,11 @@ const (
 	claudeConfigDirName  = "CLAUDE_CONFIG_DIR"
 )
 
+// claudeMovedMemory is where a launch has Claude Code keep its auto memory, under
+// the box's home, where the default directory really lies outside it
+// ([memoryStore.Move]).
+const claudeMovedMemory = ".crewlet-claude-memory"
+
 // claudeProjectDirNameFloor is the oldest release that reads
 // CLAUDE_CODE_PROJECT_DIR_NAME ([claudeProjectDir]); below it the auto memory's
 // project directory is the start directory's key ([claudeProjectKey]).
@@ -123,11 +128,12 @@ func claudeMemoryEnv(f memoryFacts) map[string]string {
 // claudeAutoMemoryDir is where Claude Code keeps a box's auto memory, an
 // absolute path: the override where it is a valid one; else the first settings
 // source setting autoMemoryDirectory, where that is valid; else the default
-// under the remote memory directory or the configuration directory.
-func claudeAutoMemoryDir(f memoryFacts) string {
+// under the remote memory directory or the configuration directory. chosen is a
+// setting having named it, the remote directory's among them.
+func claudeAutoMemoryDir(f memoryFacts) (dir string, chosen bool) {
 	env := claudeMemoryEnv(f)
 	if dir, ok := claudeMemoryPath(env[claudeMemoryOverride], false, env["HOME"]); ok {
-		return dir
+		return dir, true
 	}
 	for _, raw := range claudeMemorySources(f) {
 		var s struct {
@@ -141,7 +147,7 @@ func claudeAutoMemoryDir(f memoryFacts) string {
 			continue // a value of another type sets nothing (measured)
 		}
 		if at, ok := claudeMemoryPath(dir, true, env["HOME"]); ok {
-			return at
+			return at, true
 		}
 		break
 	}
@@ -153,7 +159,7 @@ func claudeAutoMemoryDir(f memoryFacts) string {
 			project = name
 		}
 	}
-	return path.Join(base, "projects", project, "memory")
+	return path.Join(base, "projects", project, "memory"), env[claudeRemoteMemory] != ""
 }
 
 // claudeConfigDir is the configuration directory Claude Code reads: the
@@ -296,7 +302,12 @@ func claudePlace(f memoryFacts, abs string) memoryPlace {
 // claudeMemoryScopes are Claude Code's carried scopes.
 var claudeMemoryScopes = []memoryScope{
 	{Dir: claudeAutoMemoryStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
-		Place: func(f memoryFacts) memoryPlace { return claudePlace(f, claudeAutoMemoryDir(f)) }},
+		Place: func(f memoryFacts) memoryPlace {
+			dir, chosen := claudeAutoMemoryDir(f)
+			at := claudePlace(f, dir)
+			at.Chosen = chosen
+			return at
+		}},
 	{Dir: claudeUserAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
 			env := claudeMemoryEnv(f)

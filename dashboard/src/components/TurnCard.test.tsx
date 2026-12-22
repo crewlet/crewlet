@@ -66,6 +66,7 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     rescueFired: false,
     decision: "",
     notes: "",
+    stepMarks: [],
     conversationKey: "",
     toolsAvailable: [],
     harness: "",

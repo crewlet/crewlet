@@ -64,19 +64,17 @@ type SteerInbox interface {
 	// note the harness may deliver is never one the record says nothing of.
 	Wait(ctx context.Context, after int) ([]SteerNote, <-chan struct{})
 
-	// Read records the notes named read at the run's next step — the harness
-	// reported putting them in front of its model — and reports each read
-	// there. A note no longer waiting is not recorded again, and one an
-	// earlier read of the same job recorded is reported again, as the same
-	// record; an error is a read that could not be confirmed written, and its
-	// notes wait, or, where the write landed, are reported when the harness
-	// confirms them again. An inbox that serves no job, not yet bound or
-	// closed, takes no read and answers [ErrNoteUntaken], and so does one
-	// whose job the run's record takes no read of any more, for a note named
-	// that still waits. So does one that cannot open a note named that still
-	// waits for the job, its node not holding the key the note is sealed
-	// under, once it has taken every other note named.
-	Read(ctx context.Context, ids []string) error
+	// Read records the notes named read at the run's next step, their harness
+	// having put them in front of its model, seen saying by id when
+	// ([sandbox.NoteRead.Seen]), none where it cannot say, and reports each. One
+	// no longer waiting is not recorded again; one an earlier read of the job
+	// recorded is reported again, as the same record. An error is a read that
+	// could not be confirmed written: its notes wait, or, where the write landed,
+	// are reported as the harness confirms them again. An inbox that serves no
+	// job, or whose job's record takes no read any more, answers [ErrNoteUntaken]
+	// for a note that still waits, and so does one whose node lacks the key such
+	// a note is sealed under, once it has taken every other note named.
+	Read(ctx context.Context, ids []string, seen map[string]time.Time) error
 
 	// Again grants the job's harness the second admission of each note named
 	// that a compaction folded: the id to admit it under, by note id, spending
@@ -183,7 +181,29 @@ const steerReadBody = 64 << 10
 // steerRead is a read's body.
 type steerRead struct {
 	IDs []string `json:"ids"`
+
+	// SeenAgoMS is how many milliseconds before the read was sent the request
+	// that first carried each note went out, by id: an elapsed time, so no
+	// clock of the box is compared with the node's. A note it does not name is
+	// one whose moment the harness cannot say.
+	SeenAgoMS map[string]int64 `json:"seen_ago_ms"`
 }
+
+// seen is when each note the read names was seen, by id, as of now, the read's
+// arrival. One said to be ahead of it, or longer ago than a run lasts, is left
+// out: a moment that cannot be right is not known.
+func (r steerRead) seen(now time.Time) map[string]time.Time {
+	out := make(map[string]time.Time, len(r.SeenAgoMS))
+	for id, ago := range r.SeenAgoMS {
+		if ago >= 0 && ago <= maxSeenAgo.Milliseconds() {
+			out[id] = now.Add(-time.Duration(ago) * time.Millisecond)
+		}
+	}
+	return out
+}
+
+// maxSeenAgo is past any run's own length, and far inside what a duration holds.
+const maxSeenAgo = 365 * 24 * time.Hour
 
 // steerNotes is a poll's answer.
 type steerNotes struct {
@@ -391,7 +411,7 @@ func readNotes(w http.ResponseWriter, r *http.Request, opened *binding, inbox St
 		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
 		return
 	}
-	switch err := inbox.Read(r.Context(), body.IDs); {
+	switch err := inbox.Read(r.Context(), body.IDs, body.seen(time.Now().UTC())); {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, ErrNoteUntaken):

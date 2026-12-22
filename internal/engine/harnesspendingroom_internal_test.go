@@ -62,7 +62,7 @@ func TestTheHarnessQueueLeavesTheCoordinationRecordsTheirRoom(t *testing.T) {
 
 // keepingFleet is a fleet store whose broker answers a keep as err.
 type keepingFleet struct {
-	coord.Fleet
+	fleetBase
 	err   error
 	asked int
 }

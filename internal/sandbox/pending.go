@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -404,6 +406,24 @@ type RecordedEnding struct {
 	Reclaim bool `json:"reclaim,omitempty"`
 }
 
+// EndFacts is what the frame that ended a turn knows of its end, for the run's
+// ending, and the executor log does not keep ([PendingStore.OweEnd]).
+type EndFacts struct {
+	// Stop is who stopped the turn under its frame; nil where nobody did, or
+	// the stop is the run's own ([PendingRun.Stop]).
+	Stop *FrameStop
+
+	// Answered is the wakes, by id, whose owed answer the turn delivered. One
+	// left out counts as unanswered.
+	Answered []string
+}
+
+// FrameStop is who stopped a turn under its own frame, as their pause names them.
+type FrameStop struct {
+	By     string `json:"by"`
+	ByKind string `json:"by_kind,omitempty"`
+}
+
 // RunStop is who ENDED a run by pausing its seat with a stop
 // ([Coordinator.StopSeat]), and what the ending read of the run before it
 // reclaimed the box, recorded on the row ([PendingRun.Stop]).
@@ -720,6 +740,19 @@ type BridgeCall struct {
 	// every bridge call. Additive on the wire.
 	HeldID string `json:"held_id,omitempty"`
 
+	// WrittenAt is when the model wrote an Approved call: when the call it was
+	// made for was held ([HeldCall.HeldAt]), long before a person let it be made.
+	// Zero on every other call, written as it started ([BridgeCall.Written]).
+	// Additive on the wire.
+	WrittenAt time.Time `json:"written_at,omitzero"`
+
+	// Clock is the incarnation of the process whose clock read when the call was
+	// written ([BridgeCall.Written]): the one its bridge ran in, and an Approved
+	// call's the one that held it ([HeldCall.HeldClock]). Empty where not known,
+	// and on an entry in flight, whose bound names it ([BridgeCall.UntilClock]).
+	// Additive on the wire.
+	Clock string `json:"clock,omitempty"`
+
 	// Committed is the kinds of change the call committed to its turn
 	// (types.CommittedChange), which the run's collection settles the turn's
 	// outcome by. The bridge's to give on every call it records as the tool
@@ -900,6 +933,16 @@ func (c BridgeCall) Ends() bool { return EndsRun(c.Name) || c.Held }
 // an over-count no operation id reads, since no builtin is held and only a
 // builtin derives one.
 func (c BridgeCall) Withheld() bool { return c.Held || c.Approved }
+
+// Written is when the model wrote the call: an approved one's own instant
+// ([BridgeCall.WrittenAt]), else its start. Zero where neither is known, an
+// approved call's start among them, which says when a person let it be made.
+func (c BridgeCall) Written() incarnation.Instant {
+	if c.Approved {
+		return incarnation.Instant{At: c.WrittenAt, Clock: c.Clock}
+	}
+	return incarnation.Instant{At: c.StartedAt, Clock: cmp.Or(c.Clock, c.UntilClock)}
+}
 
 // MaxCodeHolds bounds [PendingRun.CodeHolds]: internal/agent/turnctx's
 // MaxHolds, so a turn's whole set always fits its row. This package imports
@@ -1106,6 +1149,11 @@ type PendingRun struct {
 	// crash between the clear and the delete (or a delete refused for a reply
 	// still owed) would decide the end again and answer its colleague twice.
 	EndRecorded bool `json:"end_recorded,omitempty"`
+
+	// FrameStop is who stopped the turn while its own frame ran, written with
+	// the end that frame owed ([EndFacts.Stop]). Never [PendingRun.Stop], a
+	// stop decided on the run, which the ending announces and reads back.
+	FrameStop *FrameStop `json:"frame_stop,omitempty"`
 
 	// BoxDone says the run's ending decided on its box, one it might keep for its
 	// conversation's next turn ([PendingStore.MarkBoxDone]): kept, its own record
@@ -2052,6 +2100,32 @@ func (l BridgeLog) LastSeq() int {
 	return last
 }
 
+// beforeLast is the instant just before the last n of the round's calls started,
+// by their places, those in flight included: what n calls of one conversation all
+// started after. Calls it does not count (a subagent's, one the session's record
+// does not show yet) only make it later. Zero where the log holds fewer, or lacks
+// one among them ([BridgeLog.Elided], a withdrawn call's place), and where two
+// processes' clocks dated them, whose first is not known.
+func (l BridgeLog) beforeLast(n int) incarnation.Instant {
+	calls := slices.DeleteFunc(slices.Concat(l.Calls, l.InFlight), func(c BridgeCall) bool { return c.Seq == 0 })
+	if n <= 0 || len(calls) < n {
+		return incarnation.Instant{}
+	}
+	slices.SortFunc(calls, func(a, b BridgeCall) int { return cmp.Compare(a.Seq, b.Seq) })
+	last := calls[len(calls)-n:]
+	first := last[0].Written()
+	for i, c := range last {
+		if c.StartedAt.IsZero() || c.Seq != last[0].Seq+i || !c.Written().SameClock(first) {
+			return incarnation.Instant{}
+		}
+		if first.After(c.Written()) {
+			first = c.Written()
+		}
+	}
+	first.At = first.At.Add(-time.Nanosecond)
+	return first
+}
+
 // Appends is how many calls the round's log has taken: listed plus counted
 // without listing ([BridgeLog.Elided]). One writer adds to either, a call at a
 // time ([BridgeLog.appendCall]), and a new round's log starts from none, taking
@@ -2282,7 +2356,8 @@ type PendingStore interface {
 	// recorded ([PendingRun.EndRecorded]) takes none. ON A ROW IN ANY STATE, its
 	// ending decided included: a loss's or stop's end is decided by that ending's
 	// own steps. A gone row takes nothing, no error.
-	OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error)
+	// facts go in the same write and only with it, so they are this end's.
+	OweEnd(ctx context.Context, turnID string, ending json.RawMessage, facts EndFacts) (PendingRun, bool, error)
 
 	// ClearEnd removes the end a row owes once the executor log has taken it
 	// ([PendingRun.OwedEnd]), only where the row still owes exactly owed, so a
@@ -2927,6 +3002,26 @@ type PendingStore interface {
 	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
 	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
+
+	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
+	// as joined to turnID's run, beside the record and for as long as it stands
+	// ([coord.RunDropped]), and reports whether it is kept: false, with no
+	// error, where the run has no record left to keep it or its ending took the
+	// copies already. One already kept for the wake stands. A copy the part has
+	// no room for is [ErrDroppedFull].
+	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
+
+	// TakeDropped takes the copies kept beside turnID's record for its ending to
+	// publish: in ONE WRITE it closes them to every later [KeepDropped] and
+	// [ForgetDropped], keeps those of wakes and removes the rest, and answers
+	// those kept, oldest first. Taken once: an ending repeated is answered the
+	// same copies, whatever wakes it names.
+	TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error)
+
+	// ForgetDropped removes the copy kept for wake beside turnID's record, whose
+	// delivery was not dropped after all; none there is no error. One the run's
+	// ending TOOK first stays, answered with true: the ending publishes it.
+	ForgetDropped(ctx context.Context, turnID, wake string) (taken DroppedCopy, ok bool, err error)
 
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has

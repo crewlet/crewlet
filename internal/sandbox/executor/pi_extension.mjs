@@ -25,6 +25,7 @@
 //   - reports each load of one of the run's own skills (a `read` of its
 //     SKILL.md) to the skill route, awaited before the model sees the file;
 //   - records the context pi reports at each turn's end;
+//   - records what a branch summary spent, which pi's stream leaves out;
 //   - hands a checkout cloned during the run its instructions and skills:
 //     after each tool call it runs the note helper's pi-nested adapter and
 //     adds what it prints to that tool's result (pirepo.go).
@@ -53,6 +54,7 @@ const armedType = "crewlet-armed"
 const capType = "crewlet-cap"
 const bridgeType = "crewlet-bridge"
 const contextType = "crewlet-context"
+const branchType = "crewlet-branch"
 
 // The prompt section the seat's standing instructions are added under.
 const section = "crewlet"
@@ -237,6 +239,15 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     }
     if (event.outcome !== "completed" || stopped || spent() || waiting.length === 0) return { entries }
     return { entries: [...entries, ...handOver()], continue: true }
+  })
+
+  // A BRANCH SUMMARY'S REQUEST IS ON NO LINE OF PI'S STREAM: an extension's
+  // command may move the session's tree in a headless run (ctx.navigateTree),
+  // and pi then tells its extensions alone. A custom entry, never a usage one:
+  // pi counts the summary itself, so its own totals would hold it twice.
+  pi.on("session_tree", (event) => {
+    const usage = event.summaryEntry?.usage
+    if (usage) pi.appendEntry(branchType, { usage })
   })
 
   pi.on("agent_before_settle", (event) => {

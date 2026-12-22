@@ -3,6 +3,9 @@ package ledger
 import (
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
 // Elided is calls a record did not keep, by identity: how many of a run's calls
@@ -22,6 +25,21 @@ type Elided struct {
 	Calls      int    `json:"calls"`
 	Failed     int    `json:"failed,omitempty"`
 	Unfinished int    `json:"unfinished,omitempty"`
+
+	// Written is when the model wrote the last of them that succeeded
+	// ([Call.WrittenAt]), zero where that is not known, and WrittenClock whose
+	// clock read it ([Call.WrittenClock]).
+	Written      time.Time `json:"written,omitzero"`
+	WrittenClock string    `json:"written_clock,omitempty"`
+}
+
+// Wrote is e with last, the last of its calls that succeeded, written too: the
+// later kept, and last where two clocks do not order them
+// ([incarnation.Instant.Latest]).
+func (e Elided) Wrote(last incarnation.Instant) Elided {
+	kept := incarnation.Instant{At: e.Written, Clock: e.WrittenClock}.Latest(last)
+	e.Written, e.WrittenClock = kept.At, kept.Clock
+	return e
 }
 
 // Called is what a delivery check reads of calls a record did not keep: one
@@ -36,7 +54,7 @@ type Elided struct {
 // A count with no name is no call of any tool, and is left out: what it means
 // for a delivery is the reader's to decide (an incomplete record).
 func Called(elided []Elided) []Call {
-	succeeded := map[string]bool{}
+	succeeded, written := map[string]bool{}, map[string]Elided{}
 	var names []string
 	for _, e := range elided {
 		if e.Name == "" || e.Calls <= 0 {
@@ -46,10 +64,12 @@ func Called(elided []Elided) []Call {
 			names = append(names, e.Name)
 		}
 		succeeded[e.Name] = succeeded[e.Name] || e.Calls > e.Failed
+		written[e.Name] = written[e.Name].Wrote(incarnation.Instant{At: e.Written, Clock: e.WrittenClock})
 	}
 	out := make([]Call, 0, len(names))
 	for _, name := range names {
-		out = append(out, Call{Name: name, Failed: !succeeded[name]})
+		out = append(out, Call{Name: name, Failed: !succeeded[name],
+			WrittenAt: written[name].Written, WrittenClock: written[name].WrittenClock})
 	}
 	return out
 }

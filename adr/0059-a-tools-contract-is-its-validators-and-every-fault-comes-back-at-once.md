@@ -71,6 +71,7 @@
   - `internal/tools/toolargs.TestANestedNullIsLeftAsSent`
   - `internal/tools.TestANullIsTheSameWriteAsNoArgument`
   - `internal/agent/builtin.TestANullReachesNoBuiltinAsAValue`
+  - `internal/tools.TestAToolRunsWithoutWhatItDropsAndCannotRead`
 - **Measured:** GP-38 (brand kit): 14 refusals, rounds 11 to 24 and beyond, more than eight minutes of one turn, 12 distinct structural faults learned one per attempt. The brief (#407): 4 of 4 briefs ended `brief_invalid` at 7 steps. Replayed after this change: the GP-38 version gets all 14 of its findings in one refusal and its fixed version lands on the next attempt; a kit written from the format reference lands on the first.
 - **Cost-when-tried:** the brief fix (#407) repaired one tool: its caps went into its schema and its validator started naming every fault. Two days later the brand kit failed the same way through a different tool, because nothing had changed for any other tool.
 - **Tag-status:** unreleased
@@ -162,6 +163,10 @@ through `operator.Server.run`, skipped it.
   - a non-finite number;
   - anything the read replaced with its default;
   - a value of the wrong kind where a list or an object belongs.
+
+  An argument the tool drops (`tools.Dropping`) is the exception: it rides
+  beside the point of the call and is read as its schema declares it or left
+  out, so a wrong type in one is the tool's to decide (ADR-2982).
 - **Outside the schema, the tool decides.** A missing required argument, a
   value outside an enum, a number past its bound or a list too long is left
   to the tool, and its answer carries every finding: a refusal lists them

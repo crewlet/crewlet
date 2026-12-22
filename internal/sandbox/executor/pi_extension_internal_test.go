@@ -312,6 +312,28 @@ func TestThePiExtensionStopsTheRunPastItsCap(t *testing.T) {
 	p.expect("handled")
 }
 
+// WHAT A BRANCH SUMMARY SPENT IS RECORDED AS THE TREE MOVES, since pi's stream
+// says nothing of it, as the entry the runner charges; a move that asked no
+// model for a summary records nothing.
+//
+// Mutation: drop the session_tree handler, or record a move with no usage: this
+// goes red.
+func TestThePiExtensionRecordsWhatABranchSummarySpent(t *testing.T) {
+	t.Parallel()
+	p := startPiProbe(t, piExtensionSettings{})
+	p.expect("loaded")
+	p.handled("session_tree", map[string]any{"newLeafId": "a1", "oldLeafId": "b2"})
+	p.handled("session_tree", map[string]any{"summaryEntry": map[string]any{"type": "branch_summary"}})
+	p.event("session_tree", map[string]any{"summaryEntry": map[string]any{"type": "branch_summary",
+		"usage": map[string]any{"input": 7, "output": 2, "cacheRead": 5, "cacheWrite": 3}}})
+	entry := p.expect("entry")
+	got := piEntry{Data: entry.Data}.data().Usage
+	if want := (piUsage{Input: 7, Output: 2, CacheRead: 5, CacheWrite: 3}); entry.CustomType != piBranchType || got != want {
+		t.Fatalf("the summary recorded %+v, read as %+v, want %+v", entry, got, want)
+	}
+	p.expect("handled")
+}
+
 // A SERVER THE RUN MUST HOLD THAT OFFERS NO TOOL AT THE FIRST TURN STOPS THE RUN
 // THERE, with the entry naming it and no request made: pi starts a run whose
 // server is unreachable or refuses its token silently, the tools just absent.

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -386,18 +387,8 @@ func storeOptions(b *config.Bootstrap, memory int64) store.Options {
 	if !HoldsEstate(b) {
 		opts.Scratch = b.Store.Scratch
 	}
-	opts.PageCacheKiB = store.PageCacheKiB(memory, opts.NodeConnections(heldLogs(b)))
+	opts.PageCacheKiB = store.PageCacheKiB(memory, opts.NodeConnections(nodeshape.HeldLogs(b)))
 	return opts
-}
-
-// heldLogs is how many state logs the replicated estate a node of b holds is
-// opened for ([holdEstate]): every registered one on a data node, none
-// elsewhere.
-func heldLogs(b *config.Bootstrap) int {
-	if !HoldsEstate(b) {
-		return 0
-	}
-	return estateLogs()
 }
 
 // openNATS builds a JetStream stream, embedded or external, and the

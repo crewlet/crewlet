@@ -328,7 +328,7 @@ func TestALateCallReachesAnOpenCodeJobAtItsNextPollAndIsReadOnItsConfirmation(t 
 		granted[item.ID] != executor.AgainID(executor.OpenCodeName, r.next.LaunchID, item.ID) {
 		t.Fatalf("the ask for the item's second admission answered %v, %v, want its job's second id", granted, err)
 	}
-	if err := inbox.Read(t.Context(), []string{item.ID}); err != nil {
+	if err := inbox.Read(t.Context(), []string{item.ID}, nil); err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 	if read := readOn(t.Context(), r.store, r.turn, item.ID); read == nil || read.Launch != r.next.LaunchID {

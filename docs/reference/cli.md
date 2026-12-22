@@ -54,7 +54,7 @@ subcommand below is served by it.
 | `crewlet chatlet prune <room-id> -cutoff TIME -confirm TIME [-op-id ID]` | Destroy everything a room said before an instant, on every data node, now rather than at its [retention](../concepts/chatlet.md#retention) horizon. Same authority as `erase` |
 | `crewlet chatlet retention <room-id> -days N \| -company -confirm N\|company [-op-id ID]` | Set how long a room keeps messages (`0` for ever) or return it to the company's `chat.chatlet.message_retention_days`; `-confirm` repeats the horizon. A shorter horizon is a delayed prune: same authority as `erase` |
 | `crewlet schema [company\|bootstrap\|issue-report-catalogue\|insights-catalogue]` | Print the JSON Schema for a config tier (editor autocomplete, CI, [AI-assisted authoring](../getting-started/ai-authoring.md)), or the catalogue of [issue reports](../guides/engine-issue-reports.md#what-is-reported) or [operating insights](../guides/operating-insights.md) |
-| `crewlet reference [alarms\|metrics]` | Print the generated part of a reference page, every [alarm](alarms.md) or every [metric](metrics.md) this build has, as Markdown; with no page, list the pages. Talks to no node |
+| `crewlet reference [alarms\|memory\|metrics]` | Print the generated part of a reference page, every [alarm](alarms.md), [memory line](memory.md) or [metric](metrics.md) this build has, as Markdown; with no page, list the pages. Talks to no node |
 | `crewlet config import <company.yaml>` | Load a company file as a new `company_config` revision: through a running node's `PUT /config` (activates fleet-wide), or offline as what this node boots on (published at its next start only while the fleet still runs the revision the import was built on). The printed line says which |
 | `crewlet config export [--revision <UUID>]` | Dump the company this node knows (or the given revision) as YAML to stdout |
 | `crewlet iam <command>` | People, seats, invitations, permissions, sessions and tokens, through a running node. See [`crewlet iam`](#crewlet-iam) |
@@ -2683,11 +2683,12 @@ See [Authoring with an AI assistant](../getting-started/ai-authoring.md).
 ## `crewlet reference`
 
 ```
-crewlet reference [alarms|metrics] [-o PATH]
+crewlet reference [alarms|memory|metrics] [-o PATH]
 ```
 
 Prints the part of a reference page that is generated from this build, as
-Markdown: every [alarm](alarms.md) with what it means and what to do, or every
+Markdown: every [alarm](alarms.md) with what it means and what to do, every
+[memory line](memory.md) a node keeps with its figures, or every
 [metric](metrics.md) with its unit and attributes. It goes to stdout, or to `PATH`
 with `-o`. With no page it lists the pages, one per line.
 

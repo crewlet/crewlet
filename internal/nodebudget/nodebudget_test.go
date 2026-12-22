@@ -12,6 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -91,7 +93,8 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 // child of theirs is held within, whatever its memory; a node hosting none
 // keeps none.
 //
-// The deployment guide states the line and how a store's share is figured.
+// The reference states the line, and the deployment guide how a store's share is
+// figured.
 //
 // Mutations, each red: keep no rebuild line; keep it inside the runtime (out
 // of Outside); keep it on a node hosting no boxes; change the share's base or
@@ -118,9 +121,13 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	room := executorkeep.StoreRoomMemoryBytes >> 20
-	want := fmt.Sprintf("the memory they share, %d %03d MiB, one store at the bound (%d MiB: %d MiB its "+
-		"process may hold before its limit, 64 MiB and eleven times its store, and %d MiB for its main "+
-		"thread's stack)", room/1000, room%1000, executorkeep.StoreMaxBytes>>20,
+	if line := fmt.Sprintf("| %d %03d MiB | running seats |", room/1000, room%1000); !strings.Contains(
+		nodeshape.MemoryReference(), line) {
+		t.Errorf("crewlet reference memory does not say %q of the stores' rebuilds", line)
+	}
+	want := fmt.Sprintf("the memory they share, one store at the bound (%d MiB: %d MiB its process may hold "+
+		"before its limit, 64 MiB and eleven times its store, and %d MiB for its main thread's stack)",
+		executorkeep.StoreMaxBytes>>20,
 		executorkeep.StoreRebuildBaseBytes>>20, executorkeep.StoreRebuildStackBytes>>20)
 	if executorkeep.StoreRoomMemoryBytes%(1<<20) != 0 ||
 		executorkeep.StoreRoomMemoryBytes != executorkeep.StoreRebuildDataBytes(executorkeep.StoreMaxBytes)+
@@ -162,16 +169,16 @@ func TestANodesRuntimeLineCountsItsObjectStoresBuffers(t *testing.T) {
 	}
 }
 
-// seatsNode is a node of cores running seats beside its boxes, on a company
-// whose direct boxes run harnesses: its live readings redact at most at
-// its cores (executor.LiveAdvancesAtMost, its 32 turns past them).
+// seatsNode is a node of cores running seats beside its boxes, its objects on
+// nats, on a company whose direct boxes run harnesses: its live readings redact
+// at most at its cores (executor.LiveAdvancesAtMost, its 32 turns past them).
 func seatsNode(cores int, harnesses ...string) nodebudget.Node {
 	var runs []config.HostRun
 	for _, name := range harnesses {
 		runs = append(runs, config.HostRun{Harness: name, Cell: config.PlacementDirect})
 	}
-	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
-		Conns: 32, PageCacheSized: true, Runs: runs, LiveAdvancesAtMost: cores,
+	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true,
+		ObjectBuffers: natsobj.BufferBytes}, Conns: 32, PageCacheSized: true, Runs: runs, LiveAdvancesAtMost: cores,
 		LiveAdvancesAtMostBy: "cores"}
 }
 
@@ -701,53 +708,108 @@ func TestADirectRunIsWeighedWithItsSupervisor(t *testing.T) {
 	}
 }
 
-// THE DEPLOYMENT GUIDE STATES THE READINGS A NODE KEEPS, as this build sizes
-// them: the floor and its two parts, the most a node whose boxes have memory of
-// their own keeps, and what a two-core node of Claude Code's direct runs keeps
-// at three sizes it boots at. A bound that grows moves every one of them.
-//
-// Mutation: state any figure as it was.
-func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := strings.Join(strings.Fields(string(raw)), " ")
-	mib := func(n int64) string { // thousands spaced, as the guide writes them
-		whole := fmt.Sprintf("%.0f", float64(n)/(1<<20))
-		if len(whole) > 3 {
-			whole = whole[:len(whole)-3] + " " + whole[len(whole)-3:]
+// referenceRow is the cells of the row where crewlet reference memory defines
+// term, the term's own first.
+func referenceRow(t *testing.T, term string) []string {
+	t.Helper()
+	for line := range strings.Lines(nodeshape.MemoryReference()) {
+		if strings.HasPrefix(line, "| **"+term+"** |") {
+			return strings.Split(strings.Trim(line, "| \n"), " | ")
 		}
-		return whole + " MiB"
 	}
-	tenth := func(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
-	const gib = int64(1) << 30
-	budget := func(n nodebudget.Node, memory int64) int64 { return n.WithSets(memory, 0, 0).ReadingBudget }
-	unlined, claude := seatsNode(2), seatsNode(2, "claude-code")
-	most := budget(unlined, 64*gib)
-	if at := budget(unlined, 8*gib); at != most {
-		t.Errorf("at 8 GiB such a node keeps %s, and the guide says it reaches its most, %s, from about there",
-			mib(at), mib(most))
+	t.Fatalf("crewlet reference memory defines no %q", term)
+	return nil
+}
+
+// mib and tenth are n bytes in mebibytes as the pages write them: whole, with
+// thousands spaced, and to one place.
+func mib(n int64) string {
+	whole := fmt.Sprintf("%.0f", float64(n)/(1<<20))
+	if len(whole) > 3 {
+		whole = whole[:len(whole)-3] + " " + whole[len(whole)-3:]
 	}
-	for _, want := range []string{
-		"**readings' floor** (" + mib(nodebudget.ReadingsFloorLine()) + "): one reading",
-		"one reading at its bound, " + tenth(executor.ReadingAtBoundBytes()) + " (",
-		"and a typical one, 11.75 MiB (",
-		"heaviest runner's): " + tenth(executor.ReadingsFloorBytes()) + ", " + mib(nodebudget.ReadingsFloorLine()) +
-			" of the runtime's line",
-		"at most " + mib(most) + " at the defaults, " + mib(executor.ReadingPoolBytes(most)*10/9) +
-			" of the runtime's line, which such a node reaches from about 8 GiB (" + mib(budget(unlined, 7*gib)) +
-			" at 7 GiB)",
-		"A node of two cores with a line of Claude Code's `direct` runs keeps " + mib(budget(claude, 8*gib)) +
-			" at 8 GiB, " + mib(budget(claude, 16*gib)) + " at 16 GiB and " + mib(budget(claude, 32*gib)) +
-			" at 32 GiB.",
+	return whole + " MiB"
+}
+func tenth(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
+
+// THE REFERENCE STATES THE LINES A NODE KEEPS AND WHAT EACH TERM ADDS TO THEM,
+// as the budget sizes them for a node put together by hand: the executor's pools
+// with seats and without, the answers, the stores' rebuilds and the engine's
+// share, and, of the executor's pools, the transcript reads, one more turn's
+// reads, one more reading and one more set of stage buffers.
+//
+// Mutations, each red: leave the object store's buffers out of the generator's
+// node; print another term's figure in any of these rows; print a turn's reads
+// without the limit's tenth.
+func TestTheReferenceStatesTheLinesANodeKeeps(t *testing.T) {
+	t.Parallel()
+	const memory = int64(64) << 30
+	n := seatsNode(2, "claude-code")
+	with := n.Of(memory, 0)
+	seatless := nodebudget.Node{Work: executor.NodeWork{PersonReads: true, ObjectBuffers: natsobj.BufferBytes}}
+	unread, busier, poolless := n, n, seatless
+	unread.Work.PersonReads = false
+	busier.Work.Turns++
+	poolless.Work.PersonReads = false
+	// A node running seats without ingress keeps its seats' own reads: what is
+	// left of ingress's once what people add beside seats is taken out.
+	reads := seatless.Of(memory, 0).Runtime - poolless.Of(memory, 0).Runtime
+	seatReads := reads - (with.Runtime - unread.Of(memory, 0).Runtime)
+	for term, want := range map[string]string{
+		"Executor's pools":     mib(with.Runtime) + " with seats and " + mib(seatless.Of(memory, 0).Runtime) + " without",
+		"Answers in flight":    mib(with.Answers),
+		"Stores' rebuilds":     mib(with.Rebuild),
+		"Engine's share":       mib(with.Serving),
+		"Transcript reads":     mib(reads) + " of the line serving ingress, " + mib(seatReads) + " without",
+		"Turn's reads":         tenth(busier.Of(memory, 0).Runtime-with.Runtime) + " of the line",
+		"Further reading":      mib(readingStep()) + " of the line",
+		"Set of stage buffers": mib(setStep()) + " of the line",
 	} {
+		if got := referenceRow(t, term)[2]; got != want && !strings.HasPrefix(got, want+", ") {
+			t.Errorf("crewlet reference memory gives %q a figure of %q, want %q", term, got, want)
+		}
+	}
+	if got := referenceRow(t, "Answers in flight")[1]; !strings.Contains(got, ", "+mib(queue.AnswerBudgetBytes)+",") {
+		t.Errorf("crewlet reference memory says %q of the answer budget, want %s", got, mib(queue.AnswerBudgetBytes))
+	}
+}
+
+// THE REFERENCE STATES THE READINGS A NODE KEEPS, as this build sizes them: the
+// floor and its two parts, and the budget of a two-core node with its boxes'
+// memory their own and of one running Claude Code's direct runs, each here from a
+// node put together by hand. A bound that grows moves every one of them.
+//
+// Mutations, each red: leave the object store's buffers out of the
+// generator's node; print the readings' line for their budget.
+func TestTheReferenceStatesTheReadingsANodeKeeps(t *testing.T) {
+	t.Parallel()
+	page := nodeshape.MemoryReference()
+	const gib = int64(1) << 30
+	wants := []string{
+		"One reading of a run at its bound, " + tenth(executor.ReadingAtBoundBytes()) + ", and one typical, 11.75 MiB | " +
+			mib(nodebudget.ReadingsFloorLine()) + " of the line, holding " + tenth(executor.ReadingsFloorBytes()) + " |",
+	}
+	for _, of := range []struct {
+		says      string
+		harnesses []string
+		memories  []int64
+	}{
+		{"with memory of their own", nil, []int64{7, 8, 16}},
+		{"`direct`, running Claude Code", []string{"claude-code"}, []int64{8, 16, 32}},
+	} {
+		n := seatsNode(2, of.harnesses...)
+		for _, memory := range of.memories {
+			l := n.WithSets(memory*gib, 0, 0)
+			wants = append(wants, fmt.Sprintf("| %s | %d GiB | %s | %s | %d | %s |", of.says, memory,
+				mib(l.ReadingBudget), mib(executor.ReadingPoolBytes(l.ReadingBudget)*10/9), l.Readings, l.ReadingsBy))
+		}
+	}
+	for _, want := range wants {
 		if !strings.Contains(page, want) {
-			t.Errorf("docs/guides/deployment.md does not say %q", want)
+			t.Errorf("crewlet reference memory does not say %q", want)
 		}
 	}
 	if executor.ReadingTypicalBytes != 47<<20/4 {
-		t.Errorf("a typical reading is %d bytes, and the guide says 11.75 MiB", executor.ReadingTypicalBytes)
+		t.Errorf("a typical reading is %d bytes, and this test says 11.75 MiB", executor.ReadingTypicalBytes)
 	}
 }

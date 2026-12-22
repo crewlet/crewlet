@@ -42,6 +42,29 @@
 // call is known by never leaves its tally. They are a tool's words, so anybody's:
 // a reader hands them to a model fenced.
 //
+// The run's record, as it takes the steps in, puts on each what ran it: the
+// harness, its release and the kind of box ([Step.Harness]). A turn's jobs may
+// differ in all three, and a person asked about a failing call needs them.
+//
+// # What a review says of one
+//
+// A review may MARK a step, naming whose fault it looks like and why ([Mark]). It
+// is a model's reading of what a tool printed, so evidence for a person: nothing
+// is changed or filed on it, and it has no part in the review's decision, which
+// is read without it (ADR-2982).
+//
+// # When two steps are one problem
+//
+// A mark names the PROBLEM its step is ([Mark.Problem]), so a problem that comes
+// back in other runs can be counted without comparing anybody's words. It is a
+// digest of the program the box lacks, where a shell says so; else of the plain
+// words of the error's last line; or of the call's, where that line says too
+// little or only that something failed. Paths, numbers and quoted names are what
+// differ between two runs that met one problem. The tool, the exit code, the shell
+// a command was handed to and the directory it first steps into are left out,
+// since harnesses state one command differently. 202 failures of 220 Claude Code
+// sessions fall into 95 problems by it, 13 of them met in three sessions or more.
+//
 // # Bounds
 //
 // A list is at most [MaxSteps] steps within [MaxListBytes], its newest, with
@@ -129,6 +152,14 @@ type Step struct {
 	// nobody can tell.
 	First string `json:"first,omitempty" untrusted:"fence"`
 	Last  string `json:"last,omitempty" untrusted:"fence"`
+
+	// Harness is the harness that made the call, Release the version it gave of
+	// itself, and RunIn the kind of box it ran in (config.Placement): what a tool
+	// is named, and how it fails, is that harness's and moves with its release.
+	// Set as a run's record takes the step in, each empty where it is not known.
+	Harness string `json:"harness,omitempty"`
+	Release string `json:"release,omitempty"`
+	RunIn   string `json:"run_in,omitempty"`
 }
 
 // told reports whether s belongs on a list.

@@ -37,6 +37,7 @@ const (
 	piCapType     = "crewlet-cap"
 	piBridgeType  = "crewlet-bridge"
 	piContextType = "crewlet-context"
+	piBranchType  = "crewlet-branch"
 )
 
 // piExtensionSettings is what the extension is written with: the servers it

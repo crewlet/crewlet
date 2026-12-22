@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -488,6 +489,32 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A SHED THAT COULD NOT READ EACH PLAN FILE SHEDS NONE: the pack stays as tar
+// made it, and names nothing shed, where a batch of the files' sizes failed.
+//
+// Mutation, red: shed by the sizes the other batches gave.
+func TestAShedThatMissedAPlanFileShedsNone(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("0123456789abcdef", 16<<10)
+	p := Paths{Home: t.TempDir()}
+	planWrite(t, filepath.Join(p.ClaudeConfigDir(), "projects", claudeProjectDir, "x.jsonl"), "{}\n")
+	planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "big.json"), big)
+	staged, dest := p.SessionPackStaging("shed"), p.SessionPackHeld("shed")
+	script := `xargs() { cat > /dev/null; echo '262144 tasks/x/big.json'; return 123; }
+s=x packed=
+` + claudePack(p, packAt{staged: staged, dest: dest}, trimPoints{plain: 128 << 10, packed: 1 << 40, kept: 1 << 40, room: 1 << 40}) +
+		`[ -n "$packed" ] || exit 9`
+	if _, errText, code := codexShell(t, p.Home, script); code != 0 {
+		t.Fatalf("the pack exited %d: %s", code, errText)
+	}
+	if members := codexMembers(t, codexFile(t, dest)); members["tasks/x/big.json"] != big {
+		t.Errorf("the archive holds %d bytes of the plan file, want it whole", len(members["tasks/x/big.json"]))
+	}
+	if _, err := os.Stat(planShedMarkOf(dest)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the pack names what it shed (%v), want nothing", err)
 	}
 }
 
