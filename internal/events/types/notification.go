@@ -252,7 +252,7 @@ type NotificationComment struct {
 
 	// Unplaced says the comment is, or may be, on one part of its item and the
 	// source does not name it, so its reader is told to look.
-	Unplaced bool `json:"unplaced,omitempty"`
+	Unplaced bool `json:"unplaced,omitempty"` //wiregate:absent-is-false its place is named, or it is on the whole item
 }
 
 // EventType is the "external_notification" wire type.
