@@ -1626,6 +1626,27 @@ func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string
 	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
+func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+	if s.called("KeepDropped") {
+		return false, errRefusedCall
+	}
+	return s.inner.KeepDropped(ctx, turnID, c)
+}
+
+func (s *refusingStore) Dropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
+	if s.called("Dropped") {
+		return nil, errRefusedCall
+	}
+	return s.inner.Dropped(ctx, turnID)
+}
+
+func (s *refusingStore) ForgetDropped(ctx context.Context, turnID, wake string) error {
+	if s.called("ForgetDropped") {
+		return errRefusedCall
+	}
+	return s.inner.ForgetDropped(ctx, turnID, wake)
+}
+
 func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
 	if s.called("JoinMeet") {
 		return false, errRefusedCall

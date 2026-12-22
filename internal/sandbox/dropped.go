@@ -1,0 +1,114 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/coord"
+)
+
+// DroppedCopy is one delivery the seat's inbox dropped because a step of the
+// run read it as a wake: what the run's ending publishes where the run ends
+// without answering it. Kept beside the record ([coord.RunDropped]), so it
+// lasts as long as the run, however long that is parked; a completion-ledger
+// mark lasts [coord.LedgerRetention].
+type DroppedCopy struct {
+	// Wake is the wake's id ([SealedWake.ID]), in the clear: the store keeps
+	// one copy a wake.
+	Wake string `json:"wake"`
+
+	// Sealed is the delivery's event, sealed by the engine in a domain of its
+	// own and bound to the turn and Wake, so no store writer can have an ending
+	// publish words nobody sent.
+	Sealed []byte `json:"sealed"`
+}
+
+// droppedPart is the part's value.
+type droppedPart struct {
+	Copies []DroppedCopy `json:"copies"`
+}
+
+// ErrDroppedFull is a copy the part has no room for ([RowBytes], every copy of
+// the run together): the delivery is kept rather than dropped.
+var ErrDroppedFull = errors.New("sandbox: the run's record has no room for a copy of the delivery")
+
+// KeepDropped keeps c beside turnID's record. See the contract on
+// [PendingStore].
+func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+	if turnID == "" || !validWakeID(c.Wake) || len(c.Sealed) == 0 {
+		return false, errors.New("sandbox: a copy of a dropped delivery names its turn, its wake and its seal")
+	}
+	// SET ON EVERY ASK of the decision, which runs again on a lost race.
+	var wrote bool
+	_, changed, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunDropped,
+		func(current coord.Record, found bool) ([]byte, error) {
+			wrote = false
+			part, err := droppedOf(turnID, current, found)
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(part.Copies, func(d DroppedCopy) bool { return d.Wake == c.Wake }) {
+				return nil, nil
+			}
+			part.Copies = append(part.Copies, c)
+			raw, err := json.Marshal(part)
+			if err != nil {
+				return nil, err
+			}
+			if len(raw) > RowBytes {
+				return nil, ErrDroppedFull
+			}
+			wrote = true
+			return raw, nil
+		})
+	if err != nil {
+		return false, fmt.Errorf("sandbox: keep a copy of delivery %s beside run %s: %w", c.Wake, turnID, err)
+	}
+	return !wrote || changed, nil
+}
+
+// Dropped is every copy kept beside turnID's record. See the contract on
+// [PendingStore].
+func (s *CoordStore) Dropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
+	record, found, err := s.runs.SandboxRunPart(ctx, turnID, coord.RunDropped)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: read the dropped deliveries kept beside run %s: %w", turnID, err)
+	}
+	part, err := droppedOf(turnID, record, found)
+	return part.Copies, err
+}
+
+// ForgetDropped removes wake's copy. See the contract on [PendingStore].
+func (s *CoordStore) ForgetDropped(ctx context.Context, turnID, wake string) error {
+	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunDropped,
+		func(current coord.Record, found bool) ([]byte, error) {
+			part, err := droppedOf(turnID, current, found)
+			if err != nil {
+				return nil, err
+			}
+			left := slices.DeleteFunc(slices.Clone(part.Copies), func(d DroppedCopy) bool { return d.Wake == wake })
+			if len(left) == len(part.Copies) {
+				return nil, nil
+			}
+			return json.Marshal(droppedPart{Copies: left})
+		})
+	if err != nil {
+		return fmt.Errorf("sandbox: remove the copy of delivery %s kept beside run %s: %w", wake, turnID, err)
+	}
+	return nil
+}
+
+// droppedOf is the part record holds, empty where there is none.
+func droppedOf(turnID string, record coord.Record, found bool) (droppedPart, error) {
+	var part droppedPart
+	if !found {
+		return part, nil
+	}
+	if err := json.Unmarshal(record.Value, &part); err != nil {
+		return droppedPart{}, fmt.Errorf("decode the dropped deliveries kept beside run %s: %w", turnID, err)
+	}
+	return part, nil
+}

@@ -2899,6 +2899,21 @@ type PendingStore interface {
 	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
 
+	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
+	// as joined to turnID's run, beside the record and for as long as it stands
+	// ([coord.RunDropped]), and reports whether it is kept: false, with no
+	// error, where the run has no record left to keep it. One already kept for
+	// the wake stands. A copy the part has no room for is [ErrDroppedFull].
+	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
+
+	// Dropped is every copy kept beside turnID's record, oldest first; none
+	// where the run has none.
+	Dropped(ctx context.Context, turnID string) ([]DroppedCopy, error)
+
+	// ForgetDropped removes the copy kept for wake beside turnID's record, whose
+	// delivery was not dropped after all. None there is no error.
+	ForgetDropped(ctx context.Context, turnID, wake string) error
+
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has
 	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
