@@ -43,38 +43,7 @@ type Executor struct {
 	// ProbeArgs is a command whose success shows the harness has what its
 	// runner starts beyond its release; none for a runner that needs no probe.
 	ProbeArgs []string `yaml:"probe_args,omitempty"`
-	// FirstRequest is how a relaunch judges a continued session's first
-	// request on this harness, which the issue report reads too; a block must
-	// state [FirstRequestWindow] or [FirstRequestBox].
-	FirstRequest FirstRequest `yaml:"first_request"`
 }
-
-// FirstRequest is how a harness treats a continued session's first request,
-// as a relaunch judges it: whether it may compact the session before it
-// reads the brief, and who can say.
-type FirstRequest string
-
-const (
-	// FirstRequestNone is what a harness that runs no executor reads as: no
-	// first request of a continued session is judged, and the session is held
-	// whatever its brief. No runner's block states it.
-	FirstRequestNone FirstRequest = ""
-	// FirstRequestWindow means the harness compacts by the run's window
-	// (internal/sandbox's ExecutorWindow.SendsWhole), judged before the launch.
-	FirstRequestWindow FirstRequest = "window"
-	// FirstRequestBox means the harness compacts at a point only the box the
-	// launch gets can say (internal/sandbox's BoxPoint.SendsWhole).
-	FirstRequestBox FirstRequest = "box"
-)
-
-// FirstRequests is every [FirstRequest] this build knows.
-var FirstRequests = []FirstRequest{FirstRequestNone, FirstRequestWindow, FirstRequestBox}
-
-// Valid reports whether this build knows f.
-func (f FirstRequest) Valid() bool { return slices.Contains(FirstRequests, f) }
-
-// StatedFirstRequests is every [FirstRequest] a runner's block may state.
-func StatedFirstRequests() []FirstRequest { return []FirstRequest{FirstRequestWindow, FirstRequestBox} }
 
 // ErrExecutorOverride marks an `overrides` that sets `executor`: which
 // harnesses run a seat's executor is this build's own list, never an entry's.
@@ -156,10 +125,6 @@ func decodeExecutor(block *yaml.Node) (Executor, error) {
 	if !e.Runner {
 		return e, errors.New("executor.runner: must be true where the block is set")
 	}
-	if !slices.Contains(StatedFirstRequests(), e.FirstRequest) {
-		return e, fmt.Errorf("executor.first_request: must be %s: how a relaunch judges a continued session's "+
-			"first request on the harness", words.Or(StatedFirstRequests()))
-	}
 	switch {
 	case (e.Floor == "") == (e.Series == ""):
 		return e, errors.New("executor.floor: state it or executor.series, one of the two: the releases " +
@@ -211,7 +176,7 @@ func ExecutorOf(name string) (Executor, bool) {
 // Release is the release a harness's `--version` printed, as a bare
 // MAJOR.MINOR.PATCH, or "" where it printed none: the first word that starts
 // with a digit (after an optional "v", `opencode v2.3.2`; less one closing
-// period, `GitHub Copilot CLI 1.0.114.`) must be three runs of digits joined by
+// period, `GitHub Copilot CLI 1.0.129.`) must be three runs of digits joined by
 // dots and nothing else. A pre-release (`codex-cli 0.171.0-alpha.1`) names no
 // release, so a floor or an exact release is never met by a build cut before
 // it; words around the release (`2.1.310 (Claude Code)`) are passed over. The

@@ -8,23 +8,26 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// copilotCheckouts is what a Copilot 1.0.114 session started in a checkout
+// copilotCheckouts is what a Copilot 1.0.129 session started in a checkout
 // loads from its root at launch beside .github/instructions, which the run
 // names in COPILOT_CUSTOM_INSTRUCTIONS_DIRS ([copilotInstructionDirs]):
-// .github/copilot-instructions.md, AGENTS.md, CLAUDE.md and GEMINI.md, each
-// whole, then .claude/rules' unscoped files (measured, row c1; scope as
-// Copilot's line reader reads it, row F1), with no bound of its own (Copilot
-// never cuts; it refuses a launch past its static budget, which the run's
-// relaunch answers); and the skills of .github/skills, .agents/skills and
-// .claude/skills, .github's winning a name (row c1). Its nested firings hand
-// skills alone: Copilot loads a cloned checkout's instructions itself.
+// .github/copilot-instructions.md, AGENTS.md, CLAUDE.md, .claude/CLAUDE.md and
+// GEMINI.md, each whole, then .claude/rules' unscoped files (measured, row c1;
+// scope as Copilot's line reader reads it, row F1), with no bound of its own
+// (Copilot never cuts; it refuses a launch past its static budget, which the
+// run's relaunch answers); and the skills of .github/skills, .agents/skills,
+// .claude/skills and .copilot/skills, the first holding a name winning it
+// (row c1). Its nested firings hand skills alone: Copilot loads a cloned
+// checkout's instructions itself.
 func copilotCheckouts() checkoutSpec {
 	return checkoutSpec{Instructions: []checkoutSlot{{Names: []string{".github/copilot-instructions.md"}},
-		{Names: []string{"AGENTS.md"}}, {Names: []string{"CLAUDE.md"}}, {Names: []string{"GEMINI.md"}},
+		{Names: []string{"AGENTS.md"}}, {Names: []string{"CLAUDE.md"}}, {Names: []string{".claude/CLAUDE.md"}},
+		{Names: []string{"GEMINI.md"}},
 		{Tree: &checkoutTree{Tree: ".claude/rules", Suffix: ".md", Form: checkoutFormCopilot, Scoped: &checkoutScope{
 			Keys: []string{"applyTo", "paths"}, Whole: []string{"**", "**/*", "*"}}}}},
-		Limit:            checkoutUnlimited,
-		SkillDirs:        []checkoutSkillDir{{Dir: ".github/skills"}, {Dir: ".agents/skills"}, {Dir: ".claude/skills"}},
+		Limit: checkoutUnlimited,
+		SkillDirs: []checkoutSkillDir{{Dir: ".github/skills"}, {Dir: ".agents/skills"}, {Dir: ".claude/skills"},
+			{Dir: ".copilot/skills"}},
 		NestedSkillsOnly: true}
 }
 
@@ -32,10 +35,10 @@ func copilotCheckouts() checkoutSpec {
 // instructions and skills ([checkoutHome]): the home's copilot-instructions.md,
 // the run's standing instructions first and the home's own held beside the
 // run, and the home's skills, which Copilot lists at launch, each copy named
-// `<repository>:<skill>` within the 64 characters past which 1.0.114 drops a
+// `<repository>:<skill>` within the 64 characters past which 1.0.129 drops a
 // skill without a word (measured, row k2).
 func (Copilot) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.CopilotRepo(), helper: paths.CopilotNoteHelper(),
+	return checkoutHome{box: paths.Box, state: paths.CopilotRepo(), helper: paths.CopilotNoteHelper(),
 		launch: paths.CopilotCheckoutLaunch(), agents: []string{paths.CopilotInstructions()},
 		held: paths.CopilotHeldInstructions(), sections: paths.CopilotRepoInstructions(),
 		skills: paths.CopilotSkills(), copied: paths.CopilotRepoSkills(), own: paths.CopilotRunInstructions()}
@@ -93,7 +96,7 @@ func copilotExtensionOff(off []string) string {
 // with the session ([copilotPack]), written by the extension as the new
 // session starts (copilot_steer.js), so a pack taken while it runs holds it: a
 // resume launches with exactly them, never searching again ([copilotAttempts]).
-// Copilot 1.0.114 resumes a session holding it and leaves it there (measured).
+// Copilot 1.0.129 resumes a session holding it and leaves it there (measured).
 const copilotKeptSets = "crewlet-checkouts"
 
 // The stream lines a Copilot run's script prints of its launch attempts
@@ -104,7 +107,7 @@ const (
 	copilotRefusedMark  = "crewlet.refused"
 )
 
-// copilotStaticBlocked is the warningType of Copilot 1.0.114's refusal of a
+// copilotStaticBlocked is the warningType of Copilot 1.0.129's refusal of a
 // launch, or of a request, whose static context passes the model's budget
 // (measured, section 13).
 const copilotStaticBlocked = "compaction_static_context_blocked"
@@ -114,9 +117,8 @@ const copilotStaticBlocked = "compaction_static_context_blocked"
 // set kept each time Copilot refuses a NEW session before any request for its
 // static budget, which no run can know before launch (a hosted model's limits
 // come from a catalogue at run time): at most one attempt more than the
-// checkouts with a set, each refused one costing about 4.4 s on the pinned
-// 1.0.114 and about 65 s on 1.0.115, which holds a self-deleted launch 60 s
-// (measured). Before a relaunch the refused attempt must be gone, its
+// checkouts with a set, each refused one costing about 2 s on the pinned
+// 1.0.129 (measured). Before a relaunch the refused attempt must be gone, its
 // directory and its store rows (copilot_storecheck.mjs, on the box's node,
 // which must load node:sqlite), else the run fails naming what was found. A
 // resume launches with the sets its session stored and is never relaunched;

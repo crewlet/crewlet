@@ -35,12 +35,21 @@ type linkedStore struct {
 	stands bool
 }
 
+// storesBox is a box in which every store has its directory: Qwen Code names
+// its projects' one by the release the box's own prints ([qwenProjectKey]).
+func storesBox(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	_, box, _ := memoryBox(t)
+	setQwenRelease(t, PathsFor(box), qwenRelease())
+	return box
+}
+
 // linkedStores is every directory scope of every on row of the harness memory
 // table, so a harness added later is covered with no edit here. A scope none
 // of the shapes below fits fails the test: give it one.
 func linkedStores(t *testing.T) map[string]linkedStore {
 	t.Helper()
-	_, box, _ := memoryBox(t)
+	box := storesBox(t)
 	paths := PathsFor(box)
 	out := map[string]linkedStore{}
 	for _, h := range Registered() {
@@ -159,7 +168,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 		for _, lead := range linkLeads {
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
-				_, box, _ := memoryBox(t)
+				box := storesBox(t)
 				mem := s.memory()
 				first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
 				dir, target := s.dir(t, box), leadTarget(t, box, lead)
@@ -258,7 +267,7 @@ func TestALinkMadeBeforeTheLaunchCostsNoFile(t *testing.T) {
 				// WHERE THE LAUNCH PLACES THE SCOPE is learned from a launch in the
 				// same box, emptied after it, a placed scope's directory being
 				// named after the box's own path.
-				_, box, _ := memoryBox(t)
+				box := storesBox(t)
 				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 				dir, target := s.dir(t, box), leadTarget(t, box, lead)
 				if err := os.RemoveAll(dir); err != nil {
@@ -396,7 +405,7 @@ func TestATakeNamesTheOtherKeysBehindALink(t *testing.T) {
 		keyed++
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, box, _ := memoryBox(t)
+			box := storesBox(t)
 			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
 			parent := path.Dir(s.dir(t, box))
 			put(t, parent, "another-key/note.md", "another's\n")
@@ -522,7 +531,7 @@ func TestATakeDeletesNothingItsDirectorysParentHides(t *testing.T) {
 		for _, lead := range []string{leadsNowhere, leadsClosed, gone} {
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
-				_, box, _ := memoryBox(t)
+				box := storesBox(t)
 				first := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
 				above := path.Dir(s.dir(t, box))
 				if lead == leadsClosed {

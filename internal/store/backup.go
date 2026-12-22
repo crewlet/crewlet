@@ -453,7 +453,7 @@ func (d *DB) vacuumInto(ctx context.Context, part string) (held int64, err error
 // ESTABLISHED: a deferred BEGIN takes no snapshot, so it reads once
 // ([takeView]). It OUTLIVES ctx's cancellation ([context.WithoutCancel]):
 // database/sql rolls back when its context ends, and a hold ended mid-copy is
-// the torn copy. The release ends it once the copy has returned.
+// the torn copy. The release ends it, and [DB.Close] waits for that.
 func (d *DB) holdViewFor(ctx context.Context, conn *sql.Conn) (release func(), err error) {
 	side := sql.OpenDB(d.connector)
 	side.SetMaxOpenConns(1)

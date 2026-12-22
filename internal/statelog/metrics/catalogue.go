@@ -29,10 +29,10 @@
 //
 // [Catalogue] returns every instrument with its kind, its unit, its
 // attributes and the sentence that says which failure it makes visible.
-// docs/reference/metrics.md is generated from it and a test regenerates and
-// diffs, exactly as schema/ is — because a metric whose meaning lives only in
-// the code is one an operator cannot act on, and a doc maintained by hand is
-// one that stops matching.
+// The tables of docs/reference/metrics.md are generated from it by `crewlet
+// reference metrics` (internal/reference) — because a metric whose meaning lives
+// only in the code is one an operator cannot act on, and a doc maintained by
+// hand is one that stops matching.
 package metrics
 
 import (

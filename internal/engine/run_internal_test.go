@@ -476,7 +476,7 @@ func TestTheDispatchedRequestCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 	}
 	// Check's two corrections and OverrideDone all read this. Unset here is
 	// not a weaker gate, it is no gate.
-	if in.Reply != turn.ToolReply("slack") {
+	if !in.Reply.Equal(turn.ToolReply("slack")) {
 		t.Errorf("Reply = %q, want %q — the turn would run with no delivery gate",
 			in.Reply, turn.ToolReply(""))
 	}
@@ -490,7 +490,7 @@ func TestTheDispatchedRequestCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 func TestEveryDerivableReplyReachesTheLoop(t *testing.T) {
 	t.Parallel()
 	for _, want := range []turn.Reply{turn.NoReply(), turn.ToolReply("slack")} {
-		if got := turnInputFor(Request{WorkKey: "wk", RunID: "run"}, want).Reply; got != want {
+		if got := turnInputFor(Request{WorkKey: "wk", RunID: "run"}, want).Reply; !got.Equal(want) {
 			t.Errorf("Reply = %q, want %q", got, want)
 		}
 	}

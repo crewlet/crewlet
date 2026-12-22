@@ -35,7 +35,7 @@ func TestTheBeginAdapterHidesNoInterfaceOfTheDriver(t *testing.T) {
 		t.Fatalf("open a raw connection: %v", err)
 	}
 	defer func() { _ = raw.Close() }()
-	wrapped, err := (&beginModeDriver{inner: drv}).Open(":memory:")
+	wrapped, err := (&beginModeDriver{inner: drv, conns: &openConns{}}).Open(":memory:")
 	if err != nil {
 		t.Fatalf("open a wrapped connection: %v", err)
 	}

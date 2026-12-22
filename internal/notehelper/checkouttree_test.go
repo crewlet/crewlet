@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// copilotRules is the tree slot of Copilot 1.0.114's .claude/rules, scoped as
+// copilotRules is the tree slot of Copilot 1.0.129's .claude/rules, scoped as
 // its line reader scopes a file.
 func copilotRules() instructionSlot {
 	return instructionSlot{Tree: &instructionTree{Tree: ".claude/rules", Suffix: ".md", Form: formCopilot,
@@ -146,7 +146,7 @@ func TestATreePastABoundIsLeftOutWhole(t *testing.T) {
 }
 
 // A SCOPED FILE IS LEFT OUT AS COPILOT'S LINE READER SCOPES IT, each case a
-// measured row (F1, i1 on Copilot 1.0.114): left out where line 1, after a
+// measured row (F1, i1 on Copilot 1.0.129): left out where line 1, after a
 // BOM, is `---`, a `---` line closes it, and the first case-exact key of
 // applyTo, paths has an entry other than `**`, `**/*` and `*`.
 //

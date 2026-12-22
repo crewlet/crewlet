@@ -25,18 +25,27 @@ type endSpy struct {
 	err     error
 }
 
-// endCall is one ending's notes, each as "id:outcome", and whether the record
-// still existed.
+// endCall is one ending's notes, each as "id:outcome", how many wakes its
+// record holds, whether the record still existed and whether it owed the
+// turn's end.
 type endCall struct {
 	ended    []string
+	wakes    int
 	recorded bool
+	owed     bool
 }
 
 func (s *endSpy) ended(ctx context.Context, run PendingRun) error {
 	_, recorded, _ := s.pending.Get(ctx, run.TurnID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, endCall{ended: endsOf(run), recorded: recorded})
+	call := endCall{ended: endsOf(run), recorded: recorded, owed: len(run.OwedEnd) > 0}
+	for _, n := range run.Steer.Notes {
+		if n.IsWake() {
+			call.wakes++
+		}
+	}
+	s.calls = append(s.calls, call)
 	return s.err
 }
 
@@ -143,6 +152,32 @@ func TestAnEndingWithNothingWaitingRecordsNothing(t *testing.T) {
 
 	if calls := spy.seen(); len(calls) != 0 {
 		t.Errorf("an ending with no waiting note handed notes over: %+v", calls)
+	}
+}
+
+// AN ENDING SETTLES A RECORD THAT HOLDS WAKES ALONE, once, before the delete and
+// with the turn's end decided on the row: what became of each wake is told
+// nowhere else, and a message taken over is settled by whether the turn's
+// answers went.
+//
+// Mutation: ask only EndedNotes in endsNotes, and the wakes are never handed
+// over.
+func TestAnEndingSettlesARecordHoldingWakesAlone(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	watchStops(rig)
+	spy := watchEnds(rig)
+	launched := rig.launch("t1")
+	if _, err := rig.pending.FileWake(t.Context(), "t1", WakeFiling{Launch: launched.LaunchID,
+		Wake: SealedWake{ID: "w-1", Sealed: []byte("sealed:w-1")}}); err != nil {
+		t.Fatalf("filing the wake: %v", err)
+	}
+
+	rig.stop(t)
+	rig.fireRetries()
+
+	if calls := spy.seen(); len(calls) != 1 || calls[0].wakes != 1 || !calls[0].recorded || !calls[0].owed {
+		t.Errorf("the ending handed over %+v, want its wake, once, before the delete and with the end owed", calls)
 	}
 }
 

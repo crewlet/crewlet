@@ -1,11 +1,14 @@
 package store_test
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -29,6 +32,7 @@ var capabilityMatrix = struct {
 	vectorIndex     bool
 	fullTextSearch  bool
 	withoutRowid    bool
+	copyStops       bool
 	gated           []string
 }{
 	// Measured at v0.8.0-pre.8, unchanged at the pinned v0.8.0-pre.14: vector
@@ -39,7 +43,10 @@ var capabilityMatrix = struct {
 	// `experimental=without_rowid`.
 	vectorFunctions: true, vectorIndex: false,
 	fullTextSearch: false, withoutRowid: false,
-	gated: []string{"without_rowid"},
+	// Measured at v0.8.4: a cancelled VACUUM INTO writes the whole copy, then
+	// answers the cancellation.
+	copyStops: false,
+	gated:     []string{"without_rowid"},
 }
 
 func TestCapabilityMatrix(t *testing.T) {
@@ -72,6 +79,11 @@ func TestCapabilityMatrix(t *testing.T) {
 		gate(t, caps.WithoutRowid, want.withoutRowid,
 			"WITHOUT ROWID tables reach the Go driver")
 		exerciseWithoutRowid(t, db)
+	})
+	t.Run("CopyStops", func(t *testing.T) {
+		gate(t, cancelledCopyStops(t, db), want.copyStops,
+			"a cancelled VACUUM INTO ends before its copy is whole, so DB.Close "+
+				"can cut a running copy instead of waiting for it")
 	})
 	// THE GATED SET IS ASSERTED AS A WHOLE rather than per capability,
 	// because both directions are the notification this file exists to
@@ -118,6 +130,68 @@ func exerciseWithoutRowid(t *testing.T, db *store.DB) {
 	}
 	if got != "p1" {
 		t.Fatalf("read back %q", got)
+	}
+}
+
+// cancelledCopyStops cancels a VACUUM INTO once its file has bytes, and reports
+// whether it ended short of a whole copy.
+//
+// IT ERRS ONE WAY. A driver that runs the statement to its end leaves a whole
+// copy however late the cancel lands, so the size of the file cannot make this
+// red by chance; a cancel that lands after the last page only misses the day the
+// driver changes, on that run.
+func cancelledCopyStops(t *testing.T, db *store.DB) bool {
+	t.Helper()
+	fill := []string{
+		`CREATE TABLE cap_copy (pad BLOB NOT NULL)`,
+		`INSERT INTO cap_copy (pad) VALUES (randomblob(65536))`,
+	}
+	// Doubled to 256 rows, 16 MiB.
+	for range 8 {
+		fill = append(fill, `INSERT INTO cap_copy (pad) SELECT randomblob(65536) FROM cap_copy`)
+	}
+	for _, statement := range fill {
+		if _, err := db.SQL().ExecContext(t.Context(), statement); err != nil {
+			t.Fatalf("fill the file to copy: %v", err)
+		}
+	}
+	copyInto := func(ctx context.Context, dest string) error {
+		_, err := db.SQL().ExecContext(ctx, "VACUUM INTO '"+dest+"'")
+		return err
+	}
+	size := func(path string) int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			return 0
+		}
+		return info.Size()
+	}
+	dir := t.TempDir()
+	whole, cut := filepath.Join(dir, "whole.db"), filepath.Join(dir, "cut.db")
+	if err := copyInto(t.Context(), whole); err != nil {
+		t.Fatalf("copy the file whole: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- copyInto(ctx, cut) }()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("the copy to cancel: %v", err)
+			}
+			t.Log("the copy ended before it was seen to begin, so nothing was cancelled")
+			return false
+		default:
+		}
+		if at := size(cut); at > 0 {
+			cancel()
+			err := <-done
+			t.Logf("cancelled at %d of %d bytes; the copy ended with %d: %v", at, size(whole), size(cut), err)
+			return size(cut) < size(whole)
+		}
+		runtime.Gosched()
 	}
 }
 

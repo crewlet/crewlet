@@ -15,6 +15,7 @@ func TestAJoinedRecordSaysWhatBecameOfTheWakeAndNoMore(t *testing.T) {
 		JoinDelivered:   "swe read a message from bob about its work",
 		JoinUnconfirmed: "swe was handed a message from bob and never confirmed reading it",
 		JoinUnread:      "swe ended its job before reading a message from bob",
+		JoinHandedBack:  "swe handed a message from bob back to its own turn",
 		"parked":        "swe was handed a message from bob",
 	} {
 		if got := (AgentTurnJoined{Outcome: outcome, WrittenBy: "bob"}).SummaryFor("swe"); got != want {

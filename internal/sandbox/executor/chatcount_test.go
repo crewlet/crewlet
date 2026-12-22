@@ -116,7 +116,7 @@ func TestAQwenCountIsItsNewestReplysUsageAndAllAfter(t *testing.T) {
 	}
 	point := sandbox.BoxPoint{Tokens: executor.QwenPoint("stub-model"), BoxBytes: executor.QwenReminderBytes,
 		Charge: 1}
-	if point.SendsWhole(chatCount(t, "boundary-at"), "", "", brief) {
+	if point.SendsWhole(chatCount(t, "boundary-at"), "", brief) {
 		t.Errorf("the session measured compressing at its first request is judged whole at %d", point.Tokens)
 	}
 	for name, media := range map[string]bool{"images-19": false, "images-20": true} {

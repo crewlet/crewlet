@@ -6,26 +6,23 @@
 // it, and collected back into the same turn for the reviewer (ADR-0066;
 // agentrun.go).
 //
-// A RELAUNCH THAT CONTINUES A SESSION JUDGES ITS FIRST REQUEST
+// THE FIRST REQUEST OF A SESSION A RELAUNCH CONTINUES IS JUDGED IN ITS BOX
 // (firstrequest.go): whether the session's harness may compact it before it
 // reads the brief, which leaves its model a summary, so it is told as a
-// session that may be one. Claude Code's here, against the window the seat's
-// chain may hold its model to. OpenCode's in the box the launch gets
-// (firstRequest.byBox): OpenCode compacts at a point its box's catalog and
-// documents set for the run's model, which the runner, writing its briefs
-// before any box exists, cannot read; so where the session's count has a
-// bound it hands the launch both tellings, the held one picked and the
-// summarized one beside it, and the launch hands the held one only where the
-// box's point proves it whole (internal/sandbox's BoxPoint.SendsWhole).
-// A brief told by a reading of what the session holds is judged on its own
-// brief on either harness, never by the held one's verdict: it drops held
-// calls and may add sections of its own, so it is ordered against neither
-// default, and it may ride beside the summarized telling, a shorter brief
-// that sends whole where the held one compacts. The restart values a verdict
-// reads read a count only for a harness [firstRequest.judges]. A continuation
-// carries its harness's estimate of the session's next request for the
-// engine's floor ([Continuation.NextRequest]): the job's record's where it
-// holds one, else the newest capture's (inPlaceNextRequest).
+// session that may be one. The harness compacts at a point its own catalogue
+// and its box's settings set for the run's model, which the runner, writing
+// its briefs before any box exists, cannot read and never supposes; so where
+// the session's count has a bound it hands the launch both tellings, the held
+// one picked and the summarized one beside it, and the launch hands the held
+// one only where the box's point proves it whole (internal/sandbox's
+// BoxPoint.SendsWhole); where it has none, the summarized one alone. A brief
+// told by a reading of what the session holds is judged on its own brief,
+// never by the held one's verdict: it drops held calls and may add sections of
+// its own, so it is ordered against neither default, and may send whole where
+// the held one compacts. A continuation carries its harness's estimate of the
+// session's next request for the engine's floor ([Continuation.NextRequest]):
+// the job's record's where it holds one, else the newest capture's
+// (inPlaceNextRequest).
 //
 // A SESSION THE RUN STARTED OF ITS OWN IS TOLD ITS TASK AGAIN where it may be a
 // summary (leads.go): every launch whose run may start a session on its fresh
@@ -308,11 +305,20 @@ func NotDeliveredOn(surface string) string {
 // tool it meant to call, and a bare "no" sends it round the same loop.
 //
 // ELIGIBILITY IS SURFACE-SCOPED by [turn.DeliveredTo]'s rule, so what is
-// refused at submission is refused after the review too.
+// refused at submission is refused after the review too: EVERY ANSWER OWED
+// ([turn.Reply.Owed]) is cited, so a turn that answered one writer is told of
+// the other waiting elsewhere.
 func citations(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Surface) error {
-	if reply.Kind != turn.ReplyTool {
-		return nil
+	for _, one := range reply.Owed() {
+		if err := citedFor(cited, one, calls, s); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// citedFor is [citations] for one answer owed.
+func citedFor(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Surface) error {
 	countable := turn.DeliverersFor(s, reply)
 	var eligible []string
 	for _, c := range calls {

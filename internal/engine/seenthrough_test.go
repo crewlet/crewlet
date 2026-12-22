@@ -60,7 +60,7 @@ func TestAWakeACompletedTurnReadPastIsAbsorbed(t *testing.T) {
 	if got := ran(itemWake("W-1", 40, false)); len(got) != 1 {
 		t.Fatalf("the first notice ran %v, want a turn", got)
 	}
-	if mark := d.SeenThrough.Mark(ctx, "pm", "worklet:W-1", "worklet"); mark.Seq != 40 {
+	if mark, _ := d.SeenThrough.Mark(ctx, "pm", "worklet:W-1", "worklet"); mark.Seq != 40 {
 		t.Fatalf("the completed turn marked %v, want position 40", mark)
 	}
 	if got := ran(itemWake("W-1", 38, false)); got != nil {

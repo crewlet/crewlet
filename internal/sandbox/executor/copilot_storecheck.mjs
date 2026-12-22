@@ -2,13 +2,13 @@
 // attempt Copilot refused left nothing in its session store before the run is
 // started again (copilotrepo.go, copilotAttempts): `node <this> <db> <id>`.
 //
-// Copilot 1.0.114 keeps every session it starts in $COPILOT_HOME's
+// Copilot 1.0.129 keeps every session it starts in $COPILOT_HOME's
 // session-store.db, a refused one too, which the model's session_store_sql
 // tool reads; the run's extension deletes a refused attempt's session
 // (copilot_steer.js). This counts the session's id in `sessions.id` and in
 // every table keyed by `session_id` (turns, search_index, checkpoints,
 // session_files, session_refs, forge_trajectory_events,
-// assistant_usage_events, measured), reading the database read-only: a WAL
+// assistant_usage_events; the rest key no session), reading the database read-only: a WAL
 // reader writes nothing and blocks nothing (measured). No database holds
 // nothing. Exit 0 where nothing holds it; otherwise one stream line, a
 // `crewlet.refused` naming what was found or why the store could not be read,

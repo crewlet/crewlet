@@ -85,9 +85,10 @@ const owedPartition = "#owes:"
 
 // PartitionKey implements [notify.Prompt]: the task is the conversation, and
 // a wake that owes a chat surface is a finer cut of it. The cut keeps an
-// obligation whole through a merge: a turn owes at most one surface
-// ([turn.Reply]), so two answers informing two surfaces, coalesced, would drop
-// a promise; apart, each partition owes one or none ([notify.Coalesce]).
+// obligation whole through a merge: a merged notification owes at most one
+// surface ([types.ExternalNotification.Owes]), so two answers informing two
+// surfaces, coalesced, would drop a promise; apart, each partition owes one or
+// none ([notify.Coalesce]).
 func (p Prompt) PartitionKey(metadata map[string]string, subject string) string {
 	key := p.ConversationIdentity(metadata, subject)
 	if surface := Owes(metadata); surface != "" && key != "" {
