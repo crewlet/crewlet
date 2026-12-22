@@ -15,10 +15,16 @@ func (p Paths) CodexServerLog() string { return p.WorkDir() + "/codex-server.log
 // answers ([Codex.readBoxPoint]), removed as it ends and by every clear.
 func (p Paths) CodexPoint() string { return p.WorkDir() + "/codex-point" }
 
-// CodexThread is where a Codex run's script writes the thread id `exec
-// --json` reported (`thread.started`), for the note helper to steer that
-// thread: one line, moved into place whole.
+// CodexThread is where a Codex run's script writes its thread's id for the
+// note helper to steer that thread, one line moved into place whole: the one
+// it continues before the helper starts, else the one `exec --json` reported
+// (`thread.started`).
 func (p Paths) CodexThread() string { return p.WorkDir() + "/codex-thread" }
+
+// CodexHelperJoined is the mark the note helper leaves once it has joined the
+// run's thread (internal/notehelper's -joined), which a run that continues one
+// starts its turn after ([codexStartHelper]).
+func (p Paths) CodexHelperJoined() string { return p.WorkDir() + "/codex-helper-joined" }
 
 // CodexRunStart is where the box's last run began in its session: the thread
 // id and the count of its rollout's lines as the run started, written once the
