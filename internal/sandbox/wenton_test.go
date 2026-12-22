@@ -337,6 +337,8 @@ func TestACaptureTheLogTookAfterARelaunchSettledItStaysTheTurnsSession(t *testin
 
 // lateCaptureStays drives the turn whose relaunch's refused capture is stamped
 // lost for stamped, "" for none, and reads its row's as read.
+//
+//fixedwait:bubble
 func lateCaptureStays(t *testing.T, stamped, read executorkeep.Loss) {
 	t.Helper()
 	ctx := t.Context()
