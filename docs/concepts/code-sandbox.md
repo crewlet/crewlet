@@ -3100,10 +3100,10 @@ What a launch does with a name that already stands there, all of its skills judg
 | What stands there | The launch |
 |---|---|
 | the same text, held by another live run | joins it and writes nothing; the last of the runs to end takes it out |
-| another text, held by another live run | is refused before its harness starts, with nothing of it written, naming the file; launch it again once that run has ended |
+| another text, held by another live run | is refused before its harness starts, with nothing of it written, naming the file; launch it again once that run has ended, or three minutes after it was killed |
 | anything no live run holds | keeps what the person had there (their text, or none), writes its own, and puts theirs back at the end; a dead run's text is taken out first and never kept as theirs |
 
-So where homes share the directory, a run launched after a skill's text was edited is refused until the runs using the earlier text have ended. A skill's directory goes with its text only where a run made it and nothing else is in it.
+So where homes share the directory, a run launched after a skill's text was edited is refused until the runs using the earlier text have ended. A killed run counts as ended once its hold went untouched for three minutes, its box kept or not; a live one whose machine slept that long may lose its skill to such a launch. A skill's directory goes with its text only where a run made it and nothing else is in it.
 
 A skill's text is the harness's own skill: Claude Code reads it as a template, in which a line's `` !`command` `` runs as the skill loads and `$ARGUMENTS` is a placeholder, and OpenCode hands it to its model as written.
 ## Notes to a running run

@@ -142,7 +142,7 @@ func TestARefusedLaunchLeavesNothingOfItsSkills(t *testing.T) {
 	}
 	err := write(1, runSkill{"crewlet:review", []byte("review\n")}, runSkill{"crewlet:deploy", []byte("release\n")})
 	if err == nil || !strings.Contains(err.Error(), "crewlet:deploy/SKILL.md is in use by another run") ||
-		!strings.HasSuffix(err.Error(), "launch it again once that run has ended") {
+		!strings.HasSuffix(err.Error(), "launch it again once that run has ended, or 3 minutes after it was killed") {
 		t.Fatalf("the launch was not refused for the skill in use: %v", err)
 	}
 	left, err := os.ReadDir(shared)

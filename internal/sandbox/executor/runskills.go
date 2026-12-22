@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -155,6 +156,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 		words = append(words, s.name, hex.EncodeToString(sum[:]))
 	}
 	hold := holdHomeWith(`"$skl"`, `"$skh"`, paths.Box, holdTerms{
+		reap:  heldLeaseReap(),
 		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
 		alone: skillUnheld,
 		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,
@@ -184,16 +186,17 @@ func skillDirGone() string {
 }
 
 // skillJudge is the shell a skill's hold runs under its lock where live holders
-// may remain ([holdTerms]). An entry of this box's own is an earlier run's,
+// may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of this box's own is an earlier run's,
 // its records lost, and goes. Where another remains, the launch joins only a
 // text that is its own: every entry's, and the file's too unless that is not
 // written yet (absent, or the home's own as held).
-const skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
 	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
 	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
 	`if [ -n "$hjo" ] && { [ -n "$hjx" ] || { [ -e "$t" ] && ! hsame "$t" "$sks/$skn" && ! hsame "$t" "$k"; }; }; then ` +
 	`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
-	`so this run was not started: launch it again once that run has ended" >&2; exit 1; fi; `
+	`so this run was not started: launch it again once that run has ended, or ` + strconv.Itoa(heldLapseSeconds/60) +
+	` minutes after it was killed" >&2; exit 1; fi; `
 
 // releaseRunSkills is the shell giving up every skill the box holds in dir,
 // by the records it holds them by ([putBackHomeAt]): run by the run's script
@@ -202,7 +205,7 @@ const skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" 
 // made goes with the last of them ([skillDirGone]).
 func releaseRunSkills(dir string, held func(string) string, box string) string {
 	q := shellword.Quote
-	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, box, sandbox.HomeLeftSkills), "DIR", q(dir),
+	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, box, heldLeaseReap(), sandbox.HomeLeftSkills), "DIR", q(dir),
 		"HELD", q(held("")), "SPACE", q(sandbox.SkillNamespace+":"), "GONE", skillDirGone()).Replace(
 		`( skr=0 sks= skp=HELD; for skf in "$skp"*; do { [ -e "$skf" ] || [ -L "$skf" ]; } || continue; ` +
 			`skn=${skf#"$skp"}; skn=${skn%%.*}; case $skn in SPACE?*) ;; *) continue;; esac; ` +
