@@ -1943,6 +1943,9 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			take.LeftOut.Add(p, executorkeep.LeftUnlisted)
 		}
 	}
+	if err = row.passLinkedAway(ctx, box, paths, places, skipped, &take.LeftOut); err != nil {
+		return sandbox.MemoryTake{}, err
+	}
 	read, err := listTaken(ctx, box, paths, row, places, skipped)
 	if err != nil {
 		return sandbox.MemoryTake{}, err

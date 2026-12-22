@@ -454,6 +454,7 @@ const (
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
+	// One a run made a link into a checkout, or around one, is not taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
 
 	// LeftNeverCarried is a path inside an entry the take carries (a skill's
@@ -482,11 +483,11 @@ const (
 	// not name. It is neither restored nor taken, and the stored copy stands.
 	LeftOutsideHome LeftOutReason = "outside_home"
 
-	// LeftHoldsHarnessFiles is a memory directory a person's setting put at
-	// or around the harness's other files (the home, its configuration
-	// directory, its sessions, credentials or settings, or another scope the
-	// seat carries): carrying it would carry them, so it is neither restored
-	// nor taken.
+	// LeftHoldsHarnessFiles is a memory directory a person's setting, or a
+	// link a run left in its place, put at or around the harness's other files
+	// (the home, its configuration directory, its sessions, credentials or
+	// settings, or another scope the seat carries): carrying it would carry
+	// them, so it is neither restored nor taken.
 	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
 
 	// LeftPlaceUnchecked is a memory directory its harness did not say where
