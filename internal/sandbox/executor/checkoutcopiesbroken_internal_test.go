@@ -28,7 +28,7 @@ func TestARemovalWhoseLockWasBrokenTakesNothingMore(t *testing.T) {
 		"at a file's checksum":             {tool: "sha256sum", args: "*", nth: "2", stays: []string{".crewlet-copy", "notes", "sub/data"}},
 		"at the last file's removal":       {tool: "rm", args: "'-f ./data'", nth: "1", stays: []string{"sub/"}},
 		"as the copy's directory went":     {tool: "rmdir", args: "*/repo:s", nth: "1", new: true, stays: []string{"SKILL.md"}},
-		"as what is left there was listed": {tool: "grep", args: "'^d '*", nth: "2", left: true, stays: []string{"sub/mine"}},
+		"as what is left there was listed": {tool: "sed", args: "'1d;$d '*", nth: "2", left: true, stays: []string{"sub/mine"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

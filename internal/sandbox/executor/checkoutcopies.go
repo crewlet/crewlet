@@ -61,26 +61,23 @@ const copyAt = `crat() { crb=${1##*/} crp=; [ "$crb" = "$1" ] || crp=/${1%/*}; `
 	`cd -P "$cro$crp" 2> /dev/null && [ "$(pwd -P)" = "$cro$crp" ] || return 2; }; `
 
 // copyOurs is the shell functions `crhas`, whether the lock of "$k" still holds
-// the token "$hln", asked with no program started, as it is before each file, and
-// `crours`, which ends the removal of the copy "$crd" where it does not, said.
+// the token "$hln", and `crours`, which ends the removal of the copy "$crd" where
+// it does not, said. A removal asks right before each thing it removes or writes,
+// starting no program for it: at the bound it takes seconds, and one that stood
+// still past the lock's break finds another run's copy under the same name.
 var copyOurs = `crhas() { crt=; { IFS= read -r crt < "$k.lock"; } 2> /dev/null; [ -n "$crt" ] && [ "$crt" = "$hln" ]; }; ` +
 	`crours() { crhas || ` + heldOurs("the copied skill $crd was not taken out whole") + `; }; `
 
 // copyGone is the shell function `crgone DIR NAME` taking the copy NAME out of
-// DIR by its list alone: each file that still has the checksum listed, SKILL.md
-// first, so no harness lists half of it, then its directories where nothing is
-// left in them. One that cannot be read stays as one changed since; a listed
-// name that is none of the copy's ([copyAt]) is left alone. The list goes last,
-// so a removal cut short is finished from it. Where the directory stays, holding
-// what nobody landed or somebody changed, the list then names its directories
-// alone, for the next copy to land around. A damaged list goes for one that was
-// deleted, all of it being a person's. Each is said. It answers 3, nothing
+// DIR by its list alone, under the lock ([copyOurs]): each file that still has the
+// checksum listed, SKILL.md first, so no harness lists half of it, then its
+// directories where nothing is left in them. A file that cannot be read counts as
+// changed; a listed name that is none of the copy's ([copyAt]) is left alone. The
+// list goes last, so a removal cut short is finished from it. Where the directory
+// stays, the list then names, of no version, its directories, for the next copy to
+// land around, and the files changed, for it to set aside; that is said once. A
+// damaged list goes for a deleted one, all of it a person's. It answers 3, nothing
 // removed, where no program here tells a checksum.
-//
-// It is run under the lock of "$k", whose token is "$hln", and asks whether that
-// lock is still its own right before each thing it removes or writes
-// ([copyOurs]): a removal at the bound takes seconds, and one that stood still
-// past the lock's break finds another run's copy under the same name.
 var copyGone = copySums + copyAt + copyOurs + `crgone() ( LC_ALL=C; export LC_ALL; crl=$1` + copyLists + `/$2 crd=$1/$2; ` +
 	`[ -e "$crl" ] || [ -L "$crl" ] || exit 0; crx=1; ` +
 	`if [ -f "$crl" ] && [ ! -L "$crl" ]; then cat "$crl" > /dev/null 2>&1 || ` +
@@ -91,6 +88,7 @@ var copyGone = copySums + copyAt + copyOurs + `crgone() ( LC_ALL=C; export LC_AL
 	`crours; rm -f "$crl"; exit 0; }; ` +
 	`[ -d "$crd" ] && [ ! -L "$crd" ] || { crours; rm -f "$crl"; exit 0; }; ` +
 	`crh=; ! grep -q '^[fx] ' "$crl" || crh=1; [ -z "$crh" ] || [ -n "$crs" ] || exit 3; ` +
+	`[ "$(head -n 1 "$crl")" != 'copy -' ] || crh=; ` +
 	`crours; chmod u+rwx "$crd" 2> /dev/null; cd -P "$crd" 2> /dev/null || ` +
 	`{ echo "crewlet: the copied skill $crd cannot be entered, so it stays" >&2; exit 1; }; cro=$(pwd -P) crf=; ` +
 	`crno() { echo "crewlet: the list of what was copied to $crd names $1, which is no entry of it, so that was left alone" >&2; }; ` +
@@ -99,14 +97,14 @@ var copyGone = copySums + copyAt + copyOurs + `crgone() ( LC_ALL=C; export LC_AL
 	`while IFS= read -r crx; do case $crx in [fx]\ *) ;; *) continue;; esac; crx=${crx#??}; crw=${crx%% *} crx=${crx#* } crr=0; ` +
 	`crat "$crx" || crr=$?; case $crr in 1) continue;; 2) crno "$crx"; continue;; esac; ` +
 	`[ -f "./$crb" ] && [ ! -L "./$crb" ] || continue; { crv=$($crs < "./$crb"); } 2> /dev/null || ` +
-	`{ echo "crewlet: $crd/$crx cannot be read, so it stays as one changed since" >&2; continue; }; ` +
+	`{ [ -z "$crh" ] || echo "crewlet: $crd/$crx cannot be read, so it stays as one changed since" >&2; continue; }; ` +
 	`[ "${crv%% *}" = "$crw" ] || continue; crours; rm -f "./$crb" || crf=1; done < "$crl"; ` +
 	`[ -z "$crf" ] || { echo "crewlet: the copied skill $crd was not taken out whole" >&2; exit 1; }; ` +
 	`grep '^d ' "$crl" | sort -r | while IFS= read -r crx; do crr=0; crat "${crx#d }" || crr=$?; crhas || exit 1; ` +
 	`case $crr in 0) rmdir "./$crb" 2> /dev/null;; 2) crno "${crx#d }";; esac; done; ` +
 	`cd /; crours; if rmdir "$crd" 2> /dev/null; then crours; rm -f "$crl"; exit 0; fi; crn=$k.lockn.$hln; ` +
-	`{ echo 'copy -'; grep '^d ' "$crl" | while IFS= read -r crx; do ! crat "${crx#d }" || [ -L "./$crb" ] || [ ! -d "./$crb" ] || ` +
-	`printf '%s\n' "$crx"; done; echo end; } > "$crn" && { crhas || rm -f "$crn"; crours; mv -f "$crn" "$crl"; } || ` +
+	`{ echo 'copy -'; sed '1d;$d' "$crl" | while IFS= read -r crx; do crw=${crx#??} crr=-f; case $crx in d\ *) crr=-d;; *) crw=${crw#* };; esac; ` +
+	`! crat "$crw" || [ -L "./$crb" ] || [ ! "$crr" "./$crb" ] || printf '%s\n' "$crx"; done; echo end; } > "$crn" && { crhas || rm -f "$crn"; crours; mv -f "$crn" "$crl"; } || ` +
 	`{ echo "crewlet: the list of what is left of the skill copied to $crd was not written" >&2; exit 1; }; ` +
 	`[ -z "$crh" ] || echo "crewlet: $crd holds files that did not come with the skill copied there, or were changed since, so they stay" >&2 ); `
 

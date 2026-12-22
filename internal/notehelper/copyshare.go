@@ -29,8 +29,9 @@ import (
 // and takes a copy out here too, so the protocol is written once). What landed
 // is told by the copy's list ([copyList]) alone, beside the directory too: a
 // directory without one is a person's, whatever it holds. What the list does
-// not name (a skill's script writes beside itself), or what changed since,
-// stays when the copy goes, a [remainder] the next copy lands around.
+// not name (a skill's script writes beside itself) stays when the copy goes, a
+// [remainder] the next copy lands around; so does a file of the copy's that
+// changed since, which the next copy sets aside ([heldCopies.setAside]).
 
 // copyMark is the file in a copy that tells a person what it is, copyMarkText.
 // Nothing reads it.
@@ -49,7 +50,7 @@ const (
 )
 
 // A copyList is what landed at a copy's name: its version sum ([listSum]), ""
-// for a [remainder]'s, and a line for each entry, `d <path>` a directory,
+// for a [remainder]'s, and a line for each entry still there, `d <path>` a directory,
 // `f <SHA-256> <path>` a file and `x <SHA-256> <path>` one that runs, SKILL.md
 // first, so a removal, which goes by it, never leaves a skill listed in part.
 // It is written whole, by a rename under the lock and BEFORE what it names
@@ -278,8 +279,9 @@ func (h *heldCopies) used(name string) (bool, error) {
 // land gives the run the copy built, of list, as name: moved into place whole;
 // of the same version there already, joined, and first finished where a killed
 // landing left it in part; into a [remainder], entry by entry ([heldCopies.fill]).
-// One of another version is taken out first where no live run uses it, so no
-// name is ever listed at two versions, and leaves the run's out where one does.
+// One of another version is taken out first, and a file changed since it landed
+// set aside, where no other live run uses the copy, so no name is ever listed at
+// two versions; where one does, the run's is left out.
 // The entry names the copy before it lands, so no copy of a live run is ever
 // unnamed, and the lock is held throughout, so no two runs land into one
 // directory at once.
@@ -288,8 +290,8 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 		return err
 	}
 	final := filepath.Join(h.dir, name)
-	there, todo, err := h.stands(name, list)
-	if err == nil && there == otherCopy {
+	at, err := h.stands(name, list)
+	if err == nil && (at.there == otherCopy || len(at.changed) > 0) {
 		var used bool
 		if used, err = h.used(name); err != nil {
 			return fmt.Errorf("the runs that use the copy of %s could not be read: %w", name, err)
@@ -298,8 +300,10 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 			return fmt.Errorf("another run in this home uses another version of %s, so this run's was not copied; "+
 				"the next run after it ends gets its own", name)
 		}
-		if err = h.gone(name); err == nil {
-			there, todo, err = h.stands(name, list)
+		if at.there == otherCopy {
+			if err = h.gone(name); err == nil {
+				at, err = h.stands(name, list)
+			}
 		}
 	}
 	if err != nil {
@@ -313,7 +317,7 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 			return err
 		}
 	}
-	switch there {
+	switch at.there {
 	case noCopy:
 		if err = h.writeList(name, list); err != nil {
 			break
@@ -322,7 +326,7 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 			err = errors.Join(err, os.Remove(h.listPath(name)))
 		}
 	case remainder, partCopy:
-		err = h.fill(built, name, list, todo)
+		err = h.fill(built, name, list, at)
 	case otherCopy: // taken out, and there again: not under this lock
 		err = fs.ErrExist
 	}
@@ -340,9 +344,9 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 type standing string
 
 // THE STANDINGS: nothing; the copy whole; what a killed landing of it left,
-// each entry there as it landed; a REMAINDER, what nobody landed in a copy
-// since taken out, whose list names at most the directories it is in; or a
-// copy of another version, one somebody changed being none of its own.
+// each entry there as it landed; a REMAINDER, what stayed as a copy was taken
+// out, whose list, of no version, names the files changed since they landed and
+// the directories what stayed is in; or a copy of another version.
 const (
 	noCopy    standing = "none"
 	wholeCopy standing = "whole"
@@ -351,84 +355,115 @@ const (
 	otherCopy standing = "other"
 )
 
-// stands is what stands at name where list's copy is to land, and the lines
-// still to land there, SKILL.md's last. A person's directory there, or an entry
-// at a place the copy would take that no list names, is its error.
-func (h *heldCopies) stands(name string, list copyList) (standing, []string, error) {
+// A place is what stands at a copy's name: there, how; todo, the lines still to
+// land, SKILL.md's last; and changed, the paths among them where a file a run
+// landed stands changed since, to be set aside first ([heldCopies.setAside]).
+type place struct {
+	there         standing
+	todo, changed []string
+}
+
+// stands is what stands at name where list's copy is to land. A person's
+// directory there, or an entry at a place the copy would take that no list
+// names, or that cannot be read, is its error.
+func (h *heldCopies) stands(name string, list copyList) (place, error) {
 	final := filepath.Join(h.dir, name)
 	info, err := os.Lstat(final)
 	if errors.Is(err, fs.ErrNotExist) {
-		return noCopy, nil, nil
+		return place{there: noCopy}, nil
 	}
 	if err != nil {
-		return "", nil, err
+		return place{}, err
 	}
 	was, err := h.readList(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir():
-		return "", nil, fs.ErrExist
+		return place{}, fs.ErrExist
 	case err != nil:
-		return "", nil, err
+		return place{}, err
 	case was.sum != "" && was.sum != list.sum:
-		return otherCopy, nil, nil
+		return place{there: otherCopy}, nil
 	}
-	var todo, last []string
+	landed := map[string]string{}
+	for _, line := range was.lines {
+		landed[listedPath(line)] = line
+	}
+	at := place{there: partCopy}
+	var last []string
+	add := func(line string) {
+		if listedPath(line) == "SKILL.md" {
+			last = append(last, line)
+		} else {
+			at.todo = append(at.todo, line)
+		}
+	}
 	for _, line := range list.lines {
 		rel := listedPath(line)
 		path := filepath.Join(final, rel)
-		_, err := os.Lstat(path)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && rel == "SKILL.md":
-			last = append(last, line)
+		// ENOTDIR: below a file that is itself to be set aside for a directory.
+		if _, err = os.Lstat(path); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			add(line)
 			continue
-		case errors.Is(err, fs.ErrNotExist):
-			todo = append(todo, line)
-			continue
-		case err != nil:
-			return "", nil, err
 		}
-		now, err := listLine(path, rel)
-		same, landed := err == nil && now == line, slices.Contains(was.lines, line)
+		if err != nil {
+			return place{}, err
+		}
+		now, unread := listLine(path, rel)
+		as := landed[rel]
 		switch {
-		case landed && !same:
-			return otherCopy, nil, nil
-		case !same, !landed && !strings.HasPrefix(line, "d "):
-			return "", nil, fmt.Errorf("the home's skills hold %s, which no run copied there as it stands; "+
+		case unread == nil && now == line && (as == line || strings.HasPrefix(line, "d ")):
+		case unread == nil && now == as && !strings.HasPrefix(as, "d "): // a remainder's, as it landed once
+			return place{there: otherCopy}, nil
+		case as == "" || strings.HasPrefix(as, "d ") || unread != nil || strings.HasPrefix(now, "d "):
+			return place{}, fmt.Errorf("the home's skills hold %s, which no run copied there as it stands; "+
 				"once it is removed the skill is copied again", filepath.Join(name, rel))
+		default:
+			at.changed = append(at.changed, rel)
+			add(line)
 		}
 	}
-	todo = append(todo, last...)
+	at.todo = append(at.todo, last...)
 	switch {
 	case was.sum == "":
-		return remainder, todo, nil
-	case len(todo) == 0:
-		return wholeCopy, nil, nil
+		at.there = remainder
+	case len(at.todo) == 0:
+		at.there = wholeCopy
 	}
-	return partCopy, todo, nil
+	return at, nil
 }
 
-// fill lands todo, entries of built, at name one by one, replacing nothing, its
-// list written first ([copyList]), which goes on naming the directories a
-// remainder's did. A landing that fails and is alive to say so (a name taken
-// half way) takes back what it landed itself, as long as it stands as it
-// landed, and the list is again what it was. Without the lock nothing is
-// undone, the directory being another run's to judge by that list.
-func (h *heldCopies) fill(built, name string, list copyList, todo []string) error {
+// fill lands at.todo, entries of built, at name one by one, replacing nothing,
+// its list written first ([copyList]), which goes on naming what a remainder's
+// did and the copy does not bring, and what somebody changed set aside. A
+// landing that fails and is alive to say so (a name taken half way) takes back
+// what it landed itself, as long as it stands as it landed, and the list is
+// again what it was. Without the lock nothing is undone, the directory being
+// another run's to judge by that list.
+func (h *heldCopies) fill(built, name string, list copyList, at place) error {
 	was, err := h.readList(name)
 	if err != nil {
 		return err
 	}
+	brings := map[string]bool{}
+	for _, line := range list.lines {
+		brings[listedPath(line)] = true
+	}
 	now := copyList{sum: list.sum, lines: slices.Clone(list.lines)}
 	for _, line := range was.lines {
-		if !slices.Contains(now.lines, line) {
+		if !brings[listedPath(line)] {
 			now.lines = append(now.lines, line)
 		}
 	}
 	if err = h.writeList(name, now); err != nil {
 		return err
 	}
+	for _, rel := range at.changed {
+		if err = h.setAside(name, rel, brings); err != nil {
+			return errors.Join(err, h.writeList(name, was))
+		}
+	}
 	final := filepath.Join(h.dir, name)
-	for i, line := range todo {
+	for i, line := range at.todo {
 		rel := listedPath(line)
 		if err = h.ours(); err == nil {
 			err = landEntry(filepath.Join(built, rel), filepath.Join(final, rel))
@@ -437,7 +472,7 @@ func (h *heldCopies) fill(built, name string, list copyList, todo []string) erro
 			continue
 		}
 		if h.ours() == nil {
-			for _, landed := range slices.Backward(todo[:i]) {
+			for _, landed := range slices.Backward(at.todo[:i]) {
 				path := filepath.Join(final, listedPath(landed))
 				if as, lerr := listLine(path, listedPath(landed)); lerr == nil && as == landed {
 					_ = os.Remove(path) // a directory only where nothing else is in it
@@ -446,6 +481,94 @@ func (h *heldCopies) fill(built, name string, list copyList, todo []string) erro
 			err = errors.Join(err, h.writeList(name, was))
 		}
 		return err
+	}
+	return nil
+}
+
+// changedMark, after a copied file's name and before the first digits of the
+// changed text's SHA-256, names what a run changed once it was set aside. No
+// harness reads one: each looks for a SKILL.md by that whole name, and the one
+// that lists loose files too (Kimi Code) for names ending in .md.
+//
+// changedKept is how many of one file stay: a skill whose script keeps its state
+// in a file of its own leaves one a run, so the last eight runs', never a
+// directory that grows for as long as the repository is worked on.
+const (
+	changedMark = ".changed-"
+	changedKept = 8
+)
+
+// setAside moves rel, a file of the copy name changed since it landed, to a name
+// by its text beside it, so the same text is there once however often a run
+// writes it, and removes the oldest past [changedKept]. Longer names are for a
+// text whose first digits another one there shares; brings is the copy's paths.
+func (h *heldCopies) setAside(name, rel string, brings map[string]bool) error {
+	path := filepath.Join(h.dir, name, rel)
+	sum, err := fileSum(path)
+	if err != nil {
+		return err
+	}
+	for n := 8; n <= len(sum); n *= 2 {
+		to := path + changedMark + sum[:n]
+		if err = h.ours(); err != nil {
+			return err
+		}
+		err = landEntry(path, to)
+		if there, unread := fileSum(to); errors.Is(err, fs.ErrExist) && unread == nil && there == sum {
+			err = os.Rename(path, to) // the same text, its time the later one
+		}
+		if err == nil {
+			fmt.Fprintf(&h.said, "%s was changed since it was copied, so it is set aside as %s and the repository's own takes its place\n",
+				path, filepath.Base(to))
+			return h.dropOldest(name, rel, to, brings)
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
+	return fmt.Errorf("%s was changed since it was copied, and could not be set aside: %w", path, err)
+}
+
+// dropOldest removes, of the texts of rel set aside in the copy name, the oldest
+// past [changedKept], never kept, just set aside. One whose text is no longer the
+// one its name gives was edited since: a person's, neither counted nor removed.
+func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) error {
+	path := filepath.Join(h.dir, name, rel)
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	type aside struct {
+		path, digits string
+		at           time.Time
+	}
+	var old []aside
+	for _, e := range entries {
+		digits, ok := strings.CutPrefix(e.Name(), filepath.Base(path)+changedMark)
+		info, unread := e.Info()
+		one := filepath.Join(filepath.Dir(path), e.Name())
+		if !ok || len(digits) < 8 || unread != nil || !info.Mode().IsRegular() || one == kept ||
+			brings[filepath.Join(filepath.Dir(rel), e.Name())] {
+			continue
+		}
+		old = append(old, aside{path: one, digits: digits, at: info.ModTime()})
+	}
+	if len(old) < changedKept { // read none where none can go
+		return nil
+	}
+	old = slices.DeleteFunc(old, func(a aside) bool {
+		sum, unread := fileSum(a.path)
+		return unread != nil || !strings.HasPrefix(sum, a.digits)
+	})
+	slices.SortStableFunc(old, func(a, b aside) int { return a.at.Compare(b.at) })
+	for _, a := range old[:max(len(old)-changedKept+1, 0)] {
+		if err = h.ours(); err != nil {
+			return err
+		}
+		if err = os.Remove(a.path); err != nil {
+			return err
+		}
+		fmt.Fprintf(&h.said, "%s, the oldest of more than %d set aside of that file, was removed\n", a.path, changedKept)
 	}
 	return nil
 }
@@ -601,7 +724,20 @@ func listLine(path, rel string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is no file", path)
 	}
-	f, err := os.Open(path) //nolint:gosec // a copy's own entry
+	sum, err := fileSum(path)
+	if err != nil {
+		return "", err
+	}
+	kind := "f"
+	if info.Mode().Perm()&0o100 != 0 {
+		kind = "x"
+	}
+	return kind + " " + sum + " " + rel, nil
+}
+
+// fileSum is the SHA-256 of the file at path, in hex.
+func fileSum(path string) (string, error) {
+	f, err := os.Open(path) //nolint:gosec // an entry of a copy, or one beside it
 	if err != nil {
 		return "", err
 	}
@@ -610,11 +746,7 @@ func listLine(path, rel string) (string, error) {
 	if _, err = io.Copy(text, f); err != nil {
 		return "", err
 	}
-	kind := "f"
-	if info.Mode().Perm()&0o100 != 0 {
-		kind = "x"
-	}
-	return fmt.Sprintf("%s %x %s", kind, text.Sum(nil), rel), nil
+	return hex.EncodeToString(text.Sum(nil)), nil
 }
 
 // keepCopies adds records to the run's [copyRecords].
@@ -728,7 +860,7 @@ func (h *heldCopies) takeBack(state, staging string, said *skips) error {
 // as it was and landed ([heldCopies.land]).
 func (h *heldCopies) retake(r copyRecord, staging string) error {
 	built := filepath.Join(staging, r.Name)
-	if there, _, err := h.stands(r.Name, r.list()); err == nil && there == wholeCopy {
+	if at, err := h.stands(r.Name, r.list()); err == nil && at.there == wholeCopy {
 		h.names = append(h.names, r.Name)
 		return h.write()
 	}

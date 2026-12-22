@@ -210,8 +210,8 @@ func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
 		if err = held.writeList("repo:s", listed); err != nil {
 			t.Fatal(err)
 		}
-		if there, _, err := held.stands("repo:s", list); err == nil || !strings.Contains(err.Error(), "which no run copied there") {
-			t.Errorf("with %q listed the copy stands as %q (%v), want a name taken", listed.lines, there, err)
+		if at, err := held.stands("repo:s", list); err == nil || !strings.Contains(err.Error(), "which no run copied there") {
+			t.Errorf("with %q listed the copy stands as %q (%v), want a name taken", listed.lines, at.there, err)
 		}
 	}
 }

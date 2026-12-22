@@ -320,42 +320,60 @@ func TestAFileSomebodyPutInASharedCopyStays(t *testing.T) {
 	}
 }
 
-// A LANDED FILE SOMEBODY CHANGED STAYS, AND NEVER KEEPS THE SKILL AWAY IN
-// SILENCE: the rest of the copy goes, each launch after it leaves the skill
-// out, naming the file and saying that the skill is back once it is gone, and
-// then it is.
+// asideName is what a file changed to text is set aside as, beside it.
+func asideName(file, text string) string {
+	return fmt.Sprintf("%s.changed-%x", file, sha256.Sum256([]byte(text)))[:len(file)+len(".changed-")+8]
+}
+
+// A SKILL'S FILE A RUN CHANGED IS SET ASIDE, AND THE REPOSITORY'S OWN IS USED
+// AGAIN: it stays as it is when the copy goes, and the next copy, of the same
+// version or another, moves it aside and lands whole, saying so that once.
+// SKILL.md is a file as any other. The runs after it land around what was set
+// aside, which no list names. While a live run uses the changed copy another run
+// goes without, as [TestASharedCopySomebodyChangedIsNotJoined] has it.
 //
-// Mutations, each red: take a file out whatever it holds; land over it; leave
-// the file's name out of what is said.
-func TestAFileChangedInASharedCopyStaysAndIsNamed(t *testing.T) {
+// Mutations, each red: leave the skill out for a changed file; land over it; have
+// the list a copy leaves name its directories alone; say it at every launch.
+func TestAFileARunChangedIsSetAsideAndTheRepositorysOwnUsedAgain(t *testing.T) {
 	t.Parallel()
-	shared, runs := copyRuns(t, "ONE", "TWO")
-	copied := shared + "/repo:s"
-	runs[0].start(t)
-	putAt(t, copied+"/sub/data", "CHANGED")
-	if said := runs[0].end(t); !strings.Contains(said, copied+" holds files") || !strings.Contains(said, "changed since") {
-		t.Errorf("the run's end said %q, want what stays named", said)
-	}
-	stays := map[string]string{"sub/data": "CHANGED"}
-	for i, r := range []copyRun{runs[0], runs[1], runs[0]} {
-		if got := copyTree(t, copied); !maps.Equal(got, stays) {
-			t.Fatalf("before launch %d the directory holds %q, want the changed file alone", i, got)
+	for _, file := range []string{"SKILL.md", "sub/data"} {
+		for _, next := range []string{"ONE", "TWO"} {
+			t.Run(file+" before "+next, func(t *testing.T) {
+				t.Parallel()
+				shared, runs := copyRuns(t, "ONE", next)
+				copied, aside := shared+"/repo:s", asideName(file, "CHANGED")
+				runs[0].start(t)
+				putAt(t, copied+"/"+file, "CHANGED")
+				if said := runs[0].end(t); strings.Count(said, copied+" holds files") != 1 || !strings.Contains(said, "changed since") {
+					t.Errorf("the run's end said %q, want what stays named", said)
+				}
+				if said := runs[0].end(t); said != "" {
+					t.Errorf("a second end said %q", said)
+				}
+				if got := copyTree(t, copied); !maps.Equal(got, map[string]string{file: "CHANGED"}) {
+					t.Fatalf("between the runs the directory holds %q, want the changed file alone", got)
+				}
+				for i := range 3 {
+					said := runs[1].start(t)
+					if i == 0 && (strings.Count(said, "\n") != 1 || !strings.Contains(said, copied+"/"+file+" was changed since it was copied") ||
+						!strings.Contains(said, aside)) || i > 0 && said != "" {
+						t.Errorf("launch %d said %q, want the file set aside said by the first alone", i, said)
+					}
+					got := copyTree(t, copied)
+					if len(got) != 5 || got[aside] != "CHANGED" || got["sub/data"] != next || got["notes"] != next ||
+						!strings.HasSuffix(got["SKILL.md"], "\n"+next+"\n") {
+						t.Errorf("launch %d: the copy holds %q, want it whole beside %s", i, got, aside)
+					}
+					if list := readAt(shared + copyLists + "/repo:s"); strings.Contains(list, ".changed-") {
+						t.Errorf("launch %d: the list names what was set aside: %q", i, list)
+					}
+					runs[1].end(t)
+					if got := copyTree(t, copied); !maps.Equal(got, map[string]string{aside: "CHANGED"}) {
+						t.Errorf("after run %d the directory holds %q, want what was set aside alone", i, got)
+					}
+				}
+			})
 		}
-		said := r.start(t)
-		if !strings.Contains(said, "hold repo:s/sub/data, ") || !strings.Contains(said, "once it is removed the skill is copied again") {
-			t.Errorf("launch %d said %q, want the file named and how the skill comes back", i, said)
-		}
-		r.end(t)
-	}
-	if err := os.Remove(copied + "/sub/data"); err != nil {
-		t.Fatal(err)
-	}
-	if said := runs[1].start(t); said != "" || readAt(copied+"/sub/data") != "TWO" || !strings.HasSuffix(readAt(copied+"/SKILL.md"), "TWO\n") {
-		t.Errorf("once the file is gone the launch said %q and the directory holds %q", said, copyTree(t, copied))
-	}
-	runs[1].end(t)
-	if left := sharedCopiesLeft(t, shared); len(left) != 0 {
-		t.Errorf("after the last run's end %q are left", left)
 	}
 }
 
