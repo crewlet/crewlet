@@ -153,10 +153,7 @@ export function Backups({ domain }: { domain?: string }) {
         loading={backups.loading && !backups.data}
       >
         {backups.data ? (
-          <BackupRecord
-            answer={backups.data}
-            owner={retention.data?.backup_owner}
-          />
+          <BackupRecord answer={backups.data} owner={retention.data?.backup_owner} />
         ) : (
           <Skeleton variant="text" rows={4} label="Loading the backups" />
         )}

@@ -503,9 +503,9 @@ test("a node with a schedule takes one with no directory named", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Take backup" }));
   await settle();
   expect(calls).toEqual(["POST /backup"]);
-  expect((await screen.findAllByText(new RegExp(`${own}: 2\\.0 KiB in 4s`))).length).toBeGreaterThan(
-    0,
-  );
+  expect(
+    (await screen.findAllByText(new RegExp(`${own}: 2\\.0 KiB in 4s`))).length,
+  ).toBeGreaterThan(0);
 });
 
 // WITH NO SCHEDULE SOMEBODY HAS TO SAY WHERE, as before: the engine has nowhere of
