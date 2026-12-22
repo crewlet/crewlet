@@ -264,6 +264,66 @@ func TestALookForDeadRunsSkillsTakesOnlyThose(t *testing.T) {
 	}
 }
 
+// A SKILL TAKEN BACK IS SAID TO HOLD AN EDIT ONLY WHERE SOMEBODY MADE ONE, by the
+// clear of the box it was killed in and by another box's look: a launch writes
+// its skill past its hold, so one killed before its script began leaves the file
+// newer than its entry, its text its own. An edit is said once, with what the
+// file became. With no program for a SHA-256 the time decides alone.
+//
+// Mutations, each red: judge by the time alone; say no skill's edit; say a
+// removed skill is given back; count every text as the launch's where no
+// program tells one.
+func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
+	t.Parallel()
+	const name, text = "crewlet:deploy", "deploy\n"
+	for title, tc := range map[string]struct {
+		own, now string // what the person had before, and what the skill reads as it is taken back
+		sumless  bool
+		became   string // "" where nothing is said
+	}{
+		"as its launch wrote it":                    {now: text},
+		"as its launch wrote it, over a person's":   {own: "own\n", now: text},
+		"edited since":                              {now: "since\n", became: "removed, as there was none before that run"},
+		"edited since, over a person's":             {own: "own\n", now: "since\n", became: "given back as it was before that run"},
+		"as its launch wrote it, no program to say": {now: text, sumless: true, became: "removed, as there was none before that run"},
+	} {
+		for _, by := range []string{"its box's clear", "another box's look"} {
+			t.Run(title+"/"+by, func(t *testing.T) {
+				t.Parallel()
+				shared, boxes, paths := skillBoxes(t)
+				file := filepath.Join(shared, name, "SKILL.md")
+				if tc.own != "" {
+					putAt(t, file, tc.own)
+				}
+				writeMuseSkill(t, boxes[0], paths[0], name, text)
+				lapse(t, file+heldShared+".d/*")
+				putAt(t, file, tc.now)
+				i, script := 1, dropDeadSkills(paths[1].MuseSkills())
+				if by == "its box's clear" {
+					i, script = 0, "che=1; "+releaseRunSkills(paths[0].MuseSkills(), paths[0].MuseSkillHeld, paths[0])
+				}
+				if tc.sumless {
+					if script = strings.ReplaceAll(script, copySums, "crs=; "); strings.Contains(script, "sha256sum") {
+						t.Fatal("the script looks for the program some other way, so this case shows nothing")
+					}
+				}
+				want := ""
+				if tc.became != "" {
+					want = "crewlet: " + paths[i].MuseSkills() + "/" + name + "/SKILL.md changed after the run that held it was last seen alive, and is " +
+						tc.became + ": an edit made to it since is gone, so make it again\n"
+				}
+				res, err := boxes[i].Exec(t.Context(), script, sandbox.ExecOptions{})
+				if err != nil || res.ExitCode != 0 || res.Stdout+res.Stderr != want {
+					t.Errorf("it ended %d (%v), saying %q, want 0 and %q", res.ExitCode, err, res.Stdout+res.Stderr, want)
+				}
+				if got := readAt(file); got != tc.own {
+					t.Errorf("the skill reads %q past it, want what stood there before the run, %q", got, tc.own)
+				}
+			})
+		}
+	}
+}
+
 // THE PERSON'S OWN STAYS HELD WHERE IT COULD NOT GO BACK: a look, or a launch
 // taking over a dead run's skill, that fails as it writes the person's own back
 // has dropped the dead run's entry by then; the next launch still holds and

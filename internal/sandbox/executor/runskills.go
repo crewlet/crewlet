@@ -207,6 +207,14 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 // bytes.
 const sameFile = `hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; `
 
+// skillWrote is the shell function `hwrote ENTRY`, whether "$t" still reads as
+// the launch whose entry it is wrote it, by the SHA-256 on its fourth line
+// ([holdRunSkills]). Not known for so where no program here tells one: the
+// file's time then decides alone, an edit said that may be none over one lost
+// unsaid.
+const skillWrote = `hwrote() { hws=; { read -r hwr && read -r hwr && read -r hwr && read -r hws; } < "$1" || :; [ -n "$hws" ] && ` +
+	`hwr=$(` + copySums + `[ -n "$crs" ] && $crs < "$t" 2> /dev/null) && [ "${hwr%% *}" = "$hws" ]; }; `
+
 // skillUnheld is the shell failing the hold of the skill file "$l" names.
 const skillUnheld = `echo "crewlet: $l was not held: its directory takes no new file" >&2; exit 1`
 

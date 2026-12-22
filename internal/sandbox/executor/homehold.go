@@ -191,24 +191,30 @@ func heldOurs(failed string) string {
 // as live, said on the error stream.
 func heldReap() string {
 	return heldReapBy(fmt.Sprintf(`if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
-		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `, heldToken))
+		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `, heldToken), `[ "$t" -nt "$f" ]`)
 }
 
 // heldLeaseReap is [heldReap] with the lease alone deciding. A killed run's
 // token record stands while its box is kept, and a skill's hold refuses others
 // ([skillJudge]), who can't wait for that. THE PRICE: a run whose machine slept
-// past the lease may lose its hold to another launch before its next touch.
-func heldLeaseReap() string { return heldReapBy("") }
+// past the lease may lose its hold to another launch before its next touch. A
+// file that still reads as the launch wrote it was edited by nobody
+// ([skillWrote]): a launch writes past its hold, so one killed before its
+// script first touches the entry leaves the file newer.
+func heldLeaseReap() string {
+	return skillWrote + heldReapBy("", `[ "$t" -nt "$f" ] && ! hwrote "$f"`)
+}
 
-// heldReapBy is [heldReap], proof what proves an entry live beside its lease.
-func heldReapBy(proof string) string {
+// heldReapBy is [heldReap], proof what proves an entry live beside its lease,
+// edited whether "$t" was changed since the entry "$f"'s holder was last alive.
+func heldReapBy(proof, edited string) string {
 	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r= hed=1; for f in "$k.d"/*; do `+
-		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; [ "$t" -nt "$f" ] || hed=; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
+		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; %[6]s || hed=; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; %[1]s`+
 		`%[5]s; `+
 		`case $hra in ''|*[!0-9]*) echo "crewlet: no time of $f could be read, so its holder is kept as live" >&2; `+
 		`b=1; continue;; esac; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
-		`%[3]s; r=1; done`, proof, heldLapseSeconds, removeAny(`"$f"`), heldAge, heldTime(`"$f"`))
+		`%[3]s; r=1; done`, proof, heldLapseSeconds, removeAny(`"$f"`), heldAge, heldTime(`"$f"`), edited)
 }
 
 // heldTime is the shell setting hra to when the file the shell word names was
@@ -242,16 +248,16 @@ const heldCopy = heldMode + `hcopy() { cp "$1" "$2" || return 1; hmode "$1"; [ -
 // heldKeeps is what [heldBack] answers where the person's own is still held.
 const heldKeeps = "4"
 
-// heldEdited is the shell function `hedited NAMED` saying that a file given back
-// after a run that died holding it had changed since that run's last sign of
-// life, its entry's last touch ([heldReap] sets hed): a person may have edited
-// it, and nothing else would tell them their edit went. Said by the clear of a
+// heldEdited is the shell function `hedited NAMED BECAME` saying that a file put
+// back after a run that died holding it had changed since that run's last sign of
+// life, its entry's last touch ([heldReap] sets hed), and what it became: a person
+// may have edited it, and nothing else would tell them. Said by the clear of a
 // killed run (che set, [Runner.ClearArtifacts]) and by whoever drops a dead
 // holder (r); a run that ends puts its own back unsaid, as its harness may have
 // written the file last. A harness's write in a killed run's last minute reads
 // as one, so the words claim no more than they know. Nothing of the file is said.
 const heldEdited = `hedited() { [ -z "${hed-}" ] || [ -z "${che-}${r-}" ] || ` +
-	`echo "crewlet: $1 changed after the run that held it was last seen alive, and is given back as it was before that run: ` +
+	`echo "crewlet: $1 changed after the run that held it was last seen alive, and is $2: ` +
 	`an edit made to it since is gone, so make it again" >&2; }; `
 
 // heldBack is the shell function `hback FILE COPY NONE NAMED` giving FILE back
@@ -265,10 +271,10 @@ const heldEdited = `hedited() { [ -z "${hed-}" ] || [ -z "${che-}${r-}" ] || ` +
 // as the words ask FILE to be, so giving it back closes nothing again. Any
 // other failure is said and fails.
 var heldBack = heldEdited + `hback() { if ` + liveFileOnly(`"$1"`) + ` 2> /dev/null; then if [ -e "$3" ]; then ` +
-	`rm -f "$1" 2> /dev/null && { hedited "$4"; return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
+	`rm -f "$1" 2> /dev/null && { hedited "$4" "removed, as there was none before that run"; return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
 	`hmode "$2"; hbm=$hmo; hmode "$1"; hbs=; hbc=$(od -An -v -tx1 "$2") && hbo=$(od -An -v -tx1 "$1" 2> /dev/null) && ` +
 	`[ "$hbo" = "$hbc" ] && hbs=1; { [ -n "$hbs" ] || cat "$2" > "$1"; } 2> /dev/null && ` +
-	`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || chmod "$hbm" "$1" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; [ -n "$hbs" ] || hedited "$4"; return 0; }; ` +
+	`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || chmod "$hbm" "$1" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; [ -n "$hbs" ] || hedited "$4" "given back as it was before that run"; return 0; }; ` +
 	`if [ -f "$1" ] && [ ! -w "$1" ]; then echo "crewlet: $4 was not put back: it changed under a run and is read-only. ` +
 	`Make it writable (chmod u+w) for the next launch to put your own back from $2, or delete $2 to keep the file as it is" >&2; ` +
 	`chmod u+w "$2" 2> /dev/null; return ` + heldKeeps + `; fi; fi; fi; echo "crewlet: $4 was not put back from $2" >&2; return 1; }; `
