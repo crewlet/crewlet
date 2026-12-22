@@ -477,7 +477,7 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator | `node_status.<node>` | 7,346 bytes |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open | `node_status.<node>` | 11,273 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
 | one model entry | `model_status.<node>.<entry>` | 16,342 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | the node's growth signals | `growth_status.<node>` | 15,230 bytes |

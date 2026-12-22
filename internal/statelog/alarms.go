@@ -609,8 +609,9 @@ type Reading struct {
 	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
 	// ...Seat is the seat using the most of its own bound and ...SeatUsed how
 	// much of it, 1 being all. ...Unread is how many of their records do not read
-	// and ...UnreadSeat the seat of the first. As the maintenance duty's holder
-	// last read them: zero on every other node.
+	// and ...UnreadSeat the seat of the first. ...MissingKey is a keyring key some
+	// of it is sealed under that no node says it holds. As the maintenance duty's
+	// holder last read them: zero on every other node.
 	HarnessMemoryWaits                        int
 	HarnessMemoryBytes, HarnessMemoryMaxBytes int64
 	HarnessMemoryOldest                       time.Duration
@@ -618,6 +619,7 @@ type Reading struct {
 	HarnessMemorySeatUsed                     float64
 	HarnessMemoryUnread                       int
 	HarnessMemoryUnreadSeat                   string
+	HarnessMemoryMissingKey                   string
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
@@ -1866,22 +1868,28 @@ var table = []rule{
 				return fmt.Sprintf("%d record(s) of harness memory waiting to be applied cannot be read, the "+
 					"first of seat %s", r.HarnessMemoryUnread, r.HarnessMemoryUnreadSeat), true
 			}
+			missing := ""
+			if r.HarnessMemoryMissingKey != "" {
+				missing = fmt.Sprintf(". Some of it is sealed under key %q, which no node says it holds",
+					r.HarnessMemoryMissingKey)
+			}
 			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
-					"company's %s, and seat %s uses %.0f%% of its own bound",
+					"company's %s, and seat %s uses %.0f%% of its own bound%s",
 					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
-					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed),
+					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
 				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
 					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
 		},
 		remedy: "The `harness_memory_still_waits` lines name each seat and why. An upgrade left " +
 			"unfinished: finish it, since nothing is applied while a node reads records older than " +
-			"these. A key it is sealed under that is on some nodes only, or on none: give every node the " +
-			"same `secrets.keys`, that key among them. An executor log that refuses writes has an alarm of " +
+			"these. A key it is sealed under that no node holds, which this alarm names: put it back in " +
+			"`secrets.keys`, the same on every node. An executor log that refuses writes has an alarm of " +
 			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
 			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
-			"is refused and named on that run. What still waits after 29 days is dropped, and the seat's Memory " +
-			"page names its files, or only counts them where no node could open it. A record that cannot be " +
+			"is refused and named on that run. What still waits after 29 days is dropped, and so is, after a day " +
+			"and once either bound is reached, what no live node can open. The seat's Memory page names " +
+			"its files, or only counts them where no node could open it. A record that cannot be " +
 			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
 			"the object store. " +
 			"With no data node running nothing raises this alarm, since a data node's reading does.",
