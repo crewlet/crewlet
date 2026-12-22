@@ -361,3 +361,92 @@ func TestAFullQueueDroppedIsStillReadAfterAsManyTakes(t *testing.T) {
 		t.Errorf("one take more and the set names %d takes, want the newest %d", len(got), executorkeep.HarnessLeftOutTakes)
 	}
 }
+
+// A TURN LOSES NOTHING TO AN EARLIER ONE APPLIED AFTER IT, as one passed for want of
+// its key is once that returns: every file and entry the later one wrote or removed
+// stands as it left it, whether it had waited too or not, and the earlier one's files
+// that the later left alone land. What the earlier lost is named on it.
+//
+// Mutations, each red: judge the earlier one as in order; write a file kept whole
+// over what changed it.
+func TestATurnLosesNothingToAnEarlierOneAppliedAfterIt(t *testing.T) {
+	t.Parallel()
+	const db = "memory/state.sqlite"
+	given := saidLines("given", "given")
+	whole := func(base, captured *string) func(*testing.T, *executordomain.SessionStore) executorkeep.FileChange {
+		return func(*testing.T, *executordomain.SessionStore) executorkeep.FileChange {
+			return memory("memory/a.md", base, captured)
+		}
+	}
+	lines := func(base, captured *string) func(*testing.T, *executordomain.SessionStore) executorkeep.FileChange {
+		return func(*testing.T, *executordomain.SessionStore) executorkeep.FileChange {
+			return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, base, captured)
+		}
+	}
+	database := func(base, size int) func(*testing.T, *executordomain.SessionStore) executorkeep.FileChange {
+		return func(t *testing.T, objects *executordomain.SessionStore) executorkeep.FileChange {
+			f := storeChange(db, storeBytes(size), sealStore(t, objects, db, storeBytes(size)))
+			if base > 0 {
+				f.Base = storeBase(storeBytes(base))
+			}
+			return f
+		}
+	}
+	for name, c := range map[string]struct {
+		base, earlier, later func(*testing.T, *executordomain.SessionStore) executorkeep.FileChange
+		named                bool
+	}{
+		"a file both rewrote":                 {whole(nil, some("given")), whole(some("given"), some("earlier")), whole(some("given"), some("later")), true},
+		"a file the earlier removed":          {whole(nil, some("given")), whole(some("given"), nil), whole(some("given"), some("later")), true},
+		"a file the later removed":            {whole(nil, some("given")), whole(some("given"), some("earlier")), whole(some("given"), nil), true},
+		"a file both made":                    {nil, whole(nil, some("earlier")), whole(nil, some("later")), true},
+		"an entry both rewrote":               {lines(nil, given), lines(given, saidLines("earlier", "given")), lines(given, saidLines("later", "given")), true},
+		"an entry the earlier removed":        {lines(nil, given), lines(given, saidLines("", "given")), lines(given, saidLines("later", "given")), true},
+		"an entry the later removed":          {lines(nil, given), lines(given, saidLines("earlier", "given")), lines(given, saidLines("", "given")), true},
+		"an index the earlier removed":        {lines(nil, given), lines(given, nil), lines(given, saidLines("later", "later")), true},
+		"a database both changed":             {database(0, 1<<10), database(1<<10, 2<<10), database(1<<10, 3<<10), true},
+		"a database the later made anew":      {nil, database(0, 2<<10), database(0, 3<<10), true},
+		"an entry each made, by its own name": {nil, lines(nil, saidLines("earlier", "")), lines(nil, saidLines("", "later")), false},
+	} {
+		for _, waited := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, the later waited %v", name, waited), func(t *testing.T) {
+				t.Parallel()
+				n := newWriteNode(t, openExecutorLog(t), "node-a")
+				objects, _ := sessionStore(t, "k1")
+				w := harnessWriter(t, n, objects)
+				if c.base != nil {
+					applyTurn(t, w, turnOf(newTurnID(), c.base(t, objects)))
+				}
+				taken := takenNow(t, n)
+				free := memory("memory/free.md", nil, some("the earlier's own"))
+				earlier := filedAt(turnOf(newTurnID(), c.earlier(t, objects), free), taken)
+				changed := c.later(t, objects)
+				later := turnOf(newTurnID(), changed)
+				if waited {
+					later = filedAt(later, taken.Add(time.Microsecond))
+				}
+				applyTurn(t, w, later)
+				kept, held := fileIn(harnessSet(t, n), changed.Path)
+
+				res := applyTurn(t, w, earlier)
+				set := harnessSet(t, n)
+				got, still := fileIn(set, changed.Path)
+				if c.named && (still != held || got.Digest != kept.Digest) {
+					t.Errorf("the later turn left %q (held %v), and the earlier one after it %q (held %v)", kept.Content,
+						held, got.Content, still)
+				}
+				if !c.named && got.Content != *saidLines("earlier", "later") && got.Content != "- [b](b.md) — later\n- [a](a.md) — earlier\n" {
+					t.Errorf("the index holds %q, want each turn's own line", got.Content)
+				}
+				if own, _ := fileIn(set, free.Path); own.Content != "the earlier's own" {
+					t.Errorf("the earlier turn's own file holds %q, want it applied", own.Content)
+				}
+				if named := slices.ContainsFunc(res.LeftOut.Files, func(f executorkeep.LeftOut) bool {
+					return f.Path == changed.Path && f.Why == executorkeep.LeftChangedMeanwhile
+				}); named != c.named {
+					t.Errorf("the earlier apply left out %+v; want %s named: %v", res.LeftOut.Files, changed.Path, c.named)
+				}
+			})
+		}
+	}
+}
