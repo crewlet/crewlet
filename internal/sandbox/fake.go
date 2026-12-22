@@ -1041,8 +1041,9 @@ type FakeRunner struct {
 	Thread ThreadTraits
 
 	// Memory, when set, is the harness memory a read takes of a job's box
-	// ([FakeRunner.TakeMemory]); unset, a take finds nothing.
-	Memory func(ctx context.Context, box Sandbox) MemoryTake
+	// ([FakeRunner.TakeMemory]), keeping its stores in room; unset, the
+	// harness carries no memory.
+	Memory func(ctx context.Context, box Sandbox, room MemoryRoom) MemoryTake
 
 	// Fresh is what [FakeRunner.StartsFresh] answers: the harness this fake
 	// stands in for continues no earlier session. Set it before the first
@@ -1478,11 +1479,24 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 
 // TakeMemory is [FakeRunner.Memory]'s take of box, or nothing where it is
 // unset ([MemoryTaker]).
-func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string) (MemoryTake, error) {
+func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, room MemoryRoom) (MemoryTake, error) {
 	if r.Memory == nil {
 		return MemoryTake{}, nil
 	}
-	return r.Memory(ctx, box), nil
+	return r.Memory(ctx, box, room), nil
+}
+
+// FakeMemoryPlace is the one directory a [FakeRunner] with Memory keeps the
+// seat's memory in.
+const FakeMemoryPlace = "memory"
+
+// MemoryPlaces is [FakeMemoryPlace] for a harness whose memory is carried
+// ([FakeRunner.Memory]), and nothing for one that has none ([MemoryTaker]).
+func (r *FakeRunner) MemoryPlaces() []string {
+	if r.Memory == nil {
+		return nil
+	}
+	return []string{FakeMemoryPlace}
 }
 
 // Poll reports the job ended once [FakeRunner.Finish] has been called — or,

@@ -7029,8 +7029,7 @@ resolving to them that the revision touched, sorted, at most 32 and 1 KiB, and
 path owner again by name drops them. A card's face carries the same where that
 ask waits, was answered by their review or ended with the change. Each
 revision's `facts` carry `measured_at`, when its home read them by its own
-clock, to the microsecond. Facts and asks recorded before this build carry
-none of these, nor does an older data node's answer.
+clock, to the microsecond.
 
 `?part=finding_paths` on `GET /gitlet/repos/{name}/changes/{n}` answers
 `finding_paths`: the change's findings counted by `path`, `state` and
@@ -7483,14 +7482,14 @@ own), on every page, empty for none.
     { "harness": "claude-code",
       "files": [
         { "path": "memory/release.md", "kind": "memory", "format": "whole_file",
-          "size": 412, "written_by": "engine", "written_at": "2026-12-14T09:12:03Z",
+          "size": 412, "binary": false, "written_by": "engine", "written_at": "2026-12-14T09:12:03Z",
           "entries": [
             { "key": "", "turn_id": "<turn>",
               "read": { "authors": [ { "kind": "agent", "seat": "cto" } ],
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
       "left_out": { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered" } ],
+                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null } ],
                     "more": 0 } }
   ],
   "vendor_kept": [],
@@ -7502,7 +7501,8 @@ own), on every page, empty for none.
 A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
 next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
-how its harness's entries are split. A skill's file names its directory
+how its harness's entries are split; `binary` marks a
+database its harness keeps, carried whole and never shown as text. A skill's file names its directory
 (`skill`) and the files a delete of that skill takes its record out of
 (`skill_records`, unless another kept skill carries its name; absent for a
 skill its harness does not load, such as an archived one). Each entry names its `key` in that format
@@ -7516,8 +7516,13 @@ harness's `left_out` is what its newest apply left out, kept on the log beside
 its files so it outlives the run (`null` where it left nothing out): the turn
 whose take it was, when it was applied, each file with why (the reasons are
 [the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
-newer build's is sent as it came) and how many `more`. No text: one file's is
-the next route.
+newer build's is sent as it came), its `size` in bytes for a database, a file
+`changed_meanwhile` or an `other_key` directory (null for any other, and for a file the run emptied), and how many `more`. The `size` is
+the file's in the box, with its write-ahead log's, for `store_refused` and
+`still_running`; the stored copy's for `not_restored`; the turn's copy for
+`changed_meanwhile`, or the copy that stands where the turn removed it; the disk space all in the
+directory takes for `other_key`; and the rebuilt copy's for any other reason. No text: one
+file's is the next route.
 
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 
@@ -7555,7 +7560,9 @@ crosses it ends on a character boundary, the parts after it are counted in
 reader may ask for less with `parts_bytes` (never more): the assistant's read
 asks for 4 KiB, the file's opening, so what it is sent arrives whole in the
 16 KiB its model reads of a step, which reads the answer encoded once more.
-A file kept
+A database
+(`file.binary`) answers one part of no text, naming the turn that wrote it. Any
+other file kept
 in the object store is opened on the node that answers; one that no longer
 opens (gone, or sealed under a key this node lacks) or a node with no object
 store answers `parts: []` and `unreadable`, the engine's sentence of why, never
@@ -7683,8 +7690,7 @@ page handed out. Also served as the `executor_sessions` query.
 - **`kept`** says the row still names a session's object, of `object_bytes`
   sealed. A row naming none is an ending alone, for one of four reasons its
   transcript's `why` and its `not_continuable` say: its turn captured nothing
-  (yet, while it runs); its newest capture was not kept and none before it was
-  (or an end an earlier engine version recorded took the older one off the row);
+  (yet, while it runs); its newest capture was not kept and none before it was;
   a run [ran out of context](../concepts/conversation-sessions.md#a-session-that-ran-out-of-context-is-retired)
   in its session, which retired it; or the seat's session budget
   (`turn_engine.conversation_session.max_bytes_per_seat`) released its object for

@@ -513,7 +513,7 @@ func harnessProvenance() executorkeep.TurnProvenance {
 // harnessLeftOuts is what an apply left out, a file named and one counted.
 func harnessLeftOuts() executorkeep.LeftOuts {
 	return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/big.md",
-		Why: executorkeep.LeftTooLarge}}, More: 1}
+		Why: executorkeep.LeftStoreRefused, Size: 8 << 10}}, More: 1}
 }
 
 // harnessFileOf is one harness file with every field set, so a field the
@@ -522,7 +522,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		Executable: true, Unloaded: true, KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, Unloaded: true, Binary: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -550,8 +550,10 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
 			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
-			Unloaded: true}},
-		LeftOut: harnessLeftOuts()}
+			Unloaded: true, Binary: true, StateFile: true}},
+		LeftOut: harnessLeftOuts(),
+		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
+		Unless:  "op-final"}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -581,7 +583,7 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
 	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
-		RecordsKept: []string{"skills/.usage.json"}}
+		RecordsKept: []string{"skills/.usage.json"}, Yielded: true}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,

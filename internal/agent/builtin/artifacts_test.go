@@ -634,6 +634,38 @@ func TestABuildIsPublishedFromTheBoxThroughAnUpload(t *testing.T) {
 	}
 }
 
+// A PATH IN THE BOX COUNTS FROM ITS WORKSPACE, whatever directory the run works
+// in, and an absolute one is that path where it lies in the workspace; one
+// outside it, a sibling whose name the workspace's opens included, is refused.
+//
+// Mutation: refuse every absolute path, and this is red.
+func TestABoxsPathIsTakenAbsoluteInsideItsWorkspace(t *testing.T) {
+	t.Parallel()
+	box := &fakeBox{files: map[string]string{"web/dist/app.js": "console.log(1)"}}
+	for raw, inside := range map[string]bool{
+		"web/dist":                                  true,
+		"./web/dist/":                               true,
+		"/home/user/workspace/web/dist":             true,
+		"/home/user/workspace/web/../web/dist/":     true,
+		"/home/user/workspace-old/web/dist":         false,
+		"/home/user/workspace/../workspace-old/web": false,
+		"/home/user":                                false,
+		"/etc":                                      false,
+		"../workspace-old/web/dist":                 false,
+	} {
+		r := newArtifactRig(t, artifactChart{}, requesters{}, func(d *builtin.ArtifactDeps) { d.Boxes = boxes{box: box} })
+		h := r.f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", "<p>old</p>"})
+		got := r.call(t, turnFor(t, "agent-cto"), builtin.PublishArtifactTool, map[string]any{
+			"artifact": h.ID.String(), "base_version": 1, "source": map[string]any{"sandbox": raw}})
+		if got.Failed == inside || !inside && !strings.Contains(got.Output, "is not a path inside your workspace") {
+			t.Errorf("a build at %q answered failed=%v: %s", raw, got.Failed, got.Output)
+		}
+		if inside && string(r.f.transfers["upload-1/app.js"]) != "console.log(1)" {
+			t.Errorf("a build at %q published %v", raw, r.f.transfers)
+		}
+	}
+}
+
 // askedBoxes is a node's box source that counts what asks it for a box.
 type askedBoxes struct {
 	boxes

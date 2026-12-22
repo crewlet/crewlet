@@ -287,6 +287,11 @@ type HarnessPut struct {
 	// ([HarnessFile.Unloaded]). Stamped [harnessUnloadedVersion].
 	Unloaded bool `json:"unloaded,omitempty"`
 
+	// Binary is whether it is a store its harness's row declares, kept whole
+	// in its object and never inline ([HarnessFile.Binary]). Stamped
+	// [harnessBinaryVersion].
+	Binary bool `json:"binary,omitempty"`
+
 	// Content is the file inline; empty where Object names it.
 	Content string `json:"content,omitempty"`
 

@@ -31,13 +31,12 @@ const RecordVersion = CarrierGrantsVersion
 // routing beside its actor, beside none on the merge queue's ejection and a
 // close it could not make, and on an open, a reopen, a push's entry, a merge and
 // an enqueue. The applier keeps it as working_for on code_revisions,
-// code_pushes and code_queue; a record below it keeps none, whatever it holds
-// ([keptCarrier]).
+// code_pushes and code_queue.
 const WorkingForVersion = 2
 
 // OwnedPathsVersion is the version from which a revise carries when its home measured the facts
 // and the globs each matched path owner and each ask of one is for (code_revision_facts.measured_at,
-// code_reviewers.owned_paths); a record below it keeps neither.
+// code_reviewers.owned_paths).
 const OwnedPathsVersion = 3
 
 // ViewedVersion is the version from which a code record may be a person's viewed marks ([OpViewed])
@@ -45,15 +44,15 @@ const OwnedPathsVersion = 3
 const ViewedVersion = 4
 
 // OfferedVersion is the version from which a push's attempt carries how many commits it offered
-// (code_pushes.offered); a record below it keeps no count.
+// (code_pushes.offered).
 const OfferedVersion = 5
 
 // CheckCountsVersion is the version from which a check's ending carries its test counts and its
-// output's lines (code_checks.tests_*, log_lines, tail_cut); an ending below it keeps none.
+// output's lines (code_checks.tests_*, log_lines, tail_cut).
 const CheckCountsVersion = 6
 
 // TestedInVersion is the version from which a failed check's ejection names the train it failed on
-// (code_queue.ejected's tested_in); an ejection below it names none.
+// (code_queue.ejected's tested_in).
 const TestedInVersion = 7
 
 // GateChecksVersion is the version from which a person's CI's report says whether the target's gate
@@ -62,7 +61,7 @@ const TestedInVersion = 7
 const GateChecksVersion = 8
 
 // RevertsVersion is the version from which a push opening a change names the change it reverts
-// (code_changes.reverts), as a revert_change's push does; a record below it names none.
+// (code_changes.reverts), as a revert_change's push does.
 const RevertsVersion = 9
 
 // CommentEditsVersion is the version from which a change's record may edit or delete one of its comments

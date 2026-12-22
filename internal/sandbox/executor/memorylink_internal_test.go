@@ -192,7 +192,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 					open = closeDir(t, target)
 				}
 
-				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret})
+				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -245,7 +245,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 				if s.stands {
 					left[s.scope.stored()] = executorkeep.LeftPlaceUnusable
 				}
-				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 ||
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 ||
 					!maps.Equal(leftByPath(take), left) {
 					t.Errorf("a take after the next launch hands back %v and leaves out %v (%v), want nothing and %v",
 						keysOf(changesByPath(take)), take.LeftOut.Files, err, left)
@@ -304,7 +304,7 @@ func TestALinkMadeBeforeTheLaunchCostsNoFile(t *testing.T) {
 					if linked := fi.Mode()&os.ModeSymlink != 0; linked != s.scope.Shared {
 						t.Errorf("after launch %d the directory is %v, want a link still only for a shared scope", i, fi.Mode())
 					}
-					take, err := s.runner.TakeMemory(t.Context(), box, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -367,7 +367,7 @@ func TestTheBoundsHoldBehindAMemoryDirectorysLink(t *testing.T) {
 				if linked {
 					moveBehindLink(t, dir, filepath.Join(PathsFor(box).Home, "dotfiles", "mem"))
 				}
-				take, err := r.TakeMemory(t.Context(), box, []string{secret})
+				take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -416,7 +416,7 @@ func TestATakeNamesTheOtherKeysBehindALink(t *testing.T) {
 			parent := path.Dir(s.dir(t, box))
 			put(t, parent, "another-key/note.md", "another's\n")
 			moveBehindLink(t, parent, leadTarget(t, box, leadsHome))
-			take, err := s.runner.TakeMemory(t.Context(), box, nil)
+			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -490,7 +490,7 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 			put(t, theirs, theOwnFile, theOwnText)
 			link(t, theirs, newer)
 
-			take, err := r.TakeMemory(t.Context(), box, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -565,7 +565,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 				case aFile, fileItself:
 					put(t, path.Dir(at), path.Base(at), "not a directory\n")
 				}
-				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -596,7 +596,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 					}
 					put(t, dir, s.under(s.files[1]), "what this run made there\n")
 				}
-				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil {
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 				if why := leftByPath(take)[s.scope.stored()]; len(take.Changes) != 0 || (why == "") != restored {
@@ -703,7 +703,7 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 						open = closeDir(t, target)
 					}
 
-					take, err := s.runner.TakeMemory(t.Context(), box, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -747,7 +747,7 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 							t.Errorf("the next launch left %s reading %q, want the seat's", f.Path, got)
 						}
 					}
-					if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 {
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
 						t.Errorf("a take after the next launch changes %v (%v), want nothing", keysOf(changesByPath(take)), err)
 					}
 				})
@@ -803,7 +803,7 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 					t.Fatal(err)
 				}
 				put(t, dir, b.top, hermesSkill("deploy")+"the run's own\n")
-				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -877,7 +877,7 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 							moveBehindLink(t, dirs[big], filepath.Join(paths.Home, "dotfiles", "mem"))
 						}
 					}
-					take, err := r.TakeMemory(t.Context(), box, nil)
+					take, err := r.TakeMemory(t.Context(), box, nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}

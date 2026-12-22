@@ -156,6 +156,7 @@ func copilotSettingsAside(file string, read copilotRead, paths Paths) (bool, str
 // environment the run starts Copilot in: the box's bin directory first on PATH,
 // as the run's wrapper finds its copilot, then the launch's own switches
 // ([harnessSwitches]: its unsets, then its pins, the updater off among them),
+// what names the box's workspace and Gitlet ([boxExports]),
 // then the script's own (the providers its entry names not unset, the sign-in).
 // Its ask prints Copilot's `config --list --json`, given arguments and all, for
 // the home "$gh" under the run's own flags ([copilotPosture]; measured on
@@ -167,7 +168,8 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()), switches) +
+	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()),
+		switches+boxExports(req.Env)) +
 		copilotRunEnv(req) +
 		`ask() { COPILOT_HOME="$gh" copilot ` + strings.Join(copilotPosture, " ") +
 		` config --list --json "$@" < /dev/null 2> "$ge" && return` + "\n" +
@@ -193,6 +195,14 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %w", what, err)
 	}
+	if res.ExitCode == copilotNoStart {
+		// ITS LAST WORD, the failure: a notice of a checkout may stand before it.
+		why := res.Stderr
+		if i := strings.LastIndex(why, "notehelper: "); i >= 0 {
+			why = why[i+len("notehelper: "):]
+		}
+		return nil, fmt.Errorf("executor: %s", firstLine(why, copilotNoStartWords))
+	}
 	if res.ExitCode != 0 {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+
 			"--json` from %s on)", what, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit), copilotFloor())
@@ -200,10 +210,19 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	return copilotGuardSections(res.Stdout), nil
 }
 
+// copilotNoStart is the guard's exit where the helper could not name the
+// checkout the run starts in, never one of Copilot's answer to it.
+const copilotNoStart = 4
+
+// copilotNoStartWords is the most of the helper's words a refusal gives: a path
+// as long as Linux takes (PATH_MAX, 4096 bytes), and what is wrong with the
+// file it names and what to do about it, which come after it.
+const copilotNoStartWords = 5 << 10
+
 // copilotGuardCommand is the shell printing, each after its mark, what the
 // box's Copilot reads of the user settings (a copy of the home's, byte for
 // byte, in a home of its own, [Paths.CopilotGuardDir]) and what it warned of
-// them, and, where the start directory is in a repository, what it reads of
+// them, and, where the run starts in a checkout whose config loads, what it reads of
 // the repository's (`--repo`, `--local`), each its `config --list --json`;
 // and the policy file's kind, owner and content. It follows
 // [copilotAskPrologue]. A home's mcp-config.json Copilot rejects is not asked
@@ -223,10 +242,17 @@ func copilotGuardCommand(paths Paths, policy string) string {
 	line(`  echo %s; echo "$f"`, q(copilotGuardMark+"file"))
 	line(`  echo %s`, q(copilotGuardMark+"settings"))
 	line(`  ask`)
+	// THE CHECKOUT WHOSE SETTINGS COPILOT APPLIES, as the helper names it
+	// (checkout-start): the repository's tiers are read of the directory Copilot
+	// is asked in, and an untrusted start's are none the run goes by: a
+	// disabledMcpServers there has no effect in an untrusted folder (1.0.129).
+	line(`  gs=; [ ! -f %[1]s ] || { chmod 700 %[1]s && gs=$(%[1]s -adapter checkout-start -config %[2]s < /dev/null); } || exit %[3]d`,
+		q(paths.CopilotNoteHelper()), q(paths.CopilotCheckoutLaunch()), copilotNoStart)
+	line(`  [ -z "$gs" ] || cd "$gs" || exit 1`)
 	// A REPOSITORY'S TIERS ONLY UNDER A `.git` (measured on 1.0.129: a
 	// worktree's file, a directory with git off PATH; one naming no repository
-	// holds none, and asking costs a start); the workspace a run starts in has
-	// none, which saves two starts.
+	// holds none, and asking costs a start), so a run with no checkout saves
+	// two starts.
 	line(`  d=$PWD; while [ -n "$d" ] && [ ! -e "$d/.git" ]; do d=${d%%/*}; done`)
 	line(`  if [ -e "$d/.git" ]; then`)
 	line(`    echo %s`, q(copilotGuardMark+"repo"))

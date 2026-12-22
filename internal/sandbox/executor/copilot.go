@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -26,11 +27,11 @@ const CopilotName = "copilot"
 // state is the box home's `.copilot` ([Paths.CopilotHome]), where WriteConfig
 // writes the run's settings, standing instructions and notes extension; its
 // session is `session-state/<id>/`, packed and restored ([copilotSessionGate],
-// [copilotPack]). Every tool is approved (`--yolo`), the folder trusted
-// ([copilotTrust]) and prompt mode opened ([copilotPromptMode]), so the home's
-// and a repository's hooks, MCP servers, extensions and settings load beside
-// the run's, as in a person's session, short of what would switch the run's
-// own off ([copilotGuard]). Its end on request is end.go's protocol.
+// [copilotPack]). Every tool is approved (`--yolo`), and
+// the checkout it starts in trusted where its seat trusts it
+// ([copilotRepoConfig]), so the home's own configuration and that repository's
+// load beside the run's, as in a person's session, short of what would switch
+// the run's own off ([copilotGuard]). Its end on request is end.go's protocol.
 type Copilot struct {
 	// policy is the managed policy file the guard reads; the zero value is
 	// the machine's ([copilotPolicy]).
@@ -685,17 +686,8 @@ var copilotSwitchesOff = []string{
 // result, decoded whole or followed ([copilotEvents]), with the lines the
 // script adds after it ([copilotUsage]). The brief on stdin.
 func (Copilot) Output(paths Paths) Output {
-	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true, Unset: copilotSwitchesOff}
+	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true, Unset: slices.Concat(copilotSwitchesOff, copilotTrustSwitches)}
 }
-
-// copilotTrust is how a Copilot run's folder is trusted: COPILOT_ALLOW_ALL set
-// to exactly `true`, which trusts the working directory and approves every
-// tool, and, as it does, the run's start directory in config.json's
-// trustedFolders ([copilotTrustedConfig]). MEASURED TO WIDEN NOTHING BEYOND
-// `--yolo` on 1.0.129: a `--deny-tool` rule (an MCP tool's, a shell command's)
-// and a `--deny-url` still refuse, and the repository's MCP servers, hooks and
-// skills load.
-const copilotTrust = "true"
 
 // copilotTaskWait is the COPILOT_TASK_WAIT_TIMEOUT_SECONDS every run sets: no
 // bound, where Copilot stops waiting for its background agents ten minutes
@@ -703,33 +695,29 @@ const copilotTrust = "true"
 // (1.0.129). Thirty thousand years, since at 0 it stops waiting at once.
 const copilotTaskWait = "1000000000000"
 
-// copilotPromptMode is the variables that load in prompt mode what an
-// interactive session loads from a trusted repository: its hooks, its MCP
-// servers and its extensions. Each is read as exactly `true` (the 1.0.129
-// bundle); the extensions' alone has no other switch in prompt mode, where
-// COPILOT_ALLOW_ALL loads the other two as well.
-var copilotPromptMode = []string{"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
-	"GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP", "GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"}
+// copilotTrustSwitches is the variables that trust or load what a repository
+// brings whatever the seat trusts: COPILOT_ALLOW_ALL, which at exactly `true`
+// trusts the directory Copilot starts in beside approving every tool, as
+// `--yolo` does alone; and prompt mode's three (the 1.0.129 bundle). NONE IS
+// TAKEN FROM OUTSIDE: a box's image, a seat's env or a profile setting one
+// would decide what the seat's trust decides (ADR-0215). The run's script sets
+// the last itself ([copilotStartIn]).
+var copilotTrustSwitches = []string{"COPILOT_ALLOW_ALL", "GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
+	"GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP", copilotExtensionsSwitch}
 
 // Pins is the run's home and posture, over whatever the seat's env, the image
 // or a profile set: COPILOT_HOME ([Paths.CopilotHome]); updates, the client's
 // telemetry and the MCP tool cache off (a cached list showed the previous run's
-// tools, measured); the folder trusted ([copilotTrust]); no bound on the wait
-// for background agents ([copilotTaskWait]); and a repository's hooks, MCP
-// servers and extensions loaded ([copilotPromptMode]).
+// tools, measured); and no bound on the wait for background agents
+// ([copilotTaskWait]).
 func (Copilot) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []Pinned {
-	pins := []Pinned{
+	return []Pinned{
 		{Name: "COPILOT_HOME", Value: paths.CopilotHome()},
 		{Name: "COPILOT_AUTO_UPDATE", Value: "false"},
 		{Name: "COPILOT_TELEMETRY_DISABLED", Value: "true"},
 		{Name: "COPILOT_MCP_TOOL_CACHE", Value: "false"},
-		{Name: "COPILOT_ALLOW_ALL", Value: copilotTrust},
 		{Name: "COPILOT_TASK_WAIT_TIMEOUT_SECONDS", Value: copilotTaskWait},
 	}
-	for _, name := range copilotPromptMode {
-		pins = append(pins, Pinned{Name: name, Value: "true"})
-	}
-	return pins
 }
 
 // Events is a new decoder for one stream, read whole or followed ([Decoder]).
@@ -774,6 +762,18 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CopilotSettings(),
 			paths.CopilotHeldSettings(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
 	}()
+	// THE HELPER WHERE THE ENGINE HAS A BUILD FOR THE BOX: without one the run
+	// starts without its checkouts, as its script says. BEFORE THE GUARD, which
+	// asks about the repository the run starts in, as the helper names it.
+	if helperErr == nil {
+		if err = writeHelperBuild(ctx, box, paths.CopilotNoteHelper(), helper); err != nil {
+			return "", err
+		}
+	}
+	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
+	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
+		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
+	}
 	guarded, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
 		return "", err
@@ -785,9 +785,14 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if err != nil {
 		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
 	}
-	trusted, trusts, err := copilotTrustedConfig(login, paths.CopilotConfig(), copilotStartDir(paths))
+	listed, err := copilottrust.Folders(login)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("executor: Copilot's config %s %w", paths.CopilotConfig(), err)
+	}
+	if len(login) == 0 {
+		if err = copilotConfigAstray(ctx, box, paths.CopilotConfig()); err != nil {
+			return "", err
+		}
 	}
 	if guarded.memoryOff != "" {
 		why := guarded.memoryOff + " sets memory to false, so the run starts without --enable-memory\n"
@@ -800,11 +805,18 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// ([copilotExtensionOff]).
 	handing := helperErr == nil
 	extended := handing && len(guarded.off) == 0
-	// THE TRUST STAYS: Copilot writes config.json itself as it runs, so a copy
-	// put back would undo its writes, and the folder is the box's own.
-	if trusts {
-		if err = writeHome(ctx, box, paths, paths.CopilotConfig(), trusted); err != nil {
-			return "", fmt.Errorf("executor: trusting the run's start directory in Copilot's config: %w", err)
+	// THE HELPER SETS THE FOLDERS COPILOT TRUSTS, where it reads the checkout's
+	// config; a box without it starts in no checkout and trusts none. The
+	// links of an entry are read here only on a direct box, whose files this
+	// process sees: no other box keeps one ([copilottrust.Kept]).
+	if helperErr != nil {
+		config, changed, serr := copilottrust.Set(login, copilottrust.Kept(listed, copilottrust.Run{
+			Workspace: sandbox.Workspace(paths.Home), Person: req.Placement == sandbox.Direct}))
+		if serr == nil && changed {
+			serr = writeHome(ctx, box, paths, paths.CopilotConfig(), config)
+		}
+		if serr != nil {
+			return "", fmt.Errorf("executor: setting the folders Copilot trusts: %w", serr)
 		}
 	}
 	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
@@ -820,6 +832,9 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		}
 	}
 	system := req.System
+	if req.RepoConfig != nil && helperErr == nil {
+		system = strings.TrimSpace(system + "\n\n" + copilotRepoConfigInstruction(paths))
+	}
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
@@ -832,19 +847,10 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", fmt.Errorf("executor: writing Copilot's standing instructions: %w", err)
 		}
 	}
-	// THE HELPER WHERE THE ENGINE HAS A BUILD FOR THE BOX: without one the run
-	// starts without its checkouts, as its script says.
 	if helperErr == nil {
-		if err = writeHelperBuild(ctx, box, paths.CopilotNoteHelper(), helper); err != nil {
-			return "", err
-		}
 		if err = box.WriteFile(ctx, paths.CopilotStoreCheck(), []byte(copilotStoreCheck)); err != nil {
 			return "", fmt.Errorf("executor: writing the check of a refused launch: %w", err)
 		}
-	}
-	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(), req.ReportedRepos)
-	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
-		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	if handing && !extended {
 		if err = box.WriteFile(ctx, paths.CopilotExtensionOff(), []byte(copilotExtensionOff(guarded.off))); err != nil {

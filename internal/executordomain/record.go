@@ -15,24 +15,17 @@ import (
 // RecordVersion is the record shape THIS BUILD can decode, never the version it
 // stamps: [Encode] stamps the LOWEST version that reads the record, from
 // [versionedFields], which says what each version added. It moves ONLY with
-// that table, exactly to its highest version; version 4 also changed how an
-// end applies ([wentOnVersion]). A record above it is RETAINED rather than
-// skipped (the framework's deferral contract), so a rolling upgrade reduces
-// coverage rather than causing an outage.
-const RecordVersion = deliveredAlsoVersion
+// that table, exactly to its highest version. A record above it is RETAINED
+// rather than skipped (the framework's deferral contract), so a rolling upgrade
+// reduces coverage rather than causing an outage.
+const RecordVersion = harnessBinaryVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
 
-// wentOnVersion stamps an end that says its turn went on past its row's
-// session, and from it an end is APPLIED BY THE RULE THAT CAME WITH IT
-// ([applyEnd]): the row keeps its session whatever unkept attempt the end
-// names, and the end absorbs and dedupes like any turn that landed a capture.
-// An end stamped below keeps its older rule (the row's older session released
-// for a newer unkept attempt, nothing absorbed), because a record's meaning is
-// fixed by its stamp: the build before applies every end it reads by its own
-// rule, so another rule here would hold rows no other copy holds. That keeps
-// the estate a pure function of the log; it reads no older build's data.
+// wentOnVersion stamps an end that says its turn went on past its row's session
+// ([executorkeep.Ending.WentOn]). An older build retains it: applied without it,
+// its row would read as holding all the turn did.
 const wentOnVersion = 4
 
 // servedVersion stamps an end that names the other conversations its turn
@@ -116,12 +109,13 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files is stamped at: the op's own ([harnessVersion]) or, where it writes an
-// executable or an unloaded file, that field's ([harnessExecutableVersion],
-// [harnessUnloadedVersion]). Exported for the
-// gate that writes any of them only once every node applying the log reads
-// them all (statelog.Readers), so a rolling upgrade defers none of a seat's
-// records behind one.
-const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion)
+// executable, an unloaded or a binary file or sizes one left out, that field's
+// ([harnessExecutableVersion], [harnessUnloadedVersion],
+// [harnessBinaryVersion]). Exported for the gate that writes any of them only
+// once every node applying the log reads them all (statelog.Readers), so a
+// rolling upgrade defers none of a seat's records behind one.
+const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
+	harnessBinaryVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -183,6 +177,15 @@ const harnessUnloadedVersion = 23
 // retains it: applied without them, its row would say the turn owed its head
 // writer alone, and the next turn would be told so.
 const deliveredAlsoVersion = 24
+
+// harnessBinaryVersion stamps a record writing a harness file that is a store
+// ([HarnessPut.Binary]), or naming a left-out file with its size, a text file's
+// included ([executorkeep.LeftOut.Size]), which the apply keeps on their rows.
+// An older build retains it: applied without it, its row would hold a store as
+// text, which its restore would refuse as not the content the row names and its
+// view would hand a model, or a left-out file unsized. Gated as
+// [HarnessRecordVersion] is.
+const harnessBinaryVersion = 25
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -283,6 +286,10 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "executable"}},
 	{Name: "HarnessFiles.Put.Unloaded", Since: harnessUnloadedVersion,
 		Path: []string{"mutation", "put", "unloaded"}},
+	{Name: "HarnessFiles.Put.Binary", Since: harnessBinaryVersion,
+		Path: []string{"mutation", "put", "binary"}},
+	{Name: "HarnessFiles.LeftOut.Files.Size", Since: harnessBinaryVersion,
+		Path: []string{"mutation", "left_out", "files", "size"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},
@@ -515,11 +522,7 @@ func Decode(payload []byte) (MutationRecord, error) {
 // kept (a relay keeps its writer's) and refused when it is below what the
 // record carries. A record every build must read is refused whenever it
 // carries a versioned field at all.
-func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
-
-// encodeWith is [Encode] under a named field table: the seam the stamping rule
-// is tested through.
-func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
+func Encode(rec MutationRecord) ([]byte, error) {
 	stamp := rec.V == 0
 	if stamp {
 		rec.V = baseRecordVersion
@@ -529,7 +532,7 @@ func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error
 		return nil, fmt.Errorf("executordomain: encode the record on %s: %w",
 			rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	minimum, err := versionedFields.Minimum(string(rec.Op), data)
 	if err != nil {
 		return nil, fmt.Errorf("executordomain: stamp the record on %s: %w",
 			rec.Subject, err)
@@ -539,7 +542,7 @@ func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error
 		return nil, fmt.Errorf("executordomain: the %s record on %s must be "+
 			"readable by every build for ever, and it carries %s, so a field it "+
 			"needs belongs somewhere else", rec.Op, rec.Subject,
-			strings.Join(fields.Carried(string(rec.Op), data), ", "))
+			strings.Join(versionedFields.Carried(string(rec.Op), data), ", "))
 	case rec.V >= minimum:
 	case stamp:
 		rec.V = minimum
@@ -552,7 +555,7 @@ func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error
 			"version %d and carries %s: a build reading %d would decode it, drop "+
 			"what it has no field for and apply the rest; leave the version unset "+
 			"and the encoder stamps the lowest one that reads it", rec.Op,
-			rec.Subject, rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "),
+			rec.Subject, rec.V, strings.Join(versionedFields.Carried(string(rec.Op), data), ", "),
 			rec.V)
 	}
 	return data, nil

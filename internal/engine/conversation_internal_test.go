@@ -588,6 +588,40 @@ func TestATurnAfterASessionWasSpentStartsItsOwnSayingHow(t *testing.T) {
 	}
 }
 
+// A TURN WHOSE END NAMED NO LOSS IS STILL SAID TO HAVE LOST ONE, in a verdict
+// the next turn's own end can carry: an empty loss would read as nothing lost,
+// or refuse the end that names it and leave that turn open too. Both where the
+// turn kept an older capture and where it kept none.
+//
+// Mutation: read the unkept capture's loss as its end wrote it, and both go red.
+func TestATurnWhoseEndNamedNoLossIsStillSaidToHaveLostOne(t *testing.T) {
+	t.Parallel()
+	for name, kept := range map[string]bool{"an older capture kept": true, "none kept": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k := newConversingLaunch(t, 0, 0)
+			row := k.log.endedTurn("b1", "s-b1", "B1's transcript", 42000)
+			if !kept {
+				row.Object = objstore.Object{}
+			}
+			row.Ending.WentOn = true
+			row.Ending.Unkept = &executorkeep.Unkept{LaunchSeq: row.LaunchSeq + 1, CaptureSeq: 1}
+			k.log.mu.Lock()
+			k.log.rows["b1"] = row
+			k.log.mu.Unlock()
+			n := k.launcher("t2", k.read("t2")).ProbeSession(k.ctx).NotContinued
+			if n == nil || n.Loss != executorkeep.LossUnstated || n.LostTurn != "b1" {
+				t.Fatalf("the next turn is told %+v, want b1's session lost for %s", n, executorkeep.LossUnstated)
+			}
+			end := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
+				NotContinued: []executorkeep.NotContinued{*n}}
+			if err := end.Validate(); err != nil || !end.Within() {
+				t.Errorf("the next turn's end carrying it: validate %v, within %v", err, end.Within())
+			}
+		})
+	}
+}
+
 // THE NEXT TURN SAYS WHICH OLDER SESSION IT CONTINUED, AND WHY. Turn n-1 kept
 // its session; turn n, which read the conversation after it, lost its own,
 // past the bound. The next turn continues n-1's, the head, and says it did not
@@ -1264,7 +1298,7 @@ func TestAnAbandonedFirstLaunchEndsItsTurnOnTheLog(t *testing.T) {
 // of that very attempt that the log took before the end (handed on before its
 // taker's lease window closed, settled refused by the node that waited on it)
 // is the row's own, the session the next turn continues, so the head's account
-// must not call it lost. A turn whose end took an older capture off, and so
+// must not call it lost. A turn whose older capture the seat's budget released, and so
 // names none, tells the unkept one, and why.
 //
 // Mutation: tell the ending's unkept capture as the row holds it, and the head
@@ -1280,13 +1314,14 @@ func TestAnEndingTellsTheNextTurnAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPla
 		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeLost, Unkept: &headUnkept}}
 	released := executordomain.Session{Handle: "swe", Turn: "t-released", ConversationKey: "chat:D1",
 		LaunchSeq: 1, CaptureSeq: 1, CapturedAt: at, EndedAt: at.Add(2 * time.Minute),
-		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeLost, Unkept: &releasedUnkept}}
+		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeLost, WentOn: true,
+			Unkept: &releasedUnkept}}
 
 	if told := turnEndingOf(head).Unkept; told != "" {
 		t.Errorf("the head whose own capture its end named unkept is told %q, want nothing", told)
 	}
 	if told := turnEndingOf(released).Unkept; told != unkept.Reason {
-		t.Errorf("the turn whose end took its older capture off is told %q, want %q", told, unkept.Reason)
+		t.Errorf("the turn whose older capture its budget released is told %q, want %q", told, unkept.Reason)
 	}
 	const notKept = "Its newest session was not kept"
 	if block, _ := conversationEndings(executordomain.Head{Session: &head}, "swe", false,

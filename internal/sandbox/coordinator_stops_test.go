@@ -1417,12 +1417,12 @@ func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
 	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
 }
 
-func (s *refusingStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts) (bool, error) {
-	if s.called("RecordMemoryLeftOut") {
+func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,
+	came MemoryOutcome) (bool, error) {
+	if s.called("RecordMemoryTake") {
 		return false, errRefusedCall
 	}
-	return s.inner.RecordMemoryLeftOut(ctx, turnID, launch, left)
+	return s.inner.RecordMemoryTake(ctx, turnID, launch, came)
 }
 
 func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {

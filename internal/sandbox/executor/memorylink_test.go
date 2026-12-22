@@ -59,7 +59,7 @@ echo 'learned by the run' > `+q(kept)+`/skills/deploy/notes.md
 	if to, err := os.Readlink(home + "/skills"); err != nil || to != kept+"/skills" {
 		t.Fatalf("the run left its skills a link to %q (%v), so nothing below is the case", to, err)
 	}
-	take, err := runner.TakeMemory(t.Context(), box, nil)
+	take, err := runner.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

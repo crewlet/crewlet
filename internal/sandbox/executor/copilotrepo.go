@@ -1,10 +1,13 @@
 package executor
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/repoconfig"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -18,9 +21,10 @@ import (
 // run's relaunch answers); and the skills of .github/skills, .agents/skills,
 // .claude/skills and .copilot/skills, the first holding a name winning it
 // (row c1). Its nested firings hand skills alone: Copilot loads a cloned
-// checkout's instructions itself.
-func copilotCheckouts() checkoutSpec {
-	return checkoutSpec{Instructions: []checkoutSlot{{Names: []string{".github/copilot-instructions.md"}},
+// checkout's instructions itself. The checkout the run starts in is read by
+// Copilot itself, and handed only what it leaves out (rc, [copilotRepoConfig]).
+func copilotCheckouts(rc *checkoutRepoConfig) checkoutSpec {
+	return checkoutSpec{RepoConfig: rc, Instructions: []checkoutSlot{{Names: []string{".github/copilot-instructions.md"}},
 		{Names: []string{"AGENTS.md"}}, {Names: []string{"CLAUDE.md"}}, {Names: []string{".claude/CLAUDE.md"}},
 		{Names: []string{"GEMINI.md"}},
 		{Tree: &checkoutTree{Tree: ".claude/rules", Suffix: ".md", Form: checkoutFormCopilot, Scoped: &checkoutScope{
@@ -29,6 +33,62 @@ func copilotCheckouts() checkoutSpec {
 		SkillDirs: []checkoutSkillDir{{Dir: ".github/skills"}, {Dir: ".agents/skills"}, {Dir: ".claude/skills"},
 			{Dir: ".copilot/skills"}},
 		NestedSkillsOnly: true}
+}
+
+// copilotRepoListMax is the most bytes the run is told of checkouts whose
+// config did not load: some thirty lines, a hundredth of the context Copilot
+// refuses a launch past.
+const copilotRepoListMax = 4 << 10
+
+// copilotRepoConfig is the launch's repoConfig. A RUN STARTS IN ITS FIRST
+// CHECKOUT WHATEVER ITS TRUST, as a person's session does: Copilot loads that
+// one's instructions, skills and agents, and its own config
+// ([repoconfig.Roots]) only where the seat trusts it, which the helper writes
+// in the folders Copilot trusts as each run starts (ADR-0215, [copilottrust.Kept]).
+func copilotRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
+	rc := &checkoutRepoConfig{Harness: repoconfig.Copilot, RuleMax: copilotRepoListMax,
+		Trusts: &checkoutRepoTrusts{File: paths.CopilotConfig(), Person: req.Placement == sandbox.Direct}}
+	return rc.read(req.RepoConfig)
+}
+
+// copilotRepoConfigInstruction is what a run is told of its checkouts' own
+// config (ADR-0215).
+func copilotRepoConfigInstruction(paths Paths) string {
+	return repoConfigInstruction(repoconfig.Copilot, paths.CopilotNoteHelper(), "hooks, `.mcp.json` "+
+		"servers, settings and `.copilot/skills`", "it loads of the checkout you start in alone, the first, and until then that one's "+
+		"instructions, skills and agents still load. The start of your repositories' instructions lists each "+
+		"checkout whose config did not load at this start, and why")
+}
+
+// copilotConfigAstray refuses a config.json kept through a link that leads to
+// no file, before anything is written: every start sets the folders in it, and
+// writing them would put a file in the link's place.
+func copilotConfigAstray(ctx context.Context, box sandbox.Sandbox, file string) error {
+	q := shellword.Quote(file)
+	res, err := box.Exec(ctx, "if [ -L "+q+" ] && [ ! -e "+q+" ]; then echo astray; fi", sandbox.ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("executor: looking at %s: %w", file, err)
+	}
+	if strings.TrimSpace(res.Stdout) == "astray" {
+		return fmt.Errorf("executor: %s is kept through a link that leads to no file: make the file it names, "+
+			"or remove the link, and launch again", file)
+	}
+	return nil
+}
+
+// copilotExtensionsSwitch is the variable prompt mode needs to load the start
+// directory's extensions; the run's script sets it where copilot-launch left
+// its mark ([copilotStartIn]).
+const copilotExtensionsSwitch = "GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"
+
+// copilotStartIn is the shell entering the directory one launch attempt starts
+// in: the checkout copilot-launch names, or the run's own working directory
+// (wd), as every attempt's launch is composed from there.
+func copilotStartIn(state string) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`cs=; [ ! -s %s ] || cs=$(cat %[1]s); cd "${cs:-$wd}" || { echo 'crewlet: the run could not enter the repository it starts in' >&2; exit 1; }`+"\n"+
+		`if [ -f %s ]; then %s=true; export %[3]s; else unset %[3]s; fi`+"\n", q(state+"/start"), q(state+"/trusted"),
+		copilotExtensionsSwitch)
 }
 
 // checkoutHome is where a Copilot run keeps its checkouts'
@@ -65,11 +125,12 @@ func copilotLaunchCompose(paths Paths, args string) string {
 	h := Copilot{}.checkoutHome(paths)
 	q := shellword.Quote
 	var b strings.Builder
-	fmt.Fprintf(&b, `if [ -n "$hk" ]; then n=$(%s -adapter copilot-launch -config %s %s < /dev/null) || `+
+	fmt.Fprintf(&b, `cd "$wd" || exit 1`+"\n"+`if [ -n "$hk" ]; then n=$(%s -adapter copilot-launch -config %s %s < /dev/null) || `+
 		`{ echo 'crewlet: the run could not compose its repositories'"'"' instructions' >&2; exit 1; }; %s || n=0; fi`+"\n",
 		q(h.helper), q(h.launch), args, countHeld("n"))
 	b.WriteString(h.compose())
 	b.WriteString(copilotInstructionDirs(h.state) + "\n")
+	b.WriteString(copilotStartIn(h.state))
 	return b.String()
 }
 
@@ -121,8 +182,9 @@ const copilotStaticBlocked = "compaction_static_context_blocked"
 // 1.0.129 (measured). Before a relaunch the refused attempt must be gone, its
 // directory and its store rows (copilot_storecheck.mjs, on the box's node,
 // which must load node:sqlite), else the run fails naming what was found. A
-// resume launches with the sets its session stored and is never relaunched;
-// neither is a run past its first answered request.
+// resume launches with the sets its session stored, and is relaunched only out
+// of the checkout it started in ([copilotStartLeft]); a run past its first
+// answered request never is.
 func copilotAttempts(paths Paths, harness string) string {
 	q := shellword.Quote
 	res := q(paths.Result())
@@ -135,7 +197,7 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`[ ! -s %s ] || [ ! -d "$rr" ] || cat %[1]s >> "$rr/skipped"`, q(paths.CopilotExtensionOff()))
 	// THE SETS KEPT (ka): a count (kv, -1 for all) or, on a resume, the file
 	// naming them, kept apart so the count holds only numbers.
-	line(`ks=%s/"$s"/%s; kf=-keep kv=-1 ka=-1 n=0 at=0`, sessions, copilotKeptSets)
+	line(`ks=%s/"$s"/%s; kf=-keep kv=-1 ka=-1 n=0 at=0 wd=$PWD`, sessions, copilotKeptSets)
 	line(`[ "$k" = no ] || { kf=-kept; ka=$ks; }`)
 	// WHAT THIS ATTEMPT WROTE, past the so bytes the result held at its launch:
 	// from the last of them, which the second tail drops, so the shell adds
@@ -152,6 +214,7 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`cleared() { if [ -e %s/"$s" ]; then printf '{"type":"%s","data":{"reason":"state","session":"%%s"}}\n' "$s"; return 1; fi; `+
 		`node %s %s "$s"; }`, sessions, copilotRefusedMark, q(paths.CopilotStoreCheck()),
 		q(paths.CopilotHome()+"/session-store.db"))
+	b.WriteString(copilotStartLeft(paths))
 	line(`while :; do`)
 	line(`at=$((at + 1))`)
 	b.WriteString(copilotLaunchCompose(paths, `"$kf" "$ka"`))
@@ -163,7 +226,8 @@ func copilotAttempts(paths Paths, harness string) string {
 	b.WriteString(unwatch)
 	line(`[ -z "$over" ] || printf '%%s\n' '{"type":"%s"}'`, copilotOverEvent)
 	line(`{ [ -z "$endedas" ] && [ "$code" != 0 ] && refused; } || break`)
-	line(`if [ "$k" = yes ]; then %s; break; fi`, refused("resume"))
+	line(`if [ "$k" = yes ]; then if startleft; then printf '{"type":"%s","data":{"resumed":true}}\n'; continue; fi; %s; break; fi`,
+		copilotRelaunchMark, refused("resume"))
 	line(`left=$n; [ "$kv" = -1 ] || left=$kv`)
 	line(`if [ "$left" -le 0 ]; then %s; break; fi`, refused("alone"))
 	// NO RELAUNCH WITHOUT THE EXTENSION'S DELETE: switched off as the guard saw
@@ -186,6 +250,21 @@ func copilotAttempts(paths Paths, harness string) string {
 		`printf '%%s\n' %s >> "$rr/skipped"; fi`, q(paths.CopilotExtensionOff()), q(paths.CopilotExtension()+"/extension.mjs"),
 		q(paths.CopilotArmed()), sizeBelow("el", "ec"), copilotLastRotated("rx"), q(copilotExtensionNotRun))
 	return b.String()
+}
+
+// copilotStartLeft is the shell function startleft: a resume Copilot refused
+// in the checkout it starts in (cs) for its static budget, one cloned or grown
+// since the session was kept, leaves it for the working directory, so what a
+// checkout holds never ends a session it could go on without. It names that
+// checkout not started in in the session's kept names ([copilotKeptSets]), as
+// a new session's relaunch does, so no later resume tries it again; it fails
+// where the run started in none. The
+// refused resume left only its brief in the journal, which the next resumes
+// (measured on 1.0.129), so nothing is deleted.
+func copilotStartLeft(paths Paths) string {
+	return fmt.Sprintf(`startleft() { [ -n "$cs" ] && grep -qxF -e "${cs##*/}" %s || return 1; `+
+		`{ [ ! -f "$ks" ] || grep -vxF -e "${cs##*/}" "$ks"; printf '/%%s\n' "${cs##*/}"; } > "$ks.new" && mv -f "$ks.new" "$ks"; }`+"\n",
+		shellword.Quote(Copilot{}.checkoutHome(paths).state+"/sets"))
 }
 
 // copilotExtensionNotRun is the line a run says once where the extension it

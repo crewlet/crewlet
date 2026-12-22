@@ -77,16 +77,18 @@ func TestACheckEndsByItsCommandsExit(t *testing.T) {
 // Mutation: hand the box every code.checks.env entry, or the process's own
 // model keys — the unnamed secret or ANTHROPIC_API_KEY reaches it, red; run
 // the check's command with ANTHROPIC_API_KEY — the command was run with it,
-// red; put the token in a variable, red.
+// red; put the token in a variable, red; let the company's value of a variable
+// the engine sets stand, red.
 func TestACheckBoxHoldsNoModelCredential(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-the-engine's-own")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "the-engine's-plan")
 	f := newFleet(t)
-	f.company.Code.Checks.Env = map[string]string{"NPM_TOKEN": "${NPM_SECRET}", "DEPLOY_KEY": "never-named"}
+	f.company.Code.Checks.Env = map[string]string{"NPM_TOKEN": "${NPM_SECRET}", "DEPLOY_KEY": "never-named",
+		sandbox.WorkspaceVar: "/srv/elsewhere"}
 	f.runner(f.options("git-a", 1, &order{nodes: []string{"git-a"}}))
 
 	d := def("unit", time.Minute)
-	d.Env = []string{"NPM_TOKEN"}
+	d.Env = []string{"NPM_TOKEN", sandbox.WorkspaceVar}
 	key := f.queue(oidOf("c"), d)
 	box := f.container.box(t)
 	spec := f.container.spec(0)
@@ -97,7 +99,7 @@ func TestACheckBoxHoldsNoModelCredential(t *testing.T) {
 		t.Fatalf("a check's box was made with an agent %q, %d login files, %d run grants",
 			spec.Harness, len(spec.CredentialFiles), len(spec.Repos))
 	}
-	allowed := append([]string{"NPM_TOKEN", sandbox.GitURLVar, sandbox.GitAccessFileVar, "GIT_CONFIG_COUNT",
+	allowed := append([]string{"NPM_TOKEN", sandbox.GitURLVar, sandbox.GitAccessFileVar, sandbox.WorkspaceVar, "GIT_CONFIG_COUNT",
 		sandbox.GitConfigParametersVar},
 		config.ReservedCheckEnv()...)
 	for name, value := range spec.Env {
@@ -117,7 +119,8 @@ func TestACheckBoxHoldsNoModelCredential(t *testing.T) {
 	for name, want := range map[string]string{"CREWLET_CHECK_REPO": "web", "CREWLET_CHECK_SHA": key.OID,
 		"CREWLET_CHECK_NAME": "unit", "CREWLET_CHECK_ATTEMPT": "1",
 		"CREWLET_CHECK_API": codeBase + "/web", sandbox.GitURLVar: gitBase,
-		sandbox.GitAccessFileVar: sandbox.DefaultHome + "/" + sandbox.GitAccessFile} {
+		sandbox.GitAccessFileVar: sandbox.DefaultHome + "/" + sandbox.GitAccessFile,
+		sandbox.WorkspaceVar:     sandbox.DefaultHome + "/workspace"} {
 		if got := spec.Env[name]; got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}

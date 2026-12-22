@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -46,6 +48,9 @@ type harnessLogWrites interface {
 type harnessObjects interface {
 	PutHarnessFile(ctx context.Context, handle, harness, path, content string) (executorkeep.SealedObject, error)
 	OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error)
+	PutHarnessStore(ctx context.Context, handle, harness, path string, r io.Reader, size int64,
+		digest string) (executorkeep.SealedObject, error)
+	OpenHarnessStore(ctx context.Context, f executordomain.HarnessFile) (io.ReadCloser, error)
 }
 
 // launchMemory is the seat's stored memory for harness, as its launch hands
@@ -72,7 +77,8 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 	return mem
 }
 
-// readMemory reads handle's whole set for harness, each file's content opened.
+// readMemory reads handle's whole set for harness, each file's content opened,
+// a store's only as the box is written.
 func readMemory(ctx context.Context, reads harnessLogReads, objects harnessObjects, handle,
 	harness string) (*sandbox.HarnessMemory, error) {
 	// LINEARIZABLE: the seat's previous turn applied its take just before
@@ -92,6 +98,14 @@ func readMemory(ctx context.Context, reads harnessLogReads, objects harnessObjec
 			if objects == nil {
 				return nil, fmt.Errorf("%q is kept in an object and this node opens none: %w", f.Path,
 					executordomain.ErrNoObjects)
+			}
+			if f.Binary {
+				mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: f.Path,
+					Store: &sandbox.HarnessStore{Size: f.Size, Digest: f.Digest,
+						Open: func(ctx context.Context) (io.ReadCloser, error) {
+							return objects.OpenHarnessStore(ctx, f)
+						}}})
+				continue
 			}
 			if content, err = objects.OpenHarnessFile(ctx, f); err != nil {
 				return nil, fmt.Errorf("opening %q: %w", f.Path, err)
@@ -145,6 +159,11 @@ type harnessMemoryWrites struct {
 	// record of a seat's harness files (executordomain.HarnessRecordVersion):
 	// yes, below, or not known.
 	readers func(ctx context.Context) harnessReaders
+
+	// rebases records the instant an apply is minted at past the operation
+	// ledger's horizon, judged at now, this node's clock.
+	rebases func() rebaseStore
+	now     func() time.Time
 }
 
 var _ sandbox.MemoryWrites = harnessMemoryWrites{}
@@ -155,7 +174,7 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 	if e.router == nil {
 		return nil
 	}
-	return harnessMemoryWrites{log: e.router.ExecutorWrites(),
+	return harnessMemoryWrites{log: e.router.ExecutorWrites(), rebases: e.rebases, now: time.Now,
 		objects: func() (harnessObjects, error) {
 			store, err := e.ExecutorSessions()
 			if err != nil || store == nil {
@@ -174,70 +193,98 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 		}}
 }
 
+// MintedAt is started, or the instant recorded for the job past the operation
+// ledger's horizon ([rebasedAt]), under a seed of the apply's own: a turn's
+// other writes rebase apart from its launches', each of which began later.
+func (w harnessMemoryWrites) MintedAt(ctx context.Context, turn, launch string,
+	started time.Time) (time.Time, error) {
+
+	return rebasedAt(ctx, w.rebases(), "executor-harness-apply:"+turn+":"+launch, started, w.now())
+}
+
 // ApplyMemory applies c onto the executor log: once every node applying it
 // reads a record of harness files, with each file the request has no room
-// for sealed first. Applied nowhere, never waited for: every file is named
-// [executorkeep.LeftUnapplied] where a reader is below or a data node refuses
-// the request's shape (an older build mid-roll, [estate.ErrUnknownKeys]), and
-// [executorkeep.LeftReadersUnknown] where the readers could not be read.
-func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts, error) {
-	unapplied := func(why executorkeep.LeftOutReason) executorkeep.LeftOuts {
+// for sealed first, under the one operation c's launch and state derive, so a
+// box read again applies once. Applied nowhere, never waited for: every file is
+// named [executorkeep.LeftUnapplied] where a reader is below, a data node
+// refuses the request's shape (an older build mid-roll,
+// [estate.ErrUnknownKeys]), or the apply failed or its outcome is not known,
+// and [executorkeep.LeftReadersUnknown] where the readers could not be read.
+//
+// A take that is not the job's final one yields to it: where the final take's
+// operation is on the log, nothing of c is applied and c reads as that take.
+func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
+	executorkeep.TakeState) {
+
+	nowhere := func(why executorkeep.LeftOutReason) (executorkeep.LeftOuts, executorkeep.TakeState) {
 		var left executorkeep.LeftOuts
 		for _, f := range c.Changes {
-			left.Add(f.Path, why)
+			sandbox.LeaveOut(&left, f, why)
 		}
 		left.Join(c.LeftOut)
-		return left
+		return left, ""
+	}
+	unapplied := func(detail string) (executorkeep.LeftOuts, executorkeep.TakeState) {
+		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
+			"files", len(c.Changes), "detail", detail)
+		return nowhere(executorkeep.LeftUnapplied)
 	}
 	switch readers := w.readers(ctx); {
 	case readers.below != "":
-		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", "a node applying the executor log reads short of a seat's "+
-				"harness files: "+readers.below)
-		return unapplied(executorkeep.LeftUnapplied), nil
+		return unapplied("a node applying the executor log reads short of a seat's harness files: " + readers.below)
 	case !readers.reads:
 		log.WarnContext(ctx, "harness_memory_readers_unknown", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", "which record version every node applying the executor log "+
 				"reads could not be read: "+readers.unread)
-		return unapplied(executorkeep.LeftReadersUnknown), nil
+		return nowhere(executorkeep.LeftReadersUnknown)
 	}
-	changes, left, err := w.fit(ctx, c)
+	changes, beside, left, err := w.fit(ctx, c)
 	if err != nil {
-		return executorkeep.LeftOuts{}, err
+		return unapplied(err.Error())
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: left}
-	call := executordomain.Call{By: sandboxAuthor, OpID: statelog.NewOpID(time.Now(), "")}
-	res, err := w.log.ApplyHarnessTurn(ctx, call, turn)
-	if unknown := new(*estate.ErrUnknownKeys); errors.As(err, unknown) {
-		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", "a data node refused the apply's shape: "+err.Error())
-		return unapplied(executorkeep.LeftUnapplied), nil
+		Files: changes, LeftOut: left, Beside: beside}
+	idOf := func(state executorkeep.TakeState) string {
+		return executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, state)
 	}
-	if err != nil {
-		return executorkeep.LeftOuts{}, fmt.Errorf("applying the turn's harness memory: %w", err)
+	opID := idOf(c.State)
+	if c.State != executorkeep.TakeFinal {
+		turn.Unless = idOf(executorkeep.TakeFinal)
 	}
-	return res.LeftOut, nil
+	res, err := w.log.ApplyHarnessTurn(ctx, executordomain.Call{By: sandboxAuthor, OpID: opID}, turn)
+	switch unknown := new(*estate.ErrUnknownKeys); {
+	case errors.As(err, unknown):
+		return unapplied("a data node refused the apply's shape: " + err.Error())
+	case err != nil:
+		return unapplied("the apply failed: " + err.Error())
+	case res.Outcome == statelog.OutcomeUnknown:
+		return unapplied("the executor log did not say whether the apply landed")
+	case res.Yielded:
+		return res.LeftOut, executorkeep.TakeFinal
+	}
+	return res.LeftOut, c.State
 }
 
 // fit is c's changes as the request carries them: inline, smallest first,
 // while the encoded request stays within [harnessRequestBytes] and each
-// within [executordomain.HarnessInlineMaxBytes]; every other one sealed into
-// its object first. A file that cannot be sealed is named
-// [executorkeep.LeftNoRoom].
+// within [executordomain.HarnessInlineMaxBytes]; every other one, and every
+// store, sealed into its object first. A file that cannot be sealed is named
+// [executorkeep.LeftNoRoom]: a store left without its object would read as
+// one the run removed. Beside is c's for the changes still carried, a dropped
+// one's base among it: the box was given that copy, so it is no other's change.
 func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
-	[]executorkeep.FileChange, executorkeep.LeftOuts, error) {
+	kept []executorkeep.FileChange, beside map[string]string, left executorkeep.LeftOuts, err error) {
 	changes := slices.Clone(c.Changes)
-	left := c.LeftOut
+	left = c.LeftOut
 	bare := make([]executorkeep.FileChange, len(changes))
 	for i, f := range changes {
 		f.Captured = nil
 		bare[i] = f
 	}
 	raw, err := json.Marshal(executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness,
-		Provenance: c.Provenance, Files: bare, LeftOut: left})
+		Provenance: c.Provenance, Files: bare, LeftOut: left, Beside: c.Beside})
 	if err != nil {
-		return nil, left, fmt.Errorf("measuring the turn's harness memory request: %w", err)
+		return nil, nil, left, fmt.Errorf("measuring the turn's harness memory request: %w", err)
 	}
 	weight := len(raw) + len(changes)*harnessObjectRefBytes
 	order := make([]int, 0, len(changes))
@@ -249,8 +296,24 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(changes[a].Size, changes[b].Size) })
 	var objects harnessObjects
 	var objectsErr error
-	kept := changes[:0:0]
 	dropped := map[int]bool{}
+	for i, f := range changes {
+		if !f.Binary || f.Digest == "" {
+			continue
+		}
+		if objects == nil && objectsErr == nil {
+			objects, objectsErr = w.objects()
+		}
+		obj, err := sealStore(ctx, objects, objectsErr, c, f)
+		if err != nil {
+			log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
+				"bytes", f.Size, "detail", err.Error())
+			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
+			dropped[i] = true
+			continue
+		}
+		changes[i].Object = &obj
+	}
 	for _, i := range order {
 		f := changes[i]
 		encoded, _ := json.Marshal(*f.Captured)
@@ -262,7 +325,7 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 			objects, objectsErr = w.objects()
 		}
 		if objectsErr != nil {
-			left.Add(f.Path, executorkeep.LeftNoRoom)
+			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
 			dropped[i] = true
 			continue
 		}
@@ -270,16 +333,42 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 		if err != nil {
 			log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
 				"detail", err.Error())
-			left.Add(f.Path, executorkeep.LeftNoRoom)
+			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
 			dropped[i] = true
 			continue
 		}
 		changes[i].Captured, changes[i].Object = nil, &obj
 	}
+	given := maps.Clone(c.Beside)
 	for i, f := range changes {
-		if !dropped[i] {
+		switch {
+		case !dropped[i]:
 			kept = append(kept, f)
+		case f.Base != nil && given != nil:
+			given[f.Path] = f.Base.Digest
 		}
 	}
-	return kept, left, nil
+	if given == nil {
+		return kept, nil, left, nil
+	}
+	return kept, executorkeep.SkillFilesBeside(given, kept), left, nil
+}
+
+// sealStore seals the store change f of c keeps into an object of objects,
+// unless objectsErr says there is none.
+func sealStore(ctx context.Context, objects harnessObjects, objectsErr error, c sandbox.MemoryCapture,
+	f executorkeep.FileChange) (executorkeep.SealedObject, error) {
+	store := c.Stores[f.Path]
+	switch {
+	case objectsErr != nil:
+		return executorkeep.SealedObject{}, objectsErr
+	case store == nil:
+		return executorkeep.SealedObject{}, errors.New("the take names a store it hands no content of")
+	}
+	body, err := store.Open(ctx)
+	if err != nil {
+		return executorkeep.SealedObject{}, err
+	}
+	defer func() { _ = body.Close() }()
+	return objects.PutHarnessStore(ctx, c.Handle, c.Harness, f.Path, body, store.Size, store.Digest)
 }

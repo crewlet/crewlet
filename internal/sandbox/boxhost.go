@@ -109,8 +109,9 @@ func storeSilent(ctx context.Context, err error) error {
 }
 
 // boxAnsweredError is a read's failure at a step made once its box answered:
-// the verdict on its job's served notes the store did not answer
-// ([Coordinator.settleReceipts]). It carries how the job's harness ended,
+// the verdict on its job's served notes ([Coordinator.settleReceipts]), or what
+// its harness's memory is taken by ([Coordinator.dueMemory]), which the store
+// did not answer. It carries how the job's harness ended,
 // so the hand-back that follows ends the run of failed collections and records
 // that end in its own write ([Coordinator.collectFailedAt]).
 type boxAnsweredError struct {
@@ -166,7 +167,9 @@ func BoxReadBudget(run PendingRun, read BoxRead, traits ThreadTraits) time.Durat
 // ([MediaReadersRoom]), its reservation's reason ([sessionRecordBudget]) and
 // graces, each change of the row at coord.MaxValueCrossing, the main-thread
 // read ([MainThreadReadWait]) with a hook's serve's verdict ([hookVerdictWait]),
-// and the newest summary's upload ([summaryUploadRoom]).
+// the newest summary's upload ([summaryUploadRoom]), and the harness's own
+// memory with what it asks of the stores ([Coordinator.dueMemory],
+// [Coordinator.memoryContext]).
 func afterCollect(run PendingRun, read BoxRead, traits ThreadTraits) time.Duration {
 	// The kept bound's take on purpose: an asker cannot know the bound of the
 	// take its read makes.
@@ -180,6 +183,14 @@ func afterCollect(run PendingRun, read BoxRead, traits ThreadTraits) time.Durati
 	}
 	if traits.Summaries {
 		held += summaryUploadRoom
+	}
+	if traits.Memory {
+		// ITS READS of the row, of what the box was handed and of where its
+		// apply is minted ([Coordinator.dueMemory]), a new instant recorded
+		// there, and what it left out put on the row. The second write an
+		// untaken take makes where the job's final one had landed is made in
+		// the take's own room ([Coordinator.memoryContext]), so it counts none.
+		held += memoryTakeWait + 3*captureReadBudget + sessionRecordBudget + 2*coord.MaxValueCrossing
 	}
 	return held
 }

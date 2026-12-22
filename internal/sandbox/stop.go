@@ -189,6 +189,11 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 		charged.ChargedIn = collection.ChargedIn
 		collection.Published = c.publishCollected(ctx, charged, result).Published
 	} else if unread.err != nil {
+		// ITS HARNESS'S MEMORY FIRST, named while the row is still there to say it.
+		if err = c.memoryUnread(ctx, run, fmt.Errorf("the stopped run's box was not read: %w",
+			unread.err)); err != nil {
+			return PendingRun{}, err
+		}
 		// A JOB THAT RAN AND COULD NOT BE READ spent what nobody read: unknown,
 		// never nothing ([Coordinator.publishUnread]). One with no command
 		// never started, and spent nothing.
