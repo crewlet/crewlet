@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -564,61 +566,91 @@ func TestALeaveTheMeetsRecordDidNotTakeIsTriedAgainBehindTheMail(t *testing.T) {
 	}
 }
 
-// silentRuns is a seat's runs, whose rows take nothing of a meet while silent.
+// silentRuns is a seat's runs, whose rows leave the first write of a meet's message
+// unanswered: refused, or landed where lands.
 type silentRuns struct {
 	sandbox.PendingStore
-	silent bool
+	lands bool
+	asked atomic.Int32
 }
 
+var errRowSilent = errors.New("the fleet's store is unreachable")
+
 func (s *silentRuns) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
-	if s.silent {
-		return "", errors.New("the fleet's store is unreachable")
+	first := s.asked.Add(1) == 1
+	if first && !s.lands {
+		return "", errRowSilent
 	}
-	return s.PendingStore.HearInMeet(ctx, turn, h)
+	outcome, err := s.PendingStore.HearInMeet(ctx, turn, h)
+	if first {
+		return "", errRowSilent
+	}
+	return outcome, err
 }
 
 func (s *silentRuns) FileWake(ctx context.Context, turn string, f sandbox.WakeFiling) (sandbox.RunNote, error) {
-	if s.silent {
-		return sandbox.RunNote{}, errors.New("the fleet's store is unreachable")
+	first := s.asked.Add(1) == 1
+	if first && !s.lands {
+		return sandbox.RunNote{}, errRowSilent
 	}
-	return s.PendingStore.FileWake(ctx, turn, f)
+	note, err := s.PendingStore.FileWake(ctx, turn, f)
+	if first {
+		return sandbox.RunNote{}, errRowSilent
+	}
+	return note, err
 }
 
-// A MESSAGE A RUN'S ROW DID NOT TAKE HOLDS UP NOTHING, whether the run hears it in a
-// wait or reads it as a note: it comes back behind the waiting mail, and is the
-// run's once the row answers.
+// A MESSAGE A RUN'S ROW DID NOT ANSWER FOR HOLDS UP NOTHING AND ARRIVES ONCE, whether
+// the run hears it in a wait or reads it as a note, and whether the write was refused
+// or landed unsaid: the seat's other mail is worked, and the second try leaves the
+// run with one copy, in the one place.
 //
-// Mutation: defer it, or settle it, while the row does not answer, and a case goes
-// red.
-func TestAMessageTheRunsRowDidNotTakeIsTriedAgainBehindTheMail(t *testing.T) {
+// Mutation: defer it, or settle it, where the row does not answer, or write a message
+// the row holds a second time, and a case goes red.
+func TestAMessageTheRunsRowDidNotAnswerForArrivesOnce(t *testing.T) {
 	t.Parallel()
 	for _, waits := range []bool{false, true} {
-		t.Run("the run waits in the meet "+strconv.FormatBool(waits), func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			r, m, _ := fullMeetRig(t, false)
-			if waits {
-				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
-					t.Fatal(err)
+		for _, lands := range []bool{false, true} {
+			t.Run(fmt.Sprintf("waits %v, lands %v", waits, lands), func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				r, m, _ := fullMeetRig(t, false)
+				if waits {
+					if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+						t.Fatal(err)
+					}
+					r.collects(t, "run-1")
+					r.parked(t, "run-1")
+					r.recount(t, "run-1")
 				}
-			}
-			rows := &silentRuns{PendingStore: r.runs.store, silent: true}
-			r.runs.store = rows
-			ev := events.New(meetFor("swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false,
-				false)), events.TraceContext{})
-			if got := r.decide(t, ev); got.Outcome != queue.OutcomeNak || !got.NodeFault || r.e.meetSettled(ctx, "swe", ev) {
-				t.Fatalf("with the row silent the message came to %+v, want it offered again behind the waiting mail", got)
-			}
-			rows.silent = false
-			if got := r.decide(t, ev); got.Outcome != queue.OutcomeAck || !r.e.meetSettled(ctx, "swe", ev) {
-				t.Fatalf("with the row answering the message came to %+v, want it settled", got)
-			}
-			row := mustRow(t, r.store, "run-1")
-			if heard := row.MeetWait.Over(); heard != waits || slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()) == waits {
-				t.Errorf("the run heard it in its wait %v and has it as a note %v, want one of them", heard,
-					slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()))
-			}
-		})
+				rows := &silentRuns{PendingStore: r.runs.store, lands: lands}
+				r.runs.store = rows
+				ran := subscribeBeside(t, r, routesMeets)
+				said := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false,
+					false))
+				other := r.post(t, "ceo", "chat:C9", "what is the build status", 7)
+				eventually(t, "the unrelated message to run, and the meet's to be settled", func() bool {
+					return len(ran()) > 0 && r.e.meetSettled(ctx, "swe", said)
+				})
+				if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{other.ID.String()}) {
+					t.Errorf("turns ran on %v, want the unrelated message alone", got)
+				}
+				if n := rows.asked.Load(); n != 2 {
+					t.Errorf("the row was asked %d times, want the write and its second try", n)
+				}
+				row := mustRow(t, r.store, "run-1")
+				heard := row.MeetWait != nil && row.MeetWait.Heard != nil && row.MeetWait.Heard.ID == said.ID.String()
+				notes := 0
+				for _, id := range r.idsOn(t, "run-1") {
+					if id == said.ID.String() {
+						notes++
+					}
+				}
+				if heard != waits || (notes == 1) == waits || notes > 1 {
+					t.Errorf("the run heard it in its wait %v and holds it as %d notes, want it once", heard, notes)
+				}
+			})
+		}
 	}
 }
 
