@@ -421,9 +421,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 			"re-run: an evicted peer's generation is abandoned, not the fleet's", evict)
 		if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
 			// The eviction would be refused too ([Publisher.checkIdentity]).
-			gone = "If a peer that did is down, bring it back: this node can't evict it, " +
-				"since its rows are keyed to the stream that was deleted, and no command " +
-				"releases the log without that peer yet"
+			gone = "If no live node holds that generation, " + rebuiltRemedy
 		}
 		return ReanchorPlan{}, refuseReanchor("%s already re-anchored %s: %s at a "+
 			"later generation of it than this node's %d. A second reanchor from "+

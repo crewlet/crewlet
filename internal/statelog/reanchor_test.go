@@ -237,9 +237,17 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	in.ReanchoredPeers = []string{"node-2"}
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
-	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "bring it back") ||
+	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "bring back one that does") ||
 		strings.Contains(said, "retention evict") {
 		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot, the peer back and no eviction", said)
+	}
+	// ROWS KEYED TO NO STREAM are not held to a deleted one: that eviction goes through.
+	// Mutation: refuse it there as well and this fails.
+	in.KeyedTo = time.Time{}
+	_, err = statelog.PermitReanchor(in, confirmed())
+	said, _ = statelog.Tell(err)
+	if !strings.Contains(said, "`crewlet retention evict node-2 -confirm node-2`") {
+		t.Errorf("over rows keyed to no stream the refusal says %q, want the eviction", said)
 	}
 
 	// AND A LOG THAT STILL HOLDS WHAT THE ROWS ARE MISSING names them too:

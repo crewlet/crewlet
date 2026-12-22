@@ -82,6 +82,13 @@ func (c StopCause) anotherHistory() bool {
 const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
 	"deleting the log loses everything written after it"
 
+// rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
+// peer, once no live node holds that peer's generation. It names no command: the
+// eviction and the reanchor that release any other such log are both refused here
+// ([Publisher.checkIdentity], [PermitReanchor]).
+const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
+	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
+
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.
 var stopWords = map[StopCause][2]string{
@@ -117,8 +124,7 @@ var stopWords = map[StopCause][2]string{
 		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
 		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
 		"not use what it was offered, and `crewlet retention status` on the peer why that takes none. If " +
-		"the peer is down, bring it back: evicting it is refused here, since this node's rows are keyed to " +
-		"the deleted log, and no crewlet command releases the log without that peer yet"},
+		"no live node holds the generation that peer opened, " + rebuiltRemedy},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
 		"`statelog_adoption_refused` or `statelog_estate_lost`: it asks again and adopts the snapshot by itself"},

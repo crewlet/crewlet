@@ -112,7 +112,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return h
-		}, "bring it back: evicting it is refused here"},
+		}, "bring back one that does, with its database: this node cannot evict it"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -133,6 +133,11 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			}
 			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, halt.At.String()) {
 				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, halt.At, tc.says)
+			}
+			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
+			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != (tc.cause == statelog.StopNoDonor) {
+				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good alone",
+					tc.cause, fired[0].Detail)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
