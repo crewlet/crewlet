@@ -2,9 +2,40 @@ package store
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+// A TREE HOLDS ITS OWN REGULAR FILES AND NO MORE: a path that is one file is its
+// size, what a link points at is somebody else's, and a path nobody has made yet
+// holds nothing, since a node sizes itself before it has written anything.
+//
+// Mutations: stat what a link names, and the file outside counts; answer a missing
+// path with an error, and a node's first start is one it cannot measure.
+func TestATreeHoldsItsOwnFilesAndNoMore(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tree := filepath.Join(dir, "tree")
+	if err := os.MkdirAll(filepath.Join(tree, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range map[string]int{"outside": 4000, "tree/a": 1, "tree/sub/b": 20} {
+		if err := os.WriteFile(filepath.Join(dir, name), make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, to := range map[string]string{"tree/file": "outside", "tree/dir": "."} {
+		if err := os.Symlink(filepath.Join(dir, to), filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]int64{"tree": 21, "tree/sub/b": 20, "tree/not/made/yet": 0} {
+		if got, err := TreeBytes(filepath.Join(dir, path)); err != nil || got != want {
+			t.Errorf("%s holds %d bytes (%v), want %d", path, got, err, want)
+		}
+	}
+}
 
 // A DIRECTORY NOT MADE YET IS ON THE FILESYSTEM IT WILL BE MADE ON: one compared
 // before it exists (the snapshots before the first one) is read at its nearest
@@ -24,6 +55,9 @@ func TestAVolumeNotMadeYetIsItsAncestors(t *testing.T) {
 	}
 	if child.dev != parent.dev || child.fsid != parent.fsid {
 		t.Fatalf("a directory not made yet reads as %+v, its parent as %+v", child, parent)
+	}
+	if _, err := VolumeFree(filepath.Join(dir, "not", "made", "yet")); err != nil {
+		t.Errorf("what a directory not made yet will have free could not be read: %v", err)
 	}
 }
 

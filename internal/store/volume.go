@@ -10,24 +10,40 @@ import (
 )
 
 // VolumeFree is what an unprivileged process may still write on the volume
-// dir is on: statfs's available blocks, never its free ones, which count the
-// reserve only root can reach — and this engine does not run as root.
+// dir is on, or will be made on: statfs's available blocks, never its free ones,
+// which count the reserve only root can reach — and this engine does not run as
+// root.
 //
-// ONE MEASURE for every judgement of whether a copy has room — the donor
-// snapshot's gate and the fleet backup's — of what the copy writes where it
-// lands and of the log it holds back on the live file's own volume
-// (copies.go), so the two weigh one volume alike.
-//
-// BOTH CONVERSIONS ARE LOAD-BEARING ACROSS THE RELEASE MATRIX, whatever a
-// linter on linux says: Statfs_t.Bsize is int64 on linux and uint32 on darwin,
-// and both are release targets.
+// ONE MEASURE for every judgement of what a disk has: whether a copy has room (the
+// donor snapshot's gate and the fleet backup's, of what it writes where it lands
+// and of the log it holds back on the live file's own volume, copies.go), and what
+// a start sizes the node's broker, logs and git cache from.
 func VolumeFree(dir string) (int64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return 0, fmt.Errorf("store: measure the free space on %s: %w", dir, err)
-	}
-	//nolint:unconvert // int64(st.Bsize) is a no-op on linux and required on darwin
-	return int64(st.Bavail) * int64(st.Bsize), nil
+	st, err := statVolume(dir)
+	return st.avail, err
+}
+
+// TreeBytes is the size of every regular file at and under path: nothing for a
+// path that is not there, nor for a file that goes while it is read. A link is
+// never followed.
+func TreeBytes(path string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(path, func(at string, entry fs.DirEntry, err error) error {
+		var info fs.FileInfo
+		if err == nil && entry.Type().IsRegular() {
+			info, err = entry.Info()
+		}
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return fmt.Errorf("store: measure %s: %w", at, err)
+		case info != nil:
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, err
 }
 
 // Whether two directories draw on one pool of space decides what a writer to one

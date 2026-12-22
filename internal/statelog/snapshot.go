@@ -739,13 +739,9 @@ type snapshotRoom struct {
 
 // space is what the gate weighs a take against, measured now.
 func (s *Snapshotter) space() (snapshotRoom, error) {
-	dir := s.deps.Dir
-	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-		// Created on the first take, so measure the parent's volume.
-		dir = filepath.Dir(dir)
-	}
-	// Free to an unprivileged process ([store.VolumeFree]), which this is.
-	free, err := s.volumeFree(dir)
+	// Free to an unprivileged process ([store.VolumeFree]), which this is, on
+	// the volume the first take will make the directory on where none has yet.
+	free, err := s.volumeFree(s.deps.Dir)
 	if err != nil {
 		return snapshotRoom{}, fmt.Errorf("statelog: %w", err)
 	}
