@@ -899,6 +899,12 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 			t.Errorf("disabled toolsets = %v, want the box's and then Hermes's own browser", got.Agent.Disabled)
 		}
 	})
+	t.Run("a list written as a string", func(t *testing.T) {
+		written := map[string][]byte{"config.yaml": []byte(`{"agent": {"disabled_toolsets": "[\"homeassistant\", \"tts\"]"}}`)}
+		if got, _, _ := install(t, written, false); !slices.Equal(got.Agent.Disabled, []string{"homeassistant", "tts", "browser"}) {
+			t.Errorf("disabled toolsets = %v, want the box's, read as Hermes reads the string, and then Hermes's own browser", got.Agent.Disabled)
+		}
+	})
 	t.Run("no managed scope, web denied", func(t *testing.T) {
 		got, env, kept := install(t, nil, true)
 		if want := []string{"moa", "web", "browser", "x_search"}; !slices.Equal(got.Agent.Disabled, want) {

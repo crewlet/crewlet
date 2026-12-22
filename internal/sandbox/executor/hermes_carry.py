@@ -53,6 +53,7 @@
 # and the launch Hermes froze with it ({"crewlet_policy"}). Text, so the engine's scrub can rewrite it.
 # Standard library only, but for overlay, route, servers and guard, which read the box's configuration through
 # Hermes's own modules, and live, which counts what Hermes answers through its own.
+import ast
 import base64
 import fnmatch
 import copy
@@ -1249,6 +1250,18 @@ def put(path, data):
 # Set where the run's Hermes home is one of its own (hermeshome.go's `hhown`).
 OWN_HOME = "CREWLET_HERMES_OWN_HOME"
 
+
+def toolset_names(value):
+    """A configuration value's names, read as Hermes reads one (parse_config_string_list): a list, one name, or the
+    list `hermes config set` writes as a string."""
+    if isinstance(value, str):
+        try:
+            value = ast.literal_eval(value.strip()) if value.strip().startswith("[") else [value]
+        except (ValueError, SyntaxError):
+            value = [value]
+    return [str(v) for v in value] if isinstance(value, (list, tuple)) else []
+
+
 # NO_PROXY's entries as Hermes splits them (agent/proxy_bypass.no_proxy_entries), and the characters a host,
 # a host:port, a CIDR or a wildcard entry is made of: anything else is no host, and could not be written to a
 # .env unquoted.
@@ -1385,9 +1398,8 @@ def overlay(staged_path, managed_dir, hosts):
     deny = (run.get("agent") or {}).get("disabled_toolsets")
     if deny is not None:
         box = effective.get("agent")
-        box = box.get("disabled_toolsets") if isinstance(box, dict) else None
-        box = box if isinstance(box, list) else []
-        config["agent"]["disabled_toolsets"] = box + [t for t in deny if t not in box]
+        off = toolset_names(box.get("disabled_toolsets") if isinstance(box, dict) else None) + deny
+        config["agent"]["disabled_toolsets"] = list(dict.fromkeys(off))
     if os.environ.get(OWN_HOME):
         config = platforms_off(config, effective)
     box_dir = managed_scope.get_managed_dir()
