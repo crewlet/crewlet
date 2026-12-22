@@ -113,7 +113,8 @@ type memoryLaunch struct {
 	SetupLost []string `json:"setup_lost,omitempty"`
 
 	// Uncleared is each scope, stored, whose directory the launch could not
-	// empty: neither restored nor taken ([executorkeep.LeftPlaceUnusable]).
+	// empty, or left a link: neither restored nor taken
+	// ([executorkeep.LeftPlaceUnusable]).
 	Uncleared []string `json:"uncleared,omitempty"`
 
 	// Unlisted is each scope, stored, the launch's listing did not reach the
@@ -330,6 +331,12 @@ func (m memoryRead) asLeft(p string) setupFile {
 type memoryListScope struct {
 	dir, stored, checkout, key string
 	file                       bool
+
+	// enter is a take's listing, which reads the files behind a link at the
+	// scope as the harness does ([listTaken]). Every other names the link
+	// itself: a clear removes what it lists and no owner names, which behind a
+	// link is a person's own files.
+	enter bool
 }
 
 // memoryListCommand writes into out a record of every file in scopes under
@@ -339,7 +346,10 @@ type memoryListScope struct {
 // its stored path end a scope's records, so a reader of a cut listing knows
 // which scopes it has whole; a scope find could not walk whole has none.
 // Paths are NUL-ended; a missing scope is an empty one, and so is every scope
-// of a missing root. Whatever a run left at out, in within, is removed first.
+// of a missing root. A link at a scope is named itself, one leading nowhere
+// too, or entered where the scope says so ([memoryListScope]), and has no end
+// mark where it leads to no directory. No link below a scope is followed.
+// Whatever a run left at out, in within, is removed first.
 func memoryListCommand(root, within, out string, scopes []memoryListScope, each string) string {
 	q := shellword.Quote
 	ends := ""
@@ -351,8 +361,12 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 	for _, s := range scopes {
 		// A SCOPE A FIND CANNOT WALK (a directory the run left unenterable) gets
 		// no end mark: it reads as unlisted, never failing the listing.
-		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
-			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; fi`
+		find, linked := `find `, `find `+q(s.dir)+` -exec sh -c `+q(each)+` _ {} + >> `+q(out)+` || ok=`
+		if s.enter {
+			find, linked = `find -H `, `ok=`
+		}
+		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then ` + find + q(s.dir) + ` ! -type d -exec sh -c ` +
+			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + `; fi`
 		if s.file {
 			// A FILE SCOPE IS ITS ONE PATH, never walked: each reads what stands
 			// there, a directory or a link as no file.
@@ -361,7 +375,7 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		if s.key != "" {
 			parent := path.Dir(s.dir)
-			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
+			list += `; if [ -d ` + q(parent) + ` ]; then ` + find + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
 				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || ok=; fi`
 		}
 		list += `; [ -z "$ok" ] || printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
@@ -450,9 +464,25 @@ func memoryNameEach() string {
 // not looking in a scope of passed ([setupState.passedOver]).
 func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	places map[string]string, passed map[string]bool) (memoryRead, error) {
-	scopes := slices.DeleteFunc(memoryListScopes(paths, row, places),
-		func(s memoryListScope) bool { return passed[s.stored] })
+	return listScopes(ctx, box, paths, row, places, scopesNotPassed(paths, row, places, passed), memoryListEach())
+}
+
+// listTaken is [listMemory] as a take lists: each scope's own link entered,
+// so a memory directory the run moved behind one is read, never missing.
+func listTaken(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	places map[string]string, passed map[string]bool) (memoryRead, error) {
+	scopes := scopesNotPassed(paths, row, places, passed)
+	for i := range scopes {
+		scopes[i].enter = true
+	}
 	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach())
+}
+
+// scopesNotPassed is [memoryListScopes] less the scopes passed names.
+func scopesNotPassed(paths Paths, row memoryStore, places map[string]string,
+	passed map[string]bool) []memoryListScope {
+	return slices.DeleteFunc(memoryListScopes(paths, row, places),
+		func(s memoryListScope) bool { return passed[s.stored] })
 }
 
 // listScopes lists scopes of row in box with each ([memoryListCommand]),
@@ -619,6 +649,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 				if s.File {
 					rm = "rm -f -- " + q(dir) // a link goes, its target stays; a directory stands
 				}
+				rm = clearLinkNamed(dir, rm)
 				if checkout := memoryInCheckout(paths, dir); checkout != "" {
 					rm = "{ " + checkout + " || " + rm + "; }"
 				}
@@ -628,7 +659,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 				if s.Place != nil && d != setup.placing.places[s.Dir] {
 					cmd += "\n" + rm + " || :"
 				} else {
-					cmd += "\n" + rm + " || printf '%s\\n' " + q(s.stored())
+					cmd += "\n" + rm + " || printf 'U%s\\0' " + q(s.stored())
 				}
 			}
 		}
@@ -643,9 +674,14 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if !on {
 		return setup, nil
 	}
-	for line := range strings.SplitSeq(res.Stdout, "\n") {
-		if line != "" && !slices.Contains(setup.uncleared, line) {
-			setup.uncleared = append(setup.uncleared, line)
+	for rec := range strings.SplitSeq(res.Stdout, "\x00") {
+		if at, ok := strings.CutPrefix(rec, "L"); ok {
+			dir, target, _ := strings.Cut(at, "\n")
+			log.InfoContext(ctx, "harness_memory_link_replaced", "harness", r.harness.Name(), "link", dir,
+				"target", redact.Secrets(target), "sandbox_id", box.ID(),
+				"detail", "a launch keeps the seat's memory in a directory of its own; what the link led to is untouched")
+		} else if stored, ok := strings.CutPrefix(rec, "U"); ok && !slices.Contains(setup.uncleared, stored) {
+			setup.uncleared = append(setup.uncleared, stored)
 		}
 	}
 	if err = r.placeAlso(ctx, box, paths, row, stated, prior, &setup.placing); err != nil {
@@ -657,6 +693,15 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	lost, err := r.clearShared(ctx, box, paths, row, &req, setup.Files)
 	maps.Copy(setup.Lost, lost)
 	return setup, err
+}
+
+// clearLinkNamed is rm, a command removing what stands at dir, printing where
+// a link there led once it is gone: `L`, dir, a newline and the link's target,
+// NUL-ended.
+func clearLinkNamed(dir, rm string) string {
+	q := shellword.Quote
+	return `{ to=; [ ! -L ` + q(dir) + ` ] || to=L$(readlink -- ` + q(dir) + ` 2>/dev/null); ` + rm +
+		` && { [ -z "$to" ] || printf 'L%s\n%s\0' ` + q(dir) + ` "${to#L}"; }; }`
 }
 
 // memoryCleared is what a launch's clear hands its restore: what it knows of
@@ -1016,6 +1061,14 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	if err != nil {
 		return "", err
 	}
+	// A LINK STILL AT A SCOPE, one no clear empties (a shared scope in the
+	// workspace), leads to files that are not the launch's: a restore would
+	// write over them, and a take call them the seat's.
+	for _, s := range row.Scopes {
+		if p := s.stored(); !s.File && slices.Contains(delivered.unread, p) {
+			passed[p], setup.uncleared = true, append(setup.uncleared, p)
+		}
+	}
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Setup: setup.Files, SetupLost: slices.Sorted(maps.Keys(setup.Lost)),
@@ -1361,7 +1414,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			take.LeftOut.Add(p, executorkeep.LeftUnlisted)
 		}
 	}
-	read, err := listMemory(ctx, box, paths, row, places, skipped)
+	read, err := listTaken(ctx, box, paths, row, places, skipped)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}

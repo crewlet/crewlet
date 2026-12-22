@@ -410,9 +410,11 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
-	// LeftUnlisted is a memory directory holding more than one listing of the
-	// box reads: at a launch it is neither restored nor taken, at a take the
-	// files the listing did reach are taken, and no file is read as deleted.
+	// LeftUnlisted is a memory directory a listing of the box did not reach
+	// the end of: one holding more than a listing reads, a directory the box
+	// cannot enter, or a link to no directory. At a launch it is neither
+	// restored nor taken, at a take the files the listing did reach are taken,
+	// and no file is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside
