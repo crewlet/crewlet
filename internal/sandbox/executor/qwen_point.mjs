@@ -52,9 +52,11 @@ function moved() {
 
 // IN SAFE MODE, UNRECORDED AND UNSCHEDULED: no hook, extension, MCP server or
 // memory of the box's starts, no chat file is written and no task due in this
-// directory runs, while the threshold is the run's own (measured). Statistics
-// are off, as the run's settings have them, and the run's identity file, which
-// is written only later and refused while it is missing, is named by none.
+// directory runs, while the threshold is the run's own (measured). Out of it a
+// seat's team memory, its sync on, commits and pushes as the session starts.
+// Statistics are off, as the run's settings have them, and the run's identity
+// file, which is written only later and refused while it is missing, is named
+// by none.
 const child = spawn("qwen", ["--acp", "--auth-type", auth, "--model", model, "--approval-mode", "yolo", "--safe-mode",
   "--chat-recording", "false"], {
   stdio: ["pipe", "pipe", "pipe"],
