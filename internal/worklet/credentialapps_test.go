@@ -10,8 +10,8 @@ import (
 
 // A CREDENTIAL'S WRITE A LATER TURN READS CARRIES THE APPS IT USED HERE, AND NO
 // PERSON'S DOES (ADR-0109, ADR-0112). A token's create records its resolved
-// apps at [worklet.AppsKeptVersion] whether or not it wakes anybody: the work
-// pickup bounds the turn it starts by them (Writer.carries, asked by
+// apps, at the version they came with, whether or not it wakes anybody: the
+// work pickup bounds the turn it starts by them (Writer.carries, asked by
 // Writer.recordedApps). A person's write carries none, even when handed some,
 // and stays at the base version: the turn reads the seat's holder instead.
 //
@@ -29,8 +29,8 @@ func TestACredentialsWriteCarriesTheAppsItUsedHere(t *testing.T) {
 		want      []iam.Grant
 		version   int
 	}{
-		{"t-by-token", "token:ci", worklet.AuthorOperator, true, worklets, worklet.AppsKeptVersion},
-		{"t-quiet-by-token", "token:ci", worklet.AuthorOperator, false, worklets, worklet.AppsKeptVersion},
+		{"t-by-token", "token:ci", worklet.AuthorOperator, true, worklets, 2},
+		{"t-quiet-by-token", "token:ci", worklet.AuthorOperator, false, worklets, 2},
 		{"t-by-person", "jane-founder", worklet.AuthorHuman, true, nil, 1},
 	} {
 		w := r.writer.As(c.actor, c.kind, worklet.Provenance{OperatorID: c.actor, Apps: worklets})
@@ -48,17 +48,16 @@ func TestACredentialsWriteCarriesTheAppsItUsedHere(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decode %s: %v", c.id, err)
 		}
-		if record.Actor != c.actor || !slices.Equal(record.ActorApps, c.want) || record.V != c.version ||
-			record.ActorAppsKept != (c.want != nil) {
-			t.Errorf("%s is recorded as %q carrying %v (kept %v) at version %d, want %v at %d",
-				c.id, record.Actor, record.ActorApps, record.ActorAppsKept, record.V, c.want, c.version)
+		if record.Actor != c.actor || !slices.Equal(record.ActorApps, c.want) || record.V != c.version {
+			t.Errorf("%s is recorded as %q carrying %v at version %d, want %v at %d",
+				c.id, record.Actor, record.ActorApps, record.V, c.want, c.version)
 		}
 	}
 }
 
 // A CREDENTIAL'S ASSIGNMENT CARRIES ITS APPS ONLY WHERE IT MOVES THE ASSIGNEE
 // (ADR-0109, ADR-0112): the work pickup reads only rows that moved an
-// assignee, so a move keeps them at [worklet.AppsKeptVersion], while a
+// assignee, so a move keeps them, at version 2, while a
 // reassertion to the current holder, written with the wake the tool builds
 // (naming nobody), carries none and stays at the base version.
 //
@@ -82,7 +81,7 @@ func TestACredentialsAssignmentCarriesItsAppsOnlyWhereItMovesTheAssignee(t *test
 		want    []iam.Grant
 		version int
 	}{
-		{"a move of the assignee", worklets, worklet.AppsKeptVersion},
+		{"a move of the assignee", worklets, 2},
 		{"a reassertion to the holder", nil, 1},
 	} {
 		after := task
@@ -98,10 +97,9 @@ func TestACredentialsAssignmentCarriesItsAppsOnlyWhereItMovesTheAssignee(t *test
 		if err != nil {
 			t.Fatalf("decode %s: %v", c.name, err)
 		}
-		if !slices.Equal(record.ActorApps, c.want) || record.V != c.version ||
-			record.ActorAppsKept != (c.want != nil) {
-			t.Errorf("%s is recorded carrying %v (kept %v) at version %d, want %v at %d",
-				c.name, record.ActorApps, record.ActorAppsKept, record.V, c.want, c.version)
+		if !slices.Equal(record.ActorApps, c.want) || record.V != c.version {
+			t.Errorf("%s is recorded carrying %v at version %d, want %v at %d",
+				c.name, record.ActorApps, record.V, c.want, c.version)
 		}
 		task = after
 	}

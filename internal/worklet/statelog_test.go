@@ -186,10 +186,6 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// A CREDENTIAL'S WRITE, whose apps ride beside its login.
 		record.Actor, record.ActorKind, record.OperatorID = "token:ci", worklet.AuthorOperator, "token:ci"
 		record.ActorApps = []iam.Grant{iam.GrantWorklet}
-	case "MutationRecord.ActorAppsKept":
-		// A CREDENTIAL'S WRITE WHOSE HISTORY ROW KEEPS ITS APPS.
-		record.Actor, record.ActorKind, record.OperatorID = "token:ci", worklet.AuthorOperator, "token:ci"
-		record.ActorApps, record.ActorAppsKept = []iam.Grant{iam.GrantWorklet}, true
 	case "Snapshot.ByOwner":
 		// A CHANGE ITS OWNER MADE, whose lead a build before the rule wakes.
 		record.Actor, record.ActorKind = "ada", worklet.AuthorAgent
@@ -211,20 +207,6 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeAssignee,
 			Fields:   map[string]worklet.Delta{"assignee": {From: "ada"}},
 			Snapshot: worklet.Snapshot{PrevAssignee: "ada", DepartureLead: "lead", LeftUnassigned: true}}
-	case "MutationRecord.NoticeAsksKept":
-		// AN AGENT'S COMMENT WHOSE NOTICE ROWS KEEP ITS STATEMENT.
-		asks := false
-		record.Notify = &worklet.Notify{Kind: worklet.ChangeComment, Mentions: []string{"ada"},
-			Snapshot: worklet.Snapshot{CommentAuthorKind: worklet.AuthorAgent, CommentAsks: &asks}}
-		record.NoticeAsksKept = true
-	case "MutationRecord.NoticeWokeKept":
-		// AN AGENT'S COMMENT THAT TELLS AN AGENT IT DOES NOT WAKE, whose notice
-		// rows keep that it did not.
-		asks := false
-		record.Notify = &worklet.Notify{Kind: worklet.ChangeComment, Mentions: []string{"ada"},
-			Snapshot: worklet.Snapshot{CommentAuthorKind: worklet.AuthorAgent, CommentAsks: &asks,
-				MentionedAgents: []string{"ada"}}}
-		record.NoticeWokeKept = true
 	case "TaskPatch.ChangeSettled":
 		// A PATCH THAT SAYS A PULL REQUEST THE TASK WAITS ON MERGED.
 		patch, err := json.Marshal(worklet.TaskPatch{ChangeSettled: &worklet.ChangeSettlement{

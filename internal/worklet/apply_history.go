@@ -285,7 +285,7 @@ func (a *Applier) writeInbox(ctx context.Context, tx *sql.Tx, c applyContext,
 	// and without the id a reader cannot tell whether that key still opens
 	// the task the wake meant. See [InboxNotice.Task].
 	task := notify.Snapshot.TaskID(c.subject())
-	woken := noticesWoke(c.record)
+	woken := noticeWakes(candidates, c.record.Actor)
 	written := 0
 	for _, candidate := range candidates {
 		// THE CHANGE'S AUTHOR GETS NO NOTICE OF IT unless
@@ -309,7 +309,7 @@ func (a *Applier) writeInbox(ctx context.Context, tx *sql.Tx, c applyContext,
 			boolInt(candidate.Addressed), boolInt(candidate.FallbackOnly),
 			candidate.FallbackRank, notify.Excerpt,
 			store.EncodeTime(c.authored()), c.packed, c.position.Stream,
-			c.position.Generation, statedAsks(c.record), boolInt(woken == nil || woken[candidate.Handle]))
+			c.position.Generation, statedAsks(notify), boolInt(woken[candidate.Handle]))
 		if err != nil {
 			return 0, fmt.Errorf("worklet: write the inbox row for %s at %s: %w",
 				candidate.Handle, c.position, err)
@@ -356,60 +356,31 @@ func statedDeltas(c applyContext) map[string]Delta {
 }
 
 // appsColumn is a writer's apps as `tracker_history.actor_apps` holds them: a
-// JSON list from a record at [AppsKeptVersion] or above that kept them, and
-// empty for every other, so every node writes the same row.
+// JSON list, and empty for a record that carries none
+// ([MutationRecord.ActorApps]).
 func appsColumn(record MutationRecord) string {
-	if record.V < AppsKeptVersion || !record.ActorAppsKept || len(record.ActorApps) == 0 {
+	if len(record.ActorApps) == 0 {
 		return ""
 	}
 	return jsonOf(record.ActorApps)
 }
 
 // workingForColumn is whom a record was written for as
-// `tracker_history.working_for` holds it: the carrier's JSON from a record at
-// [WorkingForVersion] or above that carries one, and NULL for every other, so
-// every node writes the same row (ADR-0109). The work pickup reads it
+// `tracker_history.working_for` holds it: the carrier's JSON, and NULL for a
+// record that carries nobody (ADR-0109). The work pickup reads it
 // ([readyAssignedArm], [readyCreatedArm]).
-//
-// Kept from the carrier's first build on, before anything read it: a
-// replicated migration runs on each node when it opens, not at a log position,
-// so a column filled only by a later build would differ between nodes by when
-// each upgraded.
 func workingForColumn(record MutationRecord) any {
-	if record.V < WorkingForVersion || record.WorkingFor == nil {
+	if record.WorkingFor == nil {
 		return nil
 	}
 	return jsonOf(record.WorkingFor.Kept())
 }
 
-// noticesWoke is who a record's change woke, for its notice rows to keep: nil,
-// every recipient woken, for a record below [NoticeWokeVersion] or one that
-// tells nobody it does not wake, so every node writes the same row.
-func noticesWoke(record MutationRecord) map[string]bool {
-	if record.V < NoticeWokeVersion || !record.NoticeWokeKept || record.Notify == nil {
-		return nil
-	}
-	woken, _ := noticeWakes(record.Notify, record.Actor)
-	return woken
-}
-
-// tellsWithoutWaking is whether a change tells somebody it does not wake, which
-// is when its record marks that its notice rows keep the decision.
-func tellsWithoutWaking(n *Notify, actor string) bool {
-	if n == nil {
-		return false
-	}
-	_, tells := noticeWakes(n, actor)
-	return tells
-}
-
 // statedAsks is a comment author's statement as the notice row keeps it: 1 or
-// 0 from a record at [NoticeAsksVersion] or above that kept it, and NULL for
-// every other, so every node writes the same row.
-func statedAsks(record MutationRecord) any {
-	if record.V < NoticeAsksVersion || !record.NoticeAsksKept || record.Notify == nil ||
-		record.Notify.Snapshot.CommentAsks == nil {
+// 0, and NULL for a change that states nothing ([Snapshot.CommentAsks]).
+func statedAsks(notify *Notify) any {
+	if notify.Snapshot.CommentAsks == nil {
 		return nil
 	}
-	return boolInt(*record.Notify.Snapshot.CommentAsks)
+	return boolInt(*notify.Snapshot.CommentAsks)
 }
