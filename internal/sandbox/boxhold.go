@@ -67,12 +67,16 @@ func (c *Coordinator) HoldBox(box string) (release func(), ok bool) { return c.b
 
 // launchHolds are the boxes one launch holds until it returns.
 type launchHolds struct {
-	of      *boxClaims
+	of *boxClaims
+	// fence is the launch's own ([LaunchRequest.Fence]), nil for none.
+	fence   func() error
 	release map[string]func()
 }
 
 // wait holds box for the launch once nothing else does; one it holds already
-// stays its own.
+// stays its own. THE FENCE IS ASKED WITH THE BOX HELD: what held it may have been
+// the turn's launch under the seat's next lease, whose job runs in the box now,
+// and none can take it from here on.
 func (h *launchHolds) wait(ctx context.Context, box string) error {
 	if h.release[box] != nil {
 		return nil
@@ -85,6 +89,9 @@ func (h *launchHolds) wait(ctx context.Context, box string) error {
 		h.release = map[string]func(){}
 	}
 	h.release[box] = release
+	if h.fence != nil {
+		return h.fence()
+	}
 	return nil
 }
 

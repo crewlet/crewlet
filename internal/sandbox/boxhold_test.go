@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -133,7 +132,8 @@ func (p *slowTakes) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandb
 // seat that left and came back while a launch was readying a kept box starts
 // the turn again, and the record lets the same turn take the box twice. The cut
 // launch, its lease passed on, runs nothing; the second starts only once that
-// has let the box go.
+// has let the box go. The cut launch wrote its setup's credentials into the box,
+// which goes with it, so the second runs in a new one.
 //
 // Mutation: take the box without waiting for its holder, or keep a launch's
 // boxes held once it returned, and this goes red.
@@ -151,15 +151,12 @@ func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 			req := continuingBase("t3", base)
 			req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
 			done := make(chan error, 1)
-			// ON THE BUBBLE'S CLOCK, which moves only once every launch waits: a box
-			// never let go outlasts it, whatever the launch did after.
+			// ON THE BUBBLE'S CLOCK, which moves only once every launch waits: one
+			// whose box is never let go ends there.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			go func() {
 				defer cancel()
 				_, err := rig.coordinator.Launch(ctx, m, req)
-				if over := ctx.Err(); over != nil {
-					err = fmt.Errorf("it waited for a box nobody let go: %w", errors.Join(over, err))
-				}
 				done <- err
 			}()
 			synctest.Wait()
@@ -196,43 +193,170 @@ func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 	})
 }
 
-// A LAUNCH THAT LOST ITS SEAT WHILE IT WAITED TAKES NO BOX AND STARTS NOTHING:
-// its fence is asked again after the wait for the node's memory, before it takes
-// a home another launch of its turn may have, and again before the start clears
-// that home.
+// A LAUNCH CUT AFTER IT TOOK A KEPT BOX COSTS ITS CONVERSATION THE BOX, NEVER THE
+// SESSION: the box holds the credentials the launch wrote and goes with it, and
+// the conversation's next turn, in a new box, continues the session the box's
+// own turn left.
 //
-// Mutation: drop either ask, and its row goes red.
-func TestALaunchThatLostItsSeatTakesNoBoxAndStartsNothing(t *testing.T) {
+// Mutation: leave the taken box when its launch is refused its row, or hand the
+// next turn the record of a box that is gone, and this goes red.
+func TestALaunchCutAfterItsTakeLeavesItsConversationsSession(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		slow := &slowTakes{letGo: make(chan struct{})}
+		rig, logbook, _, _, _, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+			slow.keepingProvider = p
+			return slow
+		})
+		box := leaveBox(t, rig, logbook, m).SandboxID
+		base := logbook.endedTurn(t, "t2", "s-t2", "t2's")
+		cut := make(chan error, 1)
+		req := continuingBase("t3", frozenReadOf(logbook, base))
+		req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
+		go func() {
+			_, err := rig.coordinator.Launch(t.Context(), m, req)
+			cut <- err
+		}()
+		synctest.Wait()
+		if err := rig.recoverSeat(t.Context(), "node-a/again", rigLease.Epoch+1); err != nil {
+			t.Fatalf("RecoverSeat: %v", err)
+		}
+		rig.fireRetries()
+		synctest.Wait()
+		close(slow.letGo)
+		if err := <-cut; err == nil {
+			t.Fatal("the launch started its job, though its seat's lease had passed on")
+		}
+		if !slices.Contains(rig.provider.KilledIDs(), box) {
+			t.Errorf("the box %s, holding what the cut launch wrote, is still there", box)
+		}
+		if head := logbook.head("chat:D1"); head != "t2" {
+			t.Fatalf("the conversation's next turn would continue %q, want t2", head)
+		}
+		next := launchBase(t, rig, m, logbook, "t4", base, nil)
+		if next.Continues != "s-t2" || next.SandboxID == box {
+			t.Errorf("the next turn continues session %q in %s, want s-t2 in a new box", next.Continues, next.SandboxID)
+		}
+	})
+}
+
+// A LAUNCH THAT LOST ITS SEAT WHILE IT WAITED MAKES NO BOX: its fence is asked
+// again after the wait for the node's memory.
+//
+// Mutation: drop that ask, and this goes red.
+func TestALaunchThatLostItsSeatWhileItWaitedMakesNoBox(t *testing.T) {
 	t.Parallel()
 	moved := errors.New("the seat moved")
-	for name, tc := range map[string]struct{ passes, boxes int }{
-		"before the box":   {passes: 1, boxes: 0},
-		"before the start": {passes: 2, boxes: 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			rig := newCoordRig(t)
-			made := 0
-			rig.provider.Made = func(*FakeSandbox) { made++ }
-			req, asked := launchReq("t1"), 0
-			req.Fence = func() error {
-				if asked++; asked > tc.passes {
-					return moved
+	rig := newCoordRig(t)
+	made := 0
+	rig.provider.Made = func(*FakeSandbox) { made++ }
+	req, asked := launchReq("t1"), 0
+	req.Fence = func() error {
+		if asked++; asked > 1 {
+			return moved
+		}
+		return nil
+	}
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, moved) {
+		t.Fatalf("Launch = %v, want the fence's own error", err)
+	}
+	if n := len(rig.runner.Started()); n != 0 || made != 0 {
+		t.Errorf("the launch made %d boxes and started %d jobs, want none", made, n)
+	}
+}
+
+// A STALE LAUNCH NEVER TAKES THE BOX ITS TURN'S NEW LAUNCH RUNS IN: it passed its
+// fence, and the seat then left, came back and launched the turn again before it
+// asked for the box. Its fence is asked with the box held, so it leaves the box,
+// its home and the job in it as they are.
+//
+// Mutation: ask the fence only before the wait for the box, and this goes red:
+// the stale launch takes the box, is refused its row, and deletes the box under
+// the new launch's job.
+func TestAStaleLaunchLeavesTheBoxItsTurnsNewLaunchRunsIn(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, _, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider { return p })
+		box := leaveBox(t, rig, logbook, m).SandboxID
+		base := frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's"))
+		request := func() LaunchRequest {
+			req := continuingBase("t3", base)
+			req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
+			return req
+		}
+		before := len(rig.runner.Started())
+		moved := errors.New("the seat moved")
+		stale, asked := request(), 0
+		stale.Fence = func() error {
+			switch asked++; asked {
+			case 1:
+				return nil
+			case 2: // PASSED, and the seat moves right after
+				if err := rig.recoverSeat(t.Context(), "node-a/again", rigLease.Epoch+1); err != nil {
+					t.Fatalf("RecoverSeat: %v", err)
+				}
+				rig.fireRetries()
+				if synctest.Wait(); !rig.gone("t3") {
+					t.Fatalf("the stale launch's row is still there: %+v", rig.get("t3"))
+				}
+				if _, err := rig.coordinator.Launch(t.Context(), m, request()); err != nil {
+					t.Fatalf("the turn launched again: %v", err)
+				}
+				if got := rig.get("t3").SandboxID; got != box {
+					t.Fatalf("the new launch's job runs in %s, want the kept box %s", got, box)
 				}
 				return nil
 			}
-			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, moved) {
-				t.Fatalf("Launch = %v, want the fence's own error", err)
-			}
-			if n := len(rig.runner.Started()); n != 0 || made != tc.boxes {
-				t.Errorf("the launch made %d boxes and started %d jobs, want %d and none", made, n, tc.boxes)
-			}
-			// EACH ONCE: a launch's own box is ended by it and by its row's ending.
-			if killed := slices.Compact(slices.Sorted(slices.Values(rig.provider.KilledIDs()))); len(killed) != tc.boxes {
-				t.Errorf("the boxes %v were reclaimed, want %d", killed, tc.boxes)
-			}
-		})
-	}
+			return moved
+		}
+		if _, err := rig.coordinator.Launch(t.Context(), m, stale); !errors.Is(err, moved) {
+			t.Errorf("the stale launch = %v, want the fence's own error", err)
+		}
+		if killed := rig.provider.KilledIDs(); slices.Contains(killed, box) {
+			t.Errorf("the stale launch deleted box %s, in which the new launch's job runs", box)
+		}
+		if run := rig.get("t3"); run.SandboxID != box || run.CommandID == "" {
+			t.Errorf("the turn's row names box %q and job %q, want the new launch's own", run.SandboxID, run.CommandID)
+		}
+		if n := len(rig.runner.Started()); n != before+1 {
+			t.Errorf("%d jobs started, want the new launch's alone", n-before)
+		}
+	})
+}
+
+// lostTakes is a cell whose take finds its home another launch's.
+type lostTakes struct{ *keepingProvider }
+
+func (p lostTakes) TakeBox(context.Context, KeptBox, Spec) (Sandbox, executorkeep.BoxOutcome, error) {
+	return nil, "", homeTakenMeanwhile{errors.New("the home is another launch's")}
+}
+
+// A TAKE THAT LOST ITS HOME TO ANOTHER LAUNCH OF THE TURN DROPS NOTHING: the
+// record names the turn both are of, so forgetting it would delete the home
+// under the launch that has it.
+//
+// Mutation: drop the kept box whatever the loss, and this goes red.
+func TestATakeThatLostItsHomeLeavesItsRecord(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNodeOf(t, 32<<30,
+			func(p *keepingProvider) Provider { return lostTakes{p} })
+		box := leaveBox(t, rig, logbook, m).SandboxID
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+		if got := rig.get("t3").SandboxID; got == box {
+			t.Errorf("the job runs in %s, the box another launch has", got)
+		}
+		records, err := store.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, found := recordFor(records, "t2"); !found || r.Gone != "" || r.TakenBy != "t3" {
+			t.Errorf("the record of the home another launch has = %+v, %v; want it as taken", r, found)
+		}
+		if slices.Contains(rig.provider.KilledIDs(), box) {
+			t.Errorf("the box %s another launch has was deleted", box)
+		}
+	})
 }
 
 // A LAUNCH NEVER WAITS FOR ITSELF: one that failed to take the box its turn's

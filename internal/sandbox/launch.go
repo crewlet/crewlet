@@ -371,8 +371,9 @@ type LaunchRequest struct {
 	// start on a seat just stopped. After it, every stop finds the row or is
 	// what this check refuses by.
 	//
-	// AND BEFORE THE LAUNCH TAKES A BOX AND BEFORE ITS JOB STARTS, each past a
-	// wait the seat may move in: another launch of the turn may have the home.
+	// AND BEFORE IT TAKES A BOX, past each wait the seat may move in
+	// ([launchHolds.wait]). A seat that moves later stops no launch: its job is
+	// the next holder's to adopt, where refusing it would delete the taken home.
 	Fence func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
@@ -1204,13 +1205,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, err
 	}
 	defer c.launchTakes(req.Turn.TurnID)()
-	req.holds = &launchHolds{of: &c.boxClaims}
+	req.holds = &launchHolds{of: &c.boxClaims, fence: req.Fence}
 	defer req.holds.end()
 	took := c.takeKept(ctx, m, req, opened)
 	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
-	if took.box != nil {
+	switch {
+	case took.err != nil:
+		err = took.err
+	case took.box != nil:
 		box, runner = took.box, took.runner
-	} else {
+	default:
 		box, runner, reused, err = c.acquire(ctx, m, req, opened.Prior)
 	}
 	if err != nil {
@@ -1357,12 +1361,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	var freshWiring *Wiring
 	if continued.session != "" {
 		freshWiring = fresh
-	}
-	// AND THE FENCE A LAST TIME, before the start clears the box's home and runs
-	// the job in it.
-	if err = req.fenced(); err != nil {
-		c.abandon(ctx, m, req, fence, box.ID())
-		return LaunchResult{}, err
 	}
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, browserOut),
@@ -1603,7 +1601,7 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 				"sandbox_id", prior.SandboxID, "error", nowErr.Error(), "detail", "the box is not continued in")
 		}
 		// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go): a poll of
-		// its last job may.
+		// its last job may. Refused, the launch ends here.
 		if heldErr := req.holds.wait(ctx, prior.SandboxID); heldErr != nil {
 			return nil, nil, false, heldErr
 		}

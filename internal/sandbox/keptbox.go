@@ -865,6 +865,9 @@ func (c *Coordinator) meterKept(ctx context.Context) {
 // took it, else why not; sealed is the sealed box it was restored from, which
 // the launch releases once the box is its row's ([Coordinator.Launch]).
 type keptTake struct {
+	// err ends the launch: its box was not let go in time, or its seat moved
+	// while it waited ([launchHolds.wait]).
+	err     error
 	box     Sandbox
 	runner  Runner
 	outcome executorkeep.BoxOutcome
@@ -895,7 +898,7 @@ func (c *Coordinator) takeKept(ctx context.Context, m *Manager, req LaunchReques
 	}
 	c.KickKeptWatch()
 	took := c.takeKeptBox(ctx, m, req, opened, *want)
-	if c.kept.meter != nil {
+	if c.kept.meter != nil && took.err == nil {
 		if took.box != nil {
 			c.kept.meter.NextTurnBox(took.outcome, "")
 		} else {
@@ -1020,7 +1023,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if heldErr := req.holds.wait(ctx, r.Box); heldErr != nil {
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", heldErr.Error())
-		return keptTake{reason: executorkeep.BoxFailed}
+		return keptTake{err: heldErr}
 	}
 	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
 	switch {
@@ -1048,6 +1051,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		loss := executorkeep.BoxGone
 		if lost, ok := errors.AsType[boxLoser](err); ok {
 			loss = lost.Loss()
+		}
+		if loss == executorkeep.BoxTaken {
+			return keptTake{reason: loss} // ANOTHER LAUNCH'S NOW, its record with it
 		}
 		c.dropKept(ctx, m, r, loss)
 		return keptTake{reason: loss}
