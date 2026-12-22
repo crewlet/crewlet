@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -767,28 +768,34 @@ func TestNoDropFollowsAHandBackWhicheverKeyWouldDropIt(t *testing.T) {
 
 // NO HAND-BACK FOLLOWS A DROP, WHICHEVER KEY DROPPED THE DELIVERY, though such a
 // drop records nothing: the key that caused it stands, and the hand-back reads
-// it. Dropped before the call, or between the call's check and its mark.
+// it. Dropped before the call, or between the call's check and its mark; or the
+// key alone lands there and the delivery is still to come, which then runs.
 //
 // Mutation: ask deliveryGone of joined deliveries alone, and every case is
-// taken; drop markHandedBack's second ask, and every one dropped meanwhile is.
+// taken; ask it the second time before the marks, and every one whose key lands
+// between is.
 func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 	t.Parallel()
 	for name, drop := range unjoinedDrops {
-		for _, meanwhile := range []bool{false, true} {
-			t.Run(name+map[bool]string{true: " meanwhile"}[meanwhile], func(t *testing.T) {
+		for _, when := range []string{"dropped before", "dropped meanwhile", "due to be dropped meanwhile"} {
+			t.Run(name+", "+when, func(t *testing.T) {
 				t.Parallel()
 				ctx := t.Context()
 				r := newRouterRig(t)
 				ev := r.asideInChat(t)
 				aside := r.serveAside(t, ev)
+				d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
+				toCome := when == "due to be dropped meanwhile"
 				dropIt := func() {
 					drop(t, r, ev)
-					d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
+					if toCome {
+						return
+					}
 					if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 0 {
 						t.Fatal("dispatch kept the delivery, so the case drops nothing")
 					}
 				}
-				if meanwhile {
+				if when != "dropped before" {
 					r.runs.claimingIn(&ledgerBetween{Completions: r.ledger, key: handedBackKey(aside.ID), first: dropIt})
 				} else {
 					dropIt()
@@ -802,9 +809,87 @@ func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 					held[0].Wake.HandedBack {
 					t.Errorf("the refused hand-back marked the record: %+v", held)
 				}
+				if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); toCome && len(surviving) != 1 {
+					t.Error("the delivery, marked handed back before it came, was dropped")
+				}
 			})
 		}
 	}
+}
+
+// A HAND-BACK MARKED AS DISPATCH DECIDES KEEPS THE DELIVERY: the mark lands right
+// after dispatch read the key that would drop it, and dispatch reads the marks
+// only then.
+//
+// Mutation: have dropWorked read the marks before the keys, and every case is
+// dropped.
+func TestAHandBackMarkedAsDispatchDecidesKeepsTheDelivery(t *testing.T) {
+	t.Parallel()
+	for name, drop := range unjoinedDrops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			ev := r.asideInChat(t)
+			r.serveAside(t, ev)
+			drop(t, r, ev)
+			mark := func() {
+				if err := r.ledger.Record(ctx, "swe", handedBackKey(ev.ID.String()), "run-1", time.Now().UTC()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// THE LAST KEY READ is the ledger's, or the conversation's mark
+			// where the ledger drops nothing.
+			byLedger := len(r.ledger.Worked(ctx, "swe", deliveryKeys(ev))) > 0
+			ledger, seen := &workedThen{Completions: r.ledger}, &seenThen{SeenMarks: coordmem.NewFleet()}
+			d := &Dispatcher{Completions: ledger, SeenThrough: ledgerstore.NewSeenThrough(seen), Ledgered: inbox.Ledgered}
+			if byLedger {
+				ledger.then = mark
+			} else {
+				at, conversation := seenAt(ev)
+				if err := d.SeenThrough.Advance(ctx, "swe", conversation, at); err != nil {
+					t.Fatal(err)
+				}
+				seen.then = mark
+			}
+			if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 1 {
+				t.Errorf("a delivery handed back as dispatch decided was dropped (%v)", skipped)
+			}
+			if len(r.marks(t, handedBackKey(ev.ID.String()))) != 1 {
+				t.Error("the mark never landed, so the case forces nothing")
+			}
+		})
+	}
+}
+
+// workedThen is a completion ledger on which then happens right after it is
+// asked which deliveries are worked.
+type workedThen struct {
+	ledgerstore.Completions
+	then func()
+}
+
+func (l *workedThen) Worked(ctx context.Context, handle string, keys []string) map[string]bool {
+	worked := l.Completions.Worked(ctx, handle, keys)
+	if l.then != nil {
+		l.then()
+	}
+	return worked
+}
+
+// seenThen is a store of seen-through marks on which then happens right after a
+// mark is read.
+type seenThen struct {
+	coord.SeenMarks
+	then func()
+}
+
+func (s *seenThen) SeenThrough(ctx context.Context, scope, conversation string) (string, uint64, error) {
+	mark, revision, err := s.SeenMarks.SeenThrough(ctx, scope, conversation)
+	if s.then != nil {
+		s.then()
+	}
+	return mark, revision, err
 }
 
 // ledgerBetween is a completion ledger on which first happens just before key is
