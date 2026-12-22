@@ -289,8 +289,9 @@ jobs:
         run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
       - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/check-adr-numbers_test.sh
-      # The release commit's own suite (`make release-commit-test`), for the
-      # same reason: git history no Go test reaches, failing silently.
+      # The release commit's own suite (`make release-commit-test`), with
+      # scripts/check-kept-runtime.sh's cases, for the same reason: git history
+      # no Go test reaches, failing silently.
       - name: the release commit's own suite
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/release-commit_test.sh
@@ -441,6 +442,16 @@ jobs:
             echo "  make dashboard && git add -A -- static/artifacts static/dashboard static/protocol"
             exit 1
           fi
+      # A pull request that moves the page runtime's contract commits the old
+      # one, which nothing builds again, so it is held here to a build of
+      # main's. Any other pull request builds nothing in this step.
+      - name: a contract newly committed is what main builds
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          scripts/check-kept-runtime.sh "$BASE_SHA" sh -c 'cd dashboard && npm ci && npm run build'
 
   # THE DASHBOARD BUILD THE SUITE READS, made once and handed to every test
   # leg: internal/api serves and crawls the real shell, internal/e2e replays

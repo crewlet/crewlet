@@ -2,9 +2,11 @@
 #
 # release-commit_test.sh — the suite of a release's commit: release-commit.sh,
 # which makes it, and check-release-tag.sh and check-release-build.sh, which
-# hold a tag's place in history and its build's bytes to it.
+# hold a tag's place in history and its build's bytes to it; and of
+# check-kept-runtime.sh, which holds a page runtime contract main stops building
+# to main's build of it.
 #
-# All three work on git history, which no Go test reaches, and regress
+# All four work on git history, which no Go test reaches, and regress
 # silently: a maker whose R misses part of B leaves a build on main, and a
 # check that stops failing publishes a tag whose `go install` embeds no
 # dashboard, or one its source never built. Each case builds a throwaway
@@ -23,6 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAKE_IT="$SCRIPT_DIR/release-commit.sh"
 CHECK="$SCRIPT_DIR/check-release-tag.sh"
 REBUILD="$SCRIPT_DIR/check-release-build.sh"
+KEPT="$SCRIPT_DIR/check-kept-runtime.sh"
 
 TMPROOT="$(mktemp -d)"
 trap 'rm -rf "$TMPROOT"' EXIT
@@ -289,6 +292,52 @@ names "ignoring everything is refused" fail "one contract's directory" '*\n!.git
 names "ignoring nothing is refused" fail "one contract's directory" '# nothing\n'
 run "a commit's own page runtime is read from it" pass "static/artifacts/runtime/1.0.0" \
 	bash -c "cd '$r' && '$SCRIPT_DIR/page-runtime.sh' HEAD"
+
+# A branch that moves the contract from 1.0.0 commits main's build of it. The
+# stand-in build copies the source it finds at its root, so building the branch
+# rather than main shows. Mutations, red: compare nothing; build the branch;
+# build whether or not a contract is added; leave the copy no .git.
+moved() { # <name> <the kept runtime.js> [<another file to commit>]
+	r="$(newrepo "$1")"
+	printf '/build/\n' >"$r/.gitignore"
+	git -C "$r" add -A
+	git -C "$r" commit -qm "build: ignore the scratch directory"
+	git -C "$r" checkout -q -b move
+	echo changed >"$r/main.go"
+	printf '# built\n/1.1.0/\n' >"$r/static/artifacts/runtime/.gitignore"
+	mkdir -p "$r/static/artifacts/runtime/1.0.0"
+	echo "$2" >"$r/static/artifacts/runtime/1.0.0/runtime.js"
+	if [ $# -eq 3 ]; then
+		mkdir -p "$(dirname "$r/$3")"
+		echo extra >"$r/$3"
+	fi
+	git -C "$r" add -A
+	git -C "$r" commit -qm "feat: move the contract"
+}
+standin='mkdir -p static/artifacts/runtime/1.0.0 && cp main.go static/artifacts/runtime/1.0.0/runtime.js'
+kept() { # <name> <want> <says> <the build>
+	run "$1" "$2" "$3" bash -c "cd '$r' && '$KEPT' main sh -c '$4'"
+}
+moved kept-main source
+kept "a build of main that fails is refused" fail "failed" false
+kept "a build of main that writes no runtime is refused" fail "wrote no static/artifacts/runtime/1.0.0/runtime.js" true
+kept "main's build of the contract a branch leaves is taken" pass "1.0.0 is what main's" "$standin"
+run "the copy of main it builds in is a nested checkout" pass "" bash -c "ls -d '$r'/build/kept-runtime/*/.git"
+kept "a file only main's build has is refused" fail "only main's build has static/artifacts/runtime/1.0.0/more.js" \
+	"$standin && echo more >static/artifacts/runtime/1.0.0/more.js"
+moved kept-branch changed
+kept "the branch's own build of the contract it leaves is refused" fail "they differ in static/artifacts/runtime/1.0.0/runtime.js" "$standin"
+moved kept-extra source static/artifacts/runtime/1.0.0/extra.js
+kept "a file main's build has not is refused" fail "only this change has static/artifacts/runtime/1.0.0/extra.js" "$standin"
+moved kept-other source static/artifacts/runtime/0.8.0/runtime.js
+kept "a contract main does not build is refused" fail "static/artifacts/runtime/0.8.0/runtime.js" "$standin"
+r="$(newrepo kept-none)"
+kept "nothing is built where no contract is newly committed" pass "no page runtime contract is newly committed" false
+run "a base this checkout lacks is refused" fail "does not name a commit" \
+	bash -c "cd '$r' && '$KEPT' nowhere true"
+git -C "$r" rm -rq -- static/artifacts/runtime/0.9.0
+run "a checkout with no contract committed needs no base" pass "no page runtime contract is committed" \
+	bash -c "cd '$r' && '$KEPT' nowhere false"
 
 # Mutation, red: drop the tree comparison.
 r="$(newrepo partial)"

@@ -481,6 +481,12 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # checkout the index IS HEAD, so the two readings agree there. The listing
 # drops the staged-only lines (`grep -v '^. '`, an unchanged second column)
 # for the same reason: what it prints is the drift and nothing else.
+#
+# AN UNTRACKED OLDER CONTRACT IS NAMED APART from drift to add: no build writes
+# it any more, so it may hold what this branch changed before it moved the
+# contract. ci.yml's fresh checkout has none. A committed one that main lacks is
+# held to main's build of it, the only case scripts/check-kept-runtime.sh builds
+# for; ADR_BASE is the main a pull request targets.
 dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/artifacts is not what dashboard/ builds, or the dashboard's build is committed (ci: dashboard)
 	@runtime="$$(scripts/page-runtime.sh)" || exit 1; \
 	committed="$$(git ls-files -- $(UI_LOCAL) "$$runtime" ':(exclude)*/.gitignore')" || exit 1; \
@@ -492,6 +498,15 @@ dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/artifacts is no
 	fi
 	$(UI_BUILD)
 	@runtime="$$(scripts/page-runtime.sh)" || exit 1; \
+	older="$$(git ls-files --others -- $(UI_OUT)/runtime ":(exclude)$$runtime")" || exit 1; \
+	if [ -n "$$older" ]; then \
+	  { echo "an untracked page runtime contract, which this source does not build:"; \
+	    echo "$$older" | head -5; \
+	    echo "Delete it, unless this branch moves RUNTIME_CONTRACT and it is main's build of the contract"; \
+	    echo "the branch leaves: then git add it. A build of this branch may already hold the new"; \
+	    echo "behaviour under the old name (static/runtime_test.go says how to build main's)."; } >&2; \
+	  exit 1; \
+	fi; \
 	untracked="$$(git ls-files --others -- $(UI_OUT) ":(exclude)$$runtime")" || exit 1; \
 	if ! git diff --exit-code -- $(UI_OUT) $(UI_LOCAL) || [ -n "$$untracked" ]; then \
 	  { echo; \
@@ -502,6 +517,7 @@ dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/artifacts is no
 	    echo "run: make dashboard && git add -A -- $(UI_OUT) $(UI_LOCAL)"; } >&2; \
 	  exit 1; \
 	fi
+	@scripts/check-kept-runtime.sh "$(ADR_BASE)" sh -c 'cd $(UI) && npm ci && npm run build'
 
 ##@ The note helper
 
@@ -854,7 +870,8 @@ adr-number-test: ## run the ADR number gate's own suite (ci: sign-off)
 
 # The OWN SUITE of a release's commit: scripts/release-commit.sh, which makes
 # it, and scripts/check-release-tag.sh and check-release-build.sh, which
-# release.yml holds a tag to. All read git history no Go test reaches, and each
+# release.yml holds a tag to; and of scripts/check-kept-runtime.sh, which
+# dashboard-check runs. All read git history no Go test reaches, and each
 # fails silently: a maker whose second commit misses part of the build leaves it
 # on main, and a check that stops failing publishes a tag whose `go install`
 # embeds no dashboard.

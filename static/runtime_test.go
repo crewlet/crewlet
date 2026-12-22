@@ -25,7 +25,8 @@ var shippedContracts = []string{
 // until the ledger names the new contract, and then
 // [TestEveryEarlierContractIsEmbedded] fails until the old one is committed. It
 // reads the SOURCE, so it is red in a clean checkout, where no directory an
-// earlier build left could say a contract is about to be lost.
+// earlier build left could say a contract is about to be lost. What the committed
+// directory holds is scripts/check-kept-runtime.sh's to judge.
 func TestTheSourcesContractIsTheLedgersLast(t *testing.T) {
 	t.Parallel()
 	contract, err := clientsource.Scalar(clientsource.Tree(t), "RUNTIME_CONTRACT")
@@ -34,10 +35,14 @@ func TestTheSourcesContractIsTheLedgersLast(t *testing.T) {
 	}
 	if last := shippedContracts[len(shippedContracts)-1]; contract != last {
 		t.Fatalf("the source builds page runtime contract %s and the ledger ends on %s.\n"+
-			"Pages published on %s keep needing it, and nothing will build it again. Check out the "+
-			"commit before the move, run `make dashboard`, and commit its static/artifacts/runtime/%s "+
-			"here; then append %q to shippedContracts in static/runtime_test.go",
-			contract, last, last, last, contract)
+			"Pages published on %s keep needing it, and nothing will build it again:\n"+
+			"  1. in a checkout of main's newest commit, never one of this branch, whose build may "+
+			"already hold the new behaviour, run `make dashboard` and copy its "+
+			"static/artifacts/runtime/%s here;\n"+
+			"  2. here, run `make dashboard`, which names %s in static/artifacts/runtime/.gitignore;\n"+
+			"  3. append %q to shippedContracts in static/runtime_test.go, and move "+
+			"artifacts.RuntimeContract to it;\n"+
+			"  4. commit all of it", contract, last, last, last, contract, contract)
 	}
 }
 
@@ -49,9 +54,9 @@ func TestEveryEarlierContractIsEmbedded(t *testing.T) {
 	for _, contract := range shippedContracts[:len(shippedContracts)-1] {
 		if _, err := fs.Stat(static.FS(), "artifacts/runtime/"+contract+"/runtime.js"); err != nil {
 			t.Errorf("page runtime contract %s is in the ledger and the embed holds no runtime.js "+
-				"for it: %v\nevery page published on it would be refused. Check out the last commit "+
-				"whose RUNTIME_CONTRACT was %s, run `make dashboard`, and commit its "+
-				"static/artifacts/runtime/%s", contract, err, contract, contract)
+				"for it: %v\nevery page published on it would be refused. In a checkout of main's last "+
+				"commit whose RUNTIME_CONTRACT was %s, run `make dashboard`, and commit its "+
+				"static/artifacts/runtime/%s here", contract, err, contract, contract)
 		}
 	}
 	tree, err := fs.Sub(static.FS(), "artifacts/runtime")

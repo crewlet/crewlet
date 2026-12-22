@@ -270,7 +270,9 @@ cd dashboard && npm run format:check                          # dashboard-lint
 cd dashboard && npm run build                                 # dashboard-check:
 git diff --exit-code -- static/artifacts                      #   no tracked file moved,
 test -z "$(git ls-files --others -- static/artifacts ":!$runtime")"  #   none is untracked,
-                                                              #   and no build is committed
+                                                              #   no build is committed,
+scripts/check-kept-runtime.sh origin/main \
+  sh -c 'cd dashboard && npm ci && npm run build'             #   and a kept runtime is main's
 cd dashboard && npm run typecheck && npm test                 # dashboard-test
 cd dashboard && npm run test:layout                           #   and its layout suites
 ```
@@ -448,7 +450,11 @@ running code nobody wrote.
 
 **Moving `RUNTIME_CONTRACT` commits the contract it leaves behind**, which no
 build writes again: `static/runtime_test.go` fails until its ledger names the new
-contract and the old one's directory is in the tree, and says how to build it.
+contract and the old one's directory is in the tree, and says how. Move
+`artifacts.RuntimeContract` with it. Take the old directory from a build of
+`main`, never of your branch, whose build may already hold the new behaviour
+under the old name: `scripts/check-kept-runtime.sh`, which the gate runs, builds
+`main` and compares.
 
 Judging that takes TWO questions, because `git diff` sees only paths the index
 already has, and a new kit version is a new directory that `git commit -a` never
