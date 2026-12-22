@@ -564,6 +564,64 @@ func TestALeaveTheMeetsRecordDidNotTakeIsTriedAgainBehindTheMail(t *testing.T) {
 	}
 }
 
+// silentRuns is a seat's runs, whose rows take nothing of a meet while silent.
+type silentRuns struct {
+	sandbox.PendingStore
+	silent bool
+}
+
+func (s *silentRuns) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+	if s.silent {
+		return "", errors.New("the fleet's store is unreachable")
+	}
+	return s.PendingStore.HearInMeet(ctx, turn, h)
+}
+
+func (s *silentRuns) FileWake(ctx context.Context, turn string, f sandbox.WakeFiling) (sandbox.RunNote, error) {
+	if s.silent {
+		return sandbox.RunNote{}, errors.New("the fleet's store is unreachable")
+	}
+	return s.PendingStore.FileWake(ctx, turn, f)
+}
+
+// A MESSAGE A RUN'S ROW DID NOT TAKE HOLDS UP NOTHING, whether the run hears it in a
+// wait or reads it as a note: it comes back behind the waiting mail, and is the
+// run's once the row answers.
+//
+// Mutation: defer it, or settle it, while the row does not answer, and a case goes
+// red.
+func TestAMessageTheRunsRowDidNotTakeIsTriedAgainBehindTheMail(t *testing.T) {
+	t.Parallel()
+	for _, waits := range []bool{false, true} {
+		t.Run("the run waits in the meet "+strconv.FormatBool(waits), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, m, _ := fullMeetRig(t, false)
+			if waits {
+				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows := &silentRuns{PendingStore: r.runs.store, silent: true}
+			r.runs.store = rows
+			ev := events.New(meetFor("swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false,
+				false)), events.TraceContext{})
+			if got := r.decide(t, ev); got.Outcome != queue.OutcomeNak || !got.NodeFault || r.e.meetSettled(ctx, "swe", ev) {
+				t.Fatalf("with the row silent the message came to %+v, want it offered again behind the waiting mail", got)
+			}
+			rows.silent = false
+			if got := r.decide(t, ev); got.Outcome != queue.OutcomeAck || !r.e.meetSettled(ctx, "swe", ev) {
+				t.Fatalf("with the row answering the message came to %+v, want it settled", got)
+			}
+			row := mustRow(t, r.store, "run-1")
+			if heard := row.MeetWait.Over(); heard != waits || slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()) == waits {
+				t.Errorf("the run heard it in its wait %v and has it as a note %v, want one of them", heard,
+					slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()))
+			}
+		})
+	}
+}
+
 // WHAT COMES AS A JOB THAT ASKED TO WAIT IN A MEET ENDS IS HEARD, before its run is
 // parked: the engine's word, a member's message, the close and a comment each end
 // the wait, and none makes the seat leave the meet as busy or waits for a job the
