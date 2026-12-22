@@ -67,10 +67,10 @@ func hermesOwnHome(paths Paths) string {
 // LINKED HOME'S, in which the runner's plugin is enabled and Hermes saves what
 // the run sets. What it was copied from is kept beside it (hhs): the copy stays,
 // with what was set in it, while the linked home's file reads as that does, and
-// is made anew once it reads otherwise. hhs.next is there from before the old
-// copy goes until the new one stands, so a launch killed between has the next one
-// make it anew; the record that the plugin is enabled goes before the copy it was
-// enabled in. Where the linked home has none, none is made, and one Hermes or the
+// is made anew once it reads otherwise. That record goes with the old copy and is
+// written last, so a launch killed between has the next one make the copy anew,
+// and hhs.next says a file there is a copy meanwhile; the record that the plugin
+// is enabled goes first of all. Where the linked home has none, none is made, and one Hermes or the
 // agent made in the box stays; a file behind a directory the box cannot enter is
 // not taken for none.
 const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hhm/config.yaml
@@ -78,7 +78,7 @@ const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hh
   [ -x "$crof" ] || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
   if [ -e "$hho" ]; then
     [ -f "$hho" ] && hhv=$(cat "$hho" && echo .) || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
-    if [ -e "$hhs.next" ] || [ -L "$hhc" ] || [ ! -f "$hhc" ] || [ "$(cat "$hhs" 2> /dev/null && echo .)" != "$hhv" ]; then
+    if [ -L "$hhc" ] || [ ! -f "$hhc" ] || [ "$(cat "$hhs" 2> /dev/null && echo .)" != "$hhv" ]; then
       ( umask 077; rm -rf "$hhs.next" "$hhc.next" && cat "$hho" > "$hhs.next" && rm -rf %ENABLED% "$hhc" "$hhs" &&
         cat "$hhs.next" > "$hhc.next" && mv -f "$hhc.next" "$hhc" && mv -f "$hhs.next" "$hhs"
       ) || hhno "$hho could not be copied to $hhc, the run's own"

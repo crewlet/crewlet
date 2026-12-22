@@ -293,18 +293,24 @@ func TestARunsOwnHermesHomeKeepsACopyOfTheLinkedConfiguration(t *testing.T) {
 }
 
 // A LAUNCH KILLED WHILE IT COPIES THE LINKED config.yaml HAS THE NEXT ONE COPY IT
-// ANEW, at whichever step it died, and never leaves the plugin recorded as
-// enabled in a copy it is not enabled in, which would refuse every later run.
+// ANEW, at whichever step it died, or remove what it copied where the linked file
+// is gone by then, and never leaves the plugin recorded as enabled in a copy it
+// is not enabled in, which would refuse every later run.
 //
-// Mutations, each red: remove the record after the new copy stands; keep no sign
-// of a copy begun.
+// Mutations, each red: remove the record after the new copy stands; write what
+// was copied before the copy stands; take a copy without its record for a file
+// made in the box.
 func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsAndTools(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			t.Parallel()
 			for _, step := range []string{`cat "$hho" > "$hhs.next"`, `"$hhc" "$hhs" &&`, `cat "$hhs.next" > "$hhc.next"`,
-				`mv -f "$hhc.next" "$hhc"`, `mv -f "$hhs.next" "$hhs"`} {
+				`mv -f "$hhc.next" "$hhc"`, `mv -f "$hhs.next" "$hhs"`, "gone"} {
+				gone := step == "gone"
+				if gone {
+					step = `mv -f "$hhc.next" "$hhc"`
+				}
 				paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "old"})
 				settled(t, sh.argv, paths)
 				putAt(t, paths.HermesRunHome()+"/config.yaml", "old, enabled")
@@ -325,9 +331,16 @@ func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.
 				if at := ownConfig(paths); strings.HasPrefix(at, "config new,") && strings.Contains(at, "enabled yes") {
 					t.Errorf("killed after %s the launch left %q, a new copy whose plugin is recorded enabled", step, at)
 				}
+				want := "config new, of new, enabled no, begun no"
+				if gone {
+					if err := os.Remove(person + "/config.yaml"); err != nil {
+						t.Fatal(err)
+					}
+					want = "config , of , enabled no, begun no"
+				}
 				settled(t, sh.argv, paths)
-				if got, want := ownConfig(paths), "config new, of new, enabled no, begun no"; got != want {
-					t.Errorf("the launch after one killed at %s leaves %q, want %q", step, got, want)
+				if got := ownConfig(paths); got != want {
+					t.Errorf("the launch after one killed at %s, the linked file gone %v, leaves %q, want %q", step, gone, got, want)
 				}
 			}
 		})
