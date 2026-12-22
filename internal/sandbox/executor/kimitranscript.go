@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,25 +16,25 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// kimiNotesHeld is the inbox ids of takes, in serve order and once each, whose
-// note the main agent's wire.jsonl shows reached the model as a current
-// message: its `context.append_message`, a user message under its prompt_id
-// ([KimiNoteID]), then a `usage.record` of `usageScope: turn` with no
-// compaction, undo or clear between, nor its prompt completed `blocked` (a
-// hook kept it). Measured on 2.7.2: the line is on disk before its request,
-// alone where the run is killed between; past a compaction a request may carry
-// the note only in its summary (ADR-0177), so it is told again
-// (code-sandbox.md, "Kimi Code"). A last line
-// with no newline is a write cut off; a line past the bound is no line.
-// Walked for notes ([lineWalk.noteLine]), and its newest summary, if asked
+// kimiNotesHeld is the notes of takes, in serve order and once each, seen as the
+// step after their line began (`step.begin`), whose note the main agent's
+// wire.jsonl shows reached the model as a current message: its
+// `context.append_message`, a user message under its prompt_id ([KimiNoteID]),
+// then a `usage.record` of `usageScope: turn` with no compaction, undo or clear
+// between, nor its prompt completed `blocked` (a hook kept it). Measured on
+// 2.7.2: the line is on disk before its request, alone where the run is killed
+// between; past a compaction a request may carry the note only in its summary
+// (ADR-0177), so it is told again (code-sandbox.md, "Kimi Code"). A last line
+// with no newline is a write cut off; a line past the bound is no line. Walked
+// for notes ([lineWalk.noteLine]), and its newest summary, if asked
 // ([kimiWireLine.summarised]).
-func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summary *summaryRead) ([]string, error) {
+func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 	asked := make(map[string]string, len(takes))
 	for _, take := range takes {
 		asked[KimiNoteID(take.InboxID)] = take.InboxID
 	}
-	pending := map[string]bool{}
-	held := map[string]bool{}
+	// pending is when the step after each note's line began, zero until one does.
+	pending, held := map[string]time.Time{}, map[string]time.Time{}
 	// moved is what the line read last moved to held, taken back where that
 	// line turns out to be the file's unended last.
 	var moved []string
@@ -61,15 +60,24 @@ func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summ
 		switch typ := l.kind(line); typ {
 		case "context.append_message":
 			if inbox, ours := asked[l.id]; ours && l.role == "user" {
-				pending[inbox] = true
+				pending[inbox] = time.Time{}
+			}
+		case "context.append_loop_event":
+			if l.event != "step.begin" || l.at <= 0 {
+				break
+			}
+			for inbox, began := range pending {
+				if began.IsZero() {
+					pending[inbox] = time.UnixMilli(l.at).UTC()
+				}
 			}
 		case "usage.record":
 			if l.scope != "turn" {
 				break
 			}
-			for inbox := range pending {
-				if !held[inbox] {
-					held[inbox] = true
+			for inbox, began := range pending {
+				if _, already := held[inbox]; !already {
+					held[inbox] = began
 					moved = append(moved, inbox)
 				}
 			}
@@ -90,13 +98,7 @@ func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summ
 			delete(held, inbox)
 		}
 	}
-	var out []string
-	for _, take := range takes {
-		if held[take.InboxID] && !slices.Contains(out, take.InboxID) {
-			out = append(out, take.InboxID)
-		}
-	}
-	return out, nil
+	return heldOf(takes, held), nil
 }
 
 // kimiWireLine is what the confirm reader reads of one wire.jsonl line: its
@@ -105,7 +107,10 @@ func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summ
 // typed where at least its type is.
 type kimiWireLine struct {
 	typ, id, role, scope, prompt, reason string
-	whole, typed                         bool
+	// event is a loop event's type, and at the line's `time`, in milliseconds.
+	event        string
+	at           int64
+	whole, typed bool
 	// summary, where a read asks one, is the line's `summary`.
 	summary *summaryText
 }
@@ -139,6 +144,20 @@ func (l *kimiWireLine) read(w *lineWalk) error {
 				l.whole = l.whole && took
 				return fieldErr
 			})
+		case "time":
+			// NOT HELD TO ITS KIND, nor is the event's: each dates a note alone.
+			l.at, _, err = w.intField(k)
+			return err
+		case "event":
+			_, err = w.objectField(k, func(name string, k jsonscan.Kind) error {
+				if name != "type" {
+					return w.scan.Skip()
+				}
+				var fieldErr error
+				l.event, _, fieldErr = w.wordField(k)
+				return fieldErr
+			})
+			return err
 		case "usageScope":
 			l.scope, ok, err = w.wordField(k)
 		case "promptId", "reason":
@@ -193,14 +212,14 @@ func (l *kimiWireLine) summarised(line noteLine, s *summaryRead) {
 	}
 }
 
-// notesHeld is the inbox ids of takes ([Kimi.inboxID]) whose note the box's
+// notesHeld is the notes of takes ([Kimi.inboxID]) that the box's
 // copy of session's main agent record shows reached the model
 // ([kimiNotesHeld]): its [recordConfirmer], as its driver confirms nothing.
 // The record is found under any workspace directory, since Kimi names that
 // directory by the run's working directory: an id matching none, or more than
 // one, is a record that could not be read, which is neither held nor not.
 func (Kimi) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
-	takes []ServedTake, summary *summaryRead) ([]string, error) {
+	takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 	wire, err := kimiMainWire(ctx, box, session.ID)
 	if err != nil {
 		return nil, summary.failedBy(err)

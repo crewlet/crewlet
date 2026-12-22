@@ -285,7 +285,7 @@ A `meet_message` is one wake per member joined in the meet when the message is n
 
 Every decision but "undecided" settles the delivery: it is recorded worked (under the run that took it, or `meet:<id>`), so **a meet's message never waits** on the inbox, aside or parked, and nothing is queued for later. A seat that leaves, or a message a run's note caps refuse, is told to the rest as the engine's own message in the meet. The engine's own messages, and a closed meet's, reach a run already in it or nobody: no turn starts and no seat leaves to hear the engine. A meet's closing message takes the meet off the run's row in the write that hands it over.
 
-**A hold takes the seat out of its open meets.** A pause, the company's hold, a company with no model, or a park on the seat's budget or models marks it left in every meet it is joined in, its own place and each of its runs', with that reason, the moment the hold lands, so a message that reached the held inbox in the race is stale when the hold lifts rather than run days later. The cap's hold does not: the seat's node decides its meet's messages on the held inbox. While a seat's listing names a run in a meet, a parked one included, its node re-reads that held inbox every 10 seconds rather than every 2 minutes, so a missed nudge costs a waiting run seconds, not half its wait.
+**A hold takes the seat out of its open meets.** A pause, the company's hold, a company with no model, or a park on the seat's budget or models marks it left in every meet it is joined in, its own place and each of its runs', with that reason, the moment the hold lands, so a message that reached the held inbox in the race is stale when the hold lifts rather than run days later. A called seat held before its turn starts leaves the same way, and the turn does not run. The cap's hold does not: the seat's node decides its meet's messages on the held inbox. While a seat's listing names a run in a meet, a parked one included, its node re-reads that held inbox every 10 seconds rather than every 2 minutes, so a missed nudge costs a waiting run seconds, not half its wait.
 
 #### A run waits in a meet
 
@@ -749,7 +749,10 @@ agent_turn_completed       # full LLM reasoning cycle with tokens and tools,
                            # `suspended` on a segment that parked on its
                            # executor rather than ended, and `stopped`
                            # (never with `failed`) on a turn a person ended.
-                           # A failed one carries `error_function` and
+                           # A failed one says in `will_retry` whether its
+                           # messages went back to the seat's inbox, for a
+                           # later turn (a turn_id of its own) to try, and
+                           # carries `error_function` and
                            # `error_file` where its error was stamped on
                            # the way out (internal/origin): the engine
                            # function it left the code through
@@ -827,8 +830,8 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # it, `unread` where nothing handed it over before
                            # its job ended; each but `unread` at its step
                            # (`boundary`, `iteration`) and job (`launch_id`).
-                           # One record a wake (two for one handed back,
-                           # below), under an id from the turn and
+                           # One record a wake (two for one handed back or
+                           # stopped, below), under an id from the turn and
                            # the wake: published by the node whose read
                            # confirmed it, or by the node that ended its job
                            # (a relaunch, or the turn's ending). Carries
@@ -836,9 +839,11 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
                            # conversation keeps. A wake the run handed back
-                           # with `hand_back_message` gets one more, `handed_back`,
-                           # under an id of its own: its delivery runs as its
-                           # writer's own turn
+                           # with `hand_back_message`, or read and ended without
+                           # answering, gets one more, `handed_back`, under an
+                           # id of its own: its delivery runs as its writer's
+                           # own turn. Where its own writer stopped the run the
+                           # second is `stopped`, and no turn follows
 agent_phase_started
 agent_phase_completed      # one phase's durable record: prompts, response,
                            # tool calls, and `rounds[]` — each provider call's

@@ -98,7 +98,7 @@ func TestALaunchedKimiRunReadsAsItsAnswerSpendAndNote(t *testing.T) {
 		}
 		held, err := kimiNotesHeld(t.Context(), bytes.NewReader(kimiFixture(t, release, "launched.wire.jsonl")),
 			kimiServed(kimiSteeredInbox), nil)
-		if err != nil || !slices.Equal(held, []string{kimiSteeredInbox}) {
+		if err != nil || !slices.Equal(inboxesOf(held), []string{kimiSteeredInbox}) {
 			t.Fatalf("%s: held = %v (%v), want the note", release, held, err)
 		}
 	}
@@ -343,10 +343,10 @@ func TestAKimiNoteIsConfirmedOnlyOnceARequestCarriedItPlain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := slices.Contains(held, tc.inbox); got != tc.held {
+			if got := slices.Contains(inboxesOf(held), tc.inbox); got != tc.held {
 				t.Errorf("%s %s: held %v, want %v", release, tc.wire, got, tc.held)
 			}
-			if slices.Contains(held, "never") {
+			if slices.Contains(inboxesOf(held), "never") {
 				t.Errorf("%s %s: a note never steered is held", release, tc.wire)
 			}
 		}
@@ -366,7 +366,7 @@ func TestAKimiRecordAnswersInServeOrderAndNotOffATornLine(t *testing.T) {
 	usage := `{"type":"usage.record","agentId":"main","usage":{"inputOther":1},"usageScope":"turn"}`
 	wire := note("one") + note("two") + usage + "\n"
 	held, err := kimiNotesHeld(t.Context(), strings.NewReader(wire), kimiServed("two", "one", "two"), nil)
-	if err != nil || !slices.Equal(held, []string{"two", "one"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"two", "one"}) {
 		t.Fatalf("held = %v (%v), want two then one, once each", held, err)
 	}
 	torn := note("one") + usage
@@ -417,7 +417,7 @@ func TestAKimiNoteIsConfirmedOffTheBoxsRecord(t *testing.T) {
 		return sandbox.ExecResult{Stdout: found}, nil
 	}
 	held, err := (Kimi{}).notesHeld(t.Context(), box, Session{ID: session}, kimiServed(kimiSteeredInbox), nil)
-	if err != nil || !slices.Equal(held, []string{kimiSteeredInbox}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{kimiSteeredInbox}) {
 		t.Fatalf("held = %v (%v), want the note", held, err)
 	}
 	for _, out := range []string{"", record + "\n" + record + "2"} {

@@ -109,6 +109,9 @@ type Evidence struct {
 	// Unlinked is every Ask Crewlet answer in the window that still sent a
 	// person to a vendor in words, once per integration it named.
 	Unlinked []OutsideUnlinked
+	// Failures is the turn each piece of work in the window ended on, where it
+	// failed for a kind [RaisesFailure] names.
+	Failures []FailedTurn
 	// StaffingWeek and StaffingFortnight are the staffing classes' exact
 	// reads over their windows of whole company days; nil where unread.
 	StaffingWeek, StaffingFortnight *Staffing
@@ -121,7 +124,7 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
-	UnlinkedUnread                                                                     bool
+	UnlinkedUnread, FailuresUnread                                                     bool
 }
 
 // source is the record a detector reads.
@@ -156,6 +159,8 @@ const (
 	sourceCapacity
 	// sourceUnlinked is Ask Crewlet's turn records, [Evidence.Unlinked].
 	sourceUnlinked
+	// sourceFailures is the turns the week's work ended on, [Evidence.Failures].
+	sourceFailures
 )
 
 // unread reports whether ev could not read src.
@@ -189,6 +194,8 @@ func (ev Evidence) unread(src source) bool {
 		return ev.CapacityUnread
 	case sourceUnlinked:
 		return ev.UnlinkedUnread
+	case sourceFailures:
+		return ev.FailuresUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -407,6 +414,9 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	}
 	if ev.UnlinkedUnread {
 		answer.Unread = append(answer.Unread, UnreadUnlinked)
+	}
+	if ev.FailuresUnread {
+		answer.Unread = append(answer.Unread, UnreadFailures)
 	}
 	return answer
 }

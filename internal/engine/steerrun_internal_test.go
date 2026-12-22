@@ -608,7 +608,7 @@ func TestAStoreFailureAnswersEmptyNeverAnError(t *testing.T) {
 			t.Errorf("a take the record could not serve at %s answered %q", event, got)
 		}
 	}
-	if err := inbox.Read(t.Context(), []string{"n-1"}); err == nil {
+	if err := inbox.Read(t.Context(), []string{"n-1"}, nil); err == nil {
 		t.Error("a read that could not be written answered done")
 	}
 	if _, waiting := recordedNotes(t, store, "run-1"); !slices.Equal(waiting, []string{"n-1"}) {
@@ -1564,7 +1564,7 @@ func TestAPolledNoteIsServedOnItsRecordBeforeItIsAnswered(t *testing.T) {
 		t.Errorf("the resume carries the served notes %v, want n-1 and n-2", got)
 	}
 	// CONFIRMED: read by the job, still served.
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 	if row, _, _ := store.Get(ctx, "run-1"); row.Steer.Notes[0].Waiting() ||
@@ -1619,7 +1619,7 @@ func TestAConfirmationWhoseAnswerWasLostReportsItsNoteOnce(t *testing.T) {
 			if notes, _ := inbox.Wait(ctx, 0); len(notes) != 1 {
 				t.Fatalf("the poll was answered %+v, want n-1", notes)
 			}
-			if err := inbox.Read(ctx, []string{"n-1"}); (err == nil) != tc.answered {
+			if err := inbox.Read(ctx, []string{"n-1"}, nil); (err == nil) != tc.answered {
 				t.Fatalf("the confirmation answered %v, want it answered done: %v", err, tc.answered)
 			}
 			if read := readOn(ctx, store, "run-1", "n-1"); read == nil || read.Launch != launch ||
@@ -1628,7 +1628,7 @@ func TestAConfirmationWhoseAnswerWasLostReportsItsNoteOnce(t *testing.T) {
 			}
 			if tc.again {
 				viewHolds(t, inbox, 0)
-				if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+				if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 					t.Fatalf("the confirmation made again answered %v", err)
 				}
 			}
@@ -1687,13 +1687,13 @@ func TestAConfirmationAnInboxServingNoJobCannotTakeSaysSo(t *testing.T) {
 
 	// THE OPENING'S END CLOSED THE INBOX the route found serving.
 	served.Close()
-	if err := served.Read(ctx, []string{"n-1"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := served.Read(ctx, []string{"n-1"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Errorf("a confirmation reaching a closed inbox answered %v, want ErrNoteUntaken", err)
 	}
 	// AN INBOX NOT YET BOUND takes no read either.
 	unbound := runs.inbox(identityOfRun(mustRow(t, store, "run-1")), 1, executor.ClaudeCodeName)
 	t.Cleanup(unbound.Close)
-	if err := unbound.Read(ctx, []string{"n-1"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := unbound.Read(ctx, []string{"n-1"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Errorf("a confirmation reaching an inbox not yet bound answered %v, want ErrNoteUntaken", err)
 	}
 	if n := mustRow(t, store, "run-1").Steer.Notes[0]; !n.Waiting() || n.Served != launch {
@@ -1707,7 +1707,7 @@ func TestAConfirmationAnInboxServingNoJobCannotTakeSaysSo(t *testing.T) {
 	// which records it.
 	recovered := boundInbox(t, runs, store, "run-1", launch)
 	viewHolds(t, recovered, 1)
-	if err := recovered.Read(ctx, []string{"n-1"}); err != nil {
+	if err := recovered.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation made again answered %v", err)
 	}
 	if read := readOn(ctx, store, "run-1", "n-1"); read == nil || read.Launch != launch ||
@@ -1751,7 +1751,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 		sandbox.Fence{}); err != nil || !ok {
 		t.Fatalf("ClaimForResume = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"n-1"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Errorf("a confirmation its job's record no longer takes answered %v, want ErrNoteUntaken", err)
 	}
 	if n := mustRow(t, store, "run-1").Steer.Notes[0]; !n.Waiting() || n.Served != launch {
@@ -1768,7 +1768,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 		sandbox.Release{Launch: launch, To: sandbox.StatusRunning}); err != nil || !ok {
 		t.Fatalf("ReleaseClaim = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation made again answered %v", err)
 	}
 	if read := readOn(ctx, store, "run-1", "n-1"); read == nil || read.Launch != launch ||
@@ -1778,7 +1778,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 	// AND MADE ONCE MORE, by the inbox that still sees the note waiting: its
 	// take leaves the note, which its job read already, and it is answered
 	// done.
-	if err := stale.Read(ctx, []string{"n-1"}); err != nil {
+	if err := stale.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Errorf("a confirmation of a note its job read already answered %v, want it done", err)
 	}
 }
@@ -1809,14 +1809,14 @@ func TestAConfirmationIsJudgedByTheRecordReadAfterItsTake(t *testing.T) {
 		t.Fatalf("the poll was answered %+v, want n-1 and n-2", notes)
 	}
 	// N-1 CONFIRMED, the answer lost on its way back to the plugin.
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation of n-1 answered %v", err)
 	}
 	viewHolds(t, inbox, 1)
 
 	// MADE AGAIN WITH N-2, which OpenCode delivered since: the view shows n-2
 	// alone waiting, so the record is read before the take.
-	if err := inbox.Read(ctx, []string{"n-1", "n-2"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1", "n-2"}, nil); err != nil {
 		t.Errorf("a confirmation whose take recorded every note of it still waiting answered %v, "+
 			"want it done", err)
 	}
@@ -1852,7 +1852,7 @@ func TestAConfirmationTurnedAwayStillReportsWhatItsJobReadBefore(t *testing.T) {
 		t.Fatalf("the poll was answered %+v, want n-1 and n-2", notes)
 	}
 	// N-1 CONFIRMED AND REPORTED, the answer lost on its way back to the plugin.
-	if err := inbox.Read(ctx, []string{"n-1"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-1"}, nil); err != nil {
 		t.Fatalf("the confirmation of n-1 answered %v", err)
 	}
 	eventually(t, "n-1's report", func() bool { return len(steered(p)) == 1 })
@@ -1863,7 +1863,7 @@ func TestAConfirmationTurnedAwayStillReportsWhatItsJobReadBefore(t *testing.T) {
 		sandbox.Fence{}); err != nil || !ok {
 		t.Fatalf("ClaimForResume = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"n-1", "n-2"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := inbox.Read(ctx, []string{"n-1", "n-2"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Fatalf("a confirmation its job's record no longer takes answered %v, want ErrNoteUntaken", err)
 	}
 	// N-1 REPORTED AGAIN, as one record: the same id at the same instant.
@@ -2027,7 +2027,9 @@ func (h *heldInbox) Wait(context.Context, int) ([]mcpbridge.SteerNote, <-chan st
 	return nil, h.release
 }
 
-func (h *heldInbox) Read(context.Context, []string) error { return mcpbridge.ErrNoteUntaken }
+func (h *heldInbox) Read(context.Context, []string, map[string]time.Time) error {
+	return mcpbridge.ErrNoteUntaken
+}
 
 func (h *heldInbox) Again(context.Context, []string) (map[string]string, []string, error) {
 	return nil, nil, mcpbridge.ErrNoteUntaken
@@ -3263,7 +3265,7 @@ func TestAnItemForAJobNeverLeavesIt(t *testing.T) {
 		if want := []string{"i-read", "i-waiting", "n-1"}; !slices.Equal(ids, want) {
 			t.Fatalf("the job's poll was answered %v, want its own items and the person's note: %v", ids, want)
 		}
-		if err := inbox.Read(ctx, []string{"i-read", "n-1"}); err != nil {
+		if err := inbox.Read(ctx, []string{"i-read", "n-1"}, nil); err != nil {
 			t.Fatalf("Read: %v", err)
 		}
 		if read := readOn(ctx, store, "run-1", "i-read"); read == nil || read.Launch != launch ||

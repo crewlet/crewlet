@@ -1,8 +1,14 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -35,10 +43,36 @@ func (l *harnessLog) ApplyHarnessTurn(_ context.Context, _ executordomain.Call,
 	return executordomain.HarnessResult{LeftOut: t.LeftOut}, l.err
 }
 
-// harnessSeals seals every file it is handed, by path.
-type harnessSeals struct{ sealed []string }
+// harnessSeals seals every file it is handed, by path, a store by what it
+// read of it, or refuses each with refuse.
+type harnessSeals struct {
+	sealed []string
+	stores map[string]string
+	refuse error
+}
+
+func (s *harnessSeals) PutHarnessStore(_ context.Context, _, _, path string, r io.Reader, size int64,
+	_ string) (executorkeep.SealedObject, error) {
+	if s.refuse != nil {
+		return executorkeep.SealedObject{}, s.refuse
+	}
+	raw, err := io.ReadAll(r)
+	if s.stores == nil {
+		s.stores = map[string]string{}
+	}
+	s.stores[path] = string(raw)
+	return executorkeep.SealedObject{Object: objstore.Object{Key: objstore.Key(uuid.New()), Size: size},
+		ContentKey: "k1"}, err
+}
+
+func (s *harnessSeals) OpenHarnessStore(_ context.Context, f executordomain.HarnessFile) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("the store at " + f.Path)), nil
+}
 
 func (s *harnessSeals) PutHarnessFile(_ context.Context, _, _, path, content string) (executorkeep.SealedObject, error) {
+	if s.refuse != nil {
+		return executorkeep.SealedObject{}, s.refuse
+	}
 	s.sealed = append(s.sealed, path)
 	return executorkeep.SealedObject{Object: objstore.Object{Key: objstore.Key(uuid.New()),
 		Size: int64(len(content))}, ContentKey: "k1"}, nil
@@ -81,7 +115,7 @@ func writesWith(log *harnessLog, seals *harnessSeals, readers harnessReaders) ha
 }
 
 // A TURN PAST THE QUEUE'S PAYLOAD BOUND IS APPLIED IN ONE REQUEST: nine
-// files at the per-file bound and three small ones, past eight MiB in all, go
+// files at the per-file bound and four small ones, past eight MiB in all, go
 // as one routed apply within harnessRequestBytes, the small ones inline and
 // the rest sealed into objects first and named by them, nothing left out for
 // the request's size.
@@ -101,12 +135,20 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 	if total <= 8<<20 {
 		t.Fatalf("the case's turn is %d bytes, not past 8 MiB", total)
 	}
+	script := "echo deployed"
+	c.Changes = append(c.Changes, executorkeep.FileChange{Path: "skills/deploy/run.sh", Kind: executorkeep.FileSkill,
+		Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(script), Size: int64(len(script)),
+		Captured: &script})
+	c.Beside = map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}
 	left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
 	if err != nil {
 		t.Fatalf("ApplyMemory: %v", err)
 	}
 	if len(log.turns) != 1 {
 		t.Fatalf("the turn went as %d requests, want one", len(log.turns))
+	}
+	if !maps.Equal(log.turns[0].Beside, c.Beside) {
+		t.Errorf("the request names %v beside its changes, want %v", log.turns[0].Beside, c.Beside)
 	}
 	if !left.Empty() {
 		t.Errorf("the apply left %+v out for the request's size", left)
@@ -125,8 +167,8 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 			objects++
 		}
 	}
-	if inline != 3 || objects != 9 || len(seals.sealed) != 9 {
-		t.Errorf("the request carries %d inline and %d objects of %d sealed, want the three small inline and "+
+	if inline != 4 || objects != 9 || len(seals.sealed) != 9 {
+		t.Errorf("the request carries %d inline and %d objects of %d sealed, want the four small inline and "+
 			"the nine large sealed", inline, objects, len(seals.sealed))
 	}
 }
@@ -243,5 +285,209 @@ func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
 		{Path: "skills/deploy/run.sh", Content: "b", Executable: true}}
 	if !slices.Equal(mem.Files, want) {
 		t.Errorf("the box is handed %+v, want %+v", mem.Files, want)
+	}
+}
+
+// A TAKE'S STORE IS SEALED FROM WHERE THE TAKE HELD IT, whatever its size, and
+// its change names the object; one that cannot be sealed is named with its
+// size and handed on as no change, which would read as its removal. A store
+// the run removed is handed on as it is.
+//
+// Mutations, each red: send a store with no object, leave a failed one in the
+// apply, drop its size, or seal a removal.
+func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
+	t.Parallel()
+	const at, content = "db/state.sqlite", "a store's bytes"
+	store := executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
+		Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true}
+	gone := executorkeep.FileChange{Path: "db/old.sqlite", Kind: executorkeep.FileMemory, Binary: true,
+		Format: executorkeep.WholeFile.Name(), Base: &executorkeep.FileBase{Digest: store.Digest}}
+	c := sandbox.MemoryCapture{Handle: "swe", Harness: "codex", Changes: []executorkeep.FileChange{store, gone},
+		Stores: map[string]*sandbox.HarnessStore{at: {Size: store.Size, Digest: store.Digest,
+			Open: func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(content)), nil
+			}}}}
+	for name, refuse := range map[string]error{"sealed": nil, "refused": errors.New("the object store is full")} {
+		log, seals := &harnessLog{}, &harnessSeals{refuse: refuse}
+		left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+		if err != nil || len(log.turns) != 1 {
+			t.Fatalf("%s: the apply came to %v with %d turns", name, err, len(log.turns))
+		}
+		files := log.turns[0].Files
+		if last := files[len(files)-1]; last.Path != gone.Path || !last.Removed() {
+			t.Errorf("%s: the removed store was handed on as %+v", name, last)
+		}
+		want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftNoRoom, Size: store.Size}}
+		switch {
+		case refuse == nil && (len(files) != 2 || files[0].Object == nil || seals.stores[at] != content || !left.Empty()):
+			t.Errorf("the store was handed on as %+v, sealed as %q, with %+v left out", files, seals.stores[at], left)
+		case refuse != nil && (len(files) != 1 || !slices.Equal(left.Files, want)):
+			t.Errorf("a store not sealed was handed on in %+v with %+v left out, want %+v", files, left.Files, want)
+		}
+	}
+}
+
+// A SKILL'S FILE NO OBJECT TOOK IS NAMED BESIDE THE REST BY THE COPY ITS BOX WAS
+// GIVEN, so the apply does not read the stored one as another's change; where
+// it was the skill's one change, nothing is named beside. Mutations, each red:
+// hand the take's own naming on; drop the dropped file's base.
+func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
+	t.Parallel()
+	const page, script = "skills/deploy/SKILL.md", "skills/deploy/run.sh"
+	big, small := strings.Repeat("p", executordomain.HarnessInlineMaxBytes+1), "s"
+	changed := func(path, content string) executorkeep.FileChange {
+		return executorkeep.FileChange{Path: path, Kind: executorkeep.FileSkill, Format: executorkeep.WholeFile.Name(),
+			Base:   &executorkeep.FileBase{Digest: executorkeep.FileDigest("was " + path)},
+			Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Captured: &content}
+	}
+	ref := map[string]string{"skills/deploy/ref.md": executorkeep.FileDigest("ref")}
+	for name, c := range map[string]struct {
+		changes []executorkeep.FileChange
+		want    map[string]string
+	}{
+		"beside a change carried": {[]executorkeep.FileChange{changed(page, big), changed(script, small)},
+			map[string]string{"skills/deploy/ref.md": ref["skills/deploy/ref.md"],
+				page: executorkeep.FileDigest("was " + page)}},
+		"alone": {[]executorkeep.FileChange{changed(page, big)}, nil},
+	} {
+		log := &harnessLog{}
+		w := writesOver(log, &harnessSeals{}, true)
+		w.objects = func() (harnessObjects, error) { return nil, errors.New("no object store") }
+		left, err := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
+			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref})
+		if err != nil || len(log.turns) != 1 || !slices.Equal(left.Files,
+			[]executorkeep.LeftOut{{Path: page, Why: executorkeep.LeftNoRoom}}) {
+			t.Fatalf("%s: the apply came to %+v, %v with %d turns", name, left, err, len(log.turns))
+		}
+		if got := log.turns[0].Beside; !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
+			t.Errorf("%s: the request names %v beside its changes, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A LAUNCH HANDS ITS BOX A STORE TO STREAM, never its bytes as text. Mutation:
+// open it as a text file.
+func TestALaunchHandsItsBoxAStoreToStream(t *testing.T) {
+	t.Parallel()
+	mem, err := readMemory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
+		{Path: "db/state.sqlite", Binary: true, Size: 30, Digest: "d"}}}, &harnessSeals{}, "swe", "codex")
+	if err != nil || len(mem.Files) != 1 || mem.Files[0].Store == nil {
+		t.Fatalf("the box is handed %+v, %v, want one store", mem, err)
+	}
+	f := mem.Files[0]
+	body, err := f.Store.Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(body)
+	if string(raw) != "the store at db/state.sqlite" || f.Store.Size != 30 || f.Store.Digest != "d" || f.Content != "" {
+		t.Errorf("the store handed over is %+v reading %q", f, raw)
+	}
+}
+
+// A STORE ONE RUN'S TAKE KEEPS REACHES THE SEAT'S NEXT BOX BYTE FOR BYTE, over
+// a booted node's own log, object store and keyring: taken in the take's room,
+// sealed, applied, read back by the next launch and streamed into its box by
+// the runner that launches there. The take's copy is gone before the launch
+// reads, so nothing but the object can have carried it.
+//
+// Mutations, each red: seal the store under another path; hand the launch the
+// store as text; apply the change without its store; leave the kept copy out of
+// the box.
+func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	const seat, path = "ceo", ".claude/projects/crewlet/memory/state.sqlite"
+	content := make([]byte, 3*secrets.StreamChunkBytes+17)
+	for i := range content {
+		content[i] = byte(i * 31 >> 3)
+	}
+	first := sandbox.NewFakeRunner(executor.ClaudeCodeName)
+	first.Memory = func(ctx context.Context, _ sandbox.Sandbox, room sandbox.MemoryRoom) sandbox.MemoryTake {
+		at, err := room(ctx)
+		file := filepath.Join(at.Dir, "kept")
+		if err = errors.Join(err, os.WriteFile(file, content, 0o600)); err != nil {
+			t.Errorf("keeping the store in the take's room: %v", err)
+		}
+		digest := executorkeep.FileDigest(string(content))
+		return sandbox.MemoryTake{Harness: executor.ClaudeCodeName,
+			Changes: []executorkeep.FileChange{{Path: path, Kind: executorkeep.FileMemory, Binary: true,
+				Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content))}},
+			Stores: map[string]*sandbox.HarnessStore{path: {Size: int64(len(content)), Digest: digest,
+				Open: func(context.Context) (io.ReadCloser, error) { return os.Open(file) }}}}
+	}
+	room := t.TempDir()
+	take, err := first.TakeMemory(t.Context(), nil, nil, func(context.Context) (sandbox.SessionSpool, error) {
+		return sandbox.SessionSpool{Dir: room}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "every node to say it reads a seat's harness files", func() bool {
+		return e.executorMediaRead(t.Context()).harness.reads
+	})
+	left, err := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
+		Harness: take.Harness, Provenance: executorkeep.TurnProvenance{Turn: uuid.NewString()},
+		Changes: take.Changes, Stores: take.Stores})
+	if err != nil || !left.Empty() {
+		t.Fatalf("the apply left out %+v (%v), want nothing", left.Files, err)
+	}
+	if err = os.RemoveAll(room); err != nil {
+		t.Fatal(err)
+	}
+
+	mem := e.launchMemory(t.Context(), seat, executor.ClaudeCodeName)
+	if mem == nil || len(mem.Files) != 1 || mem.Files[0].Store == nil || mem.Files[0].Content != "" {
+		t.Fatalf("the next launch is handed %+v, want the one store to stream", mem)
+	}
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(context.WithoutCancel(t.Context())) })
+	next := executor.NewClaudeCode()
+	paths := executor.PathsFor(box)
+	// THE HARNESS ITSELF is a stand-in that ends at once: the restore is done
+	// before the job starts.
+	if err = box.WriteFile(t.Context(), paths.BinDir()+"/claude", []byte("#!/bin/sh\nexit 0\n")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := box.Exec(t.Context(), "chmod 700 '"+paths.BinDir()+"/claude'", sandbox.ExecOptions{}); err != nil ||
+		res.ExitCode != 0 {
+		t.Fatalf("making the stand-in executable: %+v, %v", res, err)
+	}
+	handle, err := next.Start(t.Context(), box, sandbox.RunRequest{Brief: "go on", Memory: mem,
+		MemorySetup: sandbox.MemorySetup{Made: true}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	eventually(t, "the stand-in's job to end", func() bool {
+		state, err := next.Poll(t.Context(), box, handle)
+		return err == nil && state.Over()
+	})
+	got, err := os.ReadFile(filepath.Join(paths.Home, path))
+	if err != nil || !bytes.Equal(got, content) {
+		t.Errorf("the next box holds %d bytes of the store (%v), want the %d taken", len(got), err, len(content))
+	}
+}
+
+// A STATE FILE NO OBJECT TOOK IS NAMED ONE, so nothing the run removed waits for
+// it. Mutation: name it by the object store's refusal.
+func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
+	t.Parallel()
+	const at = "projects/p/dream-baseline.json"
+	big := strings.Repeat("s", executordomain.HarnessInlineMaxBytes+1)
+	log := &harnessLog{}
+	left, err := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
+		t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code", Changes: []executorkeep.FileChange{{
+			Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,
+			Digest: executorkeep.FileDigest(big), Size: int64(len(big)), Captured: &big}}})
+	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; err != nil ||
+		!slices.Equal(left.Files, want) || left.HoldRemovals() {
+		t.Errorf("the apply left out %+v (%v), want %+v", left.Files, err, want)
 	}
 }

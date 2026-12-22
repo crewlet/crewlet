@@ -352,7 +352,7 @@ func TestAnAskForABoxClosedToNameItsArchiveIsAnsweredByTheArchive(t *testing.T) 
 func owesEnd(t *testing.T, rig *coordRig, turnID string) {
 	t.Helper()
 	if owed, err := rig.coordinator.OweEnd(t.Context(), turnID, executorkeep.Ending{
-		Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+		Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 		t.Fatalf("OweEnd = %v, %v", owed, err)
 	}
 }

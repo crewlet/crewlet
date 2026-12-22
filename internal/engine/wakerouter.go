@@ -854,8 +854,15 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			why = stayNoWords
 			continue
 		}
+		var err error
+		if wake.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
+			log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
+				"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run "+
+					"of the message; the next read files the wake again")
+			return
+		}
 		wake = e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
-		err := e.runSteers.fileWake(ctx, run.TurnID, run.LaunchID, wake)
+		err = e.runSteers.fileWake(ctx, run.TurnID, run.LaunchID, wake)
 		switch {
 		case err == nil:
 			mark(run.LaunchID)

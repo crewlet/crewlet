@@ -61,6 +61,11 @@ type SealedWake struct {
 	// set it could only make its delivery run once more.
 	HandedBack *WakeHandBack `json:"handed_back,omitempty"`
 
+	// Answered says the turn delivered the answer the wake owes, written with
+	// the turn's end ([EndFacts.Answered]). In the clear, as the end beside it
+	// is, which says the same of all of them at once.
+	Answered bool `json:"answered,omitempty"`
+
 	// Extra is every key of the section this build does not know: see
 	// [RunSteer.Extra].
 	Extra map[string]json.RawMessage `json:"-"`
@@ -71,6 +76,27 @@ type SealedWake struct {
 type WakeHandBack struct {
 	At     time.Time `json:"at"`
 	Launch string    `json:"launch"`
+}
+
+// withAnsweredWakes is notes with the wakes ids names marked answered, none of the
+// row's own arrays written.
+func withAnsweredWakes(notes []RunNote, ids []string) []RunNote {
+	if len(ids) == 0 {
+		return notes
+	}
+	out := slices.Clone(notes)
+	for i, n := range out {
+		if n.Wake == nil {
+			continue
+		}
+		section := *n.Wake
+		section.Wakes = slices.Clone(section.Wakes)
+		for w := range section.Wakes {
+			section.Wakes[w].Answered = section.Wakes[w].Answered || slices.Contains(ids, section.Wakes[w].ID)
+		}
+		out[i].Wake = &section
+	}
+	return out
 }
 
 // IsWake reports whether n is a wake item ([RunNote.Wake]).

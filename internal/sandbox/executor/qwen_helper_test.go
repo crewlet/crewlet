@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -65,9 +66,11 @@ type qwenNote struct {
 // every note not yet read past the poll's cursor, at once, and records each
 // read and each skill report in order.
 type qwenBridge struct {
-	mu     sync.Mutex
-	notes  []qwenNote
-	reads  []string
+	mu    sync.Mutex
+	notes []qwenNote
+	reads []string
+	// ago is how long ago each read said its note was seen, by id.
+	ago    map[string]int64
 	skills []string
 	srv    *httptest.Server
 	// asked is the hold client's log an AtRest note waits on.
@@ -76,7 +79,7 @@ type qwenBridge struct {
 
 func newQwenBridge(t *testing.T, notes ...qwenNote) *qwenBridge {
 	t.Helper()
-	b := &qwenBridge{notes: notes}
+	b := &qwenBridge{notes: notes, ago: map[string]int64{}}
 	b.srv = httptest.NewServer(b)
 	t.Cleanup(b.srv.Close)
 	return b
@@ -101,10 +104,12 @@ func (b *qwenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"notes": served})
 	case r.Method == http.MethodPost && r.URL.Path == "/steer/read":
 		var read struct {
-			IDs []string `json:"ids"`
+			IDs  []string         `json:"ids"`
+			Seen map[string]int64 `json:"seen_ago_ms"`
 		}
 		_ = json.Unmarshal(body, &read)
 		b.reads = append(b.reads, read.IDs...)
+		maps.Copy(b.ago, read.Seen)
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && r.URL.Path == "/skills":
 		b.skills = append(b.skills, string(body))
@@ -360,6 +365,13 @@ func qwenHelperConfirmsEachNoteByItsRecord(t *testing.T) {
 	if got := bridge.read(); !slices.Equal(got, []string{"n-1", "n-2"}) {
 		t.Errorf("the notes confirmed read are %v, want n-1 then n-2", got)
 	}
+	// SEEN AS ITS RECORD WAS WRITTEN: the stand-in's records keep the captured
+	// one's instant, long before this run.
+	bridge.mu.Lock()
+	if one, two := bridge.ago["n-1"], bridge.ago["n-2"]; one < time.Hour.Milliseconds() || two < time.Hour.Milliseconds() {
+		t.Errorf("the reads said their notes were seen %d and %d ms ago, want their records' own age", one, two)
+	}
+	bridge.mu.Unlock()
 	var methods []string
 	for _, e := range run.standinSaw(t) {
 		if m, ok := e["method"].(string); ok {

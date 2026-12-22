@@ -158,10 +158,9 @@ func testAReleaseGivesBackPassesItsClaimDidNotRead(t *testing.T, s sandbox.Pendi
 // bound it had, and never again for a second message, or a conversation with quick
 // writers would put its own mail off.
 func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) {
-	ctx := t.Context()
 	hasten := func(turnID, launch string, within time.Duration) bool {
 		t.Helper()
-		won, err := s.HastenPasses(ctx, turnID, launch, within)
+		won, err := s.HastenPasses(t.Context(), turnID, launch, within)
 		if err != nil {
 			t.Fatalf("HastenPasses %s: %v", turnID, err)
 		}
@@ -175,7 +174,7 @@ func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) 
 			t.Fatalf("passes were hastened before %s's turn was over", turnID)
 		}
 		ending := decide(t, s, turnID, everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
-		if won, err := s.MoveToFinishing(ctx, turnID, ending); err != nil || !won {
+		if won, err := s.MoveToFinishing(t.Context(), turnID, ending); err != nil || !won {
 			t.Fatalf("MoveToFinishing = %v, %v", won, err)
 		}
 		return launch
@@ -199,7 +198,7 @@ func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) 
 		t.Fatalf("the bound moved to %v, want %v kept", again.Until, hastened.Until)
 	}
 	launch = finishing("t2")
-	if won, err := s.EndPasses(ctx, "t2", launch, sandbox.PassDone, ""); err != nil || !won {
+	if won, err := s.EndPasses(t.Context(), "t2", launch, sandbox.PassDone, ""); err != nil || !won {
 		t.Fatalf("EndPasses = %v, %v", won, err)
 	}
 	if hasten("t2", launch, time.Second) {

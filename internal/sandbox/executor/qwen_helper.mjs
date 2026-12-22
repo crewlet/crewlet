@@ -1481,7 +1481,8 @@ class Inbox {
     // held is fetched and not yet handed; handed is handed and not yet
     // recorded, in the order handed; matched is recorded and not yet known
     // to have reached the model plain (record); owed is confirmed and not yet
-    // posted.
+    // posted, each with the time of its record, written as its request goes
+    // out, null where that does not read.
     this.held = []
     this.handed = []
     this.matched = []
@@ -1680,7 +1681,7 @@ class Inbox {
       return
     }
     if (r?.type === "assistant") {
-      this.owed.push(...this.matched.splice(0).map((note) => note.id))
+      this.owed.push(...this.matched.splice(0).map(({ id, seen }) => ({ id, seen })))
     } else if (r?.type === "system" && r?.subtype === "chat_compression") {
       const tail = preserved(r.systemPayload)
       this.matched = this.matched.filter((note) => {
@@ -1692,23 +1693,30 @@ class Inbox {
       const text = r.message?.parts?.[0]?.text
       const at = this.handed.findIndex((note) => (note.plain ? r.subtype === undefined && text === note.message
         : r.subtype !== undefined && text === framing + note.message))
-      if (at >= 0) this.matched.push(this.handed.splice(0, at + 1)[at])
+      if (at >= 0) {
+        const seen = typeof r.timestamp === "string" ? Date.parse(r.timestamp) : NaN
+        this.matched.push({ ...this.handed.splice(0, at + 1)[at], seen: Number.isNaN(seen) ? null : seen })
+      }
     }
   }
 
-  // post confirms what is owed, asked again after a failure until bound.
+  // post confirms what is owed, asked again after a failure until bound, saying
+  // how long ago each was seen, afresh on every try: the node dates it by its own
+  // clock.
   async post(boundMs) {
     const until = Date.now() + boundMs
     let wait = 0
     while (this.owed.length > 0 && !this.refused && Date.now() < until) {
-      const ids = this.owed.slice()
-      const answer = await request("POST", this.url + "/read", JSON.stringify({ ids }), Math.max(1, until - Date.now()))
+      const ids = this.owed.map((note) => note.id)
+      const ago = this.owed.filter((note) => note.seen !== null).map((note) => [note.id, Math.max(0, Date.now() - note.seen)])
+      const body = JSON.stringify({ ids, seen_ago_ms: Object.fromEntries(ago) })
+      const answer = await request("POST", this.url + "/read", body, Math.max(1, until - Date.now()))
       if (answer.refused) {
         this.refused = true
         return
       }
       if (answer.ok) {
-        this.owed = this.owed.filter((id) => !ids.includes(id))
+        this.owed = this.owed.filter((note) => !ids.includes(note.id))
         wait = 0
         continue
       }

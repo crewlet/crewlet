@@ -21,7 +21,8 @@ type threadHarness interface {
 
 // ThreadTraits is what the runner's harness's main-thread read settles
 // ([sandbox.ThreadTraits]): zero for a harness that reads no thread, but
-// Receipts for one that confirms off its session record ([recordConfirmer]).
+// Receipts for one that confirms off its session record ([recordConfirmer])
+// and Memory for one whose memory is carried ([memoryOf]).
 func (r *Runner) ThreadTraits() sandbox.ThreadTraits {
 	traits := sandbox.ThreadTraits{}
 	if h, ok := r.harness.(threadHarness); ok {
@@ -30,6 +31,7 @@ func (r *Runner) ThreadTraits() sandbox.ThreadTraits {
 	if _, records := r.harness.(recordConfirmer); records {
 		traits.Receipts = true
 	}
+	_, traits.Memory = memoryOf(r.harness.Name())
 	return traits
 }
 

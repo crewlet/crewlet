@@ -334,7 +334,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 
 // meetRoom is rule 5's half of the order on the inbox as it flows: a turn of
 // its own where the seat has room for one, else the seat leaves with why.
-// The seat's cap and the turn's own checks ([meetHolder.mayStart]) are the
+// The seat's cap and the turn's own checks ([Engine.meetMayStart]) are the
 // ones a meet's call is decided by.
 func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, handle string) meetVerdict {
 	switch {
@@ -343,16 +343,10 @@ func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, 
 	case !c.AdmitsTriggers:
 		return meetVerdict{act: meetUndecided}
 	}
-	if why := e.meetHolder().mayStart(ctx, m.ID, meetCallFrom(m), handle); why != "" {
+	if why := e.meetMayStart(ctx, m.Conversation, handle); why != "" {
 		return meetVerdict{act: meetLeave, why: why}
 	}
 	return meetVerdict{act: meetStart}
-}
-
-// meetCallFrom is the call m was opened with, as its record holds it.
-func meetCallFrom(m meet.Meet) meet.Call {
-	return meet.Call{Caller: m.Caller, Summary: m.Summary, Work: m.Work, Conversation: m.Conversation,
-		Depth: m.Depth}
 }
 
 // meetOf is the record of the meet msg is in, false where it could not be

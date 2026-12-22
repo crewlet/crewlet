@@ -149,25 +149,25 @@ func TestAGrokRunsAnswerIsItsMainSessionsRecord(t *testing.T) {
 func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 	t.Parallel()
 	record := grokFixture(t, "notes.record.jsonl")
-	held, err := grokHeld(t.Context(), bytes.NewReader(record), nil)
+	held, err := grokHeld(t.Context(), bytes.NewReader(record), "ab12cd", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, take := range []string{grokNotesTake, "11111111-0000-4000-8000-00000000c0a3",
 		"11111111-0000-4000-8000-00000000c0a2"} {
-		if !held[claudeTakeToken(take)] {
+		if !tokensOf(held)[claudeTakeToken(take)] {
 			t.Errorf("take %s is not held, though a model answered after its hook", take)
 		}
 	}
 	lines := bytes.SplitAfter(record, []byte("\n"))
 	cut := bytes.Join(lines[:len(lines)-2], nil) // the Stop answer, no model's after it
-	held, err = grokHeld(t.Context(), bytes.NewReader(cut), nil)
-	if err != nil || held[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
+	held, err = grokHeld(t.Context(), bytes.NewReader(cut), "ab12cd", nil)
+	if err != nil || tokensOf(held)[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
 		t.Errorf("the Stop's take is held (%v) with no model's answer after it", err)
 	}
 	said := `{"assistant":{"content":[{"text":{"text":"` + claudeTakeToken("0f0e0d0c-0000-4000-8000-000000000009") + `"}}]}}` + "\n" +
 		`{"assistant":{"content":[{"text":{"text":"done"}}]}}` + "\n"
-	held, err = grokHeld(t.Context(), strings.NewReader(said), nil)
+	held, err = grokHeld(t.Context(), strings.NewReader(said), "ab12cd", nil)
 	if err != nil || len(held) != 0 {
 		t.Errorf("held %v (%v) off the model's own words", held, err)
 	}
@@ -182,7 +182,7 @@ func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 func TestAGrokCompactionReadsAsItsSummary(t *testing.T) {
 	t.Parallel()
 	read := &summaryRead{}
-	_, err := grokHeld(t.Context(), bytes.NewReader(grokFixture(t, "compacted.record.jsonl")), read)
+	_, err := grokHeld(t.Context(), bytes.NewReader(grokFixture(t, "compacted.record.jsonl")), "ab12cd", read)
 	summary := read.reading().Text
 	if err != nil || summary == "" || strings.HasPrefix(summary, "[Previous") {
 		t.Errorf("summary %.80q (%v), want the compaction's own words", summary, err)
@@ -212,7 +212,7 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 	if m := kinds[EntryModel]; len(m) != 3 || m[0] != "|Seq done." || m[2] != "|Plain answer." {
 		t.Errorf("the model's words %q, want the answer last", m)
 	}
-	briefs := 0
+	briefs, failures := 0, false
 	for _, e := range grokTranscriptOf(t, grokFixture(t, "notes.session.tgz")) {
 		if strings.Contains(e.Text, "[crewlet take") || strings.Contains(e.Text, "NOTE-") {
 			t.Errorf("entry %+v carries a hook's words no engine heading opens, or a take's token", e)
@@ -220,6 +220,10 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 		if e.Kind == EntryBrief {
 			briefs++
 		}
+		failures = failures || e.Kind == EntryToolCall && e.Failed
+	}
+	if !failures {
+		t.Error("the call that timed out is not marked failed")
 	}
 	if briefs != 1 {
 		t.Errorf("%d briefs, want the task alone: a hook's words are never a brief", briefs)

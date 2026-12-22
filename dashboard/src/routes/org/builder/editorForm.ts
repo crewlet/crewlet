@@ -139,6 +139,8 @@ export interface SeatForm {
   readonly holdCheck: string;
   /** `sandbox.max_concurrent_runs` as typed: digits, or empty for the default. */
   readonly maxRuns: string;
+  /** `sandbox.concurrency`: `fixed` or `auto`, or empty for the default. */
+  readonly concurrency: string;
 }
 
 /** One of the per-phase chains a seat may carry beside `llm` ([PHASE_MODEL_FIELDS]). */
@@ -261,6 +263,7 @@ export function seatForm(
     maxTurns: numberText(getPath(data, ["sandbox", "max_turns"])),
     holdCheck: numberText(getPath(data, ["sandbox", "hold_check_seconds"])),
     maxRuns: numberText(getPath(data, ["sandbox", "max_concurrent_runs"])),
+    concurrency: text(getPath(data, ["sandbox", "concurrency"])),
   };
 }
 
@@ -581,6 +584,7 @@ export function seatParts(
       wholeValue(initial.maxRuns),
       wholeValue(form.maxRuns),
     ),
+    ...textPart(["sandbox", "concurrency"], initial.concurrency, form.concurrency, line),
   ];
   const levelChanged = form.accessLevel !== initial.accessLevel;
   if (set.length > 0 || levelChanged) {

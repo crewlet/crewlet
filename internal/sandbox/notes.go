@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
 // A person's notes to a turn whose executor is out, on the run's own record in
@@ -348,7 +349,9 @@ type HookServed struct {
 
 	// At is when, on the clock of the node whose write recorded the serve, as
 	// every read's is ([NoteRead.At]); a read confirmed off the serve is at it.
-	At time.Time `json:"at"`
+	// Clock is the incarnation of that node's process. Additive on the wire.
+	At    time.Time `json:"at"`
+	Clock string    `json:"clock,omitempty"`
 
 	// Call is the call the serve answered, as the harness names it when it
 	// gives the call up; nil where the bridge could not read it, or the store
@@ -363,6 +366,11 @@ type HookServed struct {
 	// Extra is every key of the serve this build does not know: see
 	// [RunSteer.Extra].
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// served is when h was served, and on whose clock.
+func (h HookServed) served() incarnation.Instant {
+	return incarnation.Instant{At: h.At, Clock: h.Clock}
 }
 
 // MayHold reports whether the session of the serve's job may hold the note from
@@ -607,13 +615,6 @@ func (r PendingRun) briefNeverRan(n RunNote) bool {
 		n.Read.Launch == r.LaunchID && n.Read.Boundary == string(types.SteerBoundaryBrief)
 }
 
-// endsNotes reports whether the run's record holds a note its ending reports,
-// or a wake, which [PendingRun.EndedNotes] leaves out and the ending settles all
-// the same ([RunNote.WakeEnd]).
-func (r PendingRun) endsNotes() bool {
-	return len(r.EndedNotes()) > 0 || slices.ContainsFunc(r.Steer.Notes, RunNote.IsWake)
-}
-
 // NoteRead is where a note was read: the phase, iteration and round on the
 // phase's own scale, the kind of step (the agent layer's vocabulary, carried as
 // text: the record is this package's wire format and imports no agent
@@ -650,6 +651,21 @@ type NoteRead struct {
 	// launch's job ([NoteRead.Retold]). Marked still when the turn ends, it is
 	// reported missed ([PendingRun.EndedNotes]).
 	Unanswered bool `json:"unanswered,omitempty"`
+
+	// Seen is when the request that first carried the note to the model went out:
+	// past the start of every call of the step before it, and before any call the
+	// model made having read it, so a call written after it may answer the note and
+	// one written before it cannot (internal/engine's answeredSince). By the job's
+	// session record, or its plugin's word, never earlier than the serve that
+	// handed it over; the launch itself for a brief's.
+	//
+	// ZERO WHERE THAT IS NOT KNOWN, and then nothing the read's own round posted
+	// counts: the message is worked twice at worst, never lost. On the clock of the
+	// process that read the record, dated back by how long ago the box's own said it
+	// was: where a box's clock stands does not matter, one set forward meanwhile does
+	// (ADR-0167). SeenClock is that process's incarnation. Both additive on the wire.
+	Seen      time.Time `json:"seen,omitzero"`
+	SeenClock string    `json:"seen_clock,omitempty"`
 
 	// Retold is the read a launch's brief told the note again in place of,
 	// where this read is that brief's ([PendingRun.RetoldNotes]): a take's,
@@ -739,6 +755,11 @@ type NoteTake struct {
 	// answered an error can find what the call recorded
 	// ([PendingStore.SettleTake]).
 	Read NoteRead
+
+	// Seen is when each note was seen, by id, as its harness's confirmation says
+	// ([NoteRead.Seen]); none for a note it cannot date. On this process's clock,
+	// which the store names. In-process, never on the wire.
+	Seen map[string]time.Time
 
 	// Confirms says the take is its harness's own confirmation that it
 	// delivered the notes into the job's session (OpenCode's plugin, once
@@ -851,6 +872,10 @@ type HookSettle struct {
 
 	// Absent are takes the job's whole session proves it never took.
 	Absent []string
+
+	// Seen is when the job's session shows a held or restarted take's note seen
+	// ([NoteRead.Seen]), by take; none where it does not say.
+	Seen map[string]incarnation.Instant
 }
 
 // NoteSettle is a take settled once its answer was lost
@@ -1171,6 +1196,7 @@ func (s *CoordStore) TakeNotes(ctx context.Context, turnID string, take NoteTake
 			if marked.Order = held.Place; marked.Order == 0 {
 				marked.Order, placed = order, true
 			}
+			marked = marked.seenAt(seenOf(s.dated(take.Seen[held.ID]), held.Serves, take.Read.Launch))
 			// A CONFIRMATION OF A LATE CALL'S DELIVERY, told at this write's
 			// own place ([CallTelling.Place]), which the record's count moves to.
 			if take.Confirms && held.LateCall != nil {
@@ -1239,7 +1265,7 @@ func (s *CoordStore) ServeNotes(ctx context.Context, turnID string, serve NoteSe
 				return h.Launch == serve.Launch && h.Take == item.ID
 			}) {
 				held.Serves = append(slices.Clone(held.Serves), HookServed{Take: item.ID, Digest: item.Digest,
-					Launch: serve.Launch, Boundary: string(types.SteerBoundaryStep), At: at})
+					Launch: serve.Launch, Boundary: string(types.SteerBoundaryStep), At: at, Clock: s.incarnation})
 				marked = true
 			}
 			notes[i] = held
@@ -1427,7 +1453,8 @@ func (s *CoordStore) ServeHook(ctx context.Context, turnID string, serve HookSer
 				held.Place, placed = order, true
 			}
 			next := serve.Serve
-			next.Launch, next.At, next.Lost, next.Call = serve.Launch, at, "", keptCallOf(serve.Serve.Call)
+			next.Launch, next.Lost, next.Call = serve.Launch, "", keptCallOf(serve.Serve.Call)
+			next.At, next.Clock = at, s.incarnation
 			serves = append(serves, next)
 			held.Serves, held.Served = serves, serve.Launch
 			notes[i], changed = held, true
@@ -1590,7 +1617,8 @@ func settledServes(n RunNote, settle HookSettle, next int) (RunNote, bool, bool)
 		}
 		h := n.Serves[i]
 		read := NoteRead{At: h.At, Order: n.Place, Phase: string(types.PhaseExecute), Iteration: h.Iteration,
-			Round: 1, Boundary: h.Boundary, Launch: settle.Launch, Take: h.Take, Restarted: restarted}
+			Round: 1, Boundary: h.Boundary, Launch: settle.Launch, Take: h.Take, Restarted: restarted}.
+			seenAt(seenOf(settle.Seen[h.Take], n.Serves[i:i+1], settle.Launch))
 		tookPlace := read.Order == 0
 		if tookPlace {
 			read.Order = next
@@ -1612,6 +1640,37 @@ func settledServes(n RunNote, settle HookSettle, next int) (RunNote, bool, bool)
 		n = withoutDeadServe(n, settle.Launch)
 	}
 	return n, changed, false
+}
+
+// SeenAt is when r's note was seen ([NoteRead.Seen]), and on whose clock.
+func (r NoteRead) SeenAt() incarnation.Instant {
+	return incarnation.Instant{At: r.Seen, Clock: r.SeenClock}
+}
+
+// seenAt is r seen at at, at no time where at's clock is not known.
+func (r NoteRead) seenAt(at incarnation.Instant) NoteRead {
+	r.Seen, r.SeenClock = at.At, at.Clock
+	if at.IsZero() || at.Clock == "" {
+		r.Seen, r.SeenClock = time.Time{}, ""
+	}
+	return r
+}
+
+// seenOf is [NoteRead.Seen] of a note job's harness says it saw at seen: never
+// before the first of serves that handed it to job, since the harness did not
+// have it, whatever its clock says. Zero where seen is, and where another
+// process's clock dated the serve, which seen cannot be held to.
+func seenOf(seen incarnation.Instant, serves []HookServed, job string) incarnation.Instant {
+	i := slices.IndexFunc(serves, func(h HookServed) bool { return h.Launch == job })
+	switch {
+	case seen.IsZero() || i < 0:
+		return seen
+	case !serves[i].served().SameClock(seen):
+		return incarnation.Instant{}
+	case serves[i].served().After(seen):
+		return serves[i].served()
+	}
+	return seen
 }
 
 // readByServeOf reports whether n is read off one of its serves to job: a read
@@ -1681,7 +1740,8 @@ func (s *CoordStore) WatchNotes(ctx context.Context, turnID string) (<-chan Note
 // recorded read, told again; then the notes the first segment's box held
 // ([PendingRun.HandedNotes]) filed waiting, whatever the turn's bounds say,
 // since the box accepted each under them. See the package doc, "A turn's notes".
-func openNotes(steer *RunSteer, run PendingRun, launch string, at time.Time) {
+func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.Instant) {
+	at := seen.At
 	steer.Notes = slices.DeleteFunc(steer.Notes, func(held RunNote) bool {
 		return held.For != "" && (!held.IsWake() || held.Read == nil)
 	})
@@ -1690,10 +1750,11 @@ func openNotes(steer *RunSteer, run PendingRun, launch string, at time.Time) {
 		if note.ID == "" {
 			continue
 		}
-		read := NoteRead{At: at, Launch: launch}
+		read := NoteRead{At: at, Launch: launch}.seenAt(seen)
 		if note.Read != nil {
 			read = *note.Read
 			read.At, read.Launch = at, launch
+			read = read.seenAt(seen)
 		}
 		read.Order = order
 		if i := slices.IndexFunc(steer.Notes, func(held RunNote) bool { return held.ID == note.ID }); i >= 0 {
@@ -1748,6 +1809,7 @@ func openNotes(steer *RunSteer, run PendingRun, launch string, at time.Time) {
 			told = *note.Read
 		}
 		told.At, told.Launch, told.Order = at, launch, marked.Order
+		told = told.seenAt(seen)
 		told.Take, told.Unanswered, told.Retold = "", false, &marked
 		steer.Notes[i].Read = &told
 	}

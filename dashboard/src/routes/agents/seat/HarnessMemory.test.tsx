@@ -45,6 +45,7 @@ function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {
     kind: "memory",
     format: "whole_file",
     size: 36,
+    binary: false,
     written_by: "sandbox",
     written_at: "2026-12-14T09:00:00Z",
     entries: [{ key: "", turn_id: TURN, read: null }],
@@ -247,6 +248,25 @@ test("a file read whole says why, and an unreadable one says why it shows nothin
   expect(screen.getByText(/its object is gone/)).toBeTruthy();
 });
 
+// A STORE HAS NO TEXT: its row says it is a database, and opening it says so
+// beside the turn that wrote it, with no empty code box a reader takes for an
+// empty file.
+test("a store says it is a database and whose turn wrote it, with no text", () => {
+  const store = file({ path: "state.sqlite", binary: true, size: 38 * 1024 * 1024 });
+  const { container } = render(
+    <Router>
+      <HarnessFileRow handle="ana" harness="codex" file={store} now={NOW} />
+      <HarnessFileView
+        answer={answer({ file: store, parts: [{ key: "", text: "", turn_id: TURN, read: null }] })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("database")).toBeTruthy();
+  expect(screen.getByText(/it has no text to show/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: TURN })).toBeTruthy();
+  expect(container.querySelector("pre")).toBeNull();
+});
+
 // PAST WHERE THE COUNT STOPPED, the screen says "over" that many: the engine
 // stopped telling authors apart there, so the number is a floor.
 test("a count that stopped says over that many more", () => {
@@ -273,8 +293,9 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
               turn_id: TURN,
               at: new Date(NOW).toISOString(),
               files: [
-                { path: "skills/deploy/SKILL.md", why: "delivered" },
-                { path: "notes.md", why: "some_newer_reason" },
+                { path: "skills/deploy/SKILL.md", why: "delivered", size: null },
+                { path: "notes.md", why: "some_newer_reason", size: null },
+                { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
               ],
               more: 2,
             },
@@ -286,8 +307,9 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
     </Router>,
   );
   expect(screen.getByText("Left out of the last apply")).toBeTruthy();
-  expect(screen.getByText(/the launch's own file, not the seat's/)).toBeTruthy();
+  expect(screen.getByText(/among the launch's or its harness's own files/)).toBeTruthy();
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
+  expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();
   expect(screen.getByText("and 2 files more")).toBeTruthy();
   expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
     `session=${TURN}`,

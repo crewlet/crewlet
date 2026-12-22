@@ -313,7 +313,7 @@ func TestATurnsMCPCallsAreCountedOncePerOutcome(t *testing.T) {
 	first := phaseRecord{Phase: phase.Execute, Result: toolloop.Result{Executions: execute}}
 	s.record(first, first.kept().calls)
 	bridged := agentRunResult("done", []BridgedCall{{
-		Call: ledger.Call{Name: "github_search"}, StartedAt: at.Add(time.Hour),
+		Call:     ledger.Call{Name: "github_search", StartedAt: at.Add(time.Hour)},
 		Duration: 70 * time.Millisecond, Origin: mcp.Origin("github"), Server: "github",
 		Source: mcp.Origin("github"),
 	}}, nil, RunRecord{}, at, at.Add(2*time.Hour))

@@ -435,7 +435,7 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 		t.Error("the mark was recorded twice")
 	}
 	owed := json.RawMessage(`{"outcome":"done"}`)
-	if _, ok, err := s.OweEnd(ctx, "t1", owed); err != nil || !ok {
+	if _, ok, err := s.OweEnd(ctx, "t1", owed, sandbox.EndFacts{}); err != nil || !ok {
 		t.Fatalf("OweEnd = %v, %v", ok, err)
 	}
 	if ok, err := s.ClearEnd(ctx, "t1", owed); err != nil || !ok {

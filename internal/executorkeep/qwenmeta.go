@@ -17,7 +17,7 @@ import (
 // mutateUserMetadata), an entry per top-level member, keyed by its name. Two
 // takes of one file are the rule, so it decides by field against the take's
 // base ([Resolver]; the package doc's "Qwen Code's memory metadata"). A copy
-// not in that layout merges whole, the later take's file standing.
+// not in that layout merges whole ([ErrUnsplit]).
 var QwenMemoryMeta Format = qwenMemoryMeta{}
 
 type qwenMemoryMeta struct{}

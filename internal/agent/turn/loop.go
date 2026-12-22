@@ -438,6 +438,13 @@ type Result struct {
 	// against a fiction.
 	Delivered bool
 
+	// Answered is which of the answers it owes each round of the turn
+	// delivered, in order ([AnswersOf]). EVERY ROUND'S, unlike Delivered: a
+	// round sent back after it answered is told not to answer again, so the
+	// last round alone would say its writer still waits. By round and by when
+	// it was given, since an answer from before a message was read is none to it.
+	Answered []RoundAnswers
+
 	// PickupAnswer is how a work pickup's turn left its item, as the last
 	// round read it ([Work.Answer]): what the turn's ending record states.
 	// Empty where the reply names no item, and assigned like Delivered.
@@ -601,6 +608,7 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 		// ASSIGNED, never accumulated — the opposite of the line above, and
 		// see [Result.Delivered] for why the two questions differ.
 		res.Delivered = Answered(work.Called(), surface, in.Reply) && !UntypedPickup(work, in.Reply)
+		res.Answered = AnswersOf(res.Iterations, round, work, surface, in.Reply)
 		res.PickupAnswer = work.Answer
 		if err != nil {
 			return broke(res, fmt.Errorf("turn: %s round %d: %w", entered, round, err))

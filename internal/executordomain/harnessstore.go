@@ -3,7 +3,11 @@ package executordomain
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"unicode/utf8"
 
@@ -136,6 +140,10 @@ func (s *SessionStore) PutHarnessFile(ctx context.Context, handle, harness, path
 // to the row's digest. A file kept inline is answered as it is; an object
 // gone, bytes that do not open or do not match are [ErrUnreadable].
 func (s *SessionStore) OpenHarnessFile(ctx context.Context, f HarnessFile) (string, error) {
+	if f.Binary {
+		return "", invalid("%s's %s file %q is a store, which is never read as text: open it as one",
+			f.Handle, f.Harness, f.Path)
+	}
 	if f.Inline {
 		return f.Content, nil
 	}
@@ -162,6 +170,109 @@ func (s *SessionStore) OpenHarnessFile(ctx context.Context, f HarnessFile) (stri
 	}
 	return string(plain), nil
 }
+
+// PutHarnessStore seals a store's content, the size bytes r yields, into a
+// new object as [SessionStore.PutHarnessFile] does, streamed: sealed as it
+// uploads, never held whole. Content that is not size bytes of digest, or past
+// [executorkeep.HarnessStoresMaxBytes], fails the upload, which stores nothing.
+func (s *SessionStore) PutHarnessStore(ctx context.Context, handle, harness, path string, r io.Reader,
+	size int64, digest string) (executorkeep.SealedObject, error) {
+
+	if err := checkHarnessFile(handle, harness, path); err != nil {
+		return executorkeep.SealedObject{}, err
+	}
+	if size < 0 || size > executorkeep.HarnessStoresMaxBytes {
+		return executorkeep.SealedObject{}, invalid("the store is %d bytes and the maximum is %d", size,
+			executorkeep.HarnessStoresMaxBytes)
+	}
+	key := s.objects.Mint()
+	pr, pw := io.Pipe()
+	var keyID string
+	sealed := make(chan error, 1)
+	go func() {
+		sealed <- s.sealStore(pw, HarnessAAD(handle, harness, key, path), r, size, digest, &keyID)
+	}()
+	object, err := s.objects.PutMinted(ctx, key, pr, executorkeep.HarnessStoreSealedMaxBytes,
+		objstore.PutMeta{ContentType: "application/octet-stream"})
+	_ = pr.CloseWithError(errors.Join(err, io.ErrClosedPipe)) // a sealer the upload left is unblocked
+	if sealErr := <-sealed; err == nil {
+		err = sealErr
+	}
+	if err != nil {
+		return executorkeep.SealedObject{}, fmt.Errorf("executordomain: upload %s's %s store %q: %w", handle,
+			harness, path, err)
+	}
+	return executorkeep.SealedObject{Object: object, ContentKey: keyID}, nil
+}
+
+// sealStore seals the size bytes of r into w under aad, its key id into keyID,
+// and closes w with what went wrong: bytes that are not size of digest among
+// it, so the upload reading w fails rather than store them.
+func (s *SessionStore) sealStore(w *io.PipeWriter, aad []byte, r io.Reader, size int64, digest string,
+	keyID *string) error {
+	seal, id, err := s.sealer.Seal(w, aad)
+	if err == nil {
+		*keyID = id
+		sum := sha256.New()
+		var n int64
+		n, err = io.Copy(io.MultiWriter(seal, sum), io.LimitReader(r, size+1))
+		switch {
+		case err != nil:
+		case n != size || hex.EncodeToString(sum.Sum(nil)) != digest:
+			err = fmt.Errorf("the store read is %d bytes not of its digest, where %d of %s were taken", n, size,
+				digest)
+		default:
+			err = seal.Close()
+		}
+	}
+	_ = w.CloseWithError(err)
+	return err
+}
+
+// OpenHarnessStore opens a store's content out of the object its row names,
+// streamed: every chunk authenticated against [HarnessAAD], and the whole held
+// to the row's size and digest at its end, a read that does not match failing
+// [ErrUnreadable] there, so its reader keeps nothing it wrote from it.
+func (s *SessionStore) OpenHarnessStore(ctx context.Context, f HarnessFile) (io.ReadCloser, error) {
+	if !f.Binary || f.Inline {
+		return nil, invalid("%s's %s file %q is no store kept in an object", f.Handle, f.Harness, f.Path)
+	}
+	fail := func(err error) error {
+		if unreadableCause(err) {
+			return fmt.Errorf("%w: %s's %s store %q: %w", ErrUnreadable, f.Handle, f.Harness, f.Path, err)
+		}
+		return err
+	}
+	body, err := s.openSealed(ctx, f.Object, f.Object.Size,
+		HarnessAAD(f.Handle, f.Harness, f.Object.Key, f.Path), fail)
+	if err != nil {
+		return nil, err
+	}
+	return &heldStore{f: f, body: body, sum: sha256.New()}, nil
+}
+
+// heldStore is a store's content as [SessionStore.OpenHarnessStore] reads it,
+// held to its row's size and digest.
+type heldStore struct {
+	f    HarnessFile
+	body io.ReadCloser
+	sum  hash.Hash
+	n    int64
+}
+
+func (h *heldStore) Read(p []byte) (int, error) {
+	n, err := h.body.Read(p)
+	h.n += int64(n)
+	h.sum.Write(p[:n])
+	if h.n > h.f.Size || (errors.Is(err, io.EOF) && (h.n != h.f.Size ||
+		hex.EncodeToString(h.sum.Sum(nil)) != h.f.Digest)) {
+		return n, fmt.Errorf("%w: %s's %s store %q is not the content its row names", ErrUnreadable,
+			h.f.Handle, h.f.Harness, h.f.Path)
+	}
+	return n, err
+}
+
+func (h *heldStore) Close() error { return h.body.Close() }
 
 // checkHarnessFile refuses a seat, harness or path no row can hold.
 func checkHarnessFile(handle, harness, path string) error {
