@@ -43,3 +43,24 @@ func TestACodexMachinesRequirementsSwitchTheNestedHookOffNamed(t *testing.T) {
 		})
 	}
 }
+
+// A REFUSAL READS AS THE PERSON'S FILE: each of Codex 0.171.0's (measured) on
+// one line, naming the key Codex names, else the table at the place it names in
+// the guard's copy, and quoting no value.
+//
+// Mutations, each red: leave a value in; name the guard's own home or its
+// lines; drop the key.
+func TestCodexsRefusalNamesThePersonsFileAndNoValue(t *testing.T) {
+	t.Parallel()
+	const config = "model = \"m\"\n\n[shell_environment_policy]\n  exclude = \"s3cret\"\n"
+	for message, want := range map[string]string{
+		"failed to read configuration layers: /tmp/tmp.Ab3dEfGh1J/config.toml:3:1: invalid type: string \"s3cret\", expected a sequence":  "failed to read configuration layers: ~/.codex/config.toml, [shell_environment_policy]: invalid type: string …, expected a sequence",
+		"failed to read configuration layers: /box/t/tmp.Ab3dEf/config.toml:1:9: unexpected":                                              "failed to read configuration layers: ~/.codex/config.toml: unexpected",
+		"invalid configuration: unknown variant `s3cret`, expected one of `core`, `all`, `none`\nin `shell_environment_policy.inherit`\n": "invalid configuration: unknown variant …, expected one of `core`, `all`, `none` in `shell_environment_policy.inherit`",
+		"invalid configuration: invalid type: integer `73`, expected a string\nin `developer_instructions`\n":                             "invalid configuration: invalid type: integer …, expected a string in `developer_instructions`",
+	} {
+		if got := codexSaid(message, config); got != want {
+			t.Errorf("%q reads\n%s\nwant\n%s", message, got, want)
+		}
+	}
+}

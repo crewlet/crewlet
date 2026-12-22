@@ -925,12 +925,11 @@ func homeHoldsNo(t *testing.T, box sandbox.Sandbox, token string) {
 // the path of every bridge URL: the run's script, the app-server's and exec's
 // argv, and the helper's command line name files and variables, never a
 // route's value; the notes, skill and hold routes reach the helper's
-// environment alone, never Codex's, and the model's shell policy excludes them by name,
-// beside Crewlet's other variables, the runner's shared strip.
+// environment alone, never Codex's, so no command its model runs inherits one.
 //
 // Mutation: put the MCP url or the notes route on a command line, export a
-// route to Codex, drop a route from the shell policy's exclude list, or hand
-// the helper no digest of the skill as written, and this goes red.
+// route to Codex, or hand the helper no digest of the skill as written, and
+// this goes red.
 func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	t.Parallel()
 	const token = "run-token-placeholder"
@@ -950,8 +949,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	if execs := recorded(t, record, "execs"); len(execs) != 2 {
 		t.Fatalf("execs %q; want the run's turn and the engine's note's, whose environment is read too", execs)
 	}
-	// A VALUE, NEVER A NAME: the shell policy on the server's argv names the
-	// routes' variables to exclude them, and carries neither route.
+	// CODEX'S OWN ENVIRONMENT among them, which its model's commands inherit.
 	for _, file := range []string{"server-argv", "exec-argv", "env", "env-every"} {
 		if got := strings.Join(recorded(t, record, file), "\n"); strings.Contains(got, token) ||
 			strings.Contains(got, codexBridgeURL) {

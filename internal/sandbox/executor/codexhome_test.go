@@ -263,13 +263,13 @@ func TestOnlyCrewletsServersRefuseARunWhoseCodexCannotBeAsked(t *testing.T) {
 }
 
 // A CHECKOUT'S CODEX CONFIGURATION DOES NOT TURN THE MEMORY PIPELINE ON: a
-// repository's .codex/config.toml asking `features.memories = true` reaches
-// neither the home nor the app-server's command line, which pins it off with a
-// `-c`, the session-flags layer that outranks a project's (harnessMemory's
-// Codex row, read at rust-v0.171.0).
+// repository's .codex/config.toml asking for it, by the feature's name or its
+// old one, reaches neither the home nor the app-server's command line, which
+// pins both off with a `-c`, the session-flags layer that outranks a project's
+// (harnessMemory's Codex row, read at rust-v0.171.0).
 //
-// Mutation: drop the pin from the posture, or copy the checkout's config into
-// the home, and this goes red.
+// Mutation: drop either pin from the posture, or copy the checkout's config
+// into the home, and this goes red.
 func TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.171.0")
@@ -277,7 +277,7 @@ func TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 		"workspace/repo/.git/HEAD":            "ref: refs/heads/main\n",
 		"workspace/repo/.git/refs/heads/main": strings.Repeat("0", 40) + "\n",
 		"workspace/repo/.git/index":           "DIRC",
-		"workspace/repo/.codex/config.toml":   "[features]\nmemories = true\n",
+		"workspace/repo/.codex/config.toml":   "[features]\nmemories = true\nmemory_tool = true\n",
 	} {
 		path := filepath.Join(box.Home(), rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -291,16 +291,18 @@ func TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 		t.Fatalf("the run failed: %s", res.Error)
 	}
 	server := recorded(t, record, "server-argv")
-	pinned := false
-	for i := 1; i < len(server); i++ {
-		pinned = pinned || (server[i-1] == "-c" && server[i] == "features.memories=false")
-	}
-	if !pinned {
-		t.Errorf("the app-server was not started with -c features.memories=false:\n%s", strings.Join(server, "\n"))
+	for _, pin := range []string{"features.memories=false", "features.memory_tool=false"} {
+		pinned := false
+		for i := 1; i < len(server); i++ {
+			pinned = pinned || (server[i-1] == "-c" && server[i] == pin)
+		}
+		if !pinned {
+			t.Errorf("the app-server was not started with -c %s:\n%s", pin, strings.Join(server, "\n"))
+		}
 	}
 	p := executor.PathsFor(box)
 	if err := filepath.WalkDir(p.CodexHome(), func(path string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() && strings.Contains(boxFile(t, box, path), "memories = true") {
+		if err == nil && d.Type().IsRegular() && strings.Contains(boxFile(t, box, path), "memory_tool = true") {
 			t.Errorf("the checkout's config reached the home at %s", path)
 		}
 		return err

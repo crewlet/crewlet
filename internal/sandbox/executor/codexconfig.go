@@ -27,21 +27,17 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
-// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its standing
-// instructions as `developer_instructions` (the developer message after
-// Codex's own prompt, which it keeps), and its MCP servers, every value a TOML
-// basic string, array or inline table and every key quoted ([tomlString]).
-// NOTHING OF WHERE CODEX COMPACTS, which it settles by its model, a person's
-// own configuration included ([Codex.readBoxPoint]).
+// codexConfigTOML is what a run adds to the home's configuration
+// ([codexConfigOver]): its standing instructions as `developer_instructions`
+// (the developer message after Codex's own prompt), and its MCP servers, every
+// value and key quoted ([tomlString]). NOTHING OF WHERE CODEX COMPACTS, which
+// it settles by its model ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
 // drops a server it cannot reach without a word and runs on with no tools,
 // where `required` fails the run naming it; they are offered on every request,
 // never behind Codex's tool search, where the model saw none (measured).
 // Every server's calls are approved unasked and made at once, as the codex
 // profile measured.
-// The model's commands start without the server's own log filter and format
-// ([codexServerLogNames]); a home's own shell policy keeps the rest
-// ([codexShellPolicyOver]).
 func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
 	if system != "" {
@@ -73,10 +69,6 @@ func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string
 		}
 		b.WriteString("supports_parallel_tool_calls = true\ndefault_tools_approval_mode = \"approve\"\n")
 	}
-	fmt.Fprintf(&b, "\n[%s.filters]\n", codexShellPolicyKey)
-	for _, name := range codexServerLogNames() {
-		fmt.Fprintf(&b, "%s = \"exclude\"\n", tomlString(name))
-	}
 	return b.String()
 }
 
@@ -90,23 +82,19 @@ func waitSeconds(d time.Duration) int {
 }
 
 // codexPosture is the run's posture as app-server `-c` overrides, TOML and
-// shell-quoted: on argv, the top configuration layer, so neither
-// [Paths.CodexConfig] nor a repository's configuration moves it. The sandbox
-// off and approval never (a box cannot make the user namespaces Codex's
-// sandbox needs, and nobody answers); no analytics; no request_user_input (a
+// shell-quoted, above the home's configuration and a repository's. ONLY WHAT A
+// RUN CANNOT DO WITHOUT, since nothing a person sets holds against it: a
+// default of Crewlet's goes below the person's own ([codexDefaults]). The
+// sandbox off and approval never (a box cannot make the user namespaces
+// Codex's sandbox needs, and nobody answers); no request_user_input (a
 // question parks through ask_and_wait); Crewlet's own servers enabled with no
-// tool disabled, over a trusted repository's `.codex/config.toml` (measured
-// on 0.171.0: it otherwise switches them off). ONLY WHAT A RUN CANNOT DO
-// WITHOUT, since nothing a person sets holds against it: a default of
-// Crewlet's goes in the run's copy of the home's configuration, below the
-// person's own ([codexConfigOver]). Last, for the shell to decide: an
-// environment holding an API key has the server keep its sign-in in memory
-// ([codexMemoryStore]).
+// tool disabled, which a trusted repository otherwise switches off (measured
+// on 0.171.0). Last, for the shell to decide: an environment holding an API
+// key has the server keep its sign-in in memory ([codexMemoryStore]).
 func codexPosture(req sandbox.RunRequest) []string {
 	set := []string{
 		`sandbox_mode="danger-full-access"`,
 		`approval_policy="never"`,
-		`analytics.enabled=false`,
 		`tools.experimental_request_user_input.enabled=false`,
 		// NO FEATURE THAT RENAMES THE BRIDGE'S TOOLS, or lets a server change
 		// its tools after the bridge check ([codexBridgeCheck]), which refuses
@@ -116,8 +104,11 @@ func codexPosture(req sandbox.RunRequest) []string {
 		`features.mcp_tool_list_changed=false`,
 		// NO MEMORY PIPELINE, whose two phases are model calls no run's
 		// stream counts, over a trusted repository's config turning it on
-		// (harnessMemory's Codex row).
+		// (harnessMemory's Codex row). BY BOTH ITS NAMES: Codex applies each key
+		// a configuration holds in name order, so the old one, memory_tool,
+		// has the last word.
 		`features.memories=false`,
+		`features.memory_tool=false`,
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -257,14 +248,6 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = codexServersOff(home, req.MCPServers); err != nil {
 		return "", err
 	}
-	system := req.System
-	if req.Steer.Set() {
-		system = withNoteInstruction(system, c.NoteInstruction())
-	}
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system))
-	if err != nil {
-		return "", err
-	}
 	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
 	// on its sub-agents through it ([codexRun]), and the nested hook runs it
 	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
@@ -273,21 +256,33 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
 		return "", err
 	}
-	docLimit, said, off, err := codexGuard(ctx, box, req, paths, home)
+	guarded, err := codexGuard(ctx, box, req, paths, home)
 	if err != nil {
 		return "", err
 	}
-	if err = box.WriteFile(ctx, paths.CodexHooksOffBy(), []byte(strings.Join(off, "; "))); err != nil {
+	// THE RUN'S COPY ONCE THE GUARD HAS READ THE LAYERS, which decide the form
+	// its shell policy is written in ([codexShellPolicyOver]).
+	policy := guarded.layers.commandPolicy(home)
+	handed, lost := codexGitHanded(policy, req, paths)
+	system := withCodexGitLost(ctx, req, lost, req.System)
+	if req.Steer.Set() {
+		system = withNoteInstruction(system, c.NoteInstruction())
+	}
+	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system), guarded.layers, handed)
+	if err != nil {
+		return "", err
+	}
+	if err = box.WriteFile(ctx, paths.CodexHooksOffBy(), []byte(strings.Join(guarded.hooksOff, "; "))); err != nil {
 		return "", fmt.Errorf("executor: writing which settings switch the run's nested hook off: %w", err)
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system)); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system), guarded.layers, handed); err != nil {
 			return "", err
 		}
 	}
 	if err = box.WriteFile(ctx, paths.CodexLogHandedBack(),
-		[]byte(strings.Join(codexLogHandedBack(home), "\n")+"\n")); err != nil {
+		[]byte(strings.Join(codexLogHandedBack(policy), "\n")+"\n")); err != nil {
 		return "", fmt.Errorf("executor: writing which of the box's log settings the model's commands are given: %w", err)
 	}
 	if err = box.WriteFile(ctx, paths.CodexConfig(), []byte(config)); err != nil {
@@ -310,10 +305,10 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = writeCodexRoutes(ctx, box, req, wired, paths.CodexNotesURL(), paths.CodexSkillsURL(), paths.HoldURL()); err != nil {
 		return "", err
 	}
-	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(said)); err != nil {
+	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(guarded.said)); err != nil {
 		return "", fmt.Errorf("executor: writing what the launch's guard has the run say: %w", err)
 	}
-	launch := c.checkoutHome(paths).launchConfig(codexCheckouts(docLimit), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(codexCheckouts(guarded.docLimit), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CodexCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

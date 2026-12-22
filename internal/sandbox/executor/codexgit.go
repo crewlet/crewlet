@@ -1,0 +1,96 @@
+package executor
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// THE RUN'S GIT UNDER A PERSON'S SHELL POLICY. Git reads its settings from
+// variables, Gitlet's credential helper, the seat's identity and the commit
+// credit among them, which a policy that inherits less than everything takes
+// from the model's commands though it never named them. Those are handed back
+// through the policy's `set`. WHAT A PATTERN NAMES IS THE PERSON'S CHOICE and
+// stays out ([codexCommandPolicy.hides]); the run says so ([codexGitLostNote]).
+
+// codexGitNames are the variables the run's git and its workspace are reached
+// by, beside the entries git counts.
+var codexGitNames = []string{sandbox.GitConfigParametersVar, sandbox.GitAccessFileVar, sandbox.GitURLVar,
+	sandbox.WorkspaceVar}
+
+// codexGitEntries is the patterns of the entries git counts, as a person names
+// them in a policy.
+var codexGitEntries = []string{sandbox.GitConfigCountVar, "GIT_CONFIG_KEY_*", "GIT_CONFIG_VALUE_*"}
+
+// codexGitHanded is what p's commands are given of req's git through `set`,
+// which Codex lays over what its excludes left, and what they are without.
+// ONLY WHAT THE ENGINE WROTE ([sandbox.RunRequest.GitOwn]), an operator's own
+// entry being possibly a credential, and only in place of what p dropped: the
+// parameters, and the counted entries where one of them is gone, as one leaving
+// out `*KEY*` drops, since git refuses every command under a count it cannot
+// fill. Where the entries cannot be given the count is zero for that reason.
+func codexGitHanded(p codexCommandPolicy, req sandbox.RunRequest, paths Paths) (handed map[string]string, lost []string) {
+	handed = map[string]string{}
+	own := map[string]string{sandbox.GitConfigParametersVar: req.GitOwn[sandbox.GitConfigParametersVar]}
+	if req.Attribution != nil {
+		own[sandbox.GitConfigParametersVar] = strings.TrimSpace(own[sandbox.GitConfigParametersVar] + " " +
+			hooksParameter(paths.GitHooks()))
+	}
+	for _, name := range codexGitNames[1:] {
+		own[name] = req.Env[name]
+	}
+	for _, name := range codexGitNames {
+		switch {
+		case own[name] == "" || p.inherits(name):
+		case p.hides(name) || p.sets(name):
+			lost = append(lost, name)
+		default:
+			handed[name] = own[name]
+		}
+	}
+	count := sandbox.GitConfigCountVar
+	if p.sets(count) || p.inherits(count) && !sandbox.GitEntriesCut(req.Env, p.reaches) {
+		return handed, lost
+	}
+	entries := maps.Clone(req.GitOwn)
+	maps.DeleteFunc(entries, func(name, _ string) bool { return slices.Contains(codexGitNames, name) })
+	kept := func(name string) bool { return p.includes(name) && !p.sets(name) }
+	if !p.hides(sandbox.GitConfigParametersVar) && !slices.ContainsFunc(slices.Collect(maps.Keys(entries)),
+		func(name string) bool { return !kept(name) }) {
+		maps.Copy(handed, entries)
+	} else {
+		lost = append(lost, codexGitEntries...)
+	}
+	if p.inherits(count) && handed[count] == "" {
+		handed[count] = "0"
+	}
+	return handed, lost
+}
+
+// codexGitLostNote is what the run's standing instructions say where its
+// commands are without what a push to Gitlet authenticates by, over the brief,
+// which is written before anything knows the box's policy.
+const codexGitLostNote = "What your brief says about git being configured for Gitlet does not hold in this run: " +
+	"the box's Codex configuration (" + codexShellPolicyKey + ") keeps Crewlet's git settings from the commands you " +
+	"run. A push to Gitlet will not authenticate: say so in your answer instead of trying ways around it."
+
+// withCodexGitLost is system with [codexGitLostNote] where a run given access
+// to Gitlet lost what a push authenticates by, and the warning the person who
+// wrote the policy hears of it by, wherever anything is lost.
+func withCodexGitLost(ctx context.Context, req sandbox.RunRequest, lost []string, system string) string {
+	if req.GitOwn == nil || len(lost) == 0 {
+		return system
+	}
+	log.WarnContext(ctx, "executor_codex_shell_policy_hides_git", "setting", codexShellPolicyKey,
+		"hidden", lost, "fix", "let these names through the policy's exclude, include_only or filters, and set none of them")
+	if !slices.Contains(lost, sandbox.GitConfigParametersVar) && !slices.Contains(lost, sandbox.GitAccessFileVar) {
+		return system
+	}
+	if system == "" {
+		return codexGitLostNote
+	}
+	return system + "\n\n" + codexGitLostNote
+}

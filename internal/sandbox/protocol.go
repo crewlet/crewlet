@@ -1499,6 +1499,13 @@ type RunRequest struct {
 
 	Env map[string]string
 
+	// GitOwn is the variables that give the run's git its access to Gitlet
+	// ([BoxGit.Env]) as they are over no operator's configuration. A runner
+	// whose harness keeps variables from its model's commands hands them these,
+	// never Env's, which hold the operator's own entries too, one of which may
+	// be a credential. Nil for a run with no access to Gitlet.
+	GitOwn map[string]string
+
 	Limits Limits
 
 	// Model is the model the run works under, written in the grammar of the
