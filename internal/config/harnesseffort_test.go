@@ -20,14 +20,20 @@ func effortEntry(harness, model, effort string, lines ...string) string {
 	return b.String()
 }
 
-// AN EFFORT THE HARNESS TAKES IS ADMITTED, in its own words, and none at all is
-// the harness's default as before.
+// AN EFFORT THE HARNESS TAKES IS ADMITTED, in its own words and on every model:
+// what a level does on one is the harness's to say, so a model the engine never
+// heard of is refused nothing. None at all is the harness's default.
+//
+// Mutation: judge a level by the entry's model, and the models that lack one
+// are refused what Claude Code runs.
 func TestAnEffortTheHarnessTakesIsAdmitted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range [][3]string{
 		{"claude-code", "sonnet", ""},
 		{"claude-code", "opus", "max"},
-		{"claude-code", "claude-opus-4-6", "max"},
+		{"claude-code", "claude-opus-4-6", "xhigh"},
+		{"claude-code", "claude-haiku-4-5", "low"},
+		{"claude-code", "a-model-nobody-released-yet", "max"},
 		{"codex", "gpt-5.5", "minimal"},
 		{"opencode", "anthropic/claude-sonnet-5", "high"},
 		{"pi", "anthropic/claude-sonnet-5", "off"},
@@ -39,8 +45,8 @@ func TestAnEffortTheHarnessTakesIsAdmitted(t *testing.T) {
 }
 
 // AN EFFORT THAT WOULD REACH NOTHING IS REFUSED, NEVER DROPPED: on a harness with
-// no setting, a level the harness does not take, or one it does not take on the
-// model. Each refusal says why, as an admission rule.
+// no setting, or a level the harness does not take. Each refusal says why, as an
+// admission rule.
 func TestAnEffortThatWouldReachNothingIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -51,8 +57,6 @@ func TestAnEffortThatWouldReachNothingIsRefused(t *testing.T) {
 		{"qwen-code", "qwen3-coder-plus", "high", ErrConflict, "only from its own settings file"},
 		{"claude-code", "sonnet", "minimal", ErrUnknownValue, `"low", "medium", "high", "xhigh" or "max", not "minimal"`},
 		{"pi", "anthropic/claude-sonnet-5", "none", ErrUnknownValue, `not "none"`},
-		{"claude-code", "claude-haiku-4-5", "low", ErrUnknownValue, "runs claude-haiku-4-5 with no reasoning effort"},
-		{"claude-code", "claude-opus-4-5", "max", ErrUnknownValue, `on claude-opus-4-5, not "max"`},
 	} {
 		doc := effortEntry(tc.harness, tc.model, tc.effort)
 		err := rejects(t, doc, "providers.llm.m.effort")

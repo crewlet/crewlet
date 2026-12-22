@@ -809,7 +809,8 @@ func (c *Company) validateLLMModels() error {
 }
 
 // validateEffort refuses an effort the entry's harness would drop: a level its
-// merged profile does not take on the model, or any on a harness with none.
+// merged profile does not take, or any on a harness with none. What a level it
+// takes does on the entry's model is the harness's to decide.
 // ADMISSION, like validateModel: the levels are a vendor fact a newer peer may know.
 func (l *LLMProvider) validateEffort(path Path) error {
 	if l.Effort == "" || (l.Harness != "" && !l.Harness.Valid()) {
@@ -820,11 +821,7 @@ func (l *LLMProvider) validateEffort(path Path) error {
 		//nolint:nilerr // validateProfile reports a profile that does not load.
 		return nil
 	}
-	model := profile.ModelArgument(strings.TrimSpace(l.Model))
-	if envref.Has(l.Model) {
-		model = ""
-	}
-	problem := profile.EffortProblem("the "+l.HarnessName()+" harness", model, l.Effort)
+	problem := profile.EffortProblem("the "+l.HarnessName()+" harness", l.Effort)
 	if problem == "" {
 		return nil
 	}

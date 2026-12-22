@@ -2165,8 +2165,7 @@ without it every cell reads `unconfigured`. A refusal carries its `fix`.
 
 ```json
 {"source": "models.dev", "fetched_at": "…", "provider": "anthropic",
- "aliases": [{"id": "sonnet", "name": "Sonnet", "detail": "The harness's latest Sonnet",
-   "model": "claude-sonnet-5-5", "version": "5.5"}],
+ "aliases": [{"id": "sonnet", "name": "Sonnet", "model": "claude-sonnet-5-5"}],
  "models": [{"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "family": "claude-opus",
    "released": "2026-…", "tool_call": true}],
  "docs_url": "https://code.claude.com/docs/en/model-config"}
@@ -2177,14 +2176,21 @@ key: no credential leaves the engine to name models, and whether a plan reaches
 one is what the test call says. Claude Code reads provider `anthropic`, Codex
 `openai` and Grok `xai`; OpenCode and Pi name their
 `provider` and are offered `<provider>/<id>`. Every other built-in harness names
-its own models and is answered its aliases and page with `"source": "none"`. An
-alias's `model` and `version` are what it resolves to on the vendor's service,
-from the harness profile, and are absent where the profile does not know. A copy
-is kept for a day and revalidated; a catalogue that cannot be read keeps the
-last copy and says how old it is in `reason`; with no copy the answer is
-`"source": "none"` with `models: []` and the `reason`. `400 bad_params` for an
-unknown `harness`, `custom`, or OpenCode or Pi without `provider`; `422
-unknown_provider` for a provider the catalogue does not list.
+its own models and is answered its aliases and page with `"source": "none"`.
+
+`aliases` are the names the harness gives its own models, each with the `model`
+it runs today on the vendor's service, as the harness installed on the answering
+node says (Claude Code alone is asked; every other harness has none). It is asked
+signed in to nothing and with no model call, and its answer is kept for a day or
+until it is updated. Where it cannot be asked, `aliases` is `[]` and
+`aliases_reason` says why.
+
+A copy of the catalogue is kept for a day and revalidated; a catalogue that
+cannot be read keeps the last copy and says how old it is in `reason`; with no
+copy the answer is `"source": "none"` with `models: []` and the `reason`.
+
+`400 bad_params` for an unknown `harness`, `custom`, or OpenCode or Pi without
+`provider`; `422 unknown_provider` for a provider the catalogue does not list.
 
 #### `PUT /llm/providers/{key}/credential`
 
