@@ -17,8 +17,9 @@ import (
 // are each held as any home file a run writes is ([holdHomeAt]), since two
 // boxes' homes may lead to one directory: a launch removes only the skills its
 // own box wrote and those dead runs left ([dropDeadSkills]), and one that
-// another live run uses stays until the last of its holders ends. A list of names alone would not do: a run that found its
-// text standing would lose it to the next launch of the box that wrote it.
+// another live run uses stays until the last of its holders ends. A list of
+// names alone would not do: a run that found its text standing would lose it to
+// the next launch of the box that wrote it.
 
 // runSkill is one of a run's skills as it is written: its listed name and its
 // rendered SKILL.md.

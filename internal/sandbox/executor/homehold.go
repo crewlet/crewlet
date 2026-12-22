@@ -335,21 +335,24 @@ func (p Paths) HeldRefresh() string { return p.WorkDir() + "/held-refresh" }
 // keeping what the run holds live for others: the entry each of its records
 // names ([heldTarget], [heldToken]), and the staging its helper builds in
 // beside a shared skills directory ([stagingRecord]), touched at once and
-// every [heldRefreshSeconds] while the script lives, never made where gone.
-// Its own sh, on none of the script's streams, so nothing waits on it, in the
-// script's process group, so the job's stop ends it; it looks for the script
-// each second. The script marks it by id and nonce ([Paths.HeldRefresh]), so
-// nothing of it is written after the script, and the next job's clear ends
-// one whose script's id still answers ([heldRefreshStop]).
+// every [heldRefreshSeconds] while the script lives, never made where gone:
+// only copied skills are taken back ([copyRetake]), as a home file's own may
+// have been put back since. Its own sh, on none of the script's streams, in
+// the script's process group, so the job's stop ends it; it looks for the
+// script each second. The script marks it by id and nonce
+// ([Paths.HeldRefresh]), so nothing of it is written after the script, and the
+// next job's clear ends one whose script still answers ([heldRefreshStop]).
 func heldRefresh(paths Paths) string {
 	loop := fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
 		`trap 'exit 0' HUP INT TERM; `+
 		`hrn=0; while kill -0 "$hs" 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
-		`touch -c -- "$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr")" 2> /dev/null; done; `+
+		`hre=$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr"); touch -c -- "$hre" 2> /dev/null; `+
+		`[ ! -e "$hre" ] && [ -f "$hrc%[6]s" ] && [ ! -L "$hrc%[6]s" ] || continue; `+
+		`{ IFS= read -r hrp; IFS= read -r hrq; } < "$hrc%[6]s" && "$hrp" -adapter copies-retake -config "$hrq" || :; done; `+
 		`for hrr in "$hw"/*%[5]s; do [ -f "$hrr" ] && [ ! -L "$hrr" ] || continue; touch -c -- "$(cat "$hrr")" 2> /dev/null; done; `+
 		`fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
-		heldRefreshSeconds, heldToken, heldTarget, heldShared, stagingRecord)
+		heldRefreshSeconds, heldToken, heldTarget, heldShared, stagingRecord, copyRetake)
 	q := shellword.Quote
 	m := q(paths.HeldRefresh())
 	return `hrx=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); if [ -n "$hrx" ]; then sh -c ` + q(loop) +

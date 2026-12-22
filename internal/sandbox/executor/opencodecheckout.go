@@ -100,7 +100,7 @@ var openCodeFiringLimit = 192 << 10
 func (OpenCode) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.OpenCodeCheckoutState(), helper: paths.OpenCodeNoteHelper(),
 		launch: paths.OpenCodeCheckoutLaunch(), sections: paths.OpenCodeCheckoutSections(),
-		skills: paths.OpenCodeCheckoutSkills(), copied: paths.OpenCodeCheckoutSkillsCopied()}
+		skills: paths.OpenCodeCheckoutSkills(), copied: paths.OpenCodeCheckoutSkillsCopied(), skillsOwn: true}
 }
 
 // openCodeNestedTimeout bounds one opencode-nested firing, which the tool's

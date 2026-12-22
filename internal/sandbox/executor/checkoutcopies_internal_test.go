@@ -1,0 +1,880 @@
+package executor
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// copyRun is one box's run whose home links its Codex skills to a directory
+// others link theirs to, its repository holding the skill `s`.
+type copyRun struct {
+	p    Paths
+	work string
+}
+
+// copyRuns is a run for each of texts, its skill's own, over one directory,
+// and that directory. No gate has run.
+func copyRuns(t *testing.T, texts ...string) (string, []copyRun) {
+	t.Helper()
+	shared := filepath.Join(t.TempDir(), "dotfiles", "skills")
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runs := make([]copyRun, len(texts))
+	for i, text := range texts {
+		p, work := codexRepoBox(t, map[string]string{"repo/.git/": "",
+			"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n" + text,
+			"repo/.codex/skills/s/notes":    text, "repo/.codex/skills/s/sub/data": text})
+		p.Box = fmt.Sprintf("box-%d", i)
+		withNoteHelper(t, p)
+		if err := os.Symlink(shared, p.CodexSkills()); err != nil {
+			t.Fatal(err)
+		}
+		runs[i] = copyRun{p: p, work: work}
+	}
+	return shared, runs
+}
+
+// start is the run's gate, and what it said.
+func (r copyRun) start(t *testing.T) string {
+	t.Helper()
+	said, _ := runCodexRepoGate(t, r.p, r.work, "")
+	return said
+}
+
+// end is the run's end, or the next clear in its box.
+func (r copyRun) end(t *testing.T) string {
+	t.Helper()
+	res := Codex{}.checkoutHome(r.p).restore() + " 2> " + shellword.Quote(r.work+"/said")
+	runShell(t, r.work, res)
+	return readAt(r.work + "/said")
+}
+
+// entry is the run's entry among the directory's holders.
+func (r copyRun) entry() string {
+	held := r.p.CodexRepoSkills()
+	return readAt(held+heldTarget) + heldShared + ".d/" + readAt(held+heldToken)
+}
+
+// lapse has the run's entry last touched longer ago than a lease.
+func (r copyRun) lapse(t *testing.T) {
+	t.Helper()
+	then := time.Now().Add(-(heldLapseSeconds + 60) * time.Second)
+	if err := os.Chtimes(r.entry(), then, then); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// left is every entry of the directory and beside it, less its parent's name.
+func sharedCopiesLeft(t *testing.T, shared string) []string {
+	t.Helper()
+	var out []string
+	for _, dir := range []string{shared, filepath.Dir(shared)} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if dir == shared || e.Name() != filepath.Base(shared) {
+				out = append(out, e.Name())
+			}
+		}
+	}
+	return out
+}
+
+// A COPY SEVERAL RUNS USE STAYS UNTIL THE LAST OF THEM ENDS: a second run
+// whose repository holds the same version uses the first's, says nothing, and
+// still has it once the first ended; as the second ends, nothing is left.
+//
+// Mutations, each red: leave the second run's copy out; name no copy in its
+// entry; take the copy out whoever holds it.
+func TestASharedCopyIsJoinedAndKeptUntilItsLastRunEnds(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "ONE")
+	for i, r := range runs {
+		if said := r.start(t); said != "" {
+			t.Errorf("run %d's launch said %q", i, said)
+		}
+	}
+	whole := func(when string) {
+		if md, data := readAt(shared+"/repo:s/SKILL.md"), readAt(shared+"/repo:s/sub/data"); !strings.HasSuffix(md, "ONE\n") || data != "ONE" {
+			t.Errorf("%s the copy holds %q and %q, want it whole", when, md, data)
+		}
+	}
+	whole("with both runs live")
+	runs[0].end(t)
+	whole("once the first run ended")
+	if said := runs[1].end(t); said != "" {
+		t.Errorf("the last run's end said %q", said)
+	}
+	if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+		t.Errorf("after the last run's end %q are left", left)
+	}
+}
+
+// copyListOf is a copy's list, of no version a run brings, of each kind and
+// path (`f SKILL.md`, `d sub`), a file's followed by its text.
+func copyListOf(entries ...string) string {
+	list := "copy " + strings.Repeat("0", 64) + "\n"
+	for i := 0; i < len(entries); i++ {
+		kind, rel, _ := strings.Cut(entries[i], " ")
+		if kind != "d" {
+			i++
+			kind += fmt.Sprintf(" %x", sha256.Sum256([]byte(entries[i])))
+		}
+		list += kind + " " + rel + "\n"
+	}
+	return list + "end\n"
+}
+
+// ANOTHER VERSION A LIVE RUN USES IS NEVER REPLACED: the run whose repository
+// holds another text under the name goes without its copy, and says so; the
+// next run after the first's end lands its own.
+//
+// Mutations, each red: replace the copy whoever holds it; join it whatever
+// its version.
+func TestASharedCopyOfAnotherVersionLeavesTheRunsOut(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "TWO")
+	runs[0].start(t)
+	if said := runs[1].start(t); !strings.Contains(said, "another run in this home uses another version of repo:s") {
+		t.Errorf("the second run's launch said %q, want its copy left out for another version in use", said)
+	}
+	if got := readAt(shared + "/repo:s/sub/data"); got != "ONE" {
+		t.Errorf("the copy the first run uses holds %q", got)
+	}
+	runs[1].end(t)
+	if got := readAt(shared + "/repo:s/sub/data"); got != "ONE" {
+		t.Errorf("after the other run's end the copy holds %q, want the first run's", got)
+	}
+	runs[0].end(t)
+	if said := runs[1].start(t); said != "" || readAt(shared+"/repo:s/sub/data") != "TWO" {
+		t.Errorf("the next run said %q and its copy holds %q, want its own", said, readAt(shared+"/repo:s/sub/data"))
+	}
+}
+
+// A COPY SOMEBODY CHANGED IS NO LONGER ITS VERSION: a run bringing the version
+// its list names goes without its copy while another uses the changed one,
+// rather than work from text its repository does not hold.
+//
+// Mutation: go by the list's version without reading what landed, and it goes
+// red.
+func TestASharedCopySomebodyChangedIsNotJoined(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "ONE")
+	runs[0].start(t)
+	putAt(t, shared+"/repo:s/sub/data", "CHANGED")
+	if said := runs[1].start(t); !strings.Contains(said, "another run in this home uses another version of repo:s") {
+		t.Errorf("the second run's launch said %q, want its copy left out", said)
+	}
+	if got := readAt(shared + "/repo:s/sub/data"); got != "CHANGED" {
+		t.Errorf("the copy the first run uses holds %q, want it as it was changed", got)
+	}
+}
+
+// A KILLED RUN'S COPY IS TAKEN OVER ONCE ITS LEASE LAPSED, though its records
+// still stand on this host: another version replaces it, the same is joined,
+// and a copy only the dead run used goes, whatever its name, at a launch and
+// at a run's end alike.
+//
+// Mutations, each red: take a dead run's records for a live run's; replace no
+// copy; look over the run's own names alone.
+func TestAKilledRunsSharedCopyIsTakenOver(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"ONE", "TWO"} {
+		shared, runs := copyRuns(t, "ONE", text)
+		for _, name := range []string{"HEAD", "index", "refs/heads/main"} {
+			putAt(t, runs[0].work+"/other/.git/"+name, readAt(runs[0].work+"/repo/.git/"+name))
+		}
+		putAt(t, runs[0].work+"/other/.codex/skills/o/SKILL.md", "---\nname: o\ndescription: O.\n---\n")
+		runs[0].start(t)
+		if readAt(shared+"/other:o/SKILL.md") == "" {
+			t.Fatal("the first run copied no skill of its other repository, so this case shows nothing")
+		}
+		runs[0].lapse(t)
+		if said := runs[1].start(t); said != "" {
+			t.Errorf("%s: the launch after a killed run said %q", text, said)
+		}
+		if got := readAt(shared + "/repo:s/sub/data"); got != text {
+			t.Errorf("%s: the copy holds %q, want the live run's", text, got)
+		}
+		if _, err := os.Lstat(shared + "/other:o"); !os.IsNotExist(err) {
+			t.Errorf("%s: the copy only the killed run used is left (%v)", text, err)
+		}
+		if runs[0].end(t); readAt(shared+"/repo:s/sub/data") != text {
+			t.Errorf("%s: the clear of the killed run's box took the live run's copy", text)
+		}
+		runs[1].end(t)
+		if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+			t.Errorf("%s: after the last run's end %q are left", text, left)
+		}
+	}
+}
+
+// A PERSON'S DIRECTORY IS THEIRS WHATEVER IT HOLDS: one of a copy's name, and
+// one they copied a run's copy to, its marker with it, stay byte for byte
+// through a run's launch and end, and the run says the copy whose name they
+// took is left out.
+//
+// Mutation: know a copy by its marker, and it goes red.
+func TestAPersonsDirectoryLikeASharedCopyIsUntouched(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "ONE")
+	runs[0].start(t)
+	if !strings.Contains(readAt(shared+"/repo:s/.crewlet-copy"), "goes when no run uses it any more") {
+		t.Errorf("the copy's marker reads %q, want it to say whose the copy is", readAt(shared+"/repo:s/.crewlet-copy"))
+	}
+	mine := copyTree(t, shared+"/repo:s")
+	if err := os.CopyFS(shared+"/mine", os.DirFS(shared+"/repo:s")); err != nil {
+		t.Fatal(err)
+	}
+	runs[0].end(t)
+	if err := os.CopyFS(shared+"/repo:s", os.DirFS(shared+"/mine")); err != nil {
+		t.Fatal(err)
+	}
+	if said := runs[1].start(t); !strings.Contains(said, "the home's skills hold repo:s already") {
+		t.Errorf("the launch said %q, want the copy left out", said)
+	}
+	runs[1].end(t)
+	for _, name := range []string{"mine", "repo:s"} {
+		if got := copyTree(t, shared+"/"+name); len(got) == 0 || !maps.Equal(got, mine) {
+			t.Errorf("the person's %s holds %q after the runs, want %q", name, got, mine)
+		}
+	}
+}
+
+// copyTree is every file under dir, by its path there, with its text.
+func copyTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		files[rel] = readAt(path)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// copyRest is the list of a directory whose copy went and left what no run
+// landed, dirs naming the copy's own directories that hold some of it.
+func copyRest(dirs ...string) string {
+	list := "copy -\n"
+	for _, dir := range dirs {
+		list += "d " + dir + "\n"
+	}
+	return list + "end\n"
+}
+
+// WHAT NO RUN LANDED IN A COPY STAYS, with the directories it is in, when the
+// copy is taken out by its last run's end or replaced for another version, and
+// it is said; what landed goes, or gives way to the new version.
+//
+// Mutations, each red: take the directory out whole; leave the list as it was.
+func TestAFileSomebodyPutInASharedCopyStays(t *testing.T) {
+	t.Parallel()
+	for _, replaced := range []bool{false, true} {
+		shared, runs := copyRuns(t, "ONE", "TWO")
+		runs[0].start(t)
+		copied, list := shared+"/repo:s", shared+copyLists+"/repo:s"
+		putAt(t, copied+"/sub/mine", "MINE")
+		var said, data string
+		if replaced {
+			runs[0].lapse(t)
+			said, data = runs[1].start(t), "TWO"
+		} else {
+			said = runs[0].end(t)
+		}
+		if !strings.Contains(said, "holds files that did not come with the skill") {
+			t.Errorf("replaced %v: it said %q, want what stays named", replaced, said)
+		}
+		if got := readAt(copied + "/sub/mine"); got != "MINE" {
+			t.Errorf("replaced %v: the file put there reads %q", replaced, got)
+		}
+		if got := readAt(copied + "/sub/data"); got != data {
+			t.Errorf("replaced %v: the landed file reads %q, want %q", replaced, got, data)
+		}
+		if got := readAt(copied + "/SKILL.md"); (got != "") != replaced {
+			t.Errorf("replaced %v: SKILL.md reads %q", replaced, got)
+		}
+		if got := readAt(list); got == "" || (got == copyRest("sub")) == replaced {
+			t.Errorf("replaced %v: the copy's list reads %q", replaced, got)
+		}
+	}
+}
+
+// A LANDED FILE SOMEBODY CHANGED STAYS, AND NEVER KEEPS THE SKILL AWAY IN
+// SILENCE: the rest of the copy goes, each launch after it leaves the skill
+// out, naming the file and saying that the skill is back once it is gone, and
+// then it is.
+//
+// Mutations, each red: take a file out whatever it holds; land over it; leave
+// the file's name out of what is said.
+func TestAFileChangedInASharedCopyStaysAndIsNamed(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "TWO")
+	copied := shared + "/repo:s"
+	runs[0].start(t)
+	putAt(t, copied+"/sub/data", "CHANGED")
+	if said := runs[0].end(t); !strings.Contains(said, copied+" holds files") || !strings.Contains(said, "changed since") {
+		t.Errorf("the run's end said %q, want what stays named", said)
+	}
+	stays := map[string]string{"sub/data": "CHANGED"}
+	for i, r := range []copyRun{runs[0], runs[1], runs[0]} {
+		if got := copyTree(t, copied); !maps.Equal(got, stays) {
+			t.Fatalf("before launch %d the directory holds %q, want the changed file alone", i, got)
+		}
+		said := r.start(t)
+		if !strings.Contains(said, "hold repo:s/sub/data, ") || !strings.Contains(said, "once it is removed the skill is copied again") {
+			t.Errorf("launch %d said %q, want the file named and how the skill comes back", i, said)
+		}
+		r.end(t)
+	}
+	if err := os.Remove(copied + "/sub/data"); err != nil {
+		t.Fatal(err)
+	}
+	if said := runs[1].start(t); said != "" || readAt(copied+"/sub/data") != "TWO" || !strings.HasSuffix(readAt(copied+"/SKILL.md"), "TWO\n") {
+		t.Errorf("once the file is gone the launch said %q and the directory holds %q", said, copyTree(t, copied))
+	}
+	runs[1].end(t)
+	if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+		t.Errorf("after the last run's end %q are left", left)
+	}
+}
+
+// A LIST NAMES NOTHING OUTSIDE ITS COPY, whoever wrote it: a path that climbs
+// out of the copy, begins at the root, is not written plainly or passes a link
+// is left alone, file and directory alike, and named, while what is the copy's
+// own goes; the checksums are right, so nothing else stands in the way. Under
+// every shell a box may run.
+//
+// Mutations, each red: take a path with `..`; take one through a link.
+func TestACopysListLeadsNowhereElse(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared := root + "/skills"
+		copied := shared + "/repo:s"
+		kept := map[string]string{"victim": "V", "out/data": "V", "skills/repo:s/extra": "V"}
+		for path, text := range kept {
+			putAt(t, root+"/"+path, text)
+		}
+		for _, dir := range []string{"/empty", "/out/empty"} {
+			if err := os.Mkdir(root+dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		putAt(t, copied+"/SKILL.md", "S")
+		putAt(t, copied+"/sub/data", "D")
+		link(t, root+"/out", copied+"/linked")
+		foreign := []string{"../../victim", root + "/victim", "sub/../../../victim", "linked/data", "./extra", "../../empty", "linked/empty"}
+		entries := []string{"f SKILL.md", "S", "d sub", "f sub/data", "D"}
+		for _, rel := range foreign {
+			if strings.HasSuffix(rel, "empty") {
+				entries = append(entries, "d "+rel)
+			} else {
+				entries = append(entries, "f "+rel, "V")
+			}
+		}
+		putAt(t, shared+copyLists+"/repo:s", copyListOf(entries...))
+		argv := append(slices.Clone(sh.argv), "-c", copyGoneShell, "crewlet-copies", shared, "repo:s")
+		out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // a shell of this machine's
+		if err != nil {
+			t.Errorf("%s: the removal failed: %v\n%s", sh.name, err, out)
+		}
+		for _, rel := range foreign {
+			if n := strings.Count(string(out), " names "+rel+", "); n != 1 {
+				t.Errorf("%s: %s is named %d times, want once:\n%s", sh.name, rel, n, out)
+			}
+		}
+		for path, text := range kept {
+			if got := readAt(root + "/" + path); got != text {
+				t.Errorf("%s: %s, none of the copy's, reads %q", sh.name, path, got)
+			}
+		}
+		for _, dir := range []string{"/empty", "/out/empty"} {
+			if _, err := os.Lstat(root + dir); err != nil {
+				t.Errorf("%s: a directory that is none of the copy's went: %v", sh.name, err)
+			}
+		}
+		for _, own := range []string{"SKILL.md", "sub"} {
+			if _, err := os.Lstat(copied + "/" + own); !os.IsNotExist(err) {
+				t.Errorf("%s: the copy's own %s is left (%v)", sh.name, own, err)
+			}
+		}
+	}
+}
+
+// A COPY WHOSE LIST IS LOST OR DAMAGED COUNTS AS A PERSON'S: it stays byte for
+// byte, a run bringing its name goes without, saying why, and the end that
+// gives it up says so once and never again, of a deleted list nothing.
+//
+// Mutations, each red: go by what a damaged list still names; say it at every
+// end.
+func TestASharedCopyWhoseListIsDamagedStays(t *testing.T) {
+	t.Parallel()
+	for name, damage := range map[string]func(t *testing.T, list string){
+		"deleted": nil,
+		"empty":   func(t *testing.T, list string) { putAt(t, list, "") },
+		"cut short": func(t *testing.T, list string) {
+			whole := readAt(list)
+			putAt(t, list, whole[:len(whole)-len("end\n")])
+		},
+		"without its first line": func(t *testing.T, list string) {
+			_, rest, _ := strings.Cut(readAt(list), "\n")
+			putAt(t, list, rest)
+		},
+		"a line garbled": func(t *testing.T, list string) {
+			putAt(t, list, strings.Replace(readAt(list), "\nd sub\n", "\nsub\n", 1))
+		},
+		"a link": func(t *testing.T, list string) {
+			own := filepath.Dir(filepath.Dir(list)) + "/own"
+			putAt(t, own, readAt(list))
+			if err := os.Remove(list); err != nil {
+				t.Fatal(err)
+			}
+			link(t, own, list)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shared, runs := copyRuns(t, "ONE", "ONE")
+			copied, list := shared+"/repo:s", shared+copyLists+"/repo:s"
+			runs[0].start(t)
+			was, want, times := copyTree(t, copied), "is damaged", 1
+			if damage == nil {
+				want, times = "hold repo:s already", 0
+				if err := os.Remove(list); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				damage(t, list)
+			}
+			if said := runs[1].start(t); !strings.Contains(said, want) {
+				t.Errorf("a launch beside the copy's run said %q, want its own left out: %s", said, want)
+			}
+			runs[1].end(t)
+			for i, n := range []int{times, 0} {
+				if said := runs[0].end(t); strings.Count(said, "damaged") != n {
+					t.Errorf("end %d said %q, want the list called damaged %d times", i, said, n)
+				}
+			}
+			if said := runs[1].start(t); !strings.Contains(said, "hold repo:s already") {
+				t.Errorf("the next launch said %q, want its copy left out", said)
+			}
+			runs[1].end(t)
+			if got := copyTree(t, copied); len(got) == 0 || !maps.Equal(got, was) {
+				t.Errorf("the copy holds %q, want it as it was, %q", got, was)
+			}
+		})
+	}
+}
+
+// A REMOVAL CUT SHORT IS FINISHED BY WHOEVER COMES NEXT, another box's clear
+// too: the copy's list still names all of it, as it goes last.
+//
+// Mutation: take the list out before the files, and it goes red.
+func TestARemovalCutShortIsFinishedFromTheList(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "ONE")
+	copied, list := shared+"/repo:s", shared+copyLists+"/repo:s"
+	runs[0].start(t)
+	was := readAt(list)
+	rm := prereqtest.OnPath(t, "rm", "the case runs the box's script", "install rm")
+	tools := t.TempDir()
+	putAt(t, tools+"/rm", "#!/bin/sh\nfor a; do [ \"$a\" != ./notes ] || { kill -9 $PPID; exit 1; }; done\nexec "+shellword.Quote(rm)+" \"$@\"\n")
+	if err := os.Chmod(tools+"/rm", 0o700); err != nil { //nolint:gosec // a program the case runs
+		t.Fatal(err)
+	}
+	runShell(t, runs[0].work, "PATH="+shellword.Quote(tools)+":$PATH; export PATH; "+Codex{}.checkoutHome(runs[0].p).restore()+" 2> /dev/null || :")
+	if readAt(copied+"/SKILL.md") != "" || readAt(copied+"/notes") != "ONE" {
+		t.Fatalf("the removal was not cut short: the copy holds %q", copyTree(t, copied))
+	}
+	if got := readAt(list); got != was {
+		t.Errorf("the list of a copy half gone reads %q, want all of it, %q", got, was)
+	}
+	runs[1].end(t)
+	if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+		t.Errorf("after another box's clear %q are left", left)
+	}
+}
+
+// WITH NOTHING TO TELL A CHECKSUM BY NO COPY IS REMOVED, and the end that gives
+// them up says so once, however many copies and files they are, and no later
+// one again; any of the programs a box may have takes them out.
+//
+// Mutations, each red: go on without a program; say it for each copy; say it at every
+// end; know sha256sum alone.
+func TestSharedCopiesStayWhereNoProgramTellsAChecksum(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE")
+	r := runs[0]
+	putAt(t, r.work+"/repo/.codex/skills/t/SKILL.md", "---\nname: t\ndescription: T.\n---\n")
+	r.start(t)
+	was := copyTree(t, shared)
+	if was["repo:s/notes"] != "ONE" || was["repo:t/SKILL.md"] == "" {
+		t.Fatalf("the launch copied %q, want both skills", was)
+	}
+	const none = "command -v no-such-program"
+	without := func(script string, programs ...string) string {
+		for _, program := range programs {
+			if !strings.Contains(script, "command -v "+program+" ") {
+				t.Fatalf("the run's end looks for no %s, so this case shows nothing", program)
+			}
+			script = strings.ReplaceAll(script, "command -v "+program+" ", none+" ")
+		}
+		return script
+	}
+	end := Codex{}.checkoutHome(r.p).restore()
+	for i, times := range []int{1, 0} {
+		runShell(t, r.work, without(end, "sha256sum", "shasum")+" 2> "+shellword.Quote(r.work+"/said"))
+		if said := readAt(r.work + "/said"); strings.Count(said, "\n") != times || strings.Count(said, copySumless) != times {
+			t.Errorf("end %d said %q, want it said %d times", i, said, times)
+		}
+	}
+	if got := copyTree(t, shared); !maps.Equal(got, was) {
+		t.Errorf("the copies hold %q, want them whole", got)
+	}
+	tools := t.TempDir()
+	putAt(t, tools+"/shasum", "#!/bin/sh\n[ \"$*\" = '-a 256' ] && exec sha256sum\n")
+	if err := os.Chmod(tools+"/shasum", 0o700); err != nil { //nolint:gosec // a program the case runs
+		t.Fatal(err)
+	}
+	runShell(t, r.work, "PATH="+shellword.Quote(tools)+":$PATH; export PATH; "+without(end, "sha256sum"))
+	if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+		t.Errorf("after an end with shasum %q are left", left)
+	}
+}
+
+// A SKILL WHOSE SCRIPT LEFT A FILE IS THERE FOR THE NEXT RUN, and what it left
+// with it, run after run, in a box's own home as in a shared directory.
+//
+// Mutations, each red: drop the list with the copy; land into a directory
+// that holds anything as if it were a person's.
+func TestASkillThatLeftAFileIsThereForTheNextRun(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE")
+	copied := shared + "/repo:s"
+	for i := range 3 {
+		if said := runs[0].start(t); said != "" {
+			t.Errorf("launch %d said %q", i, said)
+		}
+		if md, data := readAt(copied+"/SKILL.md"), readAt(copied+"/sub/data"); !strings.HasSuffix(md, "ONE\n") || data != "ONE" {
+			t.Errorf("launch %d: the copy holds %q and %q, want it whole", i, md, data)
+		}
+		if i == 0 {
+			putAt(t, copied+"/__pycache__/s.pyc", "CACHE")
+			putAt(t, copied+"/sub/__pycache__/d.pyc", "DEEP")
+		}
+		runs[0].end(t)
+		want := map[string]string{"__pycache__/s.pyc": "CACHE", "sub/__pycache__/d.pyc": "DEEP"}
+		if got := copyTree(t, copied); !maps.Equal(got, want) {
+			t.Errorf("after run %d the directory holds %q, want what its script added alone", i, got)
+		}
+	}
+}
+
+// A LANDING KILLED ANYWHERE AFTER ITS LIST WAS WRITTEN IS KNOWN FOR A COPY'S,
+// one into nothing and one of a newer version into what an earlier copy left
+// alike: a run of the same version finishes it while the killed run still
+// counts as live; past that a launch takes out what landed and lands its own,
+// of whatever version, and an end alone takes it out. What nobody landed stays.
+//
+// Mutations, each red: start the same version over; take what landed for a
+// person's.
+func TestAKilledLandingIsFinishedOrTakenOut(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		next     string // the next run's text, "" for the killed run's box's clear alone
+		finished bool
+		landed   bool // whether any of it had, SKILL.md and notes not having
+		into     bool // whether an earlier copy left a file there
+	}{
+		"finished":                                 {next: "ONE", finished: true, landed: true, into: true},
+		"landed afresh":                            {next: "ONE", landed: true, into: true},
+		"for another version":                      {next: "TWO", landed: true, into: true},
+		"taken out by a clear":                     {landed: true, into: true},
+		"first landing, listed alone, finished":    {next: "ONE", finished: true},
+		"first landing, listed alone, afresh":      {next: "ONE"},
+		"first landing, listed alone, another":     {next: "TWO"},
+		"first landing, listed alone, cleared":     {},
+		"newer version, listed alone, finished":    {next: "ONE", finished: true, into: true},
+		"newer version, listed alone, afresh":      {next: "ONE", into: true},
+		"newer version, listed alone, for another": {next: "TWO", into: true},
+		"newer version, listed alone, cleared":     {into: true},
+	} {
+		shared, runs := copyRuns(t, "ONE", c.next)
+		copied, cache := shared+"/repo:s", ""
+		runs[0].start(t)
+		late := []string{"SKILL.md", "notes"} // what had not landed yet
+		if !c.landed {
+			late = []string{""}
+		}
+		for _, rel := range late {
+			if err := os.RemoveAll(copied + "/" + rel); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.into {
+			cache = "CACHE"
+			putAt(t, copied+"/__pycache__/s.pyc", cache)
+		}
+		was, err := os.Lstat(copied + "/sub/data")
+		if (err == nil) != c.landed {
+			t.Fatalf("%s: the premise: sub/data landed: %v", name, err)
+		}
+		if !c.finished {
+			runs[0].lapse(t)
+		}
+		if c.next == "" {
+			runs[0].end(t)
+		} else if said := runs[1].start(t); !strings.Contains(said, "holds files that did not come") && said != "" || c.finished && said != "" {
+			t.Errorf("%s: the next launch said %q", name, said)
+		}
+		if got, notes := readAt(copied+"/sub/data"), readAt(copied+"/notes"); got != c.next || notes != c.next {
+			t.Errorf("%s: the copy holds %q and %q, want %q", name, got, notes, c.next)
+		}
+		if got := readAt(copied + "/SKILL.md"); !strings.HasSuffix(strings.TrimSpace(got), c.next) || (got == "") != (c.next == "") {
+			t.Errorf("%s: SKILL.md reads %q", name, got)
+		}
+		if now, err := os.Lstat(copied + "/sub/data"); c.finished && c.landed && (err != nil || !os.SameFile(was, now)) {
+			t.Errorf("%s: the file that had landed was landed again (%v)", name, err)
+		}
+		if got := readAt(copied + "/__pycache__/s.pyc"); got != cache {
+			t.Errorf("%s: what nobody landed reads %q, want %q", name, got, cache)
+		}
+		if c.next == "" && !c.into {
+			if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+				t.Errorf("%s: after the clear %q are left", name, left)
+			}
+		}
+	}
+}
+
+// TWO RUNS LANDING AT ONCE INTO WHAT A COPY LEFT BOTH HAVE IT WHOLE, saying
+// nothing: one lands it under the directory's lock, and the other, waiting for
+// that lock, joins it.
+//
+// Mutation: let go of the lock before the landing, and it goes red.
+func TestTwoRunsLandingAtOnceBothHaveTheSharedCopy(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "ONE")
+	copied := shared + "/repo:s"
+	putAt(t, shared+copyLists+"/repo:s", copyRest())
+	putAt(t, copied+"/__pycache__/s.pyc", "CACHE")
+	script := ""
+	for i, r := range runs {
+		script += "( " + codexRepoGateScript(t, r.p, r.work) + fmt.Sprintf("\n) 2> %s & p%d=$!\n", shellword.Quote(r.work+"/said"), i)
+	}
+	runShell(t, runs[0].work, script+"wait $p0 && wait $p1")
+	for i, r := range runs {
+		if said := readAt(r.work + "/said"); said != "" {
+			t.Errorf("run %d said %q", i, said)
+		}
+		if !slices.Contains(strings.Split(readAt(r.entry()), "\n"), "n:repo:s") {
+			t.Errorf("run %d's entry does not name the copy: %q", i, readAt(r.entry()))
+		}
+	}
+	got := copyTree(t, copied)
+	if !strings.HasSuffix(got["SKILL.md"], "ONE\n") || got["sub/data"] != "ONE" || got["notes"] != "ONE" || got["__pycache__/s.pyc"] != "CACHE" {
+		t.Errorf("the copy holds %q, want it whole around what was there", got)
+	}
+}
+
+// A DIRECTORY WHOSE LOCK STAYS ANOTHER RUN'S PAST THE LAUNCH'S WAIT TAKES NO
+// COPY AND LOSES NONE: the skill is left out, said, and what stood there, a dead
+// run's copy that the launch would have replaced included, stands as it was.
+// The lock is taken, and the run found dead, once the gate looked the directory
+// over for itself; the wait is the lock's own shell's, cut short in the launch's
+// config.
+//
+// Mutation: go on without the lock once the wait is over, and it goes red.
+func TestASharedDirectoryStillLockedAfterTheWaitIsLeftAsItWas(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "TWO")
+	runs[0].start(t)
+	lock := shared + heldShared + ".lock"
+	was, beside := copyTree(t, shared), append(sharedCopiesLeft(t, shared), filepath.Base(lock))
+	const looked = `: > "$rw" && ` // the gate's step after its own look
+	script := codexRepoGateScript(t, runs[1].p, runs[1].work)
+	if n := strings.Count(script, looked); n != 1 {
+		t.Fatalf("the gate begins the run's list %d times, want once", n)
+	}
+	script = strings.Replace(script, looked, "printf another > "+shellword.Quote(lock)+" && touch -t 200001010000 "+
+		shellword.Quote(runs[0].entry())+" || exit 1\n"+looked, 1)
+	config, bound := readAt(runs[1].p.CodexCheckoutLaunch()), fmt.Sprintf("-lt %d ]", heldLockGiveUp)
+	if n := strings.Count(config, bound); n != 1 {
+		t.Fatalf("the launch's config bounds the wait %d times, want once", n)
+	}
+	putAt(t, runs[1].p.CodexCheckoutLaunch(), strings.Replace(config, bound, "-lt 1 ]", 1))
+	runShell(t, runs[1].work, "( "+script+"\n) 2> "+shellword.Quote(runs[1].work+"/said"))
+	if said := readAt(runs[1].work + "/said"); !strings.Contains(said, "is left out") || !strings.Contains(said, lock+" stayed taken") {
+		t.Errorf("the launch said %q, want the skill left out for the lock", said)
+	}
+	if got := copyTree(t, shared); !maps.Equal(got, was) {
+		t.Errorf("the directory holds %q, want it as it was, %q", got, was)
+	}
+	if got := sharedCopiesLeft(t, shared); !slices.Equal(got, beside) {
+		t.Errorf("in the directory and beside it stand %q, want %q", got, beside)
+	}
+	if got := readAt(lock); got != "another" {
+		t.Errorf("the other run's lock reads %q", got)
+	}
+}
+
+// A FILE OF A PERSON'S WHERE ONE WOULD LAND LEAVES THE SKILL OUT, said, with
+// nothing of it landed beside theirs.
+//
+// Mutation: take the place for landed already, and it goes red.
+func TestAPersonsFileWhereASharedCopyWouldLandLeavesItOut(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE")
+	copied := shared + "/repo:s"
+	want := map[string]string{"sub/data": "MINE"}
+	putAt(t, copied+"/sub/data", "MINE")
+	putAt(t, shared+copyLists+"/repo:s", copyRest())
+	if said := runs[0].start(t); !strings.Contains(said, "hold repo:s/sub/data, which no run copied there") {
+		t.Errorf("the launch said %q, want the skill left out naming the file", said)
+	}
+	if got := copyTree(t, copied); !maps.Equal(got, want) {
+		t.Errorf("the directory holds %q, want it as it was", got)
+	}
+	if runs[0].end(t); readAt(copied+"/sub/data") != "MINE" {
+		t.Error("the run's end took the person's file")
+	}
+}
+
+// A CHECKOUT CLONED AFTER THE LEASE LAPSED LOSES NO COPY: the hook's firing that
+// copies its skills finds the run's entry gone, and takes back what the run
+// had with it, so its entry names both.
+//
+// Mutation: have the firing's fresh entry name its own copies alone, and it
+// goes red.
+func TestAFiringPastTheLeaseTakesTheRunsSharedCopiesBack(t *testing.T) {
+	t.Parallel()
+	shared, runs := copyRuns(t, "ONE", "ONE")
+	r := runs[0]
+	r.start(t)
+	r.lapse(t)
+	runs[1].start(t)
+	runs[1].end(t)
+	for _, name := range []string{"HEAD", "index", "refs/heads/main"} {
+		putAt(t, r.work+"/cloned/.git/"+name, readAt(r.work+"/repo/.git/"+name))
+	}
+	putAt(t, r.work+"/cloned/.codex/skills/c/SKILL.md", "---\nname: c\ndescription: C.\n---\n")
+	q := shellword.Quote
+	runShell(t, r.work, `printf '{"tool_name":"Bash"}' | `+q(r.p.CodexNoteHelper())+" -adapter codex-nested -config "+
+		q(Codex{}.checkoutHome(r.p).state+"/nested.json"))
+	for _, name := range []string{"repo:s", "cloned:c"} {
+		if readAt(shared+"/"+name+"/SKILL.md") == "" {
+			t.Errorf("after the firing the run has no copy %s", name)
+		}
+		if !slices.Contains(strings.Split(readAt(r.entry()), "\n"), "n:"+name) {
+			t.Errorf("after the firing the run's entry does not name %s: %q", name, readAt(r.entry()))
+		}
+	}
+}
+
+// A MOUNT OF ITS OWN KEEPS ITS COPIES: a skills directory that is a mount point
+// may be another box's under another path, whose records are not seen here, so
+// a run's end takes out no copy there.
+//
+// Mutation: look over a directory whatever it is, and it goes red.
+func TestACopyInADirectoryMountedOnItsOwnIsLeft(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"skills", "my skills"} {
+		p, work := codexRepoBox(t, nil)
+		shared := filepath.Join(t.TempDir(), name)
+		putAt(t, shared+"/repo:s/SKILL.md", "ONE")
+		putAt(t, shared+copyLists+"/repo:s", copyListOf("f SKILL.md", "ONE"))
+		if err := os.Symlink(shared, p.CodexSkills()); err != nil {
+			t.Fatal(err)
+		}
+		end := Codex{}.checkoutHome(p).restore()
+		if !strings.Contains(end, mountTable) {
+			t.Fatal("the run's end reads no mounts, so this case shows nothing")
+		}
+		table := work + "/mounts"
+		putAt(t, table, "1 0 8:1 / / rw - ext4 a rw\n2 1 8:1 /s "+strings.ReplaceAll(shared, " ", `\040`)+" rw - ext4 a rw\n")
+		runShell(t, work, strings.ReplaceAll(end, mountTable, table))
+		if got := readAt(shared + "/repo:s/SKILL.md"); got != "ONE" {
+			t.Errorf("%s: a run's end left %q of a copy in a directory mounted on its own", name, got)
+		}
+		if runShell(t, work, end); readAt(shared+"/repo:s/SKILL.md") != "" {
+			t.Errorf("%s: a run's end left a copy no run holds in a directory that is no mount", name)
+		}
+	}
+}
+
+// A RUN THAT STOOD STILL PAST ITS LEASE TAKES ITS COPIES BACK at its script's
+// next touch: made again as it was where the name is free, joined where the
+// same version stands, and otherwise lost to it, said in the run's skip log.
+//
+// Mutations, each red: only touch the entry; hold the name without the copy;
+// say nothing of a copy lost.
+func TestARunThatStoodStillTakesItsSharedCopiesBack(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		other, data, lost string
+		changed           bool
+	}{
+		"the name is free":              {data: "ONE"},
+		"the same version stands there": {other: "ONE", data: "ONE"},
+		"another version stands there":  {other: "TWO", data: "TWO", lost: "another run in this home uses another version of repo:s"},
+		"its source changed since":      {changed: true, lost: "changed since it was copied"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shared, runs := copyRuns(t, "ONE", c.other)
+			r := runs[0]
+			r.start(t)
+			r.lapse(t)
+			if runs[1].start(t); c.other == "" {
+				runs[1].end(t)
+			}
+			if _, err := os.Lstat(r.entry()); !os.IsNotExist(err) {
+				t.Fatalf("the lapsed run's entry still stands (%v), so this case shows nothing", err)
+			}
+			if c.changed {
+				putAt(t, r.work+"/repo/.codex/skills/s/sub/data", "THREE")
+			}
+			q := shellword.Quote
+			done := `[ -e ` + q(r.entry()) + ` ]`
+			if c.lost != "" {
+				done += ` && [ -s ` + q(Codex{}.checkoutHome(r.p).skipped()) + ` ]`
+			} else {
+				done += ` && grep -qx n:repo:s ` + q(r.entry()) + ` && [ -e ` + q(shared+"/repo:s/sub/data") + ` ]`
+			}
+			runShell(t, r.work, heldRefresh(r.p)+`i=0; until { `+done+`; } 2> /dev/null || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i+1)); done; [ "$i" -lt 300 ]`)
+			if got := readAt(shared + "/repo:s/sub/data"); got != c.data {
+				t.Errorf("the copy holds %q, want %q", got, c.data)
+			}
+			if got := readAt(Codex{}.checkoutHome(r.p).skipped()); !strings.Contains(got, c.lost) || (c.lost == "") != (got == "") {
+				t.Errorf("the run's skip log holds %q, want %q", got, c.lost)
+			}
+			if held := slices.Contains(strings.Split(readAt(r.entry()), "\n"), "n:repo:s"); held != (c.lost == "") {
+				t.Errorf("the run's entry names the copy: %v", held)
+			}
+		})
+	}
+}

@@ -174,8 +174,11 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		}},
 		{name: "claude held instructions", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).held) },
 			want: []sandbox.HomeLeft{{Harness: ClaudeCodeName, What: sandbox.HomeLeftInstructions}}},
-		{name: "claude copied skills' list", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).copied) },
-			want: []sandbox.HomeLeft{{Harness: ClaudeCodeName, What: sandbox.HomeLeftSkills}}},
+		{name: "claude copied skills' records", plant: func(t *testing.T, p Paths) {
+			for _, record := range copyRecords {
+				leftDir(t, claude(p).copied+record)
+			}
+		}},
 		{name: "claude skip log", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).skipped()) }},
 		{name: "claude staging", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).staging()) }},
 		{name: "claude state closed", plant: func(t *testing.T, p Paths) {
