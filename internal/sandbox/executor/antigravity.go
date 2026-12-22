@@ -183,10 +183,12 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	b.WriteString(agyStageRoots(paths))
 	line(`cd "$rd" || { echo 'crewlet: the run directory could not be entered' >&2; exit 1; }`)
 	b.WriteString(agyThread(paths))
-	named, unnamed := watcher("tpid", `while kill -0 $$ 2> /dev/null; do agythread && exit 0; sleep 0.1; done`)
+	named, unnamed := watcher("tpid", `while kill -0 $$ 2> /dev/null; do agythread && break; sleep 0.1; done; `+watcherIdle)
+	watchTools, unwatchTools := watcher("wpid", "agywatch; "+watcherIdle)
 	b.WriteString(named)
 	line(`wpid=; rm -f %s || exit 1`, q(paths.AgyDenied()))
-	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$wpid"; wpid=; %s; agythread || :; agytidy; exit "$1"; }`, strings.TrimSpace(unnamed))
+	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; %s; %s; agythread || :; agytidy; exit "$1"; }`,
+		strings.TrimSpace(unwatchTools), strings.TrimSpace(unnamed))
 	line(`trap 'agyquit 143' TERM; trap 'agyquit 130' INT; trap 'agyquit 129' HUP`)
 	b.WriteString(agyWatch(paths))
 	logged, lost := agyLost(paths)
@@ -194,10 +196,10 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	b.WriteString(agyLeft + agyShells)
 	over, endShells := agyOver(paths)
 	watch, unwatch := overWatch(paths, over, endShells)
-	b.WriteString(launchWatched(agyCommand(req), "( agywatch ) & wpid=$!\n"+watch, paths))
+	b.WriteString(launchWatched(agyCommand(req), watchTools+watch, paths))
 	b.WriteString(unwatch)
 	b.WriteString(holdStops(paths))
-	line(`end "$wpid"; wpid=`)
+	b.WriteString(unwatchTools)
 	b.WriteString(unnamed)
 	line(`agythread || :`)
 	b.WriteString(lost)
@@ -356,7 +358,7 @@ func agyWatch(paths Paths) string {
   if (!(f[14] in d)) next
   if (f[6] == "ACTIVE") { p = f[14]; pi = i } else if (f[6] != "ERROR") { print f[14]; exit } }`
 	return fmt.Sprintf(`agywatch() { while kill -0 "$harness" 2> /dev/null; do t=$(sed '$d' %[1]s 2> /dev/null | awk -v names=%[2]s %[3]s); if [ -n "$t" ]; then printf '%%s
-' "$t" > %[4]s; kill -TERM "$harness" 2> /dev/null; exit 0; fi; sleep 0.2; done; }
+' "$t" > %[4]s; kill -TERM "$harness" 2> /dev/null; return; fi; sleep 0.2; done; }
 `, q(paths.Result()), q(strings.Join(agyDenied, "|")), q(prog), q(paths.AgyDenied()))
 }
 

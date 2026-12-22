@@ -867,3 +867,12 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
 }
+
+// AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
+func AgyScript(p Paths) string { return agyScript(sandbox.RunRequest{}, Session{}, p) }
+
+// QwenScript is the whole script of a Qwen Code run that starts session
+// ([qwenScript]).
+func QwenScript(p Paths, session string) string {
+	return qwenScript(sandbox.RunRequest{Brief: "x"}, Session{ID: session}, p, sandbox.JobStopGrace)
+}
