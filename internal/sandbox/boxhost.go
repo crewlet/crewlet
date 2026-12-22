@@ -187,7 +187,9 @@ func afterCollect(run PendingRun, read BoxRead, traits ThreadTraits) time.Durati
 	if traits.Memory {
 		// ITS READS of the row, of what the box was handed and of where its
 		// apply is minted ([Coordinator.dueMemory]), a new instant recorded
-		// there, and what it left out put on the row.
+		// there, and what it left out put on the row. The second write an
+		// untaken take makes where the job's final one had landed is made in
+		// the take's own room ([Coordinator.memoryContext]), so it counts none.
 		held += memoryTakeWait + 3*captureReadBudget + sessionRecordBudget + 2*coord.MaxValueCrossing
 	}
 	return held

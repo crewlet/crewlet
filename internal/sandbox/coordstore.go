@@ -662,28 +662,28 @@ func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, author
 	return wrote, nil
 }
 
-// RecordMemoryLeftOut puts what a take of launch's harness memory left out on
-// the run. See the contract on [PendingStore].
-func (s *CoordStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts, taken bool) (bool, error) {
+// RecordMemoryTake puts what came of a take of launch's harness memory on the
+// run. See the contract on [PendingStore].
+func (s *CoordStore) RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error) {
 	// A RUN WHOSE ENDING IS DECIDED TOO: a stop's and a loss's read are the
 	// ending's own, made after it is.
 	_, wrote, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
-		if run.LaunchID != launch || (run.Launch.MemoryTaken && !taken) {
+		if run.LaunchID != launch || (run.Launch.MemoryTaken && !came.Taken) {
 			return false
 		}
-		marks := taken && !run.Launch.MemoryTaken
-		run.Launch.MemoryTaken = run.Launch.MemoryTaken || taken
-		if left.Empty() {
+		marks := (came.Taken && !run.Launch.MemoryTaken) || (came.Web && !run.MemoryAuthors.Web)
+		run.Launch.MemoryTaken = run.Launch.MemoryTaken || came.Taken
+		run.MemoryAuthors.Web = run.MemoryAuthors.Web || came.Web
+		if came.LeftOut.Empty() {
 			clears := run.MemoryLeftOut != nil
 			run.MemoryLeftOut = nil
 			return marks || clears
 		}
-		run.MemoryLeftOut = NewRunLeftOut(left)
+		run.MemoryLeftOut = NewRunLeftOut(came.LeftOut)
 		return true
 	})
 	if err != nil {
-		return false, fmt.Errorf("sandbox: record what the memory take of run %s left out: %w", turnID, err)
+		return false, fmt.Errorf("sandbox: record what came of the memory take of run %s: %w", turnID, err)
 	}
 	return wrote, nil
 }

@@ -79,6 +79,19 @@ type MemoryTake struct {
 // Empty reports whether the take carries nothing to apply or name.
 func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() }
 
+// MemoryOutcome is what came of a take, as the run's record keeps it
+// ([PendingStore.RecordMemoryTake]).
+type MemoryOutcome struct {
+	// LeftOut is what was not kept, and Taken that the job's memory is, or had
+	// nothing to keep: no later read takes it.
+	LeftOut executorkeep.LeftOuts
+	Taken   bool
+
+	// Web is that the job read the web ([MemoryTake.Web]), kept for the turn's
+	// later jobs: the seat's set holds nothing of a job that changed no file.
+	Web bool
+}
+
 // MemoryTaker is a runner that carries its harness's own memory.
 type MemoryTaker interface {
 	// TakeMemory takes box's memory as [MemoryTake] says, scrubbing each
@@ -191,8 +204,8 @@ func (c *Coordinator) dueMemory(ctx context.Context, run PendingRun, box Sandbox
 		return nil, nil
 	case !row.Launch.Started:
 		// A JOB THAT NEVER STARTED CHANGED NOTHING, and the box the row names is
-		// the turn's earlier job's, taken at its own end. One that started and
-		// could not say so on the row reads the same, so it is said here alone.
+		// the turn's earlier job's, taken at its own end. One whose node died
+		// before its start was recorded reads the same, so it is only logged.
 		log.InfoContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "launch_id", run.LaunchID,
 			"detail", "the run's record holds no start of its job, so nothing of its harness's memory is due; "+
 				"what a job whose start was not recorded changed of it is not kept")
@@ -234,6 +247,13 @@ func (c *Coordinator) takesMemory(harness string) bool {
 	runner, err := manager.RunnerFor(harness)
 	taker, ok := runner.(MemoryTaker)
 	return err == nil && ok && len(taker.MemoryPlaces()) > 0
+}
+
+// owesMemory reports whether run's job started, its harness's memory is one a
+// read takes and none has. NOT whether its launch restored any: one that
+// restored nothing is named untaken ([Coordinator.readMemory]).
+func (c *Coordinator) owesMemory(run PendingRun) bool {
+	return run.Launch.Started && !run.Launch.MemoryTaken && c.takesMemory(run.Harness)
 }
 
 // askedForMemory is one step [Coordinator.dueMemory] asks of the store, asked
@@ -302,17 +322,20 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 		// IT, where the final take landed and its mark did not: a node that died
 		// between the two, or a host slower than its asker. One landing after
 		// this marks the row itself, and replaces these names in the set.
-		if c.recordMemoryLeftOut(ctx, due, take.LeftOut, false) && taking.Err() == nil {
+		if c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: take.LeftOut}) && taking.Err() == nil {
 			left, as := c.memory.ApplyMemory(taking, due.capture(take, executorkeep.TakeUntaken))
 			if as == executorkeep.TakeFinal {
-				c.recordMemoryLeftOut(ctx, due, left, true)
+				c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: true})
 			}
 		}
 	case take.Empty():
-		c.recordMemoryLeftOut(ctx, due, executorkeep.LeftOuts{}, state == executorkeep.TakeFinal)
+		// NOTHING GOES ON THE LOG, so an untaken read of the same job, made by an
+		// asker its host was too slow for, has nothing there to yield to: what it
+		// named stays on the set until the seat's next apply.
+		c.recordMemoryTake(ctx, due, MemoryOutcome{Taken: state == executorkeep.TakeFinal, Web: take.Web})
 	default:
 		left, as := c.memory.ApplyMemory(taking, due.capture(take, state))
-		c.recordMemoryLeftOut(ctx, due, left, as == executorkeep.TakeFinal)
+		c.recordMemoryTake(ctx, due, MemoryOutcome{LeftOut: left, Taken: as == executorkeep.TakeFinal, Web: take.Web})
 	}
 }
 
@@ -355,9 +378,10 @@ func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) Memor
 
 // memoryUnread names run's harness memory untaken where its box was read by
 // nobody, for why. The store's silence is returned, as a read's is. EVERY END
-// OF A JOB PASSES IT OR A READ: a stop ([Coordinator.collectStopped]), a loss
-// carried on ([Coordinator.carryOnLost]) and one that ends its run
-// ([Coordinator.keepLostSession]); made again, it is the same operation.
+// OF A JOB ITS ROW SAYS STARTED PASSES IT OR A READ: a stop
+// ([Coordinator.collectStopped]), a loss carried on ([Coordinator.carryOnLost])
+// and one that ends its run ([Coordinator.keepLostSession]); made again, it is
+// the same operation. Not a removed seat's, whose files go with it.
 func (c *Coordinator) memoryUnread(ctx context.Context, run PendingRun, why error) error {
 	manager := c.mgr()
 	if manager == nil {
@@ -483,20 +507,18 @@ func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why execut
 	left.Add(f.Path, f.LeftFor(why))
 }
 
-// recordMemoryLeftOut puts left on due's run's record, and with taken that its job's
-// memory is taken ([LaunchRecord.MemoryTaken]), in one write, answering whether
-// the row took it. Each file named is logged too, so the operator sees what the
-// turn's memory lost without opening the run. UNDER A CONTEXT OF ITS OWN within
-// the read's: a take that spent its time leaves its own dead, and that is when
-// there is most to say.
-func (c *Coordinator) recordMemoryLeftOut(ctx context.Context, due *memoryDue, left executorkeep.LeftOuts,
-	taken bool) bool {
-
-	run := due.row
+// recordMemoryTake puts came on due's run's record in one write
+// ([PendingStore.RecordMemoryTake]), answering whether the row took it. Each
+// file named is logged too, so the operator sees what the turn's memory lost
+// without opening the run. UNDER A CONTEXT OF ITS OWN within the read's: a take
+// that spent its time leaves its own dead, and that is when there is most to
+// say.
+func (c *Coordinator) recordMemoryTake(ctx context.Context, due *memoryDue, came MemoryOutcome) bool {
+	run, left := due.row, came.LeftOut
 	row, cancel := c.rowContext(ctx, c.recordBudget)
 	row, cancel = before(row, cancel, due.sessionBy)
 	defer cancel()
-	wrote, err := c.pending.RecordMemoryLeftOut(row, run.TurnID, run.LaunchID, left, taken)
+	wrote, err := c.pending.RecordMemoryTake(row, run.TurnID, run.LaunchID, came)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_left_out_unrecorded", "run", run.TurnID, "files", left.Files,
 			"more", left.More, "detail", err.Error())

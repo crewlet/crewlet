@@ -89,7 +89,9 @@
   - `internal/sandbox.TestALaunchLostBeforeItsJobStartedSaysNothingOfItsMemory`
   - `internal/engine.TestATakeThatIsNotFinalYieldsToTheFinalOne`
   - `internal/executordomain.TestAnApplyYieldsToTheOperationItNamesOnceThatLanded`
+  - `internal/executordomain.TestATakeThatLandedSinceThePlanIsYieldedToInTheDecision`
   - `internal/executordomain.TestWhatATurnReadIsNeverUnsaid`
+  - `internal/sandbox.TestAJobsWebUseIsKeptForTheTurnsLaterJobs`
   - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
   - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
@@ -388,13 +390,18 @@ is written after the apply, so a node that stops between the two, or a host
 slower than its asker, leaves a row that never heard of a take that landed. An
 apply that is not the final one names the final one's operation, and its
 decision publishes nothing where the ledger holds it. The other way round
-rights itself: the final take, landing last, replaces what the set names.
+rights itself: the final take, landing last, replaces what the set names. A
+final take that found nothing changed puts nothing on the log, so what an
+untaken read named beside it stays on the set until the seat's next apply.
 
-**Every end of a job that started is read for its memory, or names it untaken**:
-a collection, a stop, a loss carried on and a loss that ends its run.
+**Every end of a job its run's record says started is read for its memory, or
+names it untaken**: a collection, a stop, a loss carried on and a loss that ends
+its run. A launch abandoned because its start could not be recorded is only
+logged, and a removed seat's runs say nothing, since its files go with it.
 
-**What a turn read is never unsaid.** A later apply of the same turn, which may
-know less, leaves its web and outside marks set.
+**What a turn read is never unsaid.** The run's record keeps that a job of the
+turn read the web or an outside author, whether or not that job changed a file,
+and an apply that knows less than the set's own row leaves its marks set.
 
 What it costs: a later read that would have found more adds nothing, and what a
 process the run left behind writes after the job's last read is not kept.

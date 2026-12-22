@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -842,7 +843,7 @@ func TestEveryReadOfABoxHandsOnTheSameTake(t *testing.T) {
 		read()
 		box.err = nil
 		store := rig.coordinator.pending
-		rig.coordinator.pending = &refusingStore{inner: store, refuse: []string{"RecordMemoryLeftOut"}}
+		rig.coordinator.pending = &refusingStore{inner: store, refuse: []string{"RecordMemoryTake"}}
 		read()
 		rig.coordinator.pending = store
 		box.take.Changes = []executorkeep.FileChange{memoryChange("a.md", "scrubbed of more")}
@@ -883,8 +884,8 @@ func TestAnUntakenReadLosesToATakenOne(t *testing.T) {
 		want := []executorkeep.LeftOut{{Path: "b.md", Why: executorkeep.LeftTooLarge}}
 		box.err = errors.New("the box refused it")
 		box.during = func() {
-			if wrote, err := rig.pending.RecordMemoryLeftOut(t.Context(), "t1", run.LaunchID,
-				executorkeep.LeftOuts{Files: want}, true); !wrote || err != nil {
+			if wrote, err := rig.pending.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
+				MemoryOutcome{LeftOut: executorkeep.LeftOuts{Files: want}, Taken: true}); !wrote || err != nil {
 				t.Errorf("the other read's word on the row came to %v, %v, want it written", wrote, err)
 			}
 		}
@@ -908,9 +909,9 @@ type memoryRowWrites struct {
 	changes int
 }
 
-func (s *memoryRowWrites) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
-	left executorkeep.LeftOuts, taken bool) (bool, error) {
-	wrote, err := s.PendingStore.RecordMemoryLeftOut(ctx, turnID, launch, left, taken)
+func (s *memoryRowWrites) RecordMemoryTake(ctx context.Context, turnID, launch string,
+	came MemoryOutcome) (bool, error) {
+	wrote, err := s.PendingStore.RecordMemoryTake(ctx, turnID, launch, came)
 	if wrote {
 		s.changes++
 	}
@@ -1079,6 +1080,17 @@ func TestEveryEndOfAnUnreadJobNamesItsMemoryUntaken(t *testing.T) {
 				t.Fatalf("StopSeat: %v", err)
 			}
 		},
+		"a stop given up on a silent host": func(t *testing.T, rig *coordRig) {
+			rig.coordinator.countRun("swe", StatusRunning)
+			rig.onNode(t, "node-b", &boxAsks{err: ErrBoxHostSilent}, &nudges{})
+			if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+				t.Fatalf("StopSeat: %v", err)
+			}
+			if got := rig.coordinator.memory.(*memoryApplies).applied(); len(got) != 0 {
+				t.Fatalf("a stop still waiting for its host handed on %+v, want nothing yet", got)
+			}
+			rig.now = rig.now.Add(DefaultHostGrace + 2*objstore.AssumedClockSkew)
+		},
 		"carried on, its box gone":             carriedOn(LossBoxGone),
 		"carried on, its node gone":            carriedOn(LossLaunchNodeGone),
 		"carried on, its node cut off":         carriedOn(LossLaunchNodeStoreSilent),
@@ -1177,6 +1189,99 @@ func TestALaunchLostBeforeItsJobStartedSaysNothingOfItsMemory(t *testing.T) {
 		rig.fireRetries()
 		if got := writes.applied(); len(got) != 0 {
 			t.Errorf("a job that never ran handed on %+v, want nothing", got)
+		}
+	})
+}
+
+// A JOB'S WEB USE IS KEPT FOR THE TURN'S LATER JOBS on the run's record: the
+// seat's set holds nothing of a job that changed no file, so a later job's note
+// would be stored as one of a turn that never read the web.
+//
+// Mutation: record what a take left out alone.
+func TestAJobsWebUseIsKeptForTheTurnsLaterJobs(t *testing.T) {
+	t.Parallel()
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
+	writes := &memoryApplies{}
+	c := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second}
+	takeOf(t, c, memoryRun(t, store, "launch-1", nil), MemoryTake{Harness: "claude-code", Launch: "launch-1", Web: true})
+	if len(writes.got) != 0 {
+		t.Fatalf("a job that changed nothing handed on %+v, want nothing", writes.got)
+	}
+	takeOf(t, c, memoryRun(t, store, "launch-2", nil), MemoryTake{Harness: "claude-code", Launch: "launch-2",
+		Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}})
+	if len(writes.got) != 1 || !writes.got[0].Provenance.Web {
+		t.Errorf("the later job's note was handed on as %+v, want one marked with the turn's web use", writes.got)
+	}
+}
+
+// A LOSS OWES A MEMORY WHERE ITS JOB STARTED, ITS HARNESS HAS ONE AND NO READ
+// TOOK IT, in a company that keeps no session: its box is read for it, or it is
+// named where the box is gone, whatever the launch restored.
+//
+// Mutations, each red: ask for what the launch restored; ask nothing of the
+// harness; ask nothing of the job's start, or of an earlier take.
+func TestALossOwesTheMemoryOfAStartedJobNothingTook(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, keep := keepingRig(t)
+		keep.policy.Keep = false
+		rig.coordinator.memory = &memoryApplies{}
+		carries := func(context.Context, Sandbox, MemoryRoom) MemoryTake { return MemoryTake{} }
+		run := rig.launch("t1")
+		for name, tc := range map[string]struct {
+			shape   func(*PendingRun)
+			carries func(context.Context, Sandbox, MemoryRoom) MemoryTake
+			owes    bool
+		}{
+			"its launch restored nothing": {func(r *PendingRun) { r.Launch.MemoryLaunch = "" }, carries, true},
+			"its launch restored some":    {func(r *PendingRun) { r.Launch.MemoryLaunch = "launch-1" }, carries, true},
+			"it never started":            {func(r *PendingRun) { r.Launch.Started = false }, carries, false},
+			"a read took it":              {func(r *PendingRun) { r.Launch.MemoryTaken = true }, carries, false},
+			"its harness carries none":    {func(*PendingRun) {}, nil, false},
+		} {
+			rig.runner.Memory = tc.carries
+			lost := func(cause LossCause) PendingRun {
+				r := run
+				r.Ending, r.Lost = &RecordedEnding{Reason: string(cause)}, &JobLoss{Cause: cause}
+				tc.shape(&r)
+				return r
+			}
+			if got := rig.coordinator.capturesLoss(lost(LossEngineRestarted)); got != tc.owes {
+				t.Errorf("%s: a loss that leaves its box reads it: %v, want %v", name, got, tc.owes)
+			}
+			if got := rig.coordinator.memoryGone(lost(LossBoxGone)); got != tc.owes {
+				t.Errorf("%s: a loss whose box is gone names its memory: %v, want %v", name, got, tc.owes)
+			}
+		}
+	})
+}
+
+// startUnrecorded is a store that answers no write of a job's start.
+type startUnrecorded struct{ PendingStore }
+
+func (s startUnrecorded) AttachSandbox(ctx context.Context, turnID string, box BoxRef, fence Fence) error {
+	if box.CommandID != "" {
+		return errRefusedCall
+	}
+	return s.PendingStore.AttachSandbox(ctx, turnID, box, fence)
+}
+
+// A JOB WHOSE START COULD NOT BE RECORDED IS SAID TO KEEP NOTHING: it ran until
+// its launch was abandoned, and its row holds no start for a read to be due.
+//
+// Mutation: abandon the launch without a word of the memory.
+func TestAnAbandonedJobIsSaidToKeepNothingOfItsMemory(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		rig.coordinator.memory = &memoryApplies{}
+		rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake { return MemoryTake{} }
+		rig.coordinator.pending = startUnrecorded{rig.pending}
+		logs := captureLogs(t)
+		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, launchReq("t1")); !errors.Is(err, errRefusedCall) {
+			t.Fatalf("Launch = %v, want the refused record of its start", err)
+		}
+		if said := logs.String(); !strings.Contains(said, "harness_memory_not_kept") {
+			t.Errorf("the abandoned job's memory went unsaid: %q", said)
 		}
 	})
 }

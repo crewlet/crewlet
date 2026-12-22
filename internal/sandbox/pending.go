@@ -1482,13 +1482,14 @@ type PendingRun struct {
 	// memory's provenance (harnessmemory.go): the authors of every
 	// fenced answer its bridge served and the senders that woke it, as an
 	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
-	// company ([PendingStore.AddMemoryAuthors]). Its Turn is left empty: the
-	// row is the turn's. UNIONED across the turn's launches, as CodeHolds is:
+	// company ([PendingStore.AddMemoryAuthors]), and whether a job read the web
+	// ([PendingStore.RecordMemoryTake]). Its Turn is left empty: the row is the
+	// turn's. UNIONED across the turn's launches, as CodeHolds is:
 	// a later job's memory may hold what an earlier one read.
 	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
 
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
-	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
+	// each file named by why ([PendingStore.RecordMemoryTake]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
 	// changed, a directory nothing was taken of, or an apply no data node took.
 	// Nil where nothing was.
@@ -2603,15 +2604,15 @@ type PendingStore interface {
 	// code hold: what the turn read is a fact whoever holds the seat.
 	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
 
-	// RecordMemoryLeftOut puts what the take of launch's harness memory left
-	// out on the run's [PendingRun.MemoryLeftOut], in place of what an earlier
-	// take said: a take made again of the same box names the same files once.
-	// With taken it marks the job's memory taken in the same write
-	// ([LaunchRecord.MemoryTaken]), after which only a take that is itself taken
-	// is written. FALSE AND NO ERROR where the row is gone, runs another launch,
-	// refuses the take so, or already says it.
-	RecordMemoryLeftOut(ctx context.Context, turnID, launch string, left executorkeep.LeftOuts,
-		taken bool) (bool, error)
+	// RecordMemoryTake puts what came of a take of launch's harness memory on
+	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what
+	// an earlier take said (a take made again of the same box names the same
+	// files once), and that the job read the web on [PendingRun.MemoryAuthors],
+	// for the turn's later jobs. A taken one marks the job's memory taken in the
+	// same write ([LaunchRecord.MemoryTaken]), after which only a take that is
+	// itself taken is written. FALSE AND NO ERROR where the row is gone, runs
+	// another launch, refuses the take so, or already says it.
+	RecordMemoryTake(ctx context.Context, turnID, launch string, came MemoryOutcome) (bool, error)
 
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
@@ -4150,7 +4151,7 @@ type LaunchRecord struct {
 	// MemoryTaken marks a take of the job's harness memory made once the job was
 	// over and on the executor log, or with nothing to put there: no later read
 	// of the box takes it again, or says of it that it was not taken
-	// ([PendingStore.RecordMemoryLeftOut]). NEVER CLEARED: the next launch's
+	// ([PendingStore.RecordMemoryTake]). NEVER CLEARED: the next launch's
 	// record replaces this one whole.
 	MemoryTaken bool `json:"memory_taken,omitempty"`
 

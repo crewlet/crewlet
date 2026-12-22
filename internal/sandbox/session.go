@@ -3288,26 +3288,24 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 
 // capturesLoss reports whether a lost run's ending reads its box: for its
 // session, in a company that keeps sessions ([Coordinator.capturing]), or for
-// its served notes' receipts ([PendingRun.asksReceipts]) or the memory its launch
-// restored and nothing has taken ([LaunchRecord.MemoryTaken]), whatever the
-// company keeps; of a run whose job was in a box, by a loss that leaves the box behind
-// ([LossCause.LeavesBox]). A job already taken whole ([keptWhole]) is read
+// its served notes' receipts ([PendingRun.asksReceipts]) or its harness's memory
+// ([Coordinator.owesMemory]), whatever the company keeps; of a run whose job was
+// in a box, by a loss that leaves the box behind ([LossCause.LeavesBox]). A job already taken whole ([keptWhole]) is read
 // again only for its receipts: beside a take still being kept, the read stands
 // by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
 	receipts := run.asksReceipts()
-	memory := c.memory != nil && run.Launch.MemoryLaunch != "" && !run.Launch.MemoryTaken
-	if (!c.capturing() && !receipts && !memory) || run.SandboxID == "" || !run.lost() || (keptWhole(run) && !receipts) {
+	if (!c.capturing() && !receipts && !c.owesMemory(run)) || run.SandboxID == "" || !run.lost() ||
+		(keptWhole(run) && !receipts) {
 		return false
 	}
 	return run.Lost == nil || run.Lost.Cause.LeavesBox()
 }
 
 // memoryGone reports whether a lost run's ending has memory to name untaken for
-// a box nobody can read ([LossCause.LeavesBox]): its job's, not taken before.
+// a box nobody can read ([LossCause.LeavesBox]).
 func (c *Coordinator) memoryGone(run PendingRun) bool {
-	return c.memory != nil && run.Launch.Started && !run.Launch.MemoryTaken && run.lost() &&
-		run.Lost != nil && !run.Lost.Cause.LeavesBox()
+	return run.lost() && run.Lost != nil && !run.Lost.Cause.LeavesBox() && c.owesMemory(run)
 }
 
 // keepsSessions reports whether this coordinator records on an executor log: an
