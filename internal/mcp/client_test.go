@@ -592,7 +592,7 @@ func TestAnOverlongStderrLineIsCutOnACharacter(t *testing.T) {
 			t.Errorf("reader of %d: kept %d bytes, valid UTF-8 %v", size, len(got), utf8.ValidString(got))
 		}
 	}
-	got := boundedBody([]byte(strings.Repeat("日", maxLoggedErrorBody)))
+	got := boundedBody(strings.Repeat("日", maxLoggedErrorBody))
 	if !utf8.ValidString(got) || !strings.HasSuffix(got, truncationMarker) {
 		t.Errorf("a long error body was cut through a character: …%q", got[max(0, len(got)-40):])
 	}

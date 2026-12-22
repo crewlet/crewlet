@@ -231,10 +231,11 @@ func (w *walk) fail(stage TestStage, took time.Duration, class FailureClass, err
 }
 
 // said is a sentence as a report carries it: the address written with its
-// credentials withheld, and every value of the spec withheld.
+// credentials withheld, as it is or as a server's JSON encoder writes it, and
+// every value of the spec withheld.
 func (w *walk) said(s string) string {
 	if w.spec.URL != "" {
-		s = strings.ReplaceAll(s, w.spec.URL, redact.URL(w.spec.URL))
+		s = redact.Withhold(s, redact.URL(w.spec.URL), w.spec.URL)
 	}
 	return withheld(s, w.spec)
 }
@@ -245,10 +246,10 @@ func (w *walk) said(s string) string {
 // around it while protecting nothing.
 const minWithheldValue = 8
 
-// withheld is s with every header and environment value spec carries
-// replaced ([redact.Withhold]): a server's error, or its process's last words, can repeat the
-// credential it was started with, and a test's report is read by people and
-// models the credential was never shown to.
+// withheld is s with every header and environment value spec carries replaced
+// ([redact.Withhold]): a server's error, or its process's last words, can
+// repeat the credential it was started with, and a test's report is read by
+// people and models the credential was never shown to.
 func withheld(s string, spec Spec) string {
 	values := slices.AppendSeq(slices.Collect(maps.Values(spec.Headers)), maps.Values(spec.Env))
 	values = slices.DeleteFunc(values, func(v string) bool { return len(v) < minWithheldValue })

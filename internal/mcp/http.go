@@ -311,9 +311,10 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 	} else {
 		// AN ACCESS TOKEN THE SERVER ECHOED IS WITHHELD from the line: the
 		// engine renews it on its own, and no log is a place to keep one.
+		// WITHHELD FIRST, THEN CUT: a cut through it would leave its opening.
 		h.log.Error("http_error", "server", h.server, "status_code", resp.StatusCode,
 			"method", req.Method, "url", redact.URL(req.URL.String()),
-			"response_body", redact.Withhold(boundedBody(body), "[withheld]", sent))
+			"response_body", boundedBody(redact.Withhold(string(body), "[withheld]", sent)))
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	h.failed.Store(&answerFailure{status: resp.StatusCode, class: classOfStatus(resp.StatusCode,
@@ -477,15 +478,15 @@ type readCloser struct {
 	io.Closer
 }
 
-func boundedBody(body []byte) string {
+func boundedBody(body string) string {
 	switch {
 	case len(body) == 0:
 		return "(empty)"
 	case len(body) > maxLoggedErrorBody:
 		// On a character boundary: a byte slice splits whatever rune
 		// straddles the cap, and the log's encoder writes U+FFFD for it.
-		return textcut.Bytes(string(body), maxLoggedErrorBody) + truncationMarker
+		return textcut.Bytes(body, maxLoggedErrorBody) + truncationMarker
 	default:
-		return string(body)
+		return body
 	}
 }

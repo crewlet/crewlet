@@ -154,9 +154,10 @@ func TestAGrantWithNoTokenSendsNothingAndNeedsASignIn(t *testing.T) {
 
 // THE TOKEN GOES TO THE CONFIGURED ORIGIN ALONE, as the configured headers do,
 // and an answer that echoes it is logged with it withheld, as it is and as the
-// server's JSON encoder writes it.
+// server's JSON encoder writes it, where the log's cut falls in it too.
 //
-// Mutation: withhold the token as it is alone.
+// Mutations, each red: withhold the token as it is alone; cut the answer before
+// the token is withheld.
 func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	t.Parallel()
 	var got atomic.Pointer[http.Header]
@@ -186,6 +187,12 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	nobody := "at-nobody"
 	accept.Store(&nobody)
 	echo, _, _ := acceptingOnly(t, &accept)
+	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		_, _ = io.WriteString(w, strings.Repeat(".", maxLoggedErrorBody-len("at-e"))+token)
+	}))
+	t.Cleanup(long.Close)
 	var logged strings.Builder
 	var logMu sync.Mutex
 	logger := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
@@ -193,19 +200,23 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 		defer logMu.Unlock()
 		return logged.Write(p)
 	}), nil))
-	spec = httpSpec("vendor", echo.URL)
-	spec.Bearer = &scriptedBearer{token: "at-echoed/0123456789"}
-	if c, err := connect(t.Context(), spec, logger); err == nil {
-		_, _ = c.close(context.Background())
-		t.Fatal("a refused server connected")
-	}
-	logMu.Lock()
-	defer logMu.Unlock()
-	if !strings.Contains(logged.String(), "http_error") {
-		t.Fatalf("the refusal was not logged: %s", logged.String())
-	}
-	if strings.Contains(logged.String(), "0123456789") {
-		t.Fatalf("the log carries the token the server echoed: %s", logged.String())
+	for _, srv := range []*httptest.Server{echo, long} {
+		spec = httpSpec("vendor", srv.URL)
+		spec.Bearer = &scriptedBearer{token: "at-echoed/0123456789"}
+		if c, err := connect(t.Context(), spec, logger); err == nil {
+			_, _ = c.close(context.Background())
+			t.Fatal("a refused server connected")
+		}
+		logMu.Lock()
+		said := logged.String()
+		logged.Reset()
+		logMu.Unlock()
+		if !strings.Contains(said, "http_error") {
+			t.Fatalf("the refusal was not logged: %s", said)
+		}
+		if strings.Contains(said, "0123456789") || strings.Contains(said, "at-e") {
+			t.Fatalf("the log carries the token the server echoed: %s", said)
+		}
 	}
 }
 

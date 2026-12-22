@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // stepOf is the report's step for stage, failing the test where it has none.
@@ -213,7 +214,10 @@ func TestAServerThatWorksPassesEveryStageItNeeds(t *testing.T) {
 
 // A TEST'S WORDS CARRY NO VALUE: a process that prints the credential it was
 // started with has it withheld from the failure, and an address with a key in
-// its query is written with the key withheld.
+// its query is written with the key withheld, one its server quotes in a JSON
+// document too.
+//
+// Mutation: replace the address as it is alone.
 func TestATestsWordsCarryNoValue(t *testing.T) {
 	t.Parallel()
 	const token = "sk-test-0123456789abcdef"
@@ -244,6 +248,10 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 		if strings.Contains(s.Detail, "opaque-key-value-42") {
 			t.Errorf("step %s writes the address's key: %q", s.Stage, s.Detail)
 		}
+	}
+	said = newWalk(httpSpec("keyed", address)).said(`answered {"at":"` + strings.ReplaceAll(address, "/", `\/`) + `"}`)
+	if strings.Contains(said, "opaque-key-value-42") || !strings.Contains(said, redact.URL(address)) {
+		t.Errorf("an answer that quotes the address reads %q", said)
 	}
 }
 
