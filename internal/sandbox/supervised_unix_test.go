@@ -5,6 +5,8 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -305,6 +307,48 @@ func TestWhatASupervisorLeftIsLoggedOnce(t *testing.T) {
 			}
 			requireRunning(t, id.PID, "a process the file named")
 			if _, err := readRecord(l, leftRecord); !absent(err) {
+				t.Errorf("the file is still there once it was said (%v)", err)
+			}
+		})
+	}
+}
+
+// WHAT STANDS WHERE THE SUPERVISOR WRITES HOLDS NO ENGINE: a job can put a named
+// pipe there, whose reading would wait for a writer, or a file without end. It is
+// said to be unreadable, and removed. A list that names nobody is a supervisor
+// that could not name what it left.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: open the file as any other, and the case never ends; read it whole,
+// and it is taken for a list; say nothing of an empty one.
+func TestWhatIsNoListOfWhatASupervisorLeftIsSaidAndRemoved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		put  func(path string) error
+		says string
+	}{
+		"a named pipe": {put: func(path string) error { return syscall.Mkfifo(path, 0o600) }, says: "could not be read"},
+		"a file past the bound": {says: "could not be read", put: func(path string) error {
+			return os.WriteFile(path, []byte("["+strings.Repeat(" ", maxRecordBytes)+"]"), 0o600)
+		}},
+		"a list of nobody": {says: "left a process that no listing named", put: func(path string) error {
+			return os.WriteFile(path, []byte("[]"), 0o600)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := layoutOf(t, mustCreate(t, newDirect(t), Spec{}))
+			if err := os.MkdirAll(l.records(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.put(l.leftFile()); err != nil {
+				t.Fatal(err)
+			}
+			logs := captureLogs(t)
+			logLeft(l)
+			if said := logs.String(); strings.Count(said, "local_sandbox_processes_left") != 1 || !strings.Contains(said, tc.says) {
+				t.Errorf("the engine logged %q, want once that what was left %s", said, tc.says)
+			}
+			if _, err := os.Lstat(l.leftFile()); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("the file is still there once it was said (%v)", err)
 			}
 		})
