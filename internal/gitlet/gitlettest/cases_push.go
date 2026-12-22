@@ -37,13 +37,6 @@ func aPushAppliedLateIsReportedPending(t *testing.T, newFleet NewFleet) {
 		t.Errorf("a push applied late printed %q, want [remote rejected] (pending: durable at …): %s", reason, res)
 	}
 	resume()
-	// THE LATE PUSH APPLIED FIRST: the re-run's advertisement is a
-	// linearizable read waiting on the late push's record, and an applier
-	// slow to resume answers it 503 `behind` once the read's budget runs out.
-	// So the paused data node's rows are awaited, never raced.
-	if err := c.Fleet.Level(c.Ctx, c.Fleet.DataNodes()[0]); err != nil {
-		t.Fatalf("the paused data node catching up once resumed: %v", err)
-	}
 	again := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if again.Err != nil || !again.UpToDate("refs/heads/main") {
 		t.Errorf("the push re-run once it applied: %s, want main up to date", again)
