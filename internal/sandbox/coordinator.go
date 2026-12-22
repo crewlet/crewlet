@@ -1096,8 +1096,14 @@ type Coordinator struct {
 	frames    map[string]int
 
 	// passesCollecting are the turns an attempt here is collecting the passes
-	// of ([Coordinator.collectPasses]). Under mu.
+	// of ([Coordinator.collectPasses]), and unreadPasses how long each turn's
+	// passes' box has gone unread here ([Coordinator.passesGivenUp]). Under mu.
 	passesCollecting map[string]bool
+	unreadPasses     map[string]*passesUnread
+
+	// passesAwaited is the job whose passes each turn's relaunch waits on here,
+	// by turn id ([Coordinator.awaitPasses]). Under mu.
+	passesAwaited map[string]string
 
 	// recovering are the seats a recovery pass is under way for, by handle, with
 	// the claims of their runs the pass carries once done; live the claims of
@@ -4991,7 +4997,7 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	c.clearAnswerAttempts(decided.AgentHandle, decided.TurnID)
 	c.noteLaunchStop(decided)
 	ending := *decided.Ending
-	finished, err := c.finishOnce(ctx, decided, mayAsk, e.counted)
+	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
 	switch {
 	case !finished && !mayAsk:
 		// ANOTHER ATTEMPT ON THIS NODE IS FINISHING IT, and this node's retry keeps
@@ -5049,7 +5055,8 @@ var errAwaitsFrame = errors.New("sandbox: the run's turn is still running on thi
 // launched was finished there and by the launch, the asker waking to two answers).
 // The other attempt keeps the ending for the retry ([Coordinator.endRun]), asked
 // again the moment the first returns, not on the hand-back's spacing.
-func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, mayAsk, counted bool) (bool, error) {
+func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, fence Fence, mayAsk, counted bool,
+) (bool, error) {
 	c.mu.Lock()
 	if c.finishing[run.TurnID] {
 		c.mu.Unlock()
@@ -5068,7 +5075,7 @@ func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, mayAsk, co
 			c.scheduleOwedLocked(run.TurnID, 0)
 		}
 	}()
-	return true, c.finishEnding(ctx, run, mayAsk, counted)
+	return true, c.finishEnding(ctx, run, fence, mayAsk, counted)
 }
 
 // frameBegins and frameEnds bracket a resumed turn's frame on this node
@@ -5126,7 +5133,7 @@ var errAskAway = errors.New("sandbox: the ending's next step is made off this fr
 // Every step is harmless repeated, so a crash resumes where it stopped; a refused
 // delete ([ErrHandBackOwed], [ErrAnswerOwed], [ErrEndOwed]) reruns the steps. See
 // the package doc, "Finishing an ending".
-func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, counted bool) error {
+func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fence, mayAsk, counted bool) error {
 	// THE ROW AS IT STANDS, not as the caller's decision read it: an earlier
 	// attempt may have owed or recorded the turn's end, and a step off a stale copy
 	// is made twice. A gone row or another ending was finished by whoever got
@@ -5225,7 +5232,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		if run.passesRunning() {
 			// THE JOB'S HARNESS STILL RUNS ITS PASSES after the turn, in the
 			// box this ending would keep or reclaim ([Coordinator.passesStep]).
-			next, err := c.passesStep(ctx, run, mayAsk)
+			next, err := c.passesStep(ctx, run, fence, mayAsk)
 			if err != nil {
 				return err
 			}
@@ -6449,6 +6456,17 @@ func (c *Coordinator) RetireSeat(ctx context.Context, seat uuid.UUID, handle, ow
 			wait.add(run, waiting)
 			continue
 		}
+		if p := run.JobPasses(); run.passesRunning() && p.Over == "" {
+			// ITS HARNESS'S PASSES ARE CUT FIRST, whatever its status: an ending
+			// already waiting for them in [StatusFinishing] would wait on, for an
+			// announcement on a topic the retirement deletes.
+			if _, err := c.pending.EndPasses(ctx, run.TurnID, run.LaunchID, PassCut,
+				"its seat left the company"); err != nil {
+				errs = append(errs, fmt.Errorf("sandbox: run %s of retired seat %s was not ended: its "+
+					"harness's passes could not be recorded cut: %w", run.TurnID, label, err))
+				continue
+			}
+		}
 		// A box that could not be reclaimed keeps its run's record, and the
 		// seat its mailbox: the next tick retries, each within the
 		// retirement's budget, until the box is gone. Nothing else waits on
@@ -6529,6 +6547,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
+	c.releaseUnreadPassesLocked(handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
 	maps.DeleteFunc(c.waitingRuns, func(_ string, r heldRun) bool { return r.handle == handle })
 	// AND A STOP OF ONE OF ITS LAUNCHES NO FRAME TOOK: its turns run on the next

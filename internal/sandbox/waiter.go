@@ -600,7 +600,7 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 		w.spawn(r, func() {
 			goneCtx, stop := context.WithDeadline(ctx, w.deadline(asked))
 			defer stop()
-			w.goneAfter(goneCtx, manager, runs)
+			w.goneAfter(goneCtx, manager, runs, listed)
 		})
 	}
 	r.tasks.Add(1)
@@ -710,11 +710,12 @@ func (w *Waiter) acquireSlot(walkCtx context.Context) bool {
 }
 
 // polls reports whether run's job is one this waiter asks after: running, in a box
-// its node launched, its ending undecided, its resume not held, and not yet in
-// its harness's passes after the turn, which [Waiter.pollsPasses] takes.
+// its node launched, its ending undecided, its resume not held, and no passes of
+// its harness left to collect, which [Waiter.pollsPasses] takes: a job read with
+// its passes whose resume failed is announced again here.
 func (w *Waiter) polls(run PendingRun) bool {
 	return w.drivesRun(run) && run.Ending == nil && run.Status == StatusRunning && run.SandboxID != "" &&
-		!run.Held(w.fleet()) && run.JobPasses() == nil
+		!run.Held(w.fleet()) && !run.passesRunning()
 }
 
 // order is the runs needing a task, the one whose last task ended longest ago

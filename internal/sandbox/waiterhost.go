@@ -188,16 +188,17 @@ func (w *Waiter) pollNow(ctx context.Context, manager *Manager, run PendingRun, 
 // host grace ([Manager.HostGrace]), a running job is recorded lost
 // ([PendingStore.MarkLost], [LossLaunchNodeGone]) and announced, a job's
 // passes after its turn are recorded lost ([PendingStore.EndPasses]) and their
-// end announced where an ending waits on them, and a run on a question has its
+// end announced where an ending waits on them (again, where a verdict was written
+// before the node went and nobody has collected them), and a run on a question has its
 // box released ([PendingStore.ExpirePause]). Never while a
 // node merely restarts; an unanswering roster changes nothing; the clock is
 // this waiter's own ([Waiter.forgetAbsences]). See the package doc, "Lost
-// jobs".
-func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []PendingRun) {
+// jobs". listed is when the store was asked for runs.
+func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []PendingRun, listed time.Time) {
 	now := w.now()
 	byNode := map[string][]PendingRun{}
 	for _, run := range runs {
-		passes := run.passesRunning() && run.JobPasses().Over == "" &&
+		passes := run.passesRunning() && (run.JobPasses().Over == "" || run.announcesOver()) &&
 			(run.Ending == nil || run.Status == StatusFinishing)
 		if run.LaunchNode == "" || (run.Ending != nil && !passes) {
 			continue
@@ -241,7 +242,7 @@ func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []Pending
 			continue
 		}
 		for _, run := range byNode[node] {
-			w.endGone(ctx, run, since, now)
+			w.endGone(ctx, run, listed, since, now)
 		}
 	}
 }
@@ -252,7 +253,12 @@ func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []Pending
 // EACH WRITE OF THE RUN'S ROW IS GIVEN THE ROW'S CROSSING beyond the claim's
 // window ([Waiter.rowContext]): both are compare-and-sets, which a peer's pass
 // after the window makes beside it harmlessly.
-func (w *Waiter) endGone(ctx context.Context, run PendingRun, since, now time.Time) {
+func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now time.Time) {
+	if run.announcesOver() && run.passesRunning() {
+		// ENDED BEFORE THE NODE WENT, and announced by nobody else now.
+		w.announce(ctx, run, listed)
+		return
+	}
 	if p := run.JobPasses(); p != nil && !p.Collected && p.Over == "" {
 		if !w.passesGone(ctx, run, since, now) || run.Status != StatusRunning {
 			return

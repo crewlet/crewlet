@@ -380,29 +380,32 @@ type stopUnread struct {
 func (c *Coordinator) hostSilence(run PendingRun, asked time.Time, err error) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	r := c.retries[run.TurnID]
 	var id string
 	if run.Ending != nil {
 		id = run.Ending.ID
 	}
+	heard := &silence{}
+	if r := c.retries[run.TurnID]; r != nil {
+		heard = &r.silent
+	}
+	return heard.after(id, asked, err)
+}
+
+// after is s once an ask of the read named, started at asked, came back with
+// err, which is a host's silence or busyness: since when that read has heard
+// nothing, zero where nothing counts as silence ([Coordinator.hostSilence]).
+func (s *silence) after(read string, asked time.Time, err error) time.Time {
 	switch {
 	case errors.Is(err, ErrBoxHostBusy):
-		if r != nil {
-			r.silent = silence{}
-		}
-		return time.Time{}
+		*s = silence{}
 	case errors.Is(err, ErrBoxNotAsked):
-		if r != nil && r.silent.ending == id {
-			return r.silent.since
+		if s.read != read {
+			return time.Time{}
 		}
-		return time.Time{}
-	case r == nil:
-		return asked
+	case s.read != read || s.since.IsZero():
+		*s = silence{read: read, since: asked}
 	}
-	if r.silent.ending != id || r.silent.since.IsZero() {
-		r.silent = silence{ending: id, since: asked}
-	}
-	return r.silent.since
+	return s.since
 }
 
 // hostGivenUp reports whether a stopped run's host, which gave no account of

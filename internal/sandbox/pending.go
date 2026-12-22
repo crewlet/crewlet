@@ -2350,10 +2350,11 @@ type PendingStore interface {
 	// [PendingStore.MarkHarnessEnd] keeps it. A recorded answer the claim's turn took is
 	// the run's again ([RecordedAnswer.TakenAt] cleared), never one its agent took while
 	// held ([RunHold.AnswerTaken]); a claim whose answer an ending let go is not released
-	// to [StatusAnswered]. A release holding the resume ([Release.Hold]) records the
-	// completion as owed in the same write ([LaunchRecord.RefusalOwed]). False is not an
-	// error; a release to a status outside [Claimable], or a hold whose condition exceeds
-	// [MaxOwedConditionBytes], is. See the package doc, "Releasing a claim".
+	// to [StatusAnswered]. Passes the claim took whole ([PendingRun.collectsWhole]) are
+	// given back, to be announced again, by a release to running of a job no claim read.
+	// A release holding the resume ([Release.Hold]) records the completion as owed
+	// ([LaunchRecord.RefusalOwed]). False is not an error; a release to a status outside
+	// [Claimable], or a hold over [MaxOwedConditionBytes], is. See "Releasing a claim".
 	ReleaseClaim(ctx context.Context, turnID string, release Release) (bool, error)
 
 	// LiftHold clears the hold a release put on a run's resume
@@ -2541,7 +2542,9 @@ type PendingStore interface {
 	// job, [StatusResumed] under fence, and the node whose host its box is on. A
 	// running job is the waiter's to judge ([PendingStore.MarkLost]); any
 	// other claim, or a gone row, is false with no error. A zero loss.At is the
-	// store's clock.
+	// store's clock. PASSES STILL RUNNING GO WITH THEIR JOB in the same write, lost
+	// and collected: the claim publishes the launch and carries its round on, so no
+	// later collection may publish it again, nor the relaunch wait for them.
 	MarkClaimLost(ctx context.Context, turnID, launch string, loss JobLoss, fence Fence) (bool, error)
 
 	// AttachSandbox records the box and command a run is using. An attach naming a command

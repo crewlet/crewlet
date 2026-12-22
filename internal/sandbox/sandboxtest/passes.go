@@ -118,6 +118,41 @@ func testARelaunchAndADeleteWaitForThePassesCollected(t *testing.T, s sandbox.Pe
 	}
 }
 
+// PASSES A CLAIM TOOK WHOLE ARE GIVEN BACK BY A RELEASE THAT READ NO BOX, their end
+// standing, so their waiter announces the run again; never by one whose claim read
+// it, nor by a later release of a job read before, whose passes went with that read.
+func testAReleaseGivesBackPassesItsClaimDidNotRead(t *testing.T, s sandbox.PendingStore) {
+	for id, tc := range map[string]struct {
+		release []sandbox.Release
+		kept    bool
+	}{
+		"unread":            {release: []sandbox.Release{{CollectFailedAt: base}}},
+		"read":              {release: []sandbox.Release{{Collected: true}}, kept: true},
+		"answered":          {release: []sandbox.Release{{BoxAnswered: true}}, kept: true},
+		"read, then unread": {release: []sandbox.Release{{Collected: true}, {CollectFailedAt: base}}, kept: true},
+	} {
+		launch := mustLaunched(t, s, run(id))
+		mustFinishing(t, s, id, launch)
+		if won, err := s.EndPasses(t.Context(), id, launch, sandbox.PassDone, ""); err != nil || !won {
+			t.Fatalf("EndPasses %s = %v, %v", id, won, err)
+		}
+		for _, release := range tc.release {
+			claimed := mustClaim(t, s, id)
+			if p := claimed.JobPasses(); p == nil || !p.Collected {
+				t.Fatalf("%s: the claim left the passes %+v, want them taken whole", id, p)
+			}
+			to := releaseOf(claimed)
+			release.Launch, release.To, release.Fence = to.Launch, to.To, to.Fence
+			if released, err := s.ReleaseClaim(t.Context(), id, release); err != nil || !released {
+				t.Fatalf("%s: ReleaseClaim = %v, %v", id, released, err)
+			}
+		}
+		if p := mustGet(t, s, id).JobPasses(); p == nil || p.Collected != tc.kept || p.Over != sandbox.PassDone {
+			t.Errorf("%s: the release left the passes %+v, want them done, collected %v", id, p, tc.kept)
+		}
+	}
+}
+
 // A WAITING MESSAGE BRINGS THE PASSES' BOUND FORWARD, ONCE: only for a run whose
 // turn is over, never later than the bound it had, and never again for a second
 // message, or a conversation with quick writers would put its own mail off.

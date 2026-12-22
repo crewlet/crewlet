@@ -35,8 +35,9 @@ func passesEndOf(run PendingRun) (PassOutcome, string) {
 // [errPassesRunning]. Every other ending ends the passes with its own verdict
 // ([passesEndOf]); then, or once the row holds one, the passes are collected
 // ([Coordinator.collectPasses]), a box read made only off the frame (mayAsk).
-// THE ROW'S VERDICT FIRST: a verdict recorded is taken as it stands.
-func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, mayAsk bool) (PendingRun, error) {
+// THE ROW'S VERDICT FIRST: a verdict recorded is taken as it stands. fence is the
+// lease the ending is finished under.
+func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fence, mayAsk bool) (PendingRun, error) {
 	p := run.JobPasses()
 	if p.Over == "" && !run.announces() {
 		if run.Status != StatusFinishing {
@@ -59,7 +60,7 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, mayAsk boo
 	if !mayAsk {
 		return run, errAskAway
 	}
-	return c.collectPasses(ctx, run, passesAt{})
+	return c.collectPasses(ctx, run, fence, passesAt{})
 }
 
 // moveToFinishing is [PendingStore.MoveToFinishing] as a counted write: the
@@ -118,7 +119,8 @@ type passesAt struct{ pastBound, giveUp bool }
 // left, read again where the write found it moved. ONE ATTEMPT AT A TIME across
 // the fleet: the row's claim is taken under the seat's lease before the box is
 // read ([PendingStore.ClaimPasses]); an attempt that cannot is [errPassesBusy].
-func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at passesAt) (PendingRun, error) {
+func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence Fence, at passesAt,
+) (PendingRun, error) {
 	c.mu.Lock()
 	if c.passesCollecting[run.TurnID] {
 		c.mu.Unlock()
@@ -142,12 +144,11 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 	case err != nil:
 		return run, fmt.Errorf("sandbox: reading run %s to collect its harness's passes: %w", run.TurnID, err)
 	case !found || current.LaunchID != run.LaunchID || !current.passesRunning():
+		c.passesSettled(run.TurnID)
 		return current, nil
 	}
-	fence, held := c.leaseOf(current.AgentHandle)
-	if !held {
-		return current, notHeld(ctx, current.AgentHandle, current.TurnID, "collecting the run's passes")
-	}
+	// UNDER THE CALLER'S FENCE, never this node's own lease of the seat: a retired
+	// seat's runs are ended under the retirement's, which no seat host holds.
 	collector := PassCollector{ID: c.incarnation, Owner: fence.Owner, Epoch: fence.Epoch}
 	claimCtx, claimDone := c.endingCall(ctx)
 	claimed, won, err := c.pending.ClaimPasses(claimCtx, run.TurnID, current.LaunchID, collector)
@@ -176,6 +177,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 	var result Result
 	read := p.Over != PassLost
 	if read {
+		asked := c.now()
 		result, _, err = c.boxResult(ctx, run, BoxReadPasses)
 		switch {
 		case errors.Is(err, ErrBoxGone):
@@ -183,10 +185,11 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 			if collection.Over == "" {
 				collection.Over, collection.Why = PassLost, "its box was gone when they were collected"
 			}
-		case err != nil && at.giveUp:
+		case err != nil && (at.giveUp || c.passesGivenUp(run, asked, err)):
 			read = false
+			sayPassesGivenUp(ctx, run, err)
 			if collection.Over == "" {
-				collection.Over, collection.Why = PassLost, "its box's host did not answer past their bound"
+				collection.Over, collection.Why = PassLost, "its box could not be read past their bound"
 			}
 		case err != nil:
 			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
@@ -226,6 +229,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 	}
 	if won {
 		wrote = true
+		c.passesSettled(run.TurnID)
 		return written, nil
 	}
 	// THE CLAIM WAS LOST (a newer lease's collection took it): passes still
@@ -292,15 +296,23 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 		run.Status != StatusFinishing || run.Ending == nil:
 		return nil
 	}
-	if _, held := c.leaseOf(run.AgentHandle); !held {
+	fence, held := c.leaseOf(run.AgentHandle)
+	if !held {
 		return notHeld(ctx, run.AgentHandle, run.TurnID, "finishing the run once its passes ended")
 	}
-	finished, err := c.finishOnce(ctx, run, true, true)
+	finished, err := c.finishOnce(ctx, run, fence, true, true)
 	switch {
 	case !finished:
 		// ANOTHER ATTEMPT HERE IS FINISHING IT, and may have read the row
 		// before the verdict: handed back, so the announcement comes again.
 		return errEndingBusy
+	case errors.Is(err, ErrBoxHostSilent):
+		// ANNOUNCED AGAIN, by that host or, once it has left the fleet, by the
+		// launch-node watch ([Waiter.goneAfter]), until it answers or is given up
+		// ([Coordinator.passesGivenUp]): handed back, this copy would only be spent.
+		log.InfoContext(ctx, "sandbox_passes_read_waits", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"node", run.LaunchNode, "error", err.Error())
+		return nil
 	case err != nil && !errors.Is(err, errPassesRunning):
 		return fmt.Errorf("sandbox: finishing run %s once its harness's passes ended: %w", run.TurnID, err)
 	}
@@ -356,7 +368,12 @@ func (c *Coordinator) framePasses(ctx context.Context, m *Manager, run PendingRu
 	if p.Over == "" && !at.pastBound {
 		return
 	}
-	if _, err := c.collectPasses(ctx, run, at); err != nil && !errors.Is(err, errPassesBusy) {
+	fence, held := c.leaseOf(run.AgentHandle)
+	if !held {
+		_ = notHeld(ctx, run.AgentHandle, run.TurnID, "collecting the run's passes")
+		return
+	}
+	if _, err := c.collectPasses(ctx, run, fence, at); err != nil && !errors.Is(err, errPassesBusy) {
 		log.WarnContext(ctx, "sandbox_passes_uncollected", "turn_id", run.TurnID,
 			"launch_id", run.LaunchID, "error", err.Error())
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // # A harness's passes after the turn
@@ -261,6 +262,21 @@ func (r PendingRun) collectsWhole() bool {
 	}
 	return p.Over != "" || r.asksAnything() || r.JobHold().personAsked() || r.JobHold().Withdrawn != "" ||
 		r.AnsweredHeld()
+}
+
+// losePasses ends the passes the run's job still runs with the job itself, lost
+// to cause: over, and collected, since nothing will read their box. An end
+// recorded before stands.
+func (r *PendingRun) losePasses(cause LossCause) {
+	if !r.passesRunning() {
+		return
+	}
+	lost := *r.JobPasses()
+	if lost.Over == "" {
+		lost.Over, lost.Why = PassLost, textcut.Within(cause.Why(), PassWhyMax)
+	}
+	lost.Collected = true
+	r.Passes = &lost
 }
 
 // passesRunning reports whether the run's job has passes its box still runs:

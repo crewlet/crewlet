@@ -1150,6 +1150,15 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			run.Launch.CollectFailures = 0
 			run.Launch.CollectFailingSince, run.Launch.CollectFailingOn = time.Time{}, nil
 		}
+		// THE PASSES THE CLAIM TOOK WHOLE ([PendingRun.collectsWhole]) are given
+		// back where no claim of the job read its box: taken but unread, neither
+		// the passes' poll nor the job's would announce it again. Their end stands.
+		if p := run.JobPasses(); release.To == StatusRunning && p != nil && p.Collected &&
+			!release.BoxAnswered && !run.Launch.Collected {
+			given := *p
+			given.Collected = false
+			run.Passes = &given
+		}
 		// HOW ITS HARNESS ENDED, in the write that returns the row to running.
 		run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(release.HarnessEnd)
 		// WHAT THE COLLECTION LEARNED OF THE BOX HOST'S STORE
@@ -2135,6 +2144,7 @@ func (s *CoordStore) MarkClaimLost(ctx context.Context, turnID, launch string, l
 		recorded := loss
 		recorded.At = at.UTC()
 		run.Lost = &recorded
+		run.losePasses(loss.Cause)
 		return true
 	})
 	if err != nil {

@@ -370,6 +370,7 @@ func (c *Coordinator) loseWithHost(ctx context.Context, run PendingRun, cause er
 		return run, nil
 	}
 	run.Lost = &loss
+	run.losePasses(loss.Cause)
 	log.WarnContext(ctx, "sandbox_collect_lost_with_host", "turn_id", run.TurnID,
 		"agent", run.AgentHandle, "launch_id", run.LaunchID, "node", run.LaunchNode,
 		"unsettled_for_s", verdict.unsettledFor.Seconds(), "error", cause.Error(),

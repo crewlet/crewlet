@@ -409,10 +409,12 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 // A RETIRED SEAT'S RUN HAS ITS PASSES CUT (ADR-2865). The retirement reclaims
 // the box before its ending, so the ending records the passes cut, finds the
 // box gone and publishes what the answer's read found; nothing waits in
-// finishing for passes no box runs any more.
+// finishing for passes no box runs any more. All under the retirement's own
+// lease, taken only once no seat host holds the seat.
 //
 // Mutation: leave the retirement's ending out of passesStep's announcing
-// endings, and the run waits in finishing for a box that is gone.
+// endings, and the run waits in finishing for a box that is gone; claim the
+// passes under this node's own lease of the seat, and it is never ended.
 func TestARetiredSeatsRunHasItsPassesCut(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -420,8 +422,9 @@ func TestARetiredSeatsRunHasItsPassesCut(t *testing.T) {
 	inItsPasses(t, rig)
 	cut := &passesSpy{PendingStore: rig.pending}
 	rig.coordinator.pending = cut
+	rig.coordinator.lease = notLeased
 
-	if _, err := rig.coordinator.RetireSeat(ctx, sweSeat(), "swe", rigLease.Owner, rigLease.Epoch); err != nil {
+	if _, err := rig.coordinator.RetireSeat(ctx, sweSeat(), "swe", "retirement", rigLease.Epoch+1); err != nil {
 		t.Fatalf("RetireSeat: %v", err)
 	}
 	if got := cut.ended(); len(got) != 1 || got[0] != PassCut {
@@ -493,7 +496,7 @@ func TestAFrameAndAnEndingDecidedUnderItChargeAndPublishOnce(t *testing.T) {
 	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
 	rig.coordinator.pending = &endingRace{PendingStore: rig.pending, t: t}
 
-	left, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{})
+	left, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), rigLease, passesAt{})
 	if err != nil || left.Ending == nil || left.JobPasses() == nil || left.JobPasses().Collected {
 		t.Fatalf("the frame's collection left %+v, %v; want the row as the ending left it, uncollected", left, err)
 	}
@@ -558,7 +561,7 @@ func TestTwoNodesCollectingOneJobsPassesChargeAndPublishThemOnce(t *testing.T) {
 	peer := rig.peer(t)
 	rig.coordinator.pending = &peerEnding{PendingStore: rig.pending, t: t, peer: peer}
 
-	if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{}); err != nil {
+	if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), rigLease, passesAt{}); err != nil {
 		t.Fatalf("the frame's collection: %v", err)
 	}
 	rig.fireRetries()
@@ -886,7 +889,7 @@ func TestACollectionWhoseClaimWasTakenOverIsBusyAndHandsItsChargeBack(t *testing
 	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
 	rig.coordinator.pending = &claimTakenOver{PendingStore: rig.pending, t: t}
 
-	if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{}); !errors.Is(err, errPassesBusy) {
+	if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), rigLease, passesAt{}); !errors.Is(err, errPassesBusy) {
 		t.Fatalf("the collection whose claim was taken over = %v, want errPassesBusy", err)
 	}
 	got := rig.get("t1")

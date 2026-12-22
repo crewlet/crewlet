@@ -75,9 +75,19 @@ the row before it reads the box, under the seat's lease, and writes its charge
 and record only under that claim. Another collection, on this node or another,
 finds them busy and is retried; the seat's next holder takes a claim over as it
 takes a claimed run. A collection that records nothing hands back what it
-charged and published with its claim. So the job is charged and published
+charged and published with its claim. The lease is the caller's: a retirement
+ends a gone seat's runs under its own, which no seat host holds. So the job is charged and published
 once, but for a holder whose lease lapses mid-read, whose charge the next
 holder makes again, as it does an answer read's (#2872).
+
+**A box nobody can read is given up**, by the collecting node's clock: a host
+silent for the host grace, as a stop's read gives it up, any other failure after
+a running job's give-up window. The passes are then collected unread, with the
+answer's spend, a lower bound. Only the launching node announces an end, so once
+it has left the fleet for the host grace the launch-node watch announces it, a
+verdict written before it went included. A claim that took the passes whole and
+read no box gives them back with its release, and a job lost at its answer's read
+takes its passes with it in the write that records the loss.
 
 **The cap holds the passes.** Their requests are the job's, so the turn cap's
 watch counts a job in its passes as it counts a working one, and cuts them past
