@@ -405,8 +405,8 @@ func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) stri
 		// rounds. The helper bounds its join, so the wait needs no bound.
 		mark, next := q(paths.CodexHelperJoined()), q(paths.CodexThread()+".next")
 		flags += " -joined " + mark
-		named = fmt.Sprintf(`[ "$k" != yes ] || { printf '%%s\n' "$sid" > %[1]s && mv -f %[1]s %[2]s; } || exit 1
-`, next, thread)
+		named = fmt.Sprintf(`[ "$k" != yes ] || { printf '%%s\n' "$sid" > %[1]s && mv -f %[1]s %[2]s; } || { echo %[3]s >&2; exit 1; }
+`, next, thread, q("crewlet: the Codex session this run continues could not be written to "+paths.CodexThread()+", which its note helper reads"))
 		joined = fmt.Sprintf(`while [ "$k" = yes ] && [ ! -e %s ] && ! gone "$hpid"; do [ -z "$endasked" ] || endbefore; sleep 0.1; done
 `, mark)
 	}
