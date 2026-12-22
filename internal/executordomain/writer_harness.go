@@ -664,16 +664,15 @@ type harnessBasis struct {
 	versions []harnessFileVersion
 
 	// turns is the instant each turn the entries name is as of, and lost that of
-	// the files the set lost, 0 for none ([harnessPlanner.since]).
-	turns map[string]int64
-	lost  int64
+	// each file the set lost, by path ([harnessPlanner.since]).
+	turns, lost map[string]int64
 
 	// outside and web are what the set's row of the writing turn says it read.
 	outside, web bool
 }
 
 // harnessFileVersion is one file's path, the position that last wrote it, and the
-// instant it was last changed as of: a late record's take, or the record's own.
+// instant it was last changed as of: a late record's filing, or the record's own.
 type harnessFileVersion struct {
 	path    string
 	version int64
@@ -693,8 +692,8 @@ func readHarnessVersion(ctx context.Context, tx *sql.Tx, handle, harness, path s
 }
 
 func (b harnessBasis) equal(o harnessBasis) bool {
-	return b.removal == o.removal && b.outside == o.outside && b.web == o.web && b.lost == o.lost &&
-		slices.Equal(b.versions, o.versions) && maps.Equal(b.turns, o.turns)
+	return b.removal == o.removal && b.outside == o.outside && b.web == o.web &&
+		slices.Equal(b.versions, o.versions) && maps.Equal(b.turns, o.turns) && maps.Equal(b.lost, o.lost)
 }
 
 // harnessSnapshot reads a set and its basis for turn's write ("" for none's) in
@@ -762,31 +761,30 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness, turn str
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return harnessBasis{}, err
 	}
-	if b.turns, err = readHarnessTurnsAsOf(ctx, tx, handle, harness); err != nil {
+	if b.turns, err = readHarnessInstants(ctx, tx, harnessTurnsAsOfStatement, handle, harness); err != nil {
 		return harnessBasis{}, err
 	}
-	err = tx.QueryRowContext(ctx, harnessRemovalStatement, handle, harness).Scan(&b.lost)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return harnessBasis{}, err
-	}
-	return b, nil
+	b.lost, err = readHarnessInstants(ctx, tx, harnessRemovalsStatement, handle, harness)
+	return b, err
 }
 
-// readHarnessTurnsAsOf is the instant each of a set's turns is as of, by turn.
-func readHarnessTurnsAsOf(ctx context.Context, tx *sql.Tx, handle, harness string) (map[string]int64, error) {
-	rows, err := tx.QueryContext(ctx, harnessTurnsAsOfStatement, handle, harness)
+// readHarnessInstants is what statement answers of a set, an instant by its key:
+// each turn's ([harnessTurnsAsOfStatement]), or each file's the set lost and still
+// keeps one for ([harnessRemovalsStatement]).
+func readHarnessInstants(ctx context.Context, tx *sql.Tx, statement, handle, harness string) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, statement, handle, harness)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]int64{}
 	for rows.Next() {
-		var turn string
+		var key string
 		var at int64
-		if err = rows.Scan(&turn, &at); err != nil {
+		if err = rows.Scan(&key, &at); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		out[turn] = at
+		out[key] = at
 	}
 	return out, errors.Join(rows.Err(), rows.Close())
 }
@@ -1419,12 +1417,18 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 // since is [executorkeep.Since] for the file at path, nil where the turn is
 // judged in order there: it is not late, or nobody changed the file after it
 // was filed. An entry is as of the turn that wrote it, and as of the file where it
-// names none or is gone, which a row does not say of an entry.
+// names none or is gone, which a row does not say of an entry. A FILE GONE WITH NO
+// INSTANT KEPT counts as removed since: the turn was given it, or the question
+// changes nothing, and what is gone may only stay gone by a guess, never come back.
 func (p *harnessPlanner) since(path string) executorkeep.Since {
 	if p.filedAt.IsZero() {
 		return nil
 	}
-	filed, at := store.EncodeTime(p.filedAt), p.snap.basis.lost
+	filed := store.EncodeTime(p.filedAt)
+	at, kept := p.snap.basis.lost[path]
+	if !kept {
+		at = math.MaxInt64
+	}
 	f := p.stored(path)
 	if f != nil {
 		i := slices.IndexFunc(p.snap.basis.versions, func(v harnessFileVersion) bool { return v.path == path })

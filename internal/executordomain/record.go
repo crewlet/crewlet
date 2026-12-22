@@ -111,9 +111,10 @@ const harnessVersion = 16
 // files applied in order is stamped at: the op's own ([harnessVersion]) or, where
 // it writes an executable, an unloaded or a binary file or sizes one left out,
 // that field's ([harnessExecutableVersion], [harnessUnloadedVersion],
-// [harnessBinaryVersion]). A late apply's is [HarnessLateRecordVersion]. Exported for the gate that writes any of them only
-// once every node applying the log reads them all (statelog.Readers), so a
-// rolling upgrade defers none of a seat's records behind one.
+// [harnessBinaryVersion]). A late apply's is [HarnessLateRecordVersion].
+// Exported for the gate that writes any of them only once every node applying the
+// log reads them all (statelog.Readers), so a rolling upgrade defers none of a
+// seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
 	harnessBinaryVersion)
 

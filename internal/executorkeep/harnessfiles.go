@@ -135,6 +135,11 @@ const (
 	// a format of entries holds them in one file (Hermes Agent's).
 	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
 
+	// HarnessSetMaxRemovals bounds the removed files a set keeps the instant of,
+	// the oldest going first: a whole set removed twice. One without its instant
+	// counts as removed after whatever waits, so past the bound a file stays gone.
+	HarnessSetMaxRemovals = 2 * HarnessSetMaxFiles
+
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
 	// hex fits, and keys are of [ValidEntryKey]'s alphabet, which JSON writes

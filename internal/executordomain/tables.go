@@ -31,7 +31,7 @@ var ReproducibleTables = []string{
 
 	// A seat's harness files, the turn that wrote each entry, what each
 	// such turn had read, what each of a set's newest takes left out, and when
-	// it last lost a file.
+	// each file it lost went.
 	"executor_harness_files", "executor_harness_entries", "executor_harness_turns",
 	"executor_harness_left_out", "executor_harness_removals",
 

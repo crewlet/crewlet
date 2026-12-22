@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// changedSince is [Since] of a file changed since the take, each entry too, where
+// changedSince is [Since] of a file changed since the filing, each entry too, where
 // late says the turn waited, and none for one in order.
 func changedSince(late bool) Since {
 	if !late {
@@ -21,7 +21,7 @@ func changedSince(late bool) Since {
 // merge says so. An entry only the turn changed, added or removed is as the turn
 // left it, and one only another changed is theirs. In order the turn's own word
 // stands for each, as written after, and so does a late one's on an entry the
-// other changed before the take.
+// other changed before the filing.
 //
 // Mutations, each red: ask since of no entry; write an entry stored lacks; write or remove one another
 // rewrote; hold back one the turn added, or one nobody else changed; hold a turn
@@ -61,7 +61,7 @@ func TestALateChangeNeverUndoesWhatWasDoneSince(t *testing.T) {
 			before := ahead[len(ahead)-1].Key
 			if m, err := MergeStanding(f, &stored, &given, &captured, nil, func(key string) bool { return key != before }); err !=
 				nil || shown(m) != of("bmine", "ctheirs", "dmine", "emine", "ftheirs") || !m.Overtaken {
-				t.Errorf("with one entry changed before the take the file merged as %q, overtaken %v, %v; want the turn's "+
+				t.Errorf("with one entry changed before the filing the file merged as %q, overtaken %v, %v; want the turn's "+
 					"word on that one alone", shown(m), m.Overtaken, err)
 			}
 			removed := of("bgiven")

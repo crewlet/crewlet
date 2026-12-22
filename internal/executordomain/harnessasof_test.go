@@ -25,7 +25,7 @@ func asOfRows(t *testing.T, n *writeNode) map[string]asOfRow {
 	for table, statement := range map[string]string{
 		"file":    `SELECT path, as_of, written_at FROM executor_harness_files WHERE agent_handle = 'ana'`,
 		"turn":    `SELECT turn_id, as_of, at FROM executor_harness_turns WHERE agent_handle = 'ana'`,
-		"removal": `SELECT harness, as_of, 0 FROM executor_harness_removals WHERE agent_handle = 'ana'`,
+		"removal": `SELECT path, as_of, 0 FROM executor_harness_removals WHERE agent_handle = 'ana'`,
 	} {
 		err := n.db.Read(t.Context(), func(tx *sql.Tx) error {
 			rows, err := tx.QueryContext(t.Context(), statement)
@@ -269,15 +269,15 @@ func TestALineACaptureAheadWroteIsJudgedByItsOwnTurn(t *testing.T) {
 	}
 }
 
-// A PERSON'S DELETE STANDS WHERE IT CAME AFTER THE TAKE, AND ONLY THERE: a late
+// A PERSON'S DELETE STANDS WHERE IT CAME AFTER THE FILING, AND ONLY THERE: a late
 // capture that rewrote the entry is named and writes none of it, also once a
 // capture ahead of it landed on that file, emptied it or made it again. One
-// deleted before the take is written back, as in order.
+// deleted before the filing is written back, as in order.
 //
 // Mutations, each red: lower a file's instant to a late record's; date the
 // removal of a file by the record alone; make a file again without the instant
-// its set last lost one at.
-func TestAPersonsDeleteStandsOnlyAfterTheTake(t *testing.T) {
+// it was removed at.
+func TestAPersonsDeleteStandsOnlyAfterTheFiling(t *testing.T) {
 	t.Parallel()
 	base := saidLines("given", "given")
 	line := func(captured *string) executordomain.HarnessTurn {
@@ -286,7 +286,7 @@ func TestAPersonsDeleteStandsOnlyAfterTheTake(t *testing.T) {
 	for name, c := range map[string]struct {
 		whole bool    // the person deletes the file, not a's line
 		ahead *string // what a capture taken earlier left, base for none ahead
-		after string  // what the index holds where the delete came after the take
+		after string  // what the index holds where the delete came after the filing
 	}{
 		"none ahead":                      {false, base, *saidLines("", "given")},
 		"one ahead rewrote another line":  {false, saidLines("given", "ahead"), *saidLines("", "ahead")},
@@ -294,7 +294,7 @@ func TestAPersonsDeleteStandsOnlyAfterTheTake(t *testing.T) {
 		"one ahead made the file again":   {true, some(*base + "- [c](c.md) — ahead\n"), "- [c](c.md) — ahead\n"},
 	} {
 		for _, before := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, before the take %v", name, before), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s, before the filing %v", name, before), func(t *testing.T) {
 				t.Parallel()
 				n := newWriteNode(t, openExecutorLog(t), "node-a")
 				objects, _ := sessionStore(t, "k1")
@@ -339,7 +339,7 @@ func TestAPersonsDeleteStandsOnlyAfterTheTake(t *testing.T) {
 // A FILE A LATE RUN REMOVED STANDS WHERE A NEWER RUN WROTE ITS INDEX LINE, and
 // the line with it, whether the run removed the line too or its launch's index
 // had none; the file is named. It goes where the line was written before the
-// take, was not touched since, or says what the run was given.
+// filing, was not touched since, or says what the run was given.
 //
 // Mutations, each red: remove the file whatever names it; let any line of a
 // changed index hold its file; hold it for a line the run was given.
@@ -350,7 +350,7 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 	for name, c := range map[string]struct {
 		base   *string
 		since  []*string // what each newer run left of the index, in turn
-		before int       // how many of them landed before the take
+		before int       // how many of them landed before the filing
 		mine   *string   // what the late run left of the index, base for no change
 		want   string
 		stands bool
@@ -359,9 +359,9 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 			want: *saidLines("newer", "given"), stands: true},
 		"the line added since": {base: only, since: []*string{saidLines("newer", "given")}, mine: only,
 			want: *saidLines("newer", "given"), stands: true},
-		"the line rewritten before the take": {base: both, since: []*string{saidLines("newer", "given")}, before: 1,
+		"the line rewritten before the filing": {base: both, since: []*string{saidLines("newer", "given")}, before: 1,
 			mine: only, want: *only},
-		"the line rewritten before the take, another since": {base: both, since: []*string{saidLines("newer", "given"),
+		"the line rewritten before the filing, another since": {base: both, since: []*string{saidLines("newer", "given"),
 			saidLines("newer", "newer")}, before: 1, mine: only, want: *saidLines("", "newer")},
 		"another line rewritten since": {base: both, since: []*string{saidLines("given", "newer")}, mine: only,
 			want: *saidLines("", "newer")},
@@ -402,10 +402,10 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 
 // A ROW'S INSTANT IS NEVER LOWERED, AND EVERY NODE HOLDS THE SAME: a turn whose
 // second job landed in order stays as of that once its first lands late, its
-// file and what the set lost too, a late record's own rows say its take, and a
+// file and the one it removed too, a late record's own rows say its filing, and a
 // row of an in-order record keeps 0, which reads as when it was written.
 //
-// Mutations, each red: write a late record's take over a turn's, a file's or a
+// Mutations, each red: write a late record's filing over a turn's, a file's or a
 // removal's later instant; say an in-order record's own instant in the column;
 // date a late record's rows by when it lands.
 func TestARowsInstantIsNeverLoweredOnAnyNode(t *testing.T) {
@@ -433,13 +433,13 @@ func TestARowsInstantIsNeverLoweredOnAnyNode(t *testing.T) {
 	applyTurn(t, w, filedAt(turnOf(twice, index(saidLines("given", "first")), memory("y.md", some("y"), nil)), taken))
 	applyTurn(t, w, filedAt(turnOf(alone, memory("z.md", nil, some("z"))), taken))
 	after := asOfRows(t, n)
-	for _, row := range []string{"file MEMORY.md", "turn " + twice, "removal claude-code"} {
+	for _, row := range []string{"file MEMORY.md", "turn " + twice, "removal x.md"} {
 		if got, was := after[row], inOrder[row]; got.says != was.says {
 			t.Errorf("a late record moved the %s row from %+v to %+v; want when it was last changed kept", row, was, got)
 		}
 	}
 	if got := after["turn "+alone]; got.says != store.EncodeTime(taken) {
-		t.Errorf("a turn that only waited says %+v; want its take, %d", got, store.EncodeTime(taken))
+		t.Errorf("a turn that only waited says %+v; want its filing, %d", got, store.EncodeTime(taken))
 	}
 	other.drain()
 	if got := asOfRows(t, other); !maps.Equal(got, after) {

@@ -1,12 +1,14 @@
 package executordomain
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"unicode/utf8"
 
@@ -49,18 +51,23 @@ const (
 	harnessTurnAsOf = `CASE as_of WHEN 0 THEN at ELSE as_of END`
 
 	// harnessTurnsAsOfStatement is the instant each of a set's turns is as of,
-	// harnessTurnAsOfStatement one's, and harnessRemovalStatement that of the
-	// files the set lost, which putHarnessRemovalStatement raises.
+	// harnessTurnAsOfStatement one's, harnessRemovalsStatement that of each file
+	// the set lost, and harnessRemovalStatement one's, which
+	// putHarnessRemovalStatement raises and dropHarnessRemovalStatement forgets.
 	harnessTurnsAsOfStatement = `SELECT turn_id, ` + harnessTurnAsOf + ` FROM executor_harness_turns INDEXED BY ` +
 		harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ?`
 	harnessTurnAsOfStatement = `SELECT ` + harnessTurnAsOf + ` FROM executor_harness_turns INDEXED BY ` +
 		harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
-	harnessRemovalStatement = `SELECT as_of FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
+	harnessRemovalsStatement = `SELECT path, as_of FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
 		WHERE agent_handle = ? AND harness = ?`
+	harnessRemovalStatement = `SELECT as_of FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
+		WHERE agent_handle = ? AND harness = ? AND path = ?`
 	putHarnessRemovalStatement = `
-		INSERT INTO executor_harness_removals (agent_handle, harness, as_of) VALUES (?, ?, ?)
-		ON CONFLICT (agent_handle, harness) DO UPDATE SET as_of = excluded.as_of
+		INSERT INTO executor_harness_removals (agent_handle, harness, path, as_of) VALUES (?, ?, ?, ?)
+		ON CONFLICT (agent_handle, harness, path) DO UPDATE SET as_of = excluded.as_of
 		WHERE excluded.as_of > executor_harness_removals.as_of`
+	dropHarnessRemovalStatement = `DELETE FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
+		WHERE agent_handle = ? AND harness = ? AND path = ?`
 
 	// harnessFileTurnsStatement is the turns one file's entries name.
 	harnessFileTurnsStatement = `SELECT turn_id FROM executor_harness_entries INDEXED BY ` +
@@ -171,6 +178,11 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 			return w.written, err
 		}
 	}
+	if len(p.Remove) > 0 {
+		if err = w.forgetRemovals(); err != nil {
+			return w.written, err
+		}
+	}
 	for _, put := range p.Put {
 		if err = w.put(put); err != nil {
 			return w.written, err
@@ -222,8 +234,8 @@ func (w *harnessApply) file(path string) (_ harnessFileVersion, done bool, _ err
 	return v, v.version >= w.c.packed, err
 }
 
-// change is the instant this record's change is of: a late apply's take, or the
-// broker's own.
+// change is the instant this record's change is of: a late apply's filing, or
+// the broker's own.
 func (w *harnessApply) change() int64 {
 	if w.p.AsOf.IsZero() {
 		return w.c.at()
@@ -284,21 +296,64 @@ func (w *harnessApply) clearEntries(path string) error {
 	return w.exec(removeHarnessEntriesStatement, w.p.Handle, w.p.Harness, path)
 }
 
-// remove takes one file and its entries off the set, which keeps the instant the
+// remove takes one file and its entries off the set, which keeps the instant that
 // file was last changed as of: a person may have deleted an entry of it after a
 // late record that empties it was filed.
 func (w *harnessApply) remove(path string) error {
 	was, done, err := w.file(path)
-	if err != nil || done {
+	if err != nil || done || was.version == 0 {
 		return err
 	}
-	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, max(was.asOf, w.change())); err != nil {
+	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, path, max(was.asOf, w.change())); err != nil {
 		return err
 	}
 	if err = w.clearEntries(path); err != nil {
 		return err
 	}
 	return w.exec(removeHarnessFileStatement, w.p.Handle, w.p.Harness, path)
+}
+
+// forgetRemovals drops the instant of every removed file no capture can still ask
+// for, one past the operation ledger's horizon behind this record, and of each past
+// [executorkeep.HarnessSetMaxRemovals], the oldest first and of one instant the
+// first by path. BY THE RECORD'S OWN INSTANT AND NO SCAN'S ORDER, so every node
+// drops the same.
+func (w *harnessApply) forgetRemovals() error {
+	removals, err := readHarnessInstants(w.ctx, w.tx, harnessRemovalsStatement, w.p.Handle, w.p.Harness)
+	if err != nil {
+		return err
+	}
+	oldest := slices.SortedFunc(maps.Keys(removals), func(a, b string) int {
+		return cmp.Or(cmp.Compare(removals[a], removals[b]), cmp.Compare(a, b))
+	})
+	horizon := store.EncodeTime(store.DecodeTime(w.c.at()).Add(-statelog.MintHorizon))
+	for i, path := range oldest {
+		if removals[path] >= horizon && len(oldest)-i <= executorkeep.HarnessSetMaxRemovals {
+			return nil
+		}
+		if err = w.exec(dropHarnessRemovalStatement, w.p.Handle, w.p.Harness, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// madeAgain is the instant a file the set does not hold was last changed as of,
+// which its new row carries on, 0 for none. A late record that finds none cannot
+// tell a file never held from one removed it is not known when, so its row is as
+// of its landing: dated by its filing, it would let the next capture write back
+// what that removal took.
+func (w *harnessApply) madeAgain(path string) (int64, error) {
+	at, err := w.one(harnessRemovalStatement, path)
+	switch {
+	case err != nil:
+		return 0, err
+	case at != 0:
+		return at, w.exec(dropHarnessRemovalStatement, w.p.Handle, w.p.Harness, path)
+	case !w.p.AsOf.IsZero():
+		return w.c.at(), nil
+	}
+	return 0, nil
 }
 
 // put writes one file whole, replacing its entries.
@@ -308,8 +363,7 @@ func (w *harnessApply) put(f HarnessPut) error {
 		return err
 	}
 	if was.version == 0 {
-		// MADE AGAIN, perhaps, over a removal since a late record's take.
-		if was.asOf, err = w.one(harnessRemovalStatement); err != nil {
+		if was.asOf, err = w.madeAgain(f.Path); err != nil {
 			return err
 		}
 	}

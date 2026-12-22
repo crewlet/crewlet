@@ -457,8 +457,8 @@ what may be written for it, so the request says when it was filed to wait
   these too, and of a file kept whole the first change applied stands, late or
   not.
 - **The set's rows say what each was last changed as of**: a late record's
-  filing (`as_of`), any other's own broker instant, never lowered, and one instant a set
-  for the files it lost. An entry is as of the turn that wrote it, and as of its
+  filing (`as_of`), any other's own broker instant, never lowered, and one for
+  each file it lost, until that is made again. An entry is as of the turn that wrote it, and as of its
   file where it is gone or names none. So where somebody else touched the file
   after the filing, an entry that a capture ahead removed stands removed and is
   named. The filing is timed by the broker, as every record it is judged against
@@ -466,6 +466,12 @@ what may be written for it, so the request says when it was filed to wait
   are two streams, whose leaders may be two members of a cluster, and a leader
   may give way to another: what was done within the difference of their clocks may
   be judged on its other side.
+- **A removal nobody can date counts as after the filing**: a file the set lost
+  and keeps no instant of stays gone, and is named. That is one an older build
+  applied, one past the operation ledger's horizon, which nothing that still
+  waits predates, and one past the 512 a set keeps, the oldest first. A file a
+  late capture makes where nothing says when the last one went is as of its
+  landing, for the same reason.
 - **What waits stays until an upgrade ends.** A late record has a version of its
   own (`HarnessLateRecordVersion`), written once every node applying the log reads
   it. A take applied as its job ends asks the lower one, so beside an older node
