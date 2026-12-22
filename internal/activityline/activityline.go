@@ -110,6 +110,17 @@ func Call(seq int, tool string, given Redacted) []string {
 	if !strings.Contains(subject, "\n") && preview == subject {
 		return lines
 	}
+	return append(lines, Input(seq, given)...)
+}
+
+// Input is the lines of a call's whole subject, within [InputLimit]: the
+// call's own where its header holds it cut ([Call]), and by themselves where a
+// harness says what a call was given only once it is over.
+func Input(seq int, given Redacted) []string {
+	subject := string(given)
+	if subject == "" {
+		return nil
+	}
 	held := subject
 	if len(held) > InputLimit {
 		// WHOLE LINES: a line cut part way would read as all of it.
@@ -120,6 +131,7 @@ func Call(seq int, tool string, given Redacted) []string {
 			held = textcut.Within(subject, InputLimit)
 		}
 	}
+	var lines []string
 	for _, l := range strings.Split(held, "\n") {
 		lines = append(lines, tag(TagInput, seq, Took{})+" "+l)
 	}

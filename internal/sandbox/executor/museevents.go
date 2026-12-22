@@ -502,8 +502,9 @@ func (d *museEvents) flush() {
 	d.prose.Reset()
 }
 
-// started notes a call's start and adds its line. The stream carries no
-// call's input, so the line names the tool alone.
+// started notes a call's start and adds its line, which names the tool alone:
+// the stream says what a command was with its result ([museCommand]), and what
+// any other call was given nowhere.
 func (d *museEvents) started(task, tool string) {
 	d.seq++
 	if d.tasks.len() < maxPendingCalls {
@@ -520,11 +521,23 @@ func (d *museEvents) result(p musePayload) {
 		d.seq++
 		call = museCall{seq: d.seq, tool: firstNonBlank(p.Facts.ToolName, "tool")}
 	}
+	var ran museCommand
+	if call.tool == museShell && json.Unmarshal([]byte(p.Text), &ran) == nil && ran.Command != "" {
+		d.transcript.given(call.seq, call.tool, ran.Command)
+	}
 	if p.Facts.Outcome == "" || p.Facts.Outcome == "success" {
 		d.transcript.ok(call.seq, activityline.Took{})
 		return
 	}
 	d.transcript.failed(call.seq, firstNonBlank(p.Text, p.Facts.Outcome), activityline.Took{})
+}
+
+// museShell is the tool that runs a command, and museCommand what its result's
+// text says of it (measured on 1.4.25).
+const museShell = "bash"
+
+type museCommand struct {
+	Command string `json:"command"`
 }
 
 // spend adds u to the run's spend.

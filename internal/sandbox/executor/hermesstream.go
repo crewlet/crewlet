@@ -180,7 +180,7 @@ func (d *hermesEvents) Line(line []byte) {
 		d.sayWords()
 		d.seq++
 		d.calls.put(ev.CallID, d.seq)
-		d.transcript.call(d.seq, ev.Name, compactInput(ev.Input))
+		d.transcript.call(d.seq, ev.Name, kimiSubject(ev.Input))
 	case "tool_result":
 		if d.subagentAtWork(ev.CallID) {
 			interrupted, limited := hermesEnded(ev.Output)

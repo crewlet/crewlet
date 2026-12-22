@@ -318,26 +318,31 @@ func (d *agyEvents) tool(s *agyStep) {
 	}
 }
 
+// agySubject is what a builtin was given as a transcript names it: a command by
+// its CommandLine, a field no other harness has, else as [kimiSubject] reads it.
+func agySubject(params json.RawMessage) string {
+	var ran struct {
+		CommandLine string `json:"CommandLine"`
+	}
+	_ = json.Unmarshal(params, &ran)
+	return firstNonBlank(ran.CommandLine, kimiSubject(params))
+}
+
 // started notes a call's start and adds its line.
 func (d *agyEvents) started(index int, name string, params json.RawMessage) museCall {
 	d.seq++
-	tool, subject := name, compactInput(params)
+	tool, subject := name, agySubject(params)
 	var lazy struct {
 		ServerName string          `json:"ServerName"`
 		ToolName   string          `json:"ToolName"`
 		Arguments  json.RawMessage `json:"Arguments"`
 	}
-	switch {
-	case name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "":
+	if name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "" {
 		// Arguments as the model wrote them: an object, or a string (measured).
 		tool, subject = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments)
 		var written string
 		if json.Unmarshal(lazy.Arguments, &written) == nil {
 			subject = written
-		}
-	default:
-		if s := kimiSubject(params); s != "" {
-			subject = s
 		}
 	}
 	call := museCall{seq: d.seq, tool: tool}

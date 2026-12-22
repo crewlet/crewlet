@@ -398,6 +398,18 @@ func (t *transcriptLines) call(seq int, tool, subject string) {
 	}
 }
 
+// given adds what the call numbered seq was given, for a harness that says so
+// only with the call's result: its lines, and the step it is one of.
+func (t *transcriptLines) given(seq int, tool, subject string) {
+	given := activityline.Redact(subject)
+	for _, l := range activityline.Input(seq, given) {
+		t.add(l)
+	}
+	if !t.live {
+		t.steps.Call(seq, tool, given)
+	}
+}
+
 // ok adds the result of the call numbered seq, which went well.
 func (t *transcriptLines) ok(seq int, took activityline.Took) {
 	t.add(activityline.OK(seq, took))

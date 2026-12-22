@@ -19,14 +19,20 @@ import (
 // DECODED LOOSELY: a field a
 // release retyped reads as zero, and the rest still read.
 type kimiFrame struct {
-	Type   string          `json:"type"`
-	TurnID string          `json:"turn_id"`
-	Turn   kimiTurn        `json:"turn"`
-	Step   kimiStep        `json:"step"`
-	Item   kimiItem        `json:"item"`
-	Max    int64           `json:"max_context_tokens"`
-	Asked  bool            `json:"asked"`
-	Code   json.RawMessage `json:"code"`
+	Type   string   `json:"type"`
+	TurnID string   `json:"turn_id"`
+	Turn   kimiTurn `json:"turn"`
+	Step   kimiStep `json:"step"`
+	Item   kimiItem `json:"item"`
+	// ItemID and Set are an `item.updated`'s: whose it is, and what it was
+	// given.
+	ItemID string `json:"item_id"`
+	Set    struct {
+		Input json.RawMessage `json:"input"`
+	} `json:"set"`
+	Max   int64           `json:"max_context_tokens"`
+	Asked bool            `json:"asked"`
+	Code  json.RawMessage `json:"code"`
 	// Why is a `crewlet.refused` line's: why the driver's guard ended the run.
 	Why string `json:"why"`
 	// By is a `crewlet.note_kept` line's: the hook that kept a person's note
@@ -197,8 +203,9 @@ type kimiEvents struct {
 	// each, by turn.
 	steps map[string]int
 
-	// calls is each running call's place in the transcript.
-	calls peakMap[string, int]
+	// calls is each running call's place in the transcript, 0 until its line is
+	// written, and its tool.
+	calls peakMap[string, museCall]
 	seq   int
 
 	// window is the least context window a `context` frame stated.
@@ -326,6 +333,10 @@ func (d *kimiEvents) Line(line []byte) {
 	case "item.started":
 		if f.Item.Type == "tool_call" {
 			d.started(f.Item)
+		}
+	case "item.updated":
+		if _, open := d.calls.get(f.ItemID); open && len(f.Set.Input) > 0 {
+			d.given(f.ItemID, "", f.Set.Input)
 		}
 	case "item.ended":
 		d.item(f.TurnID, f.Item)
@@ -647,35 +658,39 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 	}
 }
 
-// started notes a call's start and adds its line.
+// started notes a call as the model begins to write it, before anything says
+// what it is given.
 func (d *kimiEvents) started(it kimiItem) {
-	if _, seen := d.calls.get(it.ItemID); seen {
-		return
+	if _, seen := d.calls.get(it.ItemID); !seen && d.calls.len() < maxPendingCalls {
+		d.calls.put(it.ItemID, museCall{tool: it.Name})
 	}
-	d.seq++
-	if d.calls.len() < maxPendingCalls {
-		d.calls.put(it.ItemID, d.seq)
-	}
-	d.transcript.call(d.seq, firstNonBlank(it.Name, "tool"), kimiSubject(it.Input))
 }
 
-// completed adds a call's end, its start's line first where none was read.
-func (d *kimiEvents) completed(it kimiItem) {
-	seq, ok := d.calls.get(it.ItemID)
-	if !ok {
-		d.started(it)
-		seq = d.seq
+// given adds the call id's line, once, and returns its place: with the input
+// Kimi Code states as the call starts running, or at the end of one that never
+// did.
+func (d *kimiEvents) given(id, tool string, input json.RawMessage) int {
+	call, open := d.calls.get(id)
+	if call.seq == 0 {
+		d.seq++
+		call = museCall{seq: d.seq, tool: firstNonBlank(call.tool, tool, "tool")}
+		d.transcript.call(call.seq, call.tool, kimiSubject(input))
+		if open {
+			d.calls.put(id, call)
+		}
 	}
+	return call.seq
+}
+
+// completed adds a call's end.
+func (d *kimiEvents) completed(it kimiItem) {
+	seq := d.given(it.ItemID, it.Name, it.Input)
 	d.calls.take(it.ItemID)
 	if it.Outcome != "failed" {
 		d.transcript.ok(seq, activityline.Took{})
 		return
 	}
-	var why string
-	if json.Unmarshal(it.Error, &why) != nil {
-		why = errorText(it.Error)
-	}
-	d.transcript.failed(seq, firstNonBlank(why, "failed"), activityline.Took{})
+	d.transcript.failed(seq, firstNonBlank(errorText(it.Error), "failed"), activityline.Took{})
 }
 
 // kimiSubject is a call's input as a transcript names it: the field that says

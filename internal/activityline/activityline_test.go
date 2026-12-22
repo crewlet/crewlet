@@ -92,6 +92,21 @@ func TestAnInputIsWrittenOnlyWhereThePreviewCutsIt(t *testing.T) {
 	}
 }
 
+// AN INPUT TOLD AFTER ITS CALL IS WHOLE, whatever its length: the header of a
+// call whose harness says what it was given only with its result held none of it.
+//
+// Mutation: leave out a subject a preview would hold.
+func TestAnInputByItselfIsTheWholeSubject(t *testing.T) {
+	t.Parallel()
+	if got := activityline.Input(3, "go vet ./...\ngo test ./..."); !slices.Equal(got,
+		[]string{"[input 3] go vet ./...", "[input 3] go test ./..."}) {
+		t.Errorf("a subject told after its call = %q, want each of its lines", got)
+	}
+	if got := activityline.Input(3, ""); got != nil {
+		t.Errorf("no subject = %q, want no line", got)
+	}
+}
+
 // THE INPUT IS HELD TO ITS BOUND IN WHOLE LINES, so a reader counts what was
 // not kept against the header's count rather than reading a cut line as whole.
 func TestAnInputPastItsBoundKeepsWholeLines(t *testing.T) {
