@@ -19,7 +19,8 @@ import (
 // configuration, by every leaf of its entry measured to cut it off or join it
 // (off, its tools filtered, SSE, OAuth, a sub-second connect timeout, a CA
 // path, a client certificate, an entry Hermes skips as suspicious or for its
-// cost table, a header beside the one header a row's run may send); and it
+// cost table, a header beside the one header a row's run may send), a leaf whose
+// own function a case took out of the stand-in left unasked; and it
 // records NO_PROXY and no_proxy as Hermes's env load leaves them, the managed
 // .env last, in $HOME/observed.noproxy.
 const hermesReach = `import json, os
@@ -36,8 +37,9 @@ def servers_code():
             module = importlib.import_module(place)
         except Exception:
             continue
-        if hasattr(module, "_suspicious_mcp_issues"):
-            return module._malformed_cost_table, module._suspicious_mcp_issues
+        costs, issues = (getattr(module, n, None) for n in ("_malformed_cost_table", "_suspicious_mcp_issues"))
+        if costs or issues:
+            return costs or (lambda *_: None), issues or (lambda *_: [])
     return lambda *_: None, lambda *_: []
 _malformed_cost_table, _suspicious_mcp_issues = servers_code()
 e = (load_config().get("mcp_servers") or {}).get("crewlet") or {}
