@@ -133,9 +133,9 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 		t.Fatalf("the premise: the log holds %d..%d (%v), want it to start past 1 and B's old place at %d to "+
 			"read as one on it", stats.FirstSeq, stats.LastSeq, err, d.place)
 	}
-	removed, err := s.readFloors(t.Context()).removed(days, stats.CreatedAt, stats.LastSeq)
-	if err != nil || (removed > 1) != trimmed {
-		t.Fatalf("the trim says it removed records below %d (%v), want any: %v", removed, err, trimmed)
+	gone, err := s.readFloors(t.Context()).removed(days, stats.CreatedAt, stats.LastSeq)
+	if err != nil || (gone.Below > 1) != trimmed || gone.NewestAt.IsZero() == trimmed {
+		t.Fatalf("the trim says it removed %+v (%v), want any: %v", gone, err, trimmed)
 	}
 	// NOR IS THE NODE THAT RE-ANCHORED once a trim has removed records: its rows are on
 	// the live log, so the fleet keeps one to adopt from.
@@ -193,6 +193,8 @@ func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
 // Its checkpoint counts on the deleted stream: read as a place on the new one, it lacked
 // nothing, and its reanchor served without the days a trim had removed. Only a node
 // evicted on every log and readmitted can meet that, since any other holds the trim.
+//
+// Mutation: the tick states no instant of what it removes, which the stage finds.
 func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 	t.Parallel()
 	d := stageRebuiltUsage(t, true)
@@ -370,7 +372,10 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
-	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made}
+	then, purged := made.Add(time.Hour), made.Add(2*time.Hour)
+	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made, RemovedAt: then}
+	later := earlier
+	later.RemovedAt = purged.Add(time.Hour)
 	blocked := statelog.TrimDecision{BlockedBy: statelog.TermApplied}
 	for name, tc := range map[string]struct {
 		previous coord.TrimFloor
@@ -378,20 +383,23 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		ends     statelog.LogEnds
 		created  time.Time
 		want     uint64
+		newest   time.Time
 	}{
-		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30},
+		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30, newest: purged},
 		"the log already starts there":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
 		"it is blocked":                      {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
-		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40},
-		"it purges further":                  {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60},
+		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40, newest: then},
+		"it purges further":                  {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: purged},
+		"it purges nothing as new":           {previous: later, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: later.RemovedAt},
 		"the log was rebuilt since":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 3, Last: 90}, created: made.Add(time.Hour)},
 		"the log came back shorter":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 20}, created: made},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			removed, from := nextRemoved(tc.previous, tc.decision, tc.ends, tc.created)
-			if removed != tc.want || !from.Equal(tc.created) {
-				t.Errorf("it names records removed below %d of the stream created at %s, want %d", removed, from, tc.want)
+			removed, newest, from := nextRemoved(tc.previous, tc.decision, tc.ends, tc.created, purged)
+			if removed != tc.want || !newest.Equal(tc.newest) || !from.Equal(tc.created) {
+				t.Errorf("it names records removed below %d, the newest of %s, of the stream created at %s, want %d and %s",
+					removed, newest, from, tc.want, tc.newest)
 			}
 		})
 	}

@@ -329,7 +329,7 @@ func TestADivergenceIsHandedOverWithTheFindingItWasJudgedBy(t *testing.T) {
 	h.fetch.rewrite(3, otherHistory)
 	moved := statelog.Position{Stream: at.Stream, Generation: at.Generation + 1, Seq: at.Seq}
 	inside := func() {
-		if err := h.runner.Reanchored(moved, otherHistory, otherHistory); err != nil {
+		if err := h.runner.Reanchored(statelog.Checkpoint{At: moved, KeyedTo: otherHistory, StoredAt: otherHistory}); err != nil {
 			t.Errorf("reanchor inside the verification: %v", err)
 		}
 	}
@@ -455,7 +455,7 @@ func TestAReanchorEndsTheDivergenceAndAJoinThatReplacedNothingDoesNot(t *testing
 		t.Parallel()
 		h := diverge(t)
 		at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 3}
-		if err := h.runner.Reanchored(at, live, otherHistory); err != nil {
+		if err := h.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: live, StoredAt: otherHistory}); err != nil {
 			t.Fatalf("Reanchored: %v", err)
 		}
 		if err := h.runner.StreamIdentity(); err != nil || h.runner.Diverged() {
@@ -676,7 +676,7 @@ func TestAPeersTruncationIsTheRunnersWriteFenceNotItsIdentity(t *testing.T) {
 
 	h.runner.ObserveTruncation(h.runner.Stance(), peer)
 	at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 3}
-	if err := h.runner.Reanchored(at, time.Now(), probeStoredAt(3)); err != nil {
+	if err := h.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: time.Now(), StoredAt: probeStoredAt(3)}); err != nil {
 		t.Fatalf("Reanchored: %v", err)
 	}
 	if err := h.runner.Truncated(); err != nil {
@@ -856,7 +856,7 @@ func TestATruncationReadingIsJudgedAgainstTheRowsItWasAbout(t *testing.T) {
 	// A READING FROM BEFORE A REANCHOR changes nothing after it.
 	before := h.runner.Stance()
 	at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 3}
-	if err := h.runner.Reanchored(at, time.Now(), probeStoredAt(3)); err != nil {
+	if err := h.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: time.Now(), StoredAt: probeStoredAt(3)}); err != nil {
 		t.Fatalf("Reanchored: %v", err)
 	}
 	if established, _ := h.runner.ObserveTruncation(before, peer); established ||

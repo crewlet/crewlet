@@ -144,6 +144,11 @@ type RunnerDeps struct {
 	// rows it is not.
 	Log CheckpointLog
 
+	// Removed is what the trim removed of this log, asked where the log starts past the
+	// checkpoint and holds nothing to compare it with. NIL ON A LOG THAT CLAIMS AN IDENTITY: one that lost its
+	// first records to the trim is replayed from a snapshot, whatever it held.
+	Removed RemovedOf
+
 	// Node is this node's OWN estate, where the applier keeps the verdict that
 	// the log diverged from its rows ([ErrLogDiverged]). REQUIRED, for
 	// [NodeEstate]'s reason.
@@ -246,6 +251,7 @@ type Runner struct {
 	fetch    Fetcher
 	verifier *recordseal.Verifier
 	log      CheckpointLog
+	removed  RemovedOf
 	node     NodeEstate
 	db       Estate
 	tables   tables
@@ -495,6 +501,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		fetch:     d.Fetch,
 		verifier:  d.Verifier,
 		log:       d.Log,
+		removed:   d.Removed,
 		node:      d.Node,
 		db:        d.DB,
 		tables:    t,
@@ -672,6 +679,11 @@ func (r *Runner) StreamCreatedAt() time.Time {
 func (r *Runner) KeyedTo() time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.keyedLocked()
+}
+
+// keyedLocked is [Runner.KeyedTo] under mu.
+func (r *Runner) keyedLocked() time.Time {
 	if r.foreign != nil {
 		return r.foreign.keyed
 	}
@@ -680,15 +692,16 @@ func (r *Runner) KeyedTo() time.Time {
 
 // Reanchored re-keys this runner to the stream an operator's reanchor adopted:
 // the checkpoint it committed, the creation instant the operator confirmed,
-// and storedAt, the broker's instant for the log's record there (zero where
-// none), which a diverged log is judged against from here on.
+// the broker's instant for the log's record there (zero where none), which a diverged
+// log is judged against from here on, and the newest one the rows account for.
 //
 // It clears what a re-run may not: the recreation verdict, a passed generation
 // the new one reached, an end read against the old checkpoint and a divergence
 // about its record no longer hold. CALLED WITH THE LOOP STOPPED: a running loop
 // could commit at the old generation after the reanchor's transaction. The next
 // run resumes from the committed row ([ReanchorCase]).
-func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
+func (r *Runner) Reanchored(cp Checkpoint) error {
+	at, created := cp.At, cp.KeyedTo
 	if at.Stream != r.spec.Name {
 		return fmt.Errorf("%w: a reanchor of %s named a checkpoint on %s",
 			ErrWrongStream, r.spec.Name, at.Stream)
@@ -705,8 +718,8 @@ func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
 			"generation it has not been in", r.spec.Name, at.Generation, r.cursor)
 	}
 	r.created = created
-	r.cursor, r.checkpointAt = at, storedAt
-	r.newestAt = later(r.newestAt, storedAt)
+	r.cursor, r.checkpointAt = at, cp.StoredAt
+	r.newestAt = later(r.newestAt, later(cp.StoredAt, cp.NewestAt))
 	r.reached = at
 	r.rows++
 	// The divergence's node-estate record is about the checkpoint this left;
@@ -1053,7 +1066,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *divergedLog, error) {
 	// The pair under one lock, read together or not at all.
 	r.mu.Lock()
-	at, consumed, newest, rows := r.cursor, r.checkpointAt, r.newestAt, r.rows
+	at, keyed, consumed, newest, rows := r.cursor, r.keyedLocked(), r.checkpointAt, r.newestAt, r.rows
 	r.mu.Unlock()
 	if at.Seq > 0 && consumed.IsZero() {
 		// A checkpoint naming no record (a reanchor placed it where the log held
@@ -1068,7 +1081,8 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 		}
 		return checkpointSettled, nil, nil
 	}
-	check, held, err := compareCheckpoint(ctx, r.log, Checkpoint{At: at, StoredAt: consumed, NewestAt: newest})
+	check, held, err := compareCheckpoint(ctx, r.log,
+		Checkpoint{At: at, KeyedTo: keyed, StoredAt: consumed, NewestAt: newest}, r.removed)
 	if err != nil || check != checkpointDiverged {
 		return check, nil, err
 	}
@@ -1097,14 +1111,15 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 // a reader that is not the checkpoint's runner (a reanchor deciding its case).
 // FALSE WHENEVER NOTHING CAN BE COMPARED ([checkpointSettled],
 // [checkpointUnreached]).
-func CheckpointDiverged(ctx context.Context, log CheckpointLog, cp Checkpoint) (time.Time, bool, error) {
-	check, held, err := compareCheckpoint(ctx, log, cp)
+// removed is nil on a log that claims an identity.
+func CheckpointDiverged(ctx context.Context, log CheckpointLog, cp Checkpoint, removed RemovedOf) (time.Time, bool, error) {
+	check, held, err := compareCheckpoint(ctx, log, cp, removed)
 	return held, check == checkpointDiverged, err
 }
 
 // compareCheckpoint is the one comparison of a checkpoint's record with the
 // log's record at the same sequence — see [Runner.VerifyCheckpoint].
-func compareCheckpoint(ctx context.Context, log CheckpointLog, cp Checkpoint) (
+func compareCheckpoint(ctx context.Context, log CheckpointLog, cp Checkpoint, removed RemovedOf) (
 	checkpointCheck, time.Time, error) {
 
 	if cp.At.Seq == 0 || cp.StoredAt.IsZero() {
@@ -1115,11 +1130,11 @@ func compareCheckpoint(ctx context.Context, log CheckpointLog, cp Checkpoint) (
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's ends to verify the "+
 			"record at the checkpoint %s: %w", cp.At.Stream, cp.At, err)
 	}
-	return compareRecord(ctx, log, cp, LogEnds{First: first, Last: last})
+	return compareRecord(ctx, log, cp, LogEnds{First: first, Last: last}, removed)
 }
 
 // compareRecord is [compareCheckpoint] over ends the caller already read.
-func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends LogEnds) (
+func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends LogEnds, removed RemovedOf) (
 	checkpointCheck, time.Time, error) {
 
 	at := cp.At
@@ -1130,7 +1145,13 @@ func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends L
 	case pastEnd(at.Seq, ends.Last):
 		return checkpointUnreached, time.Time{}, nil
 	case at.Seq < ends.First:
-		return checkpointSettled, time.Time{}, nil
+		// NOTHING LEFT TO COMPARE WITH, so by what the trim removed ([Removed]). Where the
+		// log still holds a record down here it is newer than any removed below it.
+		since, unseen, err := removedUnseen(ctx, removed, cp, ends.Last)
+		if err != nil || !unseen {
+			return checkpointSettled, time.Time{}, err
+		}
+		return checkpointDiverged, since, nil
 	}
 	_, _, held, ok, err := log.At(ctx, at.Seq)
 	if err != nil {

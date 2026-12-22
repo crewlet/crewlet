@@ -35,6 +35,10 @@ func TestAFloorThatLicensesPastItselfIsRefused(t *testing.T) {
 			row: coord.TrimFloor{Domain: "usage", BlockedBy: "backup_floor", Floor: 900, RemovedFrom: time.Unix(1, 0)}},
 		"records removed of no stream": {
 			row: coord.TrimFloor{Domain: "usage", TrimTo: 900, Floor: 900, Removed: 900}, refused: true},
+		"the newest record removed of some": {
+			row: coord.TrimFloor{Domain: "usage", TrimTo: 900, Floor: 900, Removed: 900, RemovedFrom: time.Unix(1, 0), RemovedAt: time.Unix(2, 0)}},
+		"the newest record removed of none": {
+			row: coord.TrimFloor{Domain: "usage", BlockedBy: "backup_floor", Floor: 900, RemovedFrom: time.Unix(1, 0), RemovedAt: time.Unix(2, 0)}, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

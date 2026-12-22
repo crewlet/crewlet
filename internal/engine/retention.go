@@ -1064,7 +1064,18 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time,
 	shared fleetInputs) (uint64, error) {
 
-	if err := r.publish(ctx, domain, generation, decision, ends, created, shared); err != nil {
+	var newest time.Time
+	if removes(decision, ends) && !domain.ClaimsIdentity() {
+		// THE LOG'S CLOCK, which stamped them: under one behind it the search ends early.
+		now, err := stream.Clock(ctx)
+		if err == nil {
+			newest, err = newestBelow(ctx, stream.Since, decision.To, now)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("find the newest record below %d: %w", decision.To, err)
+		}
+	}
+	if err := r.publish(ctx, domain, generation, decision, ends, created, newest, shared); err != nil {
 		return 0, err
 	}
 	if !removes(decision, ends) {
@@ -1115,22 +1126,57 @@ func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 	return !decision.Blocked() && decision.To > ends.First
 }
 
-// nextRemoved is the [coord.TrimFloor.Removed] a tick publishes of the stream created
-// at created: what this tick purges, or what an earlier one did of the same stream,
-// unless that stands past the log's end, which came back shorter since ([nextFloor]).
-// The stream is named also where nothing was removed.
+// newestBelow is the broker's instant of the newest record held below to, zero where
+// there is none ([coord.TrimFloor.RemovedAt]): the last one a tick removes.
+//
+// BY INSTANT, to the microsecond a checkpoint keeps ([statelog.Removed.Newer]): on a log
+// that keeps one record a subject the sequence below to may hold nothing. Each step
+// halves what lies between a record found and now, so a year takes 45 reads. What it
+// answers is always a record's own instant: too old a one, should two leaders' clocks
+// disagree, finds less missing and never what is not.
+func newestBelow(ctx context.Context, since func(context.Context, time.Time) (uint64, time.Time, bool, error),
+	to uint64, now time.Time) (time.Time, error) {
+
+	seq, newest, ok, err := since(ctx, time.Unix(0, 0).UTC())
+	if err != nil || !ok || seq >= to {
+		return time.Time{}, err
+	}
+	for now.Sub(newest) > time.Microsecond {
+		mid := newest.Add(now.Sub(newest) / 2)
+		seq, at, ok, err := since(ctx, mid)
+		switch {
+		case err != nil:
+			return time.Time{}, err
+		case ok && seq < to && !at.Before(mid):
+			newest = at
+		default:
+			now = mid
+		}
+	}
+	return newest.UTC(), nil
+}
+
+// nextRemoved is what a tick publishes of the stream created at created
+// ([coord.TrimFloor.Removed]), newest being the newest record it purges: that, or what
+// an earlier tick did of the same stream, unless that stands past the log's end, which
+// came back shorter since ([nextFloor]). The stream is named also where nothing was
+// removed.
 func nextRemoved(previous coord.TrimFloor, decision statelog.TrimDecision, ends statelog.LogEnds,
-	created time.Time) (uint64, time.Time) {
+	created, newest time.Time) (uint64, time.Time, time.Time) {
 
 	var removed uint64
+	var at time.Time
 	if statelog.IdentityOf(previous.RemovedFrom, created, true) == statelog.StreamSame &&
 		previous.Removed <= ends.Last+1 {
-		removed = previous.Removed
+		removed, at = previous.Removed, previous.RemovedAt
 	}
 	if removes(decision, ends) {
 		removed = max(removed, decision.To)
+		if newest.After(at) {
+			at = newest
+		}
 	}
-	return removed, created.UTC()
+	return removed, at, created.UTC()
 }
 
 // publish writes what this tick concluded.
@@ -1143,7 +1189,7 @@ func nextRemoved(previous coord.TrimFloor, decision statelog.TrimDecision, ends 
 // even once a week, which is the bug the field exists to close. The floor is
 // the other, and it is carried for the reason [nextFloor] gives.
 func (r *retention) publish(ctx context.Context, domain statelog.Domain, generation uint32,
-	decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time, shared fleetInputs) error {
+	decision statelog.TrimDecision, ends statelog.LogEnds, created, newest time.Time, shared fleetInputs) error {
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
@@ -1160,7 +1206,7 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 		At:         shared.at,
 		By:         r.nodeID,
 	}
-	row.Removed, row.RemovedFrom = nextRemoved(previous, decision, ends, created)
+	row.Removed, row.RemovedAt, row.RemovedFrom = nextRemoved(previous, decision, ends, created, newest)
 	for _, t := range decision.Terms {
 		row.Terms = append(row.Terms, coord.TrimTerm{
 			Name: string(t.Name), Seq: t.Seq, Known: t.Known,

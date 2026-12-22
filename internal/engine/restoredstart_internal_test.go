@@ -420,6 +420,27 @@ func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
 	}
 }
 
+// trimBelow removes running's records below to as a tick does, whatever its terms permit.
+func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
+	t.Helper()
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read %s: %v", running.spec.Name, err)
+	}
+	name, at := running.domain.Name(), running.runner.Committed()
+	was, _, err := back.Fleet.Floor(t.Context(), name)
+	if err != nil {
+		t.Fatalf("read %s's floor: %v", name, err)
+	}
+	r := &retention{fleet: back.Fleet, nodeID: "node-trim"}
+	if first, err := r.apply(t.Context(), running.log, running.domain, at.Generation, statelog.TrimDecision{
+		To: to, Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
+	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt,
+		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
+		t.Fatalf("trim %s below %d: %d, %v", name, to, first, err)
+	}
+}
+
 // ROWS THAT LACK WHAT A TRIM REMOVED OF A RESTORED LOG SAY SO. A node away while a log
 // was restored, written and trimmed again finds nothing of it at its checkpoint, and
 // what its reanchor would follow the log from is what the trim left: it asks a peer for a
@@ -459,24 +480,9 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	}
 
 	// THE TRIM, its row before its purge, past the first two records since.
-	stats, err := running.log.Stats(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
 	// NOT BESIDE THE NODE'S OWN DUTY, whose tick would put back the row it had read.
 	quietRetention(t, a)
-	row, _, err := back.Fleet.Floor(t.Context(), vectors)
-	if err != nil {
-		t.Fatal(err)
-	}
-	to := d.since[vectors] + 2
-	row.Floor, row.Removed, row.RemovedFrom = max(row.Floor, to), to, stats.CreatedAt.UTC()
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
-		t.Fatalf("publish the trim's row: %v", err)
-	}
-	if err := running.log.Purge(t.Context(), to); err != nil {
-		t.Fatalf("trim the vectors: %v", err)
-	}
+	trimBelow(t, back, running, d.since[vectors]+2)
 	waitUntil(t, 10*time.Second, "node A to say what its rows lack", beat)
 	select {
 	case <-asked:
@@ -489,6 +495,88 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	}
 	quietHeartbeat(s)
 	reanchorForced(t, a, running)
+}
+
+// A LOG RESTORED, WRITTEN PAST A NODE'S ROWS AND TRIMMED PAST THEM AGAIN IS STILL
+// ANOTHER HISTORY, though it holds no record of it down there any more: it starts one past
+// the checkpoint, as a log does whose trim removed only what the node had consumed. By the
+// newest record removed the two are told apart, at the node and for a copy of its rows.
+//
+// Mutations: the runner asks nothing of the trim, and the node goes on serving without
+// the records; the copy is not held to it, and a new node adopts the same hole.
+func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
+	t.Parallel()
+	vectors := search.Domain{}.Name()
+	for name, restored := range map[string]bool{"restored": true, "never restored": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredOwnLogs(t, restored, true, false)
+			b, back := bootNode(t, &d.b, d.cfg)
+			quietRetention(t, b)
+			trimBelow(t, back, b.core.Load().log.Domain(vectors), d.checkpoint[vectors]+1)
+			b.Stop(context.Background())
+			back.Close(context.Background())
+
+			a, back := bootNode(t, &d.a, d.cfg)
+			quietRetention(t, a)
+			s := a.core.Load().log
+			quietHeartbeat(s)
+			running := s.Domain(vectors)
+			stats, err := running.log.Stats(t.Context())
+			if err != nil || stats.FirstSeq != d.checkpoint[vectors]+1 {
+				t.Fatalf("the premise: the vectors start at %d (%v), want one past node A's checkpoint at %d",
+					stats.FirstSeq, err, d.checkpoint[vectors])
+			}
+			copied := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}
+			for _, l := range s.running() {
+				cp, _, err := statelog.CheckpointOf(t.Context(), s.estate(), l.spec.Name)
+				if err != nil {
+					t.Fatalf("read %s's checkpoint: %v", l.spec.Name, err)
+				}
+				copied.Domains[l.domain.Name()] = statelog.DomainPosition{Stream: cp.At.Stream, Generation: cp.At.Generation,
+					Seq: cp.At.Seq, StreamCreatedAt: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt}
+			}
+			if !restored {
+				if _, err := running.runner.VerifyCheckpoint(t.Context()); err != nil || running.runner.StreamIdentity() != nil {
+					t.Fatalf("on a log nobody restored its rows are %v (%v)", running.runner.StreamIdentity(), err)
+				}
+				waitUntil(t, 10*time.Second, "node A to follow the vectors to their end", func() bool {
+					at := running.runner.Committed()
+					return at.Generation == 0 && at.Seq == stats.LastSeq
+				})
+				if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); refused != nil || unread != nil {
+					t.Fatalf("a copy of its rows is refused: %v, %v", refused, unread)
+				}
+				return
+			}
+			waitUntil(t, 10*time.Second, "node A to say what its rows lack", func() bool {
+				s.publishPositions(t.Context())
+				return running.runner.StreamIdentity() != nil && running.lacksSince.Load()
+			})
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || !slices.Contains(need.behind, vectors) {
+				t.Fatalf("a join finds %v behind (%v), want %s among them", need.behind, err, vectors)
+			}
+			if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); unread != nil ||
+				!errors.Is(refused, statelog.ErrCopyUnusable) || !strings.HasPrefix(refused.Error(), vectors) {
+				t.Fatalf("a copy of its rows is weighed as %v (%v), want it refused by its vectors", refused, unread)
+			}
+
+			// THE OPERATOR'S WORD HOLDS: what it went on without is not found missing again.
+			reanchorForced(t, a, running)
+			gone, err := s.removedOf(running.domain)(t.Context(), stats.CreatedAt, stats.LastSeq)
+			if err != nil || gone.NewestAt.IsZero() {
+				t.Fatalf("the trim says it removed %+v (%v), want the newest record it did", gone, err)
+			}
+			cp, _, err := statelog.CheckpointOf(t.Context(), s.estate(), running.spec.Name)
+			if err != nil || cp.At.Generation != 1 || gone.Newer(cp.NewestAt) {
+				t.Fatalf("re-anchored, the rows stand at %+v (%v), want them past a record of %s", cp, err, gone.NewestAt)
+			}
+			waitUntil(t, 10*time.Second, "node A to follow the vectors to their end", func() bool {
+				at := running.runner.Committed()
+				return running.runner.StreamIdentity() == nil && at.Generation == 1 && at.Seq == stats.LastSeq
+			})
+		})
+	}
 }
 
 // WHAT A TRIM REMOVED OF A STREAM is what its row says of that very stream, never the
@@ -522,8 +610,8 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 				}
 			}
 			read := (&stateLog{fleet: fleet}).readFloors(t.Context())
-			if below, err := read.removed(days.Name(), made, tc.last); err != nil || below != tc.below {
-				t.Errorf("removed below %d (%v), want %d", below, err, tc.below)
+			if gone, err := read.removed(days.Name(), made, tc.last); err != nil || gone.Below != tc.below {
+				t.Errorf("removed below %d (%v), want %d", gone.Below, err, tc.below)
 			}
 			if reach, err := read.reach(days, 0, made, tc.last); err != nil || reach != tc.below {
 				t.Errorf("a copy is held to %d (%v), want %d", reach, err, tc.below)
@@ -531,6 +619,15 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		})
 	}
 	unread := (&stateLog{fleet: &oneFloorUnread{fleetRegister: coordmem.NewFleet(), domain: days.Name()}}).readFloors(t.Context())
+	// WHO COMPARES ROWS WITH THE LOG goes on without it, or an applier applied nothing
+	// until somebody removed the row.
+	s := &stateLog{fleet: &oneFloorUnread{fleetRegister: coordmem.NewFleet(), domain: days.Name()}}
+	if gone, err := s.removedOf(days)(t.Context(), made, 100); err != nil || gone != (statelog.Removed{}) {
+		t.Errorf("under a row nobody could read the rows are compared with %+v (%v), want nothing", gone, err)
+	}
+	if s.removedOf(worklet.Domain{}) != nil {
+		t.Error("a log that claims an identity is compared by what the trim removed")
+	}
 	if _, err := unread.reach(days, 0, made, 100); !errors.Is(err, coord.ErrFloorUnreadable) {
 		t.Errorf("a copy was weighed against a row nobody could read (%v)", err)
 	}

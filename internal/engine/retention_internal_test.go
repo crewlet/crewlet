@@ -186,7 +186,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	}
 	first := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
-	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: first, previous: map[string]coord.TrimFloor{},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -206,7 +206,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	// THE DUTY MOVES to another node three hours later.
 	later := first.Add(3 * time.Hour)
 	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b"})
-	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, fleetInputs{
+	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: later, previous: map[string]coord.TrimFloor{"tracker": published[0]},
 	}); err != nil {
 		t.Fatalf("publish from the new holder: %v", err)
@@ -259,7 +259,7 @@ func TestABlockedTrimIsSaidWhenItStartsChangesAndEnds(t *testing.T) {
 		for _, f := range published {
 			previous[f.Domain] = f
 		}
-		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, logMade, fleetInputs{
+		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{
 			at: at, previous: previous}); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
@@ -339,7 +339,7 @@ func TestATrimThatAdvancesClearsItsBlockedClock(t *testing.T) {
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermBackupFloor, Seq: 900, Known: true}},
 	}
-	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, logMade, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: first.Add(time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -370,7 +370,7 @@ func TestATrimThatAdvancedAndBlockedAgainStartsANewClock(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, logMade, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
+	}, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	published, _ := fleetFloors(ctx, r.fleet)
@@ -395,7 +395,7 @@ func TestABlockedTrimsClockSurvivesTheTermChangingUnderIt(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, logMade, fleetInputs{
+	}, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: first.Add(9 * time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -490,7 +490,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: 900, Known: true}},
-	}, statelog.LogEnds{First: 1}, logMade, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
+	}, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
 		t.Fatalf("publish the advance: %v", err)
 	}
 	advanced, err := fleetFloors(ctx, r.fleet)
@@ -500,7 +500,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-	}, statelog.LogEnds{First: 1}, logMade, fleetInputs{
+	}, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{
 		at: now.Add(statelog.TrimInterval), previous: map[string]coord.TrimFloor{"tracker": advanced[0]},
 	}); err != nil {
 		t.Fatalf("publish the block: %v", err)
@@ -524,6 +524,63 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 // fleetRegister is [coord.Fleet] under a name that does not collide with the
 // interface's own Fleet method, so a wrapper can embed it.
 type fleetRegister = coord.Fleet
+
+// THE NEWEST RECORD A TICK REMOVES IS FOUND TO THE MICROSECOND, whatever gaps stand
+// between it and where the tick stops, and is always a record's own instant.
+//
+// Mutations: stop a second short, and the last of a burst is missed; take an answer from
+// past the trim's end, and rows that hold everything read as another history's.
+func TestTheNewestRecordATickRemovesIsFound(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)
+	type stored struct {
+		seq uint64
+		at  time.Duration
+	}
+	const day = 24 * time.Hour
+	for name, tc := range map[string]struct {
+		held []stored
+		to   uint64
+		want time.Duration
+		none bool
+	}{
+		"the record right below":   {held: []stored{{1, 0}, {5, day}, {9, 3 * day}, {10, 4 * day}}, to: 10, want: 3 * day},
+		"a gap right below":        {held: []stored{{1, 0}, {5, day}, {20, 4 * day}}, to: 10, want: day},
+		"the last of a burst":      {held: []stored{{1, 0}, {5, day}, {6, day + time.Microsecond}, {7, day + 3*time.Microsecond}, {8, day + 9*time.Microsecond}}, to: 8, want: day + 3*time.Microsecond},
+		"the first alone":          {held: []stored{{1, 0}, {5, day}}, to: 2, want: 0},
+		"everything the log holds": {held: []stored{{1, 0}, {5, day}}, to: 6, want: day},
+		"nothing below":            {held: []stored{{5, day}}, to: 5, none: true},
+		"an empty log":             {to: 5, none: true},
+		"one a slower leader's clock put before the one below it": {held: []stored{{1, 0}, {5, 2 * day}, {6, day}, {9, 4 * day}}, to: 9, want: 2 * day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			since := func(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+				asked++
+				for _, r := range tc.held {
+					if stored := base.Add(r.at); !stored.Before(at) { //fixedwait:stated the instants the case gives its records
+						return r.seq, stored, true, nil
+					}
+				}
+				return 0, time.Time{}, false, nil
+			}
+			got, err := newestBelow(t.Context(), since, tc.to, base.Add(365*day))
+			if err != nil || got.IsZero() != tc.none || !tc.none && !got.Equal(base.Add(tc.want)) {
+				t.Errorf("the newest record below %d is of %s (%v), want %s", tc.to, got, err, base.Add(tc.want))
+			}
+			if asked > 50 {
+				t.Errorf("a year's log took %d reads, want at most 50", asked)
+			}
+		})
+	}
+	down := errors.New("the leader did not answer")
+	if _, err := newestBelow(t.Context(), func(context.Context, time.Time) (uint64, time.Time, bool, error) {
+		return 0, time.Time{}, false, down
+	}, 5, base); !errors.Is(err, down) {
+		t.Errorf("a log that could not be read answered %v, want the tick told", err)
+	}
+}
 
 // logMade is when the log of a case that publishes a row by hand was created: every row
 // names its stream.
