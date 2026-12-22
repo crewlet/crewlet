@@ -208,12 +208,13 @@ func (d *meetDesk) Answer(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.U
 // engine's answer of no meet is a refusal the run is told as not ready: each
 // seat named with what it could do or why it cannot, and the caller's two
 // ways on (meet those who can and post for the rest, or write the question
-// where it would be written and say it is open to a meet). A meet that started
-// answers its id and every seat's answer.
+// where it would be written), never a mark for its reader to obey: whoever
+// reads the question weighs meeting itself. A meet that started answers its id
+// and every seat's answer.
 //
 // Mutation: answer a call with no meet as started (refused-as-started), drop a
-// seat from the refusal, or lose the first message's asks_answer, and this goes
-// red.
+// seat from the refusal, lose the first message's asks_answer, or ask the
+// caller to mark its question open to a meet, and this goes red.
 func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -227,6 +228,9 @@ func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.
 	if tools.RefusalOf(got) != tools.RefusalNotReady || !strings.Contains(got.Output, "agent-ceo, whom you need, "+
 		"cannot join: "+builtin.ReasonSaid(meet.ReasonAtCapacity)) || !strings.Contains(got.Output, builtin.MeetFallback) {
 		t.Errorf("a call nobody needed could join answered %v %q", tools.RefusalOf(got), got.Output)
+	}
+	if strings.Contains(got.Output, "open to a meet") {
+		t.Errorf("the refusal asks the caller to mark its question for its reader: %q", got.Output)
 	}
 	if desk.called == nil || len(desk.called.Colleagues) != 1 || !desk.called.Colleagues[0].Needed ||
 		desk.called.Summary != "settle the release date" || !desk.called.AsksAnswer {

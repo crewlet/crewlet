@@ -513,8 +513,7 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 // (internal/agent/prompts' meet section), each with a person's alternative.
 const MeetFallback = "Either meet those who can, and afterwards post the outcome where the work lives for " +
 	"whoever missed it, with what is still needed from them; or write your question where you would without " +
-	"a meet (the work item, the change, the page, or chat where it belongs to none) and say it is open to a " +
-	"meet."
+	"a meet (the work item, the change, the page, or chat where it belongs to none)."
 
 // meetCalledAnswer is a started meet's answer.
 type meetCalledAnswer struct {

@@ -19,7 +19,7 @@ An agent's executor run calls a meet with `call_meet`: the colleagues (up to sev
 **If everyone needed can join, the meet has started when the call returns.** Nobody confirms or accepts. **If someone needed cannot, nothing starts and the engine keeps nothing**: no waiting meet, no queued message, no timer. The answer names every seat's answer and the caller's two ways on:
 
 - meet those who can, then post the outcome where the work lives for whoever missed it, with what is still needed from them;
-- write the question where it would be written without a meet (the work item, the change, the page, or chat where it belongs to none) and say it is open to a meet.
+- write the question where it would be written without a meet (the work item, the change, the page, or chat where it belongs to none).
 
 An agent that reads a question marked open to a meet calls the meet before it answers in writing, and answers in writing as far as it can where that cannot start either. The exchange ends live or in writing, whichever comes first, so an agent that stays busy for days blocks nobody.
 
