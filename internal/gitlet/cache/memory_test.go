@@ -1443,9 +1443,14 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 	// THE DEFAULT IS A READ SLOT'S, NOT A CORE'S: eight cores held to two
 	// git processes run two slots' transfers, though the memory backs more.
 	few := keepsOf(gitletNode(false, 8, config.ObjectBackendNATS), 2)
-	if got, want := lanesOf(t, 2, 16<<30, few), defaultRule(2, 16<<30, few); got != 8 || want != 8 {
+	lanes, err := gitproc.SizeLanes(gitproc.Options{MaxProcesses: 2, Cores: 8, ReadMemory: nodememory.Fixed(16 << 30),
+		Reserve: func(memory int64, _ int) int64 { return few(memory) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := defaultRule(2, 16<<30, few); lanes.Transfers != 8 || want != 8 {
 		t.Errorf("8 cores and 16 GiB at a gitlet.max_processes of 2 run %d transfers, and the rule the reference "+
-			"prints gives %d, not 8", got, want)
+			"prints gives %d, not 8", lanes.Transfers, want)
 	}
 	// THE NODES THE PAGES SIZE A LARGE REPOSITORY BY, more memory a core than its
 	// shape's, so the background budget is most of what they keep.
