@@ -464,9 +464,12 @@ func claimOwner(c *corev1.PersistentVolumeClaim) types.UID {
 // waits until all are gone, once mine owns it: an earlier launch of the turn
 // may still work in the home from the node its seat left, and a volume one
 // cluster node holds is mounted by every pod there. A pod of a newer lease,
-// which comes to own the claim, is never ended: the home is that launch's. One
-// still there past the take's wait ([kubeClaimTakeWait]), which bounds the
-// whole, leaves the home unreachable.
+// which comes to own the claim, is never ended: the home is that launch's. ONLY
+// THE TAKER'S OWN TURN'S LEASES are told apart: any other turn's pod is one
+// whose keep let the home go, whatever lease it names, since a seat that lost
+// its coordination store counts its leases from one again. One still there past
+// the take's wait ([kubeClaimTakeWait]), which bounds the whole, leaves the
+// home unreachable.
 func (k *KubeBoxes) endOthersOn(ctx context.Context, home *kubeHome, claim, mine string, taker homeTaker) error {
 	bounded, stop := context.WithTimeout(ctx, k.homeWaits.take)
 	defer stop()
@@ -486,7 +489,7 @@ func (k *KubeBoxes) endOthersOn(ctx context.Context, home *kubeHome, claim, mine
 		if p.Name == mine || p.Annotations[kubeAnnotateClaim] != claim || podStopped(p) {
 			continue
 		}
-		if taker.epoch > 0 && epochOf(p) > taker.epoch {
+		if p.Annotations[kubeAnnotateTurn] == taker.turn && taker.epoch > 0 && epochOf(p) > taker.epoch {
 			return homeTakenMeanwhile{fmt.Errorf("sandbox: the kept home's claim %s is taken by box %s, "+
 				"launched under a newer lease of the seat", claim, p.Name)}
 		}

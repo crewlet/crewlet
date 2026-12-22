@@ -693,7 +693,7 @@ func TestAKeptHomeGoesToTheNewestLeasesLaunch(t *testing.T) {
 		f.cluster.Add(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: kubeNamespace,
 			Labels: map[string]string{"app.kubernetes.io/managed-by": "crewlet",
 				"app.kubernetes.io/component": "box", "crewlet.ai/box-for": "run"},
-			Annotations: map[string]string{"crewlet.ai/box-claim": claim, epoch: lease}}})
+			Annotations: map[string]string{"crewlet.ai/box-claim": claim, "crewlet.ai/box-turn": "t2", epoch: lease}}})
 		p, _ := f.cluster.Pod(name)
 		return &p
 	}
@@ -788,10 +788,11 @@ func TestAKeptHomeGoesToTheNewestLeasesLaunch(t *testing.T) {
 
 // A HOME KEPT AGAIN NAMES NO LEASE, so its next turn's take is judged by its own
 // launches alone: a seat whose coordination store was lost counts its leases
-// from one again.
+// from one again. The last turn's pod may still be ending as the next one takes
+// the home: it is waited for, never read as a newer launch.
 //
-// Mutation: leave the last taker's epoch on a kept claim, or name none on its
-// taker's pod, and this goes red.
+// Mutation: leave the last taker's epoch on a kept claim, name none on its
+// taker's pod, or tell any turn's pod by its lease, and this goes red.
 func TestAHomeKeptAgainNamesNoLease(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
@@ -814,6 +815,7 @@ func TestAHomeKeptAgainNamesNoLease(t *testing.T) {
 	if p, _ := f.cluster.Pod(box.ID()); p.Annotations[epoch] != "9" {
 		t.Errorf("its taker's pod names lease %q, want 9", p.Annotations[epoch])
 	}
+	f.cluster.SetPod(box.ID(), func(p *corev1.Pod) { p.Finalizers = []string{"test/held"} })
 	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -825,6 +827,26 @@ func TestAHomeKeptAgainNamesNoLease(t *testing.T) {
 	}
 	if c, _ := f.cluster.Claim(claim); c.Annotations[epoch] != "" {
 		t.Errorf("the home kept again names lease %q, want none", c.Annotations[epoch])
+	}
+	records, err := homes.KeptRecords().List(t.Context())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("the kept home's records = %+v, %v; want its one", records, err)
+	}
+	if lost, err := homes.KeptRecords().Take(t.Context(), box.ID(), "t2", "t3"); err != nil || lost != "" {
+		t.Fatalf("the next turn's take = %q, %v; want it won", lost, err)
+	}
+	if p, there := f.cluster.Pod(box.ID()); !there || p.DeletionTimestamp == nil {
+		t.Fatalf("the last turn's pod is there %v; want it still ending", there)
+	}
+	onceWatchedAgain(f, f.cluster.Release) // IT GOES ONCE WAITED FOR, never before
+	next := conversing("t3")
+	next.SeatEpoch = 1
+	has, _, err := homes.TakeBox(t.Context(), records[0], next)
+	if err != nil {
+		t.Fatalf("the next turn's take under lease 1 = %v; want the home, its last pod gone", err)
+	}
+	if got := run(t, has, "cat notes.txt"); got != "kept" {
+		t.Errorf("the home taken again holds %q, want what was kept", got)
 	}
 }
 
