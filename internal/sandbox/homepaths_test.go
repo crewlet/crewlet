@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -125,4 +126,52 @@ func TestALaunchHandsItsJobThePathsInTheBoxItGot(t *testing.T) {
 		started := rig.runner.Started()
 		handed(t, started[len(started)-1].Env)
 	})
+}
+
+// AN ABSOLUTE PATH LIES IN THE WORKSPACE HOWEVER ITS HOME IS SPELLED: as the box
+// writes it and, on a direct box, as the links its home is reached through
+// resolve, which is what a harness's own directory reads as. A sibling whose
+// name the workspace's opens lies outside it, and so does a path above it.
+//
+// Mutations, each red: take a path by its prefix alone; read the home as
+// written alone; resolve this host's links for another box.
+func TestAnAbsolutePathLiesInTheWorkspaceHoweverItsHomeIsSpelled(t *testing.T) {
+	t.Parallel()
+	state, link := filepath.Join(t.TempDir(), "state"), filepath.Join(t.TempDir(), "link")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	local, err := NewLocal(LocalOptions{Placement: Direct, StateDir: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := mustCreate(t, local, Spec{})
+	written := Workspace(direct.Home())
+	resolved, err := filepath.EvalSymlinks(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved == written {
+		t.Fatalf("the premise: the box's home %s is reached through a link", written)
+	}
+	for _, tc := range []struct {
+		box     Sandbox
+		p, want string
+	}{
+		{direct, written + "/web/dist", "web/dist"},
+		{direct, resolved + "/web/../web/dist/", "web/dist"},
+		{direct, resolved, "."},
+		{direct, written + "-old/web", ""},
+		{direct, resolved + "-old/web", ""},
+		{direct, filepath.Dir(resolved), ""},
+		{struct{ Sandbox }{direct}, written + "/web", "web"},
+		{struct{ Sandbox }{direct}, resolved + "/web", ""},
+	} {
+		if got, inside := InWorkspace(tc.box, tc.p); got != tc.want || inside != (tc.want != "") {
+			t.Errorf("%s lies in the workspace at %q (%t), want %q", tc.p, got, inside, tc.want)
+		}
+	}
 }

@@ -195,19 +195,19 @@ func fill(paths []string) {
 // is changed with.
 func TestTheCloneRecipesAreTheirShapes(t *testing.T) {
 	t.Parallel()
-	coding := `( cd "$CREWLET_WORKSPACE" || exit 1
+	coding := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
   git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet -B 'seats/swe/ENG-7' '` + cloneBase + `'
 fi )`
-	empty := `( cd "$CREWLET_WORKSPACE" || exit 1
+	empty := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
   git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' symbolic-ref HEAD 'refs/heads/seats/swe/ENG-7'
 fi )`
-	single := `( cd "$CREWLET_WORKSPACE" || exit 1
+	single := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
   git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "$CREWLET_GIT_URL"/'web.git' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --depth=1 --filter=blob:none origin '` + cloneBase + `' &&
@@ -248,8 +248,8 @@ fi )`
 // a second one is the first's sibling, where a later launch looks for it. A
 // workspace that is gone fails the step rather than cloning where it stands.
 //
-// Mutations: drop the recipes' step into the workspace, and all three are red;
-// leave its path unquoted, and the first is.
+// Mutations, each red: drop the recipes' step into the workspace; leave its path
+// unquoted; go on where the variable is empty.
 func TestARunInACheckoutClonesBesideIt(t *testing.T) {
 	t.Parallel()
 	stub := gittest.Fake(t, "git version 2.56.0", `while [ "$1" = -c ]; do shift 2; done
@@ -279,8 +279,10 @@ exit 0`)
 			t.Fatalf("cloning %s: %v", repo, err)
 		}
 	}
-	if err := clone("api", filepath.Join(work, "gone")); err == nil {
-		t.Error("a clone with no workspace to go to succeeded")
+	for _, none := range []string{filepath.Join(work, "gone"), ""} {
+		if err := clone("api", none); err == nil {
+			t.Errorf("a clone with the workspace %q succeeded", none)
+		}
 	}
 	for dir, want := range map[string][]string{work: {"api", "web"}, web: {".git"}} {
 		entries, err := os.ReadDir(dir)

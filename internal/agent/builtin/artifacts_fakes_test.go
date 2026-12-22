@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -507,8 +508,11 @@ func (b *fakeBox) Files(_ context.Context, dir string, max int) ([]string, error
 	return out, nil
 }
 
-// Workspace is where the box's files are.
-func (*fakeBox) Workspace() string { return "/home/user/workspace" }
+// InWorkspace answers for a box whose workspace is /home/user/workspace.
+func (*fakeBox) InWorkspace(p string) (string, bool) {
+	rel, err := filepath.Rel("/home/user/workspace", p)
+	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
 
 // Open streams a file, and refuses a path that names none as the engine's box
 // does: as one that is no regular file.

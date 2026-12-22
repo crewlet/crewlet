@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -41,6 +42,25 @@ const WorkspaceVar = "CREWLET_WORKSPACE"
 
 // Workspace is the absolute path of the workspace of a box whose home is home.
 func Workspace(home string) string { return home + "/" + WorkspaceSubdir }
+
+// InWorkspace is the absolute path p in box relative to box's workspace, and
+// whether it lies there: under the workspace as it is written ([Workspace]) or,
+// on a direct box, whose files this process sees, as its links resolve, since a
+// harness's own directory reads so where its home is reached through a link.
+func InWorkspace(box Sandbox, p string) (string, bool) {
+	at := Workspace(box.Home())
+	clean := path.Clean(p) + "/"
+	rel, inside := strings.CutPrefix(clean, at+"/")
+	if _, direct := box.(*directBox); direct && !inside {
+		if linked, err := filepath.EvalSymlinks(at); err == nil {
+			rel, inside = strings.CutPrefix(clean, linked+"/")
+		}
+	}
+	if !inside {
+		return "", false
+	}
+	return path.Clean(rel), true
+}
 
 // ContainerPrefix names every container this backend starts, so a stray box is
 // identifiable — and greppable in `docker ps` — without consulting Crewlet.

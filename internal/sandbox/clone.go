@@ -111,10 +111,10 @@ func CodingSteps(repos []RunRepo) ([]SetupStep, error) {
 }
 
 // CloneRecipe is the ONE way a box is given a repository: the setup step that
-// checks r out for purpose into `./<r.Repo>` from
+// checks r out for purpose into "$CREWLET_WORKSPACE/<r.Repo>" from
 // "$CREWLET_GIT_URL/<r.Repo>.git", every value quoted ([shellword.Quote]), refused
 // where [RunRepo.ValidateFor] refuses r for purpose, an unknown one included.
-// Skipped whole where `./<r.Repo>/.git` exists, keeping a reused box's work.
+// Skipped whole where a .git is there already, keeping a reused box's work.
 //
 // Never treeless (`--filter=tree:0`): it carries every commit and fetches each
 // tree a walk touches one request at a time. Never a bundle URI: a filtered
@@ -156,8 +156,9 @@ func cloneStepName(r RunRepo, purpose ClonePurpose) string {
 // (docs/concepts/code-sandbox.md), so a detached one would be ended half done.
 const boxGit = "git -c gc.autoDetach=false -c maintenance.autoDetach=false"
 
-// inWorkspace opens a recipe's subshell in the box's workspace.
-const inWorkspace = `( cd "$` + WorkspaceVar + `" || exit 1`
+// inWorkspace opens a recipe's subshell in the box's workspace, ending it where
+// the variable is unset: `cd ""` succeeds where it stands.
+const inWorkspace = `( cd "${` + WorkspaceVar + `:?}" || exit 1`
 
 // cloneWords are the quoted words every recipe writes: the directory, the
 // remote, the branch's name and ref, the base and the cone.

@@ -638,7 +638,7 @@ func TestABuildIsPublishedFromTheBoxThroughAnUpload(t *testing.T) {
 // in, and an absolute one is that path where it lies in the workspace; one
 // outside it, a sibling whose name the workspace's opens included, is refused.
 //
-// Mutations, each red: refuse every absolute path; take one by its prefix alone.
+// Mutation: refuse every absolute path, and this is red.
 func TestABoxsPathIsTakenAbsoluteInsideItsWorkspace(t *testing.T) {
 	t.Parallel()
 	box := &fakeBox{files: map[string]string{"web/dist/app.js": "console.log(1)"}}

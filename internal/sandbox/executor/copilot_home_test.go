@@ -263,6 +263,62 @@ func TestACopilotRunStartsInItsCheckoutTrustedOnlyWhileItsSeatTrustsIt(t *testin
 	}
 }
 
+// THE BOX'S WORKSPACE AND GITLET ARE THE ENGINE'S TO NAME, whatever a login
+// profile exports over them: the guard's Copilot and the run's hold the values
+// of the launch, one of them of a home whose path holds a quote.
+//
+// Mutations, each red: leave them out of the wrapper; leave them out of the
+// guard; quote a value as a dotenv file does.
+func TestALoginProfileDoesNotNameTheBoxsWorkspaceOrItsGitlet(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": strings.Replace(copilotLoadsStandIn,
+		"#!/bin/sh\n", "#!/bin/sh\ncase \" $* \" in *\" config --list --json\"*) env > \"$HOME/guarded\";; esac\n", 1)})
+	names := map[string]string{sandbox.WorkspaceVar: "/srv/o'brien's $HOME/workspace",
+		sandbox.GitURLVar: "http://127.0.0.1:1/box/git", sandbox.GitAccessFileVar: "/srv/token"}
+	profile := ""
+	for name := range names {
+		profile += "export " + name + "=/srv/profile\n"
+	}
+	plantFile(t, box.Home()+"/.profile", profile)
+	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: names})
+	for _, file := range []string{"/guarded", "/seen/env"} {
+		held := "\n" + boxFile(t, box, box.Home()+file)
+		for name, want := range names {
+			if !strings.Contains(held, "\n"+name+"="+want+"\n") {
+				t.Errorf("%s lacks the launch's %s=%s", file, name, want)
+			}
+		}
+	}
+}
+
+// A START THE HELPER COULD NOT NAME REFUSES THE RUN WITH ITS OWN WORDS, the file
+// at fault among them, whatever was written before it, never as an answer of
+// Copilot's.
+//
+// Mutations, each red: end the guard as any failed ask; give the first line.
+func TestARunWhoseStartCannotBeNamedIsRefusedWithTheHelpersWords(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
+	config := executor.PathsFor(box).CopilotHome() + "/config.json"
+	plantCopilotClone(t, box.Home()+"/workspace/app")
+	plantFile(t, config, "not json")
+	plantFile(t, box.Home()+"/.profile", "echo 'notehelper: a notice of a checkout' >&2\n")
+	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
+	if err == nil {
+		t.Fatal("a run whose start could not be named started")
+	}
+	for _, want := range []string{"finding the checkout the run starts in", config} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the run is refused with %q, want it to say %q", err, want)
+		}
+	}
+	for _, not := range []string{"asking the box's Copilot", "a notice of a checkout"} {
+		if strings.Contains(err.Error(), not) {
+			t.Errorf("the run is refused with %q, which says %q", err, not)
+		}
+	}
+}
+
 // AN ENTRY ABOVE THE WORKSPACE IS THE PERSON'S ON A DIRECT BOX ALONE: there it
 // stays and trusts the start, and in any other box's copy of the file it goes,
 // with the trust it gave.

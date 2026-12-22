@@ -142,8 +142,9 @@ type ArtifactBoxes interface {
 // slash-separated and relative to the executor's workspace, never to the
 // harness's directory, which may be a checkout in it.
 type ArtifactBox interface {
-	// Workspace is the workspace's absolute path in the box, as the run is told it.
-	Workspace() string
+	// InWorkspace is an absolute path in the box relative to the workspace, and
+	// whether it lies there, however the run came to spell the workspace's own.
+	InWorkspace(abs string) (string, bool)
 
 	// Files lists every regular file under dir, at most max of them. The
 	// listing is untrusted: the caller holds every path to the workspace and

@@ -207,8 +207,8 @@ type runBox struct {
 	listed map[string]bool
 }
 
-// Workspace is where b's paths count from.
-func (b *runBox) Workspace() string { return b.root }
+// InWorkspace is an absolute path in the box as b's paths are written.
+func (b *runBox) InWorkspace(p string) (string, bool) { return sandbox.InWorkspace(b.box, p) }
 
 // boxListTimeout bounds the listing command, in seconds: a find over a build
 // directory, which a box under load answers in seconds.

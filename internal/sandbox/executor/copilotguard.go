@@ -156,6 +156,7 @@ func copilotSettingsAside(file string, read copilotRead, paths Paths) (bool, str
 // environment the run starts Copilot in: the box's bin directory first on PATH,
 // as the run's wrapper finds its copilot, then the launch's own switches
 // ([harnessSwitches]: its unsets, then its pins, the updater off among them),
+// what names the box's workspace and Gitlet ([boxExports]),
 // then the script's own (the providers its entry names not unset, the sign-in).
 // Its ask prints Copilot's `config --list --json`, given arguments and all, for
 // the home "$gh" under the run's own flags ([copilotPosture]; measured on
@@ -167,7 +168,8 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()), switches) +
+	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()),
+		switches+boxExports(req.Env)) +
 		copilotRunEnv(req) +
 		`ask() { COPILOT_HOME="$gh" copilot ` + strings.Join(copilotPosture, " ") +
 		` config --list --json "$@" < /dev/null 2> "$ge" && return` + "\n" +
@@ -194,7 +196,12 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %w", what, err)
 	}
 	if res.ExitCode == copilotNoStart {
-		return nil, fmt.Errorf("executor: %s", firstLine(strings.TrimPrefix(res.Stderr, "notehelper: "), transcriptDetailLimit))
+		// ITS LAST WORD, the failure: a notice of a checkout may stand before it.
+		why := res.Stderr
+		if i := strings.LastIndex(why, "notehelper: "); i >= 0 {
+			why = why[i+len("notehelper: "):]
+		}
+		return nil, fmt.Errorf("executor: %s", firstLine(why, transcriptDetailLimit))
 	}
 	if res.ExitCode != 0 {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+

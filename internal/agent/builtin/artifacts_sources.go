@@ -311,8 +311,8 @@ func (s *fileSources) boxPath(ctx context.Context, raw string) (string, *tools.R
 		if refusal != nil {
 			return "", refusal
 		}
-		if rel, inside := strings.CutPrefix(clean+"/", box.Workspace()+"/"); inside {
-			clean = path.Clean(rel)
+		if rel, inside := box.InWorkspace(clean); inside {
+			clean = rel
 		}
 	}
 	if p == "" || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") ||
