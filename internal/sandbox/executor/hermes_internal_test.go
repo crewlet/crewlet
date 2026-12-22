@@ -794,12 +794,11 @@ class PlatformConfig:
 class GatewayConfig:
     platforms: dict
 def load_gateway_config(*, strict=False):
-    from hermes_cli.config import _deep_merge, read_user_config_raw
-    from hermes_cli import managed_scope
+    from hermes_cli.config import load_config
     from hermes_cli.plugins import discover_plugins
     from gateway.platform_registry import platform_registry
     discover_plugins()
-    config = _deep_merge(read_user_config_raw(), managed_scope.load_managed_config())
+    config = load_config()
     names = {p.value for p in Platform} | platform_registry.registered_names()
     gateway = config.get("gateway") or {}
     stated = {}

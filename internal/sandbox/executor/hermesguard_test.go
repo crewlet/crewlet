@@ -476,30 +476,65 @@ func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) 
 	}
 }
 
-// WHERE A HERMES RELEASE MOVED WHAT EDITS ITS config.yaml, a box whose file names
-// the runner's plugin starts, the file unwritten, and any other is refused with
-// what to add by hand, the file as it was.
+// A HERMES RELEASE THAT MOVED ONE READER OF ITS config.yaml STARTS THE BOX'S RUNS,
+// the file judged by the other: its YAML reader, which the editing needs too, or
+// its reader of that file. A disable refuses the run by file and key; a name that
+// is missing is written, or where the editor is gone the run is refused with what
+// to add by hand; and where both are gone nothing can tell, so every run is
+// refused. A refused run leaves the file as it was, and one that holds the name is
+// never written.
 //
-// Mutation: ask for the editor before whether the name is there; start the run.
-func TestAHermesThatCannotEditItsConfigurationNeedsThePluginNamedInIt(t *testing.T) {
+// Mutations, each red: ask one reader alone, whichever; ask for the editor before
+// whether the name is there; start the run where the name is missing or unread.
+func TestAHermesConfigurationIsReadByTheReaderARunsHermesHas(t *testing.T) {
 	t.Parallel()
-	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
-	for config, says := range map[string]string{
-		"plugins:\n  enabled:\n    - crewlet-runner  # by hand\n": "",
-		"plugins:\n  enabled:\n    - one\n": "/.hermes/config.yaml cannot be edited by this Hermes Agent's own code: moved " +
-			"(add crewlet-runner to the list plugins.enabled there by hand)",
+	const there, missing, off = "plugins:\n  enabled:\n    - crewlet-runner  # by hand\n", "plugins:\n  enabled:\n    - one\n",
+		"plugins:\n  enabled:\n    - crewlet-runner\n  disabled:\n    - crewlet-runner\n"
+	const disabled, unread = "/.hermes/config.yaml: its plugins.disabled names crewlet-runner",
+		"/.hermes/config.yaml cannot be read by this Hermes Agent's own code: "
+	const written = "plugins:\n  enabled:\n    - crewlet-runner\n    - one\n"
+	for name, tc := range map[string]struct {
+		file, yaml    bool // the reader of the file, and the YAML reader, are gone
+		names         bool // the YAML reader's module is there, its names gone
+		before, after string
+		says          string // "" where the run starts
+	}{
+		"the file's gone, the name there":     {file: true, before: there, after: there},
+		"the file's gone, the name missing":   {file: true, before: missing, after: written},
+		"the file's gone, the plugin off":     {file: true, before: off, after: off, says: disabled},
+		"the YAML one gone, the name there":   {yaml: true, before: there, after: there},
+		"the YAML one gone, the name missing": {yaml: true, before: missing, after: missing, says: "/.hermes/config.yaml cannot be edited by this Hermes Agent's own code: moved (add crewlet-runner to the list plugins.enabled there by hand)"},
+		"the YAML one's names gone":           {yaml: true, names: true, before: there, after: there},
+		"the YAML one gone, the plugin off":   {yaml: true, before: off, after: off, says: disabled},
+		"both gone, the name there":           {file: true, yaml: true, before: there, after: there, says: unread},
+		"both gone, the name missing":         {file: true, yaml: true, before: missing, after: missing, says: unread},
 	} {
-		runner, box, bin := hermesGuardBoxAt(t)
-		hermesEditorMoved(t, bin)
-		plant(t, box, map[string]string{".hermes/config.yaml": config})
-		res, errs, _ := hermesGuarded(t, runner, box)
-		if res.Success != (says == "") || !strings.Contains(res.Error, says) || strings.Contains(errs, "not checked") {
-			t.Errorf("with %q the run answered %v, %q, want it refused with %q, or none, and every check made:\n%s", config,
-				res.Success, res.Error, says, errs)
-		}
-		if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != config {
-			t.Errorf("the config.yaml reads %q, want %q", got, config)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesGuardBoxAt(t)
+			if tc.yaml {
+				hermesEditorMoved(t, bin)
+			}
+			if tc.names {
+				executor.HermesModule(t, bin, "hermes_yaml.py", "# its names moved\n")
+			}
+			if tc.file {
+				executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_user_config_raw")
+			}
+			plant(t, box, map[string]string{".hermes/config.yaml": tc.before})
+			for range 2 {
+				res, errs, _ := hermesGuarded(t, runner, box)
+				if res.Success != (tc.says == "") || !strings.Contains(res.Error, tc.says) {
+					t.Errorf("the run answered %v, %q, want it refused with %q, or none", res.Success, res.Error, tc.says)
+				}
+				if !tc.file && strings.Contains(errs, "not checked") {
+					t.Errorf("the run says that a check was not made, which the reader of the file answered:\n%s", errs)
+				}
+				if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != tc.after {
+					t.Errorf("the config.yaml reads %q, want %q", got, tc.after)
+				}
+			}
+		})
 	}
 }
 

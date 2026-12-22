@@ -1555,9 +1555,9 @@ def unreadable(path):
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
         return "%s is there but cannot be read (%s), so Hermes would run without it (fix or remove it)" % (home_file(path), e)
-    import hermes_yaml
+    from hermes_yaml import safe_load
     try:
-        hermes_yaml.safe_load(text)
+        safe_load(text)
     except Exception as e:  # a value that does not convert too: Hermes passes over any
         return misread(path, e) + ", so Hermes would run without it (fix it)"
     return None
@@ -1599,40 +1599,40 @@ def plugon(plugin):
     another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a start counts none (read in
     0.23.3, 0.23.4 and 1.0.0)."""
     path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    text = ""
     try:
         why = unreadable(path)
-    except ImportError:
-        why = None  # no YAML reader to ask: Hermes's own of the file answers below
-    if why:
-        return "refused " + why
-    by_hand = "(add %s to the list plugins.enabled there by hand)" % plugin
-    try:
-        from hermes_cli.config import read_user_config_raw
-        section = read_user_config_raw().get("plugins")
-    except ImportError as e:  # nor could it be told once the name is there
-        return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
-    except Exception as e:
-        return "refused " + misread(path, e) + " (fix it)"
+        if why:
+            return "refused " + why
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
+                text = f.read()
+        from hermes_yaml import safe_load
+        config = safe_load(text)
+    except ImportError:  # a release moved the YAML reader: its reader of this file, which knows the new place
+        try:
+            from hermes_cli.config import read_user_config_raw
+            config = read_user_config_raw()
+        except ImportError as e:  # nothing can tell whether the name is there
+            return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
+        except Exception as e:
+            return "refused " + misread(path, e) + " (fix it)"
+    config = {} if config is None else config
     try:
         layers = box_layers()[0]
     except Exception:  # the home's own alone: the guard judges the machine's, or says that it could not
-        layers = [(home_file(path), {"plugins": section})]
+        layers = [(home_file(path), config)]
     held = ["%s: its plugins.disabled names %s" % (file, plugin) for file, doc in layers if plugin in listed(doc, "disabled")]
     if held:
         return "refused %s, which the run never switches back on (remove it)" % " and ".join(held)
-    if plugin in listed({"plugins": section}, "enabled"):
+    if plugin in listed(config, "enabled"):
         return "ok"
+    by_hand = "(add %s to the list plugins.enabled there by hand)" % plugin
     try:
         from hermes_yaml import safe_load
         from utils import atomic_write_text
     except ImportError as e:
         return "refused %s cannot be edited by this Hermes Agent's own code: %s %s" % (home_file(path), e, by_hand)
-    text = ""
-    if os.path.exists(path):
-        with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
-            text = f.read()
-    config = safe_load(text)
-    config = {} if config is None else config
     section = config.get("plugins") if isinstance(config, dict) else config
     section = {} if section is None else section
     held = section.get("enabled") if isinstance(section, dict) else section
@@ -1654,7 +1654,7 @@ def plugon(plugin):
 
 def listed(config, key):
     """The list at plugins.key of config, a configuration file's content, or none."""
-    section = config.get("plugins")
+    section = config.get("plugins") if isinstance(config, dict) else None
     held = section.get(key) if isinstance(section, dict) else None
     return held if isinstance(held, list) else []
 
