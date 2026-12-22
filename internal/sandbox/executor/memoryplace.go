@@ -79,11 +79,11 @@ const memoryFactsWait = harnessVersionWait + 10*time.Second
 var errFactsUnread = errors.New("the box answered no facts")
 
 // readMemoryFacts reads what row places its scopes by, in box: under the
-// run's own environment where the row reads more than the realpath (req's,
-// the box's login shell, then switches, the harness's launch's own
+// run's own environment where the row reads more than the realpath (env, the
+// launch's, the box's login shell, then switches, the harness's launch's own
 // [harnessSwitches], over them), as the run's harness starts.
 func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	req sandbox.RunRequest, switches string) (memoryFacts, error) {
+	env map[string]string, switches string) (memoryFacts, error) {
 	dir := path.Join(paths.Home, sandbox.WorkspaceSubdir)
 	if row.StartsIn != nil {
 		dir = row.StartsIn(paths)
@@ -94,7 +94,7 @@ func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 	}
 	cmd := memoryFactsCommand(paths, dir, *row.Reads, switches)
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(cmd),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: memoryFactsWait.Seconds()})
+		sandbox.ExecOptions{Env: env, TimeoutSec: memoryFactsWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("%w: exit %d: %s", errFactsUnread, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}

@@ -1202,14 +1202,14 @@ type memoryPlacing struct {
 // memoryFacts reads what row places its scopes by in box ([readMemoryFacts]),
 // under the switches the harness's launch sets for a request naming nothing,
 // as a read of its release does ([releaseAsk]): no pin a request moves places
-// memory.
+// memory. env is the launch's, nil at a take, whose launch's is not kept.
 func (r *Runner) memoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	req sandbox.RunRequest) (memoryFacts, error) {
+	env map[string]string) (memoryFacts, error) {
 	switches, err := unrequestedSwitches(ctx, r.harness, paths)
 	if err != nil {
 		return memoryFacts{}, err
 	}
-	return readMemoryFacts(ctx, box, paths, row, req, switches)
+	return readMemoryFacts(ctx, box, paths, row, env, switches)
 }
 
 // placeMemory places row's placed scopes in box from what the launch reads of
@@ -1219,7 +1219,7 @@ func (r *Runner) placeMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if !slices.ContainsFunc(row.Scopes, memoryScope.placed) {
 		return memoryPlacing{}, nil
 	}
-	facts, err := r.memoryFacts(ctx, box, paths, row, req)
+	facts, err := r.memoryFacts(ctx, box, paths, row, req.Env)
 	if err != nil {
 		return memoryPlacing{}, err
 	}
@@ -1368,7 +1368,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
-	now := func() (memoryFacts, error) { return r.memoryFacts(ctx, box, paths, row, sandbox.RunRequest{}) }
+	now := func() (memoryFacts, error) { return r.memoryFacts(ctx, box, paths, row, nil) }
 	atAlso, err := row.heldToStated(ctx, box, paths, r.harness.Name(), rec, places, left, also, now, &take)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
