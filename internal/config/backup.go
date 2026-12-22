@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -33,6 +34,23 @@ type Backup struct {
 	// KeepDaily is of how many days, the newest that have a copy, the last one
 	// is kept too. A pointer because 0, none, is a setting.
 	KeepDaily *int `yaml:"keep_daily,omitempty" json:"keep_daily,omitempty" js:"min=0;max=366" desc:"Of how many days (UTC) the last scheduled backup is kept beside keep_last, counting only days that have one. Unset = 3; 0 keeps none beside keep_last."`
+
+	// Offsite is where each of them is copied as well, off this node.
+	Offsite BackupOffsite `yaml:"offsite,omitempty" json:"offsite,omitzero"`
+}
+
+// BackupOffsite is a bucket this node copies each of its scheduled backups to, so
+// that losing the node does not lose them. Unset is nowhere: a company's whole state
+// goes to no bucket nobody named, the one its files are in included.
+type BackupOffsite struct {
+	// S3 is the bucket. Each node writes and removes only under
+	// `<prefix><node id>/`, so nodes may share one, and a credential need reach no
+	// further.
+	S3 S3Bucket `yaml:"s3,omitempty" json:"s3,omitzero"`
+
+	// KeepLast and KeepDaily are [Backup]'s, over the copies in the bucket.
+	KeepLast  int  `yaml:"keep_last,omitempty" json:"keep_last,omitempty" js:"min=0;max=100" desc:"How many of this node's newest backups are kept in the bucket. 0 = 4."`
+	KeepDaily *int `yaml:"keep_daily,omitempty" json:"keep_daily,omitempty" js:"min=0;max=366" desc:"Of how many days (UTC) the last backup is kept in the bucket beside keep_last, counting only days that have one. Unset = 14; 0 keeps none beside keep_last."`
 }
 
 // The defaults of an unset [Backup] field, and their bounds.
@@ -53,18 +71,44 @@ const (
 	// something was deleted, on a disk the node's own files share.
 	DefaultBackupKeepDaily = 3
 
+	// DefaultBackupOffsiteKeepLast is a day of the default interval's.
+	DefaultBackupOffsiteKeepLast = 4
+	// DefaultBackupOffsiteKeepDaily is two weeks: a bucket has the room a node's own
+	// disk has not, and what a purge removed is out of every copy that much later.
+	DefaultBackupOffsiteKeepDaily = 14
+
 	maxBackupKeepLast  = 100
 	maxBackupKeepDaily = 366
 
 	// maxBackupDirBytes leaves the fleet's register, which names each copy's
 	// directory, room for what goes beneath this one: a node id and a time.
 	maxBackupDirBytes = coord.MaxBackupDirBytes - 92
+
+	// MaxBackupPrefixBytes leaves a key in the bucket room for what goes after the
+	// prefix, S3 holding a whole one to 1,024 bytes: a node id, a backup's time and
+	// the longest name of a stream's snapshot.
+	MaxBackupPrefixBytes = 512
 )
 
 // IsZero lets an unset block drop out of a JSON round trip.
 func (b Backup) IsZero() bool {
-	return b.Enabled == nil && b.Dir == "" && b.IntervalRaw == "" && b.KeepLast == 0 && b.KeepDaily == nil
+	return b.Enabled == nil && b.Dir == "" && b.IntervalRaw == "" && b.KeepLast == 0 && b.KeepDaily == nil &&
+		b.Offsite.IsZero()
 }
+
+// IsZero is [Backup.IsZero]'s, of this block.
+func (o BackupOffsite) IsZero() bool {
+	return o.S3 == (S3Bucket{}) && o.KeepLast == 0 && o.KeepDaily == nil
+}
+
+// On reports whether the node's backups are copied to a bucket.
+func (o BackupOffsite) On() bool { return o.S3.Bucket != "" }
+
+// Last is [BackupOffsite.KeepLast] with the default applied.
+func (o BackupOffsite) Last() int { return keepOr(o.KeepLast, DefaultBackupOffsiteKeepLast) }
+
+// Daily is [BackupOffsite.KeepDaily] with the default applied.
+func (o BackupOffsite) Daily() int { return dailyOr(o.KeepDaily, DefaultBackupOffsiteKeepDaily) }
 
 // On reports whether the schedule is on where there is something to back up.
 func (b Backup) On() bool { return b.Enabled == nil || *b.Enabled }
@@ -86,19 +130,23 @@ func (b Backup) Interval(retention TrackerRetention) time.Duration {
 }
 
 // Last is [Backup.KeepLast] with the default applied.
-func (b Backup) Last() int {
-	if b.KeepLast == 0 {
-		return DefaultBackupKeepLast
-	}
-	return b.KeepLast
-}
+func (b Backup) Last() int { return keepOr(b.KeepLast, DefaultBackupKeepLast) }
 
 // Daily is [Backup.KeepDaily] with the default applied.
-func (b Backup) Daily() int {
-	if b.KeepDaily == nil {
-		return DefaultBackupKeepDaily
+func (b Backup) Daily() int { return dailyOr(b.KeepDaily, DefaultBackupKeepDaily) }
+
+func keepOr(last, fallback int) int {
+	if last == 0 {
+		return fallback
 	}
-	return *b.KeepDaily
+	return last
+}
+
+func dailyOr(days *int, fallback int) int {
+	if days == nil {
+		return fallback
+	}
+	return *days
 }
 
 func (b *Backup) validate(path Path, store Store, retention TrackerRetention, operate Operate) error {
@@ -120,14 +168,8 @@ func (b *Backup) validate(path Path, store Store, retention TrackerRetention, op
 				"interval to %s or raise backup_max_age", raw, retention.BackupMaxAge(), half)
 		}
 	}
-	if b.KeepLast < 0 || b.KeepLast > maxBackupKeepLast {
-		p.add(at(path, "keep_last"), ErrOutOfRange, "must be 0 (%d) or 1..%d, got %d",
-			DefaultBackupKeepLast, maxBackupKeepLast, b.KeepLast)
-	}
-	if n := b.KeepDaily; n != nil && (*n < 0 || *n > maxBackupKeepDaily) {
-		p.add(at(path, "keep_daily"), ErrOutOfRange, "must be 0 (none) to %d, or unset for %d, got %d",
-			maxBackupKeepDaily, DefaultBackupKeepDaily, *n)
-	}
+	checkKept(&p, path, b.KeepLast, DefaultBackupKeepLast, b.KeepDaily, DefaultBackupKeepDaily)
+	p.wrap(b.Offsite.validate(at(path, "offsite"), store.Objects))
 	if memoryStore(store.Path) {
 		if b.On() && !b.IsZero() {
 			p.add(path, ErrConflict, "store.path keeps this node's store in memory, and a backup copies "+
@@ -136,6 +178,68 @@ func (b *Backup) validate(path Path, store Store, retention TrackerRetention, op
 		return p.err()
 	}
 	b.validateDir(&p, at(path, "dir"), store, operate)
+	return p.err()
+}
+
+// checkKept holds how many backups are kept, on a node or in a bucket, to a sane
+// count.
+func checkKept(p *problems, path Path, last, lastDefault int, daily *int, dailyDefault int) {
+	if last < 0 || last > maxBackupKeepLast {
+		p.add(at(path, "keep_last"), ErrOutOfRange, "must be 0 (%d) or 1..%d, got %d",
+			lastDefault, maxBackupKeepLast, last)
+	}
+	if daily != nil && (*daily < 0 || *daily > maxBackupKeepDaily) {
+		p.add(at(path, "keep_daily"), ErrOutOfRange, "must be 0 (none) to %d, or unset for %d, got %d",
+			maxBackupKeepDaily, dailyDefault, *daily)
+	}
+}
+
+// holds reports whether files, where the company's own are, could lie in the part of
+// the bucket one node has to itself, `<prefix><node id>/`. IT ENDS THE UPLOADS IT FINDS
+// THERE AND REMOVES FILES NO COPY OF ITS OWN HOLDS, which a live one's would be.
+func (o BackupOffsite) holds(files S3Bucket) bool {
+	return strings.TrimSuffix(o.S3.Endpoint, "/") == strings.TrimSuffix(files.Endpoint, "/") &&
+		o.S3.Bucket == files.Bucket && strings.HasPrefix(files.Prefix+filesUnder, o.S3.Prefix)
+}
+
+// filesUnder starts the name of each of the company's files after the prefix
+// ([objstore.Key.Name]).
+const filesUnder = "files/"
+
+// validate holds the block to a bucket each node can have a part of to itself.
+func (o BackupOffsite) validate(path Path, files StoreObjects) error {
+	if o.IsZero() {
+		return nil
+	}
+	var p problems
+	s3 := at(path, "s3")
+	checkKept(&p, path, o.KeepLast, DefaultBackupOffsiteKeepLast, o.KeepDaily, DefaultBackupOffsiteKeepDaily)
+	if o.S3 == (S3Bucket{}) {
+		p.add(at(s3, "bucket"), ErrMissing, "keep_last and keep_daily count the backups in a bucket, "+
+			"and none is named; name it, or remove the block")
+		return p.err()
+	}
+	p.wrap(o.S3.validate(s3, "each backup is copied to a directory of its own"))
+	for _, f := range []struct {
+		name, value string
+		most        int
+	}{
+		{"endpoint", o.S3.Endpoint, MaxExternalURLLength},
+		{"bucket", o.S3.Bucket, MaxS3BucketLength},
+	} {
+		if n := utf8.RuneCountInString(f.value); n > f.most {
+			p.add(at(s3, f.name), ErrOutOfRange, "is %d characters; it can be at most %d", n, f.most)
+		}
+	}
+	if n := len(o.S3.Prefix); n > MaxBackupPrefixBytes {
+		p.add(at(s3, "prefix"), ErrOutOfRange, "is %d bytes; it can be at most %d, so each key in the bucket "+
+			"has room for what goes after it", n, MaxBackupPrefixBytes)
+	}
+	if o.On() && files.BackendOrDefault() == ObjectBackendS3 && o.holds(files.S3) {
+		p.add(at(s3, "prefix"), ErrConflict, "starts the names store.objects.s3 gives the company's files, "+
+			"which a node could take for copies of its own and remove. Give the backups a prefix beside "+
+			"the files', such as backups/, or better a bucket")
+	}
 	return p.err()
 }
 

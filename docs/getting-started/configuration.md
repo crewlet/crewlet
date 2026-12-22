@@ -1621,6 +1621,18 @@ backup:                   # optional: this node's own backups, on with no setup
   keep_last: 2            # how many of the newest are kept (0 = 2, at most 100)
   keep_daily: 3           # of how many days (UTC) the last one is kept as well;
                           #   unset = 3, 0 keeps none, at most 366
+  offsite:                # optional: a bucket each of them is copied to as well.
+                          #   Unset copies them nowhere
+    s3:                   # the fields of store.objects.s3. Each node keeps to
+                          #   <prefix><node id>/, so nodes may share a bucket
+      region: eu-west-1
+      bucket: acme-backups
+      prefix: crewlet/    # at most 512 bytes
+      access_key_id: ${BACKUP_S3_ACCESS_KEY_ID}
+      secret_access_key: ${BACKUP_S3_SECRET_ACCESS_KEY}
+    keep_last: 4          # how many of the newest are kept there (0 = 4, at most 100)
+    keep_daily: 14        # of how many days the last one is kept there as well;
+                          #   unset = 14, 0 keeps none, at most 366
 
 retention:
   backup_owner: platform-oncall   # who answers for the backups where a person
