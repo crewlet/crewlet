@@ -1161,9 +1161,10 @@ func openCodeEndPath(times openCodeTimes) time.Duration {
 // forking the sleep and holding its pid (`w` set) is recorded (`s`) and acted
 // on once `z` holds it; and the pid is forgotten (`z=`) right after its
 // `wait`, since a `direct` box shares the host's pids and a later stop could
-// signal one reused.
+// signal one reused. SIGINT IS LEFT TO THE SCRIPT, which then stops it: every
+// other shell starts it so, and under mksh one ended it and left its sleep.
 func openCodeExporter(sync time.Duration, file string) string {
-	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
+	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap '' INT; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
 		strconv.FormatFloat(sync.Seconds(), 'f', -1, 64), file, openCodeSyncTag)
 }
 
