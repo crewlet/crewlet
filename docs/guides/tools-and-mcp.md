@@ -2158,7 +2158,7 @@ A stdio server is a process **tree** (`npx` execs a launcher that execs the real
 
 On connect the engine (identifying itself as `crewlet`) negotiates the newest protocol the server speaks: it probes `server/discover` first and falls back to the legacy `initialize` handshake. Servers on older MCP SDKs may log a one-time "unknown method" warning for the probe; it is harmless and stays out of your console (see below).
 
-A stdio server's **stderr is never passed through raw**. Every line the child writes (banners, tracebacks, that probe warning) becomes a structured `server_stderr` DEBUG event attributed to the server. When a server fails to start, the last lines it wrote are surfaced with the failure as one `server_stderr_tail` ERROR event; that tail usually names the real cause (bad token, missing binary, import error). Run with `-debug` to watch a server's full stderr live.
+A stdio server's **stderr is never passed through raw**. Every line the child writes (banners, tracebacks, that probe warning) becomes a structured `server_stderr` DEBUG event attributed to the server, each `env` value of eight bytes or more that it repeats replaced by `[withheld]`. When a server fails to start, the last lines it wrote are surfaced with the failure as one `server_stderr_tail` ERROR event; that tail usually names the real cause (bad token, missing binary, import error). Run with `-debug` to watch a server's full stderr live.
 
 ### A server that dies, or will not start
 

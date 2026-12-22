@@ -86,7 +86,7 @@ func dateLimit(p harnessprofile.Profile, hit markerHit, out harnessOutput) marke
 		if reached.ResetsAt.After(out.at) {
 			hit.Reset = reached.ResetsAt.UTC()
 		}
-		hit.Window = reached.Window
+		hit.Window, hit.Of = reached.Window, reached.Model
 	}
 	if hit.Window == "" || hit.Window == llm.LimitUnknown {
 		hit.Window = p.ReadsLimitWindow(hit.Said)
@@ -123,7 +123,7 @@ func readLimitReports(p harnessprofile.Profile, stdout string) ([]llm.LimitReadi
 			own := llm.LimitReading{Window: llm.LimitUnknown, State: state,
 				Used: fractionAt(doc, report.Used), ResetsAt: instantAt(doc, report.ResetsAt)}
 			name, _ := textAt(doc, report.Window.Path)
-			if w, mapped := report.Window.Map[name]; mapped {
+			if w, named := report.Window.Named(name); named {
 				own.Window, own.Hours, own.Model = w.Window, w.Hours, w.Model
 				if held, ok := newest[own.Key()]; ok && own.Used == nil {
 					own.Used = held.Used
@@ -142,8 +142,8 @@ func readLimitReports(p harnessprofile.Profile, stdout string) ([]llm.LimitReadi
 	return out, reached
 }
 
-// windowsOf reads a report's optional object of windows; an entry the map does
-// not name, or that says neither a state nor a fraction, is skipped.
+// windowsOf reads a report's optional object of windows; an entry whose name the
+// profile does not read, or that says neither a state nor a fraction, is skipped.
 func windowsOf(report harnessprofile.LimitReport, doc map[string]any) []llm.LimitReading {
 	if report.Windows == nil {
 		return nil
@@ -155,9 +155,9 @@ func windowsOf(report harnessprofile.LimitReport, doc map[string]any) []llm.Limi
 	}
 	var out []llm.LimitReading
 	for _, name := range slices.Sorted(maps.Keys(all)) {
-		w, mapped := report.Window.Map[name]
+		w, named := report.Window.Named(name)
 		entry, isEntry := all[name].(map[string]any)
-		if !mapped || !isEntry {
+		if !named || !isEntry {
 			continue
 		}
 		word, _ := textAt(entry, report.Windows.State)
