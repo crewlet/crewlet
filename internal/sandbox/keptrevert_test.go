@@ -17,18 +17,17 @@ type revertingRunner struct {
 	answers SetupReverted // to a revert
 	// unknown is a record the runner reads as not the engine's.
 	unknown string
-	// during runs in each revert, which then ends as its context did.
-	during func()
+	// during runs in each revert, which ends with its error; nil for nothing.
+	during func() error
 
 	mu    sync.Mutex
 	at    []int
 	froms []string
 }
 
-func (r *revertingRunner) RevertSetup(ctx context.Context, box Sandbox, from string) (SetupReverted, error) {
+func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from string) (SetupReverted, error) {
 	if r.during != nil {
-		r.during()
-		if err := ctx.Err(); err != nil {
+		if err := r.during(); err != nil {
 			return SetupReverted{}, err
 		}
 	}

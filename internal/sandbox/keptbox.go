@@ -1126,6 +1126,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if err == nil {
 		runner, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, r.MemoryLaunch)
 	}
+	if returns && err == nil {
+		err = ctx.Err() // ENDED BEFORE THE FIRST STEP, so nothing of the setup is in the home
+	}
 	if returns && unasked(ctx, err) {
 		return giveBack(ctx, own, taken, box.ID(), err)
 	}

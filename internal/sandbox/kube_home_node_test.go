@@ -131,8 +131,9 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 
 // RevertsSetup gives the node's harness a memory its takes bring back to the
 // box's last setup ([SetupReverter]), and reads the memory record named unknown
-// as not the engine's. during runs in each revert, nil for nothing.
-func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string, during func()) {
+// as not the engine's. during is the
+// runner's ([revertingRunner]).
+func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string, during func() error) {
 	t.Helper()
 	kube, err := n.manager.Provider(Kubernetes)
 	if err != nil {

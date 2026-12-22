@@ -69,9 +69,9 @@ func assertGivenBack(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, box
 
 // A LAUNCH THAT ENDS IN ITS TAKE GIVES THE HOME BACK where what ended it says
 // nothing of the home: the launch cancelled, no pod made, or one made that owned
-// the claim by then, up to its setup's first step. It ends with that error, goes
-// on in no new box, and leaves no pod; and the next launch has the home, UNDER
-// ANOTHER TURN'S ID, which a trigger delivered again always has.
+// the claim by then, right up to its setup's first step. It ends with that error,
+// goes on in no new box, and leaves no pod; and the next launch has the home,
+// UNDER ANOTHER TURN'S ID, which a trigger delivered again always has.
 //
 // Mutation: delete the home, go on in a new box, or leave the taker's name, the
 // box's label or the pod's hold on the claim, and a row goes red.
@@ -81,12 +81,13 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 	busy := apierrors.NewInternalError(errors.New("failed calling webhook"))
 	for name, c := range map[string]struct {
 		// ends readies the cluster to end the launch of t2, whose context stop ends,
-		// and answers what repairs it; nil where reverts, which stops it as its
-		// runner brings the home's memory back ([sandbox.SetupReverter]).
+		// and answers what repairs it; nil where reverted, the answer of its runner
+		// bringing the home's memory back ([sandbox.SetupReverter]), which stops it.
 		ends func(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) (
 			repair func())
-		cancelled, reverts bool
-		why                sandbox.Why
+		cancelled bool
+		reverted  func() error
+		why       sandbox.Why
 	}{
 		"cancelled while the earlier pod goes": {cancelled: true, ends: func(t *testing.T, f *kubeFixture,
 			homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) func() {
@@ -108,7 +109,9 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 			f *kubeFixture, _ *sandbox.KubeHomes, _ sandbox.KeptBox, stop func()) func() {
 			return whileStarting(f, stop)
 		}},
-		"cancelled as its memory is brought back, the box made": {cancelled: true, reverts: true},
+		"cancelled as its memory is brought back, the box made": {cancelled: true,
+			reverted: func() error { return context.Canceled }},
+		"cancelled right before its first setup step": {cancelled: true, reverted: func() error { return nil }},
 		"no right to make a pod": {why: sandbox.WhyConfiguration, ends: func(_ *testing.T, f *kubeFixture,
 			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) func() {
 			return whileBroken(f, "create", "pods", forbidden)
@@ -135,8 +138,8 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 			defer stop()
 			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
 			repair := func() {}
-			if c.reverts {
-				node.RevertsSetup(t, "", stop)
+			if c.reverted != nil {
+				node.RevertsSetup(t, "", func() error { stop(); return c.reverted() })
 			} else {
 				repair = c.ends(t, f, homes, record, stop)
 			}
@@ -150,7 +153,8 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 					}
 					return false, nil, nil
 				})
-			has, reason, err := node.TakeUnder(ctx, "t1", "t2", conversing("t2"))
+			has, reason, err := node.TakeUnder(ctx, "t1", "t2", conversing("t2"),
+				sandbox.SetupStep{Name: "first", EveryBox: true, Commands: []string{"printf written > first"}})
 			if has || err == nil || reason != "" {
 				t.Fatalf("the launch has the home %v (%q, %v); want it ended", has, reason, err)
 			}
@@ -184,8 +188,8 @@ func TestAHomeASetupBeganInIsNotGivenBack(t *testing.T) {
 	t.Parallel()
 	for name, ends := range map[string]func(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes,
 		record sandbox.KeptBox, stop func()) []sandbox.SetupStep{
-		"cancelled in its setup": func(t *testing.T, _ *kubeFixture, _ *sandbox.KubeHomes, _ sandbox.KeptBox,
-			stop func()) []sandbox.SetupStep {
+		"cancelled once its first setup step wrote": func(t *testing.T, _ *kubeFixture, _ *sandbox.KubeHomes,
+			_ sandbox.KeptBox, stop func()) []sandbox.SetupStep {
 
 			began := filepath.Join(t.TempDir(), "began")
 			go func() {
@@ -197,8 +201,8 @@ func TestAHomeASetupBeganInIsNotGivenBack(t *testing.T) {
 					time.Sleep(5 * time.Millisecond) //fixedwait:liveness
 				}
 			}()
-			return []sandbox.SetupStep{{Name: "long", EveryBox: true,
-				Commands: []string{"touch '" + began + "'; sleep 30"}}}
+			return []sandbox.SetupStep{{Name: "first", EveryBox: true,
+				Commands: []string{"printf written > first; touch '" + began + "'; sleep 30"}}}
 		},
 		"cancelled as its pod starts, an earlier launch of its turn having taken it": func(t *testing.T,
 			f *kubeFixture, homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) []sandbox.SetupStep {
