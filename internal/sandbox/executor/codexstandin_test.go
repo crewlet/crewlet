@@ -414,7 +414,12 @@ EOF
   } | { if [ -e "$rec/turn-lines" ]; then cat "$rec/turn-lines"; elif [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
-  [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
+  # EACH OPENED WITH WHOSE IT IS, as Codex opens every rollout: its lines' session, the run's where none names one.
+  [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do
+    g="$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl"; of=$tid
+    case "$body" in *'"session_id":"'*) of=${body#*'"session_id":"'}; of=${of%%%%\"*};; esac
+    [ -e "$g" ] || printf %[13]s "$of" "${name%%!}" > "$g"
+    case "$name" in *!) printf '%%s' "$body" >> "$g";; *) printf '%%s\n' "$body" >> "$g";; esac; done
   if [ -e "$rec/first-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1; fi
   if [ -e "$rec/block" ]; then stood=; [ -e "$rec/stand-one" ] || stood=1; trap 'if [ -z "$stood" ]; then stood=1; else trap "" TERM; echo exec >> "$rec/order"; exit 143; fi' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
@@ -423,7 +428,8 @@ esac
 exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
 		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
-		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()))
+		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()),
+		shellword.Quote(executor.CodexMetaLine("%s", "%s")))
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 
