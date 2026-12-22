@@ -195,6 +195,9 @@ func TestTheHarnessQueueIsKeptOnlyWhereTheBrokerHasRoom(t *testing.T) {
 
 	none := func(why string) {
 		t.Helper()
+		if keeps, err := early.KeepsHarnessPending(ctx); keeps || err != nil {
+			t.Fatalf("%s: it keeps a queue = (%t, %v), want none", why, keeps, err)
+		}
 		listing, listed := early.ListHarnessPending(ctx, "")
 		_, found, read := early.HarnessPending(ctx, p.ID)
 		size, sized := early.HarnessPendingBytes(ctx)

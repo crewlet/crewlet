@@ -99,6 +99,9 @@ func TestTheTwinRefusesHarnessMemoryPastItsCeiling(t *testing.T) {
 	}
 
 	f.HoldHarnessPending(0)
+	if keeps, err := f.KeepsHarnessPending(ctx); keeps || err != nil {
+		t.Errorf("a company held to no queue keeps one = (%t, %v), want none", keeps, err)
+	}
 	if heads, err := f.HarnessPendingHeads(ctx); err != nil || len(heads) != 0 {
 		t.Errorf("a company that keeps no queue has %d waiting (%v), want none", len(heads), err)
 	}

@@ -141,6 +141,15 @@ func (f *FleetStore) KeepHarnessPending(ctx context.Context, room func(context.C
 	return nil
 }
 
+// KeepsHarnessPending reports whether the company has the bucket.
+func (f *FleetStore) KeepsHarnessPending(ctx context.Context) (bool, error) {
+	_, err := openPending(ctx, f.harnessPending)
+	if errors.Is(err, coord.ErrNoHarnessPendingRoom) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // HarnessPendingHeads is the head of every capture that waits.
 func (f *FleetStore) HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPendingHead, error) {
 	listing, err := f.ListHarnessPending(ctx, "")

@@ -128,6 +128,9 @@ var harnessPendingCases = []fleetCase{{
 	// write's instant for the record's; write a change that states none.
 	name: "a capture is filed when the store first held it, and stays so",
 	fn: func(h *fleetHarness) {
+		if keeps, err := h.f.KeepsHarnessPending(h.ctx); !keeps || err != nil {
+			h.t.Fatalf("it keeps a queue = (%t, %v), want one", keeps, err)
+		}
 		p := pendingCapture("ada", "codex", 1)
 		p.FiledAt = pendingAt
 		h.filed(p)

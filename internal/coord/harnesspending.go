@@ -43,9 +43,17 @@ import (
 // store that does not answer is.
 var ErrNoHarnessPendingRoom = errors.New("coord: no room for harness memory to wait")
 
+// ErrHarnessPendingUnread is a waiting record whose key or head does not read, so
+// what it names is unknown. A node's sweep removes one a day after its capture.
+var ErrHarnessPendingUnread = errors.New("coord: a record of waiting harness memory does not read")
+
 // HarnessPendings is the captures that wait. A company that keeps no queue
 // answers every read and removal as an empty one does.
 type HarnessPendings interface {
+	// KeepsHarnessPending reports whether the company keeps a queue at all, so a
+	// caller that would file sets no time aside where none could be. True may
+	// still be a full one.
+	KeepsHarnessPending(ctx context.Context) (bool, error)
 	// HarnessPendingHeads is the head of every capture that waits, by seat,
 	// then harness, then oldest first ([SortHarnessPending]). A head that is
 	// missing or does not read FAILS the call, never left out: the collector
@@ -249,10 +257,11 @@ func (u UnreadHarnessPending) Validate() error {
 }
 
 // Whole is every head of the listing, or why one did not read: the answer for
-// a reader to whom a record left out would be a record that is not there.
+// a reader to whom a record left out would be a record that is not there. The
+// error is an [ErrHarnessPendingUnread].
 func (l HarnessPendingListing) Whole() ([]HarnessPendingHead, error) {
 	if len(l.Unread) > 0 {
-		return nil, l.Unread[0].Err
+		return nil, fmt.Errorf("%w: %w", ErrHarnessPendingUnread, l.Unread[0].Err)
 	}
 	return l.Heads, nil
 }

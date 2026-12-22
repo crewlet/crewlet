@@ -60,6 +60,14 @@ func (f *Fleet) writePending(key string, p coord.HarnessPending, head string) (p
 	return next, nil
 }
 
+// KeepsHarnessPending reports whether the company keeps a queue
+// ([Fleet.HoldHarnessPending]).
+func (f *Fleet) KeepsHarnessPending(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.harnessMost > 0, nil
+}
+
 // HarnessPendingHeads is the head of every capture that waits.
 func (f *Fleet) HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPendingHead, error) {
 	listing, err := f.ListHarnessPending(ctx, "")
