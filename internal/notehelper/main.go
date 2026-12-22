@@ -390,7 +390,8 @@ type flags struct {
 	// codex-renew's: the rollout of the session the run continues.
 	rollout string
 	// codex-materialize's: Codex's sessions directory, and the thread whose
-	// compressed rollouts it writes plain.
+	// compressed rollouts it writes plain. thread is codex-memories' too: the
+	// run's.
 	sessions, thread string
 	// copilot-launch's: how many launch sets it keeps (-1, all), or the file
 	// naming those it keeps.

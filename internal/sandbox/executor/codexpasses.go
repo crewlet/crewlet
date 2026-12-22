@@ -87,6 +87,12 @@ func codexMemories(paths Paths, adapter string) string {
 		shellword.Quote(paths.CodexMemories())
 }
 
+// codexMemoriesWait is the wait itself, naming the run's thread, whose own
+// configuration says whether Codex keeps a memory in it at all.
+func codexMemoriesWait(paths Paths) string {
+	return codexMemories(paths, "codex-memories") + ` -thread "$tid"`
+}
+
 // codexTurnDue readies the wait for the turn about to start.
 func codexTurnDue(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
@@ -131,7 +137,7 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 	line(`settled; answered; cp=`)
 	line(`trap 'end "$cp"; %s; exit 143' TERM`, strings.ReplaceAll(codexPassesEnded(paths, string(sandbox.PassCut)), "'", `'\''`))
 	line(`printf '%%s\n' %s > %s.next && mv -f %s.next %s`, q(string(mark)), marker, marker, marker)
-	line(`%s < /dev/null > %s & cp=$!; wait "$cp"`, codexMemories(paths, "codex-memories"), said)
+	line(`%s < /dev/null > %s & cp=$!; wait "$cp"`, codexMemoriesWait(paths), said)
 	line(`case $(cat %s 2> /dev/null) in %s) mo=%s;; %s) mo=%s;; *) mo=%s;; esac`, said,
 		memoriesSaidDone, sandbox.PassDone, memoriesSaidCrashed, sandbox.PassCrashed, sandbox.PassCut)
 	line(`%s`, codexPassesEnded(paths, `"$mo"`))
@@ -154,6 +160,6 @@ func codexMemoryCounted(paths Paths, wait codexMemoryWait) string {
 		return ""
 	}
 	return fmt.Sprintf(`grep -q '"outcome":"%s"' %s 2> /dev/null || [ "$(%s -once < /dev/null)" = %s ] || printf '{"type":"%s"}\n'`+"\n",
-		sandbox.PassDone, shellword.Quote(paths.PassesEnded()), codexMemories(paths, "codex-memories"),
+		sandbox.PassDone, shellword.Quote(paths.PassesEnded()), codexMemoriesWait(paths),
 		memoriesSaidDone, codexMemoryUncountedEvent)
 }

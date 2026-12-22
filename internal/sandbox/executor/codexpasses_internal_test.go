@@ -36,8 +36,8 @@ func passesRun(t *testing.T, code string, says, once string, capped, ask bool) (
 	put(t, filepath.Dir(paths.CodexNoteHelper()), filepath.Base(paths.CodexNoteHelper()), `#!/bin/sh
 case "$*" in
 *codex-memories-due*) echo due >> `+seen+`-turns ;;
-*-once*) echo '`+once+`' ;;
-*codex-memories*) cp `+out+` `+seen+`-stream; cp `+paths.Finishing()+` `+seen+`-marker; [ -n "`+says+`" ] || exec sleep 60; echo '`+says+`' ;;
+*"-thread `+codexThread+` -once") echo '`+once+`' ;;
+*codex-memories*"-thread `+codexThread+`") cp `+out+` `+seen+`-stream; cp `+paths.Finishing()+` `+seen+`-marker; [ -n "`+says+`" ] || exec sleep 60; echo '`+says+`' ;;
 esac
 `)
 	for _, p := range []string{filepath.Join(bin, "codex"), paths.CodexNoteHelper()} {

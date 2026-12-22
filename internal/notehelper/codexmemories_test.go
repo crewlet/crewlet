@@ -34,16 +34,21 @@ func holdLock(t *testing.T, dir string) (let func()) {
 // free one proves the last turn's work alone, so where a later turn began over
 // an earlier's, or a second memory's lock never came, the wait ends once the
 // server's log is quiet, unsure. A held lock is never quiet's to end, a log that
-// grows is never quiet, and a server gone or an end asked is said as that.
+// grows is never quiet, a server gone or an end asked is said as that, and a Codex
+// that keeps no memory in the run's thread is waited for not at all.
 //
-// Mutations, each red: take no lock, or a held one, for work that is over;
-// ignore the turn that began over another's; want one lock where Codex writes
-// both; end a held wait for a quiet log; never start the quiet again as the log
-// grows; wait on a server that went.
+// Mutations, each red: take no lock, or a held one, for work that is over; ignore
+// the turn begun over another's; want one lock of two; let quiet end a held wait;
+// start no quiet again as the log grows; wait on a server gone, or a Codex that
+// keeps none; ask of no thread, or of it alone; take one that says nothing for none.
 func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 	t.Parallel()
 	const v1, v2 = "memories", "memories_v2"
 	both := map[string]any{"version": "v1", "dual_write": true}
+	list := func(on bool) (any, *rpcError) {
+		return map[string]any{"data": []map[string]any{{"name": "hooks", "enabled": !on}, {"name": "memories", "enabled": on}}}, nil
+	}
+	refused := func(string) (any, *rpcError) { return nil, &rpcError{Code: -32600, Message: "no such thing"} }
 	for name, c := range map[string]struct {
 		free, held []string
 		let        bool // the held lock let go once the wait has begun
@@ -55,6 +60,7 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 		gone       bool // no server listens
 		ended      bool // an end is asked before the wait
 		once       bool
+		features   func(thread string) (any, *rpcError) // its list of features, nil for none of them
 		want       string
 	}{
 		"free":                             {free: []string{v2}, turns: "0\n", want: memoriesDone},
@@ -76,6 +82,19 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 		"one look, free": {free: []string{v2}, turns: "0\n", once: true, want: memoriesDone},
 		"one look, held": {held: []string{v2}, turns: "0\n", once: true, want: memoriesCut},
 		"an end asked":   {held: []string{v2}, turns: "0\n", ended: true, want: memoriesCut},
+		"a Codex that keeps none": {turns: "0\n0\n", want: memoriesDone,
+			features: func(string) (any, *rpcError) { return list(false) }},
+		"none in this thread alone": {turns: "0\n", want: memoriesDone,
+			features: func(thread string) (any, *rpcError) { return list(thread != "t-1") }},
+		"none, in a thread it let go": {turns: "0\n", want: memoriesDone, features: func(thread string) (any, *rpcError) {
+			if thread != "" {
+				return refused(thread)
+			}
+			return list(false)
+		}},
+		"one kept, said": {turns: "0\n", quiet: 1, want: memoriesUnsure,
+			features: func(string) (any, *rpcError) { return list(true) }},
+		"one that lists no features": {turns: "0\n", quiet: 1, want: memoriesUnsure, features: refused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -91,8 +110,13 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 			defer cancel()
 			socket := filepath.Join(home, "none")
 			if !c.gone {
-				socket = fakeCodex(t, func(method string, _ json.RawMessage) (any, *rpcError) {
-					if method != "config/read" {
+				socket = fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+					switch {
+					case method == "experimentalFeature/list" && c.features != nil:
+						asked := struct{ ThreadID string }{}
+						_ = json.Unmarshal(params, &asked)
+						return c.features(asked.ThreadID)
+					case method != "config/read":
 						return map[string]any{}, nil
 					}
 					if c.let {
@@ -111,7 +135,7 @@ func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
 			looks := int64(0)
 			got, err := waitMemories(ctx, memoriesConfig{Socket: socket, Log: "unread", Turns: turns,
 				Dirs: []string{filepath.Join(home, v1), filepath.Join(home, v2)}, Quiet: cmp.Or(c.quiet, 60),
-				Bound: cmp.Or(c.bound, 60)}, c.once, func() int64 {
+				Bound: cmp.Or(c.bound, 60)}, "t-1", c.once, func() int64 {
 				if c.grows {
 					looks++
 				}

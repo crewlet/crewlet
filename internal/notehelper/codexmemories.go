@@ -155,7 +155,7 @@ func runCodexMemories(ctx context.Context, f flags, _ io.Reader, stdout, stderr 
 	c, err := readMemoriesConfig(f.config)
 	if err == nil {
 		var said string
-		if said, err = waitMemories(ctx, c, f.once, logSize(c.Log)); err == nil {
+		if said, err = waitMemories(ctx, c, f.thread, f.once, logSize(c.Log)); err == nil {
 			_, err = fmt.Fprintln(stdout, said)
 		}
 	}
@@ -182,7 +182,7 @@ func logSize(path string) func() int64 {
 // (measured), and a free lock then proves only one of them over: where a later
 // turn began before the earlier's was, the wait ends once the server's log is
 // quiet too, unsure.
-func waitMemories(ctx context.Context, c memoriesConfig, once bool, size func() int64) (string, error) {
+func waitMemories(ctx context.Context, c memoriesConfig, thread string, once bool, size func() int64) (string, error) {
 	turns, err := readBounded(c.Turns, maxConfig)
 	if err != nil {
 		return "", err
@@ -201,7 +201,11 @@ func waitMemories(ctx context.Context, c memoriesConfig, once bool, size func() 
 		return memoriesCrashed, nil //nolint:nilerr // a server that takes no dial has no memory work left
 	}
 	defer a.close()
-	want, err := memoriesWanted(ctx, a, c.Dirs)
+	on, err := memoriesOn(ctx, a, thread)
+	want := 0
+	if err == nil && on {
+		want, err = memoriesWanted(ctx, a, c.Dirs)
+	}
 	if err != nil {
 		select {
 		case <-ctx.Done():
@@ -211,6 +215,9 @@ func waitMemories(ctx context.Context, c memoriesConfig, once bool, size func() 
 		default:
 			return "", err
 		}
+	}
+	if !on {
+		return memoriesDone, nil
 	}
 	// AN EARLIER TURN'S WORK WAS OVER only where all its locks stood free.
 	overlapped := slices.ContainsFunc(began[1:], func(free string) bool {
@@ -252,6 +259,41 @@ func waitMemories(ctx context.Context, c memoriesConfig, once bool, size func() 
 		case <-tick.C:
 		}
 	}
+}
+
+// memoriesOn is whether Codex keeps a memory in thread, "" for none known: its
+// own answer, every layer of its configuration and each name of the feature
+// counted. ONE THAT KEEPS NONE OPENS NO LOCK, and would be waited for until its
+// log is quiet. A Codex that does not say is taken to keep one.
+func memoriesOn(ctx context.Context, a *appServer, thread string) (bool, error) {
+	asks := []map[string]any{{}}
+	if thread != "" {
+		asks = []map[string]any{{"threadId": thread}, {}}
+	}
+	for _, params := range asks {
+		answer, err := a.call(ctx, "experimentalFeature/list", params)
+		if refusal := (*rpcError)(nil); errors.As(err, &refusal) {
+			continue // no such request, or a thread it no longer holds
+		}
+		if err != nil {
+			return false, err
+		}
+		var listed struct {
+			Data []struct {
+				Name    string `json:"name"`
+				Enabled bool   `json:"enabled"`
+			} `json:"data"`
+		}
+		if err = json.Unmarshal(answer, &listed); err != nil {
+			return false, fmt.Errorf("the answer to experimentalFeature/list: %w", err)
+		}
+		for _, f := range listed.Data {
+			if f.Name == "memories" {
+				return f.Enabled, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // memoriesWanted is how many memories Codex writes a turn: one, or both where a
