@@ -553,7 +553,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 					setup = "setup/SKILL.md"
 				}
 				if setups {
-					put(t, s.dir(t, box), setup, "the setup's\n")
+					put(t, path.Join(s.row.Root(PathsFor(box)), s.scope.Dir), setup, "the setup's\n") // no launch has placed it
 				}
 				first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
 				dir := s.dir(t, box)
@@ -1107,9 +1107,9 @@ func TestAListingReadsOnlySoManyFilesAlone(t *testing.T) {
 			for i := range files {
 				put(t, filepath.Join(paths.Home, "a"), "n"+strconv.Itoa(i)+".md", "n\n")
 			}
-			argv := withWc(t, sh, "sized \"$@\"\nfor a; do case $a in a/*) printf m >> \"$a\"; break ;; esac; done\n")
-			read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: argv}, paths, row, nil,
-				[]memoryListScope{{dir: "a", stored: "a"}}, memoryListEach(bounds), bounds)
+			each := withWc(t, sh, memoryListEach(bounds), "sized \"$@\"\nfor a; do case $a in a/*) printf m >> \"$a\"; break ;; esac; done\n")
+			read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil,
+				[]memoryListScope{{dir: "a", stored: "a"}}, each, bounds)
 			if err != nil || len(read.unlisted) != 0 {
 				t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
 			}
@@ -1148,22 +1148,18 @@ func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
 	}
 }
 
-// withWc is sh with a wc of the case's own first on PATH: script, in which
-// `sized` is the wc sh would have run.
-func withWc(t *testing.T, sh shellHere, script string) []string {
+// withWc is the listing's script, each, with its every wc the script stand
+// instead, in which `sized` is the wc sh's box has: a shell function, since a
+// busybox built to prefer its own tools runs its wc whatever PATH says.
+func withWc(t *testing.T, sh shellHere, each, stand string) string {
 	t.Helper()
-	wc, err := exec.LookPath("wc")
-	if err != nil {
-		t.Fatal(err)
+	sized := shellword.Quote(prereqtest.OnPath(t, "wc", "a listing sizes its files with it", "install coreutils"))
+	if strings.HasPrefix(sh.name, "busybox") {
+		sized = shellword.Quote(prereqtest.OnPath(t, "busybox", "Alpine's boxes run it", "install busybox, as ci.yml does")) + " wc"
 	}
-	argv, dirs := sh.argv, os.Getenv("PATH")
-	if sh.name == "busybox-tools" {
-		wc = prereqtest.OnPath(t, "busybox", "Alpine's boxes run it", "install busybox, as ci.yml does") + " wc"
-		argv, dirs = sh.argv[2:], strings.TrimPrefix(sh.argv[1], "PATH=")
-	}
-	dir := t.TempDir()
-	writeHostProgram(t, filepath.Join(dir, "wc"), []byte("#!/bin/sh\nsized() { "+wc+" \"$@\"; }\n"+script), 0o700)
-	return append([]string{"env", "PATH=" + dir + string(os.PathListSeparator) + dirs}, argv...)
+	at := filepath.Join(t.TempDir(), "stand-in")
+	writeHostProgram(t, at, []byte("#!/bin/sh\nsized() { "+sized+" \"$@\"; }\n"+stand), 0o700)
+	return "wc() { " + shellword.Quote(at) + " \"$@\"; }\n" + each
 }
 
 // A BOX WITH NO xargs LOSES NOTHING OF THE SEAT'S: its listing hands no file
@@ -1220,8 +1216,8 @@ func TestAListingJudgesEachFileAsItReadsIt(t *testing.T) {
 			put(t, home, "notes/a.md\nb", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
 			link(t, "../theirs.md", filepath.Join(home, "notes", "link.md"))
 			put(t, tmp, "alone", "") // as memoryFiles leaves it
-			argv := withWc(t, sh, "case $* in *notes/gone.md*) rm -f notes/gone.md ;; esac\nsized \"$@\"\n")
-			cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), "-c", memoryListEach(memoryListBounds), "_", tmp,
+			each := withWc(t, sh, memoryListEach(memoryListBounds), "case $* in *notes/gone.md*) rm -f notes/gone.md ;; esac\nsized \"$@\"\n")
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", each, "_", tmp,
 				"notes/gone.md", "notes/huge.md", "notes/a.md", "notes/closed.md", "notes/a.md\nb", "notes/link.md")...)
 			cmd.Dir = home
 			out, err := cmd.Output()
@@ -1284,14 +1280,15 @@ func TestAListingReadsAChunkOfFilesAsEachAlone(t *testing.T) {
 				if err := syscall.Mkfifo(filepath.Join(dir, "pipe.md"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				argv := sh.argv
+				each := memoryListEach(memoryListBounds)
 				moved := filepath.Join(paths.Home, "moved")
 				if does != "" {
-					argv = withWc(t, sh, "sized \"$@\"\nc=$?\n[ ! -e moved ] || exit $c\n"+
+					each = withWc(t, sh, each, "sized \"$@\"\nc=$?\n[ ! -e moved ] || exit $c\n"+
 						"set -- $(for a; do case $a in notes/n??.md) echo \"$a\" ;; esac; done)\n"+
 						"[ $# -gt 1 ] || exit $c\n: > moved\n"+does+"\nexit $c\n")
 				}
-				read, err := listMemory(t.Context(), underShellBox{Sandbox: plain, argv: argv}, paths, row, nil, nil)
+				read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil,
+					[]memoryListScope{{dir: "notes", stored: "notes", above: true}}, each, memoryListBounds)
 				if err != nil || len(read.unlisted) != 0 {
 					t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
 				}

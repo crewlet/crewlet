@@ -56,15 +56,20 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 	for tools, search := range scanTools(t) {
 		for name, tc := range map[string]struct {
 			files   int
-			refused string // a program that runs nothing
+			refused string // the words of the batches that do not run
 		}{
 			"more files than a command names":  {files: 1500},
-			"a first batch that does not run":  {files: every, refused: "sh"},
-			"a second batch that does not run": {files: every, refused: "ls"},
+			"a first batch that does not run":  {files: every, refused: "sh -c"},
+			"a second batch that does not run": {files: every, refused: "ls -ln"},
 		} {
 			t.Run(tools+"/"+name, func(t *testing.T) {
 				t.Parallel()
-				home, state, search := t.TempDir(), t.TempDir(), search
+				home, state, xargs := t.TempDir(), t.TempDir(), ""
+				if tc.refused != "" {
+					// A shell function: a busybox built to prefer its own tools runs
+					// them whatever PATH says.
+					xargs = `xargs() { case " $* " in *" ` + tc.refused + ` "*) cat > /dev/null; return 126;; esac; command xargs "$@"; }` + "\n"
+				}
 				for i := range tc.files {
 					text := "text\n"
 					if i%every == 0 {
@@ -75,21 +80,14 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if tc.refused != "" {
-					dir := t.TempDir()
-					if err := os.WriteFile(filepath.Join(dir, tc.refused), []byte("#!/bin/sh\nexit 126\n"), 0o700); err != nil { //nolint:gosec // a program must be executable
-						t.Fatal(err)
-					}
-					search = dir + string(os.PathListSeparator) + search
-				}
 				// The least stack bounds a command to 128 KiB.
 				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -s 512; exec /bin/sh -c \"$1\"", "sh", //nolint:gosec // the scan's own script
-					"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
+					xargs+"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
 				cmd.Env = append(os.Environ(), "PATH="+search)
 				out, err := cmd.Output()
 				if tc.refused != "" {
 					if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) {
-						t.Fatalf("a scan whose %s ran nothing answered %q (%v), want it failed", tc.refused, out, err)
+						t.Fatalf("a scan none of whose %s ran answered %q (%v), want it failed", tc.refused, out, err)
 					}
 					return
 				}
