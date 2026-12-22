@@ -829,7 +829,9 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
                            # conversation keeps. A wake the run handed back
-                           # with `hand_back_message` gets one more, `handed_back`,
+                           # with `hand_back_message`, or read and ended without
+                           # answering, gets one more, `handed_back` (`stopped`
+                           # where its own writer stopped the run),
                            # under an id of its own: its delivery runs as its
                            # writer's own turn
 agent_phase_started

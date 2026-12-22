@@ -24,8 +24,7 @@ import (
 //
 // Versions: 1 every shape; 2 an agent's ask, the seats held back and asked, and
 // the asks answered (ADR-0113); 3 [MutationRecord.WorkingFor] (ADR-0109); 4 [OpTake];
-// 5 a carrier's pinned grants; 6 a take of [TakenHandedBack];
-// 7 a take of [TakenStopped].
+// 5 a carrier's pinned grants; 6 and 7 a take of [TakenHandedBack], [TakenStopped].
 const RecordVersion = StoppedVersion
 
 // StoppedVersion is the version from which a take may be of [TakenStopped],
