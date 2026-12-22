@@ -3032,6 +3032,16 @@ export interface RetentionGateDomain {
   hint?: string;
 }
 
+/** What a seat's last runs used, a figure read of none of them absent. */
+export interface SeatLastRuns {
+  /** How many: at most ten, none older than seven days. */
+  count: number;
+  /** What one kept busy on average. */
+  cores?: number;
+  most_cores?: number;
+  most_memory_bytes?: number;
+}
+
 export interface FleetSeatLease {
   handle: string;
   /** The node holding it. `owner` beside it is the fencing token, not an id. */
@@ -3044,6 +3054,8 @@ export interface FleetSeatLease {
    * coordination store's clock), which a renewal does not move.
    */
   acquired_at: string;
+  /** Absent where nothing was measured of any. */
+  last_runs?: SeatLastRuns;
 }
 
 export interface FleetDutyLease {

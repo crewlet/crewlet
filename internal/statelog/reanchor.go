@@ -48,8 +48,9 @@ type ReanchorGuard struct {
 	// verb on the wrong estate, the one mistake that cannot be undone.
 	Confirm string
 
-	// Force overrides the "only the most caught-up node may reanchor"
-	// rule, and its message must name exactly what may be lost.
+	// Force overrides the "only the most caught-up node may reanchor" rule, and
+	// goes on without records that are gone ([ReanchorInputs.Lacking]); its message
+	// must name exactly what may be lost.
 	Force bool
 
 	// Discard accepts that a RESTORED log's records these rows do not hold
@@ -116,9 +117,15 @@ type ReanchorInputs struct {
 	// decide the case ([ReanchorCase]) and its checkpoint, and read
 	// separately they can straddle a rebuild. A recreated stream's
 	// checkpoint is one below FirstSeq (zero on a fresh stream); a restored
-	// one's is LastSeq.
+	// one's is LastSeq, or one below Start.
 	FirstSeq uint64
 	LastSeq  uint64
+
+	// Start is, for the RESTORED case of a domain that claims no identity, the
+	// first sequence these rows have to read ([StartAfter]): every node goes on
+	// from its own rows there, so what the others wrote after the restore is
+	// read, not followed from past its end. Zero for every other case.
+	Start uint64
 
 	// Diverged reports that the log holds, at this node's checkpoint,
 	// another record than the one the checkpoint names ([ErrLogDiverged],
@@ -135,10 +142,8 @@ type ReanchorInputs struct {
 	//
 	// Nil for every other case: a recreated log is followed from its first
 	// record and an abandoned one from these rows' checkpoint, so each
-	// applies everything past its start. Nil for a domain claiming no
-	// identity (the vectors, the usage days): each node re-anchors its own
-	// copy, and the vectors' skipped re-embeddings describe sources these
-	// rows already keep.
+	// applies everything past its start, as does a restored log of a domain
+	// claiming no identity (Start).
 	Unheld *TailRecord
 
 	// Opened is the sequence of THIS node's own record opening the
@@ -208,6 +213,33 @@ type ReanchorInputs struct {
 	// decides whether the two fleet guards apply ([PermitReanchor]).
 	// [Reanchor] takes it from the domain, never its caller.
 	ClaimsIdentity bool
+
+	// Lacks is, on a domain that claims no identity, that the trim or the log's age
+	// removed records of this stream these rows never held, and LacksUnread that nobody
+	// could say ([ReanchorInputs.Lacking]). LacksSince is the broker's instant past which
+	// records may be missing: the newest one the rows consumed, or the stream's creation.
+	Lacks, LacksUnread bool
+	LacksSince         time.Time
+}
+
+// Lacking is the refusal of a reanchor that would go on without records only a peer's
+// rows still hold, which the operator accepts with [ReanchorGuard.Force]; nil where
+// nothing is missing.
+func (in ReanchorInputs) Lacking() error {
+	switch {
+	case in.ClaimsIdentity || !in.Lacks && !in.LacksUnread:
+		return nil
+	case in.LacksUnread:
+		return refuseReanchor("%s no longer holds its first records, and whether any this node's rows "+
+			"lack are among them isn't known: what the trim removed couldn't be read. Re-run in a "+
+			"minute, or with the force flag if going on without them is accepted",
+			in.Stream)
+	}
+	return refuseReanchor("%s starts at %d now, and records written to it since %s are gone from below "+
+		"that. This node's rows never had them: they're in other nodes' rows alone. This node "+
+		"adopts a peer's snapshot by itself, which brings them. If no node has one to give, re-run with "+
+		"the force flag, which goes on without them", in.Stream, in.FirstSeq,
+		in.LacksSince.UTC().Format(time.RFC3339Nano))
 }
 
 // ReanchoredElsewhere is one other log a peer already re-anchored.
@@ -302,7 +334,8 @@ const (
 	// from an older copy: it ends below their checkpoint, or was written
 	// past it and holds another record there ([ReanchorInputs.Diverged]).
 	// Its records are a PREFIX of the rows' history, so the checkpoint goes
-	// at the log's END: replayed into a higher generation they outrank
+	// at the log's END, or where each node follows its own rows, one below the
+	// first record written since ([ReanchorInputs.Start]): replayed into a higher generation they outrank
 	// every row's version and roll every object back to the copy. What
 	// copy-age nodes wrote to the restored log sits below the end, so a
 	// reanchor over any these rows lack runs only on the operator's word
@@ -375,6 +408,9 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		// so the resumed applier applies it first, as [Reanchor] places it.
 		if in.Opened > 0 {
 			return ReanchorRestored, in.Opened - 1, nil
+		}
+		if in.Start > 0 {
+			return ReanchorRestored, min(in.Start-1, in.LastSeq), nil
 		}
 		return ReanchorRestored, in.LastSeq, nil
 	}
@@ -512,6 +548,9 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 			"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
 	}
 	if refusal := in.Splitting(); refusal != nil {
+		return ReanchorPlan{}, refusal
+	}
+	if refusal := in.Lacking(); refusal != nil && !guard.Force {
 		return ReanchorPlan{}, refusal
 	}
 	if in.ClaimsIdentity && !guard.Force {
@@ -798,6 +837,11 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	if err != nil {
 		return ReanchorPlan{}, err
 	}
+	if plan.Case == ReanchorRestored && !in.ClaimsIdentity && in.Start == 0 {
+		return ReanchorPlan{}, fmt.Errorf("statelog: a reanchor of %s was handed no first "+
+			"record to follow the restored log from, and its end would skip what was "+
+			"written since", d.Domain.Name())
+	}
 	gen := plan.Generation
 	if d.Evicted != nil {
 		// FENCE 0's QUESTION, since the record below is an append: every
@@ -940,7 +984,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		"stream", in.Stream, "stream_created_at", in.StreamCreatedAt,
 		"cursor", plan.Cursor, "prev_last_seq_seen", in.Highest,
 		"discarded", discardedSeq(plan),
-		"detail", reanchoredDetail(plan.Case))
+		"detail", reanchoredDetail(plan.Case, in.ClaimsIdentity))
 	return plan, nil
 }
 
@@ -955,10 +999,15 @@ func discardedSeq(plan ReanchorPlan) uint64 {
 
 // reanchoredDetail is the completion line's account of what the transition
 // kept and what it could not, which differs by case.
-func reanchoredDetail(c ReanchorCase) string {
+func reanchoredDetail(c ReanchorCase, claimsIdentity bool) string {
 	const common = "; its applier resumes without a restart, every position " +
 		"below this generation is comparable and safely stale, and no other " +
 		"domain's checkpoint moved"
+	if c == ReanchorRestored && !claimsIdentity {
+		return "the log was restored from an older copy: this domain follows it from " +
+			"the first record written since, and replays none that the rows already " +
+			"hold" + common
+	}
 	if c == ReanchorRestored {
 		return "the log was restored from an older copy: the rows already hold " +
 			"every record it kept, so this domain follows it from its end and " +

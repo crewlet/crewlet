@@ -2042,6 +2042,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Each node's MCP, model and runner rows, on its status record
 			// beside its presence, counted against Coord's.
 			NodeStatuses: e.Backends().Fleet,
+			SeatUses:     e.Backends().Fleet,
 			Plane:        e.Backends().Fleet,
 			// Each person's Home board, the fleet's record, so it follows
 			// them to whichever node serves their browser.

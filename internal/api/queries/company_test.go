@@ -1000,6 +1000,69 @@ func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	}
 }
 
+// WHAT A SEAT'S RUNS OF LATE USED IS ON ITS ROW, those of the last week: the most any
+// used, and the average of those that have one. A figure read of none of them is
+// absent, never zero. A seat with none in the week says nothing, and records that
+// cannot be read cost the rows this alone.
+//
+// Mutation: count a run of any age, average over the runs with no average too, or send
+// a figure nobody read, and this is red.
+func TestFleetCarriesWhatEachSeatsLastRunsUsed(t *testing.T) {
+	t.Parallel()
+	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	busy, unread, quiet, fresh := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, seat := range []uuid.UUID{busy, unread, quiet, fresh} {
+		if _, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(seat),
+			coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for seat, runs := range map[uuid.UUID][]coord.BoxUse{
+		busy: {{CPUMillicores: 9000, MemoryMiB: 9000, At: pinned.Add(-8 * 24 * time.Hour)},
+			{CPUMillicores: 3900, CPUAverageMillicores: 1200, MemoryMiB: 512, At: pinned.Add(-time.Hour)},
+			{CPUMillicores: 500, CPUAverageMillicores: 400, MemoryMiB: 3072, At: pinned.Add(-time.Minute)},
+			{MemoryMiB: 64, At: pinned}},
+		unread: {{MemoryMiB: 64, At: pinned}},
+		quiet:  {{CPUMillicores: 9000, MemoryMiB: 9000, At: pinned.Add(-8 * 24 * time.Hour)}},
+	} {
+		if err := records.PutSeatBoxUse(t.Context(), coord.SeatBoxUse{Seat: seat, Boxes: runs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := func(uses queries.SeatUseLister) map[string]any {
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend,
+			SeatUses: uses, NodeID: "node-a", Now: func() time.Time { return pinned }}, "fleet", nil))
+		out := map[string]any{}
+		for _, s := range body["seats"].([]any) {
+			seat, _ := s.(map[string]any)
+			used, said := seat["last_runs"]
+			if !said {
+				used = "not saying"
+			}
+			out[seat["handle"].(string)] = used
+		}
+		return out
+	}
+	want := map[string]any{quiet.String(): "not saying", fresh.String(): "not saying",
+		unread.String(): map[string]any{"count": 1.0, "most_memory_bytes": 64.0 * (1 << 20)},
+		busy.String(): map[string]any{"count": 3.0, "cores": 0.8, "most_cores": 3.9,
+			"most_memory_bytes": 3072.0 * (1 << 20)}}
+	if got := says(records); !reflect.DeepEqual(got, want) {
+		t.Errorf("the seats' last runs are %v, want %v", got, want)
+	}
+	want[busy.String()], want[unread.String()] = "not saying", "not saying"
+	if got := says(unreadUses{}); !reflect.DeepEqual(got, want) {
+		t.Errorf("with the records unread the seats say %v, want every seat, none saying", got)
+	}
+}
+
+// unreadUses are the seats' box uses where the store does not answer for them.
+type unreadUses struct{}
+
+func (unreadUses) ListSeatBoxUses(context.Context) ([]coord.SeatBoxUse, error) {
+	return nil, errors.New("the store did not answer")
+}
+
 // CONFIGURED IS NOT ROUTED, and the answer says which.
 //
 // A third-party app's webhook route verifies and stores deliveries as soon as its

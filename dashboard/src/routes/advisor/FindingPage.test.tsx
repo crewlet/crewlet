@@ -202,8 +202,9 @@ test("reopening a dismissed finding says its dismissal was lifted, not that it r
   });
   mount(dismissed, dismissed);
   await screen.findByText(/Dismissed as wrong/);
+  const reopen = await screen.findByRole("button", { name: "Reopen" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
+    fireEvent.click(reopen);
   });
   expect(await screen.findByText("Dismissal lifted")).toBeDefined();
   expect(screen.queryByText("Reopened")).toBeNull();

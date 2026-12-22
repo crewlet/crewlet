@@ -359,6 +359,19 @@ func (f *probeFetch) Bounds(context.Context) (uint64, uint64, error) {
 	return first, last, nil
 }
 
+// Since is the oldest record held that was stored at or after at.
+func (f *probeFetch) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var oldest uint64
+	for seq, m := range f.log {
+		if !m.StoredAt.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
+			oldest = seq
+		}
+	}
+	return oldest, f.log[oldest].StoredAt, oldest > 0, nil
+}
+
 // At is the record the log holds at seq.
 func (f *probeFetch) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	f.mu.Lock()
@@ -671,10 +684,10 @@ func (h *applyHarness) rebuildWith(domain statelog.Domain, created time.Time,
 		Node:               h.db,
 		DB:                 h.estate,
 		Checkpoint:         checkpoint.At,
-		CheckpointStoredAt: checkpoint.StoredAt,
-		StreamCreatedAt:    created,
-		Epoch:              h.epoch,
-		Metrics:            recorder,
+		CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
+		StreamCreatedAt: created,
+		Epoch:           h.epoch,
+		Metrics:         recorder,
 	})
 	if err != nil {
 		h.t.Fatalf("NewRunner: %v", err)
@@ -3274,5 +3287,42 @@ func TestALogsBarriersAreCountedWhereTheyAreApplied(t *testing.T) {
 	if counted != 2 {
 		t.Fatalf("the log took 2 barriers in the last day and the window counts "+
 			"%d: a replayed backlog's barriers were filed as today's reads", counted)
+	}
+}
+
+// ROWS OF A DELETED STREAM SAY SO BEFORE THE LOOP HAS LOADED THEM. The heartbeat can
+// publish a position first: named as one on the live stream, the trim counts its number
+// there and removes records the node has yet to read.
+func TestARunnerNamesTheStreamItsCheckpointIsOnBeforeItsLoopRuns(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 5, 1, 12, 0, 0, 123_456_789, time.UTC)
+	for name, tt := range map[string]struct {
+		keyed   time.Time
+		want    time.Time
+		foreign bool
+	}{
+		"a deleted stream":                     {keyed: live.Add(-time.Hour), want: live.Add(-time.Hour), foreign: true},
+		"the live one, at the row's precision": {keyed: live.Truncate(time.Microsecond), want: live},
+		"no checkpoint":                        {want: live},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+				d.Checkpoint.Seq, d.CheckpointKeyedTo, d.StreamCreatedAt = 6, tt.keyed, live
+			})
+			if got := h.runner.KeyedTo(); !got.Equal(tt.want) {
+				t.Errorf("its positions are keyed to %s, want %s", got, tt.want)
+			}
+			// AND WITH THE POSITION, in the one reading each is published or judged from.
+			if at, got := h.runner.ReachedOn(); at.Seq != 6 || !got.Equal(tt.want) {
+				t.Errorf("it stands at %d on the stream of %s, want 6 on that of %s", at.Seq, got, tt.want)
+			}
+			if got := h.runner.Stance(); got.At.Seq != 6 || !got.KeyedTo.Equal(tt.want) {
+				t.Errorf("it publishes %d on the stream of %s, want 6 on that of %s", got.At.Seq, got.KeyedTo, tt.want)
+			}
+			if err := h.runner.StreamIdentity(); errors.Is(err, statelog.ErrStreamRecreated) != tt.foreign {
+				t.Errorf("its identity reads %v, want the rebuild named: %v", err, tt.foreign)
+			}
+		})
 	}
 }
