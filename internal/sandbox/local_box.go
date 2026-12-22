@@ -306,8 +306,10 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 	if err != nil {
 		return "", err
 	}
+	// The job before this one's, whose place this one's supervisor writes to.
+	logLeft(b.layout)
 	// Not exec.CommandContext: the job must outlive the turn that starts it.
-	argv := supervised(b.argv(inWorkdir(rel, cmd)))
+	argv := supervised(b.layout, b.argv(inWorkdir(rel, cmd)))
 	proc := exec.Command(argv[0], argv[1:]...) //nolint:noctx // deliberate; see above
 	proc.Dir = b.layout.home()
 	proc.Env = hostbox.Environ(b.childEnv(opts.Env))

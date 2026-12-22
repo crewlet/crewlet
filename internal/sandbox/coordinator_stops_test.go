@@ -115,6 +115,19 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"OnPassesOver": {{
+		name:    "the end of a job's passes announced",
+		arrange: jobFinished,
+		call: func(t *testing.T, rig *coordRig) {
+			run := rig.get("t1")
+			if err := rig.coordinator.OnPassesOver(t.Context(), types.ExecutorPassesOver{
+				Agent: run.AgentID, AgentHandle: run.AgentHandle, TurnID: "t1", LaunchID: run.LaunchID,
+				Over: string(PassDone),
+			}, nil); err != nil {
+				t.Logf("OnPassesOver: %v", err)
+			}
+		},
+	}},
 	"OnStarted": {{
 		name: "a start event, redelivered or not",
 		call: func(t *testing.T, rig *coordRig) {
@@ -408,7 +421,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the end a turn's frame decided, owed on its run's record",
 		call: func(t *testing.T, rig *coordRig) {
 			if _, err := rig.coordinator.OweEnd(t.Context(), "t1",
-				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil {
+				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 				t.Logf("OweEnd: %v", err)
 			}
 		},
@@ -536,6 +549,13 @@ var coordinatorEntries = map[string][]entryDrive{
 	"ConversationBusy": {{
 		name: "whether a run works a delivery's conversation, reading the seat's rows",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.ConversationBusy(t.Context(), "swe", "c") },
+	}},
+	"FinishingOn": {{
+		name: "a read of what keeps a conversation busy, which ends nothing",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			_, _ = rig.coordinator.FinishingOn("swe", run.ConversationKey, []PendingRun{run})
+		},
 	}},
 	"Readmit": {{
 		name: "a signal that a seat's conditions may have cleared",
@@ -718,6 +738,30 @@ var placements = map[string]func(t *testing.T, rig *coordRig){
 			t.Fatalf("RecordAnswer = %v, %v", won, err)
 		}
 	},
+	StatusFinishing: func(t *testing.T, rig *coordRig) {
+		// THE WAY A RUN REACHES IT: its job's harness found in its passes after
+		// the turn, the answer claimed, the turn's own end decided while the
+		// passes run, and that ending moved to wait on them.
+		ctx := t.Context()
+		rig.launch("t1")
+		run := rig.get("t1")
+		if _, won, err := rig.pending.MarkFinishing(ctx, "t1", run.LaunchID,
+			[]HarnessPass{PassMemory}, time.Hour); err != nil || !won {
+			t.Fatalf("MarkFinishing = %v, %v", won, err)
+		}
+		if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID),
+			rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		decided, ok, err := rig.pending.DecideEnding(ctx, "t1", Decision{
+			License: License{Fence: rigLease, WhileIn: Active, Launch: EveryLaunch}, Reclaim: true})
+		if err != nil || !ok {
+			t.Fatalf("DecideEnding = %v, %v", ok, err)
+		}
+		if moved, err := rig.pending.MoveToFinishing(ctx, "t1", decided.Ending.ID); err != nil || !moved {
+			t.Fatalf("MoveToFinishing = %v, %v", moved, err)
+		}
+	},
 	StatusReseed: func(t *testing.T, rig *coordRig) {
 		rig.launch("t1")
 		rig.park("t1")
@@ -821,6 +865,11 @@ func resumeAbandoned(t *testing.T, rig *coordRig) {
 func noConversation(t *testing.T, rig *coordRig) {
 	jobFinished(t, rig)
 	run := rig.get("t1")
+	if run.Ending != nil {
+		// A FINISHING ROW'S ENDING IS DECIDED: no write drops its suspension, and
+		// its completion resumes nothing whatever the row carries.
+		return
+	}
 	if _, err := rig.pending.BeginLaunch(t.Context(), run, Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
@@ -1647,6 +1696,27 @@ func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string
 	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
+func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+	if s.called("KeepDropped") {
+		return false, errRefusedCall
+	}
+	return s.inner.KeepDropped(ctx, turnID, c)
+}
+
+func (s *refusingStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {
+	if s.called("TakeDropped") {
+		return nil, errRefusedCall
+	}
+	return s.inner.TakeDropped(ctx, turnID, wakes)
+}
+
+func (s *refusingStore) ForgetDropped(ctx context.Context, turnID, wake string) (DroppedCopy, bool, error) {
+	if s.called("ForgetDropped") {
+		return DroppedCopy{}, false, errRefusedCall
+	}
+	return s.inner.ForgetDropped(ctx, turnID, wake)
+}
+
 func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
 	if s.called("JoinMeet") {
 		return false, errRefusedCall
@@ -1857,11 +1927,13 @@ func (s *refusingStore) RetireSessions(ctx context.Context, turnID string, loss 
 	return s.inner.RetireSessions(ctx, turnID, loss, sessions)
 }
 
-func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	if s.called("OweEnd") {
 		return PendingRun{}, false, errRefusedCall
 	}
-	return s.inner.OweEnd(ctx, turnID, ending)
+	return s.inner.OweEnd(ctx, turnID, ending, facts)
 }
 
 func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
@@ -1869,6 +1941,66 @@ func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) 
 		return false, errRefusedCall
 	}
 	return s.inner.MarkBoxDone(ctx, turnID, ending)
+}
+
+func (s *refusingStore) MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass,
+	bound time.Duration) (PendingRun, bool, error) {
+	if s.called("MarkFinishing") {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.inner.MarkFinishing(ctx, turnID, launch, passes, bound)
+}
+
+func (s *refusingStore) RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence,
+	read AnswerRead) (bool, error) {
+	if s.called("RecordAnswerRead") {
+		return false, errRefusedCall
+	}
+	return s.inner.RecordAnswerRead(ctx, turnID, launch, fence, read)
+}
+
+func (s *refusingStore) MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error) {
+	if s.called("MoveToFinishing") {
+		return false, errRefusedCall
+	}
+	return s.inner.MoveToFinishing(ctx, turnID, ending)
+}
+
+func (s *refusingStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+	if s.called("HastenPasses") {
+		return false, errRefusedCall
+	}
+	return s.inner.HastenPasses(ctx, turnID, launch, within)
+}
+
+func (s *refusingStore) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,
+	why string) (bool, error) {
+	if s.called("EndPasses") {
+		return false, errRefusedCall
+	}
+	return s.inner.EndPasses(ctx, turnID, launch, outcome, why)
+}
+
+func (s *refusingStore) ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector,
+) (PendingRun, bool, error) {
+	if s.called("ClaimPasses") {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.inner.ClaimPasses(ctx, turnID, launch, collector)
+}
+
+func (s *refusingStore) ReleasePasses(ctx context.Context, turnID string, r PassRelease) (bool, error) {
+	if s.called("ReleasePasses") {
+		return false, errRefusedCall
+	}
+	return s.inner.ReleasePasses(ctx, turnID, r)
+}
+
+func (s *refusingStore) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	if s.called("CollectPasses") {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.inner.CollectPasses(ctx, turnID, c)
 }
 
 func (s *refusingStore) ClearEnd(ctx context.Context, turnID string, owed json.RawMessage) (bool, error) {

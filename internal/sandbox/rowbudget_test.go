@@ -89,9 +89,11 @@ func (s *crossingWrites) StampCapture(ctx context.Context, turnID string, captur
 	return s.PendingStore.StampCapture(ctx, turnID, capture)
 }
 
-func (s *crossingWrites) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *crossingWrites) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	s.note(ctx, "OweEnd")
-	return s.PendingStore.OweEnd(ctx, turnID, ending)
+	return s.PendingStore.OweEnd(ctx, turnID, ending, facts)
 }
 
 func (s *crossingWrites) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {
@@ -230,7 +232,7 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 			name: "a turn's owed end", write: "OweEnd",
 			want: []time.Duration{discardGrace + crossing},
 			path: func(ctx context.Context, c *Coordinator, run PendingRun) {
-				_, _ = c.OweEnd(ctx, run.TurnID, executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted})
+				_, _ = c.OweEnd(ctx, run.TurnID, executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{})
 			},
 		},
 		{
@@ -654,13 +656,13 @@ func TestAWaitersWriteOfARunsRowIsGivenTheRowsCrossingPastItsTask(t *testing.T) 
 		{
 			name: "a gone node's parked run, its box released", write: "ExpirePause", park: true,
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
-				w.endGone(ctx, rig.getIn(ctx, run.TurnID), rig.now.Add(-time.Hour), rig.now)
+				w.endGone(ctx, rig.getIn(ctx, run.TurnID), rig.now, rig.now.Add(-time.Hour), rig.now)
 			},
 		},
 		{
 			name: "a gone node's running job, lost", write: "MarkLost",
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
-				w.endGone(ctx, run, rig.now.Add(-time.Hour), rig.now)
+				w.endGone(ctx, run, rig.now, rig.now.Add(-time.Hour), rig.now)
 			},
 		},
 	} {

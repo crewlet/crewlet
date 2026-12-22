@@ -150,6 +150,8 @@ func actionsOf(fix advisor.Fix) AdvisorActions {
 			URL: some(fix.URL)}
 	case advisor.FixAskCrewlet:
 		out.Primary = &AdvisorAction{Kind: ActionAsk, Label: "Ask Crewlet to draft it", Question: some(fix.Prompt)}
+	case advisor.FixDraftIssue:
+		out.Primary = &AdvisorAction{Kind: ActionFix, Label: "Draft the issue"}
 	case advisor.FixNone:
 	default:
 		out.Primary = &AdvisorAction{Kind: ActionFix, Label: "See the fix"}

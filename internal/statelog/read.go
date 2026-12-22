@@ -411,7 +411,7 @@ type Reader struct {
 	waiter  Waiter
 	health  func() (Health, error)
 	drain   func() float64
-	namedBy func(ReadRefusal) (Kind, bool)
+	namedBy func(Health, ReadRefusal) (Kind, bool)
 	metrics *metrics.Recorder
 }
 
@@ -461,10 +461,10 @@ type ReaderDeps struct {
 	// ([RetryHint]).
 	Drain func() float64
 
-	// NamedBy is the alarm that already says why a read is refused with a code
-	// ([Runner.NamedBy]), which the refusal is counted under so `read_refusals`
+	// NamedBy is the alarm that already says why a read is refused with a code on
+	// a health ([Runner.NamedBy]), which the refusal is counted under so `read_refusals`
 	// does not say it again. Nil names none.
-	NamedBy func(ReadRefusal) (Kind, bool)
+	NamedBy func(Health, ReadRefusal) (Kind, bool)
 
 	Metrics *metrics.Recorder
 }
@@ -498,7 +498,7 @@ func NewReader(d ReaderDeps) (*Reader, error) {
 	}
 	namedBy := d.NamedBy
 	if namedBy == nil {
-		namedBy = func(ReadRefusal) (Kind, bool) { return "", false }
+		namedBy = func(Health, ReadRefusal) (Kind, bool) { return "", false }
 	}
 	return &Reader{
 		domain:  d.Domain,
@@ -1148,7 +1148,7 @@ func (r *Reader) refusePaid(h Health, q Query, code ReadRefusal, detail string, 
 	}
 	if r.metrics != nil {
 		alarm := "none"
-		if kind, named := r.namedBy(code); named {
+		if kind, named := r.namedBy(h, code); named {
 			alarm = string(kind)
 		}
 		r.metrics.Add(metrics.StatelogReadRefusals, 1, metrics.Attrs{

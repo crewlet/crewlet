@@ -32,6 +32,11 @@ const (
 	// whose fix did not take): Ask Crewlet drafts it from Prompt, and its
 	// own preview (ADR-0051) binds the person's approval.
 	FixAskCrewlet FixKind = "ask_crewlet"
+	// FixDraftIssue is a likely bug in Crewlet, which no setting fixes: an issue
+	// for Crewlet's own tracker, drafted on the finding's page out of what the
+	// finding rests on, for a person to read, edit and file. The engine files
+	// nothing on it, and what it can prove by itself is internal/issuereport's.
+	FixDraftIssue FixKind = "draft_issue"
 )
 
 // Fix is what fixes a finding. Options is always a list, empty for a fix

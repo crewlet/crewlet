@@ -352,7 +352,7 @@ func TestAnAskForABoxClosedToNameItsArchiveIsAnsweredByTheArchive(t *testing.T) 
 func owesEnd(t *testing.T, rig *coordRig, turnID string) {
 	t.Helper()
 	if owed, err := rig.coordinator.OweEnd(t.Context(), turnID, executorkeep.Ending{
-		Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+		Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 		t.Fatalf("OweEnd = %v, %v", owed, err)
 	}
 }
@@ -395,7 +395,7 @@ func TestAnEndingRunAgainNeverTouchesTheBoxItKept(t *testing.T) {
 				owesEnd(t, rig, "t2")
 				handed := decideSettled(t, rig, "t2", CaptureLanded)
 				rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Finish"}}
-				if err := rig.coordinator.finishEnding(t.Context(), handed, true, true); !errors.Is(err, errRefusedCall) {
+				if err := rig.coordinator.finishEnding(t.Context(), handed, rigLease, true, true); !errors.Is(err, errRefusedCall) {
 					t.Fatalf("the premise: the ending whose delete is refused = %v", err)
 				}
 				row := rig.get("t2")
@@ -419,7 +419,7 @@ func TestAnEndingRunAgainNeverTouchesTheBoxItKept(t *testing.T) {
 					}
 					return row, true, nil
 				}}
-				if err := rig.coordinator.finishEnding(t.Context(), handed, true, true); (err != nil) != tc.unread {
+				if err := rig.coordinator.finishEnding(t.Context(), handed, rigLease, true, true); (err != nil) != tc.unread {
 					t.Errorf("the ending run again = %v, want an error: %v", err, tc.unread)
 				}
 				if slices.Contains(provider.KilledIDs(), handed.SandboxID) {
@@ -451,7 +451,7 @@ func TestATurnsEndWaitsForItsRowToSayItsBoxIsDoneWith(t *testing.T) {
 				run := decideSettled(t, rig, "t2", CaptureLanded)
 				rig.coordinator.kept.heads = headsSpy{later: !kept}
 				rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"MarkBoxDone"}}
-				if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
+				if err := rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); !errors.Is(err, errRefusedCall) {
 					t.Fatalf("an ending whose row could not be marked = %v, want it asked again", err)
 				}
 				if row := rig.get("t2"); row.BoxDone || row.EndRecorded || len(row.OwedEnd) == 0 {
@@ -459,7 +459,7 @@ func TestATurnsEndWaitsForItsRowToSayItsBoxIsDoneWith(t *testing.T) {
 						row.BoxDone, row.EndRecorded, row.OwedEnd)
 				}
 				rig.coordinator.pending = rig.pending
-				if err := rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !rig.gone("t2") {
+				if err := rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); err != nil || !rig.gone("t2") {
 					t.Fatalf("the ending asked again = %v, want its row deleted", err)
 				}
 				r, recorded := store.record(run.SandboxID)
@@ -490,7 +490,7 @@ func TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding(t *testing.T) {
 			t.Fatalf("Keep: %v", err)
 		}
 		store.listErr = errors.New("input/output error")
-		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !rig.gone("t2") {
+		if err := rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); err != nil || !rig.gone("t2") {
 			t.Fatalf("the ending = %v, want its row deleted", err)
 		}
 		if r, ok := store.record(run.SandboxID); ok {
@@ -521,14 +521,14 @@ func TestABoxAnEndingLetGoIsNeverKeptLater(t *testing.T) {
 		rig.coordinator.kept.heads = headsSpy{later: true}
 		rig.provider.KillErr = errRefusedCall
 		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Finish"}}
-		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
+		if err := rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); !errors.Is(err, errRefusedCall) {
 			t.Fatalf("the premise: the ending whose delete is refused = %v", err)
 		}
 		if row := rig.get("t2"); !row.EndRecorded || provider.Box(run.SandboxID) == nil {
 			t.Fatalf("the premise: end recorded %v, want it, its box still there", row.EndRecorded)
 		}
 		rig.coordinator.kept.heads, rig.provider.KillErr = headsSpy{}, nil
-		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
+		if err := rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); !errors.Is(err, errRefusedCall) {
 			t.Fatalf("the ending run again = %v", err)
 		}
 		if r, ok := store.record(run.SandboxID); ok {

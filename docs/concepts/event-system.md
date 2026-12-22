@@ -631,6 +631,13 @@ executor_answered       # what an answer to a parked run's question became
                            # route travels as an inbox wake
                            # (executor_answer_given), which is not stored and
                            # is never a turn
+executor_passes_over    # a job's harness's own passes after its turn ended
+                           # (over: done | cut | crashed | stopped | lost),
+                           # stored once; its copies on the seat's control
+                           # topic carry on the ending that waits for them
+                           # (ADR-2865). A run's wait_for_run or own calls
+                           # carried on travel as executor_wait_over, a
+                           # control-topic wake that is never stored
 scheduled_task_fired
 scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
                            # not run, because a later fire of the same
@@ -823,8 +830,8 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # it, `unread` where nothing handed it over before
                            # its job ended; each but `unread` at its step
                            # (`boundary`, `iteration`) and job (`launch_id`).
-                           # One record a wake (two for one handed back,
-                           # below), under an id from the turn and
+                           # One record a wake (two for one handed back or
+                           # stopped, below), under an id from the turn and
                            # the wake: published by the node whose read
                            # confirmed it, or by the node that ended its job
                            # (a relaunch, or the turn's ending). Carries
@@ -832,9 +839,11 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
                            # conversation keeps. A wake the run handed back
-                           # with `hand_back_message` gets one more, `handed_back`,
-                           # under an id of its own: its delivery runs as its
-                           # writer's own turn
+                           # with `hand_back_message`, or read and ended without
+                           # answering, gets one more, `handed_back`, under an
+                           # id of its own: its delivery runs as its writer's
+                           # own turn. Where its own writer stopped the run the
+                           # second is `stopped`, and no turn follows
 agent_phase_started
 agent_phase_completed      # one phase's durable record: prompts, response,
                            # tool calls, and `rounds[]` — each provider call's
@@ -868,7 +877,10 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # the company day each charge counted in, which
                            # the usage domain counts them by. A review's
                            # `step_marks` are the steps it marked, each with
-                           # its `cause` (agent, setup or crewlet) and `why`
+                           # what ran it (`harness`, its `release`, `run_in`),
+                           # its `cause` (agent, setup or crewlet), `why`, and
+                           # the `problem` it is: one value for every step
+                           # that went wrong alike, in any run
 executor_collected         # one LAUNCH of an executor's run, as its
                            # collection read it off the box — published once
                            # per launch, a person's stop and a lost host's
@@ -906,7 +918,11 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # reaching its main agent, but one the
                            # main agent stopped itself (`cut`), or
                            # whose records could not say (`unknown`):
-                           # its answer is not the whole of its work
+                           # its answer is not the whole of its work.
+                           # `passes` is how each of its harness's own
+                           # passes after the turn ended, as its box
+                           # recorded them, and `passes_unread` why that
+                           # record could not be read (ADR-2865)
 auxiliary_spend            # what auxiliary calls cost for one key —
                            # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider

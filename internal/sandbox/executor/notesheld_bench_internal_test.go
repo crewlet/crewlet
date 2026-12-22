@@ -86,11 +86,11 @@ type notesBenchHarness struct {
 
 // summaryHeld is read asked the newest summary too, failing where it reads
 // none.
-func summaryHeld(read func(context.Context, io.Reader, []ServedTake, *summaryRead) ([]string, error)) func(
+func summaryHeld(read func(context.Context, io.Reader, []ServedTake, *summaryRead) ([]heldNote, error)) func(
 	context.Context, io.Reader, []ServedTake) ([]string, error) {
 	return digestedHeld(func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
 		var s summaryRead
-		held, err := read(ctx, r, takes, &s)
+		held, err := inboxesRead(read(ctx, r, takes, &s))
 		if err == nil && s.reading().Text == "" {
 			return nil, fmt.Errorf("the read took no summary: %+v", s.reading())
 		}
@@ -108,8 +108,8 @@ const (
 
 // notesBenchTokens is the bench's note where held, a harness's reading of the
 // take tokens a record shows held, holds its take's.
-func notesBenchTokens(held map[string]bool, err error) ([]string, error) {
-	if err != nil || !held[claudeTakeToken(notesBenchTake)] {
+func notesBenchTokens[V any](held map[string]V, err error) ([]string, error) {
+	if err != nil || !tokensOf(held)[claudeTakeToken(notesBenchTake)] {
 		return nil, err
 	}
 	return []string{notesBenchInbox}, nil
@@ -158,7 +158,7 @@ func notesBenchHarnesses() []notesBenchHarness {
 			}},
 		{name: GrokName, pastLast: true,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				held, err := grokHeld(ctx, r, nil)
+				held, err := grokHeld(ctx, r, "ab12cd", nil)
 				return notesBenchTokens(held, err)
 			},
 			before: `{"user":{"content":[{"text":{"text":"## A note from ada\n\nUse main."}}]},"hook":"PostToolUse",` +
@@ -199,10 +199,10 @@ func notesBenchHarnesses() []notesBenchHarness {
 				return `{"type":"system","subtype":"slash_command","systemPayload":{"output":` + q + `}}`
 			}},
 		{name: HermesName, held: digestedHeld(func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
-			return hermesNotesHeld(ctx, r, takes, 0, nil)
+			return inboxesRead(hermesNotesHeld(ctx, r, takes, 0, nil))
 		}), pastLast: true, bound: hermesRowMaxBytes,
 			heldSummary: summaryHeld(func(ctx context.Context, r io.Reader, takes []ServedTake,
-				s *summaryRead) ([]string, error) {
+				s *summaryRead) ([]heldNote, error) {
 				return hermesNotesHeld(ctx, r, takes, 0, s)
 			}),
 			summary: func(q string) string {
@@ -222,10 +222,10 @@ func notesBenchHarnesses() []notesBenchHarness {
 				return `{"t": "messages", "r": {"id": 6, "role": "tool", "content": ` + q + `}}`
 			}},
 		{name: CodexName, held: digestedHeld(func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
-			return codexNotesHeld(ctx, r, takes, 0, nil)
+			return inboxesRead(codexNotesHeld(ctx, r, takes, 0, nil))
 		}), pastFails: true, bound: codexRolloutLineMaxBytes,
 			heldSummary: summaryHeld(func(ctx context.Context, r io.Reader, takes []ServedTake,
-				s *summaryRead) ([]string, error) {
+				s *summaryRead) ([]heldNote, error) {
 				return codexNotesHeld(ctx, r, takes, 0, s)
 			}),
 			summary: func(q string) string { return `{"type":"compacted","payload":{"message":` + q + `}}` },

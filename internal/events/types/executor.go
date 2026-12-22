@@ -21,6 +21,7 @@ import (
 func init() {
 	events.Register[ExecutorLaunched]()
 	events.Register[ExecutorFinished]()
+	events.Register[ExecutorPassesOver]()
 	events.Register[ExecutorCollected]()
 	events.Register[ExecutorAsked]()
 	events.Register[ExecutorFailed]()
@@ -158,6 +159,10 @@ type ExecutorFinished struct {
 	WorkKey   string `json:"work_key,omitempty"`
 	SandboxID string `json:"sandbox_id"`
 	Harness   string `json:"harness"`
+	// Finishing says the job's harness runs its own passes after this turn
+	// ([ExecutorPassesOver] says when they are over): the turn's answer is
+	// ready, and its box is not yet free.
+	Finishing bool `json:"finishing"`
 }
 
 // EventType is the "executor_finished" wire type.
@@ -256,6 +261,11 @@ type ExecutorCollected struct {
 	// its main agent, or that its records could not say ([SubagentGap]); absent
 	// where every answer reached it or it started none.
 	SubagentGap SubagentGap `json:"subagent_gap,omitempty"`
+	// Passes is how each of the job's harness's own passes after its turn
+	// ended, as its box recorded them (ADR-2865), and PassesUnread why that
+	// record could not be read; both absent for a job that ran none.
+	Passes       []ExecutorPass `json:"passes,omitempty"`
+	PassesUnread string         `json:"passes_unread,omitempty"`
 	// HarnessTurns is how many model turns the launch's harness says its own loop
 	// took: the launch's provider calls, which the engine neither made nor
 	// timed. Absent where the harness reported none (OpenCode reports none) —
@@ -296,7 +306,9 @@ type ExecutorCollected struct {
 	WorkItem        *WorkItem `json:"work_item,omitempty"`
 	ConversationKey string    `json:"conversation_key"`
 	// Notes is how a launch that did not fail ended without finishing: the
-	// question it stopped to ask, who stopped it, or what cut it off.
+	// question it stopped to ask, who stopped it, or what cut it off; or, for a
+	// launch whose harness ran passes after its turn, that its report is left
+	// out.
 	Notes string `json:"notes"`
 	// Failed, Error and ErrorKind are a launch that did not succeed, with its
 	// reason, redacted; the kind is [ExecutorErrorContextExhausted] where the
@@ -806,6 +818,13 @@ type ExecutorAnswerGiven struct {
 	Approval string `json:"approval,omitempty"`
 }
 
+// ExecutorPass is how one of a job's harness's passes after its turn ended
+// ([ExecutorCollected.Passes]): named values, the pass and its outcome.
+type ExecutorPass struct {
+	Pass    string `json:"pass"`
+	Outcome string `json:"outcome"`
+}
+
 // ExecutorWaitOver is the WAKE the engine puts on a seat's control topic once
 // a run parked on what the engine answers, a `wait_for_run` or its own calls
 // (ADR-0176), may be carried on. NEVER AN ANSWER, and never recorded as one:
@@ -837,6 +856,44 @@ func (e ExecutorWaitOver) AgentID() string { return e.Agent }
 // SummaryFor says what the wake is, for a log line: it is never on a feed.
 func (e ExecutorWaitOver) SummaryFor(actor string) string {
 	return lead(actor, "had its parked executor's wait end")
+}
+
+// ExecutorPassesOver signals that a job's harness's own passes after its turn
+// are over ([ExecutorFinished.Finishing]): run to their end, cut at their bound,
+// stopped or lost with their host. Published like [ExecutorFinished], to the
+// event store and to the seat's control topic, where its holder collects what
+// the passes wrote and spent and finishes the run's ending. A NUDGE, never the
+// verdict: the run's row records how they ended, and the holder reads it there.
+// A TYPE OF ITS OWN, so no reader tells it apart from the turn's end by a field.
+type ExecutorPassesOver struct {
+	Agent       string `json:"agent_id"`
+	AgentHandle string `json:"agent_handle"`
+	RoleName    string `json:"role"`
+	TurnID      string `json:"turn_id"`
+	LaunchID    string `json:"launch_id"`
+	WorkKey     string `json:"work_key,omitempty"`
+	SandboxID   string `json:"sandbox_id"`
+	Harness     string `json:"harness"`
+	// Over is how they ended, as the row records it: done, cut, crashed,
+	// stopped or lost.
+	Over string `json:"over"`
+}
+
+// EventType is the "executor_passes_over" wire type.
+func (ExecutorPassesOver) EventType() string { return "executor_passes_over" }
+
+// Role is the seat holding the run.
+func (e ExecutorPassesOver) Role() string { return e.RoleName }
+
+// AgentID is the seat whose run's ending this finishes.
+func (e ExecutorPassesOver) AgentID() string { return e.Agent }
+
+// SummaryFor is possessive, as [ExecutorFinished.SummaryFor] is.
+func (e ExecutorPassesOver) SummaryFor(actor string) string {
+	if actor == "" {
+		return "Executor's passes over"
+	}
+	return actor + "'s executor finished its passes"
 }
 
 // CallReturned names a bridged call a parked job waited on, which has

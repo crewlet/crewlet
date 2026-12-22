@@ -155,7 +155,7 @@ func TestALaunchedCopilotRunReadsAsItsAnswerSpendAndNote(t *testing.T) {
 	}
 	held, err := copilotNotesHeld(t.Context(), bytes.NewReader(copilotFixture(t, "launched.events.jsonl")),
 		served("msg_inbox1"), nil)
-	if err != nil || !slices.Equal(held, []string{"msg_inbox1"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"msg_inbox1"}) {
 		t.Fatalf("held = %v (%v), want the note", held, err)
 	}
 }
@@ -609,7 +609,7 @@ func TestACopilotNoteIsHeldOnlyOnceARequestCarriedIt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if slices.Contains(held, "msg_inbox1") != c.held || slices.Contains(held, "msg_never") {
+			if slices.Contains(inboxesOf(held), "msg_inbox1") != c.held || slices.Contains(inboxesOf(held), "msg_never") {
 				t.Fatalf("held = %v, want msg_inbox1 %v and nothing never sent", held, c.held)
 			}
 		})
@@ -673,7 +673,7 @@ func TestACopilotNoteIsHeldOnlyByTheMainAgentsRequest(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			held, err := copilotNotesHeld(t.Context(), bytes.NewReader(c.events), served("msg_inbox1"), nil)
-			if err != nil || slices.Contains(held, "msg_inbox1") != c.held {
+			if err != nil || slices.Contains(inboxesOf(held), "msg_inbox1") != c.held {
 				t.Fatalf("held = %v (%v), want the note held %v", held, err, c.held)
 			}
 		})
@@ -723,7 +723,7 @@ func TestACopilotNoteIsHeldOnlyByARequestBegunAfterIt(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			held, err := copilotNotesHeld(t.Context(), bytes.NewReader(c.events), served("msg_inbox1"), nil)
-			if err != nil || slices.Contains(held, "msg_inbox1") != c.held {
+			if err != nil || slices.Contains(inboxesOf(held), "msg_inbox1") != c.held {
 				t.Fatalf("held = %v (%v), want the note held %v", held, err, c.held)
 			}
 		})
@@ -745,7 +745,7 @@ func TestACopilotRecordAnswersItsTakesInServeOrderOnce(t *testing.T) {
 	}
 	held, err := copilotNotesHeld(t.Context(), bytes.NewReader(events),
 		served("msg_never", "msg_inbox1", "msg_inbox0", "msg_inbox1"), nil)
-	if err != nil || !slices.Equal(held, []string{"msg_inbox1", "msg_inbox0"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"msg_inbox1", "msg_inbox0"}) {
 		t.Fatalf("held = %v (%v), want msg_inbox1 then msg_inbox0, once each", held, err)
 	}
 }
@@ -761,7 +761,7 @@ func TestACopilotQueuedNoteIsHeldOnceARequestCarriedIt(t *testing.T) {
 		t.Fatal("the fixture holds no queued note")
 	}
 	held, err := copilotNotesHeld(t.Context(), bytes.NewReader(events), served("msg_inbox1"), nil)
-	if err != nil || !slices.Equal(held, []string{"msg_inbox1"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"msg_inbox1"}) {
 		t.Fatalf("held = %v (%v), want the queued note", held, err)
 	}
 }
@@ -795,7 +795,7 @@ func TestACopilotNoteTheCompactionCarriedOverIsHeld(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			held, err := copilotNotesHeld(t.Context(), bytes.NewReader(c.events), c.served, nil)
-			if err != nil || !slices.Equal(held, c.want) {
+			if err != nil || !slices.Equal(inboxesOf(held), c.want) {
 				t.Fatalf("held = %v (%v), want %v", held, err, c.want)
 			}
 		})
@@ -845,7 +845,7 @@ func TestACopilotNoteAnAnswerFollowedIsNotCarriedOver(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			held, err := copilotNotesHeld(t.Context(), bytes.NewReader(c.events), served("msg_inbox1"), nil)
-			if err != nil || slices.Contains(held, "msg_inbox1") != c.held {
+			if err != nil || slices.Contains(inboxesOf(held), "msg_inbox1") != c.held {
 				t.Fatalf("held = %v (%v), want the note held %v", held, err, c.held)
 			}
 		})
@@ -934,11 +934,11 @@ func TestACopilotNoteAMessageFollowedIsNotCarriedOver(t *testing.T) {
 			}
 			held, err := copilotNotesHeld(t.Context(), bytes.NewReader(between),
 				served("msg_inbox1", "msg_inbox2", "msg_inbox3"), nil)
-			if err != nil || !slices.Equal(held, want) {
+			if err != nil || !slices.Equal(inboxesOf(held), want) {
 				t.Fatalf("held = %v (%v), want %v", held, err, want)
 			}
 			held, err = copilotNotesHeld(t.Context(), bytes.NewReader(served2), served("msg_inbox1"), nil)
-			if err != nil || !slices.Equal(held, []string{"msg_inbox1"}) {
+			if err != nil || !slices.Equal(inboxesOf(held), []string{"msg_inbox1"}) {
 				t.Fatalf("served again: held = %v (%v), want note 1", held, err)
 			}
 		})
@@ -1034,7 +1034,7 @@ func TestOnlyAFailedCopilotCompactionKeepsTheNoteBeforeIt(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			held, err := copilotNotesHeld(t.Context(), bytes.NewReader(copilotCompactedUnretained(t, c.edit)),
 				served("msg_inbox1"), nil)
-			if err != nil || slices.Contains(held, "msg_inbox1") != c.held {
+			if err != nil || slices.Contains(inboxesOf(held), "msg_inbox1") != c.held {
 				t.Fatalf("held = %v (%v), want note 1 held %v", held, err, c.held)
 			}
 		})
@@ -1083,7 +1083,7 @@ func TestACopilotNoteHeldBeforeATornLineStaysHeld(t *testing.T) {
 	last := lines[len(lines)-1]
 	torn := append(append([]byte{}, events...), last[:len(last)/2]...)
 	held, err := copilotNotesHeld(t.Context(), bytes.NewReader(torn), served("msg_inbox1"), nil)
-	if err != nil || !slices.Equal(held, []string{"msg_inbox1"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"msg_inbox1"}) {
 		t.Fatalf("held = %v (%v), want the note its whole record held", held, err)
 	}
 }
@@ -1666,7 +1666,7 @@ func TestACopilotNoteIsConfirmedOffTheBoxsRecord(t *testing.T) {
 	const session = "55555555-5555-4555-8555-555555555555"
 	box.Put(PathsFor(box).CopilotSessionDir(session)+"/events.jsonl", string(copilotFixture(t, "steered.events.jsonl")))
 	held, err := (Copilot{}).notesHeld(t.Context(), box, Session{ID: session}, served("msg_inbox1"), nil)
-	if err != nil || !slices.Equal(held, []string{"msg_inbox1"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"msg_inbox1"}) {
 		t.Fatalf("held = %v (%v), want the steered note", held, err)
 	}
 	box.ReadErr = func(string) error { return io.ErrUnexpectedEOF }

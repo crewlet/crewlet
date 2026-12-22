@@ -21,7 +21,7 @@ import (
 // and is what the supervisor reported within bound.
 func reported(t *testing.T, bound time.Duration, env string, argv ...string) (gap string, err error) {
 	t.Helper()
-	full := jobsupervisor.Argv(os.Args[0], shortGrace, argv)
+	full := jobsupervisor.Argv(os.Args[0], shortGrace, "", argv)
 	cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
 	cmd.Env = append(os.Environ(), env)
 	procgroup.Detach(cmd)
@@ -77,7 +77,7 @@ func TestASupervisorToldOfNoPipeSaysNothing(t *testing.T) {
 	}
 	defer read.Close()
 	ran := filepath.Join(t.TempDir(), "ran")
-	full := jobsupervisor.Argv(os.Args[0], shortGrace, []string{"/bin/sh", "-c", "echo ran > " + ran})
+	full := jobsupervisor.Argv(os.Args[0], shortGrace, "", []string{"/bin/sh", "-c", "echo ran > " + ran})
 	cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
 	cmd.ExtraFiles = []*os.File{write}
 	procgroup.Detach(cmd)
@@ -148,7 +148,7 @@ func TestASupervisorToldOfAnotherPipeStartsNothing(t *testing.T) {
 			t.Parallel()
 			ran := filepath.Join(t.TempDir(), "ran")
 			held, word, heard := at(t)
-			full := jobsupervisor.Argv(os.Args[0], shortGrace, []string{"/bin/sh", "-c", "echo ran > " + ran})
+			full := jobsupervisor.Argv(os.Args[0], shortGrace, "", []string{"/bin/sh", "-c", "echo ran > " + ran})
 			cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
 			cmd.Env = append(os.Environ(), "CREWLET_JOB_SUPERVISOR_REPORT="+word)
 			cmd.ExtraFiles = []*os.File{held}

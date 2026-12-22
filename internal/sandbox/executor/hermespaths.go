@@ -1,19 +1,22 @@
 package executor
 
-// HermesHome is the directory a Hermes run keeps its state in, pinned as
-// HERMES_HOME: the box home's `.hermes`, where Hermes keeps it by default, so
-// the box's own configuration, skills, plugins and memories load as a person's
-// session loads them. Every Hermes path under the harness's home is derived
-// from it.
+// HermesHome is the box home's `.hermes`, where Hermes keeps its home by
+// default, pinned as HERMES_HOME, so the box's own configuration, skills,
+// plugins and memories load as a person's session loads them.
 func (p Paths) HermesHome() string { return p.Home + "/.hermes" }
+
+// HermesRunHome is where the run's gateway, session store and plugins stand: a
+// link to [Paths.HermesHome], or, where that leads out of the box, a home
+// of the box's own, KEPT BETWEEN RUNS ([hermesOwnHome]).
+func (p Paths) HermesRunHome() string { return p.WorkDir() + "/hermes-home" }
 
 // HermesStateDB is Hermes's session store, the SQLite database a session lives
 // in ([hermesCarry]).
-func (p Paths) HermesStateDB() string { return p.HermesHome() + "/state.db" }
+func (p Paths) HermesStateDB() string { return p.HermesRunHome() + "/state.db" }
 
-// HermesGatewayPID is the file Hermes's gateway keeps in [Paths.HermesHome]
+// HermesGatewayPID is the file Hermes's gateway keeps in [Paths.HermesRunHome]
 // while it runs, a JSON object naming its pid ([hermesStopGateway]).
-func (p Paths) HermesGatewayPID() string { return p.HermesHome() + "/gateway.pid" }
+func (p Paths) HermesGatewayPID() string { return p.HermesRunHome() + "/gateway.pid" }
 
 // HermesSkills is the skill root under [Paths.HermesHome] Hermes lists every
 // `<dir>/SKILL.md` of, beside the box's own skills; a run's skills are
@@ -22,7 +25,7 @@ func (p Paths) HermesSkills() string { return p.HermesHome() + "/skills" }
 
 // HermesPlugin is where the run's script installs the runner's plugin
 // ([hermesPluginFiles]), a user plugin Hermes loads in its gateway.
-func (p Paths) HermesPlugin() string { return p.HermesHome() + "/plugins/" + hermesPluginName }
+func (p Paths) HermesPlugin() string { return p.HermesRunHome() + "/plugins/" + hermesPluginName }
 
 // HermesManaged is the directory a Hermes run names as HERMES_MANAGED_DIR: the
 // box's own managed scope with the run's keys over it ([hermesInstallOverlay]),
@@ -123,10 +126,6 @@ func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched"
 // each archive's name, digest and session ids ([hermesSearched]): KEPT BETWEEN
 // RUNS, as the store is, so a run reconciles the store against it in place.
 func (p Paths) HermesSearchedHeld() string { return p.WorkDir() + "/hermes-searched-held" }
-
-// HermesEnabled marks that the box's Hermes configuration enables the runner's
-// plugin, so later runs in the box skip the enabling command.
-func (p Paths) HermesEnabled() string { return p.WorkDir() + "/hermes-plugin-enabled" }
 
 // HermesNoteHelper is the note helper a Hermes run writes at every launch
 // ([writeNoteHelper]): its gate runs hermes-peek and checkout-launch, and

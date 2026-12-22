@@ -98,7 +98,7 @@ func (n *KeptHomesNode) EndUnread(t *testing.T, r KeptBox) {
 	run := decideSettled(t, n.rig, r.Turn, CaptureLanded)
 	n.unanswered = true
 	defer func() { n.unanswered = false }()
-	if err := n.rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !n.rig.gone(r.Turn) {
+	if err := n.rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); err != nil || !n.rig.gone(r.Turn) {
 		t.Fatalf("the ending = %v, want its row deleted", err)
 	}
 }

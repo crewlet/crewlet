@@ -148,25 +148,25 @@ func TestAGrokRunsAnswerIsItsMainSessionsRecord(t *testing.T) {
 func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 	t.Parallel()
 	record := grokFixture(t, "notes.record.jsonl")
-	held, err := grokHeld(t.Context(), bytes.NewReader(record), nil)
+	held, err := grokHeld(t.Context(), bytes.NewReader(record), "ab12cd", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, take := range []string{grokNotesTake, "11111111-0000-4000-8000-00000000c0a3",
 		"11111111-0000-4000-8000-00000000c0a2"} {
-		if !held[claudeTakeToken(take)] {
+		if !tokensOf(held)[claudeTakeToken(take)] {
 			t.Errorf("take %s is not held, though a model answered after its hook", take)
 		}
 	}
 	lines := bytes.SplitAfter(record, []byte("\n"))
 	cut := bytes.Join(lines[:len(lines)-2], nil) // the Stop answer, no model's after it
-	held, err = grokHeld(t.Context(), bytes.NewReader(cut), nil)
-	if err != nil || held[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
+	held, err = grokHeld(t.Context(), bytes.NewReader(cut), "ab12cd", nil)
+	if err != nil || tokensOf(held)[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
 		t.Errorf("the Stop's take is held (%v) with no model's answer after it", err)
 	}
 	said := `{"assistant":{"content":[{"text":{"text":"` + claudeTakeToken("0f0e0d0c-0000-4000-8000-000000000009") + `"}}]}}` + "\n" +
 		`{"assistant":{"content":[{"text":{"text":"done"}}]}}` + "\n"
-	held, err = grokHeld(t.Context(), strings.NewReader(said), nil)
+	held, err = grokHeld(t.Context(), strings.NewReader(said), "ab12cd", nil)
 	if err != nil || len(held) != 0 {
 		t.Errorf("held %v (%v) off the model's own words", held, err)
 	}
@@ -181,7 +181,7 @@ func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 func TestAGrokCompactionReadsAsItsSummary(t *testing.T) {
 	t.Parallel()
 	read := &summaryRead{}
-	_, err := grokHeld(t.Context(), bytes.NewReader(grokFixture(t, "compacted.record.jsonl")), read)
+	_, err := grokHeld(t.Context(), bytes.NewReader(grokFixture(t, "compacted.record.jsonl")), "ab12cd", read)
 	summary := read.reading().Text
 	if err != nil || summary == "" || strings.HasPrefix(summary, "[Previous") {
 		t.Errorf("summary %.80q (%v), want the compaction's own words", summary, err)
@@ -211,7 +211,7 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 	if m := kinds[EntryModel]; len(m) != 3 || m[0] != "|Seq done." || m[2] != "|Plain answer." {
 		t.Errorf("the model's words %q, want the answer last", m)
 	}
-	briefs := 0
+	briefs, failures := 0, false
 	for _, e := range grokTranscriptOf(t, grokFixture(t, "notes.session.tgz")) {
 		if strings.Contains(e.Text, "[crewlet take") || strings.Contains(e.Text, "NOTE-") {
 			t.Errorf("entry %+v carries a hook's words no engine heading opens, or a take's token", e)
@@ -219,6 +219,10 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 		if e.Kind == EntryBrief {
 			briefs++
 		}
+		failures = failures || e.Kind == EntryToolResult && e.Failed
+	}
+	if !failures {
+		t.Error("the result of the call that timed out is not marked failed")
 	}
 	if briefs != 1 {
 		t.Errorf("%d briefs, want the task alone: a hook's words are never a brief", briefs)
@@ -238,6 +242,37 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 	}
 	if len(threads) != 2 || !threads[""] {
 		t.Errorf("threads %v, want the main one and the subagent's", threads)
+	}
+}
+
+// A CALL GROK BUILD FAILED ITSELF READS AS FAILED BY ITS WORDS ALONE: the record of a
+// real 2.0.15 run cut off by a signal says its call failed to spawn, with no mark
+// beside it, and a person reading the run must not take it for one that worked.
+//
+// Mutation: mark a result by the record's mark alone.
+func TestAGrokCallFailedInWordsAloneReadsAsFailed(t *testing.T) {
+	t.Parallel()
+	record := grokFixture(t, "signalled.record.jsonl")
+	if bytes.Contains(record, []byte("isError")) {
+		t.Fatal("the record marks its failed call, so its words decide nothing here")
+	}
+	results := 0
+	for _, e := range grokTranscriptOf(t, museArchive(t, map[string][]byte{"s.jsonl": record})) {
+		if e.Kind != EntryToolResult {
+			continue
+		}
+		results++
+		if !e.Failed {
+			t.Errorf("the result of the call that failed to spawn reads as %+v, want it failed", e)
+		}
+	}
+	if results != 1 {
+		t.Errorf("%d results, want the failed call's", results)
+	}
+	for _, e := range grokTranscriptOf(t, grokFixture(t, "plain.session.tgz")) {
+		if e.Failed {
+			t.Errorf("entry %+v is marked failed in a run whose call worked", e)
+		}
 	}
 }
 
@@ -287,6 +322,28 @@ func untar(t *testing.T, archive []byte, dir string) {
 	}
 }
 
+// A CALL GROK STORED AS FAILED IS EXPORTED AS FAILED, its hooks' answers beside it:
+// the export of a real 2.0.15 session whose call timed out is the record the notes
+// cases read and the one its archive carries.
+//
+// Mutation: read the failure off the result's part alone, where Grok writes none.
+func TestTheGrokHelperExportsAFailedCallAsFailed(t *testing.T) {
+	t.Parallel()
+	node, dir := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node"), t.TempDir()
+	untar(t, grokFixture(t, "notes.session.tgz"), dir)
+	const session = "11111111-2222-4333-8444-00000000a003"
+	if code, out := grokHelperRun(t, node, "export", filepath.Join(dir, session, "session.sqlite"), dir+"/out.jsonl"); code != 0 {
+		t.Fatalf("export exit %d: %s", code, out)
+	}
+	want := grokFixture(t, "notes.record.jsonl")
+	if got, err := os.ReadFile(dir + "/out.jsonl"); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("the export (%v) is\n%s\nwant the notes' record\n%s", err, got, want)
+	}
+	if kept, err := os.ReadFile(filepath.Join(dir, session+".jsonl")); err != nil || !bytes.Equal(kept, want) {
+		t.Errorf("the archive (%v) carries\n%s\nwant the notes' record\n%s", err, kept, want)
+	}
+}
+
 // THE HELPER EXPORTS A GROK STORE AS ITS RECORD AND COPIES IT WHOLE: the
 // export of a real 2.0.15 session's store is the record its archive carries,
 // and its copy exports the same; a store it cannot read, a command it does
@@ -297,20 +354,12 @@ func untar(t *testing.T, archive []byte, dir string) {
 // prompt; copy the store with cp; answer an unforeseen error with exit 1.
 func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	t.Parallel()
-	rt, dir := grokNodeRuntime(t), t.TempDir()
+	node, dir := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node"), t.TempDir()
 	untar(t, grokFixture(t, "plain.session.tgz"), dir)
 	const session = "11111111-2222-4333-8444-00000000a001"
-	node := filepath.Join(rt, "build", "node", "bin", "node")
 	run := func(args ...string) (int, string) {
-		cmd := exec.Command(node, append([]string{"--no-warnings", "grok_helper.mjs"}, args...)...) //nolint:gosec // the suite's own helper
-		out, err := cmd.CombinedOutput()
-		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
-			return exit.ExitCode(), string(out)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return 0, string(out)
+		t.Helper()
+		return grokHelperRun(t, node, args...)
 	}
 	store := filepath.Join(dir, session, "session.sqlite")
 	want, _ := os.ReadFile(filepath.Join(dir, session+".jsonl"))

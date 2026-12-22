@@ -294,3 +294,28 @@ test("a stale proof's control asks for the step-up, and an inactive account's re
     reload.mockRestore();
   }
 });
+
+// AN ANSWER ON SCREEN OUTLIVES A READ AGAIN THAT FAILS: the refusal is said above
+// it, with its Try again, and the field somebody types in is the same one before
+// it and after. A screen that holds nothing draws the refusal alone.
+//
+// Mutations, each red: draw the refusal in the answer's place; say nothing of it;
+// draw the answer anew under it.
+test("a screen that holds an answer keeps it under a refusal", () => {
+  const drawn = (error: string | null, held = true) => (
+    <QueryState error={error} loading={false} held={held}>
+      <input aria-label="Reply" />
+    </QueryState>
+  );
+  const { rerender } = render(drawn(null));
+  const reply = screen.getByRole("textbox", { name: "Reply" });
+  rerender(drawn("timeout"));
+  expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+  expect(screen.getByRole("textbox", { name: "Reply" })).toBe(reply);
+  rerender(drawn(null));
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Reply" })).toBe(reply);
+  rerender(drawn("timeout", false));
+  expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});

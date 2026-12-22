@@ -468,3 +468,85 @@ func TestARunWaitingOnAnotherKeepsItsKeysUntilItResumesOrEnds(t *testing.T) {
 		t.Errorf("after a recount the waiting run's conversation is busy %v (%v), want held", busy, err)
 	}
 }
+
+// A FINISHING RUN KEEPS ITS KEYS AND NO SLOT UNTIL IT ENDS, ACROSS ITS MOVE
+// (ADR-2865): the move is judged on where it goes, since its row as read still says
+// resumed. A second run of its conversation is refused meanwhile, its delete readmits
+// its keys, and a recount rebuilds it waiting. THE MAIL IS HANDED BACK ONCE AS IT
+// STARTS TO WAIT, by the move or the recount that finds it, with what waits on any of
+// the seat's runs ([AnyRunKey]), and the run is named for each conversation it keeps busy.
+//
+// Mutations: judge keepsKeys on the run's own status alone, and the move frees the
+// keys at once; hand nothing back at the move, or at the recount; hand back what waits
+// on any run at the passes' end too; name the run for its own conversation alone.
+func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	rig.withCap(3)
+	holds := rig.withHold()
+	c := rig.coordinator
+	run := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a", Status: StatusResumed}
+	keys := []string{"swe/a", "swe/b", "swe/" + RunKey("t1")}
+	readmitted := func() []string {
+		got := holds.readmitted()
+		slices.Sort(got)
+		return got
+	}
+	if err := enter(c, "t1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.heldRuns["t1"] = heldRun{handle: "swe", conversations: []string{"a", "b"}}
+	c.mu.Unlock()
+	land(c, c.writingCount(run, StatusResumed, StatusFinishing))
+	moved := []string{"swe/a", "swe/b", "swe/" + AnyRunKey, "swe/" + RunKey("t1")}
+	if got := readmitted(); !slices.Equal(got, moved) {
+		t.Fatalf("a run moving to finishing handed back %v, want %v to be judged again", got, moved)
+	}
+	finishing := run
+	finishing.Status = StatusFinishing
+	for _, conversation := range []string{"a", "b", "c"} {
+		got, found := c.FinishingOn("swe", conversation, []PendingRun{finishing})
+		if want := conversation != "c"; found != want || found && got.TurnID != "t1" {
+			t.Errorf("the run finishing on %s = %q, %v, want found %v", conversation, got.TurnID, found, want)
+		}
+	}
+	for _, key := range []string{"a", RunKey("t1")} {
+		if busy, err := c.KeyBusy(ctx, "swe", key); err != nil || !busy {
+			t.Errorf("the finishing run's key %s is busy %v (%v), want held", key, busy, err)
+		}
+	}
+	if count := c.SeatCount("swe"); count.Holding != 0 || count.Reserved != 0 || count.Waiting != 1 {
+		t.Errorf("the seat counts %+v, want one run finishing and no slot held", count)
+	}
+	if err := enter(c, "t9", "a"); !errors.Is(err, ErrConversationBusy) {
+		t.Errorf("a second run of the finishing run's conversation entered: %v", err)
+	}
+	run.Status = StatusFinishing
+	land(c, c.writingCount(run, StatusFinishing, ""))
+	if got := readmitted(); !slices.Equal(got, keys) {
+		t.Fatalf("the finishing run ending readmitted %v, want %v", got, keys)
+	}
+
+	rig.launchWith("t3", func(run *PendingRun) { run.ConversationKey = "c" })
+	c.syncSeat(ctx, "swe")
+	readmitted()
+	if err := rig.pending.SetStatus(ctx, "t3", StatusFinishing, rigLease); err != nil {
+		t.Fatalf("SetStatus(t3): %v", err)
+	}
+	c.syncSeat(ctx, "swe")
+	if got, want := readmitted(), []string{"swe/c", "swe/" + AnyRunKey, "swe/" + RunKey("t3")}; !slices.Equal(got, want) {
+		t.Errorf("a recount finding the run finishing handed back %v, want %v", got, want)
+	}
+	c.syncSeat(ctx, "swe")
+	if got := readmitted(); len(got) != 0 {
+		t.Errorf("a second recount handed back %v, want nothing twice", got)
+	}
+	if busy, err := c.KeyBusy(ctx, "swe", "c"); err != nil || !busy {
+		t.Errorf("after a recount the finishing run's conversation is busy %v (%v), want held", busy, err)
+	}
+	if count := c.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
+		t.Errorf("after a recount the seat counts %+v, want the finishing run waiting, no slot held", count)
+	}
+}

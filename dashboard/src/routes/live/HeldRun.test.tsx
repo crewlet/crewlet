@@ -255,6 +255,28 @@ test.each(["awaiting_clarification", "reseed"] as const)(
 );
 
 /**
+ * A FINISHING RUN READS AS FINISHING, never as ending: its turn's ending is
+ * decided, and waits on the harness's own passes after the turn, still at work
+ * in its box (ADR-2865).
+ *
+ * Mutation: check the ending before the status, and it reads "ending".
+ */
+test("a finishing run reads as finishing, in the tone of a run at work", () => {
+  const finishing = run({
+    status: "finishing",
+    ending: { at: "2026-12-19T10:00:00Z", reason: "", stopped_by: "" },
+  });
+  const { container } = render(
+    <RunStatus status={finishing.status} ending={finishing.ending} hold={finishing.hold} />,
+  );
+  expect(screen.queryByText("ending")).toBeNull();
+  expect(screen.getByText("finishing")).toBeTruthy();
+  const tag = container.firstElementChild as HTMLElement;
+  expect(isDrawnAs(tag, Tag, { variant: "info", children: "" }, { children: "" })).toBe(true);
+  expect(doingLine(finishing)).toContain("wrapping up");
+});
+
+/**
  * A HELD RUN THAT PARKS SHOWS NO HOLD SUMMARY: it waits on the question its
  * status names, and "next asked at" under it would say otherwise. A running
  * held run still shows it.

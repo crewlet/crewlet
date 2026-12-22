@@ -285,10 +285,18 @@ test("each press is routed by its kind, and one this page does not route is left
     label: "Ask Crewlet",
     question: "Why?",
   });
-  expect(actionView(action({ kind: "fix", label: "Review the fix" }), f)).toMatchObject({
+  const fixed = (kind: string) =>
+    actionView(
+      action({ kind: "fix", label: "Take it" }),
+      finding({ fix: { kind, sentence: "Take it.", options: [] } }),
+    );
+  expect(fixed("atlas_act")).toMatchObject({ kind: "open", label: "Open the atlas" });
+  expect(fixed("draft_issue")).toEqual({
     kind: "open",
-    label: "Open the atlas",
+    label: "Take it",
+    href: "#/advisor/findings/f-1",
   });
+  expect(fixed("a_newer_kind")).toBeNull();
   expect(
     actionView(action({ kind: "reassign", label: "Move 6 items", items: ["A-1"], to: "x" }), f),
   ).toEqual({ kind: "reassign", label: "Move 6 items", items: ["A-1"], to: "x" });

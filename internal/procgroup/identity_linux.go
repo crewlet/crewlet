@@ -32,8 +32,10 @@ var procfs = procTable{
 	environ: func(pid int) ([]byte, error) {
 		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
 	},
-	boot: bootID,
-	hz:   clockTicks,
+	boot:     bootID,
+	hz:       clockTicks,
+	self:     os.Getpid(),
+	children: childPIDs,
 }
 
 // inspect reads /proc/<pid>/stat; see [procTable.inspect].

@@ -591,10 +591,11 @@ type answerRetry struct {
 }
 
 // silence is a box's host heard nothing from since an instant of this node's
-// clock, under one ending of the run ([answerRetry.silent]).
+// clock, by one read's asks: a stop's, named by its ending ([answerRetry.silent]),
+// or a job's passes', named by the job ([passesUnread]).
 type silence struct {
-	ending string
-	since  time.Time
+	read  string
+	since time.Time
 }
 
 // revival is a claim an owed answer's series revives, and on what terms.
