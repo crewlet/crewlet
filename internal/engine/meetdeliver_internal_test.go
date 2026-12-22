@@ -29,11 +29,7 @@ func (r *meetRig) launchSwe(t *testing.T, turnID, conversation string, meets ...
 // row is turnID's row as the store holds it.
 func (r *meetRig) row(t *testing.T, turnID string) sandbox.PendingRun {
 	t.Helper()
-	run, ok, err := r.rt.pending.Get(t.Context(), turnID)
-	if err != nil || !ok {
-		t.Fatalf("Get %s: %v (found %v)", turnID, err, ok)
-	}
-	return run
+	return storedRun(t, r.rt.pending, turnID)
 }
 
 // wakesOn is the ids of the wakes filed on turnID's row.
