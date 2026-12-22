@@ -1185,7 +1185,8 @@ func (u *oneFloorUnread) Floor(ctx context.Context, domain string) (coord.TrimFl
 // every read of that log here is refused as behind, and no node adopts anything, since
 // no snapshot reaches it.
 //
-// Mutation: carry the row by its generation alone, and the floor stays at 900.
+// Mutations: carry the row by its generation alone, and the floor stays at 900; ask for
+// what the floor names, and until the tick no snapshot reaches it.
 func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 	t.Parallel()
 	days := usage.Domain{}.Name()
@@ -1206,6 +1207,11 @@ func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 			if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
 				At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatal(err)
+			}
+			// BEFORE THAT TICK it already asks no donor for more than the log holds.
+			if need, needErr := s.replayable(t.Context(), s.openLogs()); needErr != nil || need.want.Need[days] > stats.LastSeq {
+				t.Errorf("under that floor a join asks for the usage log at %d (%v), past its end at %d",
+					need.want.Need[days], needErr, stats.LastSeq)
 			}
 			var got coord.TrimFloor
 			waitUntil(t, 20*time.Second, "this node's trim to publish over it", func() bool {

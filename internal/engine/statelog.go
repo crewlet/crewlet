@@ -1431,6 +1431,21 @@ func (p publishedFloors) removed(domain string, created time.Time) (uint64, erro
 	return row.Removed, nil
 }
 
+// reach is the first sequence a copy of domain has to replay from, beside the log's own:
+// the published floor or, on a log each node re-anchors for itself, what the trim removed
+// of the stream created at created.
+//
+// NOT THE FLOOR THERE. Such a floor also follows the log's start past a replaced record,
+// and outlives the history it is of: a log restored from an older copy starts lower again
+// and may already end above it, so it would refuse a copy that can read every record. On a
+// log never restored the two agree, beside where the log starts.
+func (p publishedFloors) reach(domain statelog.Domain, generation uint32, created time.Time) (uint64, error) {
+	if domain.ClaimsIdentity() {
+		return p.floor(domain, generation)
+	}
+	return p.removed(domain.Name(), created)
+}
+
 // unread is why every unreadable domain failed, joined in name order; nil when
 // every key answered. For a reader that needs every domain at once.
 func (p publishedFloors) unread() error {
@@ -2673,7 +2688,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if !found || reanchored {
 			generation = fleet[name]
 		}
-		floor, err := floors.floor(domain, generation)
+		floor, err := floors.reach(domain, generation, stats.CreatedAt)
 		if err != nil {
 			return joinNeed{}, err
 		}
@@ -2700,9 +2715,9 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		}
 
 		// What an artefact must cover (set above) is one below the higher of
-		// the stream's first surviving sequence (gone) and the published
-		// floor (licensed for deletion): one chosen from `first` alone could
-		// be one the trim was about to pass. One below is the lowest
+		// the stream's first surviving sequence (gone) and what the trim was
+		// licensed to delete ([publishedFloors.reach]): one chosen from `first`
+		// alone could be one it was about to pass. One below is the lowest
 		// checkpoint [statelog.Replayable] accepts, sent as a number since the
 		// donor has no view of this stream.
 
@@ -2876,7 +2891,7 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 			from = out.place.At.Seq
 		}
 	}
-	floor, err := floors().floor(domain, at.Generation)
+	floor, err := floors().reach(domain, at.Generation, stats.CreatedAt)
 	if err != nil {
 		return logWeighed{unread: err}
 	}

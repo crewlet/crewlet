@@ -141,6 +141,20 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 			}
 		}
 	}
+	if restored {
+		// THE FLOOR OF THE TAIL OUTLIVES IT: a tick publishes where the log starts,
+		// which rises with every replaced record, and lowers it only past the log's end.
+		for _, name := range own {
+			row, _, err := b.fleet.Floor(t.Context(), name)
+			if err != nil {
+				t.Fatalf("read %s's floor: %v", name, err)
+			}
+			row.Domain, row.Floor, row.At = name, max(row.Floor, d.since[name]+1), time.Now().UTC()
+			if err := b.fleet.PutFloor(t.Context(), row); err != nil {
+				t.Fatalf("leave the tail's floor on %s: %v", name, err)
+			}
+		}
+	}
 	// THE TRACKER LOSES ITS START, which A's snapshot covers.
 	tracker := b.Domain(worklet.Domain{}.Name())
 	barrierOn(t, tracker)
@@ -263,7 +277,8 @@ func (d *restoredOwnLogs) holdsSince(t *testing.T, e *Engine) {
 //
 // Mutations: the end in place of the first record since, in the reanchor and in the
 // copy, and both cases lose what was written since; the copy left at its own
-// checkpoint, and it stands past the end or skips what lies below it.
+// checkpoint, and it stands past the end or skips what lies below it; the copy held to
+// the floor the tail left, and no snapshot is usable.
 func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 	t.Parallel()
 	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
