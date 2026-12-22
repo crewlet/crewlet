@@ -3242,7 +3242,7 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 		why := fmt.Sprintf("the lost run's box could not be read before it was reclaimed: %v", err)
 		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
 			"detail", why)
-		if err := c.memoryUnread(ctx, run, errors.New(why)); err != nil {
+		if err = c.memoryUnread(ctx, run, errors.New(why)); err != nil {
 			return nil, nil, err
 		}
 		return nil, &SessionKept{NotKept: why, Loss: executorkeep.LossBoxLost}, nil
@@ -3253,9 +3253,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
 		handle := run.Handle()
 		handle.Reading = c.takeReading(run)
-		collected, err := runner.Collect(ctx, box, handle, c.answerBudget)
+		collected, collectErr := runner.Collect(ctx, box, handle, c.answerBudget)
 		countWithheld(c.collectMeter, collected.Withheld)
-		if err == nil {
+		if collectErr == nil {
 			result.HarnessVersion = collected.HarnessVersion
 		}
 	}
@@ -3263,7 +3263,7 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, BoxReadLoss, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)
-	if err := c.settleReceipts(ctx, run, reading.Receipts, BoxReadLoss); err != nil {
+	if err = c.settleReceipts(ctx, run, reading.Receipts, BoxReadLoss); err != nil {
 		return nil, nil, err
 	}
 	// ITS HARNESS'S OWN MEMORY, whatever the company keeps of sessions, named

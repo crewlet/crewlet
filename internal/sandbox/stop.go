@@ -190,7 +190,7 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 		collection.Published = c.publishCollected(ctx, charged, result).Published
 	} else if unread.err != nil {
 		// ITS HARNESS'S MEMORY FIRST, named while the row is still there to say it.
-		if err := c.memoryUnread(ctx, run, fmt.Errorf("the stopped run's box was not read: %w",
+		if err = c.memoryUnread(ctx, run, fmt.Errorf("the stopped run's box was not read: %w",
 			unread.err)); err != nil {
 			return PendingRun{}, err
 		}
