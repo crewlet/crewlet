@@ -423,13 +423,13 @@ func TestARunsProjectDocLimitIsTheOneCodexReadsForItsStartDirectory(t *testing.T
 		{answer(`{"project_doc_max_bytes":"big"}`), codexProjectDocMaxBytes},
 		{codexGuardNoCodex + "\n", codexProjectDocMaxBytes},
 	} {
-		if got := codexDocLimit(c.out); got != c.want {
+		if got := codexConfigAnswer(c.out).docLimit(); got != c.want {
 			t.Errorf("%.120s gives the limit %d, want %d", c.out, got, c.want)
 		}
 	}
 	odd := `{"id":2,"result":{"config":{"project_doc_max_bytes":"big"},"layers":[` +
 		`{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"mcp_servers":{"crewlet":{"url":"http://x"}}}}]}}`
-	if err := codexGuardVerdict(odd, []string{"crewlet"}); err == nil || !strings.Contains(err.Error(), "mcp_servers.crewlet.url") {
+	if err := codexGuardVerdict(codexConfigAnswer(odd), []string{"crewlet"}); err == nil || !strings.Contains(err.Error(), "mcp_servers.crewlet.url") {
 		t.Errorf("an odd limit cost the verdict its layers: %v", err)
 	}
 }

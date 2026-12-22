@@ -36,8 +36,8 @@ func holds(req llm.Request) bool {
 
 // steered is every agent_turn_steered a turn published.
 func (c *capture) steered() []*types.AgentTurnSteered {
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []*types.AgentTurnSteered
 	for _, ev := range c.events {
 		if got, ok := events.DataAs[*types.AgentTurnSteered](ev); ok {

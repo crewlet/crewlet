@@ -1,8 +1,6 @@
 package executor
 
 import (
-	"runtime"
-
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -17,7 +15,7 @@ type NodeWork struct {
 	// Turns is how many turns the node runs at once (node.max_concurrent),
 	// which bounds its reads of its runs' boxes too (internal/sandbox's
 	// collections), and PeerReads how many reads of its boxes it makes at
-	// once for its peers (the engine's boxReadsHeld): the base tier's count,
+	// once for its peers (nodeshape.BoxReadsHeld): the base tier's count,
 	// on a node hosting boxes.
 	Turns, PeerReads int
 	// LiveAdvances is how many reads of its live readings redact at once, a
@@ -197,15 +195,13 @@ func (w NodeWork) transcriptReads() int {
 // leaves internal/sandbox's SessionScrubWait 21 s.
 const limitHeadroomHalves = 3
 
-// LiveAdvancesAtMost is the most reads of a node of turns' live readings
-// redact at once, and what bounds it ("turns" or "cores"): its turns, at most
-// GOMAXPROCS, at least one. A read holding a set is CPU work, so holders past
+// LiveAdvancesAtMost is the most reads of a node's live readings redact at
+// once, on a node of cores running turns turns, and what bounds it ("turns" or
+// "cores"): its turns, at most its cores, at least one. A read holding a set is CPU work, so holders past
 // the cores add memory, not throughput. The node's memory may bound it lower
-// (internal/nodebudget's Lines.LiveAdvances). GOMAXPROCS follows the
-// container's CPU limit; the engine reads this once, at boot, so a later
-// change of the runtime's leaves the sets where the budget counted them.
-func LiveAdvancesAtMost(turns int) (int, string) {
-	if cores := runtime.GOMAXPROCS(0); cores < turns {
+// (internal/nodebudget's Lines.LiveAdvances).
+func LiveAdvancesAtMost(turns, cores int) (int, string) {
+	if cores < turns {
 		return max(1, cores), "cores"
 	}
 	return max(1, turns), "turns"

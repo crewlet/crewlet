@@ -248,7 +248,7 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 				`"context_compaction_installed","replacement":{"text":"at the bound"}}},"pad":"`},
 		{name: HermesName, walk: Hermes{}, whole: wholeHermes{}, members: hermesMembers, bound: hermesRowMaxBytes,
 			held: digestedHeld(func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
-				return hermesNotesHeld(ctx, r, takes, 0, nil)
+				return inboxesRead(hermesNotesHeld(ctx, r, takes, 0, nil))
 			}),
 			oracle: digestedHeld(func(_ context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
 				return hermesNotesHeldWhole(r, takes, 0)
@@ -259,7 +259,7 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 			head:    `{"t": "messages", "r": {"id": 6, "role": "tool", "content": "at the bound"}, "pad": "`},
 		{name: CodexName, walk: Codex{}, whole: wholeCodex{}, members: codexRolloutMembers, bound: codexWalkBound,
 			held: digestedHeld(func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
-				return codexNotesHeld(ctx, r, takes, 0, nil)
+				return inboxesRead(codexNotesHeld(ctx, r, takes, 0, nil))
 			}),
 			oracle: digestedHeld(func(_ context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
 				return codexNotesHeldWhole(r, takes, 0)
@@ -343,10 +343,10 @@ func boundedLineCase(t *testing.T, walk, whole carrier, members func([]string) [
 const pastBreakShown = 52428
 
 // heldAlone is a record's walk for its notes asked no summary.
-func heldAlone(walk func(context.Context, io.Reader, []ServedTake, *summaryRead) ([]string, error)) func(
+func heldAlone(walk func(context.Context, io.Reader, []ServedTake, *summaryRead) ([]heldNote, error)) func(
 	context.Context, io.Reader, []ServedTake) ([]string, error) {
 	return func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
-		return walk(ctx, r, takes, nil)
+		return inboxesRead(walk(ctx, r, takes, nil))
 	}
 }
 
@@ -365,7 +365,7 @@ func qwenHeldOf(read func(context.Context, io.Reader, []ServedTake, int, int) ([
 
 // qwenNotesAlone is a Qwen Code record's walk for its notes asked no summary.
 func qwenNotesAlone(ctx context.Context, r io.Reader, takes []ServedTake, from, bound int) ([]string, error) {
-	return qwenNotesHeld(ctx, r, takes, nil, from, bound, nil)
+	return inboxesRead(qwenNotesHeld(ctx, r, takes, nil, from, bound, nil))
 }
 
 // digestedHeld is read asked of takes whose note's text is their inbox id.

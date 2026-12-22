@@ -119,6 +119,15 @@ func (p Paths) CopilotExtensionOff() string { return p.WorkDir() + "/copilot-ext
 // run without --enable-memory. Its text names the file and the key.
 func (p Paths) CopilotMemoryOff() string { return p.WorkDir() + "/copilot-memory-off" }
 
+// CopilotMirror is the directory of the git configuration a launch attempt
+// hands Copilot alone, under a name drawn for it ([copilotMap]).
+func (p Paths) CopilotMirror() string { return p.WorkDir() + "/copilot-mirror" }
+
+// CopilotMapSeen is the mark the run's extension writes where it holds the
+// variable naming that configuration, which Copilot was to keep to itself
+// ([copilotMapSeen]).
+func (p Paths) CopilotMapSeen() string { return p.WorkDir() + "/copilot-map-seen" }
+
 // CopilotSettingsAside is the file a launch writes where it holds the home's
 // settings.json aside, Copilot applying none of it ([copilotSettingsAside]):
 // the script says its text on the run's error stream.

@@ -39,7 +39,7 @@ func TestAnOpenStoreKeepsNothingInTheTemporaryDirectory(t *testing.T) {
 	}
 
 	// The control.
-	raw, err := sql.Open("turso", filepath.Join(t.TempDir(), "control.db"))
+	raw, err := store.OpenBare(filepath.Join(t.TempDir(), "control.db"))
 	if err != nil {
 		t.Fatalf("open the control: %v", err)
 	}

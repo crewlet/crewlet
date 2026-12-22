@@ -91,18 +91,18 @@ func TestANodeWithNoCheckpointTakesTheFleetsGeneration(t *testing.T) {
 		logs[domain.Name()] = running.log
 	}
 
-	behind, _, want, err := s.replayable(t.Context(), logs)
+	need, err := s.replayable(t.Context(), logs)
 	if err != nil {
 		t.Fatalf("replayable: %v — a node with no checkpoint compared its "+
 			"absent generation against the fleet's and failed its own boot on "+
 			"the call that would have sent it to adopt", err)
 	}
-	if got := want.Generations[name]; got != 3 {
+	if got := need.want.Generations[name]; got != 3 {
 		t.Errorf("the node would ask for a generation-%d artefact, want 3 — "+
 			"every donor refuses an artefact from another generation, so a "+
 			"request at 0 is one no peer can ever satisfy", got)
 	}
-	if !slices.Contains(behind, name) {
+	if !slices.Contains(need.behind, name) {
 		t.Errorf("the node judged itself able to replay %s from nothing in a "+
 			"fleet at generation 3 — the records before the re-anchor are not "+
 			"on the log, so what it would build is a database holding only "+

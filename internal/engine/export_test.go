@@ -258,7 +258,7 @@ const TestGitTransfers = brokertest.GitTransfers
 // node that may build Gitlet beside a broker that derives its own limit.
 // Unset, the lanes follow the machine's cores: the transfer lane sizes the
 // request spools the cache's room is taken out of (host.SpoolAllowance), so a
-// sixteen-core machine's 4 GiB of spools left no room under 16 GiB free beside
+// sixteen-core machine's 4.5 GiB of spools leave no room under 18 GiB free beside
 // a broker claiming three quarters of it. Pinned, the room is a quarter of the
 // free space less 768 MiB (256 MiB request spools, 512 MiB patch spools,
 // query.PatchSpoolAllowance), which every volume has. A node whose broker

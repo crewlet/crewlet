@@ -447,7 +447,7 @@ func TestAPiNoteIsHeldOnlyByAnAnswerOnItsBranch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if held := slices.Equal(got, []string{tc.inbox}); held != tc.held || (!tc.held && len(got) != 0) {
+			if held := slices.Equal(inboxesOf(got), []string{tc.inbox}); held != tc.held || (!tc.held && len(got) != 0) {
 				t.Fatalf("held = %v, want %v held", got, tc.held)
 			}
 		})

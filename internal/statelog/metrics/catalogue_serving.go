@@ -47,7 +47,7 @@ func servingInstruments() []Instrument {
 		{
 			Name: AlarmTransitionsDropped, Kind: KindCounter, Unit: UnitCount,
 			Shows: "Alarm transitions this node dropped unpublished: its outbox " +
-				"holds 2048 while the broker refuses them and drops the oldest " +
+				"holds 4096 while the broker refuses them and drops the oldest " +
 				"past that, so no seat is woken by those. Any rise is a broker " +
 				"this node could not publish to for a long while; " +
 				"`GET /fleet` and the seats' health tools still read what is " +

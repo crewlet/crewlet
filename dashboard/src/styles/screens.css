@@ -277,6 +277,11 @@
   gap: var(--spacing-1);
   min-width: 0;
 }
+/* A marked step's command and its error are one unbroken token as often as not:
+   a path, a URL, a digest. */
+.step-mark {
+  overflow-wrap: anywhere;
+}
 .run-head {
   display: flex;
   flex-wrap: wrap;

@@ -92,7 +92,7 @@ func TestAnOpenCodeJobThatConfirmedALateCallIsNotToldItByItsCopy(t *testing.T) {
 			if notes, _ := inbox.Wait(ctx, 0); len(notes) != 1 || notes[0].ID != item.ID {
 				t.Fatalf("the poll was answered %+v, want the item", notes)
 			}
-			if err := inbox.Read(ctx, []string{item.ID}); err != nil {
+			if err := inbox.Read(ctx, []string{item.ID}, nil); err != nil {
 				t.Fatalf("Read: %v", err)
 			}
 			parkedOnAHeldCall(t, asking.pending, turnID, row.LaunchID)

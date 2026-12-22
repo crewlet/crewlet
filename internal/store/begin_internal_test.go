@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"database/sql/driver"
 	"testing"
 )
@@ -23,12 +22,10 @@ func TestTheBeginAdapterHidesNoInterfaceOfTheDriver(t *testing.T) {
 	if err := prepareTursoLibrary(); err != nil {
 		t.Fatalf("prepare the driver's library: %v", err)
 	}
-	probe, err := sql.Open(driverName, ":memory:")
+	drv, err := registeredDriver()
 	if err != nil {
 		t.Fatalf("resolve the driver: %v", err)
 	}
-	drv := probe.Driver()
-	_ = probe.Close()
 
 	raw, err := drv.Open(":memory:")
 	if err != nil {

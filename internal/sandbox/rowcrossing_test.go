@@ -151,7 +151,7 @@ func TestARunsRowAtItsBoundWrittenAcrossALeafsLinkLands(t *testing.T) {
 			row: PendingRun{TurnID: "t-end", AgentHandle: "swe", Status: StatusRunning,
 				LaunchID: "launch-1", LaunchSeq: 1, Owner: rigLease.Owner, OwnerEpoch: rigLease.Epoch},
 			write: func(ctx context.Context, c *Coordinator, run PendingRun) string {
-				owed, err := c.OweEnd(ctx, run.TurnID, executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted})
+				owed, err := c.OweEnd(ctx, run.TurnID, executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{})
 				switch {
 				case err != nil:
 					return err.Error()

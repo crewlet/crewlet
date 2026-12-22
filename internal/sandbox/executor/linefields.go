@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
 )
@@ -75,6 +76,32 @@ func (w *lineWalk) intField(k jsonscan.Kind) (int64, bool, error) {
 	}
 	return 0, false, w.skip(k)
 }
+
+// secondsLiteralBytes bounds an instant written in seconds: the ten digits of
+// the seconds, a point and a double's seventeen, with room for an exponent.
+const secondsLiteralBytes = 32
+
+// secondsField is the instant the number of Unix seconds k begins says, zero
+// for any value that says none, passed over.
+func (w *lineWalk) secondsField(k jsonscan.Kind) (time.Time, error) {
+	if k != jsonscan.Number {
+		return time.Time{}, w.skip(k)
+	}
+	raw, whole, err := w.scan.Capture(secondsLiteralBytes)
+	if err != nil || !whole {
+		return time.Time{}, err
+	}
+	// One it refuses is zero or infinite, outside both bounds.
+	seconds, _ := strconv.ParseFloat(string(raw), 64)
+	if seconds <= 0 || seconds > maxUnixSeconds {
+		return time.Time{}, nil
+	}
+	// TO THE MICROSECOND, what a double of today's seconds holds.
+	return time.UnixMicro(int64(seconds * 1e6)).UTC(), nil
+}
+
+// maxUnixSeconds is the year 9999's end, past which no time marshals.
+const maxUnixSeconds = 253402300799
 
 // textLength is the length of the string the value k begins, in bytes of its
 // own words, 0 for null, and whether a string field takes the value, passing

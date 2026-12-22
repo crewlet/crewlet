@@ -701,10 +701,53 @@ func (c *countingTaker) await(t *testing.T, what string) {
 // the drains'.
 func TestEveryEventThatStrandsTheArtefactWakesTheSnapshotLoop(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name  string
-		event func(t *testing.T) (*Engine, func())
-	}{
+	for _, c := range strandingEvents() {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, event := c.event(t)
+			parked := parkSnapshotLoop(t, e)
+			event()
+			waitUntil(t, snapshotTakeWithin, "the snapshot loop to wake", func() bool {
+				return e.core.Load().log.snapshot.Load() != parked
+			})
+		})
+	}
+}
+
+// WHAT THIS NODE LAST TOOK NO SNAPSHOT OVER GOES WITH THE ROWS IT WAS ABOUT: published
+// again, it tells every peer waiting to adopt from this node that none is coming.
+//
+// The reason is one no build concludes, so finding it afterwards is the old one
+// left standing, never the woken loop's own. Mutation: drop the call from an
+// adoption or from a restore, and its case fails.
+func TestEveryEventThatStrandsTheArtefactDropsTheReasonFromBefore(t *testing.T) {
+	t.Parallel()
+	for _, c := range strandingEvents() {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, event := c.event(t)
+			before := *parkSnapshotLoop(t, e)
+			before.Skip = "from_before"
+			s := e.core.Load().log
+			s.snapshot.Store(&before)
+			event()
+			if held := s.snapshot.Load(); held.Skip == before.Skip {
+				t.Errorf("the node still says %q of the rows it left", held.Skip)
+			}
+		})
+	}
+}
+
+// strandingEvent is something that leaves a running node an artefact a joiner
+// refuses: event boots the node and returns what does it.
+type strandingEvent struct {
+	name  string
+	event func(t *testing.T) (*Engine, func())
+}
+
+// strandingEvents is every one there is.
+func strandingEvents() []strandingEvent {
+	return []strandingEvent{
 		{"a reanchor", func(t *testing.T) (*Engine, func()) {
 			e, js := aRunningNode(t)
 			return e, func() {
@@ -759,16 +802,6 @@ func TestEveryEventThatStrandsTheArtefactWakesTheSnapshotLoop(t *testing.T) {
 				}
 			}
 		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			e, event := c.event(t)
-			parked := parkSnapshotLoop(t, e)
-			event()
-			waitUntil(t, snapshotTakeWithin, "the snapshot loop to wake", func() bool {
-				return e.core.Load().log.snapshot.Load() != parked
-			})
-		})
 	}
 }
 
@@ -987,5 +1020,23 @@ func TestASnapshotsRecipientsAreTheCountedNodesOtherThanThisOne(t *testing.T) {
 			got, err := e.recipients(ctx, s)
 			return err == nil && got == want
 		})
+	}
+}
+
+// A NODE WHOSE ROWS CONTINUE ANOTHER HISTORY FORGETS WHY IT TOOK NO SNAPSHOT OF THE
+// ONE BEFORE, and only that: the artefact it holds is still on its disk.
+//
+// Mutation: keep the reason, and its peers read that no snapshot is coming.
+func TestAReasonFromAnotherHistoryIsForgotten(t *testing.T) {
+	t.Parallel()
+	s := &stateLog{}
+	if s.forgetSkip(); s.snapshot.Load() != nil {
+		t.Error("a node that has concluded nothing now holds a conclusion")
+	}
+	s.snapshot.Store(&snapshotHeld{Manifest: statelog.Manifest{Artifact: "held"}, Have: true,
+		Skip: statelog.SkipLogDiverged})
+	s.forgetSkip()
+	if held := s.snapshot.Load(); held.Skip != "" || !held.Have || held.Manifest.Artifact != "held" {
+		t.Errorf("the node holds %+v, want its artefact and no reason", *held)
 	}
 }

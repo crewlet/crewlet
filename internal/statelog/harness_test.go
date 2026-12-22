@@ -245,6 +245,15 @@ func (a *applier) passedBy() {
 		statelog.ErrGenerationPassed)
 }
 
+// rebuiltAndPassed is both findings, led by the peer's generation as
+// [statelog.Runner.StreamIdentity] leads them.
+func (a *applier) rebuiltAndPassed() {
+	a.passedBy()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.foreign = fmt.Errorf("%w (and %w)", a.foreign, statelog.ErrStreamRecreated)
+}
+
 func newApplier() *applier {
 	return &applier{
 		committed: statelog.Position{Stream: probeStream, Generation: 1},

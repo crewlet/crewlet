@@ -196,14 +196,16 @@ function stopAnswers(content) {
   return body.split('\n- ')
 }
 
-function toolMessages(content, hooks) {
-  if (!Array.isArray(content)) return []
-  return content
+function toolMessages(m, hooks) {
+  if (!Array.isArray(m.content)) return []
+  // A FAILED CALL IS MARKED ON ITS MESSAGE, not on its result's part.
+  const failed = m.providerOptions?.cursor?.highLevelToolCallResult?.isError === true
+  return m.content
     .filter((p) => isObject(p) && p.type === 'tool-result' && typeof p.toolCallId === 'string')
     .map((p) => {
       const result = takeHooks(typeof p.result === 'string' ? p.result : JSON.stringify(p.result ?? ''), hooks)
       const tool = { toolCallId: p.toolCallId, toolName: String(p.toolName ?? ''), content: [text(result)] }
-      if (p.isError === true) tool.isError = true
+      if (failed || p.isError === true) tool.isError = true
       return { tool }
     })
 }
@@ -261,7 +263,7 @@ async function sessionLines(store) {
         return
       case 'tool': {
         const hooks = []
-        for (const t of toolMessages(m.content, hooks)) lines.push(JSON.stringify(t))
+        for (const t of toolMessages(m, hooks)) lines.push(JSON.stringify(t))
         lines.push(...hooks)
         return
       }

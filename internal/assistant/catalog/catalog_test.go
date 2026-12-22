@@ -73,7 +73,7 @@ func identityNames(schema map[string]any, path string, found func(string)) {
 // Check pass an undeclared argument, and this fails.
 func TestNoAssistantToolNamesWhoActs(t *testing.T) {
 	t.Parallel()
-	for _, tool := range catalog.Tools() {
+	for _, tool := range everyTool() {
 		identityNames(tool.Parameters, tool.Name, func(path string) {
 			t.Errorf("%s declares an identity argument", path)
 		})
@@ -111,8 +111,8 @@ func mustTool(t *testing.T, name string) catalog.Tool {
 func TestEveryToolSendsOnlyItsOwnRoutes(t *testing.T) {
 	t.Parallel()
 	for _, tool := range catalog.Tools() {
-		// A LINK, THE ENGINE'S OWN DOCUMENTATION AND A COMPOSED PLAN SEND NOTHING.
-		if tool.Kind == catalog.KindNavigate || tool.Kind == catalog.KindDocs || tool.Composes {
+		// A LINK AND A COMPOSED PLAN SEND NOTHING.
+		if tool.Kind == catalog.KindNavigate || tool.Composes {
 			continue
 		}
 		req, err := tool.Request(assistanttest.ExampleArgs(t, tool.Parameters))
@@ -361,7 +361,7 @@ func TestEveryTableDrawsAFewColumnsNameFirst(t *testing.T) {
 // named where the call names one.
 func TestEveryStepIsASentence(t *testing.T) {
 	t.Parallel()
-	for _, tool := range catalog.Tools() {
+	for _, tool := range everyTool() {
 		label := tool.StepLabel(map[string]any{}, cards.Options{})
 		if label == "" || label == tool.Name || label[:1] != strings.ToUpper(label[:1]) {
 			t.Errorf("%s steps read %q, want a sentence", tool.Name, label)
@@ -416,7 +416,7 @@ func TestAStepShowsTheRequestItMade(t *testing.T) {
 // Mutation: answer only the first problem and the second is never named.
 func TestEveryAssistantToolNamesEveryFaultAtOnce(t *testing.T) {
 	t.Parallel()
-	for _, tool := range catalog.Tools() {
+	for _, tool := range everyTool() {
 		bad := maps.Clone(assistanttest.ExampleArgs(t, tool.Parameters))
 		bad["undeclared_one"], bad["undeclared_two"] = "x", "y"
 		err := tool.Check(bad)
@@ -438,7 +438,7 @@ func TestAStepSaysItsScopeOnce(t *testing.T) {
 	if got := search.StepLabel(args, cards.Options{}); got != "Searching the web for “Crewlet release notes”" {
 		t.Errorf("a web search's step reads %q", got)
 	}
-	for _, tool := range append(catalog.Tools(), catalog.FetchWebPageTool(), search) {
+	for _, tool := range append(everyTool(), catalog.FetchWebPageTool(), search) {
 		if tool.Scope == nil {
 			continue
 		}

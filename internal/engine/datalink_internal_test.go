@@ -104,6 +104,12 @@ func (f leafAcross) carried() int64 {
 	return f.link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToBroker).Carried
 }
 
+// begun is carried and what the link is writing to the member: the most the
+// member can have been sent ([linktest.Count]).
+func (f leafAcross) begun() int64 {
+	return f.link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToBroker).Begun
+}
+
 // A LARGE WRITE ON THE DATA LINK KEEPS THE NODE'S SEATS (#1035): behind a
 // first-in, first-out link, a leaf's upload whose crossing outlasts
 // the TTL holds the data path's probe unanswered for the whole crossing, past

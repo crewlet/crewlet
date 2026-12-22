@@ -150,3 +150,61 @@ func TestAMuseShellIsNamedByItsCommandsFirstLineWithinABound(t *testing.T) {
 		}
 	})
 }
+
+// HOW A SHELL LEFT RUNNING ENDED IS PASSED ON AS ITS RECORD SAYS IT, whole and
+// once: one that failed or that the model stopped, never one that ended within
+// its call, whose result the stream has, nor one Muse stopped with the run. The
+// record's text may itself say that a shell ended.
+//
+// Mutations, each red: pass on every end; pass on the run's own; cut the record;
+// match an end a command printed.
+func TestAMuseShellsEndIsPassedOnOnce(t *testing.T) {
+	t.Parallel()
+	record := func(task string, fields map[string]any) string {
+		chunk, err := json.MarshalIndent(fields, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := json.Marshal(map[string]any{"payload_type": "runtime.session", "payload": map[string]any{
+			"event": map[string]any{"chunk": string(chunk), "kind": "output", "task_id": task}, "task_id": task}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line)
+	}
+	running := func(n int, task string) string {
+		return record(task, map[string]any{"chunk_id": fmt.Sprintf("exec-%d-1", n), "command": "make test",
+			"execution_state": "background_running"})
+	}
+	ended := func(n int, task, status, reason, output string) string {
+		return record(task, map[string]any{"chunk_id": fmt.Sprintf("exec-%d-2", n), "command": "make test",
+			"terminal_status": status, "terminal_reason": reason, "output": output})
+	}
+	long := strings.Repeat("a \"quoted\" line\n", 4000)
+	failed := ended(1, "t1", "failed", "process exited with status 3", long)
+	stopped := ended(2, "t2", "cancelled", "terminated by bash_input", "")
+	records := strings.Join([]string{running(1, "t1"), running(2, "t2"),
+		ended(3, "t3", "completed", "", `"terminal_status": "failed"`), running(4, "t4"), running(5, "t5"),
+		record("t5", map[string]any{"chunk_id": "exec-5-2", "command": "tail -f log", "execution_state": "background_running",
+			"output": `"terminal_status": "failed"`}),
+		failed, stopped, ended(4, "t4", "cancelled", "cancelled by runtime client", "")}, "\n") + "\n"
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		out := runSh(t, awk.with("printf '%s' "+shellword.Quote(records)+" | "+museShellsOut()))
+		var got []string
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			var passed struct {
+				Type string          `json:"payload_type"`
+				Line json.RawMessage `json:"line"`
+			}
+			if err := json.Unmarshal([]byte(line), &passed); err != nil {
+				t.Fatalf("the script's line %q: %v", line, err)
+			}
+			if passed.Type == museShellEndedEvent {
+				got = append(got, string(passed.Line))
+			}
+		}
+		if !slices.Equal(got, []string{failed, stopped}) {
+			t.Errorf("the script passes on %d ends, want the failed command's and the stopped one's, whole:\n%.300q", len(got), got)
+		}
+	})
+}

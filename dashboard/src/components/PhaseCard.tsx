@@ -97,6 +97,7 @@ import { notContinuedSentence } from "~/lib/sessionLoss.ts";
 import { NotContinuedCallout } from "./NotContinued.tsx";
 import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
 import {
+  causeLabel,
   decisionLabel,
   decisionTone,
   deliveredLine,
@@ -104,10 +105,12 @@ import {
   phaseDuration,
   roundTokens,
   runGroups,
+  stepCounts,
   transcriptLength,
   type Invocation,
   type PhaseRecord,
   type Round,
+  type StepMark,
   rounds,
 } from "~/lib/phases.ts";
 import { indentJSON } from "~/lib/jsontext.ts";
@@ -756,6 +759,40 @@ function LaunchBody({ record }: { record: PhaseRecord }) {
 }
 
 /**
+ * The steps a review said should not have gone wrong, each with whose fault it
+ * looked like and why, in the order the review was shown them.
+ *
+ * SAID TO BE THE REVIEWER'S OPINION, because it is one: a model read what a tool
+ * printed, and nothing was changed or filed on it.
+ */
+function StepMarks({ marks }: { marks: readonly StepMark[] }) {
+  return (
+    <section className="col gap-1">
+      <div className="t-label">
+        Steps it marked
+        <span className="muted"> · the reviewer’s opinion of what went wrong</span>
+      </div>
+      <ul className="run-ledger">
+        {marks.map((m, i) => (
+          <li key={i} className="run step-mark">
+            <div className="run-head">
+              <Tag variant="neutral">{causeLabel(m.cause)}</Tag>
+              <span className="mono t-caption">{m.call ? `${m.tool}: ${m.call}` : m.tool}</span>
+            </div>
+            {m.why && <div className="t-caption">{m.why}</div>}
+            <div className="t-caption muted">
+              {stepCounts(m)}
+              {m.first && <div className="mono">{m.first}</div>}
+              {m.last && <div className="mono">{m.last}</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * A launch's harness turns, as a header states a phase's rounds: the turns its
  * harness said its own loop took, or the mark that it said none.
  */
@@ -1107,6 +1144,7 @@ export function PhaseCard({
         <div className="phase-body">
           {record.failed && record.error && <Callout variant="danger">{record.error}</Callout>}
           {record.notes && <Callout variant="neutral">{record.notes}</Callout>}
+          {record.stepMarks.length > 0 && <StepMarks marks={record.stepMarks} />}
 
           {/* A WITHHELD BODY IS SAID, never drawn as a phase that was told
               nothing and answered nothing: the engine sent this reader the

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -48,19 +49,18 @@ func (m gitletMemory) figures() statelog.NodeMemory {
 		Needed: m.needed}
 }
 
-// budgetNode is what this node's memory lines are computed from: the
-// executor's pools it runs, its store's connections and how its page cache is
-// sized. Gitlet's reserve and the runtime's limit both read it.
+// budgetNode is what this node's memory lines are computed from
+// ([nodeshape.Node]), with how its page cache is sized and the runs its
+// company makes on its host. Gitlet's reserve and the runtime's limit both
+// read it.
 func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 	var runs []config.HostRun
 	if held := e.hostRuns.Load(); held != nil {
 		runs = *held
 	}
-	return nodebudget.Node{Work: gitWork(e.profile, boot),
-		Conns: storeOptions(boot, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
-		Runs: runs, BoxRuns: boot.Node.MaxBoxRuns,
-		LiveAdvancesAtMost: e.liveAdvancesAtMost, LiveAdvancesAtMostBy: e.liveAdvancesBy,
-		RestoresAtMost: e.restoresAtMost, RestoresAtMostBy: e.restoresBy}
+	n := nodeshape.Node(e.profile, boot, e.cores)
+	n.PageCacheSized, n.Runs = pageCacheSized(), runs
+	return n
 }
 
 // holdHostRuns keeps the kinds of run c makes in boxes on this node's host as
@@ -175,10 +175,11 @@ func (e *Engine) floorsHold(boot *config.Bootstrap, budget nodebudget.Node, m no
 // redact through, once a process, as many as [liveAdvancesSaid] counts, and
 // logs them. Nothing on a node hosting no boxes.
 func (e *Engine) keepLiveAdvances(boot *config.Bootstrap, m nodememory.Memory, lines *nodebudget.Lines) {
-	if !gitWork(e.profile, boot).Boxes {
+	budget := e.budgetNode(boot)
+	if !budget.Work.Boxes {
 		return
 	}
-	n, attrs := liveAdvancesSaid(m, lines, e.liveAdvancesAtMost, e.liveAdvancesBy)
+	n, attrs := liveAdvancesSaid(m, lines, budget.LiveAdvancesAtMost, budget.LiveAdvancesAtMostBy)
 	if e.stageSets.CompareAndSwap(nil, &stageSets{list: redact.NewStageBuffers(n), n: n}) {
 		log.Info("engine_live_advances", attrs...)
 	}
@@ -189,7 +190,8 @@ func (e *Engine) keepLiveAdvances(boot *config.Bootstrap, m nodememory.Memory, l
 // where its memory was not read (no lines), and logs it. Nothing on a node
 // sealing none.
 func (e *Engine) keepRestores(boot *config.Bootstrap, lines *nodebudget.Lines) {
-	if !gitWork(e.profile, boot).Archives {
+	budget := e.budgetNode(boot)
+	if !budget.Work.Archives {
 		return
 	}
 	n, by := 1, "memory"
@@ -197,8 +199,8 @@ func (e *Engine) keepRestores(boot *config.Bootstrap, lines *nodebudget.Lines) {
 		n, by = lines.Restores, lines.RestoresBy
 	}
 	if e.boxRestores.CompareAndSwap(0, int64(n)) {
-		log.Info("engine_box_restores", "restores", n, "bounded_by", by, "at_most", e.restoresAtMost,
-			"at_most_by", e.restoresBy, "restore_bytes", executor.RestoreHeldBytes)
+		log.Info("engine_box_restores", "restores", n, "bounded_by", by, "at_most", budget.RestoresAtMost,
+			"at_most_by", budget.RestoresAtMostBy, "restore_bytes", executor.RestoreHeldBytes)
 	}
 }
 

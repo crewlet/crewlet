@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,6 +81,70 @@ func TestAHermesResponseBeforeADelegationHearsNothing(t *testing.T) {
 // Mutation: name every call, or read dicts alone.
 func TestTheHermesPluginNamesAResponsesDelegations(t *testing.T) {
 	t.Parallel()
+	recorded := hermesRecorded(t, `hooks["post_api_request"](session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="tool_calls", usage={},
+  response={"assistant_message": {"tool_calls": [
+    {"id": "a", "function": {"name": "delegate_task"}}, {"id": "b", "function": {"name": "terminal"}},
+    N(id="c", function=N(name="delegate_task")), N(id="d", function=N(name="terminal")), {"id": "e", "name": "delegate_task"}]}})
+`)
+	if len(recorded) != 1 || !slices.Equal(recorded[0].Delegated, []string{"a", "c", "e"}) {
+		t.Errorf("the plugin records %+v, want one response that delegates a, c and e", recorded)
+	}
+}
+
+// THE HERMES PLUGIN SAYS HOW A COMMAND ENDED WHOSE ANSWER THE RUN'S STREAM CUTS,
+// at 5,000 characters, before its exit code: that code, whatever it is, and the
+// first and last of what a failed one printed. Never of a shorter answer, which
+// the stream tells whole, nor of another tool's.
+//
+// Mutations: record every command; record a failed one's whole output; lose the
+// code where words of Hermes's own follow the answer.
+func TestTheHermesPluginSaysHowALongCommandEnded(t *testing.T) {
+	t.Parallel()
+	recorded := hermesRecorded(t, `import json
+def done(call, output, code, tool="terminal", after=""):
+    hooks["post_tool_call"](session_id="run", tool_name=tool, tool_call_id=call, args={},
+      result=json.dumps({"output": output, "exit_code": code, "error": None}) + after)
+long = "one\n" + "ok\n" * 3000 + "two tests failed"
+done("failed", long, 2)
+done("again", long, 2, after="\n\n[Tool loop warning: repeated_exact_failure_warning; count=2; stop]")
+done("fine", long, 0)
+done("short", "two tests failed", 2)
+done("other", long, 2, tool="execute_code")
+hooks["post_tool_call"](session_id="run", tool_name="terminal", tool_call_id="stub", args={}, result="[" + "x" * 6000 + "]")
+`)
+	var got []string
+	for _, r := range recorded {
+		if r.Command == nil {
+			t.Fatalf("a line that is no command's: %+v", r)
+		}
+		c := *r.Command
+		got = append(got, fmt.Sprintf("%s %d %t %d %d", c.CallID, c.Code, c.Over, len(c.Start), len(c.End)))
+		if c.Code != 0 && (!strings.HasPrefix(c.Start, "one\nok\n") || !strings.HasSuffix(c.End, "ok\ntwo tests failed")) {
+			t.Errorf("%s: told by %.20q and %q", c.CallID, c.Start, c.End)
+		}
+	}
+	if want := []string{"failed 2 true 1024 1024", "again 2 true 1024 1024", "fine 0 false 0 0"}; !slices.Equal(got, want) {
+		t.Errorf("the plugin records %q, want %q", got, want)
+	}
+}
+
+// A COMMAND'S LINE IN THE PLUGIN'S RECORD IS NO RESPONSE of the model's: it adds
+// nothing to what the run spent, and answers no delegation.
+//
+// Mutation: read it as a response with no usage.
+func TestACommandsRecordIsNoResponseOfAHermesRun(t *testing.T) {
+	t.Parallel()
+	d := &hermesEvents{}
+	d.Line([]byte(`{"type":"crewlet.hermes_request","line":{"command":{"tool_call_id":"call_1","exit_code":3,"start":"one","end":"","over":false}}}`))
+	if _, ok := d.runSpend(); ok || d.recorded {
+		t.Error("a command's record counts as a response of the model's")
+	}
+}
+
+// hermesRecorded is what the run's Hermes plugin records of calls, Python that
+// calls the hooks it registers, `hooks`, as Hermes does.
+func hermesRecorded(t *testing.T, calls string) []hermesRequest {
+	t.Helper()
 	python := prereqtest.OnPath(t, "python3", "Hermes's plugin runs on it", "install python3")
 	plugin, err := filepath.Abs("hermes_plugin.py")
 	if err != nil {
@@ -99,22 +164,23 @@ class Ctx:
     def register_hook(self, name, fn, **kw):
         hooks[name] = fn
 p.register(Ctx())
-hooks["post_api_request"](session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="tool_calls", usage={},
-  response={"assistant_message": {"tool_calls": [
-    {"id": "a", "function": {"name": "delegate_task"}}, {"id": "b", "function": {"name": "terminal"}},
-    N(id="c", function=N(name="delegate_task")), N(id="d", function=N(name="terminal")), {"id": "e", "name": "delegate_task"}]}})
 `
-	cmd := exec.CommandContext(t.Context(), python, "-I", "-c", probe, plugin) //nolint:gosec // the probe under test
+	cmd := exec.CommandContext(t.Context(), python, "-I", "-c", probe+calls, plugin) //nolint:gosec // the probe under test
 	cmd.Env = append(os.Environ(), "CREWLET_HERMES_PLUGIN="+settings, "PYTHONDONTWRITEBYTECODE=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the plugin: %v\n%s", err, out)
 	}
-	line, err := os.ReadFile(record) //nolint:gosec // the probe's own record
+	lines, err := os.ReadFile(record) //nolint:gosec // the probe's own record
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got hermesRequest
-	if err := json.Unmarshal(line, &got); err != nil || !slices.Equal(got.Delegated, []string{"a", "c", "e"}) {
-		t.Errorf("the plugin names %q (%v), want a, c and e:\n%s", got.Delegated, err, line)
+	var recorded []hermesRequest
+	for line := range strings.Lines(string(lines)) {
+		var r hermesRequest
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("the plugin's record: %v\n%s", err, line)
+		}
+		recorded = append(recorded, r)
 	}
+	return recorded
 }

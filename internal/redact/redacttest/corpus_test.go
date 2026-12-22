@@ -1,6 +1,7 @@
 package redacttest_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/redact"
@@ -27,5 +28,26 @@ func TestEveryShapeIsAKnownCredential(t *testing.T) {
 	}
 	if len(seen) < 15 {
 		t.Fatalf("%d shapes: the corpus is too small to prove anything", len(seen))
+	}
+}
+
+// A CUT MADE BEFORE THE REDACTION IS SEEN, whatever the shape: the head it leaves
+// is a piece of the sample, and what the pass writes for a sample is none.
+//
+// Mutations, each red: look for the whole sample alone; take a key's name for a
+// piece; put the bound past the sample.
+func TestAHeadCutOffASampleIsAPieceOfIt(t *testing.T) {
+	t.Parallel()
+	for _, s := range redacttest.Shapes() {
+		line := s.Across(160)
+		if len(line) <= 160 || !s.In(line[:160-len("…")]) {
+			t.Errorf("%s: the head a cut leaves is not seen as a piece of it", s.Name)
+		}
+		if strings.Contains(line[:160], s.Sample) {
+			t.Errorf("%s: the bound falls past the sample", s.Name)
+		}
+		if s.In(redact.Secrets(line)) {
+			t.Errorf("%s: its redaction is seen as a piece of it: %q", s.Name, redact.Secrets(line))
+		}
 	}
 }

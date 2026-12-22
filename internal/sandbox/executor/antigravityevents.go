@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -57,6 +59,7 @@ type agyStep struct {
 	Tool           struct {
 		Name       string          `json:"name"`
 		Parameters json.RawMessage `json:"parameters"`
+		Output     string          `json:"output"`
 		Error      *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -307,46 +310,80 @@ func (d *agyEvents) tool(s *agyStep) {
 			d.calls.take(s.Index)
 		}
 		if s.State == agyDone {
-			d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+			code, printed := agyExit(name, s.Tool.Output)
+			d.transcript.exited(call.seq, code, printed, activityline.Took{})
 			return
 		}
 		why := "the call failed"
 		if s.Tool.Error != nil {
 			why = firstNonBlank(s.Tool.Error.Message, why)
 		}
-		d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
+		d.transcript.failed(call.seq, why, activityline.Took{})
 	}
 }
+
+// agyExit is what the command of a finished run_command exited with and printed,
+// 0 for any other tool. Antigravity files one as DONE whatever it exited with,
+// and says the code in its output alone (measured on 1.5.30): its time where it
+// took long, `Command exited with code 1.`, then `Command output:` and the
+// output, a terminal's, each line ended "\r\n", or in its own words that there
+// was none. All of it stands under words of its own where the output was long, so
+// the code is looked for up to `Command output:`.
+func agyExit(tool, output string) (code int, printed string) {
+	head, printed, _ := strings.Cut(strings.ReplaceAll(output, "\r\n", "\n"), "Command output:\n")
+	_, said, _ := strings.Cut(head, "Command exited with code ")
+	said, _, _ = strings.Cut(said, ".")
+	code, err := strconv.Atoi(said)
+	if err != nil || tool != agyRunCommand {
+		return 0, ""
+	}
+	return code, withoutMiddle(printed, agyLeftOut)
+}
+
+// agyLeftOut is Antigravity's line for the middle of an output past some 10,000
+// bytes, of which it shows the first and last 5,000 (measured on 1.5.30).
+var agyLeftOut = regexp.MustCompile(`\n<truncated \d+ of \d+ bytes from the middle of the output>\n`)
+
+// agySubject is what a builtin was given as a transcript names it: a command by
+// its CommandLine, a field no other harness has, else as [kimiSubject] reads it.
+func agySubject(params json.RawMessage) string {
+	var ran struct {
+		CommandLine string `json:"CommandLine"`
+	}
+	_ = json.Unmarshal(params, &ran)
+	return firstNonBlank(ran.CommandLine, kimiSubject(params))
+}
+
+// agyFileAlone is the tools whose stream states the file each call writes and not
+// what it writes there (measured on 1.5.30): no two calls of one are known to be
+// the same ([whatGiven]).
+var agyFileAlone = []string{"edit_file", "write_file"}
 
 // started notes a call's start and adds its line.
 func (d *agyEvents) started(index int, name string, params json.RawMessage) museCall {
 	d.seq++
-	tool, subject := name, compactInput(params)
+	tool, subject, given := name, agySubject(params), params
 	var lazy struct {
 		ServerName string          `json:"ServerName"`
 		ToolName   string          `json:"ToolName"`
 		Arguments  json.RawMessage `json:"Arguments"`
 	}
-	switch {
-	case name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "":
+	if name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "" {
 		// Arguments as the model wrote them: an object, or a string (measured).
-		tool, subject = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments)
+		tool, subject, given = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments), lazy.Arguments
 		var written string
 		if json.Unmarshal(lazy.Arguments, &written) == nil {
 			subject = written
 		}
-	default:
-		if s := kimiSubject(params); s != "" {
-			subject = s
-		}
+	}
+	if slices.Contains(agyFileAlone, name) {
+		given = nil
 	}
 	call := museCall{seq: d.seq, tool: tool}
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(index, call)
 	}
-	for _, l := range activityline.Call(d.seq, tool, subject) {
-		d.transcript.add(l)
-	}
+	d.transcript.call(d.seq, tool, subject, given)
 	return call
 }
 
@@ -452,7 +489,7 @@ func (d *agyEvents) Result() sandbox.Result {
 	}
 	text := d.answer
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
