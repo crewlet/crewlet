@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -421,6 +422,34 @@ func (t *transcriptLines) failed(seq int, why string, took activityline.Took) {
 	said := activityline.Redact(why)
 	t.add(activityline.Failed(seq, said, took))
 	t.steps.Failed(seq, said)
+}
+
+// exited adds the result of the call numbered seq, a shell command that exited
+// code after printing printed: failed where code is not zero, WHATEVER ITS
+// HARNESS CALLS IT. Several file one as a call that completed, and a reader of
+// the run, its reviewer first, would take a red test run for a clean one. A
+// command that only answers no, as a search that finds nothing does, fails too:
+// which it was is the reader's to judge.
+func (t *transcriptLines) exited(seq, code int, printed string, took activityline.Took) {
+	if why := exitFailure(code, printed); why != "" {
+		t.failed(seq, why, took)
+		return
+	}
+	t.ok(seq, took)
+}
+
+// exitFailure is why a shell command that exited code failed, "" for one that
+// did not: the code and, on the same line, the first of what it printed, since
+// the code alone tells a reader of one line next to nothing.
+func exitFailure(code int, printed string) string {
+	if code == 0 {
+		return ""
+	}
+	why := "exit code " + strconv.Itoa(code)
+	if printed = strings.TrimSpace(printed); printed != "" {
+		why += ": " + printed
+	}
+	return why
 }
 
 // hand puts on res what the run's record keeps of the transcript, how much of

@@ -131,6 +131,9 @@ const agyWebSearch = "search_web"
 // budget (docs/concepts/code-sandbox.md, "Antigravity CLI").
 const agyCallMCPTool = "call_mcp_tool"
 
+// agyRunCommand is the tool a model runs a shell command with.
+const agyRunCommand = "run_command"
+
 // agyCapWords is the error the cap's hook stops a run with, which 1.5.30
 // writes as its result's error (internal/notehelper's agy-hook).
 const agyCapWords = "crewlet: the run reached its turn cap"
@@ -687,7 +690,7 @@ func agyAgentName(nonce string) string { return "crewlet-" + nonce }
 // list_resources, read_resource and manage_task to every agent (measured on
 // 1.5.30), so these nine are every builtin its model is declared. The hook
 // still refuses each of [agyDenied] by name.
-var agyBoxTools = []string{"edit_file", "read_file", "run_command", "update_steps", "write_file"}
+var agyBoxTools = []string{"edit_file", "read_file", agyRunCommand, "update_steps", "write_file"}
 
 // agyRootDirs are a root's customization directory, every spelling agy 1.5.30
 // reads (measured): each holds hooks.json, mcp_config.json, agents/ and

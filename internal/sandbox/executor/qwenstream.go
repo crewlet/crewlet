@@ -467,12 +467,14 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		case "completed":
 			d.flushSaid()
 			d.opened(call, nil)
-			d.transcript.ok(call.seq, qwenTook(meta.DurationMs))
+			code, printed := qwenExit(u.RawOutput)
+			d.transcript.exited(call.seq, code, printed, qwenTook(meta.DurationMs))
 			d.calls.take(looseString(u.ToolCallID))
 		case "failed":
 			d.flushSaid()
 			d.opened(call, nil)
-			d.transcript.failed(call.seq, firstNonBlank(qwenContentText(u.Content), "failed"), qwenTook(meta.DurationMs))
+			why := firstNonBlank(exitFailure(qwenExit(u.RawOutput)), qwenContentText(u.Content), "failed")
+			d.transcript.failed(call.seq, why, qwenTook(meta.DurationMs))
 			d.calls.take(looseString(u.ToolCallID))
 		}
 	}
@@ -794,6 +796,20 @@ func qwenTook(raw json.RawMessage) activityline.Took {
 		return activityline.Took{D: time.Duration(ms) * time.Millisecond, Known: true}
 	}
 	return activityline.Took{}
+}
+
+// qwenExit is what the command of a shell's finished call exited with and
+// printed, 0 for a call of any other tool.
+func qwenExit(raw json.RawMessage) (code int, printed string) {
+	var out struct {
+		Type     json.RawMessage `json:"type"`
+		ExitCode json.RawMessage `json:"exitCode"`
+		Output   json.RawMessage `json:"output"`
+	}
+	if !wireObject(raw) || wireAlias(raw, &out) != nil || looseString(out.Type) != "shell_result" {
+		return 0, ""
+	}
+	return int(looseInt(out.ExitCode)), looseString(out.Output)
 }
 
 // qwenContentText is a failed call's words: the text of its content blocks.

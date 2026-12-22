@@ -62,8 +62,11 @@ type copilotData struct {
 			ShellID string `json:"shellId"`
 		} `json:"structuredContent"`
 	} `json:"result"`
-	// ShellExecution is on the call of a shell that ended in it.
-	ShellExecution json.RawMessage `json:"shellExecution"`
+	// ShellExecution is on the call of a shell that ended in it, a success
+	// whatever its command exited with (measured on 1.0.114).
+	ShellExecution *struct {
+		ExitCode int `json:"exitCode"`
+	} `json:"shellExecution"`
 	// Kind is what a `system.notification` tells of.
 	Kind struct {
 		Type    string `json:"type"`
@@ -652,7 +655,8 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 				d.subagentStarted(id)
 			}
 		}
-		d.transcript.ok(call.seq, activityline.Took{})
+		code, printed := copilotExit(data)
+		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 		return
 	}
 	var failed struct {
@@ -688,6 +692,20 @@ func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) {
 	case call.tool == "stop_bash" && looseTrue(data.Success), bytes.HasPrefix(lastLine([]byte(data.Result.Content)), []byte("<shellId: "+id+" completed")):
 		d.shellEnded(id)
 	}
+}
+
+// copilotExit is what the command of a shell's finished call exited with and
+// printed, without the line Copilot ends its result on, which names the shell
+// and the code; 0 for a call of any other tool.
+func copilotExit(data copilotData) (code int, printed string) {
+	if data.ShellExecution == nil {
+		return 0, ""
+	}
+	printed = data.Result.Content
+	if last := strings.LastIndexByte(printed, '\n') + 1; strings.HasPrefix(printed[last:], "<shellId: ") {
+		printed = printed[:last]
+	}
+	return data.ShellExecution.ExitCode, printed
 }
 
 // copilotCallAgents is the sub-agents a call of the tool names, none for

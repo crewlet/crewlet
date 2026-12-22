@@ -526,18 +526,22 @@ func (d *museEvents) result(p musePayload) {
 		d.transcript.given(call.seq, call.tool, ran.Command)
 	}
 	if p.Facts.Outcome == "" || p.Facts.Outcome == "success" {
-		d.transcript.ok(call.seq, activityline.Took{})
+		d.transcript.exited(call.seq, ran.ExitCode, ran.Output, activityline.Took{})
 		return
 	}
-	d.transcript.failed(call.seq, firstNonBlank(p.Text, p.Facts.Outcome), activityline.Took{})
+	d.transcript.failed(call.seq, firstNonBlank(exitFailure(ran.ExitCode, ran.Output), p.Text, p.Facts.Outcome),
+		activityline.Took{})
 }
 
-// museShell is the tool that runs a command, and museCommand what its result's
-// text says of it (measured on 1.4.25).
+// museShell is the tool that runs a command, and museCommand its result's text:
+// the command, its exit code once it is over, and what it printed (measured on
+// 1.4.25).
 const museShell = "bash"
 
 type museCommand struct {
-	Command string `json:"command"`
+	Command  string `json:"command"`
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
 }
 
 // spend adds u to the run's spend.

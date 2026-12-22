@@ -194,7 +194,7 @@ func (d *hermesEvents) Line(line []byte) {
 			d.transcript.call(seq, ev.Name, "")
 		}
 		if ev.IsError {
-			d.transcript.failed(seq, firstNonBlank(ev.Output, "failed"), activityline.Took{})
+			d.transcript.failed(seq, firstNonBlank(hermesFailure(ev.Output), "failed"), activityline.Took{})
 			return
 		}
 		d.transcript.ok(seq, activityline.Took{})
@@ -273,6 +273,21 @@ func hermesEnded(output string) (interrupted, limited bool) {
 		limited = limited || r.Reason == "max_iterations"
 	}
 	return interrupted, limited
+}
+
+// hermesFailure is why a tool's call failed, off the one line of JSON Hermes
+// answers every tool's call with (measured on 0.23.3): a command's exit code and
+// what it printed, else the error it names. Any other answer is its own words.
+func hermesFailure(answer string) string {
+	var said struct {
+		Output string `json:"output"`
+		Code   int    `json:"exit_code"`
+		Error  string `json:"error"`
+	}
+	if json.Unmarshal([]byte(answer), &said) != nil {
+		return answer
+	}
+	return firstNonBlank(exitFailure(said.Code, firstNonBlank(said.Output, said.Error)), said.Error, answer)
 }
 
 // sayWords adds the model's words since its last call as one entry.

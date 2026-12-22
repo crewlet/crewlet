@@ -539,6 +539,21 @@ func (d *grokEvents) shell(e grokEvent) {
 	}
 }
 
+// grokExit is what the command of a shell's finished call exited with and
+// printed, 0 for a call of any other tool: Grok Build files one as completed
+// whatever it exited with (measured on 2.0.15).
+func grokExit(output json.RawMessage) (code int, printed string) {
+	var out struct {
+		Type    string `json:"type"`
+		Code    int    `json:"exit_code"`
+		Printed string `json:"output_for_prompt"`
+	}
+	if json.Unmarshal(output, &out) != nil || out.Type != "Bash" {
+		return 0, ""
+	}
+	return out.Code, out.Printed
+}
+
 // grokSpawnEnd is how a sub-agent's call returned, off its final update: failed,
 // as one past its own step limit is, or `SubagentCompleted`, with its end; any
 // other completion left it at work.
@@ -576,7 +591,8 @@ func (d *grokEvents) updated(e grokEvent) {
 	switch *e.Status {
 	case "completed":
 		d.calls.take(e.ToolCallID)
-		d.transcript.ok(call.seq, activityline.Took{})
+		code, printed := grokExit(e.RawOutput)
+		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 	case "failed":
 		d.calls.take(e.ToolCallID)
 		var why string

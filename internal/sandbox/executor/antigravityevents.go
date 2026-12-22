@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -57,6 +58,7 @@ type agyStep struct {
 	Tool           struct {
 		Name       string          `json:"name"`
 		Parameters json.RawMessage `json:"parameters"`
+		Output     string          `json:"output"`
 		Error      *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -307,7 +309,8 @@ func (d *agyEvents) tool(s *agyStep) {
 			d.calls.take(s.Index)
 		}
 		if s.State == agyDone {
-			d.transcript.ok(call.seq, activityline.Took{})
+			code, printed := agyExit(name, s.Tool.Output)
+			d.transcript.exited(call.seq, code, printed, activityline.Took{})
 			return
 		}
 		why := "the call failed"
@@ -316,6 +319,21 @@ func (d *agyEvents) tool(s *agyStep) {
 		}
 		d.transcript.failed(call.seq, why, activityline.Took{})
 	}
+}
+
+// agyExit is what the command of a finished run_command exited with and printed,
+// 0 for any other tool. Antigravity files one as DONE whatever it exited with,
+// and says the code in its output alone (measured on 1.5.30): its time where it
+// took long, `Command exited with code 1.`, then `Command output:` and the
+// output, a terminal's, each line ended "\r\n", or that there was none.
+func agyExit(tool, output string) (code int, printed string) {
+	head, rest, _ := strings.Cut(strings.ReplaceAll(output, "\r\n", "\n"), "\n\n")
+	_, said, ok := strings.Cut(head, "Command exited with code ")
+	if code, err := strconv.Atoi(strings.TrimSuffix(said, ".")); ok && err == nil && tool == agyRunCommand {
+		printed, _ = strings.CutPrefix(rest, "Command output:\n")
+		return code, printed
+	}
+	return 0, ""
 }
 
 // agySubject is what a builtin was given as a transcript names it: a command by

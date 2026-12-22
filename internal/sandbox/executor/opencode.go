@@ -1835,6 +1835,8 @@ type openCodeEvent struct {
 			Metadata struct {
 				Metadata struct {
 					SessionID string `json:"sessionID"`
+					// Exit is what a shell's command exited with.
+					Exit int `json:"exit"`
 				} `json:"metadata"`
 			} `json:"metadata"`
 			// Time is when the call started and ended, in Unix ms.
@@ -2629,7 +2631,7 @@ func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	case failure != "":
 		d.transcript.failed(seq, failure, took)
 	case state.Status == "completed":
-		d.transcript.ok(seq, took)
+		d.transcript.exited(seq, state.Metadata.Metadata.Exit, state.Output, took)
 	}
 }
 

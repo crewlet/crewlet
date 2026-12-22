@@ -350,19 +350,17 @@ func codexSubject(item *codexItem) string {
 	return compactInput(item.Arguments)
 }
 
-// codexItemFailure is the first line of why a finished tool item failed, ""
-// for one that did not.
+// codexItemFailure is why a finished tool item failed, "" for one that did not.
 func codexItemFailure(item *codexItem) string {
-	if item.Error != nil && item.Error.Message != "" {
+	switch {
+	case item.Error != nil && item.Error.Message != "":
 		return item.Error.Message
+	case item.ExitCode != nil && *item.ExitCode != 0:
+		return exitFailure(*item.ExitCode, item.Output)
+	case item.Status == "failed":
+		return firstNonBlank(item.Output, "failed")
 	}
-	if item.Status != "failed" {
-		return ""
-	}
-	if item.ExitCode != nil {
-		return firstNonBlank(item.Output, "exit "+strconv.Itoa(*item.ExitCode))
-	}
-	return "failed"
+	return ""
 }
 
 // keepAnswer holds text as the run's answer, within [codexEvents.bound].

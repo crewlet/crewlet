@@ -1595,7 +1595,7 @@ The runner also reconstructs an **activity transcript** from each harness's even
 
 - what the agent said, untagged;
 - each tool call numbered in its run with its tool and a preview of its subject (`[tool 3] Bash: go test ./...`); where the preview cuts the subject, the whole of it follows a line at a time (`[input 3] ...`, redacted with the preview and held to 8 KiB in whole lines); a tool with no subject field of its own, an MCP server's, is named by its arguments as compact JSON;
-- its result (`[ok 3 2400ms]`, or `[failed 3 35ms]` with the first line of its error), timed where the harness's stream says when the call began and ended;
+- its result (`[ok 3 2400ms]`, or `[failed 3 35ms]` with the first line of its error), timed where the harness's stream says when the call began and ended; a shell command the stream says exited with any code but zero failed, whatever the harness calls it, its exit code first (`[failed 3 35ms] exit code 1: --- FAIL: TestRetry (+12 more line(s))`);
 - a person's note as the run's hook handed it over (`[steer]`);
 - the engine's own notes (`[note]`, lines not read or a middle left out);
 - how a run that did not succeed ended (`[error]`).

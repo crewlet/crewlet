@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -572,7 +573,7 @@ func (d *claudeEvents) Line(line []byte) {
 			call, _ := d.calls.take(block.ToolUseID)
 			took := call.took(claudeStamp(ev.Timestamp))
 			if block.IsError {
-				d.transcript.failed(call.seq, claudeResultText(block.Content), took)
+				d.transcript.failed(call.seq, claudeFailure(claudeResultText(block.Content)), took)
 			} else {
 				d.transcript.ok(call.seq, took)
 			}
@@ -955,6 +956,17 @@ func claudeResultText(raw json.RawMessage) string {
 		}
 		return "", false
 	})
+}
+
+// claudeFailure is why a call failed, off its result's text: a command's is its
+// exit code on a line of its own, then what it printed.
+func claudeFailure(said string) string {
+	head, printed, _ := strings.Cut(said, "\n")
+	code, command := strings.CutPrefix(head, "Exit code ")
+	if n, err := strconv.Atoi(code); command && err == nil {
+		return firstNonBlank(exitFailure(n, printed), said)
+	}
+	return said
 }
 
 // claudeImagePlaceholder is what a tool result's image reads as in text.

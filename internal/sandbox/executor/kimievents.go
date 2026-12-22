@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -108,6 +109,7 @@ type kimiItem struct {
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
 	Outcome   string          `json:"outcome"`
+	Output    json.RawMessage `json:"output"`
 	Error     json.RawMessage `json:"error"`
 }
 
@@ -686,11 +688,26 @@ func (d *kimiEvents) given(id, tool string, input json.RawMessage) int {
 func (d *kimiEvents) completed(it kimiItem) {
 	seq := d.given(it.ItemID, it.Name, it.Input)
 	d.calls.take(it.ItemID)
+	why := firstNonBlank(errorText(it.Error), looseString(it.Output))
+	code, printed := kimiExit(it.Name, why)
 	if it.Outcome != "failed" {
-		d.transcript.ok(seq, activityline.Took{})
+		d.transcript.exited(seq, code, printed, activityline.Took{})
 		return
 	}
-	d.transcript.failed(seq, firstNonBlank(errorText(it.Error), "failed"), activityline.Took{})
+	d.transcript.failed(seq, firstNonBlank(exitFailure(code, printed), why, "failed"), activityline.Took{})
+}
+
+// kimiExit is what the command of a finished Bash call exited with and printed,
+// 0 for a call of any other tool: Kimi Code says a code that is not zero on the
+// last line of what the command printed.
+func kimiExit(tool, said string) (code int, printed string) {
+	said = strings.TrimSpace(said)
+	last := strings.LastIndexByte(said, '\n') + 1
+	stated, ok := strings.CutPrefix(said[last:], "Command failed with exit code: ")
+	if n, err := strconv.Atoi(strings.TrimSuffix(stated, ".")); tool == "Bash" && ok && err == nil {
+		return n, said[:last]
+	}
+	return 0, ""
 }
 
 // kimiSubject is a call's input as a transcript names it: the field that says
