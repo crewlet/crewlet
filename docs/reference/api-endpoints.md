@@ -9057,6 +9057,28 @@ evaluated its table and found nothing firing. A node with no evaluated table
 `alarms` field: "not saying", never "nothing is firing". The measurement and
 remedy are on the node's own `alarm_raised` log line.
 
+Each node row carries `machine`: what [the machine under that
+node](../guides/fleet.md#what-each-machine-is-doing) is doing, as the node
+measured it at `at` (its own clock, every 15 seconds). Where the node is held to
+less CPU or memory than its machine has (a container's limit, a service's, or the
+processors it is pinned to), `cpu` or `memory` is of that, and marked `limited`.
+
+| | |
+|---|---|
+| `cpu` | `cores` the node may use and how many were busy (`used`); the shares of their time, 0 to 1, spent waiting for a disk (`iowait`) and taken by their host (`steal`); `load_average` over 1, 5 and 15 minutes |
+| `memory` | `total_bytes`; `used_bytes`, which leaves out a file cache the kernel can drop; and `available_bytes`, what the node may still take: less than the rest of its limit where others have taken part of that. Swap beside them |
+| `volumes` | One per filesystem the node writes to, and one per directory held to a quota of its own: where it is mounted, or that directory (`mount`), what the node keeps there (`holds`: `store`, `snapshots`, `stream`, `git_cache`, `backups`, `temp`, `boxes`, `harnesses`), its size, what is taken and what the node may still write, and what its disk reads and writes a second |
+| `network` | Bytes in and out a second, loopback left out |
+| `pressure` | The share of the time, 0 to 1, some work stood waiting for a processor, for memory or for a disk |
+| `system` | The OS, kernel and architecture, and since when the machine has been up |
+
+A figure the machine does not give is absent, never `0`: every rate until the
+node's second reading, `pressure` where the kernel does not count it (macOS
+among them), a volume's rates on macOS and where the node sees no disk under it (a
+network mount, a container's own root), `iowait` and `steal` under a CPU quota, and
+`load_average` wherever `cpu` is `limited`. `machine` itself is absent from a node
+that has not said yet.
+
 ```json
 {
   "nodes": [
@@ -9072,7 +9094,22 @@ remedy are on the node's own `alarm_raised` log line.
       "posture": "serve", "appliers_ready": 14, "appliers_total": 14,
       "admin": "serve",
       "alarms": [{"kind": "backup_age", "since": "2026-09-23T08:10:02Z",
-                  "title": "No recent backup", "person": "…"}]
+                  "title": "No recent backup", "person": "…"}],
+      "machine": {
+        "at": "2026-09-23T08:13:57.204Z",
+        "cpu": {"cores": 8, "limited": false, "used": 3.12, "iowait": 0.012, "steal": 0,
+                "load_average": [3.4, 2.9, 2.2]},
+        "memory": {"total_bytes": 33554432000, "used_bytes": 12345679872,
+                   "available_bytes": 21208752128, "limited": false,
+                   "swap_total_bytes": 0, "swap_used_bytes": 0},
+        "volumes": [{"mount": "/", "holds": ["store", "snapshots", "stream", "temp", "boxes", "harnesses"],
+                     "total_bytes": 510405902336, "used_bytes": 210405902336, "free_bytes": 274070896640,
+                     "read_bytes_per_second": 1203200, "written_bytes_per_second": 5406720}],
+        "network": {"in_bytes_per_second": 121856, "out_bytes_per_second": 54272},
+        "pressure": {"cpu": 0.018, "memory": 0, "io": 0.021},
+        "system": {"os": "Debian GNU/Linux 12 (bookworm)", "kernel": "Linux 6.1.0-28-amd64",
+                   "arch": "amd64", "booted_at": "2026-09-01T06:12:44Z"}
+      }
     }
   ],
   "seats": [
@@ -10103,11 +10140,12 @@ The route exists because the state is reachable only from inside the engine: the
 
 It is **synchronous and can take a while**; the duration is a property of the data. A job outliving its request would need somewhere durable to record itself, and the only place is the store being copied. Cutting it off is safe: the store copy is renamed into place only after it verifies and the manifest is written last, so a client that gives up leaves an unfinished directory, not a false one.
 
-Eight refusals:
+Nine refusals:
 
 - **401 without a credential, and 403 without `admin`.** It writes every credential the company holds to a path the caller chooses, so only the deployment's own control reaches it.
 - **409 `backup_running`**: a backup is already running on this node. One runs at a time: the trim hold is keyed on the node, so two would share one pin and the first to finish would release the other's. Nothing is written, not even the directory; ask again once it finishes.
-- **400 for a destination this node cannot use**: relative, longer than 1,024 bytes (the fleet's backup register names the directory, `coord.MaxBackupDirBytes`), already occupied, one this host cannot create, read or make private (a path through a regular file, a missing or unwritable parent, a read-only mount), or a path the database engine mishandles. The reason is returned in `detail`, unlike every other route here, because it is the caller's own command to fix. A disk that fails or fills while the directory is prepared is the node's failure and answers `500`; so does a database volume with no room for the write-ahead log a copy would hold back there, refused before anything is copied, with the reason in the node's log (see [Backup](../guides/backup.md)).
+- **400 for a destination this node cannot use**: relative, longer than 1,024 bytes (the fleet's backup register names the directory, `coord.MaxBackupDirBytes`), already occupied, one this host cannot create, read or make private (a path through a regular file, a missing or unwritable parent, a read-only mount), or a path the database engine mishandles. The reason is returned in `detail`, unlike every other route here, because it is the caller's own command to fix. A disk that fails while the directory is prepared is the node's failure and answers `500`.
+- **507 `backup_no_room`**: a disk has no room for the backup, and nothing of it is kept. `free_bytes` is what the disk had when the backup was asked for, `needed_bytes` what the backup needs there (absent for one stopped part-way, whose need nobody measured), and `hint` says both in words and what to do: make room, name a directory on another disk, or, where it is a database's own disk that is short of room for the write-ahead log a copy holds back, take the backup while the node writes less. On a disk the node writes to itself 1 GiB of the need is room left free (see [Backup](../guides/backup.md)).
 - **503 `objects_unreachable`**: the store copy names objects holding the company's files that the object store did not answer for. Check that the node reaches the store and take the backup again. `Retry-After: 4` is the broker's own election timeout: the default store is the data nodes' NATS bucket, which answers no sooner than its group elects a leader. The backup is refused rather than written without those objects, which may be intact there; the first object still unanswered after four asks stops the copy. An object the store *answered* it does not hold, or holds as bytes other than the file records, is lost whatever the backup does. It is listed in the manifest's `objects.lost` (each as `{"object", "named_by"}`, `named_by` being the file that named it) rather than refused, so one lost file never stops every later backup and, with them, the trim (see [Backup](../guides/backup.md)). It is listed only where the restored rows name it: a file the copy names that a later record replaced or removed is owed by nothing a restore brings back. On an S3 bucket each object is copied into `objects/` under the bucket's own layout and checked against its row as written. On the default `nats` backend the objects are in a stream the backup snapshots after every other (`objects.stream` names it; no object is copied on its own); afterwards the store is asked about each owed object, so the same refusal and `lost` list apply. Either way the backup owes, besides the copy's own, every object a record the restore replays from the copy names (a file written while the backup ran); `objects.replayed` counts those. An object only a [retired or derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names is neither copied, asked after nor listed.
 - **409 `record_unreadable`**: a log the backup reads past its store copy holds a record this build cannot read that may write a file, such as a newer build's during a rolling upgrade. Refused rather than guessed: take the backup from a node running the build that wrote the record, or from this one once upgraded. The `hint` says so.
 - **409 `record_unverified`**: a record past the store copy is signed under a key this node's `secrets.keys` does not hold, so the node cannot vouch for what it names. Add the key and restart the node, or back up from a node that holds it. The `hint` says so. A record no key of the fleet opens is bytes no node signed and refuses the backup as `500 backup_failed`, the reason in the node's log.
@@ -10115,7 +10153,7 @@ Eight refusals:
 - **503 `log_gap`**: a log a restore replays no longer holds every record between the copy's position and its snapshot (the trim ran past the copy, or the log has a hole). Take the backup again; `Retry-After: 1` because the next take makes a fresh copy past the gap and nothing has to happen in between (a second is the smallest wait the header carries, and zero would say not to come back). If refused the same way, the trim read past the backup's hold: look for `statelog_hold_not_renewed` (a missed renewal) in the node's log.
 - **A copy without the stream estate.** A node that dialled an external NATS cluster cannot snapshot the streams, so its manifest carries the store copies alone and `crewlet backup` says where the rest lives. Back that half up at the cluster, from the same moment.
 
-Every backup that began copying leaves a `backup_requested` event naming the caller, the node, the directory and whether it finished (a failed one too, since it may have left files). A destination refused with `400` and a `409 backup_running` are answered before a byte is copied and leave no event. Every other refusal (`record_unreadable`, `record_unverified`, `log_recreated`, `log_gap`, `objects_unreachable` among them) arrives with part of the copy in the directory and is recorded as a failed backup: see [the runtime audit](#the-runtime-audit-sourceoperator).
+A backup leaves a `backup_requested` event naming the caller, the node, the directory and whether it finished (a failed one too, since it may have left files). A destination refused with `400` and a `409 backup_running` are answered before a byte is copied and leave no event. Every other refusal is recorded as a failed backup: `backup_no_room`, which leaves nothing in the directory, and `record_unreadable`, `record_unverified`, `log_recreated`, `log_gap` and `objects_unreachable` among those that arrive with part of the copy in it: see [the runtime audit](#the-runtime-audit-sourceoperator).
 
 The engine sets no deadline; a client should give a long one. `crewlet backup` and the dashboard both wait up to **12 hours**, because the copy is bounded by the store, the stream estate and, on `s3`, the company's files, whose first copy is hours over a modest link; giving up early would report a failure while the engine finishes a good backup. In the dashboard: **Settings › Backups & retention › Take a backup**.
 

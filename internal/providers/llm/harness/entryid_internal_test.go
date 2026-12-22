@@ -100,6 +100,17 @@ func TestAnEntrysIDMovesWithWhereItsCallsGoAndWithNothingElseOfItsEnv(t *testing
 		entry("primary", AuthEnv, set("AWS_PROFILE", "prod")).EntryID() {
 		t.Error("two AWS profiles differing in case share an id")
 	}
+	// ONE THAT IS NO PLAIN NAME IS A ROUTE TOO, and the entry holds none of it.
+	spaced, colon := entry("primary", AuthEnv, set("AWS_PROFILE", "Planted Team")), entry("primary", AuthEnv, set("AWS_PROFILE", "user:planted-6"))
+	if spaced.EntryID() == id || spaced.EntryID() == colon.EntryID() ||
+		spaced.EntryID() != entry("primary", AuthEnv, set("AWS_PROFILE", "Planted Team")).EntryID() {
+		t.Error("an AWS profile that is no plain name does not tell its entry apart")
+	}
+	for _, p := range []*Provider{spaced, colon} {
+		if route := p.routes["AWS_PROFILE"]; route == "" || strings.Contains(strings.ToLower(route), "planted") {
+			t.Errorf("the entry's route holds the profile's name: %q", route)
+		}
+	}
 	// A GATEWAY ROUTED BY ITS PATH: one account's gateway is not another's.
 	acct1 := entry("primary", AuthEnv, set("ANTHROPIC_BASE_URL", cloudflare+"0123456789abcdef0123456789abcdef/gw/anthropic"))
 	acct2 := entry("primary", AuthEnv, set("ANTHROPIC_BASE_URL", cloudflare+"fedcba9876543210fedcba9876543210/gw/anthropic"))

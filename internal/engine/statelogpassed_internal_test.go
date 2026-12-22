@@ -152,7 +152,7 @@ func TestANodeLeftOnARebuiltLogAdoptsTheReanchoredGeneration(t *testing.T) {
 	// NOTHING BUT THIS CASE APPENDS to the tracker's log from here: a pin of
 	// the collector's landing on the rebuilt log ahead of the peer's record
 	// would be the record the donor's checkpoint sits on.
-	quietTheCollector(t, e)
+	quietTheCollector(e)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
@@ -253,7 +253,7 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	// NOTHING BUT THIS CASE APPENDS to the tracker's log from here, because
 	// the case is a log whose end is the copy's checkpoint with the peer's
 	// generation record right after it.
-	quietTheCollector(t, e)
+	quietTheCollector(e)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x")

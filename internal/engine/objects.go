@@ -272,7 +272,11 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	duty := newCollectorDuty(c, copiesNamedBy(refs), e.workerGiveBack(objectCollectorDuty))
 	o.duty.Store(duty)
 	claim := e.workerDuty(objectCollectorDuty, collectorDutyTTL)
-	o.collector = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
+	wait := e.collectorWait
+	if wait == nil {
+		wait = sleep
+	}
+	o.collector = startLoop(ctx, wait, func(ctx context.Context) time.Duration {
 		e.collectorTurn(ctx, claim, duty)
 		return collectorPoll
 	})

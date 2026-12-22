@@ -1198,7 +1198,7 @@ func (l *LLMProvider) validateCredentials(path Path) error {
 		if value == "" || envref.Has(value) {
 			continue
 		}
-		if _, err := profile.RouteValue(value); err != nil {
+		if _, err := profile.RouteValue(name, value); err != nil {
 			p.add(entry(at(path, "env"), name), ErrShape, "%s says where the %q harness sends its calls: %v",
 				name, l.Harness, err)
 		}

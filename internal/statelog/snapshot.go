@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -289,7 +290,7 @@ type Snapshotter struct {
 	now  func() time.Time
 	log  *slog.Logger
 
-	// volumeFree measures what a volume has free: [store.VolumeFree], which
+	// volumeFree measures what a volume has free: [machine.FreeBytes], which
 	// only a case replaces (export_test.go), since what the machine running
 	// it has free is no condition a case can state.
 	volumeFree func(dir string) (int64, error)
@@ -322,7 +323,7 @@ func NewSnapshotter(d SnapshotDeps) (*Snapshotter, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Snapshotter{deps: d, now: now, log: logger, volumeFree: store.VolumeFree}, nil
+	return &Snapshotter{deps: d, now: now, log: logger, volumeFree: machine.FreeBytes}, nil
 }
 
 // ErrSkipped reports a tick that took no snapshot, carrying the reason.
@@ -739,13 +740,9 @@ type snapshotRoom struct {
 
 // space is what the gate weighs a take against, measured now.
 func (s *Snapshotter) space() (snapshotRoom, error) {
-	dir := s.deps.Dir
-	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-		// Created on the first take, so measure the parent's volume.
-		dir = filepath.Dir(dir)
-	}
-	// Free to an unprivileged process ([store.VolumeFree]), which this is.
-	free, err := s.volumeFree(dir)
+	// Created on the first take, and measured before it as the volume it will
+	// be created on.
+	free, err := s.volumeFree(s.deps.Dir)
 	if err != nil {
 		return snapshotRoom{}, fmt.Errorf("statelog: %w", err)
 	}

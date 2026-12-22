@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -462,9 +463,9 @@ func appendPastTheNode(t *testing.T, e *Engine, q *jetstream.Queue) (
 		t.Fatal("the tracker domain is not running")
 	}
 
-	// Left running, the collector's boot pass pins between the two staged
-	// below and moves where they land.
-	quietTheCollector(t, e)
+	// Left running, the collector's audit pins between the two staged below
+	// and moves where they land.
+	quietTheCollector(e)
 
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
 		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
@@ -542,23 +543,14 @@ func copyAdvancedTo(t *testing.T, back *Backends, running *runningLog,
 	}
 }
 
-// quietTheCollector lets the object collector finish its first pass and stops
-// it, so nothing but the case itself appends to the tracker's log from here.
+// quietTheCollector stops the object collector, so nothing but the case itself
+// appends to the tracker's log from here: a case reading the log's end or
+// staging records at chosen sequences must not race the audit, which pins the
+// tracker's estate with a barrier of its own a [collectorPoll] after boot.
 //
-// A pass with an object to judge pins the tracker's estate with a barrier of
-// its own, and the first runs at boot on its own goroutine, landing whenever
-// its duty claim and decline check return, even after a case's first write: a
-// case reading the log's end or staging records at chosen sequences must not
-// race it. The pass is waited out, not stopped mid-way: a barrier's publish
-// outlives the read that asked for it.
-func quietTheCollector(t testing.TB, e *Engine) {
-	t.Helper()
-	waitUntil(t, 20*time.Second, "the collector's first pass to be recorded", func() bool {
-		_, found, err := e.backends.ObjectCollection(t.Context())
-		return err == nil && found
-	})
-	e.stopObjectCollector()
-}
+// THE PASS AT BOOT IS NOT WAITED FOR: a collection pins only once it has an
+// object past its grace to judge, and a node just booted holds none.
+func quietTheCollector(e *Engine) { e.stopObjectCollector() }
 
 // moveCheckpoint moves db's checkpoint on at's stream to at, keyed to created,
 // NAMING THE RECORD log holds at that sequence by its broker instant, as every
@@ -1385,4 +1377,88 @@ func TestARestoreWaitsForARecoveryInProgress(t *testing.T) {
 func hydrated(t testing.TB, e *Engine) func() bool {
 	t.Helper()
 	return func() bool { return e.StateLogHydrated(t.Context()) }
+}
+
+// EVERY RECORD ON A LOG WITH GAPS HAS ITS ROW, however often its applier ends and runs
+// again while the company writes: after a rejoin that found no donor, and over a halt.
+// The usage log keeps no loop waiting at a hole, so a record handed over late is passed
+// by the checkpoint and acknowledged as a copy, with nothing said.
+//
+// Mutation: hand back what the loop held in place of the consumer, and days are missing.
+func TestAnApplierRunAgainLeavesNoRecordOfAGappedLogBehind(t *testing.T) {
+	t.Parallel()
+	for name, rejoins := range map[string]bool{
+		"a rejoin that found no donor":     true,
+		"the appliers halted and launched": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := openRejoinNode(t)
+			e := n.start(t)
+			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+			s := e.core.Load().log
+			quietHeartbeat(s)
+			quietRetention(t, e)
+			if rejoins {
+				pushBelowTheFloor(t, e, n.q) // the tracker, so the join has something to ask for
+				s.launchAppliers(s.run)
+			}
+			running := s.Domain(usage.Domain{}.Name())
+
+			const day = "2026-01-01"
+			writing, stop := context.WithCancel(t.Context())
+			defer stop()
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			written := map[string]uint64{}
+			count := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(written)
+			}
+			for w := range 48 {
+				wg.Go(func() {
+					for i := 0; writing.Err() == nil; i++ {
+						node := fmt.Sprintf("node-%02d-%05d", w, i)
+						// ON THE LOG IS ENOUGH: a halted applier leaves its row pending.
+						if res, err := askTurns(writing, running, node, day, 1); err == nil && res.Position.Seq > 0 {
+							mu.Lock()
+							written[node] = res.Position.Seq
+							mu.Unlock()
+						}
+					}
+				})
+			}
+			for range 6 {
+				before := count()
+				waitUntil(t, 60*time.Second, "the company to write on", func() bool { return count() >= before+10 })
+				if !rejoins {
+					s.haltAppliers()
+					s.launchAppliers(s.run)
+				} else if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
+					t.Fatalf("the rejoin answered %v, want no donor", err)
+				}
+			}
+			stop()
+			wg.Wait()
+			_, last, err := running.log.Bounds(t.Context())
+			if err != nil {
+				t.Fatalf("read the usage log's bounds: %v", err)
+			}
+			waitUntil(t, 60*time.Second, "the usage log to be applied", func() bool {
+				return running.runner.Committed().Seq >= last
+			})
+			var missing []uint64
+			for node, seq := range written {
+				if countRows(t, e, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = ?`, day, node) == 0 {
+					missing = append(missing, seq)
+				}
+			}
+			slices.Sort(missing)
+			if len(missing) > 0 {
+				t.Errorf("%d of %d days on the log have no row below the checkpoint at %d, the first at %d",
+					len(missing), len(written), last, missing[0])
+			}
+		})
+	}
 }

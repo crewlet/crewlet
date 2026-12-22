@@ -181,6 +181,8 @@ type objectPass struct {
 	// root is <dir>/objects, where a copied object is written (`s3`), and
 	// prev the previous backup's objects directory on this host, or empty.
 	root, prev string
+	// disk is the one root is on, which every object written draws on.
+	disk *disk
 	// pageRead is called after each read of the copy — nil but in a test,
 	// which counts them to see that the copy is walked a page at a time.
 	pageRead func()
@@ -224,22 +226,41 @@ type objectPass struct {
 	retried atomic.Int64
 }
 
-// newObjectPass is dir's objects, read from the replicated copy at copyPath.
+// newObjectPass is the objects of the backup going to dest, read from the
+// replicated copy at copyPath, those the last backup's objects directory at prev
+// holds taken from it.
+func (s *Service) newObjectPass(dest *disk, copyPath, prev string) (*objectPass, error) {
+	required, err := s.requiredTables()
+	if err != nil {
+		return nil, err
+	}
+	p := &objectPass{objs: s.objects, required: required, copyPath: copyPath, disk: dest,
+		root: filepath.Join(dest.dir, objectsDirName), pageRead: s.pageRead,
+		deferredRead: s.deferredRead, win: newWindow(), unheld: map[objstore.Key]reference{}}
+	// EVERY DECLARING LOG'S VERIFIER BEFORE A BYTE IS READ, for the reason
+	// each declaration is held to name its log: a keyring that cannot open one
+	// is found now, not once the copy has been carried.
+	if p.verifiers, err = verifiers(p.required, s.ring); err != nil {
+		return nil, fmt.Errorf("backup: open the declaring logs' records: %w", err)
+	}
+	if len(p.required) > 0 && !p.inStream() {
+		p.prev = prev
+	}
+	return p, nil
+}
+
+// requiredTables is the declared tables whose objects a backup carries.
 //
 // EVERY DECLARATION IS VALIDATED BEFORE ANY IS LEFT OUT: sorted by
 // [objstore.PassBackup]'s question alone, one stating no standing would be
 // skipped as though it were retired — a live table missing from the backup
 // with nothing failing, the default the standing exists to forbid. A RETIRED
 // OR DERIVED TABLE IS LEFT OUT — see [Objects] — and its walk, built for the
-// backup's pass, refuses to be read, so a pass that forgot to leave it out
-// fails rather than carrying it. And every
-// Required one is held to say how its log names objects
-// ([objstore.ReferenceTable.ValidateLog]) before a byte is read, rather than
-// once the copy has been carried.
-func (s *Service) newObjectPass(ctx context.Context, dir, copyPath string) (*objectPass, error) {
-	p := &objectPass{objs: s.objects, copyPath: copyPath,
-		root: filepath.Join(dir, objectsDirName), pageRead: s.pageRead,
-		deferredRead: s.deferredRead, win: newWindow(), unheld: map[objstore.Key]reference{}}
+// backup's pass, refuses to be read. And every Required one is held to say how
+// its log names objects ([objstore.ReferenceTable.ValidateLog]) before a byte
+// is read, rather than once the copy has been carried.
+func (s *Service) requiredTables() ([]objstore.ReferenceTable, error) {
+	var required []objstore.ReferenceTable
 	for _, t := range s.tables {
 		if err := t.Validate(); err != nil {
 			return nil, fmt.Errorf("backup: %w", err)
@@ -247,25 +268,15 @@ func (s *Service) newObjectPass(ctx context.Context, dir, copyPath string) (*obj
 		// AFTER Validate, which has refused a standing that is none of the
 		// three: only a Required table's objects are the company's to carry.
 		if objstore.PassBackup.Reads(t.Standing) {
-			p.required = append(p.required, t)
+			required = append(required, t)
 		}
 	}
-	for _, t := range p.required {
+	for _, t := range required {
 		if err := t.ValidateLog(); err != nil {
 			return nil, fmt.Errorf("backup: %w", err)
 		}
 	}
-	// EVERY DECLARING LOG'S VERIFIER BEFORE A BYTE IS READ, for the reason
-	// each declaration is held to name its log here: a keyring that cannot
-	// open one is found now, not once the copy has been carried.
-	var err error
-	if p.verifiers, err = verifiers(p.required, s.ring); err != nil {
-		return nil, fmt.Errorf("backup: open the declaring logs' records: %w", err)
-	}
-	if len(p.required) > 0 && !p.inStream() {
-		p.prev = s.previousObjects(ctx, dir)
-	}
-	return p, nil
+	return required, nil
 }
 
 // inStream reports whether the objects ride a stream the backup snapshots.
@@ -646,10 +657,8 @@ func (p *objectPass) copyNames(ctx context.Context, keys []objstore.Key) (map[ob
 }
 
 // walkCopy hands every object the copy's Required tables name to visit, once
-// each, in key order, up to limit at once ([bounded]) — read a page at a time,
-// a key two rows name de-duplicated, and refused where they name it as two
-// objects. The copy is open for the walk and closed when it ends, however it
-// ends.
+// each, in key order, up to limit at once ([bounded]). The copy is open for the
+// walk and closed when it ends, however it ends.
 func (p *objectPass) walkCopy(ctx context.Context, limit int,
 	visit func(context.Context, reference) error) error {
 
@@ -658,17 +667,28 @@ func (p *objectPass) walkCopy(ctx context.Context, limit int,
 		return fmt.Errorf("backup: open the copy to read the objects it names: %w", err)
 	}
 	defer func() { _ = db.Close() }()
+	return bounded(ctx, limit, objectsNamed(db, p.required, p.pageRead), visit)
+}
+
+// objectsNamed yields every object db's required tables name, once each, in key
+// order: read a page at a time, a key two rows name de-duplicated, and refused
+// where they name it as two objects. pageRead, unless nil, is called after each
+// read.
+func objectsNamed(db *store.DB, required []objstore.ReferenceTable,
+	pageRead func()) func(context.Context) (reference, bool, error) {
+
 	read := func(ctx context.Context, fn func(*sql.Tx) error) (bool, error) {
 		// COMPLETE, always: a copy is a file, and no record it could not
-		// apply is pending against it.
+		// apply is pending against it. Of a live estate only the room a
+		// backup needs is asked, which a pending record barely moves.
 		rerr := db.Read(ctx, fn)
-		if p.pageRead != nil {
-			p.pageRead()
+		if pageRead != nil {
+			pageRead()
 		}
 		return true, rerr
 	}
-	walks := make([]objstore.NamedWalk, 0, len(p.required))
-	for _, t := range p.required {
+	walks := make([]objstore.NamedWalk, 0, len(required))
+	for _, t := range required {
 		walks = append(walks, objstore.NamedWalk{Name: t.Table,
 			Walk: t.WalkOf(read, objstore.PassBackup)})
 	}
@@ -677,7 +697,7 @@ func (p *objectPass) walkCopy(ctx context.Context, limit int,
 		prior reference
 		begun bool
 	)
-	return bounded(ctx, limit, func(ctx context.Context) (reference, bool, error) {
+	return func(ctx context.Context) (reference, bool, error) {
 		for {
 			ref, ok, err := m.Next(ctx)
 			switch {
@@ -697,7 +717,7 @@ func (p *objectPass) walkCopy(ctx context.Context, limit int,
 			prior, begun = ref, true
 			return ref, true, nil
 		}
-	}, visit)
+	}
 }
 
 // bounded hands every reference next yields to visit, with up to limit visits
@@ -789,7 +809,7 @@ var errDestination = errors.New("backup: the destination")
 func (p *objectPass) carry(ctx context.Context, ref reference) (bool, error) {
 	o := ref.Object
 	if p.prev != "" {
-		if ok, err := reuseObject(ctx, p.root, p.prev, o); err != nil || ok {
+		if ok, err := reuseObject(ctx, p.disk, p.root, p.prev, o); err != nil || ok {
 			return ok, err
 		}
 	}
@@ -799,7 +819,7 @@ func (p *objectPass) carry(ctx context.Context, ref reference) (bool, error) {
 			return err
 		}
 		defer func() { _ = body.Close() }()
-		return writeObject(p.root, o, body)
+		return writeObject(p.disk, p.root, o, body)
 	})
 }
 
@@ -867,7 +887,7 @@ func (p *objectPass) retrying(ctx context.Context, budget time.Duration,
 // bytes are READ BACK against the row before they count: a copy that rotted in
 // the earlier artefact would otherwise be carried into every later one, and
 // reading a local file is still a fraction of reading it from the store.
-func reuseObject(ctx context.Context, root, prev string, o objstore.Object) (bool, error) {
+func reuseObject(ctx context.Context, dest *disk, root, prev string, o objstore.Object) (bool, error) {
 	src := filepath.Join(prev, filepath.FromSlash(o.Key.Name()))
 	dst := filepath.Join(root, filepath.FromSlash(o.Key.Name()))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
@@ -886,7 +906,7 @@ func reuseObject(ctx context.Context, root, prev string, o objstore.Object) (boo
 		// ago, and a copy is the one that counts. A copy that fails the
 		// check is read from the store instead; only the destination's
 		// own failure stops the backup.
-		err = writeObject(root, o, &checked{r: f, o: o, digest: sha256.New()})
+		err = writeObject(dest, root, o, &checked{r: f, o: o, digest: sha256.New()})
 		switch {
 		case err == nil:
 			return true, nil
@@ -964,7 +984,7 @@ func (c contextReader) Read(p []byte) (int, error) {
 // an object's name is always the whole object. A read that fails leaves
 // nothing behind and is answered as the read's own error; every failure of
 // the backup's own disk is the destination's ([errDestination]).
-func writeObject(root string, o objstore.Object, body io.Reader) error {
+func writeObject(dest *disk, root string, o objstore.Object, body io.Reader) error {
 	path := filepath.Join(root, filepath.FromSlash(o.Key.Name()))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("%w: create %s: %w", errDestination, filepath.Dir(path), err)
@@ -974,7 +994,7 @@ func writeObject(root string, o objstore.Object, body io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("%w: write object %s: %w", errDestination, o.Key, err)
 	}
-	written, err := io.Copy(destWriter{f}, body)
+	written, err := io.Copy(destWriter{f, dest}, body)
 	if err == nil && written != o.Size {
 		err = fmt.Errorf("%w: %s read as %d of %d bytes", objstore.ErrCorrupt, o.Key, written, o.Size)
 	}
@@ -999,10 +1019,17 @@ func writeObject(root string, o objstore.Object, body io.Reader) error {
 }
 
 // destWriter tags a failure writing the backup's own file as the
-// destination's, so io.Copy's error says which side failed.
-type destWriter struct{ f *os.File }
+// destination's, so io.Copy's error says which side failed: the disk having
+// come to what the node must be left with ([disk.spend]) is one.
+type destWriter struct {
+	f    *os.File
+	disk *disk
+}
 
 func (d destWriter) Write(p []byte) (int, error) {
+	if err := d.disk.spend(len(p)); err != nil {
+		return 0, fmt.Errorf("%w: write %s: %w", errDestination, d.f.Name(), err)
+	}
 	n, err := d.f.Write(p)
 	if err != nil {
 		return n, fmt.Errorf("%w: write %s: %w", errDestination, d.f.Name(), err)
