@@ -124,16 +124,15 @@ var _ sessionSearcher = QwenCode{}
 
 // sessionSearch is the sessions kept since the newest one a dream was handed,
 // and none where no dream can start or none would come: one ran within
-// [qwenDreamEvery], the last launch that handed any within it brought none
-// (switched off, or failing), or when one last ran is not known. A run that
-// passes that mark while it works leaves the dream to the next.
-//
-// NOR WHERE THE RUN GOES ON WITH THE SESSION THAT DREAMED LAST, in which Qwen
-// Code never dreams twice running (measured on 0.28.4 and 0.31.0), nor where the dream
-// waits for structured recall ([qwenNotesWaiting]), unknown where a home's own
-// settings turn that on; said before the rest, with how many notes wait, since a
-// number that stays the same is how a note never rewritten is seen. Handed some, such a run would hold them back a day from
-// the conversations whose dream can come; handed none, it writes no record.
+// [qwenDreamEvery], the last launch that handed any within it brought none, when
+// one last ran is not known, or the run goes on with the session that dreamed
+// last, in which Qwen Code never dreams twice running (measured on 0.28.4 and
+// 0.31.0). NOR WHERE IT WAITS FOR STRUCTURED RECALL ([qwenNotesWaiting]), unknown
+// where a home's own settings turn that on: said first, with how many notes wait,
+// since a number that stays the same is how one never rewritten is seen. In a
+// checkout with local memory on, those counted are the seat's, which that box does
+// not hold ([memoryLaunch.InCheckout]): it is told only once the box is made.
+// Handed some anyway, a run holds them back a day from one whose dream can come.
 func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string,
 	now time.Time) sandbox.SessionSearch {
 	if memory == nil {

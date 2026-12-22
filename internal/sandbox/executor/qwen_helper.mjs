@@ -200,9 +200,12 @@ const memoryStartMs = 2_000
 
 // notesPerTurn is how many notes of the project's, and of the user's, Qwen Code
 // rewrites for its structured recall as a turn ends (read: 0.30.9's
-// MAX_FILES_PER_RUN), and noteFields the front matter it adds to one that has
-// none of it.
+// MAX_FILES_PER_RUN), noteCharsPerTurn how much of their text past the front
+// matter (MAX_BODY_CHARS_PER_RUN), the first taken whatever its length and a later
+// one that would pass it left for the next turn, and noteFields the front matter
+// it adds to one that has none of it.
 const notesPerTurn = 10
+const noteCharsPerTurn = 40_000
 const noteFields = ["category", "keywords", "usage_scenarios"]
 
 const [mode, configPath, sessionID, fourth] = process.argv.slice(2)
@@ -959,8 +962,6 @@ class Host {
       if (!working.has(agent) && from - at >= ms) this.memoryAgents.delete(agent)
     }
     this.rewriting(from)
-    for (const scope of this.notes) scope.left = Math.min(notesPerTurn, scope.files.length)
-    this.notes = this.notes.filter((scope) => scope.left > 0)
     this.notesAt = from
     this.remembering = this.notes.length > 0
     while (!this.stopping && !this.outputClosed) {
@@ -991,18 +992,36 @@ class Host {
     this.recordPasses()
   }
 
+  // notesTurn is where structured recall's count for a turn begins: at the start of
+  // the main agent's last request, so taken at each. Qwen Code rewrites from that
+  // request's end on, before it answers the prompt and before the wait (read, 0.30.9's
+  // runManagedAutoMemoryBackgroundTasks), and what was done by then, the agent's in a
+  // tool call or an earlier turn's, counts against none of this one's.
+  notesTurn() {
+    for (const scope of this.notes) {
+      scope.files = scope.files.filter((one) => !one.done())
+      scope.left = Math.min(notesPerTurn, scope.files.length)
+      scope.chars = Infinity
+    }
+    this.notes = this.notes.filter((scope) => scope.files.length > 0)
+  }
+
   // rewriting drops each note done from those that wait and is how long until the
   // next has had its time (config.noteRewriteMs), 0 or less where that is past or
   // none is waited for. ITS FILE IS ALL THAT TELLS IT: Qwen Code announces no
   // request of a rewrite and no end of them (measured on 0.28.4 and 0.31.0). A note
   // it cannot rewrite, its model's answer refused or an anchor of its own used
-  // elsewhere, never changes, and is waited for once a run.
+  // elsewhere, never changes, and is waited for once a run; so is one it leaves for
+  // later unseen, under memory pressure or with an earlier turn's still going. One
+  // too long for what is left of the turn's characters is not waited for.
   rewriting(now) {
     for (const scope of this.notes) {
       const waiting = scope.files.filter((one) => !one.done())
       if (waiting.length === scope.files.length) continue
-      scope.left -= scope.files.length - waiting.length
-      scope.files = waiting
+      const done = scope.files.filter((one) => !waiting.includes(one))
+      scope.left -= done.length
+      scope.chars = Math.max(0, done.reduce((left, one) => left - one.chars, Math.min(scope.chars, noteCharsPerTurn)))
+      scope.files = waiting.filter((one) => one.chars <= scope.chars)
       this.notesAt = now
     }
     this.notes = this.notes.filter((scope) => scope.left > 0 && scope.files.length > 0)
@@ -1211,6 +1230,7 @@ class Host {
       this.hooked(update)
       this.told(update)
       this.memory(life)
+      if (mainRequest(update)) this.notesTurn()
       const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
       this.updated(update, fired)
@@ -2198,10 +2218,11 @@ function memoryBoundMs(config, env) {
 }
 
 // notesWaiting is the notes config.rewriting names, each at its file in this box
-// with what tells it done, by the scope Qwen Code rewrites them in, and none where
-// the run's memory is off. A stored path names the run's memory directory and the
-// project's by names of their own (harnessmemory.go, memoryKeyToken): the box
-// names the first in its environment, and the second is the one directory there.
+// with what tells it done and how long it was when last seen not to be, by the
+// scope Qwen Code rewrites them in, and none where the run's memory is off. A
+// stored path names the run's memory directory and the project's by names of their
+// own (harnessmemory.go, memoryKeyToken): the box names the first in its
+// environment, and the second is the one directory there.
 function notesWaiting(config, env) {
   const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH
   if (system && readSettings(system)?.memory?.enableManagedAutoMemory === false) return []
@@ -2218,11 +2239,24 @@ function notesWaiting(config, env) {
     }
     return keys.map((key) => path.join(base, "projects", key, stored.slice(project.length)))
   }
-  return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({ left: Infinity,
+  return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({
     files: (notes ?? []).flatMap(files).filter((file) => noteText(file) !== null).map((file) => {
       const was = noteText(file)
-      return { file, done: () => noteDone(was, noteText(file)) }
+      const one = { file, chars: noteParts(was).chars, done: () => {
+        const now = noteText(file)
+        if (noteDone(was, now)) return true
+        one.chars = noteParts(now).chars
+        return false
+      } }
+      return one
     }) })).filter((scope) => scope.files.length > 0)
+}
+
+// noteParts is a note's front matter, "" for none, and how many characters of it
+// Qwen Code counts against a turn's: those past the front matter's closing line.
+function noteParts(text) {
+  const parts = /^---\r?\n([^]*?)\r?\n---([^]*)$/.exec(text)
+  return { front: parts?.[1] ?? "", chars: (parts?.[2] ?? text).length }
 }
 
 // noteDone reports whether a note that read was is done being rewritten as it
@@ -2230,7 +2264,7 @@ function notesWaiting(config, env) {
 // tells one from what the run's own agent changed of it.
 function noteDone(was, now) {
   if (now === null) return true
-  const front = /^---\r?\n([^]*?)\r?\n---/.exec(now)?.[1] ?? ""
+  const { front } = noteParts(now)
   return now !== was && noteFields.every((field) => new RegExp(`^${field}:`, "m").test(front))
 }
 
