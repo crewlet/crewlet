@@ -376,27 +376,41 @@ func TestALaunchsFileTheTakeCannotReadIsNamedWhereItsRunChangedIt(t *testing.T) 
 }
 
 // A STORED FILE THE LAUNCH DID NOT RESTORE IS NAMED BESIDE ITS SKILL'S CHANGES,
-// by the stored copy's digest: a setup's own file at a path in the seat's skill
-// keeps the seat's from being restored, and unnamed the apply would read the
-// stored one as another run's and leave the skill's every later change out.
+// by the stored copy's digest: a setup's own file at a path in the seat's skill,
+// or a link the launch found above it, keeps the seat's from being restored, and
+// unnamed the apply would read the stored one as another run's and leave the
+// skill's every later change out.
 //
-// Mutation: record no skipped file.
+// Mutations, each red: record no skipped file; record none behind a link.
 func TestAStoredSkillFileTheLaunchSkippedIsNamedBesideItsSkill(t *testing.T) {
 	t.Parallel()
-	r, box, home := hermesMemoryBox(t)
-	const page, ref = "skills/deploy/SKILL.md", "skills/deploy/ref.md"
-	put(t, home, ref, "the setup's\n")
-	launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: page, Content: hermesSkill("deploy")}, {Path: ref, Content: "the seat's\n"}}}, sandbox.MemorySetup{Made: true})
-	if raw, _ := os.ReadFile(filepath.Join(home, ref)); string(raw) != "the setup's\n" {
-		t.Fatalf("the launch left %q at the setup's file", raw)
-	}
-	put(t, home, page, hermesSkill("deploy")+"learned more\n")
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
-	if want := map[string]string{ref: executorkeep.FileDigest("the seat's\n")}; err != nil ||
-		!slices.Equal(keysOf(changesByPath(take)), []string{page}) || !maps.Equal(take.Beside, want) {
-		t.Errorf("the take changes %v beside %v (%v), want %s beside %v", keysOf(changesByPath(take)), take.Beside, err,
-			page, want)
+	const page, ref = "skills/deploy/SKILL.md", "skills/deploy/scripts/ref.md"
+	for name, linked := range map[string]bool{"a setup's own file": false, "a file behind a setup's link": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			if linked {
+				put(t, PathsFor(box).Home, "plain/ref.md", "the setup's\n")
+				if err := os.MkdirAll(filepath.Join(home, path.Dir(page)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				link(t, filepath.Join(PathsFor(box).Home, "plain"), filepath.Join(home, path.Dir(ref)))
+			} else {
+				put(t, home, ref, "the setup's\n")
+			}
+			launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+				{Path: page, Content: hermesSkill("deploy")}, {Path: ref, Content: "the seat's\n"}}}, sandbox.MemorySetup{Made: true})
+			if raw, _ := os.ReadFile(filepath.Join(home, ref)); string(raw) != "the setup's\n" {
+				t.Fatalf("the launch left %q at the setup's file", raw)
+			}
+			put(t, home, page, hermesSkill("deploy")+"learned more\n")
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			if want := map[string]string{ref: executorkeep.FileDigest("the seat's\n")}; err != nil ||
+				!slices.Equal(keysOf(changesByPath(take)), []string{page}) || !maps.Equal(take.Beside, want) {
+				t.Errorf("the take changes %v beside %v (%v), want %s beside %v", keysOf(changesByPath(take)), take.Beside,
+					err, page, want)
+			}
+		})
 	}
 }
 
