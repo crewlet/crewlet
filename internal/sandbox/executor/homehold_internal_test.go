@@ -1352,6 +1352,26 @@ func TestABreakerWhoseTokenFileWasSweptTakesNothing(t *testing.T) {
 	r.left()
 }
 
+// A KILLED WAITER'S TOKEN FILES GO WITH THE NEXT TAKE: a breaker killed between
+// writing its token beside the lock and renaming it, or a waiter killed as it
+// asked for a hard link, leaves "$k.lockn.<token>" and its ".l" beside the
+// person's file. No run knows that token, so the next take removes both, before
+// its own steps run.
+//
+// Mutation: sweep the claims alone, and both stay for good.
+func TestAKilledWaitersTokenFilesGoWithTheNextTake(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	for _, end := range []string{"", ".l"} {
+		putAt(t, r.k+".lockn.a-killed-waiter"+end, "a-killed-waiter")
+	}
+	_, out, done := r.take("", `for f in "$k.lockn".?*; do [ ! -e "$f" ] || echo "kept $f" >&2; done`)
+	if err := <-done; err != nil || out.String() != "" {
+		t.Errorf("the take ended (%v, %q), want it held with no token file left beside it", err, out.String())
+	}
+	r.left()
+}
+
 // A STALLED HOLDER'S RELEASE NEVER REMOVES ITS BREAKER'S LOCK: holder X stalls
 // past [heldLockBreak] polls, B breaks the lock and takes it, and X, resumed,
 // releases: its check finds B's token, so B's lock stands. X's body waits for
@@ -1480,36 +1500,119 @@ func TestATakerKilledAsItsLockAppearsLeavesItsToken(t *testing.T) {
 	}
 }
 
-// A DIRECTORY THAT TAKES NO HARD LINK IS HELD PER RUN: the shared hold's lock
-// is a link ([heldLock]), so where the file's directory takes none the run
-// holds a copy of its own, leaving nothing beside the file, and a take of the
-// lock fails at once saying why. The stand-in `ln` takes no link.
-//
-// Mutation: hold it shared whatever the directory takes.
-func TestADirectoryThatTakesNoHardLinkIsHeldPerRun(t *testing.T) {
-	t.Parallel()
-	const person = `{"theme":"dark"}`
-	s := newSharedBoxes(t, 1, person)
+// noLinks is a bin whose `ln` makes no hard link, as a FAT, an SMB share or a
+// VM's shared folder makes none.
+func noLinks(t *testing.T) string {
+	t.Helper()
 	bin := t.TempDir()
 	putAt(t, bin+"/ln", "#!/bin/sh\necho 'ln: hard link not allowed' >&2\nexit 1\n")
 	if err := os.Chmod(bin+"/ln", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.boxes[0].Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+
-		holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box), sandbox.ExecOptions{})
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("the hold: %v, exit %d (%q)", err, res.ExitCode, res.Stderr)
-	}
-	if got := readAt(s.paths[0].CopilotHeldSettings()); got != person {
-		t.Errorf("the run holds %q, want the person's own %q", got, person)
-	}
-	if left, _ := filepath.Glob(s.target + heldShared + "*"); len(left) != 0 {
-		t.Errorf("a hold per run left %q beside the file", left)
+	return bin
+}
+
+// RUNS SHARE A FILE WHOSE DIRECTORY TAKES NO HARD LINK: the lock is made there
+// by an exclusive create ([heldPut]) and the shared copy renamed into place,
+// so the second run holds the person's own, never the first run's, and the
+// last to end writes it back; and the lock holds its take's token, one take
+// at a time.
+//
+// Mutations, each red: hold the file per run there; fail the take there.
+func TestRunsShareAFileWhoseDirectoryTakesNoHardLink(t *testing.T) {
+	t.Parallel()
+	const person, runs = `{"theme":"dark"}`, `{"theme":"run"}`
+	bin := noLinks(t)
+	for _, own := range []string{person, ""} {
+		t.Run(map[bool]string{true: "a file of the person's", false: "no file"}[own != ""], func(t *testing.T) {
+			t.Parallel()
+			s := newSharedBoxes(t, 2, person)
+			s.bin = []string{bin, bin}
+			if own == "" {
+				// A LINKED DIRECTORY, not a link leading nowhere: the home has no file.
+				s.target = filepath.Join(t.TempDir(), "settings.json")
+				s.boxes, s.paths = linkedBoxes(t, 2, s.target, true)
+			}
+			s.hold(0)
+			putAt(t, s.target, runs)
+			s.hold(1)
+			if got := readAt(s.paths[1].CopilotHeldSettings()); got != own {
+				t.Errorf("the second run holds %q, want the person's own %q", got, own)
+			}
+			if got := s.entries(); len(got) != 2 {
+				t.Errorf("the hold's entries are %q, want both runs'", got)
+			}
+			s.back(0, false)
+			if got := readAt(s.target); got != runs {
+				t.Errorf("the first to end left %q, want the other run's %q", got, runs)
+			}
+			s.back(1, false)
+			if got := readAt(s.target); got != own {
+				t.Errorf("the last to end left %q, want the person's own %q", got, own)
+			}
+			if left := sharedLeft(t, s.target); len(left) != 0 {
+				t.Errorf("left beside the file: %q", left)
+			}
+		})
 	}
 	r := newLockRig(t, "")
+	at := r.dir + "/token"
+	_, out, done := r.take(bin, `cp "$k.lock" `+shellword.Quote(at)+`; hlput "$k.lock" another && echo "taken twice" >&2; :`)
+	if err := <-done; err != nil || out.String() != "" {
+		t.Errorf("a take where no hard link is made answered %v (%q), want it held alone", err, out.String())
+	}
+	if got := readAt(at); len(got) != 16 {
+		t.Errorf("the lock held %q, want its take's token", got)
+	}
+	r.left()
+}
+
+// A SWEPT TOKEN FILE IS NO SIGN THAT A DIRECTORY TAKES NO HARD LINK: another
+// take's sweep between a take's writing its token and linking it fails the
+// link, and the take tries again at its next poll, its lock still a link. The
+// stand-in `ln` sweeps the file its first call names.
+//
+// Mutation: take a failed link for one the directory does not take, whatever
+// became of its file, and the lock is made by the exclusive create.
+func TestASweptTokenFileIsNoSignThatNoHardLinkIsTaken(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	ln, err := exec.LookPath("ln")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := r.stand(map[string]string{"sleep": "", "ln": `[ "$n" != 1 ] || rm -f "$1"
+exec ` + shellword.Quote(ln) + ` "$@"`})
 	_, out, done := r.take(bin, ":")
-	if err := <-done; err == nil || !strings.Contains(out.String(), "its directory takes no hard link") {
-		t.Errorf("a take where no hard link is made answered %v (%q), want it to fail saying why", err, out.String())
+	if err := <-done; err != nil {
+		t.Fatalf("the take: %v (%q)", err, out.String())
+	}
+	if polls := strings.Count(readAt(bin+"/calls-sleep"), "\n"); polls != 1 {
+		t.Errorf("the take whose token file was swept polled %d times, want it tried again at its next poll", polls)
+	}
+	r.left()
+}
+
+// A LOCK A TAKE'S LINK MADE IS THE TAKE'S THOUGH THE LINK SAYS IT EXISTS: an
+// NFS client that sends a link twice is told the second time that the name
+// exists. The stand-in `ln` makes the link, then says so.
+//
+// Mutation: take a failed link for another take's, and the take waits out its
+// own lock.
+func TestALinkToldTwiceIsTheTakes(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	ln, err := exec.LookPath("ln")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := r.stand(map[string]string{"sleep": "", "ln": shellword.Quote(ln) + ` "$@"; echo "ln: $2: File exists" >&2; exit 1`})
+	_, out, done := r.take(bin, ":")
+	if err := <-done; err != nil {
+		t.Fatalf("the take: %v (%q)", err, out.String())
+	}
+	if polls := readAt(bin + "/calls-sleep"); polls != "" {
+		t.Errorf("the take waited %d polls on a lock its own link made", strings.Count(polls, "\n"))
 	}
 	r.left()
 }
@@ -1559,6 +1662,82 @@ func TestAHoldWhoseLockWasBrokenFromUnderItStopsBeforeItWrites(t *testing.T) {
 			}
 			if got := readAt(k); got != person {
 				t.Errorf("the shared copy holds %q, want the person's own %q kept", got, person)
+			}
+		})
+	}
+}
+
+// A FIRST HOLD WHOSE LOCK WAS BROKEN MAKES NO SHARED COPY: it never replaces
+// the copy, or the mark that there is none, a breaker made meanwhile, since the
+// file may by then hold the breaker's run's; it stops, saying so. The stand-in
+// `rm` breaks the lock before the hold looks at it for the last time, or the
+// stand-in `cat` does just after that look, making the breaker's.
+//
+// Mutations, each red: copy without looking at the lock again; rename the copy
+// over whatever stands; mark none over whatever stands.
+func TestAFirstHoldWhoseLockWasBrokenMakesNoSharedCopy(t *testing.T) {
+	t.Parallel()
+	real := map[string]string{}
+	for _, name := range []string{"cat", "rm"} {
+		at, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real[name] = shellword.Quote(at) + " \"$@\"; s=$?\n"
+	}
+	const runs, breakers = `{"theme":"run"}`, `{"theme":"dark"}`
+	for _, c := range []struct {
+		name        string
+		file, early bool
+	}{
+		{"broken before it copies", true, true},
+		{"broken as it copies", true, false},
+		{"broken before it marks none", false, true},
+		{"broken as it marks none", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			target := filepath.Join(t.TempDir(), "settings.json")
+			boxes, paths := linkedBoxes(t, 1, target, true)
+			k, made := target+heldShared, target+heldShared+heldNone
+			if c.file {
+				putAt(t, target, runs)
+				made = k
+			}
+			q := shellword.Quote
+			bin := t.TempDir()
+			broke := "printf another-take > " + q(k+".lock") + "; "
+			reaped := q(bin + "/reaped")
+			// THE HOLD LOOKS TWICE once it reaped: before it drops what no entry
+			// stood beside, the none mark last, and before it makes its own.
+			dropped, look := "", ""
+			if c.early {
+				dropped = "case \"$*\" in *" + q(k+heldNone) + ") " + broke + ";; esac\n"
+			} else {
+				look = "if [ -e " + reaped + " ] && [ \"$1\" = " + q(k+".lock") + " ]; then echo >> " + reaped +
+					"; if [ \"$(wc -l < " + reaped + ")\" = 2 ]; then " + broke + "printf %s " + q(breakers) + " > " + q(made) + "; fi; fi\n"
+			}
+			for name, body := range map[string]string{"uname": ": > " + reaped + "; echo a-host\n",
+				"rm": real["rm"] + dropped + "exit $s\n", "cat": real["cat"] + look + "exit $s\n"} {
+				putAt(t, bin+"/"+name, "#!/bin/sh\n"+body)
+				if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := execOK(t.Context(), pathBox{Sandbox: boxes[0], bin: bin},
+				holdHomeShell(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box), "holding")
+			if err == nil || !strings.Contains(err.Error(), "the lock was broken from under the hold") {
+				t.Errorf("the hold whose lock was broken answered %v, want it stopped saying so", err)
+			}
+			want := breakers
+			if c.early {
+				want = ""
+			}
+			if got := readAt(made); got != want {
+				t.Errorf("%s holds %q, want %q: the hold made it over the breaker's", filepath.Base(made), got, want)
+			}
+			if left, _ := filepath.Glob(k + ".d/*"); len(left) != 0 {
+				t.Errorf("the stopped hold left its entry: %q", left)
 			}
 		})
 	}
