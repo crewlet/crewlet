@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1651,6 +1652,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
+		// tally is the store's count where a log of its could not be told to
+		// be the run's ([storeTally]).
+		tally storeTally
 		// recordUnheld is unheld set by a record the stream could not read
 		// alone, which a store's count of the steps answers ([storeCounted]).
 		recordUnheld bool
@@ -1720,7 +1724,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
 	// asks it.
 	if sc, ok := r.harness.(storeCounted); ok {
-		n, began, err := sc.storeRequests(ctx, box, paths)
+		held, began, err := sc.storeRequests(ctx, box, paths)
 		reason := unreadStore(err)
 		switch {
 		case errors.Is(err, errGrokUnmarked):
@@ -1735,9 +1739,19 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		case err == nil && began:
 			// THE STORE COUNTED THE STEPS, so a record the stream could not read
 			// leaves the spend short and withheld, never the cap unheld.
-			requests, undecided = n, 0
+			requests, undecided = held.requests, 0
 			if recordUnheld {
 				unheld = ""
+			}
+			// A LOG THAT DOES NOT SAY WHOSE IT IS fails no run by itself: the cap is
+			// judged by the steps known to be the run's, as the launching node's
+			// watch judges it ([storeCount]), and the transcript names the log.
+			if held.unplaced > 0 {
+				tally = held
+				kept := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused}
+				if !slices.Contains(pieces.withheld, kept) {
+					pieces.withheld = append(pieces.withheld, kept)
+				}
 			}
 		case err == nil:
 			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
@@ -2114,6 +2128,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if stepsUnknown && judged > 0 {
 		judged = 0
 		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnmarkedNote) + "\n" +
+			result.Transcript)
+	}
+	if tally.unplaced > 0 && handle.TurnCap > 0 {
+		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnplacedNote(tally)) + "\n" +
 			result.Transcript)
 	}
 	if verdict, past := capVerdict(judged, count, result.StoppedAtCap); past {
