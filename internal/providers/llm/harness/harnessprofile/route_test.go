@@ -14,12 +14,14 @@ import (
 // fragment, where a credential may ride, and what only spells one place two
 // ways (case, a default port, dot segments, a trailing slash). A schemeless
 // host:port keeps both; a plain name and a file's path are kept, case
-// included; a schemeless name holding '/' and what parses as none of these
-// are refused, never with the value.
+// included, as is the name of a provider the harness's own configuration
+// defines (custom:local); a schemeless name holding '/' and what parses as
+// none of these are refused, never with the value.
 //
 // Mutation: keep userinfo, query, default port or trailing slash, drop the path,
 // skip dot segments, fold a name's or file's case, refuse a host:port or admit
-// one with a path, admit a schemeless '/' or an unparsable value: red.
+// one with a path, refuse custom:local or drop its prefix, admit another word
+// before a colon, a schemeless '/' or an unparsable value: red.
 func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) {
 	t.Parallel()
 	profile, ok := harnessprofile.Builtin("claude-code")
@@ -55,6 +57,10 @@ func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) 
 		"user:planted-9@ollama.example.com:11434":       "",
 		"ollama.example.com:port":                       "",
 		"prod":                                          "prod",
+		"custom:local":                                  "custom:local",
+		"custom:":                                       "",
+		"custom:/etc/planted-10":                        "",
+		"user:planted-11":                               "",
 		"1":                                             "1",
 		"/home/agent/.copilot/Providers.json":           "/home/agent/.copilot/Providers.json",
 		"~/Providers.json":                              "~/Providers.json",
@@ -84,8 +90,9 @@ func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) 
 // family below written out) and runs a key's length would put the key in the
 // entry's identity. A name that only begins so (xai-gw, a GCP project) is kept.
 //
-// Mutation: drop a prefix, skip the profile's own, check address paths alone or
-// a host only once lower-cased, drop the length, or echo the value: red.
+// Mutation: drop a prefix, skip the profile's own, check address paths alone, a
+// host only once lower-cased or custom: with its name, drop the length, or echo
+// the value: red.
 func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 	t.Parallel()
 	profile, ok := harnessprofile.Builtin("claude-code")
@@ -122,6 +129,7 @@ func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 	refused(harnessprofile.Profile{APIKeyPrefix: "mk-"}, "https://gateway.example.com/mk-"+body+"/v1")
 	refused(harnessprofile.Profile{TokenPrefix: "mt-"}, "mt-"+body)
 	refused(profile, "sk-"+strings.Repeat("a", harnessprofile.KeyBody))
+	refused(profile, "custom:sk-"+body)
 	// A HOST SHAPED LIKE A KEY, as written: a host:port's and an address's.
 	refused(profile, "sk-"+body+":11434")
 	refused(profile, "AIza"+body+":443")

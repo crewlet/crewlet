@@ -28,7 +28,8 @@ func (p *Profile) RouteEnv() []string {
 // ErrNotRoute is a route variable's value that is no route ([Profile.RouteValue]).
 var ErrNotRoute = errors.New("the value is no route: give an address that parses as a URL " +
 	"(scheme://host[:port][/path]), a host and port (host:port), a plain name (letters, digits, '.', " +
-	"'_', '-', '~', '+'), or a file's path beginning with '/' or '~'")
+	"'_', '-', '~', '+'; after 'custom:' for a provider the harness's own configuration defines), or a " +
+	"file's path beginning with '/' or '~'")
 
 // ErrRouteHoldsCredential is a route value, or a segment of its path, shaped
 // like a credential ([Profile.credentialShaped]): a key belongs in the entry's
@@ -39,6 +40,11 @@ var ErrRouteHoldsCredential = errors.New("the value, or a segment of its path, i
 // plainName is a route variable's value that is no address: a region, a
 // project, a host, a switch, a provider type or a file's path.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9._/~+-]+$`)
+
+// customProvider begins the name Hermes gives a provider its own configuration
+// defines (custom:local). The one word before a colon a name may have: any
+// other pair is refused, since user:password is one.
+const customProvider = "custom:"
 
 // credentialPrefixes is how the registered runners' credentials begin where no
 // profile declares it (token_prefix, api_key_prefix): Anthropic's, OpenAI's and
@@ -66,8 +72,8 @@ var defaultPorts = map[string]string{"http": "80", "https": "443", "ws": "80", "
 // port dropped, dot segments resolved and one trailing slash dropped, so
 // /v1 and /v1/ are one route and /v1/a and /v1/b two (a gateway routed by path).
 // A schemeless host:port keeps both, its host lower-cased ([Profile.hostPortRoute]).
-// A plain name or a file's path is kept as it is, case included: an AWS profile
-// is named case-sensitively, so folding would join two. A value, or a segment
+// A plain name, one after [customProvider] too, or a file's path is kept as it
+// is, case included: folding would join two AWS profiles. A value, or a segment
 // of its path, shaped like a credential is [ErrRouteHoldsCredential], and
 // anything else [ErrNotRoute]: neither error holds the value.
 func (p *Profile) RouteValue(value string) (string, error) {
@@ -76,10 +82,11 @@ func (p *Profile) RouteValue(value string) (string, error) {
 	}
 	if !strings.Contains(value, "://") {
 		filePath := strings.HasPrefix(value, "/") || strings.HasPrefix(value, "~")
-		if !plainName.MatchString(value) || (strings.Contains(value, "/") && !filePath) {
+		name := strings.TrimPrefix(value, customProvider)
+		if !plainName.MatchString(name) || (strings.Contains(name, "/") && !filePath) {
 			return "", ErrNotRoute
 		}
-		for segment := range strings.SplitSeq(value, "/") {
+		for segment := range strings.SplitSeq(name, "/") {
 			if p.labelKeyShaped(segment) {
 				return "", ErrRouteHoldsCredential
 			}
