@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // scriptedFloors is a register of published floors a case controls: each
@@ -55,7 +57,7 @@ func TestAnUnreadableFloorIsAgedFromItsFirstFailingBeat(t *testing.T) {
 	t.Parallel()
 	source := &scriptedFloors{err: errors.New("coordination unreachable")}
 	w := newFloorWatch(source.read)
-	subjects := []floorSubject{{domain: "tracker", generation: 1}, {domain: "pages", generation: 1}}
+	subjects := []floorSubject{{domain: worklet.Domain{}, generation: 1}, {domain: doclet.Domain{}, generation: 1}}
 	t0 := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
 	w.observe(t.Context(), t0, subjects)
@@ -124,7 +126,7 @@ func TestAFloorAheadOfThisNodeIsUnknownAndOneBehindIsNot(t *testing.T) {
 	}}
 	w := newFloorWatch(source.read)
 	t0 := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	subjects := []floorSubject{{domain: "tracker", generation: 2}, {domain: "pages", generation: 2}}
+	subjects := []floorSubject{{domain: worklet.Domain{}, generation: 2}, {domain: doclet.Domain{}, generation: 2}}
 	w.observe(t.Context(), t0, subjects)
 	w.observe(t.Context(), t0.Add(time.Hour), subjects)
 
@@ -152,7 +154,7 @@ func TestEveryUnreadableFloorIsAnsweredOnItsOwn(t *testing.T) {
 	source := &scriptedFloors{rows: []coord.TrimFloor{{Domain: "tracker", Generation: 3}}}
 	w := newFloorWatch(source.read)
 	t0 := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	subjects := []floorSubject{{domain: "tracker", generation: 2}, {domain: "pages", generation: 2}}
+	subjects := []floorSubject{{domain: worklet.Domain{}, generation: 2}, {domain: doclet.Domain{}, generation: 2}}
 	w.observe(t.Context(), t0, subjects)
 
 	// HALF AN HOUR LATER the knowledge base's log is re-anchored too.
@@ -193,7 +195,7 @@ func TestAStoppingBeatNeitherStartsNorClearsTheClock(t *testing.T) {
 	t.Parallel()
 	source := &scriptedFloors{err: errors.New("coordination unreachable")}
 	w := newFloorWatch(source.read)
-	subjects := []floorSubject{{domain: "tracker", generation: 1}}
+	subjects := []floorSubject{{domain: worklet.Domain{}, generation: 1}}
 	t0 := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
 	stopped, cancel := context.WithCancel(t.Context())

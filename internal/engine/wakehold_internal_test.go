@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -154,6 +156,19 @@ func (s refusingWakes) FileWake(context.Context, string, sandbox.WakeFiling) (sa
 	return sandbox.RunNote{}, s.refusal
 }
 
+// refusingRun is a run store on which turn's record is closed to every wake.
+type refusingRun struct {
+	sandbox.PendingStore
+	turn string
+}
+
+func (s refusingRun) FileWake(ctx context.Context, turn string, w sandbox.WakeFiling) (sandbox.RunNote, error) {
+	if turn == s.turn {
+		return sandbox.RunNote{}, fmt.Errorf("filing: %w", sandbox.ErrWakeClosed)
+	}
+	return s.PendingStore.FileWake(ctx, turn, w)
+}
+
 // ONLY A CAP OR A HOLD KEEPS A WAKE ABOUT ITS WORK FROM A RUN, AND THE COUNTER
 // SAYS WHICH: a record that closed, one holding every message it may, a message
 // past what one item holds, or a hold. A message the record refused is decided
@@ -202,17 +217,19 @@ func TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun(t *testing.T) {
 	}
 }
 
-// A RUN'S CAP LEAVES THE REST TO TURNS OF THEIR OWN: of one message more than a
-// job's record holds, the record holds every one it may, the oldest first, and
-// the one left is counted as the cap's.
+// A RUN'S CAP LEAVES THE REST TO TURNS OF THEIR OWN, AND ITS KEPT ROOM TO WHOM IT
+// WORKS FOR: of one colleague's message more than a job's record holds for them,
+// the record holds every one it may, the oldest first, and the one left is
+// counted as the cap's; the requester's and a lead's after it still join.
 //
-// Mutation: drop the newest item for the next message, or count the one left as
-// matching no rule, and this goes red.
+// Mutation: drop the newest item for the next message, count the one left as
+// matching no rule, or file every writer's into the kept room or none, a
+// meet's among them, and this goes red.
 func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
 	counts := r.routedCounts(t)
-	const holds = sandbox.MaxJobWakes * sandbox.MaxItemWakes
+	const holds = (sandbox.MaxJobWakes - sandbox.KeptJobWakes) * sandbox.MaxItemWakes
 	var said []*events.Event
 	for i := range holds + 1 {
 		said = append(said, r.post(t, "ceo", "chat:C1", "ok", uint64(7+i)))
@@ -228,13 +245,31 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	if got, want := counts(), (map[string]uint64{"joined/conversation": holds, "refused/wakes_spent": 1}); !maps.Equal(got, want) {
 		t.Errorf("counted %v, want %v", got, want)
 	}
+	for i, writer := range []string{"lead", "boss"} {
+		ev := r.post(t, writer, "chat:C1", "stop, wrong region", uint64(100+i))
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+		if got := r.filed(t); !slices.Contains(got, ev.ID.String()) {
+			t.Errorf("%s's message found no room on the run's record behind the colleague's %d", writer, holds)
+		}
+	}
+	// NOR DOES A MEET'S MESSAGE TAKE THE KEPT ROOM, however many it sends.
+	run := mustRow(t, r.store, "run-1")
+	spoken := steer.Wake{ID: "mw-1", By: "ceo", Relation: steer.RelationColleague, Text: "ready"}
+	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
+		t.Fatalf("a colleague's message past their room = %v, want ErrWakesSpent", err)
+	}
+	spoken.Meet = "meet-1"
+	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
+		t.Errorf("a meet's message past its room = %v, want ErrWakesSpent", err)
+	}
 }
 
 // A MESSAGE ABOUT TWO RUNS' WORK JOINS ONE OF THEM, or each would act on it and
 // answer it: the first, however often the inbox is read, and the second only
 // where the first's record refuses it.
 //
-// Mutation: file it for every run it is about, one a read, and this goes red.
+// Mutation: file it for every run it is about, one a read, or ask only what this
+// process filed, and this goes red.
 func TestAMessageAboutTwoRunsWorkJoinsOneOfThem(t *testing.T) {
 	t.Parallel()
 	for name, refused := range map[string]bool{"the first takes it": false, "the first refuses it": true} {
@@ -242,7 +277,7 @@ func TestAMessageAboutTwoRunsWorkJoinsOneOfThem(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newChartRig(t)
-			opened, err := r.store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-2", AgentID: sweAgent,
+			_, err := r.store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-2", AgentID: sweAgent,
 				AgentHandle: "swe", Role: "SWE", Harness: "claude-code", TraceID: "tr-2",
 				CreatedAt: time.Now().UTC(), Requester: "lead", ConversationKey: "chat:C1",
 				Steer: sandbox.RunSteer{Seat: r.runs.anchor("run-2", sweAgent, "swe")}}, sandbox.Fence{})
@@ -253,20 +288,20 @@ func TestAMessageAboutTwoRunsWorkJoinsOneOfThem(t *testing.T) {
 				sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
 				t.Fatalf("MarkSuspended = %v, %v", ok, err)
 			}
-			jobs := map[string]string{"run-1": r.job, "run-2": opened.LaunchID}
 			listed, err := r.store.ListActiveForSeat(ctx, "swe")
 			if err != nil || len(listed) != 2 {
 				t.Fatalf("the seat lists %d runs (%v), want both", len(listed), err)
 			}
 			first, second := listed[0].TurnID, listed[1].TurnID
-			memo, want := newRouteMemo(), map[string]int{first: 1, second: 0}
-			ev := r.post(t, "ceo", "chat:C1", "and mind the EU region", 7)
+			want := map[string]int{first: 1, second: 0}
+			r.post(t, "ceo", "chat:C1", "and mind the EU region", 7)
 			if refused {
-				memo.mark(jobs[first], ev.ID.String())
+				r.runs.store = refusingRun{PendingStore: r.store, turn: first}
 				want = map[string]int{first: 0, second: 1}
 			}
+			// A FRESH MEMO EACH READ, as after a restart: the records say who took it.
 			for range 3 {
-				r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 			}
 			for turn, holds := range want {
 				if got := len(wakeItems(mustRow(t, r.store, turn).Steer.Notes)); got != holds {

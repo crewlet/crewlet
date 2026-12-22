@@ -115,6 +115,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line("node " + q(paths.QwenHelper()) + " guard" + qwenGuard(req) +
 		` ${hk:+--checkouts "$qk" --skipped "$qs"} < /dev/null || exit 1`)
 	b.WriteString(chatSessionGate(session, paths, qwenGate(paths, fresh)))
+	// AND THE SEAT'S EARLIER SESSIONS, for its dream, after the gate, which
+	// would take one for the box's own copy ([qwenSearched]).
+	b.WriteString(qwenSearched(paths, session, req.Memory, req.Env, req.Searched))
 	// WHERE THE RUN BEGINS IN ITS SESSION, its lines and their digest
 	// ([chatRunStartFrom]), which its notes are confirmed past too: a continued
 	// session holds an earlier job's records of notes, which a note of the
@@ -124,7 +127,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(qwenUsageBefore(paths))
 	// THE RECORD, before the harness starts ([parseSessionRecord]).
 	line(`{ printf 'id %s\ncontinued %s\nwhy %s\n' "$s" "$k" "$w"; ` + chatRecordFrom +
-		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))
+		`; printf 'searched %s\nrelease %s\n' "$srch" "$v"; } > ` + q(paths.SessionRecord()))
 	line(`printf '%s %s\n' "$s" "$n" > ` + q(paths.QwenRunStart()))
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
 	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
@@ -133,7 +136,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(qwenPointer(paths) + "\n")
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
 	line(`kill "$qwp" 2> /dev/null`)
-	line(qwenLocate(paths))
+	line(qwenOwn(paths))
 	b.WriteString(qwenLost())
 	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
@@ -148,9 +151,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 func qwenPointer(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
-	return `( while kill -0 $$ 2> /dev/null; do for f in ` + q(paths.QwenDir()) + `/projects/*/chats/"$s".jsonl; do ` +
-		`if [ -s "$f" ] && [ ! -L "$f" ]; then printf '%s\n%s\n' "$f" "$n" > ` + pointer + `.next && mv -f ` +
-		pointer + `.next ` + pointer + `; exit 0; fi; done; sleep 0.1; done ) & qwp=$!`
+	return `( while kill -0 $$ 2> /dev/null; do ` + qwenOwn(paths) +
+		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > ` + pointer + `.next && mv -f ` +
+		pointer + `.next ` + pointer + `; exit 0; fi; sleep 0.1; done ) & qwp=$!`
 }
 
 // qwenLost is the part of a run's script that reads, once its harness is over,
@@ -185,16 +188,12 @@ var qwenUnanswered = `awk ` + shellword.Quote(
 // would move what the run depends on (each measured on 0.28.4): another home
 // (QWEN_HOME, QWEN_RUNTIME_DIR) hides the settings and the session from the
 // helper, QWEN_CODE_UNATTENDED_RETRY retries a refused request for up to six
-// hours, QWEN_CODE_SAFE_MODE switches every hook off ([claudeSwitchesOff]),
-// QWEN_CODE_MEMORY_STRUCTURED_RECALL and QWEN_CODE_MEMORY_TEAM turn on memory
-// the run's settings keep off, and QWEN_CODE_MEMORY_LOCAL moves the project's
-// notes out of the run's memory directory. A `.env` or a settings `env` turning
-// one of the last four on is refused where it takes effect ([qwenGuard]); the
-// prompt's variables are pinned ([QwenCode.Pins]).
+// hours, and QWEN_CODE_SAFE_MODE switches every hook off ([claudeSwitchesOff]).
+// A `.env` or a settings `env` turning safe mode on is refused where it takes
+// effect ([qwenGuard]); the prompt's variables are pinned ([QwenCode.Pins]).
 func (QwenCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true,
-		Unset: []string{"QWEN_HOME", "QWEN_RUNTIME_DIR", "QWEN_CODE_UNATTENDED_RETRY", "QWEN_CODE_SAFE_MODE",
-			"QWEN_CODE_MEMORY_STRUCTURED_RECALL", "QWEN_CODE_MEMORY_TEAM", "QWEN_CODE_MEMORY_LOCAL"}}
+		Unset: []string{"QWEN_HOME", "QWEN_RUNTIME_DIR", "QWEN_CODE_UNATTENDED_RETRY", "QWEN_CODE_SAFE_MODE"}}
 }
 
 // qwenDashScope is the endpoint Qwen Code's OpenAI-compatible sign-in sends a
@@ -250,13 +249,15 @@ var (
 // artefacts ([artifactHolder]): its settings ([Paths.QwenSettings], in its
 // work directory, never the home's own), which hold its key, Crewlet's
 // defaults, the helper, the hold client it imports and its configuration, a
-// fresh session's copies of both, and where the run began in its session. The
+// fresh session's copies of both, where the run began in its session, and the
+// record of its dream's sessions while it is written. The
 // defaults outlive no launch: each writes them anew, and the helper merges a
 // box's own into them from that box's file, not from an earlier merge.
 func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
 		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
-		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextHomes()}
+		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextHomes(),
+		p.QwenDreamNext()}
 }
 
 // artifactDirs is the directory a Qwen Code run leaves of its own
@@ -370,10 +371,9 @@ var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mod
 // ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
 // stays in the run's environment too); every MCP server, each tool offered
 // from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
-// run's git hook credits a commit), structured recall, team memory, the
-// follow-up suggestion, usage statistics and the update check; managed memory
-// on, its requests counted off the usage file ([markTotal]), off where its path
-// is too long to key ([qwenMemoryFits]); the chat file kept, since a note is
+// run's git hook credits a commit), the follow-up suggestion, usage statistics
+// and the update check; managed memory on, its requests counted off the usage
+// file ([markTotal]), off where its path is too long to key ([qwenMemoryFits]); the chat file kept, since a note is
 // confirmed by its record there; the tools denied ([qwenDenied]); the round
 // cap, as model.maxSessionTurns; the run's skills beside every other level's,
 // with the hook reporting each load. The dream and the skill review are
@@ -390,14 +390,10 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		// carried in, or off where its key would end the session. Its
 		// extraction's, recall's, the dream's and the skill review's requests
 		// are counted off the usage file (measured on 0.28.4 and 0.30.9,
-		// testdata/qwen/<release>/dream/measured.json). Structured recall off,
-		// which brings memory tools and a prompt of its own, and team memory,
-		// which writes outside what a take carries (harnessMemory's row), each
-		// stated here as a home or a checkout turned it on where it went
-		// unstated (measured on 0.28.4, testdata/qwen/0.28.4/memory/measured.txt);
-		// the wrapper unsets the variable above each.
-		"memory": map[string]any{"enableManagedAutoMemory": memory,
-			"enableStructuredRecall": false, "enableTeamMemory": false},
+		// testdata/qwen/<release>/dream/measured.json). Structured recall and
+		// team memory are not stated here: Qwen Code has both off by default,
+		// and a person's setting for either stands.
+		"memory": map[string]any{"enableManagedAutoMemory": memory},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose
 		// counts no session/update carries (measured against the stub).
@@ -542,6 +538,11 @@ type qwenHelperConfig struct {
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
 	MemoryChainMs  int64 `json:"memoryChainMs"`
 	MemoryAnswerMs int64 `json:"memoryAnswerMs"`
+	// Rewriting is the notes structured recall is to rewrite ([qwenNotesWaiting]),
+	// which the helper waits for as the turn ends, NoteRewriteMs past the last one
+	// done ([qwenNoteRewrite]).
+	Rewriting     qwenWaiting `json:"rewriting,omitzero"`
+	NoteRewriteMs int64       `json:"noteRewriteMs"`
 	// PassIdleMs and PassRetryMs are how long after an agent's last request it
 	// is taken as done, the request answered ([qwenPassIdle]) or failed
 	// ([qwenPassRetry]); PassBoundMs the most that wait may be ([qwenPassBound])
@@ -578,7 +579,10 @@ const qwenMemoryChain = 7 * time.Minute
 // qwenPassIdle is how long after its last request was answered an agent of Qwen
 // Code's memory is taken as done, its end being told nowhere. What lies between
 // two is a local tool, 0.36 s at most (measured over 38 runs on 0.28.4 and
-// 0.30.9), and the conversation's next message waits this out, so room on a
+// 0.30.9), or a dream's search of all the sessions a launch hands it, 1.7 s at
+// most over 256 MiB read from disk for ONE search a command, each more in it
+// adding its own (measured on 0.28.4 and 0.31.0, a word on every line). The
+// conversation's next message waits this out, so room on a
 // slower box and no more.
 const qwenPassIdle = 5 * time.Second
 
@@ -610,6 +614,14 @@ func (QwenCode) passBound() time.Duration { return qwenPassBound + qwenPassExit 
 // is marked interrupted.
 const qwenMemoryAnswer = 30 * time.Second
 
+// qwenNoteRewrite is how long past the last note structured recall rewrote, or
+// past the turn, the helper waits for the next: one rewrite, whose refused answer
+// Qwen Code asks for once more (read: 0.30.9's runMemoryMetadataMigration), each
+// answer given [qwenMemoryAnswer]. At 8 s a rewrite a run that waited for none got
+// none of three done, in every box again (measured on 0.28.4 and 0.31.0). A note
+// never rewritten costs every turn this once, so it is one rewrite and no more.
+const qwenNoteRewrite = 2 * qwenMemoryAnswer
+
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
@@ -622,6 +634,8 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		Defaults:       paths.QwenSystemDefaults(),
 		MemoryChainMs:  qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs: qwenMemoryAnswer.Milliseconds(),
+		Rewriting:      qwenNotesWaiting(req.Memory, req.Env),
+		NoteRewriteMs:  qwenNoteRewrite.Milliseconds(),
 		PassIdleMs:     qwenPassIdle.Milliseconds(),
 		PassRetryMs:    qwenPassRetry.Milliseconds(),
 		PassBoundMs:    qwenPassBound.Milliseconds(),

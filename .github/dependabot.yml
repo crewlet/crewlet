@@ -86,11 +86,10 @@ updates:
   # has to be watched like any other. The directory is where the manifest is,
   # not the repository root: npm reads package.json beside the lockfile.
   #
-  # One of them is committed, the Makefile's UI_OUT (the page runtime and the
-  # artifact kit): ci.yml's `dashboard` job rebuilds and diffs it, so a bump that
-  # changes it fails until the output is committed with it. Dependabot
-  # cannot do that, so .github/workflows/dependabot-dashboard.yml does: it
-  # rebuilds on Dependabot's pull request and pushes the result to its branch.
+  # No bump changes a committed file of theirs but one of @crewlethq/artifact-kit,
+  # whose release is a new directory of static/artifacts/kit: that one stays red
+  # until a person lands it (CONTRIBUTING.md, "A design-system bump waits for a
+  # person").
   #
   # KEEP THAT MANIFEST INSTALLABLE BY DEPENDABOT, which runs its own node,
   # older than the one CI builds on. That is why package.json declares no

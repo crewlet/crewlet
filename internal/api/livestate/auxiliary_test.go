@@ -55,7 +55,7 @@ func TestAnAuxiliaryRecordMovesNoSeat(t *testing.T) {
 		// trivially never.
 		Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
 		Stage: types.AuxStageBackground, Purpose: types.AuxIntake,
-		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
+		Model: "claude-haiku-4-5", ProviderKey: "cheap",
 		SpendDays: []types.SpendDay{{Day: "2026-06-14", InputTokens: 900, OutputTokens: 60,
 			TotalTokens: 960, Calls: 2}},
 		Calls: 2, FailedCalls: 1, InputTokens: 900, OutputTokens: 60,
@@ -92,7 +92,7 @@ func TestAnAuxiliaryRecordIsNotALineOfTheFeed(t *testing.T) {
 	s := livestate.New()
 	change := s.Apply(auxiliaryEnv(t, types.AuxiliarySpend{
 		Agent: "Lead", RoleName: "Lead", Stage: types.AuxStageBackground,
-		Purpose: types.AuxIntake, TurnID: "tn-1", Calls: 1, TotalTokens: 100,
+		Purpose: types.AuxIntake, Calls: 1, TotalTokens: 100,
 	}, id("aux-1")))
 	if change.Events {
 		t.Error("an auxiliary record was pushed as an `event` frame")

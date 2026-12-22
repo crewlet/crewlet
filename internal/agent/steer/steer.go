@@ -473,8 +473,16 @@ type Wake struct {
 	// far its conversation is read once the run reads it (ADR-0120).
 	Owes, Seen string
 
-	// Text is its words, at most [MaxWakeRunes] of them, and Cut how many
-	// characters past those its message holds, which its conversation keeps.
+	// Title is its item's title, and On the part of the item it was written on,
+	// as its source names them, "" for none, each at most [MaxNameRunes] or
+	// provenance.MaxPlaceRunes. NOT ITS WRITER'S WORDS, so never in Text.
+	// Unplaced says it may be on one part, which its source does not name.
+	Title    string `untrusted:"name"`
+	On       string `untrusted:"name"`
+	Unplaced bool
+
+	// Text is its writer's words, at most [MaxWakeRunes] of them, and Cut how
+	// many characters past those its message holds, which its conversation keeps.
 	Text string `untrusted:"fence"`
 	Cut  int
 

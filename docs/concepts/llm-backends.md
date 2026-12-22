@@ -3138,20 +3138,23 @@ one, with Add model for an admin. A model is named by key and model ("sub-4 · C
 model's page has its sign-in, sit-out, last test, seven-day usage and every place that runs on it.
 Every member opens it; every change is an admin's.
 
-**A fleet is created and edited in three steps**: Members (one model class; the first member sets
-it, and the name follows it until typed), Utilization (Balanced, or Sequential with its order) and
-Review. Creating a fleet moves no seat. Its Settings change its name, members and strategy; a
-member is removed, with Undo, or a Sequential fleet's order dragged, each as one `llm-fleets`
-write. Deleting a fleet moves whoever runs on it to another fleet or a model of its class, or to the
-default fleet, which itself is never deleted.
+**A fleet is created and edited in three steps**: Members (any models on one harness, each shown
+with the model it runs; the first member sets the harness, and the name follows its model until
+typed), Utilization (Balanced, or Sequential with its order) and Review. Creating a fleet moves no
+seat. Its Settings change its name, members and strategy; a member is removed, with Undo, or a
+Sequential fleet's order dragged, each as one `llm-fleets` write. Deleting a fleet moves whoever
+runs on it to any fleet or model that takes their work, opening on one that runs the same models,
+else on the default fleet, which itself is never deleted.
 
 **Adding and editing a model is one wizard**, which writes the model as one revision: name and
 harness (both fixed once the model exists), sign-in, model and reasoning effort, where it runs a
 seat's executor (only for a harness with a runner), limits, and a review of exactly what changes,
-where the test call runs. Adding one offers to add it to the default fleet where it runs that
-fleet's class (or the fleet has no member yet), in the revision that adds it. A company's first
+where the test call runs. Adding one offers to add it to the default fleet where it is on that
+fleet's harness (or the fleet has no member yet), in the revision that adds it: ticked where the
+fleet is empty or runs that very model, and otherwise yours to tick, since its seats could then run
+on another model. A company's first
 model always joins it, and every seat job and both helpers on no fleet are set to the default fleet
-rather than pinned to that model, so a second model of the class spreads them. **Finish and
+rather than pinned to that model, so a second sign-in for the model spreads them. **Finish and
 save** is offered once nothing needed is missing; optional steps keep their defaults.
 
 **Every built-in harness can be added**, with the sign-ins the engine runs for it: a key in the

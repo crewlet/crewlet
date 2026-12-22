@@ -47,7 +47,7 @@ func withSeats(r *routerRig) {
 func (r *routerRig) postAs(t *testing.T, kind iam.ActorKind, seat, words string, seq uint64) *events.Event {
 	t.Helper()
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: seat, Body: words, Addressed: true,
+		Sender: seat, Body: words, Addressed: true, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: kind, Seat: seat}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: "chat:C1", notify.PartitionField: "chat:C1",
 		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}
@@ -154,7 +154,7 @@ func TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem(t *testing.T) {
 		t.Helper()
 		r := newChartRig(t)
 		ev := events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
-			Sender: "lead", Body: words, Addressed: true,
+			Sender: "lead", Body: words, Addressed: true, Comment: &types.NotificationComment{},
 			Metadata: map[string]string{notify.TransportField: "slack", notify.ActorField: "U0STRANGER",
 				notify.UserField: "U0STRANGER"}}, events.TraceContext{})
 		// THE ID IS THE ENGINE'S, one for both messages, since the run is told it.
@@ -192,16 +192,16 @@ func TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem(t *testing.T) {
 	}
 }
 
-// THE SEAT'S OWN FAILED CHECK JOINS THE RUN THAT PUSHED, AS ITS OWN: the engine's
-// report on a change the run opened, whose actor is the seat, reaches the run
-// it is about, labelled self, not a turn after it.
+// WHAT IS NO COMMENT RUNS AS ITS OWN TURN, WHOSEVER IT IS: the engine's report of
+// a failed check on a change the run opened is more than its words, so its turn
+// is told the whole of it, and the run is handed none of it.
 //
-// Mutation: leave a wake whose actor is the seat queued, or stamp it a
-// colleague's, and this goes red.
-func TestASeatsOwnFailedCheckJoinsTheRunThatPushed(t *testing.T) {
+// Mutation: join a wake its source declares no comment, and this goes red.
+func TestAFailedCheckOnARunsOwnChangeRunsAsItsOwnTurn(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newChartRig(t)
+	counts := r.routedCounts(t)
 	ledger := newBridgeLedger(r.store)
 	ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: mustRow(t, r.store, "run-1").Round})
 	change := gitlet.ChangeConversation("c-1")
@@ -220,8 +220,11 @@ func TestASeatsOwnFailedCheckJoinsTheRunThatPushed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
-	if got := r.wakesFiled(t); len(got) != 1 || got[0].ID != ev.ID.String() || got[0].Relation != steer.RelationSelf {
-		t.Errorf("the run's record holds %+v, want its own failed check, as its own", got)
+	if got := r.wakesFiled(t); len(got) != 0 {
+		t.Errorf("the run's record holds %+v, want the failed check left to a turn of its own", got)
+	}
+	if got := counts(); got["left_queued/none"] != 1 {
+		t.Errorf("counted %v, want the failed check left queued", got)
 	}
 }
 
@@ -285,7 +288,7 @@ func (r *routerRig) postChatlet(t *testing.T, seat, conversation, words string, 
 		notify.FollowReasonField: string(chatlet.ReasonMention)}
 	meta[notify.ThreadAnchorField] = notify.Anchor(meta)
 	ev := events.New(types.ExternalNotification{NotificationSource: chatlet.Source, SourceEventType: "post",
-		Sender: seat, Body: words, Addressed: true, Metadata: meta,
+		Sender: seat, Body: words, Addressed: true, Metadata: meta, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,
 		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}

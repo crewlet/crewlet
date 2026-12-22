@@ -705,6 +705,11 @@ var allowedReplicatedWriter = []allowance{
 			"itself (store.CreateForeign) under the take's spool directory: " +
 			"the harness's file, which no estate holds and no node agrees on.",
 	},
+	{
+		Prefix: "internal/sandbox/executor/storerelease.go", Kind: notReplicated,
+		Why: "The same scrub ends, in that fresh file, the holds of a worker that " +
+			"ended with its run, on the table the harness's own row names.",
+	},
 }
 
 // judge sorts the walk's sites into those an entry allows — naming each entry

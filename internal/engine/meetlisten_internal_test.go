@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -193,7 +195,7 @@ func TestOtherMailCarriesOnARunParkedInAMeet(t *testing.T) {
 	other := w.launchOn(t, "run-o", "swe", "ana", "", "chatlet:c2")
 	w.parkInMeet(t, "run-o", other, meet)
 
-	behind, carried := w.e.mailCarriesOn(ctx, "swe", w.listed(t), "chatlet:c1", nil)
+	behind, carried := w.e.mailCarriesOn(ctx, "swe", w.listed(t), "chatlet:c1", nil, nil)
 	if !carried || behind.TurnID != "run-m" {
 		t.Fatalf("mail of run-m's conversation waits behind %q, %v; want run-m, carried on", behind.TurnID,
 			carried)
@@ -206,6 +208,42 @@ func TestOtherMailCarriesOnARunParkedInAMeet(t *testing.T) {
 		if err != nil || row.MeetWait == nil || row.MeetWait.Mail != want {
 			t.Errorf("%s's wait is %+v (%v); want carried on by mail %v", turn, row.MeetWait, err, want)
 		}
+	}
+}
+
+// MAIL ABOUT ANOTHER RUN'S WORK LEAVES A RUN PARKED IN A MEET WAITING: a lead's message
+// in the conversation of a run that works is about that run, though the parked
+// one is the only one parked, and so the only one it could carry on. Where the
+// parked run is the only one the seat has, the message is for it.
+//
+// Mutation: ask what the mail is about of the parked runs alone, and this goes
+// red.
+func TestMailAboutAnotherRunsWorkLeavesAMeetsWaitAlone(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newChartRig(t)
+	r.e.runWaits.deliver = func(context.Context, sandbox.PendingRun) error { return nil }
+	t.Cleanup(r.e.stopRunWaits)
+	r.startRun(t, "run-2", "chat:C2")
+	ask := sandbox.Ask{Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: uuid.New()}}
+	if got, err := r.store.RecordAsk(ctx, "run-2", mustRow(t, r.store, "run-2").LaunchID, ask); err != nil ||
+		got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %v, %v", got, err)
+	}
+	if err := r.store.MarkAwaiting(ctx, "run-2", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	mail := []*events.Event{r.post(t, "boss", "chat:C1", "stop, roll it back", 7)}
+	listed, err := r.store.ListActiveForSeat(ctx, "swe")
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("the seat lists %d runs (%v), want both", len(listed), err)
+	}
+	if behind, carried := r.e.mailCarriesOn(ctx, "swe", listed, "", mail, nil); carried {
+		t.Errorf("mail about run-1's work carried %s on", behind.TurnID)
+	}
+	alone := slices.DeleteFunc(listed, func(run sandbox.PendingRun) bool { return run.TurnID != "run-2" })
+	if behind, carried := r.e.mailCarriesOn(ctx, "swe", alone, "", mail, nil); !carried || behind.TurnID != "run-2" {
+		t.Errorf("a lead's message to the seat's only run waits behind %q, %v, want it carried on", behind.TurnID, carried)
 	}
 }
 

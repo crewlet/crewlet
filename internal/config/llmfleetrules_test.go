@@ -9,8 +9,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 )
 
-// fleetDoc is a company with two Claude Code Opus sign-ins, a Sonnet one and
-// an Opus one on another harness, whose fleets, seat and helpers a case fills.
+// fleetDoc is a company with Claude Code sign-ins that run three models and an
+// OpenCode one, whose fleets, seat and helpers a case fills.
 const fleetDoc = `
 name: Acme
 providers:
@@ -20,6 +20,7 @@ providers:
     claude-team: {model: claude-opus-5-5, effort: medium, auth: {mode: subscription}}
     claude-api: {model: opus, auth: {mode: api-key, api_key: "${ANTHROPIC_API_KEY}"}}
     sonnet: {model: sonnet}
+    unheard-of: {model: a-model-nobody-has-heard-of}
     open-opus: {harness: opencode, model: anthropic/claude-opus-5-5, env: {ANTHROPIC_API_KEY: "${K}"}}
   llm_fleets:
 %s
@@ -63,8 +64,12 @@ func TestEveryFleetRuleRefusesWhereWrittenInItsWords(t *testing.T) {
 		name, fleets, role, rest string
 		path, said               string // "" path: valid
 	}{
-		{name: "members of one class differing in effort and sign-in",
+		{name: "members of one harness differing in effort and sign-in",
 			fleets: "    claude-opus: {name: Claude Opus, members: [claude-max, claude-team, claude-api]}"},
+		// WHICH MODELS A FLEET RUNS IS ITS AUTHOR'S CHOICE (ADR-0180): no model
+		// id is read for its family.
+		{name: "members of one harness running different models",
+			fleets: "    mixed: {name: Mixed, members: [claude-max, sonnet, unheard-of]}"},
 		{name: "an empty fleet", fleets: "    claude-opus: {name: Claude Opus}"},
 		{name: "an entry in two fleets", fleets: "    a: {name: A, members: [claude-max]}\n" +
 			"    b: {name: B, members: [claude-max, claude-api]}"},
@@ -76,13 +81,10 @@ func TestEveryFleetRuleRefusesWhereWrittenInItsWords(t *testing.T) {
 		{name: "a member listed twice",
 			fleets: "    claude-opus: {name: Claude Opus, members: [claude-max, claude-max]}",
 			path:   "providers.llm_fleets.claude-opus.members[1]", said: "claude-max is listed twice"},
-		{name: "a member of another class",
-			fleets: "    claude-opus: {name: Claude Opus, members: [claude-max, sonnet]}",
-			path:   "providers.llm_fleets.claude-opus.members[1]", said: "Runs Claude Sonnet; this fleet runs Claude Opus."},
 		{name: "a member on another harness",
 			fleets: "    claude-opus: {name: Claude Opus, members: [claude-max, open-opus]}",
 			path:   "providers.llm_fleets.claude-opus.members[1]",
-			said:   "Runs Claude Opus on opencode; this fleet runs Claude Opus on claude-code."},
+			said:   "Runs on opencode; this fleet runs on claude-code."},
 		{name: "no name", fleets: "    claude-opus: {members: [claude-max]}",
 			path: "providers.llm_fleets.claude-opus.name", said: "Give the fleet a name."},
 		{name: "a blank name", fleets: `    claude-opus: {name: "  "}`,

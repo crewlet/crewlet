@@ -225,8 +225,16 @@ func sizeCeilings(ctx context.Context, host domainHost, stream config.Stream,
 		asked[domain.Name()] = ceiling
 	}
 	held := map[string]int64{}
-	var holding int64
-	for _, read := range readHeld(ctx, host, domains) {
+	// THE HARNESS QUEUE COUNTS AS A LOG'S: it is made of what they leave
+	// ([Engine.keepHarnessPending]), so the creating boot's pool held it. Read
+	// at once with theirs, for [readHeld]'s reason.
+	var queued int64
+	var reading sync.WaitGroup
+	reading.Go(func() { queued = harnessPendingReserved(ctx, host) })
+	reads := readHeld(ctx, host, domains)
+	reading.Wait()
+	holding := queued
+	for _, read := range reads {
 		switch {
 		case read.err != nil:
 			// CARRIED AS ABSENT, not a failed boot: an unanswered read

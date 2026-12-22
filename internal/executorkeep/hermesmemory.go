@@ -32,6 +32,9 @@ const hermesEntryKeyHex = 16
 
 func (hermesMemoryEntries) Name() string { return "hermes_memory_entries" }
 
+// KeyedByText marks the format [TextKeyed].
+func (hermesMemoryEntries) KeyedByText() {}
+
 func (hermesMemoryEntries) Split(content string) ([]Entry, error) {
 	var out []Entry
 	seen := map[string]bool{}

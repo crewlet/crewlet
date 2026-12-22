@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,8 +50,9 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 	woken := sandbox.PendingRun{TurnID: "run-1", Requester: "lead", ConversationKey: "chat:C1", WorkItem: item}
 	unwoken := woken
 	unwoken.Requester = ""
-	written := map[string][]types.WrittenRecord{"run-1": {types.ConversationWritten(change)}}
-	wake := &events.Event{Type: types.ExternalNotification{}.EventType()}
+	worked := map[string]runWork{"run-1": {wrote: []types.WrittenRecord{types.ConversationWritten(change)},
+		served: []string{"chat:C7"}}}
+	wake := events.New(types.ExternalNotification{Comment: &types.NotificationComment{}}, events.TraceContext{})
 	for writer, o := range map[string]wakeOrigin{
 		"the requester":        {requester: "lead"},
 		"a colleague":          {requester: "ceo"},
@@ -67,6 +69,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			rule         routeRule
 		}{
 			"its conversation":              {"chat:C1", nil, ruleConversation},
+			"one it read a message of":      {"chat:C7", nil, ruleRead},
 			"its item":                      {"chat:C2", &types.WorkItem{Backend: item.Backend, ID: item.ID}, ruleWorkItem},
 			"a record it wrote":             {change, nil, ruleWrote},
 			"its conversation and its item": {"chat:C1", item, ruleConversation},
@@ -76,7 +79,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			for _, run := range []sandbox.PendingRun{woken, unwoken} {
 				o := o
 				o.conversation, o.item = tc.conversation, tc.item
-				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, written, noLead)
+				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, worked, noLead)
 				switch {
 				case tc.rule == ruleNone && (len(to) != 0 || why != stayOtherWork):
 					t.Errorf("%s about %s is for %+v (%q), want none, %q", writer, about, to, why, stayOtherWork)
@@ -105,6 +108,10 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			&events.Event{Type: types.TaskAssigned{}.EventType()}, wakeOrigin{conversation: "schedule/nightly"},
 			false, stayScheduled},
 		{"a wake the ledger worked", woken, wake, here, true, stayWorked},
+		{"an event that is no comment", woken, events.New(types.ExternalNotification{Body: "closed"},
+			events.TraceContext{}), here, false, stayNoComment},
+		{"an assignment", woken, events.New(types.TaskAssigned{TaskID: "t-1"}, events.TraceContext{}), here, false,
+			stayNoComment},
 		{"no item on either side", bare, wake, wakeOrigin{conversation: "chat:C2"}, false, stayOtherWork},
 		{"an empty item on either side", sandbox.PendingRun{TurnID: "run-1", WorkItem: &types.WorkItem{}}, wake,
 			wakeOrigin{conversation: "chat:C2", item: &types.WorkItem{}}, false, stayOtherWork},
@@ -139,7 +146,8 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 	one, two, three := inRoom("run-1", "slack:C1:171"), inRoom("run-2", "slack:C2:172"), inRoom("run-3", "slack:C1:173")
 	said := func(addressed bool) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
-			Sender: "boss", Body: "stop, roll it back", Addressed: addressed}, events.TraceContext{})
+			Sender: "boss", Body: "stop, roll it back", Addressed: addressed,
+			Comment: &types.NotificationComment{}}, events.TraceContext{})
 	}
 	assigned := events.New(types.TaskAssigned{TaskID: "t-9", Description: "the next task"}, events.TraceContext{})
 	for _, tc := range []struct {
@@ -172,10 +180,14 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 		{"a colleague's message from elsewhere", []sandbox.PendingRun{one}, said(true),
 			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, noLead, "", ruleNone},
 	} {
+		stays := stayOtherWork
+		if tc.ev == assigned {
+			stays = stayNoComment
+		}
 		to, why := routeOf(tc.runs, tc.ev, tc.o, false, nil, tc.lead)
 		switch {
-		case tc.want == "" && (len(to) != 0 || why != stayOtherWork):
-			t.Errorf("%s: for %+v (%q), want none", tc.name, to, why)
+		case tc.want == "" && (len(to) != 0 || why != stays):
+			t.Errorf("%s: for %+v (%q), want none, %q", tc.name, to, why, stays)
 		case tc.want != "" && (len(to) != 1 || to[0].run.TurnID != tc.want || to[0].rule != tc.rule):
 			t.Errorf("%s: for %+v (%q), want %s by %q", tc.name, to, why, tc.want, tc.rule)
 		}
@@ -381,7 +393,7 @@ func (r *routerRig) publish(t *testing.T, seat, conversation, words string, seq 
 	addressed bool) *events.Event {
 	t.Helper()
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: seat, Body: words, Addressed: addressed,
+		Sender: seat, Body: words, Addressed: addressed, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,
 		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}
@@ -610,6 +622,41 @@ func parkedReply(t *testing.T, runs *runSteers, run sandbox.PendingRun) turn.Rep
 	return reply
 }
 
+// putHeldQuestion has run-1 ask its requester a question and put it while held,
+// over a coordinator reading and recording through pending.
+func (r *routerRig) putHeldQuestion(t *testing.T, pending sandbox.PendingStore) {
+	t.Helper()
+	ctx := t.Context()
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   unmeasuredFleet,
+		Answers: testAnswers(), Queue: r.q, Pending: pending, Manager: manager,
+		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(coordinator.Stop)
+	r.e.sandbox.Store(&sandboxRuntime{pending: pending, coordinator: coordinator})
+	ask := sandboxtest.Question("staging or production?", sandbox.AskToRequester)
+	if got, err := r.store.RecordAsk(ctx, "run-1", r.job, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if got, err := r.store.ClaimPut(ctx, "run-1", r.job); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := r.store.MarkPut(ctx, "run-1", r.job, sandbox.Audience{Handles: []string{"lead"}},
+		time.Now().UTC().Add(-time.Minute)); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+}
+
 // A REPLY ANSWERING THE QUESTION A HELD RUN PUT IS THE RUN'S ANSWER, NOT A WAKE:
 // read off the busy seat's held inbox, it is recorded on the running job and its
 // delivery recorded worked under the run's turn, so it neither joins the run as
@@ -623,34 +670,7 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
-	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
-		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
-		Fleet:   unmeasuredFleet,
-		Answers: testAnswers(), Queue: r.q, Pending: r.store, Manager: manager,
-		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(coordinator.Stop)
-	r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
-	ask := sandboxtest.Question("staging or production?", sandbox.AskToRequester)
-	if got, err := r.store.RecordAsk(ctx, "run-1", r.job, ask); err != nil || got != sandbox.AskRecorded {
-		t.Fatalf("RecordAsk = %q, %v", got, err)
-	}
-	if got, err := r.store.ClaimPut(ctx, "run-1", r.job); err != nil || got != sandbox.HeldPutClaimed {
-		t.Fatalf("ClaimPut = %q, %v", got, err)
-	}
-	if ok, err := r.store.MarkPut(ctx, "run-1", r.job, sandbox.Audience{Handles: []string{"lead"}},
-		time.Now().UTC().Add(-time.Minute)); err != nil || !ok {
-		t.Fatalf("MarkPut = %v, %v", ok, err)
-	}
+	r.putHeldQuestion(t, r.store)
 	answer := r.post(t, "lead", "chat:C1", "staging", 7)
 	other := r.post(t, "ceo", "chat:C1", "and fix the logo", 8)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
@@ -668,6 +688,43 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{answer, other}); len(surviving) != 1 ||
 		surviving[0].ID != other.ID {
 		t.Errorf("after the run, %d deliveries run, want the other writer's, which it never read, alone", len(surviving))
+	}
+}
+
+// answerLostOnce is a run store whose first recording of an answer fails.
+type answerLostOnce struct {
+	sandbox.PendingStore
+	lost *atomic.Bool
+}
+
+func (s answerLostOnce) RecordAnswer(ctx context.Context, turnID, launch string, answer sandbox.RecordedAnswer,
+	fence sandbox.Fence) (sandbox.PendingRun, bool, error) {
+
+	if s.lost.CompareAndSwap(false, true) {
+		return sandbox.PendingRun{}, false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.RecordAnswer(ctx, turnID, launch, answer, fence)
+}
+
+// AN ANSWER ITS RUN'S RECORD DID NOT TAKE IS FILED ON NO RUN: it is the question's
+// still, so the next read offers it again and it is recorded, never read as a
+// message while the question stays open.
+//
+// Mutation: route what could not be recorded, and this goes red.
+func TestAHeldRunsAnswerThatWasNotRecordedIsOfferedAgain(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	r.putHeldQuestion(t, answerLostOnce{PendingStore: r.store, lost: &atomic.Bool{}})
+	answer := r.post(t, "lead", "chat:C1", "staging", 7)
+	memo := newRouteMemo()
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+	if got := r.filed(t); len(got) != 0 || mustRow(t, r.store, "run-1").Answer != nil {
+		t.Fatalf("with the record silent the run holds wakes %v, want none and no answer", got)
+	}
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+	row := mustRow(t, r.store, "run-1")
+	if row.Answer == nil || !slices.Equal(row.Answer.EventIDs, []string{answer.ID.String()}) || len(r.filed(t)) != 0 {
+		t.Errorf("offered again the run holds %v and answer %+v, want the reply its answer alone", r.filed(t), row.Answer)
 	}
 }
 

@@ -57,7 +57,9 @@ type TrimFloor struct {
 	// names another number space: one BELOW the reader's is a dead space
 	// in which nothing the reader could name has been licensed for
 	// removal, and one ABOVE it is a space the reader has not reached and
-	// cannot compare against at all.
+	// cannot compare against. EXCEPT on a log each data node re-anchors for
+	// itself (the vectors, the usage days): there the generations number one
+	// stream, so the floor holds for a reader at any of them.
 	Generation uint32 `json:"generation"`
 
 	// TrimTo is the exclusive sequence THIS tick concluded may be removed

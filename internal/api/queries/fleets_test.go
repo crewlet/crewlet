@@ -148,7 +148,7 @@ func TestAFleetsMembersAreReadAsTheBalancerReadsThem(t *testing.T) {
 		t.Errorf("reading = %q, want admin", got.Reading)
 	}
 	opus := llmFleetNamed(t, got, "opus")
-	if opus.Class != "Claude Opus" || opus.Harness != "claude-code" || opus.Strategy != "balanced" ||
+	if opus.Harness != "claude-code" || opus.Strategy != "balanced" ||
 		opus.ThresholdPoints != config.DefaultFleetThreshold || opus.IsDefault {
 		t.Errorf("opus = %+v", opus)
 	}
@@ -352,7 +352,7 @@ func TestTheDefaultFleetIsListedAndTakesUnsetSeatsOnceItHasAMember(t *testing.T)
 	empty := llmFleetsOf(t, llmFleetSources(t, coordmemory.New(), nil))
 	def := empty.Fleets[0]
 	if def.Key != config.DefaultFleetKey || !def.IsDefault || len(def.Members) != 0 || def.Spread != nil ||
-		def.Class != "" {
+		def.Harness != "" {
 		t.Errorf("first fleet = %+v, want the empty default-fleet", def)
 	}
 	unset := assignmentOf(t, empty, "unset")
@@ -370,8 +370,8 @@ func TestTheDefaultFleetIsListedAndTakesUnsetSeatsOnceItHasAMember(t *testing.T)
 	if unset.NowKind != queries.NowNext {
 		t.Errorf("unset's now is %q, want next: nothing runs", unset.NowKind)
 	}
-	if def := joined.Fleets[0]; def.Class != "Claude Sonnet" || len(def.Members[0].Serving) != 0 {
-		t.Errorf("default-fleet = %+v, want solo's class serving nobody while nothing runs", def)
+	if def := joined.Fleets[0]; def.Harness != "claude-code" || len(def.Members[0].Serving) != 0 {
+		t.Errorf("default-fleet = %+v, want solo's harness serving nobody while nothing runs", def)
 	}
 }
 

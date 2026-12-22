@@ -1,6 +1,6 @@
 /**
  * An artifact page and everything behind it, end to end in the suite's own
- * window: the COMMITTED runtime build (`static/artifacts/runtime/<contract>/
+ * window: the BUILT runtime (`static/artifacts/runtime/<contract>/
  * runtime.js`, the bytes the artifact origin serves), the real page host and
  * the real datastore the dashboard runs, over an engine held in memory that
  * answers the routes and queries the store makes.
@@ -17,7 +17,7 @@
  * parent. Everything after it travels on the real port.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInThisContext } from "node:vm";
 import { FRAME_BRIDGE, FRAME_MESSAGE } from "@crewlethq/ui/FrameProtocol";
@@ -309,16 +309,19 @@ export interface OpenPage {
   close(): void;
 }
 
-/** The runtime build the artifact origin serves for this contract, as committed. */
+/** The runtime build the artifact origin serves for this contract, which no commit carries. */
 function runtimeScript(): string {
-  return readFileSync(
-    join(repoRoot(), "static", "artifacts", "runtime", RUNTIME_CONTRACT, "runtime.js"),
-    "utf-8",
-  );
+  const file = join(repoRoot(), "static", "artifacts", "runtime", RUNTIME_CONTRACT, "runtime.js");
+  if (!existsSync(file))
+    throw new Error(
+      `the page runtime is not built (${file}): run \`npm run build\` in dashboard/, or ` +
+        "`make dashboard-test`, which builds it first",
+    );
+  return readFileSync(file, "utf-8");
 }
 
 /**
- * Opens a page in the suite's window: installs the committed runtime, answers
+ * Opens a page in the suite's window: installs the built runtime, answers
  * its hello with a port to a real host, and resolves once `crewlet.ready` has.
  */
 export async function openPage(options: PageOptions): Promise<OpenPage> {

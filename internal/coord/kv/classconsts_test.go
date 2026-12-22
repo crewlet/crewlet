@@ -14,10 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -2470,13 +2468,8 @@ func fleetHoldingsByField(t *testing.T) map[string]holding {
 	nc := embeddedNATS(t)
 	store := openFleetForTest(t, nc, fmt.Sprintf("g%d", bucketSeq.Add(1)))
 	out := map[string]holding{}
-	fields := reflect.ValueOf(store).Elem()
-	for i := range fields.NumField() {
-		if f := fields.Field(i); f.Type() == reflect.TypeFor[jetstream.KeyValue]() {
-			// The field is the package's own, so it is read as itself.
-			handle := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface()
-			out[fields.Type().Field(i).Name] = handle.(settledBucket).holding
-		}
+	for field, handle := range bucketsByField(t, store) {
+		out[field] = handle.(settledBucket).holding
 	}
 	leases := openStore(t, nc, time.Minute)
 	out["leases"], out["duties"] = leases.leases.kv.(settledBucket).holding, leases.duties.kv.(settledBucket).holding

@@ -20,7 +20,7 @@ func (r *routerRig) postFor(t *testing.T, seat string, carrier *types.WorkingFor
 
 	t.Helper()
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: seat, Body: words, Addressed: true,
+		Sender: seat, Body: words, Addressed: true, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorAgent, Seat: seat, WorkingFor: carrier}},
 		events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,

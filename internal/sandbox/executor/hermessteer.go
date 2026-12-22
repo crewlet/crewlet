@@ -135,7 +135,7 @@ func hermesRecordDump(ctx context.Context, box sandbox.Sandbox, session string) 
 	paths := PathsFor(box)
 	q := shellword.Quote
 	read := paths.HermesRecordRead()
-	res, err := box.Exec(ctx, hermesCarryRun(paths)+fmt.Sprintf("hcarry dump %s %s /dev/null %s",
+	res, err := box.Exec(ctx, hermesCarryAlone(paths)+fmt.Sprintf("hcarry dump %s %s /dev/null %s",
 		q(paths.HermesStateDB()), q(session), q(read)), sandbox.ExecOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("executor: reading Hermes's record of session %s: %w", session, err)

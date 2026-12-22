@@ -30,8 +30,7 @@ type FleetView struct {
 	Key       string `json:"key"`
 	Name      string `json:"name"`
 	IsDefault bool   `json:"is_default"`
-	// Class and Harness are its first member's, empty with no member.
-	Class           string `json:"class"`
+	// Harness is what every member runs on, empty with no member.
 	Harness         string `json:"harness"`
 	Strategy        string `json:"strategy"`
 	ThresholdPoints int    `json:"threshold_points"`
@@ -573,7 +572,7 @@ func (r *fleetReader) view(key string, spec config.LLMFleet) FleetView {
 	}
 	if len(f.Members) > 0 {
 		first := r.company.Providers.LLM[f.Members[0].Key]
-		v.Class, v.Harness = config.ModelClass(first.Model), first.HarnessName()
+		v.Harness = first.HarnessName()
 	}
 	for _, m := range f.Members {
 		member := FleetMember{Entry: m.Key, Kind: string(r.company.Providers.LLM[m.Key].FleetKind()),

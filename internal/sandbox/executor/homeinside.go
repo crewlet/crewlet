@@ -36,6 +36,15 @@ if crip=$(cd -P -- "$crid" 2> /dev/null && pwd -P && echo .); then case ${crip%?
 `
 }
 
+// homeFileShell defines crocin, which answers of the file $1 as crinhome does of
+// a directory ([homeInsideShell]), its own links followed first: a file in the
+// home may be a link out of it. crof is then the path it leads to.
+const homeFileShell = `crocin() { crof=$1 cron=; while [ -L "$crof" ]; do
+case $cron in ????????????????????) return 2 ;; esac; cron=x$cron
+crol=$(readlink "$crof" && echo .) || return 2; crol=${crol%?.}
+case $crol in /*) crof=$crol ;; *) crof=${crof%/*}/$crol ;; esac; done; crinhome "$crof"; }
+`
+
 // homeSides is the [homeSide] of each of dirs, a directory of box by a name the
 // caller gives it ([homeInsideShell]); one inside is not named.
 func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {

@@ -93,6 +93,21 @@ func TestOneRecordMakesOneWakePerHandleWithIdsOfTheirOwn(t *testing.T) {
 		t.Fatalf("a message concerning three seats woke %d: %+v",
 			len(routed), routed)
 	}
+	for _, r := range routed {
+		if r.Comment == nil {
+			t.Errorf("the message is not declared a comment to %s, so it reaches no run", r.To.Handle)
+		}
+	}
+
+	// NOR IS AN EDIT ONE: a run told the new words alone would not know they
+	// replace what it read.
+	edited := aPost()
+	edited.Op, edited.Notify = chatlet.OpEdit, rec.Notify
+	for _, r := range wakes(t, edited, company(t, []string{"jane", "eng", "ops", "qa"})) {
+		if r.Comment != nil {
+			t.Errorf("an edited message is declared a comment to %s", r.To.Handle)
+		}
+	}
 
 	seen := map[string]bool{}
 	ids := map[string]bool{}

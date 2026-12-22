@@ -88,7 +88,7 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 		b.WriteString("\n**Current version:** " + head)
 	}
 	if label := meta[MetaLabel]; label != "" {
-		b.WriteString("\n**Where:** " + label)
+		b.WriteString("\n**Where:** " + provenance.OneLine(n.Fence, label, provenance.MaxPlaceRunes))
 	}
 	b.WriteString("\n")
 	if n.Body != "" {

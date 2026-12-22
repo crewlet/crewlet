@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -23,7 +24,8 @@ import (
 
 // A meet's message reaching a run: the node holding the recipient seat decides
 // each meet_message wake, first match, and every answer but "undecided"
-// settles the delivery. A meet wake never waits on the inbox, aside or parked.
+// settles the delivery. A member's message never waits on the inbox, aside or
+// parked; the engine's own word does, for a run whose record is full ([meetWaits]).
 // docs/concepts/event-system.md, "A meet's message reaches a run", has the
 // order and why.
 
@@ -46,6 +48,12 @@ const (
 	// meetHeardBy: a run of the seat listening in the meet heard it (rules 2
 	// and 3), held or parked; its delivery is settled under that run.
 	meetHeardBy
+	// meetWaits: the engine's own word to a run whose record has no room for it.
+	// It has no writer to be told so, so it waits for the run's next job.
+	meetWaits
+	// meetUntold: a message its run had no room for, whose writer could not be
+	// told: the meet's record did not answer ([errMeetSilent]).
+	meetUntold
 )
 
 // meetVerdict is one decision: its act, the run a note goes to, whether that
@@ -241,11 +249,11 @@ func meetWake(ev *events.Event) (*types.MeetMessage, bool) {
 	return msg, ok && msg != nil
 }
 
-// meetSeatOf is handle's runs here and its conditions, read for a decision of
-// a message for its participant key.
-func (e *Engine) meetSeatOf(handle, key string, listed []sandbox.PendingRun) meetSeat {
+// meetSeatOf is handle's runs here under its conditions c, for a decision of a
+// message for its participant key.
+func (e *Engine) meetSeatOf(handle, key string, listed []sandbox.PendingRun, c inbox.Conditions) meetSeat {
 	desk := &runsDesk{engine: e}
-	return meetSeat{handle: handle, key: key, runs: listed, c: e.conditionsFor(nil)(handle),
+	return meetSeat{handle: handle, key: key, runs: listed, c: c,
 		takes: func(run sandbox.PendingRun) bool { return run.LaunchID != "" && desk.takesMessages(run) }}
 }
 
@@ -266,8 +274,8 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		if e.meetSettled(ctx, handle, ev) {
 			continue
 		}
-		m, ok := e.meetOf(ctx, handle, ev, msg)
-		if !ok {
+		m, err := e.meetOf(ctx, handle, ev, msg)
+		if err != nil {
 			continue
 		}
 		key, ok := meetKeyFor(ctx, handle, msg, m)
@@ -275,7 +283,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 			continue
 		}
-		s := e.meetSeatOf(handle, key, listed)
+		s := e.meetSeatOf(handle, key, listed, e.conditionsFor(nil)(handle))
 		s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
 		e.actOnMeet(ctx, s, ev, msg, m,
 			decideMeet(m, s, msg.From, func() meetVerdict {
@@ -305,10 +313,13 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	case e.meetSettled(ctx, handle, ev):
 		return queue.Ack(), true
 	}
-	m, ok := e.meetOf(ctx, handle, ev, msg)
-	if !ok {
-		return queue.Defer(queue.DeferExecutorHolds, "engine: "+handle+": the meet's record could not be read"),
-			true
+	m, err := e.meetOf(ctx, handle, ev, msg)
+	switch {
+	case errors.Is(err, meet.ErrNoMeet):
+		return queue.Ack(), true
+	case err != nil:
+		return queue.NakNode(fmt.Errorf("%w: a message of meet %s to %s: %w",
+			errMeetSilent, msg.MeetID, msg.For, err)), true
 	}
 	key, ok := meetKeyFor(ctx, handle, msg, m)
 	if !ok {
@@ -319,10 +330,15 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	if err != nil {
 		return nakFailure(ctx, err), true
 	}
-	s := e.meetSeatOf(handle, key, listed)
-	s.c, s.hear = c, e.meetHearing(ctx, handle, key, ev, msg, listed)
+	s := e.meetSeatOf(handle, key, listed, c)
+	s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
 	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, c, handle) })
 	switch e.actOnMeet(ctx, s, ev, msg, m, v) {
+	case meetWaits:
+		return e.meetWordAside(ctx, handle, v.run), true
+	case meetUntold:
+		return queue.NakNode(fmt.Errorf("%w: %s got no message %d of meet %s and its writer is not told yet",
+			errMeetSilent, msg.For, msg.Seq, msg.MeetID)), true
 	case meetUndecided:
 		return queue.Defer(queue.DeferExecutorHolds, "engine: "+handle+": a run in the meet is between steps"),
 			true
@@ -330,6 +346,43 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 		return queue.Result{}, false
 	}
 	return queue.Ack(), true
+}
+
+// errMeetSilent is a meet's record that did not answer. NAKED AS THE NODE'S OWN
+// FAILURE, never deferred: a deferral stops the seat's inbox for one message,
+// while this comes back behind the waiting mail, spaced out, over about ten
+// minutes ([queue.NakNode]). That budget is its bound: the queue then keeps the
+// message with the seat's unhandled deliveries and says so, naming the meet
+// ([queue.LogDeadLettered]), and a writer who waits in the meet was told at the
+// wait's own bound who has not answered. Read off the inbox a seat at its cap
+// holds, it spends none of it and stops nothing: it is read again until the
+// inbox flows.
+var errMeetSilent = errors.New("engine: the meet's record did not answer")
+
+// meetWordAside sets the engine's word to run aside until run's next job opens or
+// it leaves the seat ([sandbox.RunKey]). An inbox that keeps no more aside is
+// held, as for any other mail; a run that left meanwhile, which nothing would
+// readmit it for, has it decided again.
+func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.PendingRun) queue.Result {
+	key := sandbox.RunKey(run.TurnID)
+	rt := e.sandbox.Load()
+	if rt == nil {
+		return queue.NakNode(errors.New("engine: no sandbox to wait for the run on"))
+	}
+	switch held, err := rt.coordinator.KeyBusy(ctx, handle, key); {
+	case err != nil:
+		return queue.NakNode(err)
+	case !held:
+		return queue.NakNode(fmt.Errorf("engine: run %s left the seat as a meet's word waited for it", run.TurnID))
+	}
+	full := func() bool {
+		room, known := queue.AsideRoom(ctx)
+		return known && room == 0
+	}
+	if full() && e.holdAside(ctx, handle, full) {
+		return queue.Defer(queue.DeferExecutorHolds, "the seat's inbox holds as many deliveries aside as it keeps")
+	}
+	return queue.Aside(key, "the run's record has no room for the engine's word in a meet")
 }
 
 // meetRoom is rule 5's half of the order on the inbox as it flows: a turn of
@@ -349,22 +402,20 @@ func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, 
 	return meetVerdict{act: meetStart}
 }
 
-// meetOf is the record of the meet msg is in, false where it could not be
-// read. A meet gone (purged) settles ev unrun.
+// meetOf is the record of the meet msg is in, an error where it could not be
+// read. A meet gone (purged) settles ev unrun, [meet.ErrNoMeet].
 func (e *Engine) meetOf(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage) (
-	meet.Meet, bool) {
+	meet.Meet, error) {
 
 	m, err := e.meets.Get(ctx, msg.MeetID)
 	switch {
 	case errors.Is(err, meet.ErrNoMeet):
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
-		return meet.Meet{}, false
 	case err != nil:
 		log.DebugContext(ctx, "meet_wake_undecided", "seat", handle, "meet", msg.MeetID.String(),
 			"error", err.Error())
-		return meet.Meet{}, false
 	}
-	return m, true
+	return m, err
 }
 
 // actOnMeet carries v out for ev, message msg to s's participant, answering
@@ -469,10 +520,21 @@ func (e *Engine) noteMeet(ctx context.Context, s meetSeat, ev *events.Event, msg
 	case err == nil:
 	case errors.Is(err, sandbox.ErrRunMeetsFull):
 		return e.actOnMeet(ctx, s, ev, msg, m, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork})
+	case msg.From == "" && errors.Is(err, sandbox.ErrWakesSpent):
+		// A CLOSE, A SEAT THAT LEFT, A MESSAGE NOT DELIVERED: lost, the run would
+		// go on in a meet that is over, or wait for an answer nobody was asked for.
+		log.DebugContext(ctx, "meet_word_waits", "seat", handle, "turn_id", v.run.TurnID,
+			"meet", msg.MeetID.String(), "seq", msg.Seq)
+		return meetWaits
 	case errors.Is(err, sandbox.ErrWakesSpent), errors.Is(err, sandbox.ErrWakeTooLarge):
 		// NOT DELIVERED, the participant still in the meet: its writer is told
-		// so, and the delivery is spent.
-		e.tellNotDelivered(ctx, msg, s.key)
+		// so, and the delivery is spent once they are.
+		if err := e.tellNotDelivered(ctx, msg, s.key); err != nil {
+			log.WarnContext(ctx, "meet_not_delivered_untold", "meet", msg.MeetID.String(), "seat", s.key,
+				"error", err.Error(), "detail", "the message is offered again until its writer is told, as "+
+					"often as its inbox delivers one")
+			return meetUntold
+		}
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 		return meetStale
 	default:
@@ -499,7 +561,8 @@ func (e *Engine) fileMeetNote(ctx context.Context, msg *types.MeetMessage,
 		return err
 	}
 	_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
-		Wake: sealed, Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
+		Wake: sealed, Room: sandbox.RoomMeet,
+		Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
 	return err
 }
 
@@ -772,22 +835,34 @@ var meetWakeNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.mes
 
 // tellNotDelivered tells msg's writer that the participant key names did not
 // get it: the engine's word through the meet, to them alone. The engine's own
-// word tells nobody.
-func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key string) {
-	if msg.From == "" {
-		return
+// word tells nobody, and a meet that is over tells its writer itself. An error is
+// a record that did not answer, so nobody was told; a word that was numbered and
+// not published is in the meet, where they read it.
+func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key string) error {
+	if msg.From == "" || e.meets == nil {
+		return nil
 	}
 	m, err := e.meets.Get(ctx, msg.MeetID)
-	if err != nil || !m.Open() {
-		return
+	switch {
+	case errors.Is(err, meet.ErrNoMeet):
+		return nil
+	case err != nil:
+		return fmt.Errorf("engine: read meet %s: %w", msg.MeetID, err)
+	case !m.Open():
+		return nil
 	}
 	text := key + " did not get message " + strconv.Itoa(msg.Seq) + ": its run holds every note it may. " +
 		"It is still in the meet."
-	if _, err := e.sendMeet(ctx, meetWriter{}, m, types.MeetMessage{To: []string{msg.From},
-		Text: text}); err != nil {
-		log.WarnContext(ctx, "meet_not_delivered_untold", "meet", msg.MeetID.String(), "seat", key,
-			"error", err.Error())
+	sent, err := e.sendMeet(ctx, meetWriter{}, m, types.MeetMessage{To: []string{msg.From}, Text: text})
+	switch {
+	case err == nil, errors.Is(err, meet.ErrClosed), errors.Is(err, meet.ErrNoMeet):
+	case sent.Seq > 0:
+		log.WarnContext(ctx, "meet_word_unpublished", "meet", msg.MeetID.String(), "seq", sent.Seq,
+			"to", msg.From, "error", err.Error())
+	default:
+		return fmt.Errorf("engine: tell %s in meet %s: %w", msg.From, msg.MeetID, err)
 	}
+	return nil
 }
 
 // meetsIn is the meets evs start a turn in: a meet's start, or a message of

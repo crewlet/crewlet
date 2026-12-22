@@ -1084,10 +1084,12 @@ func (s *runSteers) waitingItems(turnID string, notes []sandbox.RunNote) []opene
 	return out
 }
 
-// inAnswerOrder is candidates with a person's notes first, then wake items,
-// then late-call items, each kind in the order it held: so an answer that fits
-// only some never leaves a person's note waiting behind the store's items, nor
-// a message somebody wrote behind the log's account of a call.
+// inAnswerOrder is candidates with a person's notes first, then wake items, those
+// holding the requester's or a lead's word ahead of everybody else's, then
+// late-call items, each kind in the order it held: so an answer that fits only
+// some never leaves a person's note waiting behind the store's items, the word
+// that redirects the run behind a busy thread's, nor a message somebody wrote
+// behind the log's account of a call.
 func inAnswerOrder(candidates []openedNote) []openedNote {
 	out := slices.Clone(candidates)
 	slices.SortStableFunc(out, func(a, b openedNote) int { return cmp.Compare(answerRank(a), answerRank(b)) })
@@ -1098,6 +1100,8 @@ func inAnswerOrder(candidates []openedNote) []openedNote {
 func answerRank(o openedNote) int {
 	switch {
 	case o.call != nil:
+		return 3
+	case o.wakes != nil && !slices.ContainsFunc(o.wakes, redirects):
 		return 2
 	case o.wakes != nil:
 		return 1

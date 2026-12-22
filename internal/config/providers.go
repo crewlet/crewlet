@@ -50,7 +50,7 @@ type Providers struct {
 	// LLMFleets is the named sets of LLM entries a seat job or helper runs
 	// on as `fleet:<key>` ([LLMFleet]). Read through [Providers.Fleets], which
 	// synthesises default-fleet; omitted when empty, so a read never serves it.
-	LLMFleets map[string]LLMFleet `yaml:"llm_fleets,omitempty" json:"llm_fleets,omitempty" desc:"Named sets of providers.llm entries of one model class; a seat job or helper set to fleet:<key> runs on whichever member has room. default-fleet always exists, empty until written."`
+	LLMFleets map[string]LLMFleet `yaml:"llm_fleets,omitempty" json:"llm_fleets,omitempty" desc:"Named sets of providers.llm entries on one harness; a seat job or helper set to fleet:<key> runs on whichever member has room. default-fleet always exists, empty until written."`
 
 	// Embeddings powers every vector this engine computes: the semantic half
 	// of a Doclet knowledge search and Worklet's item search. Nil disables

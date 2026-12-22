@@ -260,7 +260,7 @@ type Engine struct {
 	// keyMint keeps two goroutines from minting one company key at once, and
 	// personBlinds is the identity estate's blinder once resolved. See
 	// companykeys.go.
-	keyMint      mintGate
+	keyMint      ctxGate
 	personBlinds personBlinds
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
@@ -1074,6 +1074,18 @@ type Engine struct {
 	// the node publishes; reads the epoch's retention per pass.
 	codeRetention *codeRetentionDuty
 
+	// harnessFiling is held while a take files harness memory to wait
+	// ([harnessPending.file]).
+	harnessFiling ctxGate
+
+	// harnessSwept is when a sweep last came to each set of what waits
+	// ([harnessPending.sweep]).
+	harnessSwept harnessSweepTurn
+
+	// harnessWaiting is this node's last sample of the harness memory that
+	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
+	harnessWaiting atomic.Pointer[harnessPendingSample]
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
@@ -1100,6 +1112,8 @@ type Engine struct {
 	// usageEvery is Options.usageEvery, and usageSettled Options.usageSettled.
 	usageEvery   time.Duration
 	usageSettled func()
+	// collectorWait is Options.collectorWait.
+	collectorWait func(context.Context, time.Duration)
 	// resumeGate is Options.resumeGate.
 	resumeGate func(sandbox.TurnGate) sandbox.TurnGate
 	// controlHandler is Options.controlHandler.
@@ -1455,6 +1469,11 @@ type Options struct {
 	// sweepEvery is the seat host's placement cadence
 	// ([node.Config.SweepInterval]), zero for [seat.SweepInterval].
 	sweepEvery time.Duration
+
+	// collectorWait is how the object collector's loop waits between two of its
+	// turns ([collectorPoll]), nil for [sleep], so a case can see each turn end
+	// and ask for the next.
+	collectorWait func(context.Context, time.Duration)
 
 	// cacheDisk is what sizing the code cache reads of this node's disk in
 	// place of the disk itself ([Engine.cacheVolume]), nil for the disk, so a
@@ -1821,6 +1840,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mirrorSeams:         opts.mirrorSeams,
 		usageEvery:          opts.usageEvery,
 		usageSettled:        opts.usageSettled,
+		collectorWait:       opts.collectorWait,
 		resumeGate:          opts.resumeGate,
 		controlHandler:      opts.controlHandler,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),

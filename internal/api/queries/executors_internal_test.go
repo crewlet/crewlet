@@ -258,7 +258,7 @@ func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	t.Parallel()
 	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied},
 		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}}
-	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: sandbox.NewRunLeftOut(left)}
+	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: sandbox.NewRunLeftOut("op-1", left)}
 	sources := Sources{FleetTime: fleettime.New(nil, nil)}
 	got, err := json.Marshal(runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"])
 	if want := `{"files":[{"path":"a.md","why":"unapplied","size":null},` +

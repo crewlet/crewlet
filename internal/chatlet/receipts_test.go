@@ -279,8 +279,9 @@ func sameReach(a, b *chatlet.Reach) bool {
 // A RECEIPT SAYS A SEAT'S RUNNING TURN TOOK ITS MESSAGE, AND AN ANSWER STILL
 // LANDS OVER IT. The engine's take of a person's message ([chatlet.OpTake]) is
 // on the receipt its sender reads: one its sender stopped counts as settled,
-// one joined still waits for its answer, which then reads in Answered alone. The first take stands, a take of a seat
-// the message keeps no receipt for is refused, and only the engine records one.
+// one joined still waits for its answer, which then reads in Answered alone. The
+// first take stands, a take of a seat the message keeps no receipt for is
+// refused, and only the engine records one.
 //
 // Mutation: drop applyTake's update, read takes nowhere beside the page, or
 // count a joined take as settled, and this goes red.

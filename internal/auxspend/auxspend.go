@@ -7,10 +7,10 @@
 // # Why the record is separate from the counter
 //
 // Every auxiliary completion — a busy seat's intake, the provider park's
-// probe, the Advisor's model pass, a person's Dashboard Assistant — is charged
-// to the fleet's token counters, and until this package none reached an event, so
-// every spend figure folded from events understated the counters by exactly
-// that. The record is made at the same ONE SEAM the charge is, and
+// probe, the Advisor's model pass, a person's Dashboard Assistant — is
+// charged to the fleet's token counters, and until this package none reached
+// an event, so every spend figure folded from events understated the counters
+// by exactly that. The record is made at the same ONE SEAM the charge is, and
 // independently of it: the counter exists only where a coordination store
 // does and only for a scope a budget can name, and a figure a person reads
 // must not depend on either. A call with no counter is still recorded; a call
@@ -29,27 +29,28 @@
 // # A call is charged through the meter its caller hands it
 //
 // A [Use] may carry a BUDGET METER ([Budget]) — a person's assistant turn its
-// own — and the seam charges the call through it
-// rather than through the bare counter. An auxiliary call is post-charged — its
-// size is known only from its answer, and by then there is nothing left for a
-// verdict to stop — but the next call on that meter does have something to
-// stop, and it asks the meter first whether a refusal is certain. A meter that
-// heard only its own rounds' answers never learned of the window an auxiliary
-// call filled, so that round was sent, billed by the vendor and then refused.
-// And the seam asks the meter before the auxiliary call too ([Budget.Held]):
-// once the window is full the call is refused like any round, so it is not made.
+// own — and the seam charges the call through it rather than through the bare
+// counter. An auxiliary call is post-charged — its size is known only from
+// its answer, and by then there is nothing left for a verdict to stop — but
+// the next call on that meter does have something to stop, and it asks the
+// meter first whether a refusal is certain. A meter that heard only its own
+// rounds' answers never learned of the window an auxiliary call filled, so
+// that round was sent, billed by the vendor and then refused. And the seam
+// asks the meter before the auxiliary call too ([Budget.Held]): once the
+// window is full the call is refused like any round, so it is not made.
 //
 // # One record per key per flush
 //
 // A [Ledger] holds a bucket per (stage, seat or person, turn, purpose, model,
 // provider entry, company day) and publishes each as one record when it
-// flushes — every [coalesce.FlushInterval], and at the node's stop. An Advisor pass of seventy
-// calls is one record. The DAY IS IN THE KEY, so a bucket closes at midnight on the company's
-// clock rather than straddling it, and the record is stamped with its last
-// call's instant — the day the counters charged it in — however late its flush
-// ran. The fold, the flush, the backlog and the stop are internal/coalesce's,
-// which the reads of unit repositories are recorded by too: this package says
-// only what a record of spend is.
+// flushes — every [coalesce.FlushInterval], and at the node's stop. An
+// Advisor pass of seventy calls is one record. The DAY IS IN THE KEY, so a
+// bucket closes at midnight on the company's clock rather than straddling it,
+// and the record is stamped with its last call's instant — the day the
+// counters charged it in — however late its flush ran. The fold, the flush,
+// the backlog and the stop are internal/coalesce's, which the reads of unit
+// repositories are recorded by too: this package says only what a record of
+// spend is.
 //
 // The stop is ordered after every producer of auxiliary calls and before the
 // custody flush and the stream close, so no late call is recorded into a

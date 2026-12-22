@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
@@ -23,7 +25,10 @@ import (
 )
 
 // migrationSource names a fixed set of objects.
-type migrationSource struct{ refs []objstore.Reference }
+type migrationSource struct {
+	refs    []objstore.Reference
+	copying func() // run as the pass begins its walk, or nil
+}
 
 func (*migrationSource) Name() string { return "tracker" }
 
@@ -41,6 +46,9 @@ func (*migrationSource) Required(statelog.Position) []objstore.Walk { return nil
 
 // Moved is one walk handing every reference on its first page.
 func (s *migrationSource) Moved(statelog.Position) []objstore.Walk {
+	if s.copying != nil {
+		s.copying()
+	}
 	return []objstore.Walk{&migrationWalk{refs: s.refs}}
 }
 
@@ -362,4 +370,195 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 		t.Fatalf("a Gitlet node at nats' floors, %d bytes, judged for the bucket: %v, want its background's "+
 			"floor refused", hi, err)
 	}
+}
+
+// sealingBackend is the broker's bucket as a final pass seals it.
+type sealingBackend struct {
+	*memobj.Backend
+	seal func()
+}
+
+func (s sealingBackend) Seal(context.Context) error { s.seal(); return nil }
+
+// waitingDatabase stores a database in e's store and files the harness memory
+// of seat that names it, answering its key.
+func waitingDatabase(t *testing.T, e *Engine, fleet *coordmemory.Fleet, seat string) objstore.Key {
+	t.Helper()
+	o, err := e.objects.store.Put(t.Context(), strings.NewReader("what "+seat+" learned"), 1<<10, objstore.PutMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := fleet.CreateHarnessPending(t.Context(), coord.HarnessPending{
+		HarnessPendingHead: coord.HarnessPendingHead{
+			ID: coord.HarnessPendingID{Handle: seat, Harness: "codex", TakenAt: time.Now(), OpID: "op-1"},
+			V:  coord.HarnessPendingVersion, Turn: "turn-1", Launch: "launch-1", Changes: 1,
+			Databases: []coord.HarnessPendingDatabase{{Path: "memories.sqlite", Digest: strings.Repeat("a", 64),
+				Size: 17, Object: o.Key}}}, Body: []byte("sealed")})
+	if err != nil || !created {
+		t.Fatalf("file what %s learned = (%v, %v), want filed", seat, created, err)
+	}
+	return o.Key
+}
+
+// A DATABASE THAT WAITS MOVES WITH THE FLEET, one filed while the final pass
+// copied among them: no row names it yet, and the row that will is written
+// against the store the fleet moved to.
+//
+// Mutations, each red: leave what waits out of the pass; read it before the
+// bucket is sealed alone.
+func TestAFinalPassMovesTheDatabasesThatWait(t *testing.T) {
+	t.Parallel()
+	e, fleet, src, objects, srv := migrationNode(t, statelog.ModeMaintenance)
+	keys := []objstore.Key{waitingDatabase(t, e, fleet, "ada")}
+	e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
+		keys = append(keys, waitingDatabase(t, e, fleet, "bo"))
+	}}
+	report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+	if err != nil || !final.Moved || !final.Sealed || final.Pass.Waiting.Copied != 2 {
+		t.Fatalf("the final pass = %+v, %v; want the fleet moved and both waiting databases copied", final, err)
+	}
+	held := srv.Keys()
+	for _, key := range keys {
+		if !slices.ContainsFunc(held, func(name string) bool { return strings.HasSuffix(name, key.Name()) }) {
+			t.Errorf("the bucket holds %v, want the waiting database %s among them", held, key)
+		}
+	}
+}
+
+// AN UNREAD LIST OF WHAT WAITS MOVES NOTHING. Before the bucket is sealed the
+// fleet goes on as it was; behind the seal the refusal says that it is sealed
+// and what to do, since a node started on it stores nothing.
+//
+// Mutations, each red: take the failed listing as nothing waiting; leave the
+// sealed bucket out of the second refusal.
+func TestAFinalPassThatCannotReadWhatWaitsMovesNothing(t *testing.T) {
+	t.Parallel()
+	for _, sealed := range []bool{false, true} {
+		e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
+		silence := func() { e.backends.Fleet = silentPending{coordinationStore: fleet} }
+		if !sealed {
+			silence()
+		}
+		e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: silence}
+		report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+		final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+		if !errors.Is(err, coord.ErrUnavailable) || final.Moved || final.Sealed != sealed {
+			t.Fatalf("with the list unread (behind the seal: %v) the final pass = %+v, %v; want it failed and "+
+				"nothing moved", sealed, final, err)
+		}
+		if strings.Contains(err.Error(), "run the final pass again") != sealed {
+			t.Errorf("with the bucket sealed %v the pass answered %q", sealed, err)
+		}
+		if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+			t.Fatalf("a failed final pass moved the fleet to %q", got)
+		}
+	}
+}
+
+// A FINAL PASS WAITS FOR EVERY PROCESS THAT MAY STILL STORE A FILE: one running
+// seats, which on a node without data holds no admission, one that stopped and
+// still keeps what its runs left, whose taker lease outlives its presence, and one
+// admitted to publish. A process that is up and holds no seat is a maintenance
+// node's, its taker lease included. A SEAL IS NEVER UNDONE, so one that began
+// while the pass copied is refused with nothing sealed; one that began in the
+// moment of the seal, behind it and before the fleet moves.
+//
+// Mutations, each red: drop either lease from the question; count a present
+// process's taker lease; ask only ahead of the seal, or only behind it; ask
+// there of the leases alone.
+func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
+	t.Parallel()
+	seat := uuid.New()
+	for _, tc := range []struct {
+		name      string
+		resources []string
+		admitted  bool
+		copying   bool // it begins as the pass copies
+		sealing   bool // it begins as the store is sealed
+		refused   bool
+	}{
+		{name: "a node running seats", refused: true,
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
+		{name: "a process that is stopping", refused: true, resources: []string{coord.TakerResource("leaf-a:1")}},
+		{name: "a node running seats that began while the pass copied", copying: true, refused: true,
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
+		{name: "a node running seats that began at the seal", sealing: true, refused: true,
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
+		{name: "a data node admitted while the pass copied", copying: true, admitted: true, refused: true},
+		{name: "a data node admitted at the seal", sealing: true, admitted: true, refused: true},
+		{name: "a maintenance node", resources: []string{coord.NodeResource("leaf-a"), coord.TakerResource("leaf-a:1")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
+			begin := func() {
+				for _, resource := range tc.resources {
+					lease, _, err := e.backends.Coord.TryAcquire(t.Context(), resource,
+						coord.AcquireOptions{Owner: "leaf-a:1", TTL: time.Minute, Ungated: true})
+					if err != nil || lease == nil {
+						t.Errorf("hold %s = (%v, %v), want it held", resource, lease, err)
+					}
+				}
+				if tc.admitted {
+					if err := fleet.PutAdmission(t.Context(), coord.Admission{NodeID: "leaf-a",
+						Incarnation: "leaf-a:1"}); err != nil {
+						t.Errorf("admit leaf-a: %v", err)
+					}
+				}
+			}
+			switch {
+			case tc.copying:
+				src.copying = begin
+			case !tc.sealing:
+				begin()
+			}
+			sealed := false
+			e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
+				if sealed = true; tc.sealing {
+					begin()
+				}
+			}}
+			report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+			final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+			if !tc.refused {
+				if err != nil || !final.Moved {
+					t.Fatalf("the final pass = %+v, %v; want the fleet moved", final, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "leaf-a") ||
+				final.Moved || final.Sealed != tc.sealing || sealed != tc.sealing {
+				t.Fatalf("the final pass = %+v, %v, sealed %t; want it refused naming leaf-a, sealed only where "+
+					"it began at the seal", final, err, sealed)
+			}
+			if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+				t.Fatalf("a refused final pass moved the fleet to %q", got)
+			}
+		})
+	}
+}
+
+// A PASS REFUSED FOR A RECORD THAT DOES NOT READ SAYS WHAT ENDS IT: no node in
+// maintenance mode removes one, so waiting there never does. Mutation: hand back
+// the listing's own error.
+func TestAPassRefusedForAnUnreadRecordSaysWhatEndsIt(t *testing.T) {
+	t.Parallel()
+	e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
+	e.backends.Fleet = damagedQueue{fleet}
+	e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() { t.Error("it sealed the store") }}
+	report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+	if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "harness_pending.ada.damaged") ||
+		!strings.Contains(err.Error(), "start one with `crewlet run`") || final.Moved {
+		t.Errorf("the final pass = %+v, %v; want it refused naming the record and the way out", final, err)
+	}
+}
+
+// damagedQueue holds one waiting record that does not read.
+type damagedQueue struct{ *memoryFleet }
+
+func (damagedQueue) HarnessPendingHeads(context.Context) ([]coord.HarnessPendingHead, error) {
+	return coord.HarnessPendingListing{Unread: []coord.UnreadHarnessPending{{Key: "harness_pending.ada.damaged",
+		Err: errors.New("the head under harness_pending.ada.damaged does not read")}}}.Whole()
 }

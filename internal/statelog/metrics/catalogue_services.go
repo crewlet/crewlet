@@ -185,16 +185,16 @@ func serviceInstruments() []Instrument {
 				"wake to the run, `refused` when the run's record took no " +
 				"more, and `left_queued` when it waits on the inbox; and " +
 				"below the seat's cap, `waited` for each " +
-				"wake set aside until the run it relates to leaves, or by a " +
+				"wake set aside behind the run it relates to, or by a " +
 				"seat that decides what it takes on (whatever else was counted " +
 				"of it, and again each time the seat weighs it and lets it wait), " +
 				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
-				"for a wake about the run's work, whoever wrote it, its " +
+				"for a comment on the run's work, whoever wrote it, its " +
 				"`conversation`, `work_item` or `wrote` (a " +
 				"record the run created or wrote); `lead` for a message a lead of " +
-				"the seat put to it about none of its runs' work; what kept a wake " +
-				"about its work from the run: `paused` while the seat or its " +
+				"the seat put to it about none of its runs' work; what kept such a " +
+				"comment from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
 				"for a wake waiting on a run other than " +

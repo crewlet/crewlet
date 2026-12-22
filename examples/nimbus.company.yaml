@@ -242,7 +242,8 @@ providers:
   # fleet:<key> runs each new turn on whichever member has room, so seats
   # spread across the plans instead of spending the first one first.  Every
   # company also has default-fleet, empty until written.  Members are entries
-  # of one model class on one harness.  See docs/concepts/llm-fleets.md.
+  # on one harness; list models any seat on the fleet may run on.  See
+  # docs/concepts/llm-fleets.md.
   # llm_fleets:
   #   claude-sonnet:
   #     name: Claude Sonnet

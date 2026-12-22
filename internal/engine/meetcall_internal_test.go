@@ -91,10 +91,9 @@ func (r *meetRig) reserved(handle string) int { return r.rt.coordinator.SeatCoun
 // participant is handle's place in meet id as the store holds it.
 func (r *meetRig) participant(t *testing.T, id uuid.UUID, handle string) meet.Participant {
 	t.Helper()
-	m, err := r.e.meets.Get(t.Context(), id)
-	if err != nil {
-		t.Fatalf("meets.Get %s: %v", id, err)
-	}
+	m := askStore(t, "meet "+id.String(), func(ctx context.Context) (meet.Meet, error) {
+		return r.e.meets.Get(ctx, id)
+	})
 	p, ok := m.Participant(handle)
 	if !ok {
 		t.Fatalf("%s is not in meet %s", handle, id)

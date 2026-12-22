@@ -198,8 +198,7 @@ jobs:
       # fetches and pins.yml moves.
       #
       # The cost: a new Node can turn CI red with no commit behind it. The fix
-      # is `lts/*`, here and in dependabot-dashboard.yml's `build` job together,
-      # since that job rebuilds the tree `dashboard gates` diffs.
+      # is `lts/*`, here.
       #
       # Here it runs the Playwright tree recipe's own suite (`make
       # playwright-tree-test`), against a stand-in registry on 127.0.0.1 with
@@ -290,8 +289,9 @@ jobs:
         run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
       - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/check-adr-numbers_test.sh
-      # The release commit's own suite (`make release-commit-test`), for the
-      # same reason: git history no Go test reaches, failing silently.
+      # The release commit's own suite (`make release-commit-test`), with
+      # scripts/check-kept-runtime.sh's cases, for the same reason: git history
+      # no Go test reaches, failing silently.
       - name: the release commit's own suite
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/release-commit_test.sh
@@ -309,6 +309,10 @@ jobs:
     timeout-minutes: 15 # APT_UPDATE 9.5 + slowest green 4.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit and its parents: the first is the main that "a kept
+          # contract is what main builds" compares with.
+          fetch-depth: 2
       # Node as every job runs it (`&setup-node`, in `build + vet`, says why
       # `latest`).
       - *setup-node
@@ -419,31 +423,41 @@ jobs:
       # reasoning; change the two together.
       - name: no commit carries the dashboard's build
         run: |
-          committed="$(git ls-files -- static/dashboard static/protocol ':(exclude)*/.gitignore')"
+          runtime="$(scripts/page-runtime.sh)"
+          committed="$(git ls-files -- static/dashboard static/protocol "$runtime" ':(exclude)*/.gitignore')"
           if [ -n "$committed" ]; then
             echo "::error::the dashboard's build is committed, and no commit on main carries it."
             echo "$committed" | head -5
             echo "Run:"
-            echo "  git rm -rq --cached -- static/dashboard static/protocol && git add -- static/dashboard/.gitignore static/protocol/.gitignore"
+            echo "  git rm -rq --cached --ignore-unmatch -- static/dashboard static/protocol $runtime && git add -- static/dashboard/.gitignore static/protocol/.gitignore"
             exit 1
           fi
       - name: the committed artifact tree is what this source builds
         run: |
           npm --prefix dashboard run build
-          untracked="$(git ls-files --others -- static/artifacts)"
+          runtime="$(scripts/page-runtime.sh)"
+          untracked="$(git ls-files --others -- static/artifacts ":(exclude)$runtime")"
           if ! git diff --exit-code -- static/artifacts static/dashboard static/protocol || [ -n "$untracked" ]; then
             echo "::error::static/artifacts or a build tree's .gitignore is not what dashboard/ builds."
             echo "What a rebuild changed or wrote that the commit does not carry:"
             git status --porcelain --untracked-files=all --ignored=matching \
-              -- static/artifacts static/dashboard/.gitignore static/protocol/.gitignore | grep -v '^. ' || true
+              -- static/artifacts ":(exclude)$runtime" static/dashboard/.gitignore static/protocol/.gitignore | grep -v '^. ' || true
             echo "Run:"
             echo "  make dashboard && git add -A -- static/artifacts static/dashboard static/protocol"
             exit 1
           fi
+      # HEAD^1 IS MAIN: on a pull request the one this run merges with, on a
+      # push the one before the merge. Never the event's `base.sha`, which can
+      # be older and build other bytes. A push runs it too, because main can
+      # move between a pull request's green run and its merge. It builds only
+      # where the commit moves the contract.
+      - name: a kept contract is what main builds
+        run: scripts/check-kept-runtime.sh HEAD^1 sh -c 'cd dashboard && npm ci && npm run build'
 
   # THE DASHBOARD BUILD THE SUITE READS, made once and handed to every test
-  # leg: internal/api serves and crawls the real shell, and internal/e2e
-  # replays frames through the protocol module. Its own job rather than a step
+  # leg: internal/api serves and crawls the real shell, internal/e2e replays
+  # frames through the protocol module, and internal/artifactrender and the
+  # dashboard's own suite run the page runtime. Its own job rather than a step
   # of the gates above, which install a browser and run the layout suites
   # first; this is npm ci and the build alone, so the legs wait on little. A
   # leg downloads it over its checkout, newer than every source, so the
@@ -467,12 +481,13 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dashboard-build
-          # Both trees under static/, so the artifact's root is static/ and a
-          # leg downloads it there. Hidden files too: the embed is `all:`. Kept
+          # All under static/, so the artifact's root is static/ and a leg
+          # downloads it there. Hidden files too: the embed is `all:`. Kept
           # and overwritten as `test-plan` is, for a leg re-run alone.
           path: |
             static/dashboard
             static/protocol
+            static/artifacts/runtime
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -481,7 +496,7 @@ jobs:
       # with months of room (internal/api, treeBudget), so nothing else says a
       # change grew it. Against main's newest run that published its size, found
       # as `test plan` finds main's timings. It reports and NEVER FAILS THE JOB,
-      # which every race and e2e leg needs: hence both steps' continue-on-error.
+      # which every test leg needs: hence both steps' continue-on-error.
       - name: say how far the dashboard's size moved from main's
         continue-on-error: true
         env:
@@ -517,7 +532,7 @@ jobs:
   # line, so the suite ends with the Go shards.
   dashboard-unit:
     name: dashboard unit ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: plan
+    needs: [plan, dashboard-build]
     runs-on: *linux
     timeout-minutes: 30 # slowest green 13.7
     strategy:
@@ -526,6 +541,12 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.dashboard) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &dashboard-download
+        name: the dashboard build this run made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dashboard-build
+          path: static
       - *setup-node
       - *npm-locate
       - *npm-restore
@@ -705,12 +726,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.race) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - &dashboard-download
-        name: the dashboard build this run made
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dashboard-build
-          path: static
+      - *dashboard-download
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -1246,9 +1262,8 @@ jobs:
             golangci-lint-${{ runner.os }}-
       # `latest`, deliberately, as are the repository's other floating versions,
       # each for the reason at its line: `node-version: latest` (`&setup-node`
-      # here, which every job running node aliases, and
-      # dependabot-dashboard.yml's `build` job) and goreleaser's `~> v2` (the
-      # release, release-check and main-image workflows).
+      # here, which every job running node aliases) and goreleaser's `~> v2`
+      # (the release, release-check and main-image workflows).
       #
       # Here, because Dependabot bumps the action's ref but never a `with:`
       # input, so a pinned linter would be a version nothing moves. The cost is
@@ -1256,7 +1271,7 @@ jobs:
       # module whose `go` line is newer than the Go it was built with, so run
       # `make lint` with the newest release to match CI. The analysis cache is
       # the one restored above (`skip-cache`).
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: latest
           skip-cache: true

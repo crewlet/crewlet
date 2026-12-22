@@ -72,6 +72,9 @@ type wakeSealBody struct {
 	At           time.Time          `json:"at"`
 	Owes         string             `json:"owes"`
 	Seen         string             `json:"seen"`
+	Title        string             `json:"title" untrusted:"name"`
+	On           string             `json:"on" untrusted:"name"`
+	Unplaced     bool               `json:"unplaced"`
 	Text         string             `json:"text" untrusted:"fence"`
 	Cut          int                `json:"cut"`
 	Relation     steer.Relation     `json:"relation"`
@@ -91,10 +94,10 @@ type wakeSealBody struct {
 var errNoWakeSeal = errors.New("engine: these run steers hold no seal for a wake")
 
 // sealWake is w as a run's record holds it for job, sealed to turnID, job and
-// w's id ([sandbox.SealedWake]): its words held to [steer.MaxWakeRunes], and
-// halved again until the seal fits one wake item ([sandbox.MaxWakeItemBytes]),
-// every character cut counted in what the run is told is left out
-// ([steer.Wake.Cut]).
+// w's id, and measured as the run is shown it ([wakeUnits]): its words held to
+// [steer.MaxWakeRunes], and halved again until it fits one wake item both ways
+// ([sandbox.MaxWakeItemBytes], [maxWakeItemUnits]), every character cut counted in
+// what the run is told is left out ([steer.Wake.Cut]).
 func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.SealedWake, err error) {
 	defer origin.Stamp(&err)
 	if s.wake == nil {
@@ -108,11 +111,13 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 		w.Cut, runes = w.Cut+over, runes[:steer.MaxWakeRunes]
 	}
 	for {
+		w.Text = string(runes)
 		body, marshalErr := json.Marshal(wakeSealBody{
 			TurnID: turnID, Job: job, ID: w.ID, Triggers: w.Triggers, Keys: w.Keys, By: w.By,
 			ByKind: string(w.ByKind), WorkingFor: w.WorkingFor, Conversation: w.Conversation,
 			Partition: w.Partition, Label: w.Label, OwesAnswer: w.OwesAnswer, At: w.At.UTC(),
-			Owes: w.Owes, Seen: w.Seen, Text: string(runes), Cut: w.Cut, Relation: w.Relation,
+			Owes: w.Owes, Seen: w.Seen, Title: w.Title, On: w.On, Unplaced: w.Unplaced, Text: w.Text,
+			Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
 			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq,
@@ -121,9 +126,9 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
 				marshalErr)
 		}
-		sealed := s.wake.signer.Seal(body)
-		if len(sealed) <= sandbox.MaxWakeItemBytes || len(runes) == 0 {
-			return sandbox.SealedWake{ID: w.ID, Sealed: sealed}, nil
+		sealed, units := s.wake.signer.Seal(body), wakeUnits(w)
+		if len(sealed) <= sandbox.MaxWakeItemBytes && units <= maxWakeItemUnits || len(runes) == 0 {
+			return sandbox.SealedWake{ID: w.ID, Sealed: sealed, Units: units}, nil
 		}
 		keep := len(runes) / 2
 		w.Cut, runes = w.Cut+len(runes)-keep, runes[:keep]
@@ -167,7 +172,8 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 	return steer.Wake{ID: body.ID, Triggers: body.Triggers, Keys: body.Keys, By: body.By,
 		ByKind: iam.ActorKind(body.ByKind), WorkingFor: body.WorkingFor, Conversation: body.Conversation,
 		Partition: body.Partition, Label: body.Label, OwesAnswer: body.OwesAnswer, At: body.At,
-		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut,
+		Owes: body.Owes, Seen: body.Seen, Title: body.Title, On: body.On, Unplaced: body.Unplaced,
+		Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
 		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq,
@@ -222,54 +228,78 @@ func (s *runSteers) fileWake(ctx context.Context, turnID, job string, w steer.Wa
 	if err != nil {
 		return err
 	}
-	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed})
+	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w)})
 	return err
+}
+
+// roomOfWake is what of a run's room w may fill: a meet's message its meet's,
+// whoever said it, and else the kept part for the requester's and a lead's.
+func roomOfWake(w steer.Wake) sandbox.WakeRoom {
+	switch {
+	case w.InAMeet():
+		return sandbox.RoomMeet
+	case redirects(w):
+		return sandbox.RoomKept
+	}
+	return sandbox.RoomShared
+}
+
+// redirects reports whether w is the word of whom its run works for or of who
+// leads its seat, which is shown before anybody else's.
+func redirects(w steer.Wake) bool {
+	return w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead
 }
 
 // maxWakeItemUnits is the most UTF-16 units one wake item's message may take
 // ([wakeItemMessage]): the engine's one item bound ([maxLateItemUnits]), so a
-// note and a wake always share one answer.
+// note and a wake always share one answer, and what the store holds an item to
+// as it files one, which the line below it checks as it compiles.
 const maxWakeItemUnits = maxLateItemUnits
+
+var _ = [1]struct{}{}[maxWakeItemUnits-sandbox.MaxWakeItemUnits]
+
+// wakeUnits is how long w is as the run's model is shown it, the longer of the
+// two ways its heading places it: in the turn's conversation, or another.
+func wakeUnits(w steer.Wake) int {
+	b := provenance.NewBoundary()
+	return max(executor.UTF16Len(prompts.WakeMessage(w, b, w.Conversation)),
+		executor.UTF16Len(prompts.WakeMessage(w, b, "")))
+}
 
 // wakeItemMessage is the wakes of one item as the inbox hands them to the
 // model of the job they are for, oldest first ([prompts.WakeMessage]), under b
-// and naming conversation as the turn's: within [maxWakeItemUnits], the newest
-// kept whole and the older left out, counted ([prompts.WakesLeftOut]); and the
-// newest alone, where even it is past that, with its words halved until it
-// fits, every character cut counted in its line ([steer.Wake.Cut]).
+// and naming conversation as the turn's. EVERY ONE IS SHOWN, since the read of
+// the item claims every one: the store files no more on it than fit
+// [maxWakeItemUnits], and were one ever past that, the longest words are halved
+// until it fits, a requester's or a lead's last ([redirects]), every character
+// cut counted in its line ([steer.Wake.Cut]).
 func wakeItemMessage(wakes []steer.Wake, b provenance.Boundary, conversation string) string {
-	if len(wakes) == 0 {
-		return ""
-	}
-	rendered := make([]string, len(wakes))
-	for i, w := range wakes {
-		rendered[i] = prompts.WakeMessage(w, b, conversation)
-	}
-	kept := rendered
-	for len(kept) > 1 && executor.UTF16Len(joinedWakes(kept, len(rendered)-len(kept))) > maxWakeItemUnits {
-		kept = kept[1:]
-	}
-	left := len(rendered) - len(kept)
-	text := joinedWakes(kept, left)
-	newest := wakes[len(wakes)-1]
-	for executor.UTF16Len(text) > maxWakeItemUnits && newest.Text != "" {
-		runes := []rune(newest.Text)
+	wakes = slices.Clone(wakes)
+	for {
+		shown, longest := make([]string, len(wakes)), -1
+		for i, w := range wakes {
+			shown[i] = prompts.WakeMessage(w, b, conversation)
+			if w.Text != "" && (longest < 0 || shortensFirst(w, wakes[longest])) {
+				longest = i
+			}
+		}
+		text := strings.Join(shown, "\n\n")
+		if executor.UTF16Len(text) <= maxWakeItemUnits || longest < 0 {
+			return text
+		}
+		w, runes := &wakes[longest], []rune(wakes[longest].Text)
 		keep := len(runes) / 2
-		newest.Cut, newest.Text = newest.Cut+len(runes)-keep, string(runes[:keep])
-		text = joinedWakes([]string{prompts.WakeMessage(newest, b, conversation)}, left)
+		w.Cut, w.Text = w.Cut+len(runes)-keep, string(runes[:keep])
 	}
-	return text
 }
 
-// joinedWakes is the messages kept of one item as its one message, closed by
-// how many earlier ones it leaves out: after the last, so the item still opens
-// with a wake's heading, which the session reader tells it by.
-func joinedWakes(kept []string, left int) string {
-	text := strings.Join(kept, "\n\n")
-	if left > 0 {
-		text += "\n\n" + prompts.WakesLeftOut(left)
+// shortensFirst reports whether a's words are cut before b's
+// ([wakeItemMessage]).
+func shortensFirst(a, b steer.Wake) bool {
+	if redirects(a) != redirects(b) {
+		return redirects(b)
 	}
-	return text
+	return len(a.Text) > len(b.Text)
 }
 
 // wakesHanded is how many wakes of each wake item of candidates their reader

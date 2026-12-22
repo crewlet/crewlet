@@ -333,15 +333,16 @@ func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // prompts, because a line comment reaches a seat through several of them —
 // a mention, a fan-out — and "somebody said this about your code" without
 // saying which code is a message the recipient has to go and reconstruct.
+// QUOTED: whoever named the file chose it, and it stands outside the fence.
 func diffLocation(n notify.Inbound) string {
 	path := n.Metadata["path"]
 	if path == "" {
 		return ""
 	}
 	if line := n.Metadata["line"]; line != "" {
-		return path + ":" + line
+		path += ":" + line
 	}
-	return path
+	return provenance.Place(n.Fence, path)
 }
 
 // writeRef renders the item reference and its link.

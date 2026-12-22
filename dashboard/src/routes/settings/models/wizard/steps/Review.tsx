@@ -32,7 +32,7 @@ import type { Fleet } from "~/protocol/fleets.ts";
 import { HarnessMark, MARK_SIZE } from "../../HarnessMark.tsx";
 import type { ModelsData } from "../../data.ts";
 import { JOB_WORDS, seatName } from "../../places.ts";
-import { RUN_IN } from "../../words.ts";
+import { RUN_IN, product } from "../../words.ts";
 import {
   CLOUD_FIELDS,
   STEP_LABELS,
@@ -51,7 +51,7 @@ import { methodWords } from "./SignInStep.tsx";
 import { Waiting } from "../../Waiting.tsx";
 import { webToolsWords } from "./LimitsStep.tsx";
 import { seatChangesOf } from "../uses.ts";
-import { classOf, classPair } from "../../fleets/data.ts";
+import { memberModels } from "../../fleets/data.ts";
 import { ConfigWarnings } from "~/components/ConfigWarnings.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { catalogueOf, nameIn } from "../../modelNames.ts";
@@ -82,13 +82,31 @@ export function defaultFleetOf(data: Pick<ModelsData, "fleets">): Fleet | null {
   return data.fleets?.fleets.find((f) => f.is_default) ?? null;
 }
 
-/** Whether a model fits a fleet: any class joins one with no member, else its class and harness. */
-export function fitsFleet(
-  fleet: Pick<Fleet, "members" | "class" | "harness">,
+/** Whether a model can join a fleet: any joins one with no member, else one on its harness. */
+const fitsFleet = (fleet: Pick<Fleet, "members" | "harness">, draft: Pick<Draft, "harness">) =>
+  fleet.members.length === 0 || fleet.harness === draft.harness;
+
+/** Whether a fleet runs the very model a draft names. */
+const runsAlready = (
+  fleet: Pick<Fleet, "members">,
+  models: ModelsData["models"],
   draft: Pick<Draft, "harness" | "provider" | "model">,
+) => memberModels(fleet, models).some((m) => m.model === modelId(draft));
+
+/**
+ * Whether an added model joins the default fleet: as the reader `chose`, where
+ * it fits. Until they choose, it does where the fleet has no member yet or runs
+ * this very model. ANOTHER MODEL WAITS FOR ITS TICK: every seat on the fleet
+ * could then run on it, and that is the reader's to decide.
+ */
+export function joinsFleet(
+  fleet: Pick<Fleet, "members" | "harness">,
+  models: ModelsData["models"],
+  draft: Pick<Draft, "harness" | "provider" | "model">,
+  chose: boolean | null,
 ): boolean {
-  if (fleet.members.length === 0) return true;
-  return fleet.class === classOf(modelId(draft)) && fleet.harness === draft.harness;
+  if (!fitsFleet(fleet, draft)) return false;
+  return chose ?? (fleet.members.length === 0 || runsAlready(fleet, models, draft));
 }
 
 /** The other models a change leaves with no use at all. */
@@ -119,7 +137,7 @@ export function Review({
   check,
   saving = false,
   testRow,
-  toDefault,
+  joining,
   first = false,
   onToDefault,
   onGo,
@@ -138,8 +156,8 @@ export function Review({
   saving?: SaveStage | false;
   /** The Test call row: its words and, where it has not passed, the way to run it. */
   testRow: ReactNode;
-  /** Whether an added model joins the default fleet where it fits: null until the reader chooses. */
-  toDefault: boolean | null;
+  /** Whether an added model joins the default fleet (`joinsFleet`). */
+  joining: boolean;
   /** A company's first model, which joins the default fleet with its seats and helpers on it. */
   first?: boolean;
   onToDefault: (on: boolean) => void;
@@ -175,13 +193,20 @@ export function Review({
   const named = asked ? nameIn(listing.data, id) : null;
   const home = editing ? null : defaultFleetOf(data);
   const fits = !!home && fitsFleet(home, draft);
-  const tier = classOf(id) || "another class";
-  const pair = home
-    ? classPair(
-        { class: tier, harness: draft.harness },
-        { class: home.class, harness: home.harness },
-      )
-    : [tier, ""];
+  /** What joining the default fleet means for the seats on it, by the models it runs today. */
+  const joinWords = (fleet: Fleet): string => {
+    const its = named ?? (id || "this model");
+    if (!fits)
+      return `It runs on ${product(draft.harness)}; ${fleet.name} runs on ${product(fleet.harness)}, and a fleet keeps one harness.`;
+    if (first)
+      return `A company's first model joins ${fleet.name}, where its seats and helpers run.`;
+    if (fleet.members.length === 0)
+      return `${fleet.name} has no members yet: this model is its first.`;
+    if (runsAlready(fleet, data.models, draft))
+      return `${fleet.name} runs ${its} already. Seats on the default fleet can run on this one too.`;
+    const runs = [...new Set(memberModels(fleet, data.models).map((m) => m.modelName))];
+    return `${fleet.name} runs ${listed(runs) || "other models"}. Tick this to let seats on the default fleet run on ${its} too.`;
+  };
 
   return (
     <div className="models-stack">
@@ -212,16 +237,8 @@ export function Review({
         <Checkbox
           framed
           label={`Add to ${home.name}, the default fleet`}
-          description={
-            !fits
-              ? `It runs ${pair[0]}; every member of ${home.name} runs ${pair[1]}, and a fleet keeps one class.`
-              : first
-                ? `A company's first model joins ${home.name}, where its seats and helpers run.`
-                : home.members.length === 0
-                  ? `${home.name} has no members yet: this model sets the class it runs.`
-                  : `It runs ${tier}, as every member of ${home.name} does. Seats on the default fleet can run on it.`
-          }
-          checked={fits && (first || (toDefault ?? true))}
+          description={joinWords(home)}
+          checked={joining}
           disabled={!fits || first}
           onCheckedChange={onToDefault}
         />

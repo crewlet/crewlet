@@ -8,8 +8,10 @@
 #
 # Why a tag needs the build in its own commit: `go install …@<tag>` builds the
 # module's tree at the tag, and package static embeds whatever static/dashboard
-# holds there. Main does not commit it (a committed build is rewritten by every
-# pull request that touches the dashboard), so the tag's commit carries it. Why
+# and static/artifacts hold there. Main does not commit the build (a committed
+# one is rewritten by every pull request that touches the dashboard), so the
+# tag's commit carries it: static/dashboard, static/protocol and the one page
+# runtime page-runtime.sh names, never the rest of static/artifacts. Why
 # B stays in main's history rather than off it: `git tag --merged` (the shipped
 # check), Go's pseudo-versions (a later main commit names its newest ancestor
 # tag) and `git describe` all read ancestry.
@@ -56,7 +58,8 @@ grep -qxF -- "$c" <<<"$(git rev-list --first-parent "$main")" ||
 	die "the checked-out commit $c is not one $main has stood at: a release is cut from main's own line, never from inside a pull request."
 [ -z "$(git status --porcelain --untracked-files=no)" ] ||
 	die "the checkout has changes to tracked files; check out the commit clean, then build."
-for built in static/dashboard/index.html static/protocol/protocol.js; do
+runtime="$("$(dirname "${BASH_SOURCE[0]}")/page-runtime.sh" "$c")"
+for built in static/dashboard/index.html static/protocol/protocol.js "$runtime/runtime.js"; do
 	[ -f "$built" ] || die "no $built: build the dashboard first." "run:  make dashboard"
 done
 name="$(git config user.name)" email="$(git config user.email)"
@@ -65,10 +68,10 @@ name="$(git config user.name)" email="$(git config user.email)"
 
 # Both commits through commit-tree, so neither the checkout's branch nor HEAD
 # moves: the index takes the build only long enough to write B's tree.
-git add --force -- static/dashboard static/protocol
+git add --force -- static/dashboard static/protocol "$runtime"
 tree="$(git write-tree)"
 git read-tree HEAD
-for built in static/dashboard/index.html static/protocol/protocol.js; do
+for built in static/dashboard/index.html static/protocol/protocol.js "$runtime/runtime.js"; do
 	git cat-file -e "$tree:$built" 2>/dev/null ||
 		die "the commit would not hold $built: check that git adds the build (git check-ignore -v)."
 done

@@ -41,6 +41,8 @@ func processOf(kinfo *unix.KinfoProc) Process {
 		Parent: int(kinfo.Eproc.Ppid),
 		Group:  int(kinfo.Eproc.Pgid),
 		Zombie: kinfo.Proc.P_stat == sZomb,
+
+		Program: unix.ByteSliceToString(kinfo.Proc.P_comm[:]),
 	}
 }
 

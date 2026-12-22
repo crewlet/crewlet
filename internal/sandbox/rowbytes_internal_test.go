@@ -697,7 +697,7 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	// AND THE TURN'S WAKE ITEMS, as many as the row holds ([MaxTurnWakes]): each
 	// of [MaxItemWakes] wakes under the widest id, sealed at an even share of
-	// [MaxWakeItemBytes], for a job, under the widest item id ([wakeItemID]),
+	// [MaxWakeItemBytes] and as long as one answer shows, for a job, under the widest item id ([wakeItemID]),
 	// served as often as a wake is ([MaxWakeServes]) and read, as every one a
 	// relaunch keeps is ([openNotes]), and each handed back by its job.
 	for range MaxTurnWakes {
@@ -705,7 +705,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
+				Units: MaxWakeItemUnits, At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -1920,7 +1920,8 @@ func worstMemoryAuthors() executorkeep.AuthorLedger {
 
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
 // are named, each path at its bound in the byte that escapes the most, the
-// longest reason, a store's size, and the count past them at its widest.
+// longest reason, a store's size, and the count past them at its widest, under an
+// operation's id at the most bytes one takes (statelog.MaxCallerOpIDBytes).
 func worstMemoryLeftOut() *RunLeftOut {
 	left := executorkeep.LeftOuts{More: math.MaxInt}
 	longest := slices.MaxFunc(executorkeep.LeftOutReasons, func(a, b executorkeep.LeftOutReason) int {
@@ -1930,7 +1931,7 @@ func worstMemoryLeftOut() *RunLeftOut {
 		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
 			Why: longest, Size: math.MaxInt64})
 	}
-	return NewRunLeftOut(left)
+	return NewRunLeftOut(strings.Repeat("o", 128), left)
 }
 
 // A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory

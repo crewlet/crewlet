@@ -158,20 +158,18 @@ func (h gitletHost) declare(t *testing.T, d codeDeclaration) {
 	if err := h.node.settle(h.node.put(d.company())); err != nil {
 		t.Fatalf("the company: %v", err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		status, body := h.node.get(t, "/gitlet/repos?read_level=linearizable")
-		var listing struct {
-			Repos []struct {
-				Name string `json:"name"`
-			} `json:"repos"`
-		}
-		if status == http.StatusOK && json.Unmarshal([]byte(body), &listing) == nil &&
-			len(listing.Repos) == len(declared) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the declared repositories were never listed: GET /gitlet/repos = %d %s", status, body)
-		}
+	if err := h.node.await("the declared repositories were never listed",
+		func(ctx context.Context) (bool, string) {
+			status, body := h.node.getWithin(ctx, t, "/gitlet/repos?read_level=linearizable")
+			var listing struct {
+				Repos []struct {
+					Name string `json:"name"`
+				} `json:"repos"`
+			}
+			return status == http.StatusOK && json.Unmarshal([]byte(body), &listing) == nil &&
+				len(listing.Repos) == len(declared), fmt.Sprintf("GET /gitlet/repos = %d %s", status, body)
+		}); err != nil {
+		t.Fatal(err)
 	}
 }
 

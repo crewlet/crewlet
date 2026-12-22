@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -115,7 +116,7 @@ func (b *Backend) Put(ctx context.Context, name string, r io.Reader, m objstore.
 	p.pub = pub
 	if err := p.run(putCtx, r, m); err != nil {
 		p.clean(context.WithoutCancel(ctx))
-		if full(err) {
+		if jsprovision.StreamFull(err) {
 			// THE RESERVATION IS SPENT: the stream refused a message past
 			// its ceiling, which is the bucket filling, never the broker
 			// failing, and the one refusal its caller can name to a person

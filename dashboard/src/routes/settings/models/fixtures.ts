@@ -234,7 +234,6 @@ export const DEFAULT_FLEET_EMPTY: Fleet = {
   key: "default-fleet",
   name: "default-fleet",
   is_default: true,
-  class: "",
   harness: "",
   strategy: "balanced",
   threshold_points: 5,

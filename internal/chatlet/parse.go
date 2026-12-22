@@ -376,8 +376,13 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		meta[MetaTruncated] = strconv.FormatBool(true)
 	}
 	room := roomLine(n)
+	var declared *types.NotificationComment
+	if record.Op == OpPost {
+		declared = &types.NotificationComment{}
+	}
 	return notify.Inbound{
-		Source: Source,
+		Comment: declared,
+		Source:  Source,
 		// THE RECORD'S OWN WORD for what happened — `post` or `edit` —
 		// rather than a change vocabulary of this parser's. It is the
 		// value the event store's source-event-type column carries, and

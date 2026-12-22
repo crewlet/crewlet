@@ -110,6 +110,8 @@
 // changed or deleted by another since, what was applied first stands and the
 // turn's change is named [LeftChangedMeanwhile], where a merge by entry holds
 // both. The turn applied first is over, so its loss would be named on no run.
+// A LATE capture's entries are held so too, each on its own, to what was done
+// since its filing ([MergeStanding]).
 //
 // FILES OF A TURN THAT HANG TOGETHER ARE JUDGED TOGETHER, so nothing goes with
 // the part left out (ADR-0211): where a file the turn changed was not kept,
@@ -177,8 +179,8 @@
 //
 // # A harness searches the seat's other sessions
 //
-// A harness that searches its own store (Hermes Agent's `session_search`)
-// finds there whatever the box holds. So a launch puts there, beside the
+// A harness that searches its own store (Hermes Agent's `session_search`, Qwen
+// Code's dream) finds there whatever the box holds. So a launch puts there, beside the
 // session the run continues, the heads of the seat's other conversations of
 // that harness, newest end first, within [SearchedMaxSessions] and
 // [SearchedPlainMaxBytes], each read twice as a continued session is. They are
@@ -187,6 +189,11 @@
 // prompt tells it it judges what of one person's material it passes to
 // another. A company that keeps no session hands none. A searched session is
 // read, never resumed, so it binds to no entry.
+//
+// QWEN CODE'S DREAM is handed only what no dream of the seat's was yet, and
+// nothing where it cannot start; its files leave the box with the run
+// (internal/sandbox/executor's qwendream.go). What follows on a store is
+// Hermes's.
 //
 // EACH IS BEST EFFORT: one past a bound, the launch's wait on their reads, or
 // what the box can take in is left out and named with why ([SearchedWhy]), on
@@ -202,7 +209,7 @@
 // no byte of what it deleted in the store's file. Its pack dumps the run's
 // lineage alone.
 //
-// THE HARNESS READS THEM UNFENCED, as its search hands them, where
+// EITHER HARNESS READS THEM UNFENCED, as its search hands them, where
 // read_session fences every word: an exception to ADR-0040 that ADR-0073's
 // amendment decides, naming what stands in for the fence.
 //
