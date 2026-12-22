@@ -336,7 +336,6 @@ func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := t.Context()
 			r, coordinator := besideRig(t)
 			asking, awaited := make(chan struct{}), make(chan struct{})
 			asked := decisionRun("request", "it asks for work of its own")
@@ -345,7 +344,7 @@ func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
 					close(asking)
 					<-awaited
 				}
-				foldPause(ctx, r.e, false)
+				foldPause(t.Context(), r.e, false)
 				runLeaves(t, r, coordinator)
 			}
 			newTriageRigFor(t, r, asked)
@@ -357,7 +356,7 @@ func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
 					route := r.e.seatRoute("swe")
 					route.mu.Lock()
 					defer route.mu.Unlock()
-					r.e.routeSeat(ctx, "swe", r.subject, r.group, route.memo)
+					r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route.memo)
 				})
 				<-asking
 				// The delivery reads each run's log, then waits for the router.
@@ -369,7 +368,7 @@ func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
 			if got := ran(); len(got) != 0 {
 				t.Fatalf("turns ran on %v, want none on a paused seat", got)
 			}
-			foldResume(ctx, r.e)
+			foldResume(t.Context(), r.e)
 			if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{ev.ID.String()}) {
 				t.Fatalf("once the seat was resumed turns ran on %v, want the message, once", got)
 			}
