@@ -37,7 +37,7 @@ type grokNestedInput struct {
 // context is not the main agent's, it hands each checkout cloned since the
 // last firing, once ([handNested]), as the hook's additional context
 // ([grokNestedContext]). Exit 0 whatever happened, as [runCodexNested].
-func runGrokNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runGrokNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	raw, err := io.ReadAll(io.LimitReader(stdin, grokInputBytes))
 	var in grokNestedInput
 	if err != nil || json.Unmarshal(raw, &in) != nil {
@@ -53,7 +53,7 @@ func runGrokNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr i
 		return exitDone
 	}
 	c.firing = grokFiring()
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

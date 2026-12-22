@@ -93,7 +93,7 @@ func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, firs
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(string) string { return "" }); err != nil {
+	if err = checkoutLaunch(t.Context(), config, r.work, strings.NewReader(""), &errs, func(string) string { return "" }); err != nil {
 		t.Fatalf("checkout-launch: %v\n%s", err, errs.String())
 	}
 	r.compose(t, config, args...)

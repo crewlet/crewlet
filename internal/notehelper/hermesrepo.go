@@ -253,7 +253,7 @@ func hermesPeek(path string) ([]string, error) {
 // rest waiting for a later firing, and prints what it hands
 // ([hermesAnswer]) for the plugin to add to the result. Exit 0 whatever
 // happened, as [runCodexNested], its trouble on stderr.
-func runHermesNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runHermesNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	c, err := readNested(f.config)
 	if err == nil && !c.Gated {
 		err = errors.New("it names no gate, which a Hermes firing reads")
@@ -267,7 +267,7 @@ func runHermesNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr
 	}
 	room := newNestedRoom(f.room)
 	c.room = room
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

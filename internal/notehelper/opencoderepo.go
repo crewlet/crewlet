@@ -34,13 +34,13 @@ var openCodeListing = listingRule{harness: "OpenCode", walk: skillWalkOptions{De
 // OpenCode's own shape ([openCodeNestedText]) for the plugin to add to the
 // tool's result, with what it left out. It reads no input. Exit 0 whatever
 // happened, as [runCodexNested], its trouble on stderr.
-func runOpenCodeNested(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runOpenCodeNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	c, err := readNested(f.config)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

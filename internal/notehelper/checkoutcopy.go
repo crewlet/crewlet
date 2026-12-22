@@ -80,7 +80,7 @@ func stagingFor(state string, spec checkoutSpec) (string, error) {
 	ri, rerr := os.Stat(real)
 	si, serr := os.Stat(state)
 	if rerr != nil || serr != nil || onOneFilesystem(ri, si) {
-		return inState, nil
+		return inState, nil //nolint:nilerr // likewise
 	}
 	beside := filepath.Join(filepath.Dir(real), spec.Staging)
 	if err = os.WriteFile(state+stagingRecord, []byte(beside+"\n"), 0o600); err != nil {
