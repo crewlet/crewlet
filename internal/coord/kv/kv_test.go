@@ -548,8 +548,8 @@ func TestFleetContract(t *testing.T) {
 // buckets on one broker, as a node opens both.
 //
 // EVERY KEY IT WRITES IS DECLARED, within its class's bound, and every class of
-// the node status bucket is written ([keyWrites]). Mutation: drop the growth
-// rows' entry from nodeStatusHolding, and their keys fall to its rest.
+// the node status bucket is written ([keyWrites]). Mutation: leave the growth
+// rows' class out of nodeStatusKeys, and their keys fall to its rest.
 func TestNodeStatusRecordContract(t *testing.T) {
 	t.Parallel()
 	srv, nc := embeddedServer(t)

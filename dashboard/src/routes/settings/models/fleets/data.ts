@@ -1,8 +1,8 @@
 /**
  * LLM fleets as the Models & Fleets page reads and writes them: the words a
  * fleet is said in, the `fleet:<key>` reference a seat job or helper names,
- * the model class a member runs (mirroring the engine's check), and the
- * `llm-fleets` entity writes.
+ * which models can join one (mirroring the engine's check) and which it runs,
+ * and the `llm-fleets` entity writes.
  */
 
 import { fleetLabel, fleetOfRef, fleetRef } from "~/lib/fleets.ts";
@@ -27,6 +27,7 @@ import type {
 } from "~/protocol/fleets.ts";
 import type { ModelView } from "../data.ts";
 import { draftOf, methodOf } from "../wizard/draft.ts";
+import { product } from "../words.ts";
 
 /** A target as a picker's value: `fleet:<key>`, or the pinned model's key. */
 export const valueOf = (t: FleetTarget): string => ("fleet" in t ? fleetRef(t.fleet) : t.pinned);
@@ -51,17 +52,13 @@ export function wordOf(value: string, fleets: readonly Fleet[]): string {
   return fleetLabel(fleets.find((f) => f.key === key) ?? { name: key });
 }
 
-/**
- * A model's class, as the engine names it for one-class fleets: the Claude
- * tiers and GPT-5 Codex by the model id, else the id itself.
- */
-export function classOf(model: string): string {
-  const id = model.toLowerCase();
-  if (id.includes("opus")) return "Claude Opus";
-  if (id.includes("sonnet")) return "Claude Sonnet";
-  if (id.includes("haiku")) return "Claude Haiku";
-  if (id.includes("codex")) return "GPT-5 Codex";
-  return model;
+/** The models a fleet runs: each member the page has an entry for, in the fleet's order. */
+export function memberModels(
+  fleet: Pick<Fleet, "members">,
+  models: readonly ModelView[],
+): ModelView[] {
+  const byKey = new Map(models.map((m) => [m.key, m]));
+  return fleet.members.flatMap((m) => byKey.get(m.entry) ?? []);
 }
 
 /** How a model signs in, as a fleet member's kind: a plan is a subscription sign-in. */
@@ -79,26 +76,16 @@ export function kindOf(model: ModelView): FleetMemberKind {
 }
 
 /**
- * Why a model cannot join a fleet whose first member is `first`: another class,
- * or the same class on another harness. Null where it fits.
+ * Why a model cannot join a fleet whose first member is `first`: it runs on
+ * another harness. Null where it fits, whichever model it runs: whoever lists
+ * the members chooses that.
  */
-export function misfitOf(model: Pick<ModelView, "harness" | "model">, first: ModelView | null) {
-  if (!first) return null;
-  const [runs, fleet] = classPair(
-    { class: classOf(model.model), harness: model.harness },
-    { class: classOf(first.model), harness: first.harness },
-  );
-  return runs === fleet ? null : `Runs ${runs}; this fleet runs ${fleet}.`;
-}
-
-/** Two classes in the engine's words, each with its harness where the harnesses differ. */
-export function classPair(
-  mine: { class: string; harness: string },
-  theirs: { class: string; harness: string },
-): [string, string] {
-  return mine.harness === theirs.harness
-    ? [mine.class, theirs.class]
-    : [`${mine.class} on ${mine.harness}`, `${theirs.class} on ${theirs.harness}`];
+export function misfitOf(
+  model: Pick<ModelView, "harness">,
+  first: Pick<ModelView, "harness"> | null,
+): string | null {
+  if (!first || model.harness === first.harness) return null;
+  return `Runs on ${product(model.harness)}; this fleet runs on ${product(first.harness)}.`;
 }
 
 /** The longest fleet name the engine takes. */
@@ -117,11 +104,18 @@ export function nameProblem(
   return other ? `Another fleet is called ${other.name}.` : null;
 }
 
-/** A name suggested from a class: the class itself, or the next "Claude Opus 2" no other fleet is called. */
-export function suggestedName(cls: string, key: string | null, fleets: readonly Fleet[]): string {
+/**
+ * A name suggested from the model a fleet runs: the model's own name, or the
+ * next "Claude Opus 5.5 (2)" no other fleet is called, within the longest the
+ * engine takes.
+ */
+export function suggestedName(model: string, key: string | null, fleets: readonly Fleet[]): string {
   const taken = new Set(fleets.filter((f) => f.key !== key).map((f) => f.name.toLowerCase()));
-  if (!taken.has(cls.toLowerCase())) return cls;
-  for (let n = 2; ; n++) if (!taken.has(`${cls} ${n}`.toLowerCase())) return `${cls} ${n}`;
+  for (let n = 1; ; n++) {
+    const mark = n === 1 ? "" : ` (${n})`;
+    const name = `${[...model].slice(0, MAX_FLEET_NAME - mark.length).join("")}${mark}`;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
 }
 
 /**

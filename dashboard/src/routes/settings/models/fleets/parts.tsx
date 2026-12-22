@@ -19,12 +19,11 @@ import {
   useToast,
   type AvatarStackMember,
   type LimitWindow,
-  type SelectOption,
 } from "@crewlethq/ui";
 import assistantMark from "@crewlethq/icons/svg/product/small/assistant.svg?url";
 import advisorMark from "@crewlethq/icons/svg/product/small/advisor.svg?url";
 import { useNow } from "~/lib/clock.ts";
-import { DEFAULT_FLEET, fleetLabel, fleetRef } from "~/lib/fleets.ts";
+import { DEFAULT_FLEET, fleetRef } from "~/lib/fleets.ts";
 import { listed } from "~/lib/format.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
@@ -34,7 +33,8 @@ import { HealthOneLine } from "../parts.tsx";
 import { UsageLimitsCell } from "../UsageLimits.tsx";
 import { NO_LIMITS } from "../words.ts";
 import { notSaved } from "../flows/SeatMove.tsx";
-import { classOf, deleteFleet, namesOf, onFleet, verbFor } from "./data.ts";
+import { pickerOptions } from "../modelPicker.tsx";
+import { deleteFleet, memberModels, namesOf, onFleet, valueOf, verbFor } from "./data.ts";
 
 /** The helpers by handle, their names and product marks, as images the kit stack takes. */
 const HELPERS: Record<string, { name: string; mark: string }> = {
@@ -290,9 +290,30 @@ export function RemoveMemberConfirm({
 }
 
 /**
- * Deleting a fleet asks once: who runs on it and where they move (another
- * fleet or a model of its class, or the default fleet), and that its members
- * stay under Models.
+ * What a fleet's seats and helpers move to unless the reader picks: a fleet
+ * that runs only the models this one does, else its first member, else the
+ * default fleet. NEVER ANOTHER MODEL UNASKED: a delete confirmed at a glance
+ * must not change what anybody runs on.
+ */
+function sameModels(fleet: Fleet, others: readonly Fleet[], models: ModelsData["models"]) {
+  const runs = new Set(memberModels(fleet, models).map((m) => m.model));
+  const alike = others.filter((f) => {
+    const theirs = memberModels(f, models);
+    return (
+      f.harness === fleet.harness && theirs.length > 0 && theirs.every((m) => runs.has(m.model))
+    );
+  });
+  return [
+    ...alike.map((f) => fleetRef(f.key)),
+    ...fleet.members.map((m) => m.entry),
+    fleetRef(DEFAULT_FLEET),
+  ];
+}
+
+/**
+ * Deleting a fleet asks once: who runs on it and where they move (any fleet or
+ * model that takes their work, each named with what it runs), and that its
+ * members stay under Models.
  */
 export function DeleteFleetConfirm({
   fleet,
@@ -307,21 +328,22 @@ export function DeleteFleetConfirm({
 }) {
   const toast = useToast();
   const [refused, setRefused] = useState("");
-  const names = onFleet(fleets.assignments, fleet.key).map((a) => a.name);
-  const sameClass = (model: string) => !fleet.class || classOf(model) === fleet.class;
+  const moving = onFleet(fleets.assignments, fleet.key);
+  const names = moving.map((a) => a.name);
   const others = fleets.fleets.filter((f) => f.key !== fleet.key);
-  const options: SelectOption[] = [
-    ...others
-      .filter((f) => !f.is_default && f.class === fleet.class)
-      .map((f) => ({ value: fleetRef(f.key), label: fleetLabel(f) })),
-    ...data.models
-      .filter((m) => m.harness === (fleet.harness || m.harness) && sameClass(m.model))
-      .map((m) => ({ value: m.key, label: m.key })),
-    ...others
-      .filter((f) => f.is_default)
-      .map((f) => ({ value: fleetRef(f.key), label: fleetLabel(f) })),
-  ];
-  const [moveTo, setMoveTo] = useState(String(options[0]?.value ?? fleetRef(DEFAULT_FLEET)));
+  // THE PAGE'S OWN PICKER, held to what everybody moving can run on: a seat's
+  // own target is its executor's.
+  const options = pickerOptions(data.models, others, {
+    executors: data.executors,
+    coding: moving.some((a) => a.kind === "seat" && valueOf(a.target) === fleetRef(fleet.key)),
+    helper: moving.some((a) => a.kind === "helper"),
+  });
+  const [moveTo, setMoveTo] = useState(
+    () =>
+      sameModels(fleet, others, data.models).find((value) =>
+        options.some((o) => o.value === value && !o.disabled),
+      ) ?? fleetRef(DEFAULT_FLEET),
+  );
   const members = fleet.members.map((m) => m.entry);
 
   async function remove() {

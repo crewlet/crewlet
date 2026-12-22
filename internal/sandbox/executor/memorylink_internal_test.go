@@ -939,11 +939,14 @@ func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 		if !on {
 			continue
 		}
-		if n := len(row.Scopes); 2*n*memoryLaterMaxFiles > memoryListingMaxFiles {
-			t.Errorf("%s's %d scopes are left %d files each of a listing's %d, more than half", h.Name(), n,
-				memoryLaterMaxFiles, memoryListingMaxFiles)
+		var left int
+		for _, sc := range row.Scopes {
+			left += memoryListBounds.left(sc.File)
 		}
-
+		if 2*left > memoryListingMaxFiles {
+			t.Errorf("%s's %d scopes are left %d files of a listing's %d, more than half", h.Name(),
+				len(row.Scopes), left, memoryListingMaxFiles)
+		}
 	}
 }
 
@@ -1092,6 +1095,36 @@ func TestAListingReadsNoMoreFilesThanItsBound(t *testing.T) {
 						read.unlisted, tc.readA, tc.readB, tc.unlisted)
 				}
 			})
+		}
+	}
+}
+
+// A SCOPE THAT IS ONE FILE IS LEFT ONE FILE'S ROOM, and has it: the directory
+// before it takes the rest, and one that holds more leaves the file its own.
+//
+// Mutations, each red: leave a file scope a directory's room; leave it none.
+func TestAListingLeavesAFileScopeOneFilesRoom(t *testing.T) {
+	t.Parallel()
+	bounds := memoryBounds{files: 40, alone: 40, later: 30}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "a", Kind: executorkeep.FileMemory},
+			{Dir: "b.json", Kind: executorkeep.FileMemory, File: true}}}
+	for holds, unlisted := range map[int][]string{39: nil, 40: {"a"}} {
+		_, plain, _ := memoryBox(t)
+		paths := PathsFor(plain)
+		for i := range holds {
+			put(t, filepath.Join(paths.Home, "a"), "n"+strconv.Itoa(i)+".md", "n\n")
+		}
+		put(t, paths.Home, "b.json", "{}\n")
+		read, err := listScopes(t.Context(), plain, paths, row, nil, []memoryListScope{
+			{dir: "a", stored: "a", enter: true, above: true},
+			{dir: "b.json", stored: "b.json", file: true, enter: true, above: true}}, memoryListEach(bounds), bounds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, has := read.files["b.json"]; !has || len(read.files) != 40 || !slices.Equal(read.unlisted, unlisted) {
+			t.Errorf("a directory of %d files before a file: %d read, the file among them %v, unlisted %v, want 40, true, %v",
+				holds, len(read.files), has, read.unlisted, unlisted)
 		}
 	}
 }

@@ -1,0 +1,165 @@
+{
+ "about": "Qwen Code 0.28.4 over ACP against a stand-in model, its environment as a run leaves it and what each case held beside it: the memory files under the box home as the run ended (<key> the workspace's), without the notes a case put under .qwen-memory, the notes the main request named where a case is about them, and how many requests of each kind the stand-in saw.",
+ "cases": [
+  {
+   "case": "team memory on",
+   "held": "memory.enableTeamMemory true in the home's settings",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/projects/<key>/extract-cursor.json",
+    ".qwen-memory/projects/<key>/memory/MEMORY.md",
+    ".qwen-memory/projects/<key>/meta.json",
+    "workspace/.qwen/team-memory/project/wrote1.md"
+   ],
+   "requests": {
+    "main": 2
+   }
+  },
+  {
+   "case": "team memory on, the workspace a repository",
+   "held": "memory.enableTeamMemory true in the home's settings",
+   "workspace_repository": true,
+   "files": [
+    ".qwen-memory/projects/<key>/extract-cursor.json",
+    ".qwen-memory/projects/<key>/memory/MEMORY.md",
+    ".qwen-memory/projects/<key>/meta.json",
+    "workspace/.qwen/team-memory/MEMORY.md",
+    "workspace/.qwen/team-memory/project/reponote1.md",
+    "workspace/.qwen/team-memory/project/wrote1.md"
+   ],
+   "requests": {
+    "main": 2
+   }
+  },
+  {
+   "case": "local memory on",
+   "held": "QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/memories/MEMORY.md",
+    ".qwen-memory/projects/<key>/memory/MEMORY.md",
+    "workspace/.qwen/extract-cursor.json",
+    "workspace/.qwen/memory/MEMORY.md",
+    "workspace/.qwen/memory/project/wrote1.md",
+    "workspace/.qwen/meta.json"
+   ],
+   "notes_named": [
+    "usernote1"
+   ],
+   "requests": {
+    "recall": 1,
+    "main": 2
+   }
+  },
+  {
+   "case": "local memory off again, its notes carried",
+   "held": "",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/projects/<key>/extract-cursor.json",
+    ".qwen-memory/projects/<key>/meta.json"
+   ],
+   "notes_named": [
+    "seatnote1",
+    "seatnote2",
+    "usernote1",
+    "wrote1"
+   ],
+   "requests": {
+    "recall": 1,
+    "main": 3,
+    "extract": 1
+   }
+  },
+  {
+   "case": "all three on",
+   "held": "all three variables at 1 in the harness's environment",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/memories/MEMORY.md",
+    "workspace/.qwen/extract-cursor.json",
+    "workspace/.qwen/memory/MEMORY.md",
+    "workspace/.qwen/memory/project/localnote1.md",
+    "workspace/.qwen/meta.json",
+    "workspace/.qwen/team-memory/MEMORY.md",
+    "workspace/.qwen/team-memory/project/teamnote1.md"
+   ],
+   "notes_named": [
+    "localnote1",
+    "teamnote1"
+   ],
+   "requests": {
+    "recall": 1,
+    "main": 4,
+    "migrate": 1,
+    "extract": 1
+   }
+  },
+  {
+   "case": "local memory on, five earlier sessions",
+   "held": "QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/memories/MEMORY.md",
+    "workspace/.qwen/extract-cursor.json",
+    "workspace/.qwen/memory/MEMORY.md",
+    "workspace/.qwen/meta.json"
+   ],
+   "requests": {
+    "main": 3,
+    "extract": 1,
+    "dream": 2
+   }
+  },
+  {
+   "case": "local memory on, five earlier sessions, its own dream 2 hours ago and the project's 30",
+   "held": "QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/memories/MEMORY.md",
+    ".qwen-memory/projects/<key>/meta.json",
+    "workspace/.qwen/extract-cursor.json",
+    "workspace/.qwen/memory/MEMORY.md",
+    "workspace/.qwen/meta.json"
+   ],
+   "requests": {
+    "main": 3,
+    "extract": 1
+   }
+  },
+  {
+   "case": "local memory on, five earlier sessions, its own dream 30 hours ago and the project's 2",
+   "held": "QWEN_CODE_MEMORY_LOCAL=1 in the harness's environment",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/memories/MEMORY.md",
+    ".qwen-memory/projects/<key>/meta.json",
+    "workspace/.qwen/extract-cursor.json",
+    "workspace/.qwen/memory/MEMORY.md",
+    "workspace/.qwen/meta.json"
+   ],
+   "requests": {
+    "main": 3,
+    "extract": 1,
+    "dream": 2
+   }
+  },
+  {
+   "case": "local memory off, five earlier sessions, its own dream 2 hours ago and the project's 30",
+   "held": "",
+   "workspace_repository": false,
+   "files": [
+    ".qwen-memory/memories/MEMORY.md",
+    ".qwen-memory/projects/<key>/extract-cursor.json",
+    ".qwen-memory/projects/<key>/memory/MEMORY.md",
+    ".qwen-memory/projects/<key>/meta.json",
+    "workspace/.qwen/meta.json"
+   ],
+   "requests": {
+    "main": 3,
+    "extract": 1,
+    "dream": 2
+   }
+  }
+ ]
+}

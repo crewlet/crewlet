@@ -85,6 +85,40 @@ func TestAStatementRefusedAsWrittenIsNoFullDisk(t *testing.T) {
 	}
 }
 
+// A COPY REFUSED FOR ROOM NAMES THE DISKS IT WRITES, never the one it reads: the
+// mark names the file its connection is on, which a copy only reads, and an
+// operator sent there makes room on the wrong disk. Any other failure is handed
+// on as it is.
+//
+// Mutation: hand every failure on and the full disk is the database's.
+func TestACopyRefusedForRoomNamesTheDisksItWrites(t *testing.T) {
+	t.Setenv("TURSO_TMPDIR", "/spare")
+	t.Setenv("TMPDIR", "/scratch")
+	full := volumeMarkOf("/v/x.db").of(fmt.Errorf("%w: I/O error (pwritev): no storage space", turso.ErrTursoGeneric))
+	got := copyRefused(full, "/b/store.db.part")
+	if !errors.Is(got, syscall.ENOSPC) || !errors.Is(got, turso.ErrTursoGeneric) {
+		t.Errorf("the copy's refusal lost its errno or the driver's error: %v", got)
+	}
+	var refused *CopyRefusedError
+	if !errors.As(got, &refused) || refused.Dir != "/b" ||
+		!slices.Equal(refused.Temporary, []string{"/spare", "/scratch"}) {
+		t.Fatalf("copyRefused = %#v, want the copy's directory and both its temporary files'", got)
+	}
+	for _, want := range []string{"/b)", "/spare", "/scratch"} {
+		if !strings.Contains(got.Error(), want) {
+			t.Errorf("the refusal does not name %s: %v", want, got)
+		}
+	}
+	if strings.Contains(got.Error(), "holding /v ") {
+		t.Errorf("the refusal sends an operator to the disk the copy only reads: %v", got)
+	}
+	for _, err := range []error{nil, context.Canceled} {
+		if got := copyRefused(err, "/b/store.db.part"); !errors.Is(got, err) {
+			t.Errorf("copyRefused(%v) = %v, want it handed on", err, got)
+		}
+	}
+}
+
 // THE VOLUME MARK HIDES AND ADDS NO INTERFACE OF THE DRIVER'S. database/sql
 // picks its exec, query, prepare, reset and scan paths by the optional
 // interfaces a connection, statement or rows implements, so a wrapper missing

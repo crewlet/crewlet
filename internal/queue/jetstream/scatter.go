@@ -288,13 +288,26 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	for {
 		msg, err := replies.NextMsgWithContext(ctx)
 		if err != nil {
-			// WHAT ARRIVED, NOT AN ERROR: a deadline mid-scatter is
-			// this verb's ordinary outcome, and only the caller knows
-			// what a missing answer costs it.
-			return nil
+			break
 		}
 		if !each(msg.Data) {
 			return nil
 		}
 	}
+	// WHAT ARRIVED, NOT AN ERROR: a deadline mid-scatter is this verb's
+	// ordinary outcome, and only the caller knows what a missing answer
+	// costs it.
+	//
+	// ALL OF WHAT ARRIVED: the client looks at ctx before its mailbox, so an
+	// asker held past its deadline (in each, in the flush, by a busy node)
+	// is told the time is up with the fleet's answers still unread. The
+	// replies here now are read out, and none is waited for.
+	here, _, _ := replies.Pending()
+	for range here {
+		msg, err := replies.NextMsg(0)
+		if err != nil || !each(msg.Data) {
+			break
+		}
+	}
+	return nil
 }
