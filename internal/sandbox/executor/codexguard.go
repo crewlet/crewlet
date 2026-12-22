@@ -104,7 +104,7 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if organization != nil {
 		managed := codexConfigAnswer(*organization)
 		if unread = managed.Result == nil; unread {
-			why := "it gave no answer within " + codexGuardAnswer.String()
+			why := managed.silence()
 			if managed.Error != nil {
 				why = codexSaid(managed.Error.Message, "")
 			}
@@ -182,11 +182,11 @@ func (p Paths) CodexGuardConfig() string { return p.WorkDir() + "/codex-guard-co
 // codexGuardCommand is the shell asking Codex for every layer it loads in the
 // start directory ([codexConfigAsk]): under a CODEX_HOME of its own holding
 // [Paths.CodexGuardConfig] (the home's own configuration, whose `projects` say
-// which project is trusted, with the run's servers). WHERE THE BOX'S HOME HOLDS
-// A LOGIN the run signs in with, no key standing over it ([codexMemoryStore]),
-// it asks beside that under the home itself, as the run's own server will
-// start: Codex fetches an organization's settings by that login, which is
-// never copied. NONE OF CREWLET'S SERVERS IS NAMED THERE: that home has no
+// which project is trusted, with the run's servers). WHERE NO KEY SIGNS THE RUN
+// IN ([codexMemoryStore]), it asks beside that under the home itself, made as
+// the run's script makes it, as the run's own server will start: Codex fetches
+// an organization's settings by its login, which it alone knows where to find
+// and which is never copied. NONE OF CREWLET'S SERVERS IS NAMED THERE: that home has no
 // entry of theirs, and Codex starts under no flag for a server without an
 // address. A box with no codex prints [codexGuardNoCodex] alone.
 func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
@@ -197,14 +197,12 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	line(`gf=%s; gt=; trap 'rm -rf "$gt" "$gf"' EXIT`, q(paths.CodexGuardConfig()))
 	line(`command -v codex > /dev/null || { echo %s; exit 0; }`, q(codexGuardNoCodex))
 	line(`gt=$(mktemp -d) && mv -f "$gf" "$gt/config.toml" && mkfifo "$gt/in" || exit 1`)
-	line(`gl=; [ -n "${%s:-}" ] || [ ! -s %s ] || gl=1`, codexKeyEnv, q(paths.CodexHome()+"/auth.json"))
+	line(`gl=; [ -n "${%[1]s:-}" ] || { mkdir -p %[2]s && chmod 700 %[2]s || exit 1; gl=1; }`, codexKeyEnv, q(paths.CodexHome()))
 	line(`[ -z "$gl" ] || { mkdir "$gt/login" && mkfifo "$gt/login/in" || exit 1; (`)
 	line(`gt=$gt/login`)
 	alone := req
 	alone.MCPServers = nil
 	b.WriteString(codexConfigAsk("CODEX_HOME="+q(paths.CodexHome())+" ", alone, codexGuardAnswer))
-	line(`gs=$?; [ "$gn" -ge %[1]d ] || grep -q -F '"id":%[2]s' "$gt/%[3]s" || printf '\n{"id":%[2]s,"error":{"message":"it ended with exit status %%s before it answered"}}\n' "$gs" >> "$gt/%[3]s"`,
-		codexAskTurns(codexGuardAnswer), codexConfigAskID, codexConfigFile)
 	line(`) & go=$!; }`)
 	b.WriteString(codexConfigAsk(`CODEX_HOME="$gt" `, req, codexGuardAnswer))
 	line(`[ -z "$gl" ] || { wait "$go"; cat "$gt/login/%s"; echo; echo %s; }`, codexConfigFile, q(codexOrganizationMark))
@@ -220,17 +218,13 @@ const codexConfigAskID = "2"
 // codexConfigFile is the file [codexConfigAsk] leaves its answer in.
 const codexConfigFile = "out"
 
-// codexAskTurns is how many times [codexConfigAsk] looks for its answer, a
-// tenth of a second apart, waiting at most wait.
-func codexAskTurns(wait time.Duration) int { return int(wait.Seconds()) * 10 }
-
 // codexConfigAsk is the shell asking Codex, as an app-server of its own over
 // stdio, for the configuration it settles on in the start directory and every
 // layer of it (`config/read` with its layers): under env (assignments, each
 // followed by a space) and req's `-c` posture, waiting at most wait. The
 // caller's $gt names a directory of its own that holds the fifo `in`, and gets
-// what the server said in [codexConfigFile], $gn how many times it looked and
-// the server's exit status last.
+// what the server said in [codexConfigFile], and last there the exit status of
+// one that ended with no answer inside wait ([codexConfigRead.Ended]).
 func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) string {
 	q := shellword.Quote
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"crewlet","version":"1"}}}`
@@ -245,10 +239,13 @@ func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) stri
 	line(`exec 3> "$gt/in"`)
 	line(`printf '%%s\n' %s %s "{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"config/read\",\"params\":{\"includeLayers\":true,\"cwd\":\"$gc\"}}" >&3`,
 		q(initialize), q(initialized), codexConfigAskID)
+	turns := int(wait.Seconds()) * 10
 	line(`gn=0; while [ "$gn" -lt %d ] && kill -0 "$gp" 2> /dev/null && ! grep -q -F '"id":%s' "$gt/%s"; do gn=$((gn + 1)); sleep 0.1; done`,
-		codexAskTurns(wait), codexConfigAskID, codexConfigFile)
+		turns, codexConfigAskID, codexConfigFile)
 	line(`exec 3>&-`)
-	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null`)
+	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null; gs=$?`)
+	line(`[ "$gn" -ge %[1]d ] || grep -q -F '"id":%[2]s' "$gt/%[3]s" || printf '\n{"id":%[2]s,"ended":%%d}\n' "$gs" >> "$gt/%[3]s"`,
+		turns, codexConfigAskID, codexConfigFile)
 	return b.String()
 }
 
@@ -264,6 +261,17 @@ type codexConfigRead struct {
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+	// Ended is the exit status of a Codex that ended before it answered,
+	// [codexConfigAsk]'s own word and none of Codex's.
+	Ended *int `json:"ended"`
+}
+
+// silence says why r holds no answer.
+func (r codexConfigRead) silence() string {
+	if r.Ended != nil {
+		return fmt.Sprintf("it ended with exit status %d before it answered", *r.Ended)
+	}
+	return "it gave no answer within " + codexGuardAnswer.String()
 }
 
 // codexConfigLayer is one layer, named by its kind and file, with its own
@@ -386,9 +394,13 @@ func codexGuardVerdict(read codexConfigRead, servers []string) error {
 		return nil
 	}
 	if read.Result == nil || len(read.Result.Layers) == 0 {
+		why := "its answer lists none"
+		if read.Result == nil {
+			why = read.silence()
+		}
 		return fmt.Errorf("executor: the box's Codex gave no layers of its configuration for the start directory "+
-			"within %s (config/read), so the launch cannot tell whether a repository changes Crewlet's own "+
-			"server; the box's codex must be Codex %s, which answers it", codexGuardAnswer, codexFloor())
+			"(config/read: %s), so the launch cannot tell whether a repository changes Crewlet's own "+
+			"server; the box's codex must be Codex %s, which answers it", why, codexFloor())
 	}
 	var said []string
 	var entries []words.Said
@@ -426,12 +438,13 @@ func codexGuardVerdict(read codexConfigRead, servers []string) error {
 }
 
 // codexConfigAnswer is the `config/read` answer out, an app-server's stdout,
-// holds, its result or its refusal; one with neither where it holds none.
+// holds, its result or its refusal; one with neither where it holds none, with
+// how the server ended where it did.
 func codexConfigAnswer(out string) codexConfigRead {
 	var read codexConfigRead
 	for l := range strings.SplitSeq(out, "\n") {
 		var r codexConfigRead
-		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && (r.Result != nil || r.Error != nil) {
+		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && (r.Result != nil || r.Error != nil || r.Ended != nil) {
 			read = r
 		}
 	}
