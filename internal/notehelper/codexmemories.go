@@ -73,7 +73,7 @@ func memoryLock(dir string, remove bool) (lockState, error) {
 	case err != nil:
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
 		return lockHeld, nil
 	}

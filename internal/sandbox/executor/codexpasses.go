@@ -60,9 +60,10 @@ func (w codexMemoryWait) pass() time.Duration {
 // figure is marked for the run rather than read off a request.
 const codexMemoryUncountedEvent = "crewlet.memory_uncounted"
 
-// CodexMemories configures the note helper's two memory steps, and
-// CodexMemoryTurns is where they keep how each turn found the lock.
-func (p Paths) CodexMemories() string    { return p.WorkDir() + "/codex-memories.json" }
+// CodexMemories configures the note helper's two memory steps.
+func (p Paths) CodexMemories() string { return p.WorkDir() + "/codex-memories.json" }
+
+// CodexMemoryTurns is where those steps keep how each turn found the lock.
 func (p Paths) CodexMemoryTurns() string { return p.WorkDir() + "/codex-memory-turns" }
 
 // codexMemoriesConfig writes [Paths.CodexMemories], nothing without a wait.
