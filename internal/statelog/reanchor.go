@@ -226,10 +226,10 @@ func (in ReanchorInputs) Splitting() error {
 		return nil
 	}
 	stream, first := in.Stream, in.Elsewhere[0]
-	logs := make([]string, 0, len(in.Elsewhere))
+	logs := make([]words.Said, 0, len(in.Elsewhere))
 	for _, e := range in.Elsewhere {
 		if e.Peer == first.Peer {
-			logs = append(logs, e.Stream)
+			logs = append(logs, words.Said(e.Stream))
 		}
 	}
 	instead := fmt.Sprintf("Re-anchor %s on %s too, with `-force` if it refuses because this node reaches "+

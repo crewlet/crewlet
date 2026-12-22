@@ -37,9 +37,9 @@ func (l LostRows) String() string {
 
 // LostRowsSaid names several logs' records in one phrase.
 func LostRowsSaid(lost []LostRows) string {
-	said := make([]string, len(lost))
+	said := make([]words.Said, len(lost))
 	for i, l := range lost {
-		said[i] = l.String()
+		said[i] = words.Said(l.String())
 	}
 	return words.And(said)
 }

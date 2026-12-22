@@ -65,7 +65,9 @@ func TestWhatTheRowsHoldThatTheLogLost(t *testing.T) {
 			if err != nil || !found {
 				t.Fatalf("read the checkpoint: %v (found %v)", err, found)
 			}
-			created := cp.KeyedTo
+			// The harness keys its rows to no stream; a node's are.
+			created := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+			cp.KeyedTo = created
 			if tc.rebuilt {
 				created = created.Add(time.Hour)
 			}

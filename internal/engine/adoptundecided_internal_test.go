@@ -123,8 +123,8 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	}
 }
 
-// reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, and
-// answers which.
+// reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, giving up
+// what was written on one since the restore, and answers which.
 func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
 	t.Helper()
 	var reanchored []string
@@ -139,6 +139,7 @@ func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
 		}
 		plan, err := e.Reanchor(t.Context(), ReanchorRequest{
 			Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator,
+			Discard: true,
 		})
 		if err != nil {
 			t.Fatalf("Reanchor of %s: %v", name, err)
