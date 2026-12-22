@@ -229,6 +229,13 @@ type Executor interface {
 	SealedKeys(ctx context.Context) (executordomain.SealedCount, error)
 }
 
+// Waiting is the harness memory that waits in the coordination store for a node
+// to apply it, sealed under the same keyring: a rotation waits it out, as it
+// waits out the executor sessions.
+type Waiting interface {
+	ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error)
+}
+
 // Access is the access log's half of a keyring rotation: the SSH commands it
 // recorded, each one's text sealed under the same keyring, which a rekey moves
 // onto the active key by a record per command.
@@ -265,6 +272,7 @@ type Service struct {
 	identity  Identity
 	assistant Assistant
 	executor  Executor
+	waiting   Waiting
 	access    Access
 	keyID     string
 	now       func() time.Time
@@ -306,6 +314,10 @@ type Options struct {
 	// Executor is the executor log's half of a rotation, NIL-ABLE for the
 	// same reason, and answered `executor_values: null` without one.
 	Executor Executor
+
+	// Waiting is the harness memory that waits, NIL-ABLE for the same reason,
+	// and answered `waiting_memory_values: null` without one.
+	Waiting Waiting
 
 	// Access is the access log's half of a rotation, NIL-ABLE for the same
 	// reason, and answered `access_values: null` without one.
@@ -391,6 +403,7 @@ func New(opts Options) (*Service, error) {
 		identity:  opts.Identity,
 		assistant: opts.Assistant,
 		executor:  opts.Executor,
+		waiting:   opts.Waiting,
 		access:    opts.Access,
 		keyID:     opts.ActiveKeyID,
 		now:       now,
@@ -452,11 +465,12 @@ func (s *Service) Routes(mux authz.Mux) error {
 // the operator's to read, write or delete, and naming it is the first step to
 // each; an operator does need to see a rotation reach it, so `engine_keys`
 // says how many there are under each keyring key and nothing else.
-// `identity_values` is the same count for the identity estate's sealed values
-// (null where this surface was given no estate, which `crewlet run` never
-// does), `assistant_values` for the Dashboard Assistant's, which a rotation
-// waits out (null where none), `executor_values` for the seats' sealed
-// executor sessions, and `access_values` for the recorded SSH commands.
+// The same count, null where this surface was given none: `identity_values`
+// for the identity estate's sealed values, `assistant_values` for the Dashboard
+// Assistant's, `executor_values` for the seats' executor sessions,
+// `waiting_memory_values` for the harness memory that waits to be applied (a
+// job's once under each key sealing part of it), `access_values` for the
+// recorded SSH commands.
 func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	// ONE PASS OF THE BUCKET for the names and the engine's count: each
 	// carries every sealed value across the node's link.
@@ -493,6 +507,22 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		}
 		executor = &counted
 	}
+	var waiting *WaitingCount
+	if s.waiting != nil {
+		listing, err := s.waiting.ListHarnessPending(r.Context(), "")
+		if err != nil {
+			s.fail(w, r, "count the harness memory that waits", err)
+			return
+		}
+		waiting = &WaitingCount{Values: secrets.KeyCounts{}}
+		// A RECORD THAT DOES NOT READ COUNTS UNDER NO KEY: no node opens it
+		// under any, so dropping one loses nothing of it.
+		for _, h := range listing.Heads {
+			for _, key := range h.Keys {
+				waiting.Values[key]++
+			}
+		}
+	}
 	var access *accessdomain.SealedCount
 	if s.access != nil {
 		counted, err := s.access.SealedKeys(r.Context())
@@ -509,9 +539,19 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"secrets": out, "engine_keys": engine, "identity_values": identity,
 		"assistant_values": assistant, "executor_values": executor,
-		"access_values": access,
+		"waiting_memory_values": waiting, "access_values": access,
 	})
 }
+
+// WaitingCount is how many jobs' harness memory waits to be applied with
+// something sealed under each keyring key.
+type WaitingCount struct {
+	Values secrets.KeyCounts `json:"values"`
+}
+
+// Outside is how many of them hold something sealed under a key other than
+// active: at most that many, one sealed under two such keys counting twice.
+func (c WaitingCount) Outside(active string) int { return c.Values.Outside(active) }
 
 // reserved refuses a name in the engine's own namespace, and says what to do
 // instead. Every route that takes a name asks it FIRST — before the verb a

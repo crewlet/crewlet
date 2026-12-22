@@ -1488,11 +1488,19 @@ func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
 }
 
 func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,
-	came MemoryOutcome) (bool, error) {
+	came MemoryOutcome) (string, bool, error) {
 	if s.called("RecordMemoryTake") {
-		return false, errRefusedCall
+		return "", false, errRefusedCall
 	}
 	return s.inner.RecordMemoryTake(ctx, turnID, launch, came)
+}
+
+func (s *refusingStore) SettleMemoryTake(ctx context.Context, turnID, opID string,
+	settle func(executorkeep.LeftOuts) executorkeep.LeftOuts) (bool, error) {
+	if s.called("SettleMemoryTake") {
+		return false, errRefusedCall
+	}
+	return s.inner.SettleMemoryTake(ctx, turnID, opID, settle)
 }
 
 func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {

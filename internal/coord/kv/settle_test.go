@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"testing"
 	"time"
 
@@ -141,27 +140,17 @@ func TestAConditionalWriteIsAnsweredByWhatTheLeaderDecided(t *testing.T) {
 		t.Parallel()
 		nc := embeddedNATS(t)
 		store := openFleetForTest(t, nc, fmt.Sprintf("s%d", bucketSeq.Add(1)))
-		fields := reflect.ValueOf(store).Elem()
-		bucketType := reflect.TypeFor[jetstream.KeyValue]()
-		buckets := 0
-		for i := range fields.NumField() {
-			field := fields.Type().Field(i)
-			if field.Type != bucketType {
+		buckets := bucketsByField(t, store)
+		for field, kv := range buckets {
+			if kv == nil {
+				t.Errorf("the fleet store's %s bucket was never opened", field)
 				continue
 			}
-			buckets++
-			kv := fields.Field(i)
-			if kv.IsNil() {
-				t.Errorf("the fleet store's %s bucket was never opened", field.Name)
-				continue
-			}
-			// The dynamic type, read without Interface: the fields are
-			// unexported, and reflection will not hand their values out.
-			if got := kv.Elem().Type(); got != reflect.TypeFor[settledBucket]() {
-				t.Errorf("the fleet store's %s bucket is a %v, not settled", field.Name, got)
+			if _, ok := kv.(settledBucket); !ok {
+				t.Errorf("the fleet store's %s bucket is a %T, not settled", field, kv)
 			}
 		}
-		if buckets == 0 {
+		if len(buckets) < 2 {
 			t.Fatal("premise: the walk found no bucket field on the fleet store, " +
 				"so it held nothing")
 		}

@@ -57,7 +57,7 @@ func (r *Runner) Rewound(now time.Time) (Rewind, bool) {
 		at.Seq = r.ahead.at.Seq
 	}
 	if t := r.truncated; t != nil {
-		if !out.Ahead || t.Seq > at.Seq || t.Seq == at.Seq && t.Peer < r.nodeID {
+		if !out.Ahead || (reach{t.Peer, t.Seq}).further(reach{r.nodeID, at.Seq}) {
 			out.Node, out.Last, out.Diverged = t.Peer, t.Last, t.Diverged
 			at.Seq = t.Seq
 		}

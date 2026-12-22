@@ -401,18 +401,18 @@ func ReplaceFile(dst string, content io.Reader) error {
 // briefly world-readable, and an exclusive create follows no link at all.
 // name's directory must exist.
 func ReplaceFileIn(root *os.Root, name string, content io.Reader) error {
-	return ReplaceFileStaged(root, name, filepath.Join(filepath.Dir(name), stagedPrefix+rand.Text()), content)
+	return ReplaceFileStaged(root, name, filepath.Join(filepath.Dir(name), StagedPrefix+rand.Text()), content)
 }
 
-// stagedPrefix starts the name of every file [ReplaceFileIn] stages: a file
+// StagedPrefix starts the name of every file [ReplaceFileIn] stages: a file
 // under it is a write that has not reached its rename, which no reader reads,
 // and one a killed write left behind is what a shared login's next hold of its
 // lock removes ([ReadCredentials]).
-const stagedPrefix = ".crewlet-tmp-"
+const StagedPrefix = ".crewlet-tmp-"
 
 // Staged reports whether name is a file [ReplaceFileIn] staged, so one found
 // where no write is under way is what a killed write left behind.
-func Staged(name string) bool { return strings.HasPrefix(filepath.Base(name), stagedPrefix) }
+func Staged(name string) bool { return strings.HasPrefix(filepath.Base(name), StagedPrefix) }
 
 // ReplaceFileStaged is [ReplaceFileIn] through the staged file tmpName, which
 // the caller names so it can record the name before the file exists (a write

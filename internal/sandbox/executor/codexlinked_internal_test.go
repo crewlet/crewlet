@@ -16,7 +16,7 @@ import (
 // Mutation: drop the -H of one's find, and its linked row goes red.
 func TestCodexsScriptsFindASessionInALinkedDirectory(t *testing.T) {
 	t.Parallel()
-	const child = "rollout-2026-11-21T18-40-00-child.jsonl"
+	const child, moved = "rollout-2026-11-21T18-40-00-child.jsonl", "rollout-2026-11-22T09-00-00-" + codexThread + ".jsonl"
 	whole := codexRolloutFixture(t)
 	carried := codexBox(t, whole)
 	if _, said, code := codexShell(t, carried.Home, "sid="+codexThread+" packed=\n"+codexCapture(carried)); code != 0 {
@@ -73,11 +73,11 @@ func TestCodexsScriptsFindASessionInALinkedDirectory(t *testing.T) {
 			want: func(Paths) string { return "PACKED" },
 		},
 		"the copies a restore replaces": {
-			files: map[string]string{filepath.Base(codexDated(Paths{})): "stale\n", filepath.Base(codexDated(Paths{})) + ".zst": "stale\n"},
+			files: map[string]string{filepath.Base(codexDated(Paths{})): "stale\n", filepath.Base(codexDated(Paths{})) + ".zst": "stale\n", moved: "stale\n"},
 			script: func(p Paths) string {
 				return "cp " + carried.SessionCapture() + " " + p.SessionCarried() + "\n" + codexRestore(p, codexThread) +
-					" && [ ! -e " + codexDated(p) + " ] && [ ! -e " + codexDated(p) + ".zst ] && cmp " +
-					codexDated(carried) + " " + codexRestoredRollout(p, codexThread) + " && echo RESTORED"
+					" && [ ! -e " + codexDated(p) + ".zst ] && [ ! -L " + codexDated(p) + " ] && cmp " + codexDated(carried) + " " + codexDated(p) +
+					" && [ \"$(readlink " + filepath.Join(filepath.Dir(codexDated(p)), moved) + ")\" = " + codexDated(p) + " ] && echo RESTORED"
 			},
 			want: func(Paths) string { return "RESTORED" },
 		},

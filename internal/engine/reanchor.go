@@ -109,6 +109,11 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	if err != nil {
 		return statelog.ReanchorPlan{}, err
 	}
+	if in.ClaimsIdentity {
+		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
+			return statelog.ReanchorPlan{}, err
+		}
+	}
 	plan, err := statelog.Reanchor(ctx, statelog.ReanchorDeps{
 		Domain:   running.domain,
 		Spec:     running.spec,
@@ -268,6 +273,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	domain := running.domain.Name()
 	c := e.core.Load()
 	self := c.nodeID
+	in.Node = self
 
 	// UNREADABLE IS NOT "no peers": that outage is when re-anchoring is most
 	// tempting and least justified, so RegisterReadable stays false and the
@@ -506,6 +512,12 @@ type ReanchorView struct {
 	// transition's own words.
 	Discards   *statelog.TailRecord
 	Discarding string
+
+	// Splitting says why a reanchor here would split the fleet, in the
+	// transition's own words: a peer already re-anchored another log
+	// ([statelog.ReanchorInputs.Elsewhere]). Empty when none did, and nothing the
+	// operator passes waives it.
+	Splitting string
 }
 
 // ReanchorStatus is what an operator reads before running a reanchor: the LIVE
@@ -516,9 +528,10 @@ type ReanchorView struct {
 //
 // It reads the transition's own inputs ([Engine.reanchorInputs]), fleet
 // included, since the abandoned case is a fact about the register and the log
-// together. The guards are not run: whether this node may is the transition's
-// answer. An unreadable stream is an error that is NOT [ErrUnknownStream]: the
-// log exists and the broker did not answer.
+// together. The guards are not run (whether this node may is the transition's
+// answer), but for the one no flag waives ([ReanchorView.Splitting]). An
+// unreadable stream is an error that is NOT [ErrUnknownStream]: the log exists and
+// the broker did not answer.
 func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorView, error) {
 	running, err := e.runningStream(stream)
 	if err != nil {
@@ -535,6 +548,14 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Discarding = in.Unheld, toldOrError(discarding)
+	}
+	if in.ClaimsIdentity {
+		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
+			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
+		}
+	}
+	if splitting := in.Splitting(); splitting != nil {
+		view.Splitting = toldOrError(splitting)
 	}
 	return view, nil
 }

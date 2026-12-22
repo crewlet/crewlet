@@ -1042,8 +1042,10 @@ func (w *Writer) DeleteExpired(ctx context.Context, c Call, handle, conversation
 // ExpireRemoval forgets a removed seat's record of its removal once that
 // removal is at or before cutoff, as the retention duty, under the operation
 // the duty derived: by then no capture or end decided before the removal can
-// still land, which is all the record is kept to refuse. A removal made since
-// the duty listed it is refused [ErrNotDue].
+// still land. One younger than [statelog.MintHorizon] is kept whatever the
+// cutoff, refused [ErrNotDue] as one made since the duty listed it is: a late
+// harness apply waits up to that long, and the record is what tells a new seat
+// of the handle from the one it was captured for ([ErrSeatRemoved]).
 func (w *Writer) ExpireRemoval(ctx context.Context, c Call, handle string,
 	cutoff time.Time) (statelog.Result, error) {
 
@@ -1056,7 +1058,6 @@ func (w *Writer) ExpireRemoval(ctx context.Context, c Call, handle string,
 	p := Delete{V: baseRecordVersion, Handle: handle, Cutoff: cutoff.UTC()}
 	subject := SeatSubject(handle)
 	scope := ScopeSet{Subject: true}
-	limit := store.EncodeTime(cutoff)
 	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
 		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			var at int64
@@ -1068,11 +1069,14 @@ func (w *Writer) ExpireRemoval(ctx context.Context, c Call, handle string,
 			case scanErr != nil:
 				return statelog.Decision{}, fmt.Errorf("executordomain: read seat %s's "+
 					"removal: %w", handle, scanErr)
-			case at > limit:
-				return statelog.Decision{}, fmt.Errorf("%w: seat %s was removed again since "+
-					"it was listed", ErrNotDue, handle)
 			}
-			return decision(stamp, c.By, subject, OpDelete, scope, c.OpID, p, w.now())
+			now := w.now()
+			removed := store.DecodeTime(at)
+			if removed.After(cutoff) || removed.After(now.Add(-statelog.MintHorizon)) {
+				return statelog.Decision{}, fmt.Errorf("%w: seat %s was removed at %s", ErrNotDue, handle,
+					removed.Format(time.RFC3339))
+			}
+			return decision(stamp, c.By, subject, OpDelete, scope, c.OpID, p, now)
 		}))
 }
 

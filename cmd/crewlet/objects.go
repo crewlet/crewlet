@@ -250,6 +250,9 @@ type migrateView struct {
 		// engine can build each again, so one the old store could not give
 		// back is no lost file.
 		Derived migrateCounts `json:"derived"`
+		// Waiting is the objects a waiting harness memory names, counted
+		// apart: each run's own page says what became of what it learned.
+		Waiting migrateCounts `json:"waiting"`
 	} `json:"pass"`
 }
 
@@ -325,6 +328,10 @@ func renderMigrate(w io.Writer, v migrateView) error {
 		fmt.Fprintf(&b, "Derived objects:   %d (%d already in the bucket, %d copied, %s)\n",
 			d.Referenced, d.Present, d.Copied, humanBytes(d.CopiedBytes))
 	}
+	if n := p.Waiting; n.Referenced > 0 {
+		fmt.Fprintf(&b, "Waiting memory:    %d (%d already in the bucket, %d copied, %s)\n",
+			n.Referenced, n.Present, n.Copied, humanBytes(n.CopiedBytes))
+	}
 	fmt.Fprintf(&b, "Direct uploads:    %s\n", v.DirectUpload)
 	if !p.Complete {
 		fmt.Fprintln(&b, "                   this node holds a record it could not apply, so "+
@@ -347,6 +354,10 @@ func renderMigrate(w io.Writer, v migrateView) error {
 	if n := p.Derived.Unreadable; n > 0 {
 		fmt.Fprintf(&b, "\n%d derived object(s) could not be read from the fleet's own store and were "+
 			"not copied; the engine builds each again, so nothing is lost\n", n)
+	}
+	if n := p.Waiting.Unreadable; n > 0 {
+		fmt.Fprintf(&b, "\n%d object(s) a waiting harness memory names could not be read from the "+
+			"fleet's own store and were not copied; no copy can bring them back\n", n)
 	}
 	switch {
 	case v.Moved:

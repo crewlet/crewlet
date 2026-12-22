@@ -5,10 +5,8 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -328,33 +326,22 @@ func TestAChatGPTPlansCodexLimitsHaveOneWindow(t *testing.T) {
 	}
 }
 
-// A RESTORED CODEX ROLLOUT IS NAMED AS A RESUME FINDS IT: Codex resumes a
-// thread only from `rollout-YYYY-MM-DDThh-mm-ss-<id>.jsonl` under sessions/
-// (any other name refused: measured), and the locator looks for that name, entering sessions/ where the person keeps it as
-// a link (-H). Neither names a path for an id a pattern could misread.
+// THE LOCATOR FINDS A THREAD'S ROLLOUT BY THE NAME A RESUME LOOKS FOR, under
+// sessions/, entered where the person keeps it as a link (-H), and names no path for
+// an id a pattern could misread.
 //
-// Mutation: restore under another name, look under another directory or
-// pattern, or pass an id with a glob character, and a carried session is not
-// found.
-func TestARestoredCodexRolloutIsNamedAsAResumeFindsIt(t *testing.T) {
+// Mutation: look under another directory or pattern, or pass an id with a glob
+// character, and a carried session is not found.
+func TestTheCodexLocatorFindsTheNameAResumeLooksFor(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/user"}
 	id := "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
-	restored := codexRestoredRollout(p, id)
-	canonical := regexp.MustCompile(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-` + id + `\.jsonl$`)
-	if dir, name := path.Split(restored); dir != "/home/user/.codex/sessions/" {
-		t.Errorf("restored into %q, not the sessions root", dir)
-	} else if !canonical.MatchString(name) {
-		t.Errorf("restored as %q, a name a resume refuses", name)
-	} else if ok, _ := path.Match("rollout-*-"+id+".jsonl", name); !ok {
-		t.Errorf("restored as %q, a name the locator does not find", name)
-	}
 	want := `find -H '/home/user/.codex/sessions' -type f -name 'rollout-*-` + id + `.jsonl'`
 	if got := codexRolloutPath(p, id); !strings.HasPrefix(got, want) {
 		t.Errorf("the locator is %q, want it to begin %q", got, want)
 	}
 	for _, bad := range []string{"", "a*b", "../x", "a b"} {
-		if codexRolloutPath(p, bad) != "" || codexRestoredRollout(p, bad) != "" {
+		if codexRolloutPath(p, bad) != "" {
 			t.Errorf("an id %q names a path", bad)
 		}
 	}

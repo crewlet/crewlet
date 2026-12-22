@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -57,12 +58,14 @@ func packedBy(t *testing.T, b *sandbox.FakeSandbox) string {
 }
 
 // NO PACK OR SAVE IS AN ARGUMENT: the box's login shell sources each one's script from
-// a file beside its staging directory, which the script removes first, so none meets
+// a file beside its staging directory, which the script removes first, in one group the
+// shell reads whole before (dash reads a sourced file as it goes), so none meets
 // the one argument Linux takes (MAX_ARG_STRLEN, 128 KiB). Under a home of 3,800 bytes
 // every harness's but Kimi Code's passes it, Qwen Code's at 630 KB.
 //
 // Mutations, each red: hand the shell the script itself; leave the file behind,
-// where the box could not be asked to run it, or where its write was cut short.
+// where the box could not be asked to run it, ran out of time or was cut short in its
+// write; leave the script out of a group.
 func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	t.Parallel()
 	const id = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
@@ -106,20 +109,27 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 					t.Fatalf("the box holds %d pack script(s), want one its login shell sourced (the pack answered %.300v)", len(scripts), err)
 				}
 				script, err := b.ReadFile(t.Context(), scripts[0])
-				if err != nil || !strings.HasPrefix(string(script), "rm -f "+shellword.Quote(scripts[0])+"\n") {
-					t.Errorf("the script (%d bytes, %v) does not remove its own file first", len(script), err)
+				if err != nil || !strings.HasPrefix(string(script), "{ rm -f "+shellword.Quote(scripts[0])+"\n") ||
+					!strings.HasSuffix(string(script), "\n}\n") {
+					t.Errorf("the script (%d bytes, %v) is not one group that removes its own file first", len(script), err)
 				}
-				b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-					if strings.HasPrefix(cmd, "sh -lc ") {
-						return sandbox.ExecResult{}, errors.New("the box is gone")
+				for never, answer := range map[string]func() (sandbox.ExecResult, error){
+					"is gone":         func() (sandbox.ExecResult, error) { return sandbox.ExecResult{}, errors.New("the box is gone") },
+					"ran out of time": func() (sandbox.ExecResult, error) { return sandbox.ExecResult{ExitCode: 124}, nil },
+				} {
+					before := len(b.Execs())
+					b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+						if strings.HasPrefix(cmd, "sh -lc ") {
+							return answer()
+						}
+						return sandbox.ExecResult{}, nil
 					}
-					return sandbox.ExecResult{}, nil
-				}
-				if err := pack(b); err == nil {
-					t.Error("a pack whose box is gone answered no error")
-				}
-				if !slices.ContainsFunc(b.Execs()[len(commands):], removesScript) {
-					t.Error("a pack its box never ran left its script")
+					if err := pack(b); err == nil {
+						t.Errorf("a pack whose box %s answered no error", never)
+					}
+					if !slices.ContainsFunc(b.Execs()[before:], removesScript) {
+						t.Errorf("a pack whose box %s left its script", never)
+					}
 				}
 				cut := longHomeBox{sandbox.NewFakeSandbox("box-1"), home}
 				cut.Put(PathsFor(cut).SessionRecord(), record)
@@ -134,5 +144,37 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	}
 	if packed == 0 {
 		t.Fatal("no harness packs a session")
+	}
+}
+
+// WHAT A KILLED WRITE LEFT IN THE WORK DIRECTORY GOES AT THE NEXT CLEAR: a box stages
+// each file it writes beside its place, and a pack's script is one a save.
+//
+// Mutation: leave [sandbox.StagedWrites] out of the clear's patterns.
+func TestAKilledWritesFileGoesAtTheNextClear(t *testing.T) {
+	t.Parallel()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close(t.Context()) })
+	work := PathsFor(b).WorkDir()
+	left := []string{work + "/.crewlet-tmp-KILLED", work + "/.crewlet-write-0123456789abcdef"}
+	for _, at := range left {
+		if err := b.WriteFile(t.Context(), at, []byte("part")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range left {
+		if _, err := os.Lstat(at); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the clear left a killed write's %s (%v)", at, err)
+		}
 	}
 }

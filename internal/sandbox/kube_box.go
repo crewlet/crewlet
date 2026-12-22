@@ -632,6 +632,10 @@ func kubeStagedAt(said, stage string) (string, bool) {
 // kubeStagedPrefix starts the name a pod's write stages under ([kubeStage]).
 const kubeStagedPrefix = ".crewlet-write-"
 
+// StagedWrites are the patterns every box's staged writes match, relative to the
+// directory written in: where no write is under way, what a killed one left.
+var StagedWrites = []string{hostbox.StagedPrefix + "*", kubeStagedPrefix + "*"}
+
 // kubeStage is a fresh name to stage a write of abs under, beside it.
 func kubeStage(abs string) (string, error) {
 	var id [8]byte

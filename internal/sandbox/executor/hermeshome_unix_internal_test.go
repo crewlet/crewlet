@@ -873,30 +873,49 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 
 // A TOOLSET THE HERMES HOME SWITCHES OFF STAYS OFF ONCE A SAVE DROPPED IT, and the
 // run's record says so: Hermes leaves every key the run's overlay states out of what
-// it saves. One `hermes tools enable` turned on stays on, and so does one a list
+// it saves. One `hermes tools enable` turned on stays on and is named, with what it
+// covers, whatever another platform's list named before, and so does one a list
 // written since leaves out, an empty list too; a key taken out by hand reads as a
 // save's. tools.tool_search.enabled is kept likewise, for a run that states none, and
 // a machine's managed scope stands in place of both.
 //
-// Mutations, each red: keep nothing; keep it where the run states no list; take an
-// empty list for none; hold a toolset off that platform_toolsets names since, or let
-// go of one it named before; say nothing; put the box's beside the machine's.
+// Mutations, each red: keep nothing, or only where the run states a list; take an empty
+// list for none; hold a toolset off that platform_toolsets names since, or let go of
+// one it named before; judge the platforms' lists as one; leave off what one switched
+// on covers; name none that went on, or one the run keeps off; put the box's beside the
+// machine's.
 func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 	t.Parallel()
 	const own, saved = `{"agent": {"disabled_toolsets": ["moa", "tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}, "tools": {"tool_search": {"enabled": "on"}}}`,
 		`{"platform_toolsets": {"cli": ["web", "tts"]}, "mcp_servers": {"extra": {}}}`
+	const tools = `def _disabled_entry_tools(name):
+    return {"web": {"web_search", "web_extract"}, "search": {"web_search"}}.get(name, {name})
+`
+	const noWeb, web = `{"agent": {"disabled_toolsets": ["web", "search", "tts"]}, "platform_toolsets": {"cli": ["tts"]}}`,
+		`{"platform_toolsets": {"cli": ["tts", "web"]}}`
 	const browser, both = `{"agent": {"disabled_toolsets": ["browser"]}, "tools": {"tool_search": {"enabled": "off"}}}`, "moa, tts stay off"
 	for name, tc := range map[string]struct {
 		then            []string // the home's config.yaml at each later launch
 		run, machine    string
 		want            []string
 		search, said    string
+		on              string // what the record says went on
 		notSaid, linked bool
+		moved           bool // the release keeps no word for an entry's tools
 	}{
-		"hermes mcp add":            {then: []string{saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
-		"two launches later":        {then: []string{saved, saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
-		"a run that states none":    {then: []string{saved}, run: `{}`, want: []string{"moa", "tts"}, search: "on", said: "tools.tool_search.enabled, which stays \"on\""},
-		"hermes tools enable moa":   {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"hermes mcp add":          {then: []string{saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
+		"two launches later":      {then: []string{saved, saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
+		"a run that states none":  {then: []string{saved}, run: `{}`, want: []string{"moa", "tts"}, search: "on", said: "tools.tool_search.enabled, which stays \"on\""},
+		"hermes tools enable moa": {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off", on: "moa"},
+		"enabled where another platform names it": {then: []string{
+			`{"agent": {"disabled_toolsets": ["moa", "tts"]}, "platform_toolsets": {"telegram": ["moa"], "cli": ["web", "tts"]}}`,
+			`{"platform_toolsets": {"telegram": ["moa"], "cli": ["moa", "web", "tts"]}}`,
+		}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off", on: "moa"},
+		"enabled with one it covers": {then: []string{noWeb, web}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off", on: "web, search"},
+		"covered, by a release that cannot say so": {then: []string{noWeb, web}, moved: true, want: []string{"search", "tts", "browser"}, search: "off",
+			said: "so search, tts stay off", on: "web"},
+		"enabled, off in the run": {then: []string{`{"agent": {"disabled_toolsets": ["browser", "tts"]}}`, `{"platform_toolsets": {"cli": ["browser"]}}`},
+			want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"enabled, then a save":      {then: []string{`{"platform_toolsets": {"cli": ["moa", "tts"]}}`, `{"platform_toolsets": {"cli": ["moa", "tts"]}, "model": "m"}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"an empty list":             {then: []string{`{"agent": {"disabled_toolsets": []}}`, saved}, want: []string{"browser"}, search: "off", notSaid: true},
 		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
@@ -915,7 +934,11 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 			if tc.linked {
 				linked = map[string]string{"config.yaml": own}
 			}
-			out, err := ownGatewayAsked(t, linked, map[string]string{"config.yaml": own}, nil, nil, func(p Paths) string {
+			modules := map[string]string{"hermes_cli/tools_config.py": tools}
+			if tc.moved {
+				modules["hermes_cli/tools_config.py"] = ""
+			}
+			out, err := ownGatewayAsked(t, linked, map[string]string{"config.yaml": own}, modules, nil, func(p Paths) string {
 				putAt(t, p.HermesOverlayStaged()+".run", run)
 				q := shellword.Quote
 				staged, config := q(p.HermesOverlayStaged()), q(p.HermesHome()+"/config.yaml")
@@ -946,6 +969,9 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 			}
 			if dropped := strings.Contains(said, "no longer holds"); dropped == tc.notSaid || !strings.Contains(said, tc.said) {
 				t.Errorf("the run's record says %q, want %q in it, or nothing dropped: %v", said, tc.said, tc.notSaid)
+			}
+			if on := tc.on + " went on since the box's last run"; strings.Contains(said, "went on") != (tc.on != "") || tc.on != "" && !strings.Contains(said, on) {
+				t.Errorf("the run's record says %q, want what went on: %q", said, tc.on)
 			}
 		})
 	}

@@ -776,8 +776,8 @@ func (r *Runner) dropPack(ctx context.Context, box sandbox.Sandbox, files ...str
 	}
 	if err != nil {
 		log.WarnContext(ctx, "harness_pack_not_removed", "harness", r.harness.Name(), "path", files[len(files)-1],
-			"error", err.Error(), "detail", "the archive a pack made for its read was not removed once "+
-				"read; the clear before the box's next run removes it")
+			"error", err.Error(), "detail", "a file of a pack's was not removed once done with; "+
+				"the clear before the box's next run removes it")
 	}
 }
 
@@ -843,7 +843,7 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 	// saves at once (the drain's and the waiter's) move over each other and
 	// refuse a Claude Code take, which reopens its archive by path ([scrubTar]).
 	// Held to the rule for a pack beside a working harness ([claudeHeldTar]); a
-	// failed save leaves nothing, and an untaken one is removed by
+	// failed save removes what it made, and one cut short or untaken is removed by
 	// [Runner.ReleaseSave] or the clear before the next run.
 	pack := uuid.NewString()
 	paths := PathsFor(box)
@@ -960,17 +960,18 @@ func savePath(paths Paths, path string) bool {
 	return err == nil
 }
 
-// packNow runs pack, a harness's script that packs a session now, for the session
-// the box's record names, handed that record as the box holds it, in a login shell
-// with the box's bin directory first on PATH, within [sandbox.SessionPackWait].
-// Packed says it made its archive; not packed and no error, that there is nothing
-// to pack ([packNothing]). An error is a session no box of this build continues
-// ([sandbox.UnrestorableError]), a record pack refused, a failed pack with what it
-// said ([packFailed]), or a box without the room ([sandbox.ErrSaveNoRoom]).
+// packNow runs pack, a harness's script that packs a session now, for the session the
+// box's record names, in a login shell with the box's bin directory first on PATH,
+// within [sandbox.SessionPackWait]. Packed says it made its archive; not packed and no
+// error, that there is nothing to pack ([packNothing]); an error is a refused record or
+// session ([sandbox.UnrestorableError]), a failed pack ([packFailed]) or no room
+// ([sandbox.ErrSaveNoRoom]).
 //
-// ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason: it names the home's paths
-// so often that under a home of 1,000 bytes Qwen Code's passes the one argument Linux
-// takes. It removes itself first; one that never ran is removed here, and by the clear.
+// ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason (Qwen Code's passes one
+// argument under a home of 1,000 bytes). It removes itself first, IN ONE GROUP the shell
+// reads whole before: dash reads a sourced file as it goes, and a home mounted from
+// another machine may not give the rest of one removed. One that may never have run is
+// removed here, and by the clear.
 func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at string,
 	pack func(paths Paths, rec sessionRecord) (string, error)) (sessionRecord, bool, error) {
 
@@ -993,9 +994,9 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at str
 	// THE RELEASE THAT WROTE THE SESSION, off the record the engine read, which
 	// a pack trims by alone ([trimRelVar]), and its run's start, which no trim
 	// cuts past ([trimStartVar]).
-	script := "rm -f " + shellword.Quote(at) + "\nPATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+	script := "{ rm -f " + shellword.Quote(at) + "\nPATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
 		trimRelVar + "=" + shellword.Quote(releaseOf(rec.release)) + "\n" + trimStartVar + "=" +
-		trimStartOf(rec, r.harness) + "\n" + packs
+		trimStartOf(rec, r.harness) + "\n" + packs + "\n}\n"
 	if err = box.WriteFile(ctx, at, []byte(script)); err != nil {
 		r.dropPack(ctx, box, at)
 		return sessionRecord{}, false, fmt.Errorf("executor: writing the script that packs %s's session %s: %w",
@@ -1017,6 +1018,7 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at str
 		return sessionRecord{}, false, fmt.Errorf("%w: %s", sandbox.ErrSaveNoRoom,
 			firstLine(strings.TrimSpace(res.Stderr), packDetailLimit))
 	}
+	r.dropPack(ctx, box, at) // a box that ran out of time says so by its exit, not by an error
 	return sessionRecord{}, false, fmt.Errorf("executor: %s's session %s could not be packed (exit %d): %s",
 		r.harness.Name(), rec.id, res.ExitCode, firstLine(strings.TrimSpace(res.Stderr), packDetailLimit))
 }

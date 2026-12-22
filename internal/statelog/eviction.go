@@ -96,6 +96,18 @@ type Presence struct {
 func CountedSet(log coord.LogReading, reported []NodePosition,
 	live []Presence, tombs []Tombstone) []NodePosition {
 
+	gone := map[string]bool{}
+	for _, tomb := range tombs {
+		if log.Passed(tomb.At, EvictionFenceWindow) {
+			gone[tomb.NodeID] = true
+		}
+	}
+	return CountedLess(reported, live, gone)
+}
+
+// CountedLess is [CountedSet] with the nodes to leave out given: the counted set of a
+// log that carries no evictions, given [EvictedFromAll].
+func CountedLess(reported []NodePosition, live []Presence, gone map[string]bool) []NodePosition {
 	byID := make(map[string]NodePosition, len(reported)+len(live))
 	for _, n := range reported {
 		byID[n.NodeID] = n
@@ -108,10 +120,8 @@ func CountedSet(log coord.LogReading, reported []NodePosition,
 			byID[p.NodeID] = NodePosition{NodeID: p.NodeID}
 		}
 	}
-	for _, tomb := range tombs {
-		if log.Passed(tomb.At, EvictionFenceWindow) {
-			delete(byID, tomb.NodeID)
-		}
+	for id := range gone {
+		delete(byID, id)
 	}
 	out := make([]NodePosition, 0, len(byID))
 	for _, n := range byID {
@@ -119,6 +129,42 @@ func CountedSet(log coord.LogReading, reported []NodePosition,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
 	return out
+}
+
+// LogEvictions is one log's evictions as one node applied them, whether it could read
+// them at all, and the log's clock, which ages them.
+type LogEvictions struct {
+	Tombstones []Tombstone
+	Read       bool
+	Clock      coord.LogReading
+}
+
+// EvictedFromAll is every node evicted from EVERY one of logs, past
+// [EvictionFenceWindow] on each log's own clock. Given each log that carries evictions,
+// it is whom the logs that carry none stop counting: a node one log still counts may
+// come back with what only it holds, and one evicted everywhere would otherwise hold
+// their trims for good. An unread log or clock says nothing of anybody.
+func EvictedFromAll(logs []LogEvictions) map[string]bool {
+	past := map[string]int{}
+	for _, l := range logs {
+		if !l.Read {
+			return nil
+		}
+		seen := map[string]bool{}
+		for _, tomb := range l.Tombstones {
+			if l.Clock.Passed(tomb.At, EvictionFenceWindow) && !seen[tomb.NodeID] {
+				seen[tomb.NodeID] = true
+				past[tomb.NodeID]++
+			}
+		}
+	}
+	gone := map[string]bool{}
+	for id, n := range past {
+		if n == len(logs) {
+			gone[id] = true
+		}
+	}
+	return gone
 }
 
 // Readers is the record version every node of a counted set reads on its log,

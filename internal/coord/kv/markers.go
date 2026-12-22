@@ -49,7 +49,7 @@ const createRounds = 8
 // needs it says so in its contract ([FleetStore.putChatReadAt]).
 var errCreateUnanswered = errors.New("the create was sent and its answer was not a refusal")
 
-// createKey writes value under key, stating standing with it (nil: none), only
+// createKey writes value under key, stating beside with it (nil: nothing), only
 // when the key holds no live value, answering the revision written, or an error
 // wrapping [jetstream.ErrKeyExists] when the stream LEADER holds a live value.
 // Each refused round asks the leader: a live value is the key existing, a marker
@@ -61,7 +61,7 @@ var errCreateUnanswered = errors.New("the create was sent and its answer was not
 // failures are the caller's to call unavailable, marked [errCreateUnanswered] or
 // not; [coord.ErrValueTooLarge] returns as is, since nothing was sent.
 func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
-	key string, value []byte, standing *coord.RunStanding) (uint64, error) {
+	key string, value []byte, beside stated) (uint64, error) {
 
 	// Resolved up front though only a refused create reads, for
 	// [eachEntryUnder]'s reason: a client on an API this engine does not
@@ -71,14 +71,14 @@ func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 		return 0, err
 	}
 	write := kv.Update
-	if standing != nil {
+	if beside != nil {
 		h, ok := kv.(headedWriter)
 		if !ok {
 			return 0, fmt.Errorf("coord/kv: create %s/%s: not a bucket settled where it was opened, "+
-				"so nothing writes a standing with its value", kv.Bucket(), key)
+				"so nothing states a header beside its value", kv.Bucket(), key)
 		}
 		write = func(c context.Context, k string, v []byte, at uint64) (uint64, error) {
-			return h.update(c, k, v, at, standing)
+			return h.update(c, k, v, at, beside)
 		}
 	}
 	var expect uint64 // zero: the key must hold no message at all
@@ -113,11 +113,11 @@ func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 	return 0, contended("create", kv.Bucket()+"/"+key)
 }
 
-// headedWriter is a bucket that writes a standing in the message of a value
+// headedWriter is a bucket that states a header in the message of a value
 // ([settledBucket.update]).
 type headedWriter interface {
 	update(ctx context.Context, key string, value []byte, revision uint64,
-		standing *coord.RunStanding) (uint64, error)
+		beside stated) (uint64, error)
 }
 
 // sweepPass is one walk of a bucket the sweep reads, and the purge that
@@ -284,7 +284,11 @@ func (f *FleetStore) SweepMarkers(ctx context.Context, cutoff time.Time) (int64,
 		swept int64
 		errs  []error
 	)
-	for _, kv := range f.ageless {
+	buckets, err := f.sweptBuckets(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, kv := range buckets {
 		pass, err := walkForSweep(ctx, f.js, kv)
 		if err != nil {
 			errs = append(errs, err)
@@ -316,6 +320,20 @@ func (f *FleetStore) SweepMarkers(ctx context.Context, cutoff time.Time) (int64,
 		}
 	}
 	return swept, errors.Join(errs...)
+}
+
+// sweptBuckets is every bucket the broker never ages, the harness pending one
+// among them where the company has one, and the rest beside an error where the
+// broker did not say.
+func (f *FleetStore) sweptBuckets(ctx context.Context) ([]jetstream.KeyValue, error) {
+	pending, err := openPending(ctx, f.harnessPending)
+	switch {
+	case errors.Is(err, coord.ErrNoHarnessPendingRoom):
+		return f.ageless, nil
+	case err != nil:
+		return f.ageless, err
+	}
+	return append(slices.Clone(f.ageless), pending), nil
 }
 
 // SweepBodies removes the activation's bodies no pointer names, written before

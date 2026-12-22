@@ -661,8 +661,9 @@ func (r *Runner) clear(ctx context.Context, box sandbox.Sandbox, launch bool) ([
 	// What the clear keeps is left as its readers take it ([keptInShape]).
 	// Each listed file goes whatever a run left at it or above it
 	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
-	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
-	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
+	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging]), an
+	// end mark's leftovers ([holdEndedTemps]) and a killed write's
+	// ([sandbox.StagedWrites]) are named per taker, pack
 	// or write, so are matched by a glob outside the quotes, else one whose
 	// writer stopped part way would stay for the box's life.
 	work := shellword.Quote(p.WorkDir())
@@ -712,7 +713,7 @@ func sourced(ctx context.Context, box sandbox.Sandbox, p Paths, script string) (
 
 // clearGlobs is what the clear removes by a glob in the work directory, each
 // named per taker, pack or write ([Runner.ClearArtifacts]).
-var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}
+var clearGlobs = append([]string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}, sandbox.StagedWrites...)
 
 // launchClears is every file and directory the clear before a launch removes
 // by name ([Runner.ClearArtifacts]): a job's own, and each harness's, whichever

@@ -122,7 +122,7 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 	}
 	var furthest *statelog.Truncation
 	for _, node := range peers {
-		if t := found[node]; !evicted[node] && (furthest == nil || t.Seq > furthest.Seq) {
+		if t := found[node]; !evicted[node] && (furthest == nil || t.Further(*furthest)) {
 			furthest = t
 		}
 	}

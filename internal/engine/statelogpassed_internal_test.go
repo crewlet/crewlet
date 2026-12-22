@@ -105,9 +105,9 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 			"fleet's %d — every donor refuses an artefact from another generation",
 			got, own.Generation+1)
 	}
-	if got := want.Generations[vectorsName]; got != s.Domain(vectorsName).runner.Committed().Generation {
-		t.Fatalf("the join would ask for the vectors at generation %d, want this "+
-			"node's own — a peer ahead there is not a history this node lost", got)
+	if got, asked := want.Generations[vectorsName]; asked {
+		t.Fatalf("the join would ask for the vectors at generation %d, want none named: each "+
+			"node re-anchors its own copy, so a donor at another generation holds the same history", got)
 	}
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
@@ -399,8 +399,8 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
 	// the alarm would clear at one ask and fire again at the next.
-	s.snapshotAsked(joinUnable)
-	s.snapshotAsked(joinDonorUnready)
+	s.snapshotAsked(joinUnable, nil)
+	s.snapshotAsked(joinDonorUnready, nil)
 	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
 	}

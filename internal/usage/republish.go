@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,20 +11,21 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
-// EVERY DAY AGAIN, after a reanchor of the usage log on any data node. A
-// RESTORED log is followed from its END, so the node that re-anchored never
-// applies what was published after the restore and before its reanchor. A day
-// published in that tail and not moved since would stay at its pre-restore
-// value there for the 181 days the history holds it, since a publisher sends a
-// day only when it moves. So every data node publishes every day its event log
-// still holds again (the floor in publish.go is the only limit) once any node's
-// generation rises past those it last answered.
-// The positions register shows the rise (internal/engine's heartbeat hands it
-// in as [PublisherDeps.Generations]); the applier a reanchor relaunches wakes
-// the publisher on its first drain ([Publisher.Nudge]). A day past the floor
-// keeps its pre-restore value on the re-anchoring node.
+// EVERY DAY AGAIN, after a reanchor of the usage log on any data node, or after a
+// snapshot replaced this node's rows, which names their copy anew.
+//
+// A RESTORED log is followed from its END, so the re-anchoring node never applies
+// what was published after the restore, and the donor of a snapshot can lack what
+// this node published into the tail the log lost. A publisher sends a day only when
+// it moves, so such a day would stay wrong for the 181 days the history holds it.
+// So each data node publishes every day its event log still holds again (the floor
+// in publish.go is the only limit). internal/engine's heartbeat hands in the rise
+// ([PublisherDeps.Generations]), and the applier a reanchor relaunches wakes the
+// publisher ([Publisher.Nudge]).
 
 // Generations is the usage log's generation on each data node, keyed by node
 // id, as the positions register states it. A RISE IS A REANCHOR, a mere change
@@ -112,7 +114,8 @@ func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 				"republished under: %w", err)
 		}
 		if ok {
-			if p.answered, err = ParseGenerations(recorded); err != nil {
+			p.copied = recorded.EstateInstance
+			if p.answered, err = ParseGenerations(recorded.Generations); err != nil {
 				return fmt.Errorf("usage: the generations this node last republished "+
 					"under do not read back: %w", err)
 			}
@@ -123,6 +126,16 @@ func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 	if !known {
 		return nil
 	}
+	// ANOTHER COPY OF THE ROWS answers for nothing, a pass in progress included. The
+	// file says so itself, so a node killed anywhere in an adoption owes the days
+	// exactly when the copy was installed.
+	instance, err := p.estateInstance(ctx)
+	if err != nil {
+		return err
+	}
+	if instance != p.copied {
+		p.answered, p.republishing, p.copied = nil, nil, instance
+	}
 	current := p.answered
 	if p.republishing != nil {
 		current = p.republishing
@@ -131,7 +144,8 @@ func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 	case current == nil || seen.Rises(current):
 		return p.republishAll(ctx, seen, floor, loc)
 	case seen.String() != current.String() && p.republishing == nil:
-		if err := p.deps.Store.SetUsageRepublished(ctx, seen.String()); err != nil {
+		if err := p.deps.Store.SetUsageRepublished(ctx, store.UsageAnswered{
+			Generations: seen.String(), EstateInstance: p.copied}); err != nil {
 			return fmt.Errorf("usage: record the generations this node answered: %w", err)
 		}
 		p.answered = seen
@@ -158,12 +172,13 @@ func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor ti
 	if p.answered == nil {
 		// NO REANCHOR IS CLAIMED where this node's store records no pass at
 		// all: that is every data node's first start — whose event log holds
-		// nothing yet, so the pass costs nothing — or one that stopped before
-		// its first pass settled. Told a reanchor, an operator looking at a
-		// fresh fleet would go looking for one that never happened.
-		detail = "this node has not recorded publishing every day under any of " +
-			"the fleet's usage generations, so every day its event log holds is " +
-			"published under them"
+		// nothing yet, so the pass costs nothing — one that stopped before its
+		// first pass settled, or one that adopted a snapshot or whose replicated
+		// file was moved aside. Told a reanchor, an operator looking at a fresh
+		// fleet would go looking for one that never happened.
+		detail = "this node has not published every day since it started for the " +
+			"first time, or since its rows were last replaced or started anew, so " +
+			"every day its event log holds is published"
 	}
 	p.deps.Logger.InfoContext(ctx, "usage_republish_started",
 		"generations", seen.String(), "answered", p.answered.String(), "from", first.Label,
@@ -175,13 +190,28 @@ func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor ti
 	return nil
 }
 
+// estateInstance is which copy of the replicated estate this node's rows are.
+func (p *Publisher) estateInstance(ctx context.Context) (string, error) {
+	var instance string
+	err := p.deps.Estate.Read(ctx, func(tx *sql.Tx) (err error) {
+		instance, err = statelog.EstateInstance(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return "", fmt.Errorf("usage: read which copy of the estate this node's days are in: %w", err)
+	}
+	return instance, nil
+}
+
 // settleRepublish records the generations a pass answered once every day it
-// derived has settled. The caller holds mu.
+// derived has settled, for the copy the pass BEGAN on: one installed meanwhile
+// is owed the days still. The caller holds mu.
 func (p *Publisher) settleRepublish(ctx context.Context) error {
 	if p.republishing == nil {
 		return nil
 	}
-	if err := p.deps.Store.SetUsageRepublished(ctx, p.republishing.String()); err != nil {
+	if err := p.deps.Store.SetUsageRepublished(ctx, store.UsageAnswered{
+		Generations: p.republishing.String(), EstateInstance: p.copied}); err != nil {
 		return fmt.Errorf("usage: record the generations this node republished "+
 			"every day under: %w", err)
 	}

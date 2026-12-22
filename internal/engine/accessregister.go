@@ -40,7 +40,7 @@ func accessRegistrations() []registration {
 			}
 			fence := accessdomain.NewFence(s.estate().Reader(), s.nodeID)
 			name := accessdomain.Domain{}.Name()
-			fence.Floor = s.floorOf(name)
+			fence.Floor = s.floorOf(accessdomain.Domain{})
 			fence.Ends = s.logEndsOf(name, appendTo, runner)
 			fence.Committed = runner.Committed
 			return writeSeams{Rows: rows, Fence: fence,

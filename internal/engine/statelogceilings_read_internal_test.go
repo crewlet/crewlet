@@ -14,8 +14,8 @@ import (
 // silentCeilingsHost is a broker that answers none of the sizing's reads of
 // what each log's stream holds: each read is held for its lookup ceiling and
 // then fails as an unanswered one does ([jetstream.Queue.DomainStreamCeiling]),
-// unless as many reads as there are logs are in flight together, which lets
-// them all go at once. So a sizing that asks in turn is caught by how many it
+// unless every read a sizing makes is in flight together, which lets them all
+// go at once. So a sizing that asks in turn is caught by how many it
 // ever had in flight — a count, not a stopwatch a loaded runner could trip.
 //
 // The embedded nil [domainHost] makes any other call panic rather than meet a
@@ -27,8 +27,8 @@ type silentCeilingsHost struct {
 	// from thirty seconds but long enough that every read of a sizing that
 	// asks together starts inside it, however loaded the runner.
 	ceiling time.Duration
-	// logs is how many reads have to be in flight at once to be let go.
-	logs int
+	// reads is how many have to be in flight at once to be let go.
+	reads int
 
 	mu       sync.Mutex
 	inFlight int
@@ -37,8 +37,8 @@ type silentCeilingsHost struct {
 	released bool
 }
 
-func newSilentCeilingsHost(ceiling time.Duration, logs int) *silentCeilingsHost {
-	return &silentCeilingsHost{ceiling: ceiling, logs: logs, together: make(chan struct{})}
+func newSilentCeilingsHost(ceiling time.Duration, reads int) *silentCeilingsHost {
+	return &silentCeilingsHost{ceiling: ceiling, reads: reads, together: make(chan struct{})}
 }
 
 // StreamBudget answers, so the streams' holdings are all this broker withholds.
@@ -50,7 +50,7 @@ func (h *silentCeilingsHost) DomainStreamCeiling(ctx context.Context, stream str
 	h.mu.Lock()
 	h.inFlight++
 	h.most = max(h.most, h.inFlight)
-	if h.inFlight == h.logs && !h.released {
+	if h.inFlight == h.reads && !h.released {
 		h.released = true
 		close(h.together)
 	}
@@ -78,8 +78,9 @@ func (h *silentCeilingsHost) mostInFlight() int {
 	return h.most
 }
 
-// THE SIZING ASKS EVERY LOG'S STREAM AT ONCE, so a broker that answers none of
-// the reads costs the boot one lookup ceiling rather than one per log: the
+// THE SIZING ASKS EVERY LOG'S STREAM AT ONCE, and the harness queue's with
+// them, so a broker that answers none of the reads costs the boot one lookup
+// ceiling rather than one per read: the
 // boot's context carries no deadline, so nothing else bounds the sum, and the
 // provision after the sizing starts its own ceiling only once it ends.
 //
@@ -89,8 +90,8 @@ func (h *silentCeilingsHost) mostInFlight() int {
 // still complete.
 func TestTheSizingAsksEveryLogsCeilingAtOnce(t *testing.T) {
 	t.Parallel()
-	logs := len(registeredDomains())
-	host := newSilentCeilingsHost(5*time.Second, logs)
+	reads := len(registeredDomains()) + 1 // the logs', and the harness queue's
+	host := newSilentCeilingsHost(5*time.Second, reads)
 
 	began := time.Now()
 	sized, err := sizeCeilings(t.Context(), host, config.Stream{}, int64(64)<<30,
@@ -100,11 +101,11 @@ func TestTheSizingAsksEveryLogsCeilingAtOnce(t *testing.T) {
 		t.Fatalf("a broker that answered none of the sizing's reads failed the "+
 			"sizing: %v — an unread ceiling is carried as an absent stream", err)
 	}
-	if most := host.mostInFlight(); most != logs {
-		t.Errorf("at most %d of the %d logs' reads were in flight together, so a "+
+	if most := host.mostInFlight(); most != reads {
+		t.Errorf("at most %d of the sizing's %d reads were in flight together, so a "+
 			"broker answering none of them cost the boot %v — a lookup ceiling per "+
 			"read in turn, where asked together one ceiling bounds the pass",
-			most, logs, took.Round(time.Millisecond))
+			most, reads, took.Round(time.Millisecond))
 	}
 	if took >= host.ceiling {
 		t.Errorf("the sizing took %v against a broker that answered none of its "+
