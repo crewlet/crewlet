@@ -231,6 +231,69 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 	}
 }
 
+// A CONTINUED CODEX RUN RUNS ON ITS LAUNCH'S MODEL, not the one its session's
+// last turn recorded, which Codex resumes a thread on whatever its command line
+// names (measured on 0.171.0): the thread is loaded once, naming the provider in
+// force, before exec resumes it. A thread Codex refuses starts nothing, saying
+// so; a run in a session of its own loads none.
+//
+// Mutation: drop the script's codex-resume step, go on where it failed, or run
+// it where the gate started a new session, and this goes red.
+func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
+	t.Parallel()
+	const thread = "019a1f00-0000-7000-8000-000000000003"
+	for name, c := range map[string]struct {
+		held    bool   // the box holds the session
+		refused string // what Codex refuses the thread with
+		loads   int
+		runs    bool
+	}{
+		"loaded before exec resumes it": {held: true, loads: 1, runs: true},
+		"refused":                       {held: true, refused: "the provider is not configured", loads: 1},
+		"in a session of its own":       {runs: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			p := executor.PathsFor(box)
+			if c.held {
+				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
+					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
+					t.Fatalf("seed the session: %v", err)
+				}
+			}
+			if c.refused != "" {
+				if err := os.WriteFile(filepath.Join(record, "resume-refused"), []byte(c.refused), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
+				Resume: thread, Model: "gpt-launch"})
+			errs := boxFile(t, box, p.Err())
+			if ran := recordedFile(t, record, "exec-argv") != ""; ran != c.runs || res.Success != c.runs {
+				t.Fatalf("exec ran %v and the run succeeded %v, want both %v:\n%s", ran, res.Success, c.runs, errs)
+			}
+			if server := recorded(t, record, "server-argv"); !slices.Contains(server, `model="gpt-launch"`) {
+				t.Errorf("the server is not on the launch's model: %q", server)
+			}
+			resumes := map[string]int{"resumes": c.loads}
+			if c.runs {
+				resumes["resumed-before-exec"] = c.loads
+			}
+			for file, want := range resumes {
+				said := recordedFile(t, record, file)
+				if got := strings.Count(said, `"modelProvider":"openai"`); got != want {
+					t.Errorf("%s: the thread was loaded on the server's own configuration %d times, want %d: %s", file, got,
+						want, said)
+				}
+			}
+			if !strings.Contains(errs, c.refused) {
+				t.Errorf("the error stream does not say why Codex refused the thread:\n%s", errs)
+			}
+		})
+	}
+}
+
 // A CONTINUED CODEX RUN IS HANDED ITS OWN STANDING INSTRUCTIONS AS CURRENT, not
 // the earlier launch's its session recorded: Codex resumes on the developer
 // message its rollout replays and sends nothing of the configuration again

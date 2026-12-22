@@ -188,7 +188,7 @@ const MayBeInterruptedCopy = "## The session above may have been cut off" +
 
 // MayCompactSession tells a run continuing a session its harness may hand it as a
 // summary (internal/agent/runner's firstRequest) why what carried the work on,
-// its calls and its notes are told again below: Claude Code compacts a session
+// its calls and its notes are told again below: a harness compacts a session
 // near its window's size before a request, its resumed run's first among them,
 // which leaves the model a summary of everything before its last reply, and a
 // session may have compacted, or started over, as its job worked, after its

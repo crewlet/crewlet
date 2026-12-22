@@ -41,8 +41,8 @@
 // half of golden_test.go's wire-protocol gate. It pushes the captured frames,
 // the /operator/act answers (each with the questions that read the log its
 // write made) and what the captured tab was pushed in the company's own chat
-// through the committed static/protocol/protocol.js (built beside the embedded
-// tree, never in it) under plain `node`, and fails on anything the client
+// through static/protocol/protocol.js (built beside the embedded tree, never in
+// it) under plain `node`, and fails on anything the client
 // cannot read. It sits beside golden_test.go because the two are one
 // test that changes together: not under dashboard/, since it is no test of the
 // dashboard (its Vitest suites are).

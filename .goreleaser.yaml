@@ -143,8 +143,8 @@ archives:
     # Both notices files, beside LICENSE and NOTICE: the Go modules and
     # toolchain the binary links at the archive root, and the dashboard's
     # bundled packages, fonts and icon paths under dashboard/. The second is
-    # the file the binary also serves; it is taken from the committed bundle,
-    # which CI keeps equal to what the dashboard source builds.
+    # the file the binary also serves, from the build the tag's commit carries,
+    # which release.yml holds to what the dashboard source builds.
     files:
       - LICENSE
       - NOTICE

@@ -37,8 +37,8 @@
 // take ([PendingStore.SettleHook]), so a capture's cursor counts only what was
 // confirmed; a verdict the store does not answer is [ErrStoreSilent].
 //
-// An OpenCode or Qwen Code continuation's first request is judged in its box,
-// whose own settings can move the point: the held telling only where the box's
+// Every continuation's first request but Codex's is judged in its box, whose
+// harness alone knows its point: the held telling only where the box's
 // point is read and the count sits below it ([BoxPoint.SendsWhole]), else the
 // summarized one. A session a run starts of its own keeps its task as a
 // [LeadKindFresh] lead. The harness's estimate of a session's next request

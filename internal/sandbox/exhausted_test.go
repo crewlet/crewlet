@@ -101,6 +101,44 @@ func TestAJobThatRanOutOfContextIsRecordedAndKeepsNoCapture(t *testing.T) {
 	}
 }
 
+// The resume hears that the session a job CONTINUED no longer fits its model, which it carries the
+// round on in a fresh session for. Only a job that failed on it, in a session it continued: one it
+// started holds its own brief and work alone, which a fresh one would hold again.
+// Mutation: leave the word off the ending, or drop either half of outgrewItsModel, and it goes red.
+func TestAResumeHearsThatAContinuedSessionNoLongerFitsItsModel(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		rig.launchKept(t, "t1")
+		ranOut := finishedOutOfContext(rig.runner.Session)
+		ranOut.Continued = true
+		rig.runner.Finish(ranOut)
+		if err := collectAgain(t, rig); err != nil {
+			t.Fatalf("collecting the run: %v", err)
+		}
+		rig.awaitKeeps()
+		if calls := rig.resumer.calls(); len(calls) != 1 || !calls[0].Ended.ContextExhausted {
+			t.Errorf("the resume is handed %+v, want one told the session its run continued no longer fits", calls)
+		}
+	})
+	continued := Result{ContextExhausted: true, Continued: true}
+	freshToken := PendingRun{Launch: LaunchRecord{SessionStart: SessionStartFresh}}
+	for name, tc := range map[string]struct {
+		run    PendingRun
+		result Result
+	}{
+		"a job that started its session":       {PendingRun{}, Result{ContextExhausted: true}},
+		"a job its token says started its own": {freshToken, continued},
+		"a job that failed another way":        {PendingRun{}, Result{Continued: true}},
+		"a job that succeeded":                 {PendingRun{}, Result{Success: true, ContextExhausted: true, Continued: true}},
+		"a job a person stopped":               {PendingRun{Stop: &RunStop{By: "ana"}}, continued},
+	} {
+		if outgrewItsModel(tc.run, tc.result) {
+			t.Errorf("%s is judged to have continued a session that no longer fits its model", name)
+		}
+	}
+}
+
 // A run its turn's cap cut off that asked on its way out and ran out of context keeps no capture
 // either: its read judges it as its collection records it, its question dropped, and the
 // collection retires the session it ran out in.

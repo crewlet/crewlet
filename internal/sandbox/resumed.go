@@ -124,23 +124,21 @@ func ValidCountProvider(p string) bool {
 }
 
 // ResumedCount is at least what Claude Code counts a resumed session at before
-// the brief and the resume's own attachments (window.go's compaction
-// arithmetic), read whole off its main thread (internal/sandbox/executor's
-// resumedReading), or what OpenCode counts a session at before its next
-// request, read whole off its export (its openCodeCountReading), or why no
-// bound could be read; the least window the run that left the copy reported;
-// and the thread's newest restart. CLOSED: a later build adds a key beside it
-// on its record (wirekeys.go's other way), never a field, so it carries no
-// Extra.
+// the brief and the resume's own attachments, read whole off its main thread
+// (internal/sandbox/executor's resumedReading), or what OpenCode counts a
+// session at before its next request, read whole off its export (its
+// openCodeCountReading), or why no bound could be read; the window the run that
+// left the copy reported ([Result.ReportedWindow]); and the thread's newest
+// restart. CLOSED: a later build adds a key beside it on its record
+// (wirekeys.go's other way), never a field, so it carries no Extra.
 type ResumedCount struct {
 	// Tokens is the bound; 0 where Mark says there is none.
 	Tokens int64 `json:"tokens,omitempty"`
 	// Mark is what the bound could not see, "" where Tokens is one.
 	Mark CountMark `json:"mark,omitempty"`
-	// Window is the least contextWindow the run that left the copy reported
-	// for any model (Claude Code's result line), 0 for none. It only ever
-	// lowers the window a continuation is judged under
-	// ([ExecutorWindow.SendsWhole]).
+	// Window is the window the run that left the copy reported, 0 for none. It
+	// only ever lowers the window a continuation is judged under where the
+	// engine pins one ([ExecutorWindow.SendsWhole]).
 	Window int64 `json:"window,omitempty"`
 	// Restart is the uuid of the main thread's newest record where the session
 	// its resume hands its model starts over (the line layer's restart rule; of

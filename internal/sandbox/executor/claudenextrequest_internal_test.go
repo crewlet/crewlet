@@ -77,13 +77,13 @@ func wantNext(t *testing.T, what string, got, want sandbox.NextRequest) {
 }
 
 // THE NEXT REQUEST COUNTS THE REPLY'S OUTPUT AND THE TAIL: the last counted
-// reply's input, cache writes, cache reads and output, the same at both rates,
-// and every chained main-thread record after its place at the harness's own
-// estimate, each rate its own sum: a text at its length over three and over
-// four, an attachment at its stored rendering, and an attachment the harness
-// renders again by its type at two bytes a token of its line. Read so by the
-// take's meter and by the collection's read in the box alike; none of a thread
-// a release below the count's floor wrote, whose rules were not read.
+// reply's input, cache writes, cache reads and output, and every chained
+// main-thread record after its place at the harness's own estimate: a text at
+// its length over three, an attachment at its stored rendering, and an
+// attachment the harness renders again by its type at two bytes a token of its
+// line. Read so by the take's meter and by the collection's read in the box
+// alike; none of a thread a release below the count's floor wrote, whose rules
+// were not read.
 //
 // Mutation: leave the anchor's output out, and this goes red.
 func TestTheNextRequestCountsTheReplysOutputAndTail(t *testing.T) {
@@ -94,7 +94,7 @@ func TestTheNextRequestCountsTheReplysOutputAndTail(t *testing.T) {
 	lines := []string{cntUser("", "u1", `"the brief"`), cntAnchor("u1", "u2", "m1", 100, 10, 1000, 50), result,
 		rendered, polled}
 	anchor, charge := int64(100+10+1000+50), cntCharge(polled)
-	want := sandbox.NextRequest{Tokens: anchor + 10 + 4 + charge, OlderTokens: anchor + 8 + 3 + charge}
+	want := sandbox.NextRequest{Tokens: anchor + 10 + 4 + charge}
 	wantNext(t, "the walk", nxtNext(0, lines...), want)
 
 	body := cntThread(lines...)
@@ -125,7 +125,7 @@ func TestTheNextRequestRestartsAtACompaction(t *testing.T) {
 	before := []string{cntUser("", "u1", `"the brief"`), cntAnchor("u1", "u2", "m1", 900_000, 0, 0, 50),
 		nxtBoundary("b1", ""), nxtText("b1", "u4", 9)}
 	wantNext(t, "a boundary no request has followed", nxtNext(0, before...),
-		sandbox.NextRequest{Tokens: 3, OlderTokens: 2})
+		sandbox.NextRequest{Tokens: 3})
 	figure, _, next, err := meterArchive(t.Context(), bytes.NewReader(cntArchive(t, cntThread(before...))),
 		ctSession, "2.1.322", testPass(t))
 	if err != nil || figure != 900_000 || next.Tokens != 3 {
@@ -133,7 +133,7 @@ func TestTheNextRequestRestartsAtACompaction(t *testing.T) {
 			figure, next, err)
 	}
 	wantNext(t, "a reply after the boundary", nxtNext(0, append(before, cntAnchor("u4", "u5", "m2", 1000, 0, 0,
-		40))...), sandbox.NextRequest{Tokens: 1040, OlderTokens: 1040})
+		40))...), sandbox.NextRequest{Tokens: 1040})
 }
 
 // THE NEXT REQUEST COUNTS THE PRESERVED STRETCH: a compaction that kept the last
@@ -150,18 +150,18 @@ func TestTheNextRequestCountsThePreservedStretch(t *testing.T) {
 	u1, u2, u3, u4, summary := nxtUUID(1), nxtUUID(2), nxtUUID(3), nxtUUID(4), nxtUUID(5)
 	thread := []string{nxtText("", u1, 6), cntAnchor(u1, u2, "m1", 900_000, 0, 0, 50), nxtText(u2, u3, 30),
 		nxtText(u3, u4, 12)}
-	// THE SUMMARY, 9 characters: 3 and 2; the texts of 30 and 12, 10 and 8, 4
-	// and 3; the first, of 6, 2 and 2; the reply's text, "working", 2 and 2.
+	// THE SUMMARY, 9 characters: 3; the texts of 30 and 12, 10 and 4; the
+	// first, of 6, 2; the reply's text, "working", 2.
 	for _, tc := range []struct {
 		name, kept string
 		want       sandbox.NextRequest
 	}{
-		{"a list", nxtList(summary, u3, u4), sandbox.NextRequest{Tokens: 3 + 10 + 4, OlderTokens: 2 + 8 + 3}},
-		{"a segment", nxtSegment(u3, summary, u4), sandbox.NextRequest{Tokens: 3 + 10 + 4, OlderTokens: 2 + 8 + 3}},
+		{"a list", nxtList(summary, u3, u4), sandbox.NextRequest{Tokens: 3 + 10 + 4}},
+		{"a segment", nxtSegment(u3, summary, u4), sandbox.NextRequest{Tokens: 3 + 10 + 4}},
 		{"a list from the thread's first record", nxtList(summary, u1, u2, u3),
-			sandbox.NextRequest{Tokens: 3 + 2 + 2 + 10, OlderTokens: 2 + 2 + 2 + 8}},
+			sandbox.NextRequest{Tokens: 3 + 2 + 2 + 10}},
 		{"a list that keeps nothing", `"preservedMessages":{"anchorUuid":"` + summary + `","uuids":[]}`,
-			sandbox.NextRequest{Tokens: 3, OlderTokens: 2}},
+			sandbox.NextRequest{Tokens: 3}},
 	} {
 		lines := append(append([]string{}, thread...), nxtBoundary("b1", tc.kept), nxtText("b1", summary, 9))
 		wantNext(t, tc.name, nxtNext(0, lines...), tc.want)
@@ -187,7 +187,7 @@ func TestAPreservedStretchPastTheRingIsNoFigure(t *testing.T) {
 	wantNext(t, "a head the thread never held", nxtNext(0, compacted(nxtList(summary, nxtUUID(9), u4))...),
 		sandbox.NextRequest{})
 	wantNext(t, "both ends in the ring past what it overwrote", nxtNext(2, compacted(nxtList(summary, u3, u4))...),
-		sandbox.NextRequest{Tokens: 3 + 10 + 4, OlderTokens: 2 + 8 + 3})
+		sandbox.NextRequest{Tokens: 3 + 10 + 4})
 	if r := (nextReading{}); r.capacity() != threadChainMaxRecords {
 		t.Errorf("the ring holds %d records, want the %d a thread's chains file", r.capacity(), threadChainMaxRecords)
 	}

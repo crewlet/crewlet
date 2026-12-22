@@ -55,29 +55,33 @@ func TestARoundWhoseSessionItsProviderRefusedIsCarriedOnFresh(t *testing.T) {
 	}
 }
 
-// A ROUND WHOSE CONTINUED SESSION ITS HARNESS WOULD NOT RESUME IS CARRIED ON
-// FRESH, as a provider's refusal is: relaunched continuing no session (the
-// retired one is what could not be resumed), recorded as the one relaunch a
-// refused session gets, and told in its own words why it starts over.
+// A ROUND WHOSE CONTINUED SESSION COULD NOT BE TAKEN UP IS CARRIED ON FRESH, as
+// a provider's refusal is, where its harness would not resume it and where it no
+// longer fits its model: relaunched continuing no session (the retired one is
+// what could not be taken up), recorded as the one relaunch a refused session
+// gets, and told in its own words why it starts over.
 //
-// Mutation: word the refused resume as the provider's refusal, or let it take
-// up the kept session, and it goes red.
-func TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh(t *testing.T) {
+// Mutation: word either as the provider's refusal, or let it take up the kept
+// session, and it goes red.
+func TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh(t *testing.T) {
 	t.Parallel()
-	refused := func(r *runner.Resume) {
-		r.Refused = &runner.Refused{Cause: executorkeep.LossResumeRefused, BoxKept: true}
-	}
-	again := guarded{basis: keptBasis, carry: refused}.relaunch(t)
-	if again.Session != nil || again.Continue == nil || again.Continue.SessionID != "" {
-		t.Fatalf("the relaunch continues kept %+v and in place %+v, want no session at all",
-			again.Session, again.Continue)
-	}
-	if !again.Continue.SessionRefused {
-		t.Errorf("the relaunch is marked %+v, want the one relaunch a refused session gets", again.Continue)
-	}
-	if !strings.Contains(again.Brief, "its harness could not resume that session") ||
-		strings.Contains(again.Brief, "provider refused every request") {
-		t.Errorf("the fresh run is not told its harness could not resume the session:\n%s", again.Brief)
+	for cause, why := range map[executorkeep.Loss]string{
+		executorkeep.LossResumeRefused:    "its harness could not resume that session",
+		executorkeep.LossContextExhausted: "that session no longer fits its model's context",
+	} {
+		refused := func(r *runner.Resume) { r.Refused = &runner.Refused{Cause: cause, BoxKept: true} }
+		again := guarded{basis: keptBasis, carry: refused}.relaunch(t)
+		if again.Session != nil || again.Continue == nil || again.Continue.SessionID != "" {
+			t.Fatalf("%s: the relaunch continues kept %+v and in place %+v, want no session at all", cause,
+				again.Session, again.Continue)
+		}
+		if !again.Continue.SessionRefused {
+			t.Errorf("%s: the relaunch is marked %+v, want the one relaunch a refused session gets", cause,
+				again.Continue)
+		}
+		if !strings.Contains(again.Brief, why) || strings.Contains(again.Brief, "provider refused every request") {
+			t.Errorf("%s: the fresh run is not told %q:\n%s", cause, why, again.Brief)
+		}
 	}
 }
 

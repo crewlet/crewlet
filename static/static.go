@@ -8,19 +8,25 @@
 // by construction.
 //
 // The tree IS BUILD OUTPUT — Vite's, from the React + TypeScript source in
-// dashboard/ — and it is committed, which is what lets `go build ./...` and
-// `go install …@latest` work on a clean checkout with no node on the machine:
-// an embed directive cannot run a bundler. So nothing here is hand-edited and
-// nothing here is the thing under test; `make dashboard` regenerates it,
-// `make dashboard-check` fails when it has drifted from its source, and the
-// dashboard's own suites run against dashboard/src under Vitest rather than
-// against these files.
+// dashboard/, written by `make dashboard` — so nothing here is hand-edited or
+// the thing under test: the dashboard's own suites run against dashboard/src
+// under Vitest.
+//
+// NO COMMIT ON MAIN CARRIES THE DASHBOARD'S BUILD. Its names are content-hashed,
+// so every change to the source rewrote it and conflicted with every other. An
+// embed directive cannot run a bundler, so what an engine carries depends on who
+// built it: the make targets, CI and the images build the dashboard first; a
+// release's tag names a commit that holds the build, which is what `go install
+// …@latest` embeds (scripts/release-commit.sh); and a plain `go build`, or a `go
+// install` at any other commit, embeds only the directory's .gitignore, and
+// internal/api serves a page saying how to get the dashboard. That .gitignore is
+// tracked because a pattern matching no file does not compile.
 //
 // THE PROTOCOL MODULE (`protocol/protocol.js`) is the source's second build
 // target, which internal/e2e replays a real company's socket frames through:
-// committed, rebuilt and diffed with the dashboard, and NOT embedded. No page
-// loads it and the engine serves it to nobody, so in the embedded tree it was
-// 124 KiB of a test's module in every engine binary and image.
+// written with the dashboard, committed no more than it is, and NOT embedded. No
+// page loads it and the engine serves it to nobody, so in the embedded tree it
+// was 124 KiB of a test's module in every engine binary and image.
 //
 // THE ARTIFACT TREE (`artifacts/`) is the dashboard source's third build
 // target (`dashboard/vite.runtime.config.ts`): `runtime/<contract>/` installs
@@ -28,7 +34,9 @@
 // `@crewlethq/artifact-kit` package's own built files, copied unchanged.
 // internal/artifactserve serves both from the api.artifacts listener, and
 // internal/artifactupload reads which runtime contracts the tree holds when a
-// publish pins one. Committed, rebuilt and diffed exactly as the dashboard is.
+// publish pins one. COMMITTED, unlike the other two: a page keeps the kit version
+// it was published with, so versions no build writes any more stay served.
+// `make dashboard-check` rebuilds it and fails when it has drifted.
 package static
 
 import (

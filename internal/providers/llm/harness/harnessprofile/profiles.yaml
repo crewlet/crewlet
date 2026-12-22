@@ -17,7 +17,7 @@
 claude-code:
   executor:
     runner: true
-    first_request: window
+    first_request: box
     series: "2.1"
     refuses_root: "--permission-mode bypassPermissions"
     temp_env: CLAUDE_CODE_TMPDIR

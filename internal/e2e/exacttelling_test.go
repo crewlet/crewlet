@@ -26,17 +26,10 @@ import (
 // collection parks it on the question and keeps its session marked cut off;
 // the person's answer relaunches the turn, which continues that kept session
 // (`--resume`). What the brief tells of the job's calls is decided across every
-// component a unit test stubs: the stand-in's records, the session's capture
-// and archive in the object store, the engine's reading of that archive, the
-// runner's telling by it, and the launch's choice of brief by the release the
-// relaunch's box answers.
-
-// exactModel is the model the coder entry of a company here names: one whose
-// window the engine knows (internal/sandbox's claudeWindows), so the
-// relaunch's first request can be judged to send the session whole, which a
-// telling by a reading needs. [codingModel] is unknown, so no other case's
-// verdict moves.
-const exactModel = "claude-opus-5-5"
+// component a unit test stubs: the stand-in's records, the session's capture and
+// archive in the object store, the engine's reading of that archive, the runner's
+// telling by it, and the launch's choice of brief by the release the relaunch's
+// box answers and the point its harness states, for a model the engine never names.
 
 // The releases a case here has its boxes answer: the job's, the release the
 // measured reading reads, and another one the same reader reads.
@@ -81,7 +74,7 @@ func relaunchCutOff(t *testing.T, relaunch string) cutOffRelaunch {
 	}
 	setRelease(exactJobRelease)
 	doc := fmt.Sprintf(sandboxCompanyDoc, codingSandbox(stateDir, model.shim), model.entry("scripted"),
-		codingEntryOn("coder", model.stateDir, exactModel))
+		codingEntry("coder", model.stateDir))
 	n := &codingNode{node: bootCompany(t, doc, model, env), stateDir: stateDir, argvPath: argv}
 	// A CAPTURE KEEPS A SESSION ONLY UNDER THE FLEET'S ACTIVE REVISION.
 	activateTheRunningCompany(t, n.node)
@@ -192,10 +185,10 @@ func countsAre(t *testing.T, line map[string]any, asked, held, told int) {
 // reading's list takes, and neither of the first two; the reading's line says
 // asked five, held two, told three, for the job's release.
 //
-// Mutations: the stand-in's replies filed without their message's id, and
-// the reading holds none, so the relaunch is told every call; every record
-// filed as written by 2.1.305, under the reading's writer floor, or filed
-// naming no release, and there is no reading.
+// Mutations: the stand-in's replies filed without their message's id, and the
+// reading holds none; every record filed as written by 2.1.305, under the
+// reading's writer floor, or naming no release, and there is no reading; the
+// stand-in refuses the launch's question: the relaunch is told every call.
 func TestACutOffSessionsRelaunchIsToldOnlyTheCallsItsSessionLacks(t *testing.T) {
 	t.Parallel()
 	r := relaunchCutOff(t, exactJobRelease)

@@ -108,25 +108,11 @@ type RequestMeasure struct {
 // nextReading). A continuing launch is held to it with its brief
 // (internal/engine's continuedFloor) rather than to the last request's input
 // ([RequestMeasure]), which under-counts the reply and what followed and
-// over-counts past a compaction. Tokens at the harness's own rate,
-// OlderTokens at its older rate for older models ([ExecutorWindow.OlderText];
-// 0 where the harness counts one rate); zero is no figure. Never carried and never on the executor log: the
-// package doc ("the harness's own estimate of a session's next request").
+// over-counts past a compaction. Zero, or below it, is no figure. Never carried
+// and never on the executor log: the package doc ("the harness's own estimate
+// of a session's next request").
 type NextRequest struct {
-	Tokens      int64
-	OlderTokens int64
-}
-
-// At is n at the rate older says the next request's model is counted at
-// ([ExecutorWindow.OlderText]): OlderTokens where it is the older rate and n
-// holds that figure, else Tokens, which is the larger, so a model this build
-// cannot place is held to more and never less. Zero where n is no figure, a
-// figure below zero among it.
-func (n NextRequest) At(older bool) int64 {
-	if n.OlderTokens > 0 && older {
-		return n.OlderTokens
-	}
-	return max(n.Tokens, 0)
+	Tokens int64
 }
 
 // MeasureSource is where a job's record's measure of the session its box holds
@@ -241,13 +227,11 @@ type EndRead struct {
 // NextRequest is what l, a job's record, says the copy its box holds sends
 // next ([LaunchRecord.NextRequestTokens]).
 func (l LaunchRecord) NextRequest() NextRequest {
-	return NextRequest{Tokens: l.NextRequestTokens, OlderTokens: l.NextRequestOlderTokens}
+	return NextRequest{Tokens: l.NextRequestTokens}
 }
 
-// setNextRequest writes n onto l, both rates at once.
-func (l *LaunchRecord) setNextRequest(n NextRequest) {
-	l.NextRequestTokens, l.NextRequestOlderTokens = n.Tokens, n.OlderTokens
-}
+// setNextRequest writes n onto l.
+func (l *LaunchRecord) setNextRequest(n NextRequest) { l.NextRequestTokens = n.Tokens }
 
 // nextRequested is the estimate l, a job's record, holds once a read of the
 // job found read: the read's where it made one, and l's own where it made none
