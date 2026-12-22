@@ -292,21 +292,13 @@ func untar(t *testing.T, archive []byte, dir string) {
 	}
 }
 
-// THE HELPER EXPORTS A GROK STORE AS ITS RECORD AND COPIES IT WHOLE: the
-// export of a real 2.0.15 session's store is the record its archive carries,
-// and its copy exports the same; a store it cannot read, a command it does
-// not know, or an error it did not foresee (an output under a file) fails
-// closed, exit 3 with its reason.
-//
-// Mutations, each red: walk the root's messages out of order; keep the system
-// prompt; copy the store with cp; answer an unforeseen error with exit 1.
-func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
-	t.Parallel()
-	rt, dir := grokNodeRuntime(t), t.TempDir()
-	untar(t, grokFixture(t, "plain.session.tgz"), dir)
-	const session = "11111111-2222-4333-8444-00000000a001"
-	node := filepath.Join(rt, "build", "node", "bin", "node")
-	run := func(args ...string) (int, string) {
+// grokHelperRun runs a command of the helper as a box does, answering its exit
+// status and output.
+func grokHelperRun(t *testing.T) func(args ...string) (int, string) {
+	t.Helper()
+	node := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node")
+	return func(args ...string) (int, string) {
+		t.Helper()
 		cmd := exec.Command(node, append([]string{"--no-warnings", "grok_helper.mjs"}, args...)...) //nolint:gosec // the suite's own helper
 		out, err := cmd.CombinedOutput()
 		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
@@ -317,6 +309,43 @@ func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 		}
 		return 0, string(out)
 	}
+}
+
+// A CALL GROK STORED AS FAILED IS EXPORTED AS FAILED, its hooks' answers beside it:
+// the export of a real 2.0.15 session whose call timed out is the record the notes
+// cases read and the one its archive carries.
+//
+// Mutation: read the failure off the result's part alone, where Grok writes none.
+func TestTheGrokHelperExportsAFailedCallAsFailed(t *testing.T) {
+	t.Parallel()
+	run, dir := grokHelperRun(t), t.TempDir()
+	untar(t, grokFixture(t, "notes.session.tgz"), dir)
+	const session = "11111111-2222-4333-8444-00000000a003"
+	if code, out := run("export", filepath.Join(dir, session, "session.sqlite"), dir+"/out.jsonl"); code != 0 {
+		t.Fatalf("export exit %d: %s", code, out)
+	}
+	want := grokFixture(t, "notes.record.jsonl")
+	if got, err := os.ReadFile(dir + "/out.jsonl"); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("the export (%v) is\n%s\nwant the notes' record\n%s", err, got, want)
+	}
+	if kept, err := os.ReadFile(filepath.Join(dir, session+".jsonl")); err != nil || !bytes.Equal(kept, want) {
+		t.Errorf("the archive (%v) carries\n%s\nwant the notes' record\n%s", err, kept, want)
+	}
+}
+
+// THE HELPER EXPORTS A GROK STORE AS ITS RECORD AND COPIES IT WHOLE: the
+// export of a real 2.0.15 session's store is the record its archive carries,
+// and its copy exports the same; a store it cannot read, a command it does
+// not know, or an error it did not foresee (an output under a file) fails
+// closed, exit 3 with its reason.
+//
+// Mutations, each red: walk the root's messages out of order; keep the system
+// prompt; copy the store with cp; answer an unforeseen error with exit 1.
+func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
+	t.Parallel()
+	run, dir := grokHelperRun(t), t.TempDir()
+	untar(t, grokFixture(t, "plain.session.tgz"), dir)
+	const session = "11111111-2222-4333-8444-00000000a001"
 	store := filepath.Join(dir, session, "session.sqlite")
 	want, _ := os.ReadFile(filepath.Join(dir, session+".jsonl"))
 	if code, out := run("export", store, dir+"/out.jsonl"); code != 0 {
