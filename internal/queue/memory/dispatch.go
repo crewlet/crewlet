@@ -441,7 +441,6 @@ func (b *Broker) invoke(
 	// A READMIT FROM HERE ON readmits what this call sets aside
 	// ([Broker.setAsideLocked]); one before it decides nothing.
 	m.readmits = nil
-	room := queue.MaxAside - len(m.aside)
 	b.mu.Unlock()
 	// THE HANDLER IS DETACHED FROM THE CONTEXT THAT DROVE THE DRAIN, which
 	// is a PUBLISHER's — inline dispatch is a property of this twin, and the
@@ -450,7 +449,11 @@ func (b *Broker) invoke(
 	// publisher to a consumer, and dispatched under it every redelivery
 	// after the cancellation ran on a dead context and failed at its first
 	// call until the message was dead-lettered.
-	ctx = queue.WithAsideRoom(queue.WithHeadroom(context.WithoutCancel(ctx), perMessage), room)
+	ctx = queue.WithAsideRoom(queue.WithHeadroom(context.WithoutCancel(ctx), perMessage), func() int {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return queue.MaxAside - len(m.aside)
+	})
 
 	res := runHandler(ctx, call)
 

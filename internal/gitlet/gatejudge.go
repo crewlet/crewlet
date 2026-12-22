@@ -294,7 +294,7 @@ type HeadFacts struct {
 
 // TouchedOwner is a path owner a revision touches as its facts keep it (code_revision_facts.owners)
 // and its merge gate reads it: the first of its globs the touched paths matched, and how many more;
-// neither where the facts name none (a revision touching all, or a home before [OwnedPathsVersion]).
+// neither where the facts name none (a revision touching all).
 type TouchedOwner struct {
 	Owner
 	FirstPath string `json:"first_path,omitempty"`

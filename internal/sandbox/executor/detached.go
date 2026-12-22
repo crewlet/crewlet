@@ -950,7 +950,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}
 	out := r.harness.Output(paths)
 	inner := withBoxBin("sh "+shellword.Quote(paths.HarnessScript()), paths)
-	script, err := wrapperScript(inner, out, r.harness.Pins(ctx, req, paths), paths, hooks, directHosts(req))
+	script, err := wrapperScript(inner, out, r.harness.Pins(ctx, req, paths), paths, hooks, directHosts(req), req.Env)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -1386,10 +1386,11 @@ func jobClaim(paths Paths) string {
 // beside it, since a plain `sh` has no pipefail. hooks is the directory the
 // run's git takes its hooks from ([attributionExports]), or "" for a run that
 // credits nothing; direct the hosts its harness reaches past any proxy
-// ([noProxyExports]). A pin no assignment can carry
-// ([envfile.FormatAssignment]) refuses the run before its job starts.
+// ([noProxyExports]); env the job's own environment ([boxExports]). A pin no
+// assignment can carry ([envfile.FormatAssignment]) refuses the run before its
+// job starts.
 func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks string,
-	direct []string) (string, error) {
+	direct []string, env map[string]string) (string, error) {
 	stdin := "/dev/null"
 	if out.BriefOnStdin {
 		stdin = shellword.Quote(paths.Brief())
@@ -1402,7 +1403,7 @@ func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks s
 	// THE JOB'S CLAIM FIRST, so a start whose failure put the run's home back
 	// first never runs its harness ([Runner.putBackUnstarted]).
 	b.WriteString(jobClaim(paths) + " || exit 1; ")
-	b.WriteString(switches)
+	b.WriteString(switches + boxExports(env))
 	// AFTER THE PROFILE, BEFORE THE HARNESS, for the reason the unset is: an
 	// entry exported around the shell would be replaced by a profile that
 	// sets the count.

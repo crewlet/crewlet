@@ -175,7 +175,8 @@ mints no headless token, so a container rebuilt on every deploy carries its logi
 as a [credential bundle](#4-move-a-login-onto-another-host). On an API key,
 `auth.mode: api-key` reads `CODEX_API_KEY`, not `OPENAI_API_KEY`: it is the
 variable `codex exec` signs requests with (with only `OPENAI_API_KEY` set it sent
-no `Authorization` header; measured on 0.171.0). A key kept under
+no `Authorization` header; measured on 0.171.0). A seat's box
+[signs Codex's server in with it](code-sandbox.md#codex). A key kept under
 `OPENAI_API_KEY` is named as `auth.api_key: "${OPENAI_API_KEY}"`. A key whose
 budget is spent (an organization's or project's spend limit, or no quota left)
 gets Codex's "Quota exceeded. Check your plan and billing details.", and the
@@ -680,7 +681,7 @@ roles:
   - name: Engineer
     llm: [opus, claude-key]         # the executor: the plan first, the key when it is spent
     llm_review: sonnet              # the reviewer, on a cheaper model
-    llm_triage: haiku               # a busy seat's wake triage
+    llm_triage: haiku               # a busy seat's wake triage and intake
 ```
 
 **Entries on the same `state_dir` share one login** (one `crewlet llm login`), one set of per-seat homes and one generation, so a call on one entry never wipes a live call on another. The default `state_dir` is per provider key so unrelated entries do not collide; entries that should share must say so.
@@ -703,13 +704,14 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-No turn waits on a side call before it starts: the turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
+The turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester, and, on a seat set to `sandbox.concurrency: auto`, whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on): the one side call a turn waits on before it starts. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
+| A working seat's intake (`llm_triage`, `sandbox.concurrency: auto`), the whole decision | 90 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers, and the intake its inbox. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own, and the intake starts the work. A slow side model quietly does less.
 
 **Point `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 

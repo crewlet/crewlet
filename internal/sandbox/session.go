@@ -1998,7 +1998,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 	if at.spent != "" {
 		// REFUSED UNTAKEN: no launch would continue it, and its upload could release
 		// another conversation's session against the seat's budget. Stamped, so the
-		// end names it ([unkeptOf]) and the row stops naming anything older.
+		// end names it ([unkeptOf]) and says the turn went on past any older session.
 		return nil, refuse(nil, at.spent, spentNotKept(at.spent))
 	}
 	// A TAKER LEASE THE CAPTURE CAN BE TAKEN UNDER, asked before the take: a
@@ -4381,7 +4381,8 @@ func (s endSightings) until(run PendingRun, now time.Time) time.Time {
 // unkeptOf is the turn's newest capture where it is not one the turn's row on
 // the executor log names ([executorkeep.Unkept]): refused, never answered,
 // or begun and never finished — and newer than the one that landed, if any.
-// Nil where the newest landed, or the turn took none.
+// Nil where the newest landed, or the turn took none. A stamp naming no loss is
+// said [executorkeep.LossUnstated], or the log would refuse the turn's end for it.
 func unkeptOf(run PendingRun) *executorkeep.Unkept {
 	newest := run.Capture
 	if newest == nil || newest.State == CaptureLanded {
@@ -4398,7 +4399,7 @@ func unkeptOf(run PendingRun) *executorkeep.Unkept {
 		why, loss = "it was begun and never finished: the node taking it stopped, or its budget ran out",
 			executorkeep.LossKeepFailed
 	}
-	return &executorkeep.Unkept{LaunchSeq: newest.LaunchSeq, CaptureSeq: newest.CaptureSeq, Loss: loss,
+	return &executorkeep.Unkept{LaunchSeq: newest.LaunchSeq, CaptureSeq: newest.CaptureSeq, Loss: loss.Stated(),
 		Reason: redact.Secrets(why)}
 }
 
@@ -4429,8 +4430,7 @@ func wentOnPast(run PendingRun) bool {
 // WHAT A READER HOLDS THE ROW'S PLACE TO (internal/executordomain's
 // Session.WentOn): a row whose place is the last word's holds all the turn did.
 // NAMED ONLY BESIDE WENT_ON: a last word the record kept leaves an end
-// without went_on, so the field stamps no end at a version went_on had not
-// stamped it at.
+// without went_on.
 func lastWordOf(run PendingRun) *executorkeep.CapturePlace {
 	newest := run.Capture
 	if newest == nil || !wentOnPast(run) || !lastWord(run, *newest) {

@@ -376,7 +376,7 @@ providers:
         brief: >-
           Every Nimbus repository lives on Gitlet, the company's own git
           host. Check one out with `code_checkout` — it answers the
-          commands that clone it into your working directory on your own
+          commands that clone it into your workspace on your own
           branch, `seats/<your handle>/<the work item's key>` — and push
           there; no seat pushes to `main`. Propose your branch as a change
           (`open_change` on the checkout, or the change tools), keep each

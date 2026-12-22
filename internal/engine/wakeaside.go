@@ -20,32 +20,40 @@ import (
 // the conversation or the run's key ([sandbox.RunKey]), until the run leaves
 // and the coordinator readmits the key: a joined wake the run read is then
 // dropped as worked, an unread one runs as its own turn. A delivery related to
-// none starts a turn of its own beside them, with no model call. At the cap
-// the inbox is held, as before.
+// none starts a turn of its own beside them, with no model call, unless its
+// seat decides for itself what it takes on (intake.go). At the cap the inbox is
+// held, as before.
 
 // besideAnswer is what a delivery below the seat's cap waits on: the key it
 // waits aside under, the run it waits behind (empty for a served conversation
-// whose run the listing did not name), the rule its count names, and whether
-// that conversation's run is parked waiting on another run (ADR-0176), which
-// its writer is told. The zero answer starts a turn beside the seat's runs.
+// whose run the listing did not name, and for the seat's own choice), the rule
+// its count names, whether that conversation's run is parked waiting on another
+// run (ADR-0176), which its writer is told, whether it only goes on waiting as
+// it did, with nothing to count or tell, and whether a model was asked, by it or
+// by the router it waited for, which takes long enough for what was read before
+// it to have changed. An answer naming no key starts a turn beside the seat's
+// runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
 	Waits    bool
+	Again    bool
+	Asked    bool
 	// Finishing is the job whose harness still runs its own passes after the
 	// turn of Run, which keep the conversation busy; empty where none does.
 	Finishing string
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
-// answers of evs, carried out. A delivery waiting aside whose every wake the
-// routing settled (a lead's steer filed, noise absorbed) is acknowledged as the
-// ledger says; one past what the inbox keeps aside holds the inbox and defers.
+// answers of evs, carried out, and of one that waits on nothing, whether a model
+// was asked first. A delivery waiting aside whose every wake the routing settled
+// (a lead's steer filed, noise absorbed) is acknowledged as the ledger says; one
+// past what the inbox keeps aside holds the inbox and defers.
 func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*events.Event,
-	held *holding) (queue.Result, bool) {
+	held *holding) (result queue.Result, waits, asked bool) {
 
 	if d.Beside == nil {
-		return queue.Result{}, false
+		return queue.Result{}, false, false
 	}
 	at, err := d.Beside(ctx, handle, evs)
 	if err != nil {
@@ -55,25 +63,34 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 			d.NoteDeferred(handle)
 		}
 		return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's runs "+
-			"work this delivery could not be read: %s", handle, err)), true
+			"work this delivery could not be read: %s", handle, err)), true, false
 	}
 	if at.Key == "" {
-		return queue.Result{}, false
+		return queue.Result{}, false, at.Asked
 	}
 	if surviving, skipped := d.dropWorked(ctx, handle, evs); len(surviving) == 0 {
 		held.events = nil
 		d.noteSkipped(ctx, handle, evs, surviving, skipped)
-		return queue.Ack(), true
+		return queue.Ack(), true, false
 	}
-	if room, known := queue.AsideRoom(ctx); known && room < len(evs) {
-		if d.HoldAside != nil {
-			d.HoldAside(ctx, handle)
-		}
+	return d.waitAside(ctx, handle, evs, at, "it waits for the seat's run it relates to"), true, false
+}
+
+// waitAside sets evs aside on handle's inbox under at, for reason, or holds the
+// inbox and defers them where it keeps no more aside.
+func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events.Event, at besideAnswer,
+	reason string) queue.Result {
+
+	full := func() bool {
+		room, known := queue.AsideRoom(ctx)
+		return known && room < len(evs)
+	}
+	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
 		if d.NoteDeferred != nil {
 			d.NoteDeferred(handle)
 		}
 		return queue.Defer(queue.DeferExecutorHolds,
-			"the seat's inbox holds as many deliveries aside as it keeps"), true
+			"the seat's inbox holds as many deliveries aside as it keeps")
 	}
 	if d.SetAside != nil {
 		if err := d.SetAside(ctx, handle, at, evs); err != nil {
@@ -84,10 +101,10 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 				d.NoteDeferred(handle)
 			}
 			return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: the run's passes could "+
-				"not be told that a message waits on them: %s", handle, err)), true
+				"not be told that a message waits on them: %s", handle, err))
 		}
 	}
-	return queue.Aside(at.Key, "it waits for the seat's run it relates to"), true
+	return queue.Aside(at.Key, reason)
 }
 
 // beside is [Dispatcher.Beside]: below the cap, with a run of the seat holding
@@ -124,12 +141,16 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			at.Run, at.Finishing = run.TurnID, run.LaunchID
 		}
 	}
+	asked := false
 	if len(runs) > 0 {
+		// THE ROUTER'S QUESTIONS COUNT AS ITS OWN: the router reads the inbox as
+		// a message lands on it, so a delivery often waits here while it asks.
+		route := e.seatRoute(handle)
+		before := route.memo.asked.Load()
 		wrote, ok := e.writtenOf(ctx, handle, runs)
 		if !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
-		route := e.seatRoute(handle)
 		route.mu.Lock()
 		route.memo.prune(runs)
 		read := &routeRead{wrote: wrote}
@@ -145,6 +166,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		}
 		e.fileSteers(ctx, handle, read, route.memo)
 		route.mu.Unlock()
+		asked = route.memo.asked.Load() != before
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
 	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs); carried && at.Key == "" {
@@ -159,9 +181,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			at = besideAnswer{}
 		}
 	}
-	if at.Key == "" {
-		e.noteStarted(ctx, handle, evs)
-	}
+	at.Asked = asked
 	return at, nil
 }
 
@@ -204,11 +224,14 @@ func runWorking(runs []sandbox.PendingRun, conversation string) string {
 	return ""
 }
 
-// noteStarted counts evs as starting a turn beside the seat's runs
-// ([routeStarted]).
-func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.Event) {
+// noteStarted is [Dispatcher.Started]: evs counted as starting a turn beside the
+// seat's runs ([routeStarted]), rule naming what an intake let it start on.
+func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.Event, rule routeRule) {
+	if rule == "" {
+		return
+	}
 	e.metrics.Add(metrics.SeatWakesRouted, uint64(len(evs)),
-		metrics.Attrs{"outcome": string(routeStarted), "rule": string(ruleNone)})
+		metrics.Attrs{"outcome": string(routeStarted), "rule": string(rule)})
 	log.DebugContext(ctx, "seat_wake_started", "seat", handle, "wakes", len(evs),
 		"detail", "related to none of the seat's running runs, it starts a turn of its own beside them")
 }
@@ -217,7 +240,8 @@ func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.E
 // at, and each person among their writers told why, once ([Engine.tellAside]).
 // Where they wait on a finishing run's passes alone, those are left
 // [sandbox.PassesMailWait] more, first ([sandbox.PendingStore.HastenPasses]):
-// an error is a store that did not take it.
+// an error is a store that did not take it. A seat's own choice is told over a
+// reason told before, since it may choose again for another ([intakeDecision]).
 func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
 	if at.Finishing != "" && e.runSteers != nil {
 		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.PassesMailWait)
@@ -231,11 +255,14 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 					"cut then, unless they end sooner")
 		}
 	}
+	if at.Again {
+		return nil
+	}
 	e.metrics.Add(metrics.SeatWakesRouted, uint64(len(evs)),
 		metrics.Attrs{"outcome": string(routeWaited), "rule": string(at.Rule)})
 	log.InfoContext(ctx, "seat_wake_aside", "seat", handle, "key", at.Key, "turn_id", at.Run,
 		"wake_ids", wakeIDsOf(evs))
-	why := runsAfterLine
+	why, news := runsAfterLine, e.waitsTold.first
 	switch {
 	case at.Finishing != "":
 		why = asideFinishingLine
@@ -243,9 +270,13 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleIntakeSaveUsage:
+		why, news = savesUsageLine, e.waitsTold.tell
+	case at.Key == sandbox.AnyRunKey:
+		why, news = finishesFirstLine, e.waitsTold.tell
 	}
 	for _, ev := range evs {
-		e.tellAside(ctx, handle, ev, why)
+		e.tellAside(ctx, handle, ev, why, news)
 	}
 	return nil
 }
@@ -265,14 +296,15 @@ const asideFinishingLine = "has finished its turn here and its harness is still 
 	"this runs after it"
 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
-// it waits, on the conversation's queued line ([Engine.tellWaiting]'s memory):
-// once, and never over a reason the routing told first (another writer's,
-// a refusal), which says more of the same wait.
-func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string) {
+// it waits, on the conversation's queued line, where news of
+// [Engine.tellWaiting]'s memory says it is news: once, and for a wake waiting on
+// the run it relates to never over a reason the routing told first (another
+// writer's, a refusal), which says more of the same wait.
+func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string,
+	news func(handle, wake, why string) bool) {
 	if ev == nil {
 		return
 	}
 	o := e.originOf(handle, ev)
-	e.explainWait(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(o, handle), why,
-		e.waitsTold.first)
+	e.explainWait(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(o, handle), why, news)
 }

@@ -37,7 +37,6 @@ func TestTheCodeDomainPassesTheStateLogSuite(t *testing.T) {
 			// own migration, so the suite proves the schema that ships.
 			Encode: encodeSuiteRecord,
 			// EVERY VERSIONED FIELD, each on a record carrying it alone.
-			Fields:        gitlet.VersionedFields(),
 			Carrying:      carryingSuiteRecord,
 			Kinds:         suiteKinds(),
 			Rows:          gitlet.NewRows,

@@ -472,7 +472,15 @@ var coordinatorEntries = map[string][]entryDrive{
 	}},
 	"HoldForAside": {{
 		name: "a delivery that would wait aside on an inbox holding as many as it keeps",
-		call: func(t *testing.T, rig *coordRig) { rig.coordinator.HoldForAside(t.Context(), "swe") },
+		call: func(t *testing.T, rig *coordRig) {
+			rig.coordinator.HoldForAside(t.Context(), "swe", func() bool { return true })
+		},
+	}},
+	"HandBack": {{
+		// IT ENDS NOTHING: it hands mail back on the seat's inbox, and reads
+		// and writes no run's row.
+		name: "the engine handing back what the seat put off",
+		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBack(t.Context(), "swe", AnyRunKey) },
 	}},
 	"KeyBusy": {{
 		name: "whether a run still holds the key a delivery would wait aside under",

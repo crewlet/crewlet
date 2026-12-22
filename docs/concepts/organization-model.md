@@ -106,7 +106,8 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       box reads: setup, env, optional_keys, mcp,
 │                                       pause_ttl_seconds, max_turns,
 │                                       hold_check_seconds,
-│                                       max_concurrent_runs, browser)
+│                                       max_concurrent_runs, concurrency,
+│                                       browser)
 ├── Placement                          (role.placement: which nodes may run it)
 ├── CodeAccess string                  (role.code.access as written:
 │                                       read_only, review or full_access;

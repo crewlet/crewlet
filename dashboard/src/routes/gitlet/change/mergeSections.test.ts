@@ -161,6 +161,7 @@ describe("a merge measured against its target", () => {
         head_tree: "",
         touched: [],
         node: "git-1",
+        measured_at: "2026-10-27T09:38:10Z",
         owners_digest: "",
         position: { stream: "CREWLET_CODE_LOG", generation: 1, seq: 2 },
       },

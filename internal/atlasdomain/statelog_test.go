@@ -26,7 +26,6 @@ func TestTheAtlasDomainIsACertifiedDomain(t *testing.T) {
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migration (0163).
 			Encode:        encodeSuiteRecord,
-			Fields:        atlasdomain.VersionedFields(),
 			Carrying:      carryingSuiteRecord,
 			Kinds:         kindNames(),
 			Rows:          atlasdomain.NewRows,

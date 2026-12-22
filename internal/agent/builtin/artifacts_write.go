@@ -37,10 +37,14 @@ const staleTextBudget = 40 << 10
 
 // ---- the shared parameters ---------------------------------------------- //
 
+// boxPathRule is where a path in the turn's box counts from, as every parameter
+// taking one says it: a run may work in a checkout, below the workspace.
+const boxPathRule = "relative to its workspace, not to your current directory, or absolute inside it"
+
 func filesParam(patch bool) map[string]any {
 	desc := "Files by published path, each `{content}` (with `encoding`: `text`, the " +
-		"default, or `base64`), `{from_sandbox: \"dist/app.js\"}` (a file written in this " +
-		"turn's box, relative to its workspace), `{from_project_file: {project, " +
+		"default, or `base64`), `{from_sandbox: \"web/dist/app.js\"}` (a file written in this " +
+		"turn's box, " + boxPathRule + "), `{from_project_file: {project, " +
 		"path}}` or `{from_brand: \"logo.primary\"}` (a logo or typeface of your company's " +
 		"adopted brand, copied in; " + CompanyBrandTool + " gives each ready to paste). Inline " +
 		"content is at most 1 MiB in all. " + filesCap
@@ -61,8 +65,8 @@ func sourceParam() map[string]any {
 		"properties": map[string]any{
 			"sandbox": map[string]any{
 				"type": "string",
-				"description": "A directory built into in this turn's box, relative to " +
-					"its workspace (e.g. `dist`): its files become the whole " +
+				"description": "A directory built into in this turn's box, " + boxPathRule +
+					" (e.g. `web/dist`): its files become the whole " +
 					"file set, each at its path below the directory.",
 			},
 		},

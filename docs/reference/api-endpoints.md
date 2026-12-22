@@ -7029,8 +7029,7 @@ resolving to them that the revision touched, sorted, at most 32 and 1 KiB, and
 path owner again by name drops them. A card's face carries the same where that
 ask waits, was answered by their review or ended with the change. Each
 revision's `facts` carry `measured_at`, when its home read them by its own
-clock, to the microsecond. Facts and asks recorded before this build carry
-none of these, nor does an older data node's answer.
+clock, to the microsecond.
 
 `?part=finding_paths` on `GET /gitlet/repos/{name}/changes/{n}` answers
 `finding_paths`: the change's findings counted by `path`, `state` and
@@ -7683,8 +7682,7 @@ page handed out. Also served as the `executor_sessions` query.
 - **`kept`** says the row still names a session's object, of `object_bytes`
   sealed. A row naming none is an ending alone, for one of four reasons its
   transcript's `why` and its `not_continuable` say: its turn captured nothing
-  (yet, while it runs); its newest capture was not kept and none before it was
-  (or an end an earlier engine version recorded took the older one off the row);
+  (yet, while it runs); its newest capture was not kept and none before it was;
   a run [ran out of context](../concepts/conversation-sessions.md#a-session-that-ran-out-of-context-is-retired)
   in its session, which retired it; or the seat's session budget
   (`turn_engine.conversation_session.max_bytes_per_seat`) released its object for
@@ -10332,8 +10330,8 @@ Notes:
 
 - `since`/`until` are the window as instants (first instant of its first company day; first instant after its last, `until` exclusive). `from`/`to`/`days` name the same window by days. The live window carries only the instants.
 - `horizon` states how far back a named window reaches: the history in days and `floor`, the oldest company day still answerable. Not `coverage`: nothing was asked of a node; rows are replicated whole and only time bounds them.
-- `by_phase` covers every phase the [Turn Engine](../concepts/turn-engine.md) emits (`execute`, `review`) as recorded (`execute` includes every launch of the executor's run; its `executor_collected` record names no phase and is filed there), plus `auxiliary`: what [auxiliary calls](../guides/budgets-and-spend.md#auxiliary-spend) spent, from `auxiliary_spend` records (a busy seat's wake triage, a parked model's probe, Ask Crewlet, the Advisor). The series folds these into three bands; the rollup does not.
-- `by_worker` breaks `auxiliary` down by purpose: `provider_probe`, `assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`, `advisor_model` and `wake_triage`. Rows sum to that phase.
+- `by_phase` covers every phase the [Turn Engine](../concepts/turn-engine.md) emits (`execute`, `review`) as recorded (`execute` includes every launch of the executor's run; its `executor_collected` record names no phase and is filed there), plus `auxiliary`: what [auxiliary calls](../guides/budgets-and-spend.md#auxiliary-spend) spent, from `auxiliary_spend` records (a busy seat's wake triage and intake, a parked model's probe, Ask Crewlet, the Advisor). The series folds these into three bands; the rollup does not.
+- `by_worker` breaks `auxiliary` down by purpose: `provider_probe`, `assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`, `advisor_model`, `wake_triage` and `intake`. Rows sum to that phase.
 - `calls` is PROVIDER CALLS in every bucket: a phase's model rounds, a launch's harness turns as its harness reported them (`harness_turns`; one for a launch whose harness reports none, as OpenCode), an auxiliary record's coalesced calls. The executor's own record counts none: its run's calls are its launches'.
 - `by_provider` answers "which configured entry (`providers.llm.<key>`) do we pay for", which `by_model` cannot (a fallback chain serves several models under one key). `models` is every model the entry answered with, biggest first; `seats` the three handles that spent most through it, `seats_total` how many spent at all. A call recorded before the key was promoted (node migration 0032) is under `unknown`. **An admin's alone**: every other reader, of this answer and of the socket's `tokens` push, gets `by_provider` empty and `entries_withheld: true`, other figures unchanged. A model a call did not name is `unknown` in `by_model`, never its entry's key.
 - `by_agent[].turns` and `failed` are how many of the seat's turns ENDED in the window and how many failed; a named window only (the live window holds phase records, not endings). A seat that ended a turn without spending is still listed.

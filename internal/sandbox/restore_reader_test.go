@@ -77,7 +77,8 @@ func TestWhatAReaderIsToldOfAnEndedTurnIsTheNextTurnsOwnDecision(t *testing.T) {
 		"a turn whose newest capture was not kept": {head: "t-head", target: restores, by: ContinuedByNextTurn,
 			decided: true, why: "(launch 2, capture 1) was not kept: refused: past the seat's budget",
 			row: func(s *executordomain.Session) {
-				s.Object = objstore.Object{}
+				s.Object, s.CapturedAt, s.LaunchSeq, s.CaptureSeq = objstore.Object{}, time.Time{}, 0, 0
+				s.Ending.WentOn = true
 				s.Ending.Unkept = &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1,
 					Reason: "refused: past the seat's budget"}
 			}},

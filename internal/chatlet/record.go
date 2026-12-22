@@ -42,7 +42,7 @@ const TakeVersion = 4
 
 // WorkingForVersion is the version from which a record carries whom it was
 // written for ([MutationRecord.WorkingFor]), which the applier keeps on the
-// message a post writes ([Message.WorkingFor]); an older record keeps none.
+// message a post writes ([Message.WorkingFor]).
 const WorkingForVersion = 3
 
 // baseRecordVersion is version 1, the base format: what every build there has
@@ -82,9 +82,6 @@ var versionedFields = statelog.RecordFields{
 	{Name: "ReceiptTake.As handed_back", Since: HandedBackVersion, Op: string(OpTake),
 		Path: []string{"mutation", "as"}, Equals: string(TakenHandedBack)},
 }
-
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
 
 // GateRecordVersion is the version every gate-installing record carries, FOR
 // EVER.
