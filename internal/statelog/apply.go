@@ -1169,8 +1169,13 @@ func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends L
 			"checkpoint %s to verify it: %w", at.Stream, at, err)
 	}
 	if !ok {
-		since, written, err := writtenSince(ctx, log, cp)
-		if err != nil || !written {
+		since, another, err := writtenSince(ctx, log, cp)
+		if err == nil && !another {
+			// REMOVED SINCE THE ENDS WERE READ, or replaced: the trim's row, read after
+			// the record was found gone, tells which.
+			since, another, err = removedUnseen(ctx, removed, cp, ends.Last)
+		}
+		if err != nil || !another {
 			return checkpointSettled, time.Time{}, err
 		}
 		return checkpointDiverged, since, nil

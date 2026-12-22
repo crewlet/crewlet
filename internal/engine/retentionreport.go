@@ -109,7 +109,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		}
 		if stats, err := running.log.Stats(ctx); err == nil {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
-			d.Bytes, d.MaxBytes = stats.Bytes, stats.MaxBytes
+			d.Bytes, d.MaxBytes, d.OldestAge = stats.Bytes, stats.MaxBytes, stats.OldestAge
 			d.StreamReadable = true
 		}
 		// THE TICK'S MEASUREMENT, read back rather than taken: see

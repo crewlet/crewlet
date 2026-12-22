@@ -39,6 +39,9 @@ func TestRowsAreHeldToTheNewestRecordTheTrimRemoved(t *testing.T) {
 		"they are behind what it removed":    {log: from(12), gone: statelog.Removed{Below: 12, NewestAt: at(25)}, asked: 1},
 		"it removed nothing":                 {log: from(10), asked: 1},
 		"its row could not be read":          {log: from(10), err: unread, asked: 1},
+		"their record was replaced": {
+			log:  &timedLog{first: 7, last: 14, stored: map[uint64]time.Time{7: at(7), 14: at(40)}},
+			gone: statelog.Removed{Below: 7, NewestAt: at(6)}, asked: 1},
 		"the log holds their record": {
 			log:  &timedLog{first: 9, last: 14, stored: map[uint64]time.Time{9: at(9), 14: at(40)}},
 			gone: statelog.Removed{Below: 9, NewestAt: at(25)}},
@@ -53,7 +56,7 @@ func TestRowsAreHeldToTheNewestRecordTheTrimRemoved(t *testing.T) {
 				return c.gone, c.err
 			}
 			cp := statelog.Checkpoint{At: statelog.Position{Stream: "S", Seq: 9}, KeyedTo: base, StoredAt: at(8), NewestAt: at(9)}
-			if c.log.first == 9 {
+			if _, held := c.log.stored[9]; held {
 				cp.StoredAt = at(9)
 			}
 			held, another, err := statelog.CheckpointDiverged(t.Context(), c.log, cp, removed)
@@ -76,5 +79,45 @@ func TestRowsAreHeldToTheNewestRecordTheTrimRemoved(t *testing.T) {
 	if _, another, err := statelog.CheckpointDiverged(t.Context(), from(10), statelog.Checkpoint{
 		At: statelog.Position{Stream: "S", Seq: 9}, StoredAt: at(9), NewestAt: at(9)}, nil); err != nil || another {
 		t.Errorf("with nobody to ask, the rows are another history's: %v (%v)", another, err)
+	}
+}
+
+// purgedMidRead is a log a tick purges once its ends were read.
+type purgedMidRead struct {
+	*timedLog
+	purge func()
+}
+
+func (l *purgedMidRead) Bounds(ctx context.Context) (uint64, uint64, error) {
+	first, last, err := l.timedLog.Bounds(ctx)
+	l.purge()
+	return first, last, err
+}
+
+// A PURGE BETWEEN TWO READS HIDES NO RESTORE. The ends still show the log reaching down to
+// the rows, and their record is then not found, like one that was replaced: only what the
+// trim says it removed tells the two apart. Taken for settled, the node applies the next
+// record, and nothing finds it afterwards.
+//
+// Mutation: ask the trim only where the ends already show the gap.
+func TestAPurgeBetweenTwoReadsHidesNoRestore(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	at := func(n int) time.Time { return base.Add(time.Duration(n) * time.Minute) }
+	log := &purgedMidRead{timedLog: &timedLog{first: 7, last: 14, stored: map[uint64]time.Time{
+		7: at(20), 8: at(22), 9: at(25), 10: at(30), 14: at(40)}}}
+	var gone statelog.Removed
+	log.purge = func() {
+		gone = statelog.Removed{Below: 10, NewestAt: at(25)}
+		log.first = 10
+		for seq := range uint64(10) {
+			delete(log.stored, seq)
+		}
+	}
+	held, another, err := statelog.CheckpointDiverged(t.Context(), log, statelog.Checkpoint{
+		At: statelog.Position{Stream: "S", Seq: 9}, KeyedTo: base, StoredAt: at(9), NewestAt: at(9)},
+		func(context.Context, time.Time, uint64) (statelog.Removed, error) { return gone, nil })
+	if err != nil || !another || !held.Equal(at(25)) {
+		t.Errorf("the rows are another history's: %v by a record of %s (%v), want true by the one of %s", another, held, err, at(25))
 	}
 }
