@@ -186,63 +186,89 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 	}
 }
 
-// A NODE AT THE COPY'S AGE ADOPTS FROM ONE THAT RE-ANCHORED ITS USAGE DAYS.
-//
-// The ordinary restore: one node has the newer rows, the usage days' among them, and
-// re-anchors every log as told, that one too, or it takes no snapshot. The other has
-// nothing to re-anchor there and stays at the generation before, so asking for the
-// usage days at its OWN generation it refused that snapshot for good.
-func TestANodeAtTheCopysAgeAdoptsFromOneThatReanchoredItsUsageDays(t *testing.T) {
-	t.Parallel()
-	d := stageRestoredBroker(t)
-	days, tracker := usage.Domain{}.Name(), worklet.Domain{}.Name()
-
-	ea, backA := bootNode(t, &d.a, d.cfg)
-	a := ea.core.Load().log
-	quietHeartbeat(a)
-	onDays := a.Domain(days)
-	stats, err := onDays.log.Stats(t.Context())
+// pastTheUsageLog puts e's usage checkpoint past the log's end, as days it published
+// after the copy leave it, and waits for the node to find it so.
+func pastTheUsageLog(t *testing.T, e *Engine) {
+	t.Helper()
+	s := e.core.Load().log
+	running := s.Domain(usage.Domain{}.Name())
+	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the usage log: %v", err)
 	}
-	// A'S CHECKPOINT PAST THE USAGE LOG'S END, as its own days published after the
-	// copy leave it.
-	a.haltApplier(days)
-	if err := ea.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+	s.haltApplier(running.domain.Name())
+	if err := e.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
 			VALUES (?, 0, ?, ?, ?, 0)
 			ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
-			onDays.spec.Name, int64(stats.LastSeq+1_000),
+			running.spec.Name, int64(stats.LastSeq+1_000),
 			store.EncodeTime(stats.CreatedAt), store.EncodeTime(time.Now().UTC()))
 		return err
 	}); err != nil {
-		t.Fatalf("move A's usage checkpoint: %v", err)
+		t.Fatalf("move the usage checkpoint: %v", err)
 	}
-	a.resumeApplier(t.Context(), days)
-	waitUntil(t, 10*time.Second, "A to find its usage rows past the log", func() bool {
-		a.publishPositions(t.Context())
-		return errors.Is(onDays.runner.StreamIdentity(), statelog.ErrAheadOfLog)
+	s.resumeApplier(t.Context(), running.domain.Name())
+	waitUntil(t, 10*time.Second, "the node to find its usage rows past the log", func() bool {
+		s.publishPositions(t.Context())
+		return errors.Is(running.runner.StreamIdentity(), statelog.ErrAheadOfLog)
 	})
-	reanchored := reanchorWhatItIsAheadOn(t, ea)
-	if !slices.Contains(reanchored, days) || !slices.Contains(reanchored, tracker) {
-		t.Fatalf("A re-anchored %v, want the usage days and the tracker among them", reanchored)
-	}
-	a.publishPositions(t.Context())
-	offered := snapshotOf(t, ea, d.a.Node.ID)
-	ea.Stop(context.Background())
-	backA.Close(context.Background())
+}
 
-	eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
-	b := eb.core.Load().log
-	for _, name := range []string{days, tracker} {
-		if at := b.Domain(name).runner.Committed(); at.Generation != 1 {
-			t.Errorf("B's %s stands at %s, want the generation A re-anchored it into (it re-anchored %v)",
-				name, at, reanchored)
-		}
-	}
-	if got := taskState(t, eb, "t-1"); got != d.before {
-		t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
+// A NODE ADOPTS WHICHEVER OF THE TWO RE-ANCHORED ITS USAGE DAYS.
+//
+// After a restore each data node re-anchors its own copy of them where its rows are
+// past the log, so donor and joiner stand at two generations of one stream. Asking
+// at its OWN generation, a node refused every snapshot from the other side of that
+// reanchor for good, whichever side it was on.
+func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
+	t.Parallel()
+	days, tracker := usage.Domain{}.Name(), worklet.Domain{}.Name()
+	for name, donorDid := range map[string]bool{"the donor did": true, "the node itself did": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			if !donorDid {
+				eb, backB := bootNode(t, &d.b, d.cfg)
+				quietHeartbeat(eb.core.Load().log)
+				pastTheUsageLog(t, eb)
+				if did := reanchorWhatItIsAheadOn(t, eb); !slices.Equal(did, []string{days}) {
+					t.Fatalf("B re-anchored %v, want its usage days alone", did)
+				}
+				eb.Stop(context.Background())
+				backB.Close(context.Background())
+			}
+
+			ea, backA := bootNode(t, &d.a, d.cfg)
+			a := ea.core.Load().log
+			quietHeartbeat(a)
+			if donorDid {
+				pastTheUsageLog(t, ea)
+			}
+			did := reanchorWhatItIsAheadOn(t, ea)
+			if slices.Contains(did, days) != donorDid || !slices.Contains(did, tracker) {
+				t.Fatalf("A re-anchored %v, want the tracker, and the usage days: %v", did, donorDid)
+			}
+			a.publishPositions(t.Context())
+			offered := snapshotOf(t, ea, d.a.Node.ID)
+			ea.Stop(context.Background())
+			backA.Close(context.Background())
+
+			eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
+			b := eb.core.Load().log
+			want := map[string]uint32{tracker: 1, days: 0}
+			if donorDid {
+				want[days] = 1
+			}
+			for log, generation := range want {
+				if at := b.Domain(log).runner.Committed(); at.Generation != generation {
+					t.Errorf("B's %s stands at %s, want A's generation %d (A re-anchored %v)", log, at, generation, did)
+				}
+			}
+			if got := taskState(t, eb, "t-1"); got != d.before {
+				t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
+			}
+		})
 	}
 }
 

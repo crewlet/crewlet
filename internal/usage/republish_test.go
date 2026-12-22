@@ -2,6 +2,7 @@ package usage_test
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"strings"
 	"sync"
@@ -278,15 +279,74 @@ func TestAPassThatDidNotSettleIsAnsweredAgain(t *testing.T) {
 }
 
 // A SNAPSHOT THAT REPLACED THE ROWS OWES EVERY DAY AGAIN, with no generation risen:
-// a day this node published into a tail the log lost is in no log, and the donor's
-// rows can lack it. Told while it runs, or started after a crash that forgot what was
-// answered. A start that was told nothing sends none.
-func TestAReplacedCopyOwesEveryDayAgain(t *testing.T) {
+// a day this node published into a tail the log lost is in no log and not in the
+// donor's rows, and it does not move, so no ordinary tick sends it. The donor holds
+// it afterwards, as this node does.
+func TestADayTheLogLostReachesTheDonorOnceItsRowsAreAdopted(t *testing.T) {
+	t.Parallel()
+	own, donor := openStore(t), openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	older := daysBack(noon, 5, 10)
+	ev := &events{t: t, db: own}
+	ev.phase(older, "seat-2", "t2", "execute", "", 7, 1)
+
+	// THE TAIL: published, applied here alone, and gone from the restored log with
+	// the operation it was sent under.
+	l := &fleetLog{t: t, own: own, peer: donor, held: map[string]bool{}}
+	seen := &seenGenerations{}
+	seen.set(usage.Generations{"node-a": 0, "node-b": 0})
+	c := &clock{t: noon}
+	p := fleetPublisher(t, own, l, c, seen)
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("the flush into the tail: %v", err)
+	}
+	if got := spendOn(t, own, older); got["seat-2"] != 7 {
+		t.Fatalf("the premise: node-a holds %v, want 7", got)
+	}
+	l.reset()
+	l.held = map[string]bool{}
+	l.follow(true)
+
+	// THE DONOR'S ROWS, which never held the day, in place of this node's.
+	if err := own.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		for _, table := range []string{"usage_tokens", "usage_turns", "usage_tool_calls"} {
+			if _, err := tx.ExecContext(t.Context(), "DELETE FROM "+table); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("replace the rows: %v", err)
+	}
+	c.set(noon.Add(time.Minute))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("a flush nobody told: %v", err)
+	}
+	if got := spendOn(t, own, older); got["seat-2"] != 0 {
+		t.Fatalf("an ordinary tick sent the day again (%v), so the case shows nothing", got)
+	}
+
+	p.RowsReplaced()
+	c.set(noon.Add(2 * time.Minute))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("the flush after the adoption: %v", err)
+	}
+	for node, db := range map[string]*store.DB{"node-a": own, "the donor": donor} {
+		if got := spendOn(t, db, older); got["seat-2"] != 7 {
+			t.Errorf("%s holds %v five days back after the adoption, want 7", node, got)
+		}
+	}
+}
+
+// THE DAYS ARE OWED ONCE, HOWEVER THE ADOPTION WENT. Told twice before a tick it is
+// one pass, and an adoption repeated after it adds nothing to the log. A crash after
+// the adoption was recorded owes them to the next start, installed or not, and to no
+// start after that.
+func TestAnAdoptionOwesTheDaysOnce(t *testing.T) {
 	t.Parallel()
 	own, peer := openStore(t), openStore(t)
 	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
 	older := daysBack(noon, 5, 10)
-	day := older.Format(time.DateOnly)
 	ev := &events{t: t, db: own}
 	ev.phase(older, "seat-2", "t2", "execute", "", 7, 1)
 
@@ -295,36 +355,49 @@ func TestAReplacedCopyOwesEveryDayAgain(t *testing.T) {
 	seen.set(usage.Generations{"node-a": 0, "node-b": 0})
 	c := &clock{t: noon}
 	p := fleetPublisher(t, own, l, c, seen)
-	flush := func(p *usage.Publisher, after time.Duration) int {
+	ticks := 0
+	flush := func(p *usage.Publisher) int {
 		t.Helper()
 		l.reset()
-		c.set(noon.Add(after))
+		ticks++
+		c.set(noon.Add(time.Duration(ticks) * time.Minute))
 		if err := p.Flush(t.Context()); err != nil {
-			t.Fatalf("the flush after %s: %v", after, err)
+			t.Fatalf("flush %d: %v", ticks, err)
 		}
-		return l.sentOn(day)
+		return l.sentOn(older.Format(time.DateOnly))
 	}
-	if n := flush(p, 0); n == 0 {
+	once := flush(p)
+	if once == 0 {
 		t.Fatal("the premise: the first pass sent nothing five days back")
 	}
-	if n := flush(p, time.Minute); n != 0 {
+	if n := flush(p); n != 0 {
 		t.Fatalf("a tick with nothing moved sent %d record(s) five days back", n)
 	}
 	p.RowsReplaced()
-	if n := flush(p, 2*time.Minute); n == 0 {
-		t.Error("a snapshot replaced the rows, and nothing five days back was sent again")
+	p.RowsReplaced()
+	if n := flush(p); n != once {
+		t.Errorf("told twice, the next tick sent %d record(s) five days back, want one pass's %d", n, once)
 	}
-	if n := flush(p, 3*time.Minute); n != 0 {
+	if n := flush(p); n != 0 {
 		t.Errorf("the tick after the pass sent %d record(s) five days back again", n)
 	}
-	if n := flush(fleetPublisher(t, own, l, c, seen), 4*time.Minute); n != 0 {
+	end := l.seq
+	p.RowsReplaced()
+	if flush(p); l.seq != end {
+		t.Errorf("the same adoption again took the log from %d to %d, want nothing new on it", end, l.seq)
+	}
+	if n := flush(fleetPublisher(t, own, l, c, seen)); n != 0 {
 		t.Errorf("a restart that adopted nothing sent %d record(s) five days back", n)
 	}
+	// RECORDED, AND THE PROCESS DIED before it told anybody.
 	if err := own.ForgetUsageRepublished(t.Context()); err != nil {
 		t.Fatalf("ForgetUsageRepublished: %v", err)
 	}
-	if n := flush(fleetPublisher(t, own, l, c, seen), 5*time.Minute); n == 0 {
-		t.Error("a start after an adoption sent nothing five days back")
+	if n := flush(fleetPublisher(t, own, l, c, seen)); n != once {
+		t.Errorf("the start after the crash sent %d record(s) five days back, want one pass's %d", n, once)
+	}
+	if n := flush(fleetPublisher(t, own, l, c, seen)); n != 0 {
+		t.Errorf("the start after that one sent %d record(s) five days back again", n)
 	}
 }
 
