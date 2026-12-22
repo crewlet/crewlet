@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -439,10 +441,12 @@ func Sayable(reason string, secrets ...string) string {
 	if reason == "" || utf8.RuneCountInString(reason) > maxReasonRunes {
 		return ""
 	}
-	for _, secret := range secrets {
-		if secret = strings.TrimSpace(secret); secret != "" && strings.Contains(reason, secret) {
-			return ""
-		}
+	typed := make([]string, len(secrets))
+	for i, secret := range secrets {
+		typed[i] = strings.TrimSpace(secret)
+	}
+	if redact.NewKnown(typed, math.MaxInt).Within([]byte(reason)) {
+		return ""
 	}
 	return reason
 }
