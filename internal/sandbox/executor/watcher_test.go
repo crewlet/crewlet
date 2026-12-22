@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -75,8 +74,9 @@ func TestAnAgyRunKeepsTheRootsItsWatcherWasNamingAsItEnded(t *testing.T) {
 // open a conversation no record says the roots of, which the next run could
 // only leave for a new one.
 //
-// Mutation: write the roots once agy has named its conversation, or start all
-// the same, and agy runs.
+// Mutations, each red: write the roots once agy has named its conversation, or
+// start all the same, and agy runs; set the EXIT trap only after them, and the
+// run directory, which holds the run's server settings, stays.
 func TestAnAgyRunThatCannotWriteItsRootsDoesNotStart(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": agyGivenHarness})
@@ -90,12 +90,25 @@ func TestAnAgyRunThatCannotWriteItsRootsDoesNotStart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "observed.argv")); !os.IsNotExist(err) {
 		t.Errorf("agy was started with no record of its roots (%v)", err)
 	}
+	left, err := box.Exec(t.Context(), `ls -d "${TMPDIR:-/tmp}"/crewlet-agy-run 2> /dev/null; :`, sandbox.ExecOptions{})
+	if err != nil || left.Stdout != "" {
+		t.Errorf("the refused start left its run directory: %q (%v)", left.Stdout, err)
+	}
 }
 
-// agyRootless is an Antigravity CLI run that trusts no checkout.
-func agyRootless() sandbox.RunRequest {
-	return sandbox.RunRequest{Brief: "begin", MCPServers: loadsBridge, RepoConfig: &sandbox.RepoConfigLaunch{
-		RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI}}}
+// AN AGY RUN THAT NAMES NO CONVERSATION LEAVES NO ROOTS BEHIND: its file is one
+// nothing will ever read.
+//
+// Mutation: remove the run directory alone as the run ends, and the file stays.
+func TestAnAgyRunThatNamesNoConversationLeavesNoRoots(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{
+		"agy": "#!/bin/sh\ncase \"$1\" in --version) echo 1.5.30; exit 0;; esac\ncat > /dev/null\nexit 1\n"})
+	runToEnd(t, runner, box, agyRootless())
+	entries, err := os.ReadDir(executor.PathsFor(box).AgyGiven())
+	if err != nil || len(entries) != 0 {
+		t.Errorf("the records left are %v (%v), want none", entries, err)
+	}
 }
 
 // A CODEX RUN THAT ENDS AS ITS WATCHER NAMES ITS THREAD STILL REPORTS IT: the
