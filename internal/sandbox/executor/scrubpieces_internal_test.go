@@ -45,7 +45,11 @@ func valueCase(r *rand.Rand) (scrubber, string) {
 		case 1:
 			text.WriteString(v[:r.IntN(len(v)+1)])
 		case 2:
-			text.WriteString(jsonEscaped(v))
+			// As a JSON string holds it, and as one within another does.
+			if v = jsonEscaped(v); r.IntN(2) == 0 {
+				v = jsonEscaped(v)
+			}
+			text.WriteString(v)
 		default:
 			text.WriteString(draw(1 + r.IntN(6)))
 		}
@@ -137,6 +141,7 @@ func TestAValueStreamEndsAtItsWritersFirstError(t *testing.T) {
 	v := newScrubber([]string{"opaque-engine-value"}).stream(w)
 	for i, piece := range []string{"some text long enough to be decided alone, ",
 		"a second piece as long, whose write fails, ", "and more to write, never written at all. "} {
+		piece = strings.Repeat(piece, 1+2*v.values.longest/len(piece))
 		if _, err := v.Write([]byte(piece)); i > 0 && !errors.Is(err, failed) {
 			t.Fatalf("write %d answered %v, want the writer's error", i, err)
 		}

@@ -66,7 +66,8 @@ func TestEveryScrubTermIsHeldByATestOfItsOwn(t *testing.T) {
 
 var _ = holdsScrubTerm("values", "TestAValueStreamHoldsAtMostThreeTimesTheLongestValue")
 
-// A VALUE STREAM HOLDS AT MOST THREE TIMES THE LONGEST VALUE: the text past
+// A VALUE STREAM HOLDS AT MOST THREE TIMES THE LONGEST VALUE, as the longest
+// text an encoder spells it in ([valueTable]): the text past
 // its last decided place gathered with the pieces after it in one buffer,
 // however the text is cut. The "values" term counts that for each of a
 // reading's two texts.
@@ -77,7 +78,8 @@ func TestAValueStreamHoldsAtMostThreeTimesTheLongestValue(t *testing.T) {
 	t.Parallel()
 	value := randomBase64(1172, 4<<10)
 	s := newScrubber([]string{longValue, value})
-	figure := termFigure(t, "values", 0, len(value)) / 2
+	longest := s.values.longest
+	figure := termFigure(t, "values", 0, longest) / 2
 	text := strings.Repeat("x "+value[:len(value)-1]+" "+value+" "+longValue+" ", 64)
 	r := rand.New(rand.NewPCG(1172, 1))
 	v := s.stream(io.Discard)
@@ -94,8 +96,8 @@ func TestAValueStreamHoldsAtMostThreeTimesTheLongestValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if int64(most) > figure {
-		t.Errorf("a value stream held %d bytes, past the %d its term counts for a longest value of %d", most,
-			figure, len(value))
+		t.Errorf("a value stream held %d bytes, past the %d its term counts for a value spelled in at most %d", most,
+			figure, longest)
 	}
 }
 

@@ -110,22 +110,17 @@ func TestTheLargeSlotIsCountedAtTheLargerOfItsTwoHolders(t *testing.T) {
 }
 
 // THE SCRUB'S LONGEST VALUE IS WITHIN ITS BOUND: a capture's values at their
-// bound in one line of control bytes, which its JSON form writes in six bytes
-// each, make the longest value the scrub holds, exactly the figure its memory
-// is counted at; invalid bytes, three bytes each in that form, make less.
+// bound in one line, every byte one a JSON string escapes, make the longest text
+// the scrub reads for a value exactly the figure its memory is counted at.
 //
-// Mutation, red: count the longest value at fewer than six bytes a byte.
+// Mutation, red: read a value as far as its spelling goes ([newValueTable]).
 func TestTheScrubsLongestValueIsWithinItsBound(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		b     string
-		exact bool
-	}{{"\x01", true}, {"\xff", false}} {
-		worst := strings.Repeat(tc.b, sandbox.MaxScrubBytes)
-		got := newScrubber([]string{worst}).values.longest
-		if got > scrubLongestMax || tc.exact && got != scrubLongestMax {
+	for _, b := range []string{"\x01", "\"", "\xff"} {
+		worst := strings.Repeat(b, sandbox.MaxScrubBytes)
+		if got := newScrubber([]string{worst}).values.longest; got != scrubLongestMax {
 			t.Errorf("a capture's values at their bound, every byte %q, make a longest value of %d bytes, "+
-				"want scrubLongestMax, %d, exact %t", tc.b, got, scrubLongestMax, tc.exact)
+				"want scrubLongestMax, %d", b, got, scrubLongestMax)
 		}
 	}
 }
