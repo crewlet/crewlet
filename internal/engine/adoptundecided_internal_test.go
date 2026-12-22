@@ -113,16 +113,18 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	b.publishPositions(t.Context())
 	on := b.Domain(tracker).runner
 	var halt statelog.Halt
-	for deadline, said := time.Now().Add(20*time.Second), false; !said; time.Sleep(20 * time.Millisecond) {
-		var stands bool
-		halt, stands = on.Halted(time.Now())
-		said = stands && halt.Cause == statelog.StopUndecided &&
-			strings.Contains(halt.Kept, pagesLog) && strings.Contains(halt.Kept, advisorLog) == alarmKept
-		if !said && time.Now().After(deadline) {
-			t.Fatalf("B says %+v (%v) of why it adopts nothing, want its rows of %s, and of %s %v; A re-anchored %v",
-				halt, stands, pagesLog, advisorLog, alarmKept, reanchored)
+	var stands bool
+	defer func() {
+		if t.Failed() {
+			t.Logf("B last said %+v (%v) of why it adopts nothing; A re-anchored %v", halt, stands, reanchored)
 		}
-	}
+	}()
+	waitUntil(t, 20*time.Second, fmt.Sprintf("B to adopt nothing over its rows of %s, and of %s %v", pagesLog, advisorLog, alarmKept),
+		func() bool {
+			halt, stands = on.Halted(time.Now())
+			return stands && halt.Cause == statelog.StopUndecided &&
+				strings.Contains(halt.Kept, pagesLog) && strings.Contains(halt.Kept, advisorLog) == alarmKept
+		})
 	if n := held(eb); n != written {
 		t.Fatalf("B holds %d of its %d pages once its heartbeat asked", n, written)
 	}
