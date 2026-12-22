@@ -34,7 +34,7 @@ const callFloor = crewletmcp.DefaultRequestTimeout
 // callMargin covers the bridge's fixed waits around a tool, about seventeen
 // seconds, three times over: internal/engine's beginBudget (5 s) and
 // appendRetryWaits (1.75 s), internal/httprelay's pushWait (5 s), and internal/providers/llm/harness's
-// termGrace (5 s) after an auxiliary call's cap. It assumes a store that answers: no
+// TermGrace (5 s) after an auxiliary call's cap. It assumes a store that answers: no
 // margin covers an outage. [Session.Started] waits on no store (internal/engine's
 // bridgeLedger.started writes off the request's path). Nothing ties the sum to
 // these waits, which live in packages this one cannot import, so changing one

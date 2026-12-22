@@ -1043,17 +1043,17 @@ func TestAStoppedCallIsCancelledNotAServerFailure(t *testing.T) {
 }
 
 // EVERY PROVIDER GIVES A SIGNALLED HARNESS FIVE SECONDS to exit, the figure
-// [termGrace] argues for. The cases that watch a stubborn child die run at a
+// [TermGrace] argues for. The cases that watch a stubborn child die run at a
 // grace of their own (exec_unix_test.go), so this is what ties the value they
 // skip waiting for to the one a running engine uses — at both places a child is
 // started, since both read the provider's field.
 func TestAProviderGivesASignalledHarnessFiveSecondsToExit(t *testing.T) {
 	t.Parallel()
-	if termGrace != 5*time.Second {
-		t.Errorf("termGrace = %v, want the 5s a Node runtime needs to flush", termGrace)
+	if TermGrace != 5*time.Second {
+		t.Errorf("TermGrace = %v, want the 5s a Node runtime needs to flush", TermGrace)
 	}
-	if p := fakeProvider(t, nil, nil); p.termGrace != termGrace {
-		t.Errorf("New gave the provider a grace of %v, want termGrace (%v)", p.termGrace, termGrace)
+	if p := fakeProvider(t, nil, nil); p.termGrace != TermGrace {
+		t.Errorf("New gave the provider a grace of %v, want TermGrace (%v)", p.termGrace, TermGrace)
 	}
 }
 

@@ -177,7 +177,7 @@ func TestACancelledCredentialCommandIsLetGoAfterTheGrace(t *testing.T) {
 // Any positive figure would do — each case cancels only once its stubborn tree
 // is up, its grandchild having announced itself after ignoring SIGTERM — and
 // this one is short enough that a kill costs the suite nothing while far
-// enough under [termGrace] to tell the two apart.
+// enough under [TermGrace] to tell the two apart.
 const witnessGrace = 100 * time.Millisecond
 
 // assertLetGoAtTheProvidersGrace fails unless a call that had to wait out a
@@ -185,15 +185,15 @@ const witnessGrace = 100 * time.Millisecond
 //
 // A child ignoring SIGTERM, or a helper holding the pipes its parent was
 // killed with, keeps the call open for exactly the grace in force, so a call
-// that took termGrace or longer was not given its provider's — and both sites
+// that took TermGrace or longer was not given its provider's — and both sites
 // that exec a child read the provider's, which is the only reason the cases
 // above can run at [witnessGrace] at all.
 func assertLetGoAtTheProvidersGrace(t *testing.T, what string, took time.Duration) {
 	t.Helper()
-	if took >= termGrace {
+	if took >= TermGrace {
 		t.Errorf("%s was let go %v after its cancel, at the production %v rather "+
 			"than the provider's own %v: the exec path is not reading Provider.termGrace",
-			what, took, termGrace, witnessGrace)
+			what, took, TermGrace, witnessGrace)
 	}
 }
 

@@ -191,7 +191,7 @@ type Provider struct {
 	routes map[string]string
 
 	// termGrace is how long every child this provider starts has to exit once
-	// signalled — always [termGrace]. A field rather than the constant at each
+	// signalled — always [TermGrace]. A field rather than the constant at each
 	// exec so that one value reaches all of them, and so the suite can watch a
 	// stubborn child be killed at a grace it can afford to wait out.
 	termGrace time.Duration
@@ -302,7 +302,7 @@ func New(cfg Config) (*Provider, error) {
 		routes:           routes,
 		auth:             cfg.Auth,
 		timeout:          cfg.Timeout,
-		termGrace:        termGrace,
+		termGrace:        TermGrace,
 		slots:            make(chan struct{}, slots),
 		now:              time.Now,
 	}
