@@ -269,7 +269,7 @@ func endMarked(ctx context.Context, l boxLayout, grace time.Duration) {
 		grace, JobStopGrace))
 }
 
-// logLeft says what the supervisor of the box's job exited beside, which it
+// logLeft says what the supervisor of the box's job could not end, which it
 // wrote to [boxLayout.leftFile], and removes that. NAMED, NEVER ACTED ON: a
 // direct job can write there too, so nothing is signalled by it, and its words
 // are printed as [procgroup.NameLeft] prints a stranger's.
@@ -278,17 +278,21 @@ func logLeft(l boxLayout) {
 	if absent(err) {
 		return
 	}
-	var left []procgroup.Left
+	var record jobsupervisor.Record
 	if err == nil {
-		err = json.Unmarshal(raw, &left)
+		err = json.Unmarshal(raw, &record)
 	}
+	left := record.Left
 	switch {
 	case err != nil:
 		err = fmt.Errorf("what the job's supervisor left running could not be read: %w", err)
 	case len(left) == 0:
 		err = errors.New("the job's supervisor left a process that no listing named")
 	default:
-		err = fmt.Errorf("the job's supervisor left %d processes it could not end (%s)", len(left), procgroup.NameLeft(left))
+		err = fmt.Errorf("the job's supervisor could not end %d processes (%s)", len(left), procgroup.NameLeft(left))
+	}
+	if record.Why != "" {
+		err = fmt.Errorf("%w: %.200q", err, record.Why)
 	}
 	logUnended(l.id, errors.Join(err, removeRecord(l, leftRecord)))
 }

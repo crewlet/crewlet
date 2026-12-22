@@ -55,10 +55,12 @@
 // another user's (a daemon started through sudo), with what that goes on
 // starting; or one the kernel says is there and nothing has named for a whole
 // grace. Beside one that refuses it goes on for twelve graces at most, whatever
-// is still found. It names them on stderr, which in a box is /dev/null, and in the
-// file it was given ([Argv]), which the engine logs: no sweep of the engine's finds
-// another user's process, whose environment it may not read. On macOS another
-// user's process is not in its listings, and is left with nothing said.
+// is still found. It names them on stderr, which in a box is /dev/null, and in
+// the file it was given ([Argv]), which the engine logs: no sweep of the engine's
+// finds another user's process, whose environment it may not read. Who refuses is
+// in the file from its first refusal, since the engine kills a supervisor before
+// it would leave one. On macOS another user's process is not in its listings, and
+// is left with nothing said.
 //
 // # It says how its job started
 //
@@ -109,9 +111,9 @@ const leftFlag = "--left"
 
 // Argv is the command that supervises argv: exe is this binary, and grace is
 // what each process argv leaves behind is given between SIGTERM and SIGKILL.
-// What it could not end it writes to the file left, "" for nowhere, as JSON of
-// [procgroup.Left], empty where nothing named what is there: written only where
-// there is something, and never over a file that is there.
+// What it cannot end it writes to the file left, "" for nowhere, as a [Record]:
+// who refuses SIGKILL as soon as one does, and what it leaves as it exits. No
+// file is there where that is nothing, and one it did not write is not touched.
 func Argv(exe string, grace time.Duration, left string, argv []string) []string {
 	full := []string{exe, Command}
 	if left != "" {

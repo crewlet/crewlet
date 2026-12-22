@@ -285,8 +285,8 @@ func TestWhatASupervisorLeftIsLoggedOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := json.Marshal([]procgroup.Left{{Running: procgroup.Running(id),
-				Program: strings.Repeat("n", 100), Refused: true}})
+			raw, err := json.Marshal(jobsupervisor.Record{Why: "why " + strings.Repeat("y", 300), Left: []procgroup.Left{
+				{Running: procgroup.Running(id), Program: strings.Repeat("n", 100), Refused: true}}})
 			if err == nil {
 				err = writeRecord(l, leftRecord, raw)
 			}
@@ -302,8 +302,9 @@ func TestWhatASupervisorLeftIsLoggedOnce(t *testing.T) {
 				!strings.Contains(said, "pid "+strconv.Itoa(id.PID)+" ") || !strings.Contains(said, "refused SIGKILL") {
 				t.Errorf("the engine logged %q, want pid %d of box %s, once, as one that refused", said, id.PID, box.ID())
 			}
-			if strings.Contains(said, strings.Repeat("n", 65)) {
-				t.Errorf("the engine logged %q, want the name cut", said)
+			if strings.Contains(said, strings.Repeat("n", 65)) || !strings.Contains(said, "why y") ||
+				strings.Contains(said, strings.Repeat("y", 201)) {
+				t.Errorf("the engine logged %q, want the name and the reason, each cut", said)
 			}
 			requireRunning(t, id.PID, "a process the file named")
 			if _, err := readRecord(l, leftRecord); !absent(err) {
@@ -329,10 +330,10 @@ func TestWhatIsNoListOfWhatASupervisorLeftIsSaidAndRemoved(t *testing.T) {
 	}{
 		"a named pipe": {put: func(path string) error { return syscall.Mkfifo(path, 0o600) }, says: "could not be read"},
 		"a file past the bound": {says: "could not be read", put: func(path string) error {
-			return os.WriteFile(path, []byte("["+strings.Repeat(" ", maxRecordBytes)+"]"), 0o600)
+			return os.WriteFile(path, []byte("{"+strings.Repeat(" ", maxRecordBytes)+"}"), 0o600)
 		}},
 		"a list of nobody": {says: "left a process that no listing named", put: func(path string) error {
-			return os.WriteFile(path, []byte("[]"), 0o600)
+			return os.WriteFile(path, []byte("{}"), 0o600)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

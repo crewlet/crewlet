@@ -3355,10 +3355,11 @@ no more of what is: a process that was sent `SIGKILL` a whole grace ago and is
 still there, one that has refused the signal for as long, with whatever that goes
 on starting, or one that the kernel says is there and no listing has named for a
 whole grace. Beside one that refuses it goes on for twelve graces at most. It says
-what it left on stderr and, with `--left`, writes it to a new
-file `FILE`: a JSON list with each process's pid, start time (`hidden` where `/proc`
-is mounted to hide its record), program and whether it refused, empty for a process
-it could not name. The engine keeps that file with its own records of the box and
+what it left on stderr and, with `--left`, writes it to a new file `FILE`, as JSON:
+`Left`, each process's pid, start time (`hidden` where `/proc` is mounted to hide
+its record), program and whether it refused, empty for a process it could not name;
+and `Why`, what kept it from reading or signalling one. Who refuses is written at
+the first refusal, and taken back if it ends after all. The engine keeps that file with its own records of the box and
 logs what it holds as `local_sandbox_processes_left`. macOS lists only the user's
 own processes, so there a daemon of another user, started through `sudo`, is left
 with nothing said. See

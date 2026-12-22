@@ -41,7 +41,7 @@ func TestTheSupervisorEndsOnTheKernelsWordNotAListings(t *testing.T) {
 				err := endLeft(t.Context(), func() ([]procgroup.Listed, error) {
 					listings++
 					return nil, nil
-				}, nil, none, grace, &stderr)
+				}, nil, none, grace, &stderr, &leftFile{})
 				if left, _ := errors.AsType[*procgroup.LeftError](err); (left == nil) != (tc.gone > 0) || (err == nil) != (left == nil) {
 					t.Fatalf("after %d empty listings it answered %v", listings, err)
 				}
@@ -73,7 +73,7 @@ func TestASupervisorPastItsGraceSaysSoOnce(t *testing.T) {
 			time.Sleep(time.Millisecond)
 			pid++
 			return []procgroup.Listed{{Running: procgroup.Running{PID: pid, Start: "boot:1"}}}, nil
-		}, nil, none, grace, &stderr)
+		}, nil, none, grace, &stderr, &leftFile{})
 		if took := time.Since(began); err != nil || took < goesOn {
 			t.Fatalf("it answered %v after %v, want it to go on for %v", err, took, goesOn)
 		}

@@ -121,6 +121,10 @@ type Word struct {
 	// Still, where it is not nil, is told once what is there wait after the
 	// first SIGKILL, when EndUntil goes on.
 	Still func(error)
+	// Refused, where it is not nil, is told once who refused SIGKILL, at the
+	// first pass where one did: a caller that is itself ended before EndUntil is
+	// has no other word of them.
+	Refused func([]Left)
 }
 
 // EndUntil is [End] for a caller with the kernel's [Word] that nothing is left.
@@ -173,6 +177,12 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 	began, said := time.Now(), false
 	e.newest = began
 	for !e.pass(syscall.SIGKILL) || !e.over() {
+		if e.word.Refused != nil {
+			if refused := e.refusers(); len(refused) > 0 {
+				e.word.Refused(refused)
+				e.word.Refused = nil
+			}
+		}
 		past := time.Since(began) >= wait
 		if past && (e.word.Gone == nil || e.held()) {
 			return e.still()
@@ -387,6 +397,11 @@ func (e *ending) held() bool {
 
 // still is what is there wait after the first SIGKILL.
 func (e *ending) still() error { return &LeftError{Left: e.named(), Wait: e.wait, Err: e.err} }
+
+// refusers is who of what is left refused SIGKILL.
+func (e *ending) refusers() []Left {
+	return slices.DeleteFunc(e.named(), func(p Left) bool { return !p.Refused })
+}
 
 // named is what is left, for a person.
 func (e *ending) named() []Left {

@@ -882,6 +882,33 @@ func TestEndUntilLeavesAChainThatRefuses(t *testing.T) {
 	})
 }
 
+// WHO REFUSES IS TOLD AT ONCE, not a wait later: a caller that is ended before
+// then has said it. Once, whatever else refuses after.
+//
+// Mutation: tell it only as it leaves, or at every pass.
+func TestWhoRefusesIsToldAtItsFirstRefusal(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait = 2 * time.Second
+		j := &job{began: time.Now(), gone: make(chan struct{})}
+		j.start(selfPID, actor{stuck: true})
+		j.start(selfPID, actor{refuses: time.Hour})
+		refuser := j.actors[1].Running
+		var told [][]Left
+		var at time.Duration
+		_ = end(t.Context(), ending{list: j.nextListing, send: j.signal, alive: j.alive, word: Word{
+			Gone:    j.gone,
+			Refused: func(left []Left) { told, at = append(told, left), time.Since(j.began) },
+		}}, 0, wait)
+		if len(told) != 1 || !slices.Equal(told[0], []Left{{Running: refuser, Refused: true}}) {
+			t.Fatalf("it told %+v, want pid %d once, as one that refused", told, refuser.PID)
+		}
+		if at > 2*endScan {
+			t.Errorf("it told it after %v, want it told by the first pass", at)
+		}
+	})
+}
+
 // WHY ONE COULD NOT BE SIGNALLED IS SAID, though the fast listing had asked
 // first: the whole one that follows it does not ask again.
 //
