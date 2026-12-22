@@ -85,7 +85,7 @@ subcommand below is served by it.
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
-| `crewlet job-supervisor <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
+| `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
 | `crewlet version` | Show the installed version (`--version` and `-v` too) |
@@ -3342,7 +3342,7 @@ and the record a tool call always has. See [LLM Backends](../concepts/llm-backen
 ## `crewlet job-supervisor`
 
 ```
-crewlet job-supervisor <grace> <command...>
+crewlet job-supervisor [--left FILE] <grace> <command...>
 ```
 
 **You never run this.** It is what the engine starts a run's job under in a
@@ -3351,7 +3351,19 @@ crewlet job-supervisor <grace> <command...>
 `SIGTERM`, it ends every process the command started and left, in a session of
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
 then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the
-command's own teardown at work. Then it exits. See
+command's own teardown at work. It exits once nothing is left, or once it can end
+no more of what is: a process that was sent `SIGKILL` a whole grace ago and is
+still there, one that has refused the signal for as long, with whatever that goes
+on starting, or one that the kernel says is there and no listing has named for a
+whole grace. Beside one that refuses it goes on for twelve graces at most. It says
+what it left on stderr and, with `--left`, writes it to a new file `FILE`, as JSON:
+`Left`, each process's pid, start time (`hidden` where `/proc` is mounted to hide
+its record), program and whether it refused, empty for a process it could not name;
+and `Why`, what kept it from reading or signalling one. Who refuses is written at
+the first refusal, and taken back if it ends after all. The engine keeps that file with its own records of the box and
+logs what it holds as `local_sandbox_processes_left`. macOS lists only the user's
+own processes, so there a daemon of another user, started through `sudo`, is left
+with nothing said. See
 [Local sandboxes](../concepts/code-sandbox.md#local-sandboxes).
 
 - **It reads its arguments and nothing else**: no config file, no logging

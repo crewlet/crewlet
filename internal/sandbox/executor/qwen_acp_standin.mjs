@@ -113,7 +113,8 @@
 //                     the prompt's answer), a request of agent's started or
 //                     ended (phase) under its id, as a session/update's
 //                     executionLifecycle, as 0.28.4 sends its dream's and skill
-//                     review's; each logged as {memory, phase} when sent
+//                     review's, its end's outcome `success` unless given; each
+//                     logged as {memory, phase} when sent
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -401,7 +402,7 @@ async function memory() {
     log({ memory: step.id, phase: step.phase })
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
       v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,
-      ...(step.phase === "ended" ? { outcome: "success" } : {}) } } })
+      ...(step.phase === "ended" ? { outcome: step.outcome ?? "success" } : {}) } } })
   }
 }
 

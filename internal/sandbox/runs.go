@@ -41,11 +41,15 @@ const (
 	StageWaiting RunStage = "waiting_for_run"
 	// StageAnswered is a run whose question is answered and whose resume waits.
 	StageAnswered RunStage = "answered"
+	// StageFinishing is a run whose harness runs its own passes after its turn
+	// ([RunPasses]): it takes no message, and its turn's answer is collected
+	// or on its way.
+	StageFinishing RunStage = "finishing"
 )
 
 // RunStages is the closed set.
 var RunStages = []RunStage{StageLaunching, StageRunning, StageParkedQuestion, StageParkedHeldCall,
-	StageWaiting, StageAnswered}
+	StageWaiting, StageAnswered, StageFinishing}
 
 // Valid reports whether s is one of [RunStages].
 func (s RunStage) Valid() bool { return slices.Contains(RunStages, s) }
@@ -55,8 +59,16 @@ func StageOf(run PendingRun) RunStage {
 	switch run.Status {
 	case StatusLaunching:
 		return StageLaunching
-	case StatusRunning, StatusResumed:
+	case StatusRunning:
+		if run.JobPasses() != nil {
+			return StageFinishing
+		}
 		return StageRunning
+	case StatusResumed:
+		// THE TURN IS WORKING, whatever its box still runs.
+		return StageRunning
+	case StatusFinishing:
+		return StageFinishing
 	case StatusAnswered:
 		if run.WaitsOnOwnCalls() {
 			return StageRunning

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -236,7 +237,7 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 // row refuses ([ErrSeatNotHeld], [ErrRunEnding]) is never a launch that went
 // ahead. See the package doc, "Launching a run".
 func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, bool, error) {
-	full := false
+	full, passes := false, false
 	var (
 		prior   PriorBox
 		opening logOpening
@@ -251,6 +252,12 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		return PendingRun{}, false, fmt.Errorf("sandbox: begin launch %s: %w", run.TurnID, err)
 	}
 	opened, reset, err := s.mutateFenced(ctx, run.TurnID, fence, func(existing *PendingRun) bool {
+		// THE BOX STILL RUNS THE LAST JOB'S PASSES, decided in this write so no
+		// launch lands between the check and the reset ([ErrPassesRunning]).
+		if existing.passesRunning() {
+			passes = true
+			return false
+		}
 		// READ inside the same compare-and-swap, so the box handed to the
 		// launch is exactly the one the write replaced.
 		prior = PriorBox{
@@ -383,7 +390,9 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
 		// ITS CHARGE IS NOT THIS JOB'S: carried over, the completion would see
 		// its spend as counted and the company would never be billed.
-		existing.Charged, existing.CompanyCharged, existing.ChargedIn = false, false, nil
+		existing.Charge = ChargedMark{}
+		// NOR THE PASSES: the last job's were collected, or this write refused.
+		existing.Passes = nil
 		// THE TURN'S NOTES ARE THE TURN'S: every note, its numbering and the seat
 		// anchor (written only where none) stay. The job's is whether its harness
 		// asked for them ([RunSteer.Pulled]). The brief's notes are read BY THIS
@@ -411,6 +420,8 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// A RESET THE STORE DID NOT ANSWER may have landed, naming the job.
 		return PendingRun{}, false, unopened(run.LaunchID,
 			fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, err))
+	case passes:
+		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, ErrPassesRunning)
 	case full:
 		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID,
 			ErrCodeHoldsFull)
@@ -1087,6 +1098,17 @@ func (s *CoordStore) ClaimForResume(ctx context.Context, turnID string, tail Tai
 		if fence.Fenced() {
 			s.own(run, fence.Owner, fence.Epoch)
 		}
+		// DECIDED IN THE CLAIM'S OWN WRITE, so no answer or hold lands between
+		// the decision and the read: a claim that collects the job whole takes
+		// its passes with it, its read ending the job ([PendingRun.collectsWhole]).
+		if run.collectsWhole() {
+			whole := *run.JobPasses()
+			if whole.Over == "" {
+				whole.Over, whole.Why = PassCut, "its turn's answer was read with its job"
+			}
+			whole.Collected = true
+			run.Passes = &whole
+		}
 		return true
 	})
 	if err != nil || !won {
@@ -1132,11 +1154,7 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			return false
 		}
 		run.Status = release.To
-		run.Charged = run.Charged || release.Charged
-		run.CompanyCharged = run.CompanyCharged || release.CompanyCharged
-		if len(run.ChargedIn) == 0 {
-			run.ChargedIn = release.ChargedIn
-		}
+		run.Charge = run.Charge.raised(release.Charge)
 		if run.Answer != nil && run.Answer.Taken() && !run.JobHold().AnswerTaken {
 			// A retry gave the claim back, so the answer is the run's again
 			// ([RecordedAnswer.TakenAt]); never one its agent took while held,
@@ -1192,6 +1210,15 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.BoxAnswered {
 			run.Launch.CollectFailures = 0
 			run.Launch.CollectFailingSince, run.Launch.CollectFailingOn = time.Time{}, nil
+		}
+		// THE PASSES THE CLAIM TOOK WHOLE ([PendingRun.collectsWhole]) are given
+		// back where no claim of the job read its box: taken but unread, neither
+		// the passes' poll nor the job's would announce it again. Their end stands.
+		if p := run.JobPasses(); release.To == StatusRunning && p != nil && p.Collected &&
+			!release.BoxAnswered && !run.Launch.Collected {
+			given := *p
+			given.Collected = false
+			run.Passes = &given
 		}
 		// HOW ITS HARNESS ENDED, in the write that returns the row to running.
 		run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(release.HarnessEnd)
@@ -1823,11 +1850,7 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 		run.Stop = &stop
 		// RECORDED, NEVER CLEARED, as a release does: a charge or publish an
 		// earlier attempt made stays made.
-		run.Charged = run.Charged || c.Charged
-		run.CompanyCharged = run.CompanyCharged || c.CompanyCharged
-		if len(run.ChargedIn) == 0 {
-			run.ChargedIn = c.ChargedIn
-		}
+		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
 		return true
 	})
@@ -1844,6 +1867,187 @@ func (s *CoordStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bo
 		return true
 	})
 	return marked, err
+}
+
+// MarkFinishing records that a running job is FINISHING. See the contract on
+// [PendingStore].
+func (s *CoordStore) MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass,
+	bound time.Duration) (PendingRun, bool, error) {
+	if launch == "" {
+		return PendingRun{}, false, nil
+	}
+	// THE PASSES THE ROW'S FIGURE MODELS (rowbytes.go), and nothing else.
+	if len(passes) > PassesMax || !slices.Equal(NamedPasses(passes), passes) {
+		return PendingRun{}, false, fmt.Errorf("sandbox: run %s's passes %s are not the named passes, each "+
+			"once, at most %d, that a box's marker gives (NamedPasses)", turnID, words.And(passes), PassesMax)
+	}
+	now, err := s.RunsNow(ctx)
+	if err != nil {
+		return PendingRun{}, false, fmt.Errorf("sandbox: reading the clock run %s finishes by: %w", turnID, err)
+	}
+	run, won, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
+		if run.LaunchID != launch || run.Status != StatusRunning || run.JobPasses() != nil {
+			return false
+		}
+		since := now.Shown()
+		run.Passes = &RunPasses{Launch: launch, Passes: slices.Clone(passes),
+			Since: coord.StoredOn[coord.InRuns](since), Until: coord.StoredOn[coord.InRuns](since.Add(bound))}
+		return true
+	})
+	if errors.Is(err, ErrRunEnding) {
+		return PendingRun{}, false, nil
+	}
+	return run, won, err
+}
+
+// RecordAnswerRead records what a claimed run's answer read charged and
+// spent. See the contract on [PendingStore].
+func (s *CoordStore) RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence,
+	read AnswerRead) (bool, error) {
+	// ANY ROW, ending or not, as a release is: the counters moved either way.
+	_, won, err := s.write(ctx, turnID, false, fence, func(run *PendingRun) bool {
+		if run.Status != StatusResumed || run.LaunchID != launch {
+			return false
+		}
+		raised := run.Charge.raised(read.Charge)
+		spent := false
+		if p := run.JobPasses(); p != nil && p.Answer == nil {
+			next := *p
+			next.Answer, next.Verdict = new(read.Spend), new(read.Verdict)
+			run.Passes, spent = &next, true
+		}
+		if !spent && reflect.DeepEqual(raised, run.Charge) {
+			return false
+		}
+		run.Charge = raised
+		return true
+	})
+	return won, err
+}
+
+// MoveToFinishing moves an ending run whose passes run to finishing. See the
+// contract on [PendingStore].
+func (s *CoordStore) MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error) {
+	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.Ending == nil || run.Ending.ID != ending || run.Status == StatusFinishing || !run.passesRunning() {
+			return false
+		}
+		run.Status = StatusFinishing
+		return true
+	})
+	return won, err
+}
+
+// HastenPasses brings the bound of passes a run waits on forward for a waiting
+// message. See the contract on [PendingStore].
+func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+	now, err := s.RunsNow(ctx)
+	if err != nil {
+		return false, fmt.Errorf("sandbox: reading the clock run %s's passes are hastened by: %w", turnID, err)
+	}
+	until := coord.StoredOn[coord.InRuns](now.Shown().Add(within))
+	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		waits := run.Status == StatusFinishing || run.Status == StatusResumed
+		if p == nil || run.LaunchID != launch || !waits || p.ForMail ||
+			p.Over != "" || p.Collected || !until.Before(p.Until) {
+			return false
+		}
+		next := *p
+		next.Until, next.ForMail = until, true
+		run.Passes = &next
+		return true
+	})
+	return won, err
+}
+
+// EndPasses records the engine's end of a job's passes. See the contract on
+// [PendingStore].
+func (s *CoordStore) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,
+	why string) (bool, error) {
+	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		if p == nil || run.LaunchID != launch || p.Over != "" || p.Collected {
+			return false
+		}
+		next := *p
+		next.Over, next.Why = outcome, textcut.Within(why, PassWhyMax)
+		run.Passes = &next
+		return true
+	})
+	return won, err
+}
+
+// CollectPasses records the collection at OVER of a run's passes. See the
+// contract on [PendingStore].
+func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	return s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		ending := ""
+		if run.Ending != nil {
+			ending = run.Ending.ID
+		}
+		if run.LaunchID != c.Launch || p == nil || p.Collector == nil || p.Collector.ID != c.Collector {
+			return false
+		}
+		run.Charge = run.Charge.raised(c.Charge)
+		run.Launch.Published = run.Launch.Published || c.Published
+		next := *p
+		next.Collector = nil
+		if ending == c.Ending && !p.Collected {
+			next.Collected, next.CollectedAt = true, s.clock()
+			if next.Over == "" {
+				next.Over, next.Why = c.Over, textcut.Within(c.Why, PassWhyMax)
+			}
+		}
+		run.Passes = &next
+		return true
+	})
+}
+
+// ClaimPasses records a collection's claim on a job's passes. See the contract
+// on [PendingStore].
+func (s *CoordStore) ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector,
+) (PendingRun, bool, error) {
+	fence := Fence{Owner: collector.Owner, Epoch: collector.Epoch}
+	return s.write(ctx, turnID, false, fence, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		if run.LaunchID != launch || p == nil || p.Collected {
+			return false
+		}
+		if held := p.Collector; held != nil && held.ID != collector.ID && held.Epoch >= collector.Epoch {
+			return false
+		}
+		next := *p
+		next.Collector = &collector
+		run.Passes = &next
+		return true
+	})
+}
+
+// ReleasePasses drops a collection's claim on a job's passes, keeping what it
+// charged and published. See the contract on [PendingStore].
+func (s *CoordStore) ReleasePasses(ctx context.Context, turnID string, r PassRelease) (bool, error) {
+	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		if run.LaunchID != r.Launch || p == nil {
+			return false
+		}
+		raised := run.Charge.raised(r.Charge)
+		published := run.Launch.Published || r.Published
+		drop := p.Collector != nil && p.Collector.ID == r.Collector
+		if !drop && published == run.Launch.Published && reflect.DeepEqual(raised, run.Charge) {
+			return false
+		}
+		run.Charge, run.Launch.Published = raised, published
+		if drop {
+			next := *p
+			next.Collector = nil
+			run.Passes = &next
+		}
+		return true
+	})
+	return won, err
 }
 
 // ClearHandBack removes published copies from a run's hand-back. See the
@@ -2005,6 +2209,7 @@ func (s *CoordStore) MarkClaimLost(ctx context.Context, turnID, launch string, l
 		recorded := loss
 		recorded.At = at.UTC()
 		run.Lost = &recorded
+		run.losePasses(loss.Cause)
 		return true
 	})
 	if err != nil {
@@ -3591,6 +3796,9 @@ func (s *CoordStore) Finish(ctx context.Context, turnID, ending string) (Pending
 			return coord.SandboxRunChange{}, refused
 		case len(run.OwedEnd) > 0:
 			refused = fmt.Errorf("sandbox: finish run %s: %w", turnID, ErrEndOwed)
+			return coord.SandboxRunChange{}, refused
+		case run.passesRunning():
+			refused = fmt.Errorf("sandbox: finish run %s: %w", turnID, ErrPassesRunning)
 			return coord.SandboxRunChange{}, refused
 		}
 		return coord.SandboxRunChange{Delete: true}, nil

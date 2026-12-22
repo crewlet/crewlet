@@ -3,11 +3,30 @@ package engine
 import (
 	"io/fs"
 	"testing"
+	"testing/fstest"
 
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/static"
 )
+
+// AN ENGINE BUILT WITHOUT THE PAGE RUNTIME READS NO CONTRACT, AND NO ERROR, from
+// what it embeds, so its publish pipeline and its renderer are built and refuse
+// only what needs the runtime. A dot-file is embedded (package static's `all:`),
+// so the directory may be there holding its .gitignore, or not at all.
+func TestAnEngineWithoutThePageRuntimeReadsNoContract(t *testing.T) {
+	t.Parallel()
+	for name, embedded := range map[string]fstest.MapFS{
+		"no artifact tree":     {"dashboard/.gitignore": {}},
+		"no runtime directory": {"artifacts/kit/0.1.0/kit.css": {}},
+		"only its gitignore":   {"artifacts/runtime/.gitignore": {}},
+	} {
+		set, err := embeddedReleases(embedded, runtimeTree)
+		if err != nil || set.Latest() != "" || len(set.Versions()) != 0 {
+			t.Errorf("%s: read contracts %v, %v", name, set.Versions(), err)
+		}
+	}
+}
 
 // EVERY SEAT IS TOLD THE NEWEST KIT THIS BUILD EMBEDS. The artifacts skill
 // links `/_crewlet/kit/${crewlet_kit_version}/`, and a page pinned to an older

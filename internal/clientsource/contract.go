@@ -1145,7 +1145,7 @@ var contract = []Entry{
 	{"ARTIFACT_PUBLISH_TOOLS", ReadLiteral, "internal/agent/builtin.TestATranscriptLinksTheArtifactAPublishWrote"},
 	{"ARTIFACT_ANSWER_ID", ReadScalar, "internal/agent/builtin.TestATranscriptLinksTheArtifactAPublishWrote"},
 	{"ARTIFACT_ANSWER_VERSION", ReadScalar, "internal/agent/builtin.TestATranscriptLinksTheArtifactAPublishWrote"},
-	{"RUNTIME_CONTRACT", ReadScalar, "internal/artifactupload.TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds"},
+	{"RUNTIME_CONTRACT", ReadScalar, "internal/artifactupload.TestTheEngineAndTheDashboardNameOneContract"},
 
 	// brand.ts
 	{"BRAND_NAME_MAX_BYTES", ReadScalar, "internal/api/artifactsapi.TestTheDashboardBoundsArtifactTextAtTheEnginesCaps"},

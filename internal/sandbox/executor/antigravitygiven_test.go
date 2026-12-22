@@ -136,9 +136,10 @@ func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) 
 		t.Fatalf("the rootless run's conversation is %q, want %q", res.SessionID, third)
 	}
 	plantFile(t, filepath.Join(home, "dies"), "")
-	resume(third, trusts(web))
+	res = resume(third, trusts(web))
 	if added, resumed = roots(); resumed != third || !slices.Contains(added, "web") {
-		t.Fatalf("the resume that adds web resumed %q with roots %q", resumed, added)
+		t.Fatalf("the resume that adds web resumed %q with roots %q (refused %q, why %q), its script saying:\n%s",
+			resumed, added, res.FellBackRefusal, res.FellBack, boxFile(t, box, executor.PathsFor(box).Err()))
 	}
 	if err := os.Remove(filepath.Join(home, "dies")); err != nil {
 		t.Fatal(err)

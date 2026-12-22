@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactrender"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -302,6 +303,10 @@ func renderFailure(err error) tools.Result {
 			"no artifact origin or no dashboard address to serve a frame under: whoever runs "+
 			"this deployment sets api.artifacts.external_url and api.external_url on every "+
 			"node that runs seats, as on the ones serving the dashboard. Tell them.")
+	case errors.Is(err, artifactserve.ErrRuntimeMissing):
+		return refusedBy(tools.RefusalUnavailable, err, RenderArtifactTool+": "+
+			strings.TrimPrefix(msg, "artifactserve: ")+". Tell whoever runs this deployment; "+
+			"until then, check the page's source with "+GetArtifactTool+".")
 	case errors.Is(err, artifactrender.ErrBusy):
 		return refusedBy(tools.RefusalUnavailable, err, RenderArtifactTool+": the engine is "+
 			"rendering as many pages as it may right now. Try again in a minute.")

@@ -742,7 +742,7 @@ func (e *Engine) writtenOf(ctx context.Context, handle string, runs []sandbox.Pe
 // runs no wake routes to, a run parked on another ([Engine.beside]).
 func routableRuns(runs []sandbox.PendingRun) []sandbox.PendingRun {
 	return slices.DeleteFunc(slices.Clone(runs), func(run sandbox.PendingRun) bool {
-		return run.LaunchID == "" || !slices.Contains(sandbox.ItemStatuses, run.Status)
+		return run.LaunchID == "" || !run.TakesItems()
 	})
 }
 

@@ -187,7 +187,7 @@ func mustClaim(t *testing.T, s sandbox.PendingStore, turnID string) sandbox.Pend
 func mustReleaseCharged(t *testing.T, s sandbox.PendingStore, claimed sandbox.PendingRun) {
 	t.Helper()
 	release := releaseOf(claimed)
-	release.Charged = true
+	release.Charge = sandbox.ChargedMark{Seat: 100, Company: 100}
 	released, err := s.ReleaseClaim(t.Context(), claimed.TurnID, release)
 	if err != nil || !released {
 		t.Fatalf("release %s charged: released=%v err=%v", claimed.TurnID, released, err)
@@ -201,11 +201,11 @@ func testAReleaseRecordsTheClaimsCharge(t *testing.T, s sandbox.PendingStore) {
 	// come back on it.
 	mustLaunched(t, s, run("t1"))
 	claimed := mustClaim(t, s, "t1")
-	if claimed.Charged {
+	if claimed.Charge.Seat != 0 {
 		t.Fatal("a run nothing has charged reads as charged")
 	}
 	mustReleaseCharged(t, s, claimed)
-	if got := mustClaim(t, s, "t1"); !got.Charged {
+	if got := mustClaim(t, s, "t1"); got.Charge.Seat != 100 {
 		t.Error("the retry's claim came back without the charge the first attempt made")
 	}
 }
@@ -571,9 +571,9 @@ func testAReleaseNeverClearsAChargeRecord(t *testing.T, s sandbox.PendingStore) 
 	mustLaunched(t, s, run("t1"))
 	mustReleaseCharged(t, s, mustClaim(t, s, "t1"))
 	retry := mustClaim(t, s, "t1")
-	retry.Charged = false
+	retry.Charge = sandbox.ChargedMark{}
 	mustRelease(t, s, retry)
-	if got := mustGet(t, s, "t1"); !got.Charged {
+	if got := mustGet(t, s, "t1"); got.Charge.Seat != 100 {
 		t.Error("a release that carried no charge erased the record of one")
 	}
 }
@@ -586,11 +586,11 @@ func testARefusedReleaseRecordsNoCharge(t *testing.T, s sandbox.PendingStore) {
 	claimed := mustClaim(t, s, "t1")
 	mustBeginLaunch(t, s, run("t1"))
 	release := releaseOf(claimed)
-	release.Charged = true
+	release.Charge = sandbox.ChargedMark{Seat: 100, Company: 100}
 	if released, err := s.ReleaseClaim(t.Context(), "t1", release); err != nil || released {
 		t.Fatalf("the claim handed back a launch it never took: released=%v err=%v", released, err)
 	}
-	if got := mustGet(t, s, "t1"); got.Charged {
+	if got := mustGet(t, s, "t1"); got.Charge.Seat != 0 {
 		t.Error("a refused release recorded its charge on the next launch")
 	}
 }
@@ -649,13 +649,13 @@ func testOnlyALaunchClearsAChargeRecord(t *testing.T, s sandbox.PendingStore) {
 		if err := step.write(); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
-		if got := mustGet(t, s, "t1"); !got.Charged {
+		if got := mustGet(t, s, "t1"); got.Charge.Seat != 100 {
 			t.Fatalf("%s dropped the charge record", step.name)
 		}
 	}
 
 	mustBeginLaunch(t, s, run("t1"))
-	if got := mustGet(t, s, "t1"); got.Charged {
+	if got := mustGet(t, s, "t1"); got.Charge.Seat != 0 || len(got.Charge.In) != 0 {
 		t.Error("a second launch inherited the first job's charge, so its own spend would go uncounted")
 	}
 }

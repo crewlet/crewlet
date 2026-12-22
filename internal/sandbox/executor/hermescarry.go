@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -37,8 +38,9 @@ var hermesCarryScript []byte
 
 // hermesArchiveFormat is the layout a Hermes run packs its session in
 // ([hermesArchiveMember]). A change to what is packed is a new format, which a
-// box of this build refuses rather than reads.
-const hermesArchiveFormat = 1
+// box of this build refuses rather than reads. In format 1 the scrub had taken
+// out the name of every state_meta row, so nothing restored from one continues.
+const hermesArchiveFormat = 2
 
 // hermesArchiveMember is the one member of a Hermes archive.
 const hermesArchiveMember = "session.jsonl"
@@ -336,15 +338,30 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // one of its servers otherwise than written (the carry script's `servers`),
 // naming what declares it. On guarded, Crewlet's own servers, a switch off, a
 // tool filter or a header is left to [hermesGuard]. An answer the check cannot
-// read refuses nothing. Why: code-sandbox.md, "The box's Hermes must run the
+// read refuses nothing, and is said ([hermesUnchecked]). Why: code-sandbox.md, "The box's Hermes must run the
 // run's servers as the overlay writes them".
 func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) string {
 	q := shellword.Quote
 	names, _ := json.Marshal(guarded) // names always marshal
 	return fmt.Sprintf("if [ \"$(hcarry overlay %[1]s %[2]s %[3]s)\" != 'crewlet-carry ok' ]; then echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1; fi\n"+
-		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; esac\n"+
-		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)))
+		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; %[5]s esac\n"+
+		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)),
+		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"))
 }
+
+// hermesUnchecked is the rest of a `case` on the carry script's answer in the
+// shell variable answer: nothing on `ok`; a `short` answer's sentences said
+// ([hermesCarryRun]'s `unchecked`), which name what was not checked and why;
+// and where Hermes gave no answer, failed. The run goes on.
+func hermesUnchecked(answer, failed string) string {
+	return fmt.Sprintf(`'crewlet-carry ok') ;; 'crewlet-carry short '?*) unchecked "${%s#crewlet-carry short }";; *) unchecked %s;;`,
+		answer, shellword.Quote(failed+" (Hermes Agent gave no answer)"))
+}
+
+// hermesUncheckedMax bounds what the session record's `unchecked` line holds,
+// in bytes: the sentences of a box whose Hermes moved most of what a launch
+// reads. The log's reader cuts it again ([sandbox.BoundFellBack]).
+const hermesUncheckedMax = 2 << 10
 
 // hermesRestore is the restore of a carried archive of session sid: unpacked in
 // staging, its one member required to be a plain file, the box's gateway
@@ -375,10 +392,19 @@ func hermesRestore(paths Paths) string {
 	}, " && ")
 }
 
-// searchesSessions is true: Hermes's session_search reads every session of
-// its store, so a run's store holds the seat's other sessions beside its own
+// sessionSearch is every session: Hermes's session_search reads all its store
+// holds, so a run's store holds the seat's other sessions beside its own
 // ([hermesSearched]).
-func (Hermes) searchesSessions() bool { return true }
+func (Hermes) sessionSearch(*sandbox.HarnessMemory, string, time.Time) sandbox.SessionSearch {
+	return sandbox.SessionSearch{}
+}
+
+// searchesWriter binds a searched session to the releases a continued one is
+// bound to: it is taken into the store as rows of its schema.
+func (h Hermes) searchesWriter(writer string) bool {
+	ok, _ := h.ContinuesWriter(writer)
+	return ok
+}
 
 // hermesSearched is the part of a run's script, once the session gate has
 // settled sid and k, that leaves the store holding sid's tree where k is yes
@@ -436,9 +462,14 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 // Hermes's (the 0.23.3 image's is, measured). The launcher runs modules, so the
 // script goes through the standard library's cProfile, whose output is
 // discarded; it keeps no exit status, so the answer is the last line printed.
+//
+// And `unchecked`, which says on the run's error stream what a launch could not
+// check or loses, and keeps it in $unc for the session record: nobody reads the
+// error stream of a run that succeeds.
 func hermesCarryRun(paths Paths) string {
-	return fmt.Sprintf("hcarry() { hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
-		shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
+	return "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n" +
+		fmt.Sprintf("hcarry() { hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
+			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.

@@ -529,6 +529,15 @@ func alarmed(report statelog.Report, kind statelog.Kind) bool {
 	return false
 }
 
+// alarmedOver reports whether kind stands on one log.
+func alarmedOver(report statelog.Report, kind statelog.Kind, log string) bool {
+	return slices.ContainsFunc(report.Alarms, func(a statelog.Alarm) bool {
+		return a.Kind == kind && slices.ContainsFunc(a.Domains, func(d statelog.AlarmDomain) bool {
+			return slices.Contains(d.Domains, log)
+		})
+	})
+}
+
 // alarmGauge is the process recorder's alarm gauge for one kind.
 func alarmGauge(t *testing.T, e *Engine, kind statelog.Kind) float64 {
 	t.Helper()

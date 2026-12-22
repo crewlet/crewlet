@@ -640,7 +640,7 @@ func (t tables) appliedRecord(ctx context.Context, tx *sql.Tx, opID string, p Po
 	case err != nil:
 		return false, fmt.Errorf("statelog: read operation %q: %w", opID, err)
 	}
-	return packed == p.Packed() && sameRecord(decodeInstant(recorded), storedAt), nil
+	return packed == p.Packed() && SameRecord(decodeInstant(recorded), storedAt), nil
 }
 
 // retainedRecord answers whether this node consumed and RETAINED the record at
@@ -662,7 +662,7 @@ func (t tables) retainedRecord(ctx context.Context, tx *sql.Tx, p Position,
 	case err != nil:
 		return false, fmt.Errorf("statelog: read the retained record at %s: %w", p, err)
 	}
-	return sameRecord(store.DecodeTime(recorded), storedAt), nil
+	return SameRecord(store.DecodeTime(recorded), storedAt), nil
 }
 
 // retain stores a record this build cannot decode, byte for byte, with every

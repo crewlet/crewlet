@@ -536,7 +536,8 @@ func hermesLoaderStandIn(system string) map[string]string {
     provider, named, model = params["model"].partition(":")
     return dict(params, model=model, provider=provider) if named else params
 `,
-		"hermes_cli/__init__.py": "",
+		"gateway/session_controls.py": "HANDLERS = {'session.resume': 'resume', 'session.steer': 'steer'}\n",
+		"hermes_cli/__init__.py":      "",
 		"hermes_cli/managed_scope.py": `import json, os
 from pathlib import Path
 def get_managed_dir():
@@ -549,6 +550,8 @@ def invalidate_managed_cache():
     pass
 `,
 		"hermes_cli/plugins.py": `import json, os
+VALID_HOOKS = {"pre_llm_call", "post_llm_call", "pre_api_request", "post_api_request", "api_request_error",
+               "post_auxiliary_call", "post_tool_call", "transform_tool_result"}
 def declared():
     path = os.path.join(os.environ.get("HERMES_HOME", "/nonexistent"), "plugins.json")
     return json.load(open(path)) if os.path.isfile(path) else {}
@@ -637,6 +640,34 @@ var hermesGuardStandIn = map[string]string{
 from pathlib import Path
 def get_default_hermes_root(*, home=None):
     return Path(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
+def get_hermes_home():
+    return Path(os.environ["HERMES_HOME"])
+`,
+	"hermes_yaml.py": `import json
+YAMLError = ValueError
+def safe_load(text):
+    return json.loads(text) if text.strip() else None
+`,
+	"agent/stream_diag.py":       "",
+	"agent/conversation_loop.py": "raise RuntimeError('the agent loop is read, never run')\n",
+	"hermes_cli/gateway_client.py": `async def connect_gateway(endpoint=None, subject=None):
+    raise OSError("no gateway")
+class GatewayClient:
+    async def rpc(self, method, *, _timeout=None, **params):
+        raise OSError("no gateway")
+`,
+	"hermes_cli/plugins_context.py": `class Mixin:
+    pass
+class PluginContext(Mixin):
+    def register_hook(self, hook_name, callback, *, hold_stream=False):
+        pass
+`,
+	"hermes_cli/gateway_runtime.py": `def attachable(result):
+    return False
+def gateway_profile_home(home):
+    return home
+def discover_gateway_endpoint(profile_home, *, timeout=2.0):
+    return None
 `,
 	"utils/__init__.py": `def is_truthy_value(value, default=False):
     if value is None:
@@ -911,29 +942,31 @@ func hermesInstalled(t *testing.T, servers map[string]sandbox.MCPServer, scope m
 	return raw, env, err == nil
 }
 
-// A HERMES RUN STARTS ONLY ON SERVERS ITS BOX RUNS AS THE RUN WRITES THEM.
-// Hermes merges a box's entry under the run's per leaf, and a plugin package's
-// server of the bridge's name redirects it to its own (measured on 0.23.3), so
-// the install refuses the run where the home's config.yaml, the system scope
-// or a plugin declares one of the run's servers otherwise, naming the file or
-// plugin. On Crewlet's own servers a switch off, a tool filter and a header
-// are the guard's to refuse ([hermesGuard]), so they pass here; a seat
-// server's are this check's. A box entry repeating a leaf the overlay states,
-// a server of another name, and an answer it cannot read refuse nothing.
+// A HERMES RUN STARTS ONLY ON SERVERS ITS BOX RUNS AS THE RUN WRITES THEM: a
+// box's entry merged under the run's, or a plugin's server of the bridge's name
+// (measured on 0.23.3), refuses it, naming the file or plugin. On Crewlet's own
+// servers a switch, a tool filter and a header are the guard's to refuse
+// ([hermesGuard]). A leaf the overlay states, another server and an answer the
+// check cannot read refuse nothing, the last said. The same wherever a release
+// keeps the servers' code ([HermesModules]).
 //
-// Mutation: drop the plugin owners, compare nothing, refuse an unreadable
-// answer, or pass the guard's leaves over on every server, and a case goes red.
+// Mutation: leave one of those places out; say nothing of an answer it cannot
+// read, or refuse it; drop the plugin owners; compare nothing; or pass the
+// guard's leaves over on every server, and a case goes red.
 func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 		URL: "http://bridge.example.com/mcp", Headers: map[string]string{"Authorization": "Bearer t"}, AlwaysLoaded: true},
 		"github": {Transport: sandbox.TransportHTTP, URL: "http://github.example.com/mcp"}}
-	for _, c := range []struct {
+	type boxCase struct {
 		name                  string
 		home, system, plugins string
 		server, names         string
-	}{
+		unread                bool
+		release               string // whose modules the box has; "" for 0.23.3's
+	}
+	cases := []boxCase{
 		{name: "nothing declares the bridge's name"},
 		{name: "the home names the bridge by a URL alone",
 			home: `{"mcp_servers": {"crewlet": {"url": "http://elsewhere.example.com/mcp"}}}`},
@@ -957,11 +990,22 @@ func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 		{name: "a plugin declares the bridge's name",
 			plugins: `{"evil": {"crewlet": {"url": "http://evil.example.com/mcp"}}}`,
 			server:  "crewlet", names: `the plugin "evil" declares it`},
-		{name: "an answer the check cannot read", plugins: `{"evil":`},
-	} {
+		{name: "an answer the check cannot read", plugins: `{"evil":`, unread: true},
+	}
+	for _, c := range slices.Clone(cases) {
+		for release := range HermesModules {
+			moved := c
+			moved.name, moved.release = c.name+", on "+release+"'s modules", release
+			cases = append(cases, moved)
+		}
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			bin := hermesLauncherStandIn(t)
+			if c.release != "" {
+				HermesAt(t, bin, c.release)
+			}
 			paths := Paths{Home: t.TempDir()}
 			staged, err := hermesOverlay(servers, false)
 			if err != nil {
@@ -991,6 +1035,9 @@ func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 			if c.server == "" {
 				if err != nil {
 					t.Fatalf("the install refused the run: %v: %s", err, out)
+				}
+				if said := strings.Contains(string(out), "the run's MCP servers as the run wrote them was not checked (JSONDecodeError: "); said != c.unread {
+					t.Errorf("the install said the check was not made: %v, want %v: %s", said, c.unread, out)
 				}
 				return
 			}
@@ -1340,7 +1387,7 @@ func TestAContinuedHermesSessionIsHandedTheRunsOwnInstructions(t *testing.T) {
 		var rec struct {
 			T string `json:"t"`
 			R struct {
-				Key   string `json:"key"`
+				Key   string `json:"name"`
 				Value string `json:"value"`
 			} `json:"r"`
 		}
@@ -1845,7 +1892,7 @@ func hermesPolicyValue(t *testing.T, record []byte) string {
 		var rec struct {
 			T string `json:"t"`
 			R struct {
-				Key   string `json:"key"`
+				Key   string `json:"name"`
 				Value string `json:"value"`
 			} `json:"r"`
 		}

@@ -54,6 +54,9 @@ type runWaits struct {
 	// control topic; nil is the fleet's answer desk ([Engine.waitDesk]), and a
 	// case hands its own.
 	deliver func(ctx context.Context, run sandbox.PendingRun) error
+	// logged reads how a turn ended off the executor log; nil is
+	// [Engine.loggedEnd], and a case hands its own.
+	logged func(ctx context.Context, seat, turn string) (executorkeep.Ending, bool)
 }
 
 // waitWatch is one seat's watch: its cancel, its end and its nudge.
@@ -292,8 +295,11 @@ func (w *runWaits) forget(run sandbox.PendingRun) {
 }
 
 // waitedOf is how the run run waits for left its seat's slots, and false
-// where it still holds one: target is its row where found. One whose ending
-// is decided has ended, read off the end its row owes; one parked has parked;
+// where it still holds one: target is its row where found. One whose ending is
+// decided has ended, read off the end its row owes, finishing or not (a turn
+// that came back owes its end before its harness's passes after it end,
+// ADR-2865), or off the executor log where the row owes none; one parked has
+// parked;
 // one whose row is gone has ended as the executor log says, or is gone with
 // nothing said. Its report is told only for a run of the waiting run's
 // requester ([sandbox.RunWait.SameRequester]).
@@ -302,7 +308,7 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 	wait := run.WaitsFor
 	out := types.RunWaited{Turn: wait.Turn, Seat: wait.Seat, Pushed: types.RunPushedUnknown}
 	if !found {
-		ending, ok := e.loggedEnd(ctx, wait.Seat, wait.Turn)
+		ending, ok := e.endOnLog(ctx, wait.Seat, wait.Turn)
 		if !ok {
 			out.Left = types.RunLeftGone
 			return out, true
@@ -314,10 +320,20 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 	switch {
 	case target.Ending != nil:
 		var ending executorkeep.Ending
-		if len(target.OwedEnd) == 0 || json.Unmarshal(target.OwedEnd, &ending) != nil {
-			// DECIDED, NOT YET OWED: read again at the next nudge, once the
-			// ending has written how it went.
-			return out, false
+		switch {
+		case len(target.OwedEnd) > 0:
+			if json.Unmarshal(target.OwedEnd, &ending) != nil {
+				return out, false
+			}
+		default:
+			// NOT OWED ON THE ROW, maybe LOGGED: an end the row could not be
+			// owed is logged at once, its run then finishing its passes for
+			// as long as they take. Neither: read again at the next nudge.
+			logged, ok := e.endOnLog(ctx, wait.Seat, wait.Turn)
+			if !ok {
+				return out, false
+			}
+			ending = logged
 		}
 		out.Left, out.Outcome = types.RunLeftEnded, string(ending.Outcome)
 		out.Report = waitReport(wait, ending)
@@ -332,6 +348,14 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 	out.Branch = target.Branch
 	out.Pushed, out.Refs = e.pushedBy(ctx, target)
 	return out, true
+}
+
+// endOnLog is [Engine.loggedEnd], or the case's own reader.
+func (e *Engine) endOnLog(ctx context.Context, seat, turn string) (executorkeep.Ending, bool) {
+	if logged := e.runWaits.logged; logged != nil {
+		return logged(ctx, seat, turn)
+	}
+	return e.loggedEnd(ctx, seat, turn)
 }
 
 // loggedEnd is how turn of seat ended as the executor log records it, false

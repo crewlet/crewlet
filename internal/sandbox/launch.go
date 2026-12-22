@@ -891,6 +891,29 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
+// openLaunch writes a launch's row ([PendingStore.BeginLaunch]) with the seat's
+// slot reserved in the same step, or nothing is written: a seat at its cap, or
+// with the conversation worked by another of its runs, starts no run
+// (seatcap.go). A relaunch of a run still held takes none. HELD FROM ITS
+// ANSWER, before anything after it can fail or the turn can return (see
+// [Coordinator.Launch]); every later failure gives it back through
+// [Coordinator.abandon]. An open the store refused, or did not answer, counts
+// nothing: a row it wrote all the same is counted where a recount reads it.
+func (c *Coordinator) openLaunch(ctx context.Context, row PendingRun, from string, fence Fence) (PendingRun, error) {
+	write, err := c.reservingCount(PendingRun{TurnID: row.TurnID, AgentHandle: row.AgentHandle,
+		ConversationKey: row.ConversationKey}, from, StatusLaunching)
+	if err != nil {
+		return PendingRun{}, fmt.Errorf("sandbox: launching %s on %s: %w", row.TurnID, row.AgentHandle, err)
+	}
+	defer c.settleWrite(write)
+	opened, err := c.pending.BeginLaunch(ctx, row, fence)
+	c.mu.Lock()
+	moved := c.wroteCountLocked(write, err == nil)
+	c.mu.Unlock()
+	moved()
+	return opened, err
+}
+
 // Launch provisions a box, starts the harness detached, and persists the row
 // that outlives the turn, holding the seat from the moment that row is written.
 // The order is the contract: the row is created and the box attached before the
@@ -961,16 +984,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if c.framing(req.Turn.TurnID) {
 		from = StatusResumed
 	}
-	// AND THE SEAT'S SLOT RESERVED IN THE SAME STEP, or nothing is written: a
-	// seat at its cap, or with the conversation worked by another of its runs,
-	// starts no run (seatcap.go). A relaunch of a run still held takes none.
-	write, err := c.reservingCount(PendingRun{TurnID: req.Turn.TurnID, AgentHandle: req.Turn.AgentHandle,
-		ConversationKey: req.Turn.ConversationKey}, from, StatusLaunching)
-	if err != nil {
-		return LaunchResult{}, fmt.Errorf("sandbox: launching %s on %s: %w", req.Turn.TurnID, req.Turn.AgentHandle, err)
-	}
-	defer c.settleWrite(write)
-	opened, err := store.BeginLaunch(ctx, PendingRun{
+	// AND THE SEAT'S SLOT RESERVED IN THE SAME STEP ([Coordinator.openLaunch]).
+	row := PendingRun{
 		TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		WorkSince:   req.Turn.WorkSince,
 		AgentHandle: req.Turn.AgentHandle,
@@ -1044,16 +1059,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Repos: req.Spec.Repos, CodeFloor: req.CodeFloor, CodeCeiling: req.CodeCeiling,
 		CodeWorkingFor: req.CodeWorkingFor,
 		CreatedAt:      now(),
-	}, fence)
-	// HELD FROM HERE, before anything below can fail or the turn can
-	// return (see [Coordinator.Launch]). Every failure past this point
-	// gives it back through [Coordinator.abandon]. An open the store
-	// refused, or did not answer, counts nothing: a row it wrote all the
-	// same is counted where a recount reads it.
-	c.mu.Lock()
-	moved := c.wroteCountLocked(write, err == nil)
-	c.mu.Unlock()
-	moved()
+	}
+	opened, err := c.openLaunch(ctx, row, from, fence)
+	if errors.Is(err, ErrPassesRunning) {
+		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
+		// this job would take: its reservation settled, the frame waits for
+		// them and collects them, then opens again ([Coordinator.awaitPasses]).
+		if err = c.awaitPasses(ctx, m, req.Turn.TurnID); err == nil {
+			opened, err = c.openLaunch(ctx, row, from, fence)
+		}
+	}
 	if err != nil {
 		// A ROW THAT MAY NAME THE JOB WITH NO LOG OPENED TO IT is ended, that
 		// job alone ([UnopenedLaunchError]): left launching, nothing polls or
@@ -1439,7 +1454,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
-		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: sessionsRead(req, sessionsSearched),
 		HomeLeft:    handle.HomeLeft,
 		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —

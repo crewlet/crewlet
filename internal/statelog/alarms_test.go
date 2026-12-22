@@ -47,6 +47,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				At: statelog.Position{Stream: "CREWLET_TRACKER_LOG", Generation: 1, Seq: 42}}},
 			"applies nothing past CREWLET_TRACKER_LOG@1:42",
 		},
+		"a log that ends below this node's rows": {
+			statelog.KindLogTruncated,
+			statelog.Reading{Rewound: &statelog.Rewind{Self: "node-a", Node: "node-a", Ahead: true,
+				At:   statelog.Position{Stream: "CREWLET_TRACKER_LOG", Generation: 1, Seq: 120},
+				Last: 90, For: 2 * time.Minute}},
+			"CREWLET_TRACKER_LOG ends at 90 and this node, node-a, has rows up to 120",
+		},
 		"reads refused for something other than lag": {
 			statelog.KindReadRefusals,
 			statelog.Reading{RefusalsSince: time.Minute},

@@ -15,10 +15,11 @@ dashboard/            # src/contract/ is the ONE home of every declaration an
                       #   beside the modules they cover (`make dashboard-test`).
                       #   `go build ./...` needs no Node: without a build the
                       #   engine serves a page saying so
-static/               # static.go embeds dashboard/ and artifacts/. Only
-                      #   artifacts/ is committed: CI rebuilds and diffs it, and
-                      #   refuses a commit carrying the other two trees' build
-                      #   (`make dashboard-check`).
+static/               # static.go embeds dashboard/ and artifacts/. Only the
+                      #   kits and older page runtimes in artifacts/ are
+                      #   committed: CI rebuilds and diffs it, and refuses a
+                      #   commit carrying the rest of the build, the current
+                      #   runtime included (`make dashboard-check`).
                       #   protocol/protocol.js is the wire protocol alone, run
                       #   under `node` by internal/e2e/replay.mjs, never embedded
 ```

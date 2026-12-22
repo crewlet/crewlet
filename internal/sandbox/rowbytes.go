@@ -71,7 +71,7 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes
+		stepsRowBytes - passesRowBytes
 
 	// stepsRowBytes is the figure of the round's failed and repeated steps
 	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys
@@ -94,6 +94,15 @@ const (
 	// which half a KiB leaves a little over (TestTheWholeRowFitsItsBudget
 	// weighs them).
 	meetsRowBytes = 512
+
+	// passesRowBytes is the figure of the job's passes after its turn
+	// ([PendingRun.Passes]), moved out of the room a later build adds keys in:
+	// [PassesMax] passes, the engine's sentence at [PassWhyMax] in the bytes that
+	// escape the most, two store stamps and the collection's own, its claim at
+	// the widest incarnation and lease, the answer's spend at the widest counts,
+	// and its verdict, the failure at [AnswerErrorMax] in the bytes that escape the
+	// most. 5.5 KiB for the worst, about 5,350 bytes (TestTheWholeRowFitsItsBudget).
+	passesRowBytes = 5<<10 + 512
 
 	// frameStopRowBytes is the figure of who stopped the turn in its frame
 	// ([PendingRun.FrameStop]), moved out of the room a later build adds keys

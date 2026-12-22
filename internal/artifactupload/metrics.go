@@ -21,7 +21,7 @@ var log = logging.Get("artifactupload")
 // company out of quota.
 var Refusals = []string{
 	"invalid", "media_type", "content", "credential", "capability_unknown", "contract_unknown",
-	"edit_refused", "policy_refused", "upload_missing", "upload_mismatch", "upload_not_found",
+	"runtime_missing", "edit_refused", "policy_refused", "upload_missing", "upload_mismatch", "upload_not_found",
 	"upload_expired", "upload_consumed", "uploads_outstanding", "turn_quota", "quota_exceeded",
 	"store_full", "version_moved", "carried_object_gone", "label_taken", "labels_full", "source_taken",
 	"exists", "trashed", "not_found", "conflict",
@@ -79,6 +79,8 @@ func reasonOf(err error) string {
 		return "capability_unknown"
 	case errors.Is(err, ErrContractUnknown):
 		return "contract_unknown"
+	case errors.Is(err, ErrRuntimeMissing):
+		return "runtime_missing"
 	case errors.Is(err, ErrUploadNotFound):
 		return "upload_not_found"
 	case errors.Is(err, ErrUploadExpired):
@@ -154,16 +156,18 @@ func (s *Service) observePublish(start time.Time, err error) {
 // as a [objectives.PublishSuccess] event: answered when it published or was
 // refused for the client's own reason (a moved head, a quota, a policy, a bad
 // request), and not when nobody could establish its outcome. NOR WHEN THE
-// OBJECT STORE HAD NO ROOM FOR IT ([StoreFull]): a definite refusal, but for
-// the deployment's reason, answered 507 and repeated for every publish until an
-// operator makes room; judged answered, a full bucket would keep the objective
-// green and its burn-rate alarm silent. NO EVENT WHILE ANOTHER ATTEMPT STILL
+// OBJECT STORE HAD NO ROOM FOR IT ([StoreFull]) or this engine holds no runtime
+// for the page ([ErrRuntimeMissing]): definite refusals, but for the
+// deployment's reason, repeated for every such publish until an operator acts;
+// judged answered, a full bucket would keep the objective green and its
+// burn-rate alarm silent. NO EVENT WHILE ANOTHER ATTEMPT STILL
 // RUNS IT ([ErrStillRunning]): the attempt holding the operation is judged, and
 // a client following Retry-After past a dead node's run would otherwise burn
 // the budget once a renewal.
 func (s *Service) judgePublish(ctx context.Context, start time.Time, err error) {
 	if s.judged != nil && !errors.Is(err, ErrStillRunning) {
-		answered := err == nil || refused(err) && !errors.As(err, new(*StoreFull))
+		answered := err == nil || refused(err) && !errors.As(err, new(*StoreFull)) &&
+			!errors.Is(err, ErrRuntimeMissing)
 		s.judge(ctx, objectives.PublishSuccess, s.now().Sub(start), answered, err)
 	}
 }

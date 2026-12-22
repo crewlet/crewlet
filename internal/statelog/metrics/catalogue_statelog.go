@@ -134,8 +134,8 @@ func statelogInstruments() []Instrument {
 			Shows: "Every refusal code, counted. The codes, each with its own " +
 				"remedy, had no counter between them, so an operator had no " +
 				"rejection rate for any of them. `alarm` is the alarm that judges " +
-				"what the read was refused over (`log_stopped`), raised or " +
-				"holding off, or `none`; " +
+				"what the read was refused over (`log_stopped` or `log_truncated`), raised " +
+				"or holding off, or `none`; " +
 				"`read_refusals` counts the `none` ones.",
 		},
 		{

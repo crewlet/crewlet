@@ -31,6 +31,7 @@ func TestTheLiveStatusesAreTheRunRecordsWords(t *testing.T) {
 		livestate.ExecutorAwaiting:  sandbox.StatusAwaiting,
 		livestate.ExecutorReseed:    sandbox.StatusReseed,
 		livestate.ExecutorAnswered:  sandbox.StatusAnswered,
+		livestate.ExecutorFinishing: sandbox.StatusFinishing,
 	}
 	for live, record := range pairs {
 		if string(live) != record {

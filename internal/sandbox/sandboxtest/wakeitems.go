@@ -94,8 +94,8 @@ func wakesNow(t *testing.T, s sandbox.PendingStore, turnID string, ids []string)
 
 // A WAKE IS FILED ONLY FOR ITS JOB WHILE IT WORKS. The engine files one for the
 // job the record names launching or running, its ending undecided: never for
-// a run with no record, for another job, or for a run whose completion was
-// claimed; and one sealed past what an item holds, or naming no valid id, is
+// a run with no record, for another job, for a job in its harness's passes
+// after the turn, or for a run whose completion was claimed; and one sealed past what an item holds, or naming no valid id, is
 // refused before anything is written. The item filed is the job's alone,
 // waiting, served to nobody, and carries no seal of its own.
 //
@@ -134,6 +134,12 @@ func testAWakeIsFiledOnlyForItsJobWhileItWorks(t *testing.T, s sandbox.PendingSt
 	}
 	if got := wakesIn(t, s, turn); !slices.Equal(got, []string{"w-6"}) {
 		t.Errorf("the record holds wakes %v, want the one filed", got)
+	}
+	// NOR ONCE ITS HARNESS IS IN ITS OWN PASSES after the turn, which read no item.
+	mustFinishing(t, s, turn, job)
+	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job,
+		Wake: sealedWake("w-8", 64)}); !errors.Is(err, sandbox.ErrWakeClosed) {
+		t.Errorf("a wake for a job in its passes answered %v, want ErrWakeClosed", err)
 	}
 	if _, won, err := s.ClaimForResume(ctx, turn, sandbox.CompletionTail(job), sandbox.Fence{}); err != nil || !won {
 		t.Fatalf("ClaimForResume = %v, %v", won, err)

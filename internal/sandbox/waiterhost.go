@@ -176,6 +176,9 @@ func (w *Waiter) pollNow(ctx context.Context, manager *Manager, run PendingRun, 
 	defer w.end(run.TurnID)
 	taskCtx, stop := context.WithTimeout(ctx, w.pollBound)
 	defer stop()
+	if w.pollsPasses(run) {
+		return w.pollPasses(ctx, taskCtx, manager, run, read)
+	}
 	return w.pollBounded(ctx, taskCtx, manager, run, read)
 }
 
@@ -183,20 +186,25 @@ func (w *Waiter) pollNow(ctx context.Context, manager *Manager, run PendingRun, 
 // that left for good, and ending what their runs were waiting on: a box goes
 // with its node. Once a node a run names ([NodeRoster]) has been absent for the
 // host grace ([Manager.HostGrace]), a running job is recorded lost
-// ([PendingStore.MarkLost], [LossLaunchNodeGone]) and announced, and a run on a
-// question has its box released ([PendingStore.ExpirePause]). Never while a
+// ([PendingStore.MarkLost], [LossLaunchNodeGone]) and announced, a job's
+// passes after its turn are recorded lost ([PendingStore.EndPasses]) and their
+// end announced where an ending waits on them (again, where a verdict was written
+// before the node went and nobody has collected them), and a run on a question has its
+// box released ([PendingStore.ExpirePause]). Never while a
 // node merely restarts; an unanswering roster changes nothing; the clock is
 // this waiter's own ([Waiter.forgetAbsences]). See the package doc, "Lost
-// jobs".
-func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []PendingRun) {
+// jobs". listed is when the store was asked for runs.
+func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []PendingRun, listed time.Time) {
 	now := w.now()
 	byNode := map[string][]PendingRun{}
 	for _, run := range runs {
-		if run.LaunchNode == "" || run.Ending != nil {
+		passes := run.passesRunning() && (run.JobPasses().Over == "" || run.announcesOver()) &&
+			(run.Ending == nil || run.Status == StatusFinishing)
+		if run.LaunchNode == "" || (run.Ending != nil && !passes) {
 			continue
 		}
 		parked := (run.Status == StatusAwaiting || run.Status == StatusAnswered) && run.HasBox()
-		if run.Status != StatusRunning && !parked {
+		if run.Status != StatusRunning && !parked && !passes {
 			continue
 		}
 		byNode[run.LaunchNode] = append(byNode[run.LaunchNode], run)
@@ -234,7 +242,7 @@ func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []Pending
 			continue
 		}
 		for _, run := range byNode[node] {
-			w.endGone(ctx, run, since, now)
+			w.endGone(ctx, run, listed, since, now)
 		}
 	}
 }
@@ -245,7 +253,17 @@ func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []Pending
 // EACH WRITE OF THE RUN'S ROW IS GIVEN THE ROW'S CROSSING beyond the claim's
 // window ([Waiter.rowContext]): both are compare-and-sets, which a peer's pass
 // after the window makes beside it harmlessly.
-func (w *Waiter) endGone(ctx context.Context, run PendingRun, since, now time.Time) {
+func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now time.Time) {
+	if run.announcesOver() && run.passesRunning() {
+		// ENDED BEFORE THE NODE WENT, and announced by nobody else now.
+		w.announce(ctx, run, listed)
+		return
+	}
+	if p := run.JobPasses(); p != nil && !p.Collected && p.Over == "" {
+		if !w.passesGone(ctx, run, since, now) || run.Status != StatusRunning {
+			return
+		}
+	}
 	if run.Status != StatusRunning {
 		releaseCtx, releaseDone := w.rowContext(ctx)
 		released, err := w.pending.ExpirePause(releaseCtx, run.TurnID)
@@ -304,6 +322,36 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, since, now time.Ti
 		log.WarnContext(ctx, "sandbox_completion_publish_failed", "turn_id", run.TurnID,
 			"error", err.Error())
 	}
+}
+
+// passesGone records a job's passes lost with the gone host that ran its box,
+// announcing their end where its ending waits on them, and reports whether the
+// row records them over. The row moved on since the listing (collected, ended
+// by another) is no failure: what it holds now was not judged.
+func (w *Waiter) passesGone(ctx context.Context, run PendingRun, since, now time.Time) bool {
+	read := w.now()
+	endCtx, endDone := w.rowContext(ctx)
+	ended, err := w.pending.EndPasses(endCtx, run.TurnID, run.LaunchID, PassLost, "the host running its box is gone")
+	endDone()
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_launch_node_gone_unrecorded", "turn_id", run.TurnID,
+			"node", run.LaunchNode, "error", err.Error())
+		return false
+	}
+	if !ended {
+		return false
+	}
+	log.WarnContext(ctx, "sandbox_launch_node_gone_passes", "turn_id", run.TurnID, "agent", run.AgentHandle,
+		"node", run.LaunchNode, "sandbox_id", run.SandboxID, "absent_for_s", now.Sub(since).Seconds(),
+		"detail", "the run's box was on the host of a node that left the fleet; its harness's passes "+
+			"after the turn are recorded lost, and what they wrote with it")
+	lost := *run.JobPasses()
+	lost.Over, lost.Why = PassLost, "the host running its box is gone"
+	run.Passes = &lost
+	if run.announcesOver() {
+		w.announce(ctx, run, read)
+	}
+	return true
 }
 
 // lose records on a running job's row that a poll found it lost with the host
@@ -404,6 +452,8 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 // that was made for it, so the box is its host's to reclaim:
 //
 //   - not while the run is LAUNCHING, which may be about to continue in it;
+//   - not while its job's harness runs its passes after the turn in it, until
+//     their collection reads it ([PendingRun.passesRunning]);
 //   - where the row names another box, or none;
 //   - where its ending is decided to reclaim the box and nothing of the ending
 //     reads it any more — a stop's read of what the run spent is done — which
@@ -411,6 +461,8 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 func hostBoxFree(run PendingRun, box HostBox) bool {
 	switch {
 	case run.Status == StatusLaunching:
+		return false
+	case run.SandboxID == box.SandboxID && run.passesRunning():
 		return false
 	case run.SandboxID != box.SandboxID:
 		return true

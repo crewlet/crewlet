@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifactrender"
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -206,6 +207,22 @@ func TestARenderWithNoBrowserNamesTheKey(t *testing.T) {
 	got := r.call(t, turnFor(t, "agent-cto"), builtin.RenderArtifactTool, map[string]any{"artifact": h.ID.String()})
 	if !got.Failed || tools.RefusalOf(got) != tools.RefusalUnavailable ||
 		!strings.Contains(got.Output, "artifacts.render.browser_url") {
+		t.Fatalf("answered %v %q", tools.RefusalOf(got), got.Output)
+	}
+}
+
+// A PAGE WHOSE RUNTIME THE NODE DOES NOT HOLD IS NO MISTAKE OF THE SEAT'S:
+// classed invalid, it would change its arguments and ask again. It is told why,
+// and to tell whoever runs the deployment. Mutation: drop renderFailure's case.
+func TestARenderWithoutThePagesRuntimeIsUnavailable(t *testing.T) {
+	t.Parallel()
+	r := newRenderRig(t, requesters{}, &fakeShotBox{})
+	h := r.f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", "<p>v1</p>"})
+	why := artifacts.RuntimeMissing("999.0.0", true)
+	r.renderer.err = fmt.Errorf("%w: %s", artifactserve.ErrRuntimeMissing, why)
+	got := r.call(t, turnFor(t, "agent-cto"), builtin.RenderArtifactTool, map[string]any{"artifact": h.ID.String()})
+	if !got.Failed || tools.RefusalOf(got) != tools.RefusalUnavailable || !strings.Contains(got.Output, why) ||
+		!strings.Contains(got.Output, "whoever runs this deployment") || strings.Contains(got.Output, "artifactserve") {
 		t.Fatalf("answered %v %q", tools.RefusalOf(got), got.Output)
 	}
 }
