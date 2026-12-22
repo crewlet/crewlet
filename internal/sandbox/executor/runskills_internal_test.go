@@ -345,6 +345,30 @@ func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
 	}
 }
 
+// A HOLD DROPS A RUN WHOSE LEASE LAPSED SINCE THE LAUNCH'S LOOK, its box and records
+// still kept: the launch is not refused for its text, holds the person's own and
+// gives it back.
+//
+// Mutation: take a kept box's records for a live run's at the hold.
+func TestASkillsHoldDropsARunThatLapsedSinceTheLook(t *testing.T) {
+	t.Parallel()
+	const name, own = "crewlet:deploy", "a person's own\n"
+	shared, boxes, paths := skillBoxes(t)
+	file := filepath.Join(shared, name, "SKILL.md")
+	putAt(t, file, own)
+	writeMuseSkill(t, boxes[0], paths[0], name, "deploy\n")
+	lapse(t, file+heldShared+".d/*")
+	if refused := holdSkill(t, boxes[1], paths[1], name, "release\n"); refused != "" || readAt(file) != "release\n" {
+		t.Errorf("the launch was refused %q, the skill reading %q, want its own text written", refused, readAt(file))
+	}
+	if err := execOK(t.Context(), boxes[1], releaseRunSkills(paths[1].MuseSkills(), paths[1].MuseSkillHeld, paths[1]), "ending"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAt(file); got != own {
+		t.Errorf("past the run the skill reads %q, want the person's own", got)
+	}
+}
+
 // THE PERSON'S OWN STAYS HELD WHERE IT COULD NOT GO BACK: a look, or a launch
 // taking over a dead run's skill, that fails as it writes the person's own back
 // has dropped the dead run's entry by then; the next launch still holds and
