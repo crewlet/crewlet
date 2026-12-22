@@ -1171,12 +1171,14 @@ func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMark
 	buffers *redact.StageBuffers) ([]byte, error) {
 	out := v
 	if s.values != nil {
-		for at := 0; at < len(out); {
-			matched := s.values.Match(out[at:])
+		for at, escaped := 0, false; at < len(out); {
+			matched := s.values.Match(out[at:], escaped)
 			if matched == 0 {
+				escaped = out[at] == '\\' && !escaped
 				at++
 				continue
 			}
+			escaped = false
 			copy(out[at:], marks.fit(out[at:at+matched]))
 			at += matched
 		}

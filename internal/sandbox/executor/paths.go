@@ -753,9 +753,9 @@
 // its stages' windows ([textScrub]); and a transcript's line is never held to
 // learn what it is ([measureLines]).
 //
-// A [valueStream] writes what strings.Replacer writes of the whole text
-// ([scrubber.apply]), however it is cut: a value taken out leftmost, and
-// longest first at one place, as [newScrubber] orders the replacer's pairs.
+// A [valueStream] writes what [scrubber.apply] writes of the whole text,
+// however it is cut: a value taken out leftmost, and longest first at one
+// place ([redact.Known]).
 // It HOLDS UNDER TWICE THE LONGEST VALUE between pieces, short ones gathered:
 // a place is decided once that many bytes past it are read, or at the end.
 //

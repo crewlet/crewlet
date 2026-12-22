@@ -1,60 +1,16 @@
 package redact_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
-	"unicode/utf16"
 
-	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
-
-// unquoted is a JSON string's text without its quotes.
-func unquoted(raw []byte, err error) string {
-	if err != nil {
-		panic(err)
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(string(raw), `"`), `"`)
-}
-
-// byRune is s as an encoder that escapes `"` and `\` in two bytes, and each
-// character more says in the hex of format, writes it.
-func byRune(s, format string, more func(rune) bool) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case more(r):
-			for _, u := range utf16.Encode([]rune{r}) {
-				fmt.Fprintf(&b, format, u)
-			}
-		case r == '"', r == '\\':
-			b.WriteByte('\\')
-			fallthrough
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// encoders is how the common JSON encoders write a string.
-var encoders = map[string]func(string) string{
-	"go":        func(s string) string { return unquoted(json.Marshal(s)) },
-	"plainjson": func(s string) string { return unquoted(plainjson.Marshal(s, "")) },
-	"python": func(s string) string {
-		return byRune(s, `\u%04x`, func(r rune) bool { return r < ' ' || r > '~' })
-	},
-	"php": func(s string) string {
-		return strings.ReplaceAll(byRune(s, `\u%04x`, func(r rune) bool { return r < ' ' || r > '~' }), "/", `\/`)
-	},
-	"dotnet": func(s string) string {
-		return byRune(s, `\u%04X`, func(r rune) bool { return r < ' ' || r > '~' || strings.ContainsRune("\"&'+<>`", r) })
-	},
-}
 
 // A VALUE IS FOUND AS ANY JSON ENCODER WRITES IT, alone and in up to three
 // strings, each by any of them, and taken out whole: what is left is the text
@@ -62,24 +18,14 @@ var encoders = map[string]func(string) string{
 //
 // Mutations, each red: read one depth fewer ([knownDepth]); read hex in lower
 // case alone; read no surrogate pair; take the shortest spelling, and a value
-// ending in a backslash leaves one.
+// ending in a backslash leaves one; stop at the head of a longer value.
 func TestAKnownValueIsFoundAsAnyEncoderWritesIt(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`,
 		`ends-in-one\`, "caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", strings.Repeat(`"`, 12),
 		strings.Repeat("\U0001f511", 8)} {
 		known := redact.NewKnown([]string{value}, math.MaxInt)
-		spelled := map[string]string{"as it is": value}
-		for one, write := range encoders {
-			spelled[one] = write(value)
-			for two, again := range encoders {
-				spelled[one+" in "+two] = again(write(value))
-				for three, more := range encoders {
-					spelled[one+" in "+two+" in "+three] = more(again(write(value)))
-				}
-			}
-		}
-		for how, text := range spelled {
+		for text, how := range redacttest.Spellings(value) {
 			if got := known.Replace("before ["+text+"], after", "MARK"); got != "before [MARK], after" {
 				t.Errorf("%q written by %s: %q left %q", value, how, text, got)
 			}
@@ -94,8 +40,63 @@ func TestAKnownValueIsFoundAsAnyEncoderWritesIt(t *testing.T) {
 	}
 }
 
+// EVERY CHARACTER BUT A LETTER AND A DIGIT IS FOUND ESCAPED, each the only one of
+// its value, first in it and within it, in either case of hex: by a text's
+// finder and by a file's.
+//
+// Mutation: take any one of them for a letter ([plain]), and it goes red.
+func TestEveryCharacterAnEncoderMayEscapeIsFoundEscaped(t *testing.T) {
+	t.Parallel()
+	for _, r := range slices.Concat([]rune(" !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~\x01\x1f\x7f\t\r\b\f"), []rune("é\u2028\uffff")) {
+		for _, form := range []string{"abcd%sefgh1234", "%sabcdefgh"} {
+			value := fmt.Sprintf(form, string(r))
+			known := redact.NewKnown([]string{value}, math.MaxInt)
+			for _, hex := range []string{`\u%04x`, `\u%04X`, `\\\\u%04x`} {
+				text := "x " + fmt.Sprintf(form, fmt.Sprintf(hex, r)) + " x"
+				if got := known.Replace(text, "MARK"); got != "x MARK x" {
+					t.Errorf("%q in %q left %q", value, text, got)
+				}
+				if !known.Within([]byte(text)) {
+					t.Errorf("%q is not seen within %q", value, text)
+				}
+			}
+		}
+	}
+}
+
+// AN ORDINARY TOKEN COSTS A READER ITS OWN LENGTH, so what a stream holds for it
+// is what it held for the value as it is.
+//
+// Mutation: count a letter or a digit as an escape may spell it.
+func TestAnOrdinaryTokenIsReadAtItsOwnLength(t *testing.T) {
+	t.Parallel()
+	token := strings.Repeat("aZ09", 512)
+	if got := redact.NewKnown([]string{token}, math.MaxInt).Longest(); got != len(token) {
+		t.Errorf("a token of %d bytes is read for %d", len(token), got)
+	}
+}
+
+// A VALUE AFTER A BACKSLASH OF THE TEXT'S OWN IS TAKEN FROM ITS OWN ESCAPE: the
+// pairs before it stay whole, so the document it is in still reads as JSON.
+//
+// Mutation: begin a match at the first place one is found.
+func TestAKnownValueLeavesTheEscapeBeforeItWhole(t *testing.T) {
+	t.Parallel()
+	known := redact.NewKnown([]string{"&abcdefgh"}, math.MaxInt)
+	for text, want := range map[string]string{
+		`C:\\\u0026abcdefgh`:         `C:\\MARK`,
+		`C:\\\\\u0026abcdefgh`:       `C:\\\\MARK`,
+		`C:\\u0026abcdefgh`:          `C:MARK`,
+		`a&abcdefgh\\\u0026abcdefgh`: `aMARK\\MARK`,
+	} {
+		if got := known.Replace(text, "MARK"); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+}
+
 // NOTHING ELSE IS TAKEN: a value cut short, one with another character, an
-// escape no encoder writes and an ordinary text stay as they are; the longest
+// escape no encoder writes, a letter's among them, and an ordinary text stay as they are; the longest
 // of two values that begin alike goes; and a value that is not UTF-8 goes as
 // it is and as an encoder writes it.
 //
@@ -108,6 +109,7 @@ func TestAKnownValueTakesNothingElse(t *testing.T) {
 		`inner\u0026secre`:              `inner\u0026secre`,
 		`inner\u0027secret`:             `inner\u0027secret`,
 		`inner\x26secret`:               `inner\x26secret`,
+		`inner\u0026\u0073ecret`:        `inner\u0026\u0073ecret`,
 		`inner\u002`:                    `inner\u002`,
 		`a \n line, C:\dir & <b>`:       `a \n line, C:\dir & <b>`,
 		`inner\u0026secret-tail`:        "MARK",
@@ -133,9 +135,10 @@ func TestAKnownValueTakesNothingElse(t *testing.T) {
 // A MATCH READS NO FURTHER THAN IT SAYS: whatever follows the longest text it
 // reads, it answers the same, so a stream that waits for that many bytes
 // decides as the whole text does; and a value longer than its bound is still
-// found as it is.
+// found as it is. AND A FILE'S FINDER ANSWERS WHAT A TEXT'S DOES.
 //
-// Mutation: read a value's spelling to the text's end.
+// Mutation: read a value's spelling to the text's end; look within for the value
+// as it is alone.
 func TestAMatchReadsNoFurtherThanItsLongest(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(26, 3))
@@ -150,8 +153,14 @@ func TestAMatchReadsNoFurtherThanItsLongest(t *testing.T) {
 	for range 20000 {
 		known := redact.NewKnown([]string{draw(1 + r.IntN(4)), draw(1 + r.IntN(4))}, 1+r.IntN(40))
 		text := []byte(draw(40))
-		if whole, cut := known.Match(text), known.Match(text[:min(len(text), known.Longest())]); whole != cut {
-			t.Fatalf("%q: %d bytes of the whole text, %d of the %d it reads", text, whole, cut, known.Longest())
+		for _, escaped := range []bool{false, true} {
+			whole, cut := known.Match(text, escaped), known.Match(text[:min(len(text), known.Longest())], escaped)
+			if whole != cut {
+				t.Fatalf("%q: %d bytes of the whole text, %d of the %d it reads", text, whole, cut, known.Longest())
+			}
+		}
+		if took := known.Replace(string(text), "MARK") != string(text); known.Within(text) != took {
+			t.Fatalf("%q: taken out %v, seen within %v", text, took, !took)
 		}
 	}
 	long := strings.Repeat("v&", 40)

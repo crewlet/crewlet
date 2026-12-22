@@ -527,6 +527,9 @@ type valueStream struct {
 	// split, where set, where its writes part ([valueSplit]).
 	in    int64
 	split *valueSplit
+	// escaped says an odd run of backslashes stands before the next place
+	// decided ([redact.Known.Match]).
+	escaped bool
 	// edits, where set, is told of each value as it is taken out, before
 	// its marker is written ([valueEdits]).
 	edits valueEdits
@@ -671,11 +674,13 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		if !ended && at+v.values.longest > len(text) {
 			break
 		}
-		matched := v.values.Match(text[at:])
+		matched := v.values.Match(text[at:], v.escaped)
 		if matched == 0 {
+			v.escaped = text[at] == '\\' && !v.escaped
 			at++
 			continue
 		}
+		v.escaped = false
 		if err := v.literal(text[last:at]); err != nil {
 			return at, err
 		}

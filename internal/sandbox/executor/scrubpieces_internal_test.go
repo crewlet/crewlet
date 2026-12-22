@@ -99,7 +99,7 @@ func cuttings(r *rand.Rand, n int) [][]int {
 	return ways
 }
 
-// A VALUE STREAM WRITES WHAT THE REPLACER DOES, HOWEVER THE TEXT IS CUT, whole,
+// A VALUE STREAM WRITES THE SAME HOWEVER THE TEXT IS CUT, whole,
 // a byte at a time or at random, empty pieces among them: [scrubber.apply] of
 // the whole text, over values that begin inside one another, a value across
 // lines and its JSON string's form; holding fewer bytes than twice its longest
@@ -107,11 +107,11 @@ func cuttings(r *rand.Rand, n int) [][]int {
 //
 // Mutation: decide a place before the longest value's length of text from it
 // is read ([valueStream.step]), and a value cut across two pieces is kept;
-// order a byte's values shortest first ([newValueTable]), and a value that
-// begins with another leaves its tail; let Close write what it holds as it
+// forget from one step to the next the backslash a place stands after
+// ([valueStream.escaped]), and a pair is cut in two; let Close write what it holds as it
 // is, and a value at the text's end is kept; hold every piece until Close,
 // and the stream holds the whole text.
-func TestAValueStreamWritesWhatTheReplacerDoesHoweverTheTextIsCut(t *testing.T) {
+func TestAValueStreamWritesTheSameHoweverTheTextIsCut(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 31))
 	for range 1500 {
@@ -119,8 +119,16 @@ func TestAValueStreamWritesWhatTheReplacerDoesHoweverTheTextIsCut(t *testing.T) 
 		want := s.apply(text)
 		for _, at := range cuttings(r, len(text)) {
 			if got := streamValues(t, s, text, at); got != want {
-				t.Fatalf("%q cut at %v: wrote %q, the replacer %q", text, at, got, want)
+				t.Fatalf("%q cut at %v: wrote %q, whole %q", text, at, got, want)
 			}
+		}
+	}
+	// A value right after a backslash of the text's own, which stays a pair.
+	s := newScrubber([]string{"&abcdefgh"})
+	const paired, want = `C:\\\u0026abcdefgh, D:\\\u0026abcdefgh`, `C:\\` + scrubMarker + `, D:\\` + scrubMarker
+	for _, at := range cuttings(r, len(paired)) {
+		if got := streamValues(t, s, paired, at); got != want {
+			t.Fatalf("%q cut at %v: wrote %q, want %q", paired, at, got, want)
 		}
 	}
 	// And a stream of no values writes the text as it is.

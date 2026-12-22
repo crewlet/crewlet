@@ -3,6 +3,7 @@ package redact
 import (
 	"bytes"
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -15,13 +16,17 @@ import (
 // THE TEXT IS DECODED, NEVER THE VALUE ENCODED: encoders differ in what they
 // escape (Go `&`, `<` and `>`, Python every character past ASCII, PHP `/`, .NET
 // `+` and `'`, its hex in capitals), and each string around another escapes
-// again, so a list of forms is one encoder short however long it is.
+// again, so a list of forms is one encoder short however long it is. NONE
+// ESCAPES A LETTER OR A DIGIT ([plain]), the one rule here about encoders: an
+// escape that spells one is no spelling of a value.
 type Known struct {
 	// byFirst is the values by their first byte, longest first, so one that
 	// begins with another is found whole.
 	byFirst [256][]knownValue
 	values  []knownValue
 	longest int
+	// escapes says some value begins with a character an encoder may escape.
+	escapes bool
 }
 
 // knownDepth is how many JSON strings deep a value is found: a tool that prints
@@ -32,8 +37,15 @@ type knownValue struct {
 	b []byte
 	// most is the longest text read for it.
 	most int
-	// escaped says some encoder escapes a byte of it.
-	escaped bool
+	// core is its longest run of [plain] characters, which every spelling of it
+	// holds as it is.
+	core []byte
+}
+
+// plain reports whether r is a letter or a digit of ASCII, which every encoder
+// writes as it is.
+func plain(r rune) bool {
+	return r >= '0' && r <= '9' || r|0x20 >= 'a' && r|0x20 <= 'z'
 }
 
 // NewKnown is the finder of values, empty ones dropped, none read further than
@@ -48,28 +60,40 @@ func NewKnown(values []string, most int) *Known {
 				continue
 			}
 			seen[v] = true
-			k.values = append(k.values, knownValue{b: []byte(v), most: max(len(v), min(spelledMost(v), most)),
-				escaped: strings.ContainsFunc(v, func(r rune) bool {
-					return r < ' ' || r >= 0x7f || strings.ContainsRune("\"\\/&<>+='`", r)
-				})})
+			one := knownValue{b: []byte(v), most: max(len(v), min(spelledMost(v), most))}
+			for run := range strings.FieldsFuncSeq(v, func(r rune) bool { return !plain(r) }) {
+				if len(run) > len(one.core) {
+					one.core = []byte(run)
+				}
+			}
+			k.values = append(k.values, one)
 		}
 	}
 	slices.SortStableFunc(k.values, func(a, b knownValue) int { return cmp.Compare(len(b.b), len(a.b)) })
 	for _, v := range k.values {
 		k.byFirst[v.b[0]] = append(k.byFirst[v.b[0]], v)
 		k.longest = max(k.longest, v.most)
+		k.escapes = k.escapes || !plain(rune(v.b[0]))
 	}
 	return k
 }
 
+// Withhold is text with marker for each of values in it, as [Known] finds them:
+// for a line that quotes what somebody answered who was sent them.
+func Withhold(text, marker string, values ...string) string {
+	return NewKnown(values, math.MaxInt).Replace(text, marker)
+}
+
 // spelledMost is the most bytes [knownDepth] JSON strings spell v in, by any
-// encoder: a quote its escape and that escape's own (`\"`, then `\\\"`, then
-// `\\\\\\\u0022`), any other character a `\uXXXX` whose backslash is doubled
-// twice, one past U+FFFF two of them.
+// encoder: a letter or a digit itself; a quote its escape and that escape's own
+// (`\"`, then `\\\"`, then `\\\\\\\u0022`); any other character a `\uXXXX` whose
+// backslash is doubled twice, one past U+FFFF two of them.
 func spelledMost(v string) int {
 	n := 0
 	for _, r := range v {
 		switch {
+		case plain(r):
+			n++
 		case r < utf8.RuneSelf:
 			n += 12
 		case r <= 0xffff:
@@ -85,111 +109,155 @@ func spelledMost(v string) int {
 func (k *Known) Longest() int { return k.longest }
 
 // Match is how many bytes of text, from its start, spell a value, the longest
-// value that begins there, and 0 for none. It reads no byte past
-// [Known.Longest], so a text that arrives in pieces is decided by that many.
-func (k *Known) Match(text []byte) int {
-	if len(text) == 0 {
+// that do, and 0 for none. It reads no byte past [Known.Longest], so a text that
+// arrives in pieces is decided by that many. escaped says an odd run of
+// backslashes stands before text ([Known.Replace] counts it): the first of text
+// is then the second of a pair, and where the value also begins past that pair,
+// or past whole pairs after it, it is found there.
+func (k *Known) Match(text []byte, escaped bool) int {
+	if len(text) == 0 || k.longest == 0 || text[0] == '\\' && !k.escapes {
 		return 0
 	}
-	if text[0] != '\\' {
-		return first(k.byFirst[text[0]], text)
-	}
-	// AN ESCAPE, or a value's own backslash: what it stands for at each depth
-	// says which values may begin here.
-	n := first(k.byFirst['\\'], text)
-	for depth := 1; depth <= knownDepth; depth++ {
-		d := unescaper{text: text}
-		if c, ok := d.next(depth); ok {
-			n = max(n, first(k.byFirst[c], text))
+	text = text[:min(len(text), k.longest)]
+	n := k.match(text)
+	for at := 1; escaped && at < n && text[at-1] == '\\'; at += 2 {
+		if k.match(text[at:n]) == n-at {
+			return 0
 		}
 	}
 	return n
 }
 
-// first is how many bytes of text spell the first of values it begins with.
-func first(values []knownValue, text []byte) int {
-	for i := range values {
-		if n := values[i].spelled(text); n > 0 {
-			return n
-		}
-	}
-	return 0
-}
-
-// spelled is how many bytes of text, from its start, spell v, 0 where none do.
-// THE LONGEST SPELLING, not the first: a value ending in a backslash is spelled
-// by one backslash of a JSON string's two, and taking that one out leaves the
-// other to escape what follows.
-func (v *knownValue) spelled(text []byte) int {
-	text = text[:min(len(text), v.most)]
-	same := 0
-	for same < len(v.b) && same < len(text) && text[same] == v.b[same] {
-		same++
-	}
-	n := 0
-	if same == len(v.b) {
-		n = same
-	}
-	if bytes.IndexByte(text[:min(same+1, len(text))], '\\') < 0 {
-		return n // no escape up to where they part, so none spells it
-	}
-	for depth := 1; depth <= knownDepth; depth++ {
-		d := unescaper{text: text}
+// match is [Known.Match] of the text alone. EACH VALUE IS TRIED ONCE A DEPTH, at
+// the depths whose first byte is its own, against a head decoded once for
+// them all: a box's code may hand the scrub thousands of values that begin
+// alike.
+func (k *Known) match(text []byte) int {
+	n, same := 0, 0
+	for i := range k.byFirst[text[0]] {
+		v := &k.byFirst[text[0]][i]
 		at := 0
-		for at < len(v.b) {
-			if c, ok := d.next(depth); !ok || c != v.b[at] {
-				break
-			}
+		for at < len(v.b) && at < len(text) && text[at] == v.b[at] {
 			at++
 		}
 		if at == len(v.b) {
-			n = max(n, d.at)
+			n = max(n, at)
+		}
+		same = max(same, at)
+	}
+	if text[0] != '\\' && bytes.IndexByte(text[:min(same+1, len(text))], '\\') < 0 {
+		return n // no escape up to where they part, so none spells one
+	}
+	for depth := 1; depth <= knownDepth; depth++ {
+		o := decodedHead{unescaper: unescaper{text: text}, depth: depth}
+		if !o.read(1) {
+			break
+		}
+		values := k.byFirst[o.b[0]]
+		if len(values) > 0 {
+			o.read(len(o.b))
+		}
+		past := false
+		for i := range values {
+			end, on := o.spells(&values[i])
+			// THE LONGEST SPELLING, not the first: a value ending in a backslash
+			// is spelled by one backslash of a JSON string's two, and taking that
+			// one out leaves the other to escape what follows.
+			n, past = max(n, end), past || on
+		}
+		if !past && bytes.IndexByte(o.b[:o.n], '\\') < 0 {
+			break // nothing is escaped again, so each depth past this reads the same
 		}
 	}
 	return n
+}
+
+// decodedHead is a text's first bytes decoded depth times, read once for every
+// value tried there.
+type decodedHead struct {
+	unescaper // where b ends
+	depth     int
+	b         [8]byte
+	n         int
+	// ends is where in the text each byte of b is read to.
+	ends [8]int
+}
+
+// read decodes the head to n bytes, and reports whether it holds them.
+func (o *decodedHead) read(n int) bool {
+	for o.n < n {
+		c, ok := o.next(o.depth)
+		if !ok {
+			return false
+		}
+		o.b[o.n], o.ends[o.n] = c, o.at
+		o.n++
+	}
+	return true
+}
+
+// spells is how many bytes of the text spell v, 0 where they do not, and whether
+// it read past the head to say so.
+func (o *decodedHead) spells(v *knownValue) (int, bool) {
+	k := min(len(v.b), o.n)
+	if !bytes.Equal(o.b[:k], v.b[:k]) {
+		return 0, false
+	}
+	end, past := o.ends[k-1], k < len(v.b)
+	if past {
+		if o.n < len(o.b) {
+			return 0, false // the text ended, or stopped being JSON
+		}
+		rest := o.unescaper
+		for _, want := range v.b[k:] {
+			if c, ok := rest.next(o.depth); !ok || c != want {
+				return 0, true
+			}
+		}
+		end = rest.at
+	}
+	if end > v.most {
+		return 0, past
+	}
+	return end, past
 }
 
 // Within reports whether b holds a value, in any spelling [Known.Match] finds.
 func (k *Known) Within(b []byte) bool {
+	escaped := false
 	for i := range k.values {
+		// ONLY A VALUE WHOSE CORE IS THERE is looked for a place at a time: a
+		// home's files run to hundreds of megabytes.
 		v := &k.values[i]
+		if !bytes.Contains(b, v.core) {
+			continue
+		}
 		if bytes.Contains(b, v.b) {
 			return true
 		}
-		// ONLY A VALUE AN ENCODER ESCAPES is looked for a place at a time: a
-		// home's files run to hundreds of megabytes.
-		if v.escaped && (v.from(b, v.b[0]) || v.b[0] != '\\' && v.from(b, '\\')) {
+		escaped = escaped || len(v.core) < len(v.b)
+	}
+	for at := 0; escaped && at < len(b); at++ {
+		if k.Match(b[at:], false) > 0 {
 			return true
 		}
 	}
 	return false
 }
 
-// from reports whether b spells v from one of its bytes c.
-func (v *knownValue) from(b []byte, c byte) bool {
-	for {
-		at := bytes.IndexByte(b, c)
-		if at < 0 {
-			return false
-		}
-		if b = b[at:]; v.spelled(b) > 0 {
-			return true
-		}
-		b = b[1:]
-	}
-}
-
 // Replace is text with marker for each value in it, leftmost first.
 func (k *Known) Replace(text, marker string) string {
 	b := []byte(text)
 	var out strings.Builder
-	last := 0
+	last, escaped := 0, false
 	for at := 0; at < len(b); {
-		n := k.Match(b[at:])
+		n := k.Match(b[at:], escaped)
 		if n == 0 {
+			escaped = b[at] == '\\' && !escaped
 			at++
 			continue
 		}
+		escaped = false
 		out.Write(b[last:at])
 		out.WriteString(marker)
 		at += n
@@ -256,7 +324,7 @@ func (d *unescaper) next(depth int) (byte, bool) {
 	if ok && utf16.IsSurrogate(r) {
 		r, ok = d.pair(in, r)
 	}
-	if !ok {
+	if !ok || plain(r) {
 		return 0, false
 	}
 	d.from[in], d.to[in] = 1, utf8.EncodeRune(d.pending[in][:], r)
