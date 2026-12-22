@@ -266,8 +266,8 @@ var piMeasuredCuts = map[string]int{"compacted-twice.session.jsonl": 23535, "com
 // a kept line's link or the firstKept line's as it was, cut at the oldest
 // compaction, read an id, a link or a firstKept inside a payload, match a
 // custom entry's own members short of its end, keep a setting off the active
-// branch, walk from a torn line, or read the first line of an id written twice,
-// and a case goes red.
+// branch, walk from a torn line, cut at one, or read the first line of an id
+// written twice, and a case goes red.
 func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 	t.Parallel()
 	twice, custom := piFixture(t, "compacted-twice.session.jsonl"), piFixture(t, "compacted-custom.session.jsonl")
@@ -297,6 +297,11 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 		piTreeLine("thinking_level_change", "6bef7a09", "c5a74b3d", `"thinkingLevel":"xhigh"`)),
 		`{"type":"message","id":"59dd48fa"`, piTreeLine("message", "59dd48fa", "8b53d9e9",
 			`"message":{"role":"assistant","content":[{"type":"text","text":"again"}]}`))
+	newest := piFixtureLines(t, "compacted-twice.session.jsonl", 22)
+	torn := string(newest[:bytes.Index(newest, []byte(`,"fromHook"`))])
+	if !strings.HasSuffix(torn, "}") || !strings.Contains(torn, `"firstKeptEntryId":"59dd48fa"`) {
+		t.Fatalf("the torn compaction ends in %.40q", torn[max(0, len(torn)-40):])
+	}
 	for name, record := range map[string][]byte{
 		"compacted.session.jsonl":        piFixture(t, "compacted.session.jsonl"),
 		"compacted-twice.session.jsonl":  twice,
@@ -312,6 +317,12 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 		"settings on a branch left before the cut": abandoned,
 		"a torn last line naming an earlier parent": append(slices.Clone(twice),
 			`{"type":"message","id":"eeee0001","parentId":"c4c6fcf4","timestamp":"t","message":{"ro`+"\n"...),
+		// A compaction torn after an inner brace, its line ended by the next
+		// start: pi passes over it, so the one before is the newest.
+		"a torn compaction ending in a brace": append(piFixtureLines(t, "compacted-twice.session.jsonl", through(21)...),
+			torn+"\n"...),
+		"a torn last line ending in a brace inside a text": append(slices.Clone(twice),
+			`{"type":"compaction","id":"eeee0002","parentId":"6e891265","timestamp":"t","firstKeptEntryId":"6e891265","summary":"{}`+"\n"...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
