@@ -38,11 +38,14 @@ func keptRecords(p Paths) []keptRecord {
 		p.SessionDigests(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
 		p.CredentialDocument(), p.memoryStated("*"),
 	}
-	out := make([]keptRecord, 0, len(files)+2)
+	out := make([]keptRecord, 0, len(files)+3)
 	for _, f := range files {
 		out = append(out, keptRecord{at: f})
 	}
-	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true})
+	// The box's own Hermes home; a link there is the next script's to make
+	// again ([hermesOwnHome]).
+	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true},
+		keptRecord{at: p.HermesRunHome(), dir: true})
 }
 
 // keptInShape is the shell, run by the clear once its put-backs and mends have

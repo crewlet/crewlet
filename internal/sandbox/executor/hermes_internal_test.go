@@ -1022,11 +1022,7 @@ func hermesGateWith(t *testing.T, home, release, config string, req sandbox.RunR
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	bin := hermesLauncherStandIn(t)
 	paths := Paths{Home: home}
-	for _, dir := range []string{paths.WorkDir(), paths.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, paths)
 	if err := os.WriteFile(paths.HermesCarry(), hermesCarryScript, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1510,11 +1506,7 @@ func TestAHermesSessionCutOffInItsFirstLaunchStillContinues(t *testing.T) {
 	home := t.TempDir()
 	paths := Paths{Home: home}
 	bin := hermesLauncherStandIn(t)
-	for _, dir := range []string{paths.WorkDir(), paths.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, paths)
 	for path, body := range map[string][]byte{paths.HermesCarry(): hermesCarryScript, paths.HermesOverlayStaged(): []byte("{}")} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			t.Fatal(err)
