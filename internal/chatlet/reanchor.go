@@ -30,6 +30,18 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return wire(GenerationSubject(gen)), true
 }
 
+// GenerationWeighed is the furthest position the writer of a generation record had
+// weighed, at the generation its rows were at ([statelog.ReanchorInputs.Weighed]).
+func (GenerationRecord) GenerationWeighed(payload []byte) (gen uint32, seq uint64, err error) {
+	rec, err := Decode(payload)
+	if err != nil {
+		return 0, 0, err
+	}
+	var body Generation
+	err = json.Unmarshal(rec.Mutation, &body)
+	return body.From, body.PrevHighest, err
+}
+
 // GenerationRecord encodes the reanchor's record for the NEW generation,
 // create-only on the generation's own subject so two operators deriving the
 // same number race at the broker and exactly one record lands.
@@ -55,7 +67,8 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		V:               GateRecordVersion,
 		Generation:      f.Generation,
 		By:              actor.Name(),
-		PrevHighest:     f.Inputs.Highest,
+		From:            f.Inputs.Generation,
+		PrevHighest:     f.Inputs.Weighed(),
 		StreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 	}
 	if err := payload.Validate(); err != nil {

@@ -381,6 +381,34 @@ func TestAGenerationRecordIsKeptExactlyWhereIdentityIsClaimed(t *testing.T) {
 	}
 }
 
+// EVERY GENERATION RECORD SAYS WHAT ITS WRITER HAD WEIGHED, its own position included
+// and at the generation it left: read as less, every other node keeps rows somebody
+// already decided about, and read as more, one drops rows nobody knew of.
+func TestEveryGenerationRecordSaysWhatItsWriterHadWeighed(t *testing.T) {
+	t.Parallel()
+	for _, entry := range register() {
+		for _, in := range []statelog.ReanchorInputs{
+			{Generation: 3, Position: 41, Highest: 7}, {Generation: 0, Position: 41, Highest: 58},
+		} {
+			in.Stream, in.StreamCreatedAt, in.KeyedTo = entry.Domain.Stream().Name, time.Now(), time.Now()
+			rec, keeps, err := entry.Generation.GenerationRecord(statelog.GenerationFacts{
+				Generation: 4, Case: statelog.ReanchorRestored, Inputs: in, By: "ops-1", Writer: "node-a", At: time.Now(),
+			})
+			if err != nil || !keeps {
+				if err != nil || entry.Domain.ClaimsIdentity() {
+					t.Errorf("%s encodes no generation record: %v", entry.Domain.Name(), err)
+				}
+				continue
+			}
+			from, weighed, err := entry.Generation.GenerationWeighed(rec.Payload)
+			if err != nil || from != in.Generation || weighed != max(in.Position, in.Highest) {
+				t.Errorf("%s's record says %d at generation %d (%v), want %d at %d", entry.Domain.Name(),
+					weighed, from, err, max(in.Position, in.Highest), in.Generation)
+			}
+		}
+	}
+}
+
 // A WAKE FEED THAT DISAGREES WITH ITS DOMAIN'S DECLARATION FAILS THE BOOT CHECK
 // — on every node and before anything is provisioned, since a node that
 // publishes nothing never starts a feed.

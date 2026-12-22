@@ -41,8 +41,9 @@ import (
 //
 // NOR ABOUT THE ALARMS IT KEPT: a node writes each one it raises to the advisor's log
 // by itself, so B is ahead there as well. Every log that keeps B out is named, and it
-// adopts once each is decided. A may be ahead there too, whose reanchor decides it, or
-// have lost nothing and leave B's alarm kept: both are staged, neither left to timing.
+// adopts once each is decided. A may be ahead there too, further than B, whose reanchor
+// decides it, or have lost nothing and leave B's alarm kept: both are staged, neither left
+// to timing.
 func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T) {
 	t.Parallel()
 	for name, alarmKept := range map[string]bool{"the peer decided about the alarms": false, "the peer lost no alarm": true} {
@@ -64,21 +65,16 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		return countRows(t, e, `SELECT COUNT(*) FROM pages_containers WHERE purpose = ?`, onlyOnB)
 	}
 
-	// THE ADVISOR'S LOG: A raises an alarm on the broker it left, which the copy lacks,
-	// or the restored broker has that log as A left it.
-	left := d.a
-	left.Stream.StoreDir = filepath.Join(filepath.Dir(filepath.Dir(d.a.Store.Path)), "stream")
+	// THE ADVISOR'S LOG: A raises more alarms on the broker it left than B will, which the
+	// copy lacks, or the restored broker has that log as A left it.
 	if alarmKept {
 		restored := streamDir(t, d.a.Stream.StoreDir, advisorLog)
 		if err := os.RemoveAll(restored); err != nil {
 			t.Fatalf("remove the restored advisor's log: %v", err)
 		}
-		copyStoppedBroker(t, restored, streamDir(t, left.Stream.StoreDir, advisorLog))
+		copyStoppedBroker(t, restored, streamDir(t, d.left().Stream.StoreDir, advisorLog))
 	} else {
-		e, back := bootNode(t, &left, d.cfg)
-		raiseAlarmOn(t, e, d.a.Node.ID)
-		e.Stop(context.Background())
-		back.Close(context.Background())
+		loseAlarmsOfA(t, d)
 	}
 
 	// B'S TAIL of the knowledge base, on a broker of its own that starts from the
@@ -95,7 +91,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		}
 	}
 	waitUntil(t, 10*time.Second, "node B to hold its pages", func() bool { return held(eb) == written })
-	raiseAlarmOn(t, eb, d.b.Node.ID)
+	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -103,6 +99,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	// snapshot its peers adopt.
 	ea, backA := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
+	alarmsAt := a.Domain(advisordomain.Domain{}.Name()).runner.Committed().Seq
 	reanchored := reanchorWhatItIsAheadOn(t, ea)
 	if at := a.Domain(tracker).runner.Committed(); at.Generation != 1 {
 		t.Fatalf("A re-anchored %v and its tracker stands at %s, want generation 1", reanchored, at)
@@ -130,6 +127,9 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 		!errors.Is(err, statelog.ErrLogDiverged) {
 		t.Fatalf("B's knowledge base is %v, want its rows past the log or on another record: it kept nothing "+
 			"that had to be decided", err)
+	}
+	if at := b.Domain(advisordomain.Domain{}.Name()).runner.Committed().Seq; !alarmKept && at > alarmsAt {
+		t.Fatalf("B stands at %d on the advisor's log and A at %d, want A as far, so that its reanchor decides B's alarm", at, alarmsAt)
 	}
 
 	// SOMEBODY IS TOLD, on the log the peer re-anchored, and which records keep it out.
@@ -187,17 +187,38 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 	}
 }
 
-// raiseAlarmOn has e write an alarm of node's to the advisor's log.
-func raiseAlarmOn(t *testing.T, e *Engine, node string) {
+// left is node A on the broker it wrote to before the restore.
+func (d divergedBroker) left() config.Bootstrap {
+	left := d.a
+	left.Stream.StoreDir = filepath.Join(filepath.Dir(filepath.Dir(d.a.Store.Path)), "stream")
+	return left
+}
+
+// loseAlarmsOfA has A write alarms on the broker it left, so that it lost more of the
+// advisor's log than a node that raises one or two by itself.
+func loseAlarmsOfA(t *testing.T, d divergedBroker) {
+	t.Helper()
+	left := d.left()
+	e, back := bootNode(t, &left, d.cfg)
+	raiseAlarmsOn(t, e, d.a.Node.ID, 8)
+	e.Stop(context.Background())
+	back.Close(context.Background())
+}
+
+// raiseAlarmsOn has e write n alarms of node's to the advisor's log.
+func raiseAlarmsOn(t *testing.T, e *Engine, node string, n int) {
 	t.Helper()
 	alarms, ok := e.AdvisorWrites()
 	if !ok {
 		t.Fatalf("%s reaches no advisor log", node)
 	}
-	if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), "alarm-on-"+node)},
-		advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: "raised-on-" + node + "-alone",
-			RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
+	for i := range n {
+		name := fmt.Sprintf("raised-on-%s-alone-%d", node, i)
+		if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), name)},
+			advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: name,
+				RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
+			t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
+		}
 	}
 }
 
@@ -214,6 +235,103 @@ func streamDir(t *testing.T, root, stream string) string {
 		t.Fatalf("%s is kept at %v under %s (%v), want one directory", stream, found, root, err)
 	}
 	return found[0]
+}
+
+// A NODE THAT WAS DOWN KEEPS WHAT THE REANCHOR DIDN'T KNOW OF. B wrote further along the
+// tracker's log than A before the restore, and the register came back as old as the log,
+// so A re-anchors as the furthest there is. B's rows past A's are in no other database
+// then, and only somebody who knows of them can give them up: by evicting B, also
+// once it is back. Even so they stand until a snapshot is there to replace them.
+//
+// Mutations: adopt wherever a peer re-anchored; read the figure without the writer's own
+// position; leave B's standing on the log out; answer for every copy of the usage days.
+func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	tracker, trackerLog := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
+	loseAlarmsOfA(t, d)
+
+	// B'S TAIL, on a broker of its own that starts from the same copy.
+	alone := d.b
+	restoreBroker(t, d.a.Stream.StoreDir, &alone)
+	eb, backB := bootNode(t, &alone, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+	last := ""
+	for i := 0; eb.core.Load().log.Domain(tracker).runner.Committed().Seq < d.checkpoint.at.Seq+4; i++ {
+		last = fmt.Sprintf("on B alone %d", i)
+		mustApply(t, "an edit on B", func() (worklet.WriteResult, error) {
+			return eb.native.Load().writer.UpdateTask(t.Context(), fmt.Sprintf("op-b-%d", i), "t-1", "ENG",
+				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
+		})
+	}
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// A RE-ANCHORS every log it is ahead on.
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	a := ea.core.Load().log
+	weighed := a.Domain(tracker).runner.Committed().Seq
+	if did := reanchorWhatItIsAheadOn(t, ea); !slices.Contains(did, tracker) {
+		t.Fatalf("A re-anchored %v, want the tracker among them", did)
+	}
+	a.publishPositions(t.Context())
+	offered := snapshotOf(t, ea, d.a.Node.ID)
+	ea.Stop(context.Background())
+	backA.Close(context.Background())
+
+	// B COMES BACK with A's snapshot on offer.
+	eb, backB = bootNodeWith(t, &d.b, d.cfg, offered)
+	b := eb.core.Load().log
+	if got := taskState(t, eb, "t-1").title; got != last {
+		t.Fatalf("B's task reads %q, want %q: A's snapshot replaced what only B held, and nobody decided that", got, last)
+	}
+	b.publishPositions(t.Context())
+	waitUntil(t, 20*time.Second, "B to say what keeps it from adopting", func() bool {
+		halt, stands := b.Domain(tracker).runner.Halted(time.Now())
+		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
+	})
+	quietHeartbeat(b)
+	keeps := func() []statelog.LostRows {
+		t.Helper()
+		need, err := b.replayable(t.Context(), b.openLogs())
+		if err != nil || !slices.Contains(need.passed, tracker) {
+			t.Fatalf("replayable = %+v, %v, want the tracker re-anchored past B", need, err)
+		}
+		return need.kept
+	}
+	want := []statelog.LostRows{{Stream: trackerLog, From: weighed + 1, To: b.Domain(tracker).runner.Committed().Seq}}
+	if got := keeps(); !slices.Equal(got, want) {
+		t.Fatalf("B keeps %+v, want %+v", got, want)
+	}
+
+	// EVICTING B GIVES ITS ROWS UP, and it stays so once B is readmitted.
+	appendEviction(t, b.Domain(tracker), "op-evict-b", d.b.Node.ID)
+	if got := keeps(); len(got) != 0 {
+		t.Errorf("evicted, B still keeps %+v", got)
+	}
+	appendReadmission(t, b.Domain(tracker), "op-readmit-b", d.b.Node.ID)
+	if got := keeps(); len(got) != 0 {
+		t.Errorf("readmitted, B keeps %+v again", got)
+	}
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// WITH NO SNAPSHOT ON OFFER B empties nothing. Its event log holds a day that no
+	// other node has.
+	eb, backB = bootNode(t, &d.b, d.cfg)
+	if got := taskState(t, eb, "t-1").title; got != last {
+		t.Errorf("with nobody to adopt from, B's task reads %q, want its own %q", got, last)
+	}
+	day := spendFiveDaysBack(t, eb)
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// WITH A'S IT TAKES A'S ROWS, and what only B can still say comes back.
+	eb, _ = bootNodeWith(t, &d.b, d.cfg, offered)
+	if got := taskState(t, eb, "t-1"); got != d.before {
+		t.Errorf("readmitted, B holds the task as %+v, want A's %+v", got, d.before)
+	}
+	waitForSpendOf(t, eb, day)
 }
 
 // reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, giving up
@@ -460,24 +578,9 @@ func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
 	copied := filepath.Join(base, "copy")
 	copyStoppedBroker(t, copied, b.Stream.StoreDir)
 
-	// A DAY FIVE DAYS BACK that no ordinary tick sends and the restored log lacks.
+	// A DAY FIVE DAYS BACK that the restored log lacks.
 	e, back = bootNode(t, &b, cfg)
-	at := time.Now().UTC().Add(-5 * 24 * time.Hour)
-	day := period.At(period.Day, at, e.Zone()).Label
-	payload, err := json.Marshal(map[string]any{
-		"agent_id": "seat-1", "turn_id": "turn-1", "phase": "execute", "model": "m-1", "provider_key": "primary",
-		"input_tokens": 321, "output_tokens": 12, "total_tokens": 333,
-		"spend_days": []any{map[string]any{"day": day, "input_tokens": 321, "output_tokens": 12, "total_tokens": 333}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.backends.Store.Events().Append(t.Context(), store.EventRecord{
-		ID: "phase-1", Type: "agent_phase_completed", Category: "agent", Time: at,
-		Tags: map[string]string{"agent_id": "seat-1", "turn_id": "turn-1"}, Payload: payload,
-	}); err != nil {
-		t.Fatalf("append a phase: %v", err)
-	}
+	day := spendFiveDaysBack(t, e)
 	if again := copyAnswered(t, e); again != first {
 		t.Fatalf("a restart took the file from %q to %q, want its name kept: every start would publish every day",
 			first, again)
@@ -494,6 +597,35 @@ func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
 	if anew := copyAnswered(t, e); anew == "" || anew == first {
 		t.Errorf("the new file is named %q and the old one was %q, want a name of its own", anew, first)
 	}
+	waitForSpendOf(t, e, day)
+}
+
+// spendFiveDaysBack puts a turn's tokens five days back into e's own event log, on a day
+// no ordinary tick of the usage publisher sends, and answers that day.
+func spendFiveDaysBack(t *testing.T, e *Engine) string {
+	t.Helper()
+	at := time.Now().UTC().Add(-5 * 24 * time.Hour)
+	day := period.At(period.Day, at, e.Zone()).Label
+	payload, err := json.Marshal(map[string]any{
+		"agent_id": "seat-1", "turn_id": "turn-1", "phase": "execute", "model": "m-1", "provider_key": "primary",
+		"input_tokens": 321, "output_tokens": 12, "total_tokens": 333,
+		"spend_days": []any{map[string]any{"day": day, "input_tokens": 321, "output_tokens": 12, "total_tokens": 333}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.backends.Store.Events().Append(t.Context(), store.EventRecord{
+		ID: "phase-1", Type: "agent_phase_completed", Category: "agent", Time: at,
+		Tags: map[string]string{"agent_id": "seat-1", "turn_id": "turn-1"}, Payload: payload,
+	}); err != nil {
+		t.Fatalf("append a phase: %v", err)
+	}
+	return day
+}
+
+// waitForSpendOf waits until e's rows hold what [spendFiveDaysBack] spent on day.
+func waitForSpendOf(t *testing.T, e *Engine, day string) {
+	t.Helper()
 	waitUntil(t, 30*time.Second, "the day five days back to be published again", func() bool {
 		rows, err := usage.Spend(t.Context(), e.backends.Store.Replicated(), usage.SpendQuery{From: day, To: day})
 		return err == nil && len(rows) == 1 && rows[0].Input == 321

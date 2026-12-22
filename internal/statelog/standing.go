@@ -83,6 +83,19 @@ func EvictedOnLog(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	return evicted, found, err
 }
 
+// StandingSince is whether the last record on node's standing, an eviction or a
+// readmission, came after sequence since of the log.
+func StandingSince(ctx context.Context, d Domain, spec StreamSpec, log StandingLog,
+	node string, since uint64) (bool, error) {
+
+	probe, gated := d.(EvictionProbe)
+	if !gated {
+		return false, nil
+	}
+	seq, _, found, err := lastStanding(ctx, probe, spec.SubjectPrefix, spec.Name, log, node)
+	return found && seq > since, err
+}
+
 // lastStanding is the last record on node's eviction subject of the log named
 // stream, whose wire subjects carry prefix: its sequence, whether it evicts,
 // and found false when the subject holds nothing. The sequence lets
@@ -138,37 +151,91 @@ func GenerationOpeners(ctx context.Context, d Domain, spec StreamSpec, enc Gener
 
 	out := map[uint32]string{}
 	for gen := above + 1; gen > above && gen <= MaxGeneration; gen++ {
-		subject, keeps := enc.GenerationSubject(gen)
-		if !keeps {
-			return out, nil
-		}
-		seq, held, err := log.LastSeq(ctx, wireSubject(spec.SubjectPrefix, subject))
-		if err != nil {
-			return nil, fmt.Errorf("statelog: read %s's generation %d subject: %w",
-				spec.Name, gen, err)
-		}
-		if !held {
-			if gen >= through {
-				return out, nil
-			}
-			continue
-		}
-		_, payload, _, ok, err := log.At(ctx, seq)
+		rec, keeps, err := generationAt(ctx, d, spec, enc, log, gen)
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("statelog: read %s's generation %d record at "+
-				"sequence %d: %w", spec.Name, gen, seq, err)
-		case !ok:
-			continue
+			return nil, err
+		case !keeps || rec.seq == 0 && gen >= through:
+			return out, nil
+		case rec.payload != nil:
+			out[gen] = rec.writer
 		}
-		env, err := d.Envelope(payload)
-		if err != nil {
-			return nil, fmt.Errorf("statelog: decode %s's generation %d record at "+
-				"sequence %d: %w", spec.Name, gen, seq, err)
-		}
-		out[gen] = env.Writer
 	}
 	return out, nil
+}
+
+// openedGeneration is one generation record as the log holds it: seq is zero where its
+// subject holds nothing, and payload nil also where the trim took it between the reads.
+type openedGeneration struct {
+	seq     uint64
+	writer  string
+	payload []byte
+}
+
+// generationAt reads the record opening generation gen of domain d, and reports false
+// for a domain that keeps none.
+func generationAt(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
+	log StandingLog, gen uint32) (openedGeneration, bool, error) {
+
+	subject, keeps := enc.GenerationSubject(gen)
+	if !keeps {
+		return openedGeneration{}, false, nil
+	}
+	seq, held, err := log.LastSeq(ctx, wireSubject(spec.SubjectPrefix, subject))
+	if err != nil {
+		return openedGeneration{}, true, fmt.Errorf("statelog: read %s's generation %d subject: %w",
+			spec.Name, gen, err)
+	}
+	if !held {
+		return openedGeneration{}, true, nil
+	}
+	_, payload, _, ok, err := log.At(ctx, seq)
+	switch {
+	case err != nil:
+		return openedGeneration{}, true, fmt.Errorf("statelog: read %s's generation %d record at "+
+			"sequence %d: %w", spec.Name, gen, seq, err)
+	case !ok:
+		return openedGeneration{seq: seq}, true, nil
+	}
+	env, err := d.Envelope(payload)
+	if err != nil {
+		return openedGeneration{}, true, fmt.Errorf("statelog: decode %s's generation %d record at "+
+			"sequence %d: %w", spec.Name, gen, seq, err)
+	}
+	return openedGeneration{seq: seq, writer: env.Writer, payload: payload}, true, nil
+}
+
+// WeighedFrom is the furthest position that was known when domain d's log left
+// generation from, and the sequence of the record saying so; false where the log holds
+// no such record. It reads the generations after from through `through`, and past it
+// while there are any.
+//
+// THE LAST ONE THAT LEFT FROM, since a generation only an evicted node held is
+// abandoned: the next reanchor starts from the generation before it again. One that
+// left a later generation counted in another number space.
+func WeighedFrom(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
+	log StandingLog, from, through uint32) (weighed, opened uint64, found bool, err error) {
+
+	for gen := from + 1; gen > from && gen <= MaxGeneration; gen++ {
+		rec, keeps, err := generationAt(ctx, d, spec, enc, log, gen)
+		switch {
+		case err != nil:
+			return 0, 0, false, err
+		case !keeps || rec.seq == 0 && gen >= through:
+			return weighed, opened, found, nil
+		case rec.payload == nil:
+			continue
+		}
+		left, seq, err := enc.GenerationWeighed(rec.payload)
+		if err != nil {
+			return 0, 0, false, fmt.Errorf("statelog: decode what %s's generation %d record at "+
+				"sequence %d weighed: %w", spec.Name, gen, rec.seq, err)
+		}
+		if left == from {
+			weighed, opened, found = seq, rec.seq, true
+		}
+	}
+	return weighed, opened, found, nil
 }
 
 // OwnGeneration is the sequence of THIS node's own record opening generation
@@ -186,30 +253,9 @@ func GenerationOpeners(ctx context.Context, d Domain, spec StreamSpec, enc Gener
 func OwnGeneration(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
 	log StandingLog, gen uint32, nodeID string) (uint64, bool, error) {
 
-	subject, keeps := enc.GenerationSubject(gen)
-	if !keeps {
-		return 0, false, nil
+	rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+	if err != nil || rec.payload == nil {
+		return 0, false, err
 	}
-	seq, held, err := log.LastSeq(ctx, wireSubject(spec.SubjectPrefix, subject))
-	if err != nil {
-		return 0, false, fmt.Errorf("statelog: read %s's generation %d subject: %w",
-			spec.Name, gen, err)
-	}
-	if !held {
-		return 0, false, nil
-	}
-	_, payload, _, ok, err := log.At(ctx, seq)
-	switch {
-	case err != nil:
-		return 0, false, fmt.Errorf("statelog: read %s's generation %d record at "+
-			"sequence %d: %w", spec.Name, gen, seq, err)
-	case !ok:
-		return 0, false, nil
-	}
-	env, err := d.Envelope(payload)
-	if err != nil {
-		return 0, false, fmt.Errorf("statelog: decode %s's generation %d record at "+
-			"sequence %d: %w", spec.Name, gen, seq, err)
-	}
-	return seq, env.Writer == nodeID, nil
+	return rec.seq, rec.writer == nodeID, nil
 }

@@ -247,6 +247,12 @@ func (in ReanchorInputs) Lacking() error {
 		in.LacksSince.UTC().Format(time.RFC3339Nano))
 }
 
+// Weighed is the furthest any node was known to have got on the history this
+// transition leaves: this node's own position, or a peer's past it. The generation
+// record carries it. A node that comes back with rows past it holds records nobody
+// had when the operator decided ([WeighedFrom]).
+func (in ReanchorInputs) Weighed() uint64 { return max(in.Position, in.Highest) }
+
 // ReanchoredElsewhere is one other log a peer already re-anchored.
 type ReanchoredElsewhere struct {
 	// Stream is that log, and Peer who re-anchored it.
@@ -677,6 +683,10 @@ type GenerationEncoder interface {
 	// on, and false for a domain that keeps none: how a reader of the log
 	// learns which generations were opened, and by whom ([GenerationOpeners]).
 	GenerationSubject(gen uint32) (Subject, bool)
+
+	// GenerationWeighed reads back out of a record the generation its writer's
+	// rows were at and [ReanchorInputs.Weighed] there.
+	GenerationWeighed(payload []byte) (gen uint32, seq uint64, err error)
 }
 
 // ReanchorStream is the live log as the transition needs it: the append, the
@@ -991,7 +1001,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	d.Logger.WarnContext(ctx, "statelog_reanchored",
 		"domain", d.Domain.Name(), "generation", gen, "case", string(plan.Case),
 		"stream", in.Stream, "stream_created_at", in.StreamCreatedAt,
-		"cursor", plan.Cursor, "prev_last_seq_seen", in.Highest,
+		"cursor", plan.Cursor, "prev_last_seq_seen", in.Weighed(),
 		"discarded", discardedSeq(plan),
 		"detail", reanchoredDetail(plan.Case, in.ClaimsIdentity))
 	return plan, nil

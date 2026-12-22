@@ -33,3 +33,8 @@ func (GenerationRecord) GenerationRecord(statelog.GenerationFacts) (statelog.Gen
 func (GenerationRecord) GenerationSubject(uint32) (statelog.Subject, bool) {
 	return statelog.Subject{}, false
 }
+
+// GenerationWeighed is never asked, for the same reason.
+func (GenerationRecord) GenerationWeighed([]byte) (gen uint32, seq uint64, err error) {
+	return 0, 0, nil
+}

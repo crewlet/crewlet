@@ -125,8 +125,8 @@ const rebuiltRemedy = "bring back one that does, with its database: this node ca
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
 	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which that log lost"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
-	"names, or, where the peer has nothing to re-anchor, stop this node, move its replicated database aside " +
-	"and start it: it adopts the peer's. "
+	"names, or, where the peer has nothing to re-anchor or did so without knowing of these records, stop this " +
+	"node, move its replicated database aside and start it: it adopts the peer's. "
 
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.

@@ -201,11 +201,15 @@ type Eviction struct {
 
 // Generation is a reanchor's record.
 type Generation struct {
-	V           int       `json:"v"`
-	Generation  uint32    `json:"generation"`
-	By          string    `json:"by,omitempty"`
-	PrevHighest uint64    `json:"prev_highest,omitempty"`
-	StreamAt    time.Time `json:"stream_created_at"`
+	V          int       `json:"v"`
+	Generation uint32    `json:"generation"`
+	By         string    `json:"by,omitempty"`
+	StreamAt   time.Time `json:"stream_created_at"`
+
+	// From is the generation the writer's rows were at, and PrevHighest the furthest
+	// position any node had there ([statelog.ReanchorInputs.Weighed]).
+	From        uint32 `json:"from_generation"`
+	PrevHighest uint64 `json:"prev_highest"`
 }
 
 // DecodeMutation reads the typed payload for one record. The dispatch is on

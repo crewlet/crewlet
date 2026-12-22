@@ -1637,9 +1637,10 @@ type Generation struct {
 
 	By string `json:"by,omitempty"`
 
-	// PrevHighest is the highest sequence the fleet had seen on the OLD
-	// stream. Provenance only.
-	PrevHighest uint64 `json:"prev_highest,omitempty"`
+	// From is the generation the writer's rows were at, and PrevHighest the furthest
+	// position any node had there ([statelog.ReanchorInputs.Weighed]).
+	From        uint32 `json:"from_generation"`
+	PrevHighest uint64 `json:"prev_highest"`
 
 	// StreamCreatedAt is the new stream's own creation instant.
 	StreamCreatedAt time.Time `json:"stream_created_at"`
