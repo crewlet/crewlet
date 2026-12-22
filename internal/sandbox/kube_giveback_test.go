@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -31,6 +32,19 @@ func whileBroken(f *kubeFixture, verb, resource string, answer error) (repair fu
 	f.cluster.API().Core.(*fake.Clientset).PrependReactor(verb, resource,
 		func(k8stesting.Action) (bool, runtime.Object, error) { return !repaired.Load(), nil, answer })
 	return func() { repaired.Store(true) }
+}
+
+// whileStarting runs do as each pod starts, until the function it returns is
+// called.
+func whileStarting(f *kubeFixture, do func()) (repair func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.start = func(corev1.Pod, corev1.Secret) { do() }
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.start = nil
+	}
 }
 
 // assertGivenBack fails unless the one home waits, as its keep left it, for the
@@ -55,9 +69,9 @@ func assertGivenBack(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, box
 
 // A LAUNCH THAT ENDS IN ITS TAKE GIVES THE HOME BACK where what ended it says
 // nothing of the home: the launch cancelled, no pod made, or one made that owned
-// the claim by then. It ends with that error, goes on in no new box, and leaves
-// no pod; and the next launch has the home, UNDER ANOTHER TURN'S ID, which a
-// trigger delivered again always has.
+// the claim by then, up to its setup's first step. It ends with that error, goes
+// on in no new box, and leaves no pod; and the next launch has the home, UNDER
+// ANOTHER TURN'S ID, which a trigger delivered again always has.
 //
 // Mutation: delete the home, go on in a new box, or leave the taker's name, the
 // box's label or the pod's hold on the claim, and a row goes red.
@@ -67,75 +81,65 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 	busy := apierrors.NewInternalError(errors.New("failed calling webhook"))
 	for name, c := range map[string]struct {
 		// ends readies the cluster to end the launch of t2, whose context stop ends,
-		// and answers what repairs it, and a setup step of the launch's.
+		// and answers what repairs it; nil where reverts, which stops it as its
+		// runner brings the home's memory back ([sandbox.SetupReverter]).
 		ends func(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) (
-			repair func(), steps []sandbox.SetupStep)
-		cancelled bool
-		why       sandbox.Why
+			repair func())
+		cancelled, reverts bool
+		why                sandbox.Why
 	}{
 		"cancelled while the earlier pod goes": {cancelled: true, ends: func(t *testing.T, f *kubeFixture,
-			homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) (func(), []sandbox.SetupStep) {
+			homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) func() {
 
-			first, _, err := takeHome(t, homes, record, "t2")
+			first, _, err := takeHome(t, homes, record, "t0")
 			if err != nil {
-				t.Fatalf("the earlier launch's take: %v", err)
+				t.Fatalf("the earlier turn's take: %v", err)
 			}
 			f.cluster.SetPod(first.ID(), func(p *corev1.Pod) { p.Finalizers = []string{"test/held"} })
+			given := record
+			given.TakenBy = "t0"
+			if err := homes.GiveBack(t.Context(), given, first.ID()); err != nil {
+				t.Fatalf("the earlier turn's give-back: %v", err)
+			}
 			onceWatchedAgain(f, func(string) { stop() })
-			return func() { f.cluster.Release(first.ID()) }, nil
+			return func() { f.cluster.Release(first.ID()) }
 		}},
 		"cancelled while its own pod starts, the claim that pod's": {cancelled: true, ends: func(_ *testing.T,
-			f *kubeFixture, _ *sandbox.KubeHomes, _ sandbox.KeptBox, stop func()) (func(), []sandbox.SetupStep) {
-
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.start = func(corev1.Pod, corev1.Secret) { stop() }
-			return func() {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				f.start = nil
-			}, nil
+			f *kubeFixture, _ *sandbox.KubeHomes, _ sandbox.KeptBox, stop func()) func() {
+			return whileStarting(f, stop)
 		}},
-		"cancelled in its setup, the box made": {cancelled: true, ends: func(t *testing.T, _ *kubeFixture,
-			_ *sandbox.KubeHomes, _ sandbox.KeptBox, stop func()) (func(), []sandbox.SetupStep) {
-
-			began := filepath.Join(t.TempDir(), "began")
-			go func() {
-				for t.Context().Err() == nil {
-					if _, err := os.Stat(began); err == nil {
-						stop()
-						return
-					}
-					time.Sleep(5 * time.Millisecond) //fixedwait:liveness
-				}
-			}()
-			return func() {}, []sandbox.SetupStep{{Name: "long", EveryBox: true,
-				Commands: []string{"touch '" + began + "'; sleep 30"}}}
-		}},
+		"cancelled as its memory is brought back, the box made": {cancelled: true, reverts: true},
 		"no right to make a pod": {why: sandbox.WhyConfiguration, ends: func(_ *testing.T, f *kubeFixture,
-			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) (func(), []sandbox.SetupStep) {
-			return whileBroken(f, "create", "pods", forbidden), nil
+			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) func() {
+			return whileBroken(f, "create", "pods", forbidden)
 		}},
 		"no pod made past the wait": {why: sandbox.WhyProviderUnavailable, ends: func(_ *testing.T, f *kubeFixture,
-			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) (func(), []sandbox.SetupStep) {
-			return whileBroken(f, "create", "pods", busy), nil
+			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) func() {
+			return whileBroken(f, "create", "pods", busy)
 		}},
 		"no Secret made, the claim its pod's": {why: sandbox.WhyConfiguration, ends: func(_ *testing.T, f *kubeFixture,
-			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) (func(), []sandbox.SetupStep) {
-			return whileBroken(f, "create", "secrets", forbidden), nil
+			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) func() {
+			return whileBroken(f, "create", "secrets", forbidden)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newKeptKube(t)
 			homes := f.homes(t, "f1eet/node-1")
-			kept, record := keepOneFor(t, f, homes, "swe")
+			kept, record := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code",
+				MemoryLaunch: "m-1", BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
 			if !c.cancelled {
 				sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 2*time.Second, time.Hour, time.Second, time.Hour)
 			}
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
-			repair, steps := c.ends(t, f, homes, record, stop)
+			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+			repair := func() {}
+			if c.reverts {
+				node.RevertsSetup(t, "", stop)
+			} else {
+				repair = c.ends(t, f, homes, record, stop)
+			}
 			// THE CLAIM IS NOBODY'S BEFORE ANY POD GOES, or the collector deletes it.
 			f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "pods",
 				func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -146,8 +150,7 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 					}
 					return false, nil, nil
 				})
-			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
-			has, reason, err := node.TakeUnder(ctx, "t1", "t2", conversing("t2"), steps...)
+			has, reason, err := node.TakeUnder(ctx, "t1", "t2", conversing("t2"))
 			if has || err == nil || reason != "" {
 				t.Fatalf("the launch has the home %v (%q, %v); want it ended", has, reason, err)
 			}
@@ -167,6 +170,94 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 				t.Errorf("the record says the home went as %q once t3 took it, want taken", got)
 			}
 		})
+	}
+}
+
+// A HOME A SETUP BEGAN IN IS NOT GIVEN BACK, whatever ended the launch: it may
+// hold a credential the setup wrote. It is deleted with the launch's box, for a
+// setup of this launch's and for one an earlier launch of its turn, which took
+// the home before, may have begun.
+//
+// Mutation: give the home back once the setup began, or whoever took it before,
+// and a row goes red.
+func TestAHomeASetupBeganInIsNotGivenBack(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]func(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes,
+		record sandbox.KeptBox, stop func()) []sandbox.SetupStep{
+		"cancelled in its setup": func(t *testing.T, _ *kubeFixture, _ *sandbox.KubeHomes, _ sandbox.KeptBox,
+			stop func()) []sandbox.SetupStep {
+
+			began := filepath.Join(t.TempDir(), "began")
+			go func() {
+				for t.Context().Err() == nil {
+					if _, err := os.Stat(began); err == nil {
+						stop()
+						return
+					}
+					time.Sleep(5 * time.Millisecond) //fixedwait:liveness
+				}
+			}()
+			return []sandbox.SetupStep{{Name: "long", EveryBox: true,
+				Commands: []string{"touch '" + began + "'; sleep 30"}}}
+		},
+		"cancelled as its pod starts, an earlier launch of its turn having taken it": func(t *testing.T,
+			f *kubeFixture, homes *sandbox.KubeHomes, record sandbox.KeptBox, stop func()) []sandbox.SetupStep {
+
+			if _, _, err := takeHome(t, homes, record, "t2"); err != nil {
+				t.Fatalf("the earlier launch's take: %v", err)
+			}
+			whileStarting(f, stop)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, record := keepOneFor(t, f, homes, "swe")
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			steps := ends(t, f, homes, record, stop)
+			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+			has, reason, err := node.TakeUnder(ctx, "t1", "t2", conversing("t2"), steps...)
+			if ctx.Err() == nil {
+				t.Fatal("the launch was not cancelled in its take")
+			}
+			if has || err != nil || reason != executorkeep.BoxFailed {
+				t.Errorf("the launch has the home %v (%q, %v); want it without, failed", has, reason, err)
+			}
+			if pods, claims := f.cluster.Pods(), f.cluster.Claims(); len(pods) != 0 || len(claims) != 0 {
+				t.Errorf("the launch left pods %v and claims %v, want the home gone", pods, claims)
+			}
+			if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
+				t.Errorf("the record says the home went as %q, want taken", got)
+			}
+		})
+	}
+}
+
+// A HOME AN EARLIER LAUNCH OF THE TURN TOOK STAYS THE TURN'S where the cluster
+// does not say whether the take again landed: the launch ends, and gives back
+// nothing.
+//
+// Mutation: give it back, or go on in a new box, and this goes red.
+func TestAHomeTakenAgainUnansweredStaysItsTurns(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOneFor(t, f, homes, "swe")
+	if _, _, err := takeHome(t, homes, record, "t2"); err != nil {
+		t.Fatalf("the earlier launch's take: %v", err)
+	}
+	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 2*time.Second, time.Hour, time.Second, time.Hour)
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	repair := whileBroken(f, "get", "persistentvolumeclaims", apierrors.NewServiceUnavailable("restarting"))
+	if has, reason, err := node.TakeUnder(t.Context(), "t1", "t2", conversing("t2")); has || err == nil || reason != "" {
+		t.Errorf("the launch has the home %v (%q, %v); want it ended", has, reason, err)
+	}
+	repair()
+	if left := leftHome(t, f, homes); left.TakenBy != "t2" {
+		t.Errorf("the home is taken by %q, want t2 still", left.TakenBy)
 	}
 }
 

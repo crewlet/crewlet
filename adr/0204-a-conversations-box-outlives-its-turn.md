@@ -224,11 +224,15 @@ not known, or a setup step failed in it. A take that ends on anything else (its
 launch cancelled, a pod the engine may not make, an API server away past the
 wait) says nothing of the home, and a new box would need what failed, so the
 launch ends with that error and gives the home back, for a later turn to take:
-its trigger, delivered again, runs under a new turn id. The claim is nobody's
-before the pod goes, or the collector deletes it with the pod, and only a claim
-still this take's is written. A give-back that fails deletes nothing and is
-logged. The home stays its taker's: that turn launched again has it, and it goes
-as a claim left behind, or with a pod that still owns it.
+its trigger, delivered again, runs under a new turn id. **Only until the setup
+begins**: from its first step on, the home may hold a credential the setup
+wrote, so a launch ended there has it deleted, whatever ended it. So does one
+whose turn had taken the home in an earlier launch, whose setup may have begun.
+The claim is nobody's before the pod goes, or the collector deletes it with the
+pod, and only a claim still this take's is written. A give-back that fails
+deletes nothing and is logged. The home stays its taker's: that turn launched
+again has it, and it goes as a claim left behind, or with a pod that still owns
+it.
 
 **The take reads the box's state, never what its keep left.** A reboot or a
 daemon restart between turns leaves the box stopped, and a runtime may lose or

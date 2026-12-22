@@ -649,7 +649,7 @@ func TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt(t *testing.T) {
 			old, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code",
 				MemoryLaunch: tc.record, BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
 			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
-			node.RevertsSetup(t, "m-1")
+			node.RevertsSetup(t, "m-1", nil)
 			made := podsMade(f)
 			uses.down.Store(tc.away)
 			uses.reads.Store(0)

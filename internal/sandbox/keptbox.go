@@ -1075,12 +1075,18 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			"error", heldErr.Error())
 		return keptTake{err: heldErr}
 	}
+	// GIVEN BACK ONLY UNTIL A SETUP BEGINS IN IT: from then on it may hold a
+	// credential the setup wrote. An earlier launch of the turn, which took it
+	// already, may have begun its own.
+	returns := own != nil && r.TakenBy == ""
 	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
 	taken := r
 	taken.TakenBy = req.Turn.TurnID
 	switch {
-	case own != nil && unasked(ctx, err):
+	case returns && unasked(ctx, err):
 		return giveBack(ctx, own, taken, "", err) // ITS WRITE MAY HAVE LANDED
+	case own != nil && unasked(ctx, err): // ITS TURN'S STILL, for the turn's next launch or the sweep
+		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left again: %w", err)}
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error())
@@ -1112,16 +1118,19 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, m, r, loss)
 		return keptTake{reason: loss}
 	}
-	if own != nil && err != nil {
+	if returns && err != nil {
 		return giveBack(ctx, own, taken, "", err)
 	}
 	var runner Runner
 	var reverted SetupReverted
 	if err == nil {
-		runner, reverted, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
+		runner, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, r.MemoryLaunch)
 	}
-	if own != nil && unasked(ctx, err) {
+	if returns && unasked(ctx, err) {
 		return giveBack(ctx, own, taken, box.ID(), err)
+	}
+	if err == nil {
+		err = setUpTaken(ctx, box, slices.Concat(steps, rest[prefix:]), req.Spec.Env)
 	}
 	if err != nil && box != nil {
 		r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
@@ -1185,15 +1194,16 @@ func (c *Coordinator) unrecorded(ctx context.Context, m *Manager, ended time.Tim
 	return executorkeep.BoxUnkept
 }
 
-// readyTaken readies box, kept or restored from its seal, for a next turn's
-// launch: its harness's shared memory brought back to the setup of the last
-// launch in it, whose record's digest from is ([SetupReverter]), FIRST, so the
-// steps then run again over what a new box's would. It answers the launch's
-// runner and the scopes the revert could not bring back; [ErrSetupUnknown] is a box not to be
-// taken.
-func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox, from string,
-	steps []SetupStep) (Runner, SetupReverted, error) {
-	runner, err := m.RunnerFor(req.Spec.Harness)
+// revertTaken brings the shared memory of harness in box, kept or restored from
+// its seal, back to the setup of the last launch in it, whose record's digest
+// from is ([SetupReverter]), BEFORE [setUpTaken], so the steps run again over
+// what a new box's would. It answers the launch's runner and the scopes it could
+// not bring back; [ErrSetupUnknown] is a box not to be taken. It writes nothing
+// of the launch's own.
+func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, from string) (
+	Runner, SetupReverted, error) {
+
+	runner, err := m.RunnerFor(harness)
 	if err != nil {
 		return nil, SetupReverted{}, err
 	}
@@ -1203,9 +1213,15 @@ func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox,
 			return nil, SetupReverted{}, err
 		}
 	}
+	return runner, reverted, nil
+}
+
+// setUpTaken runs a next turn's setup steps in box, the launch's credentials
+// among them, once [revertTaken] has it back at its last setup.
+func setUpTaken(ctx context.Context, box Sandbox, steps []SetupStep, env map[string]string) error {
 	stop := keepProvisioning(ctx, box)
 	defer stop()
-	return runner, reverted, ApplySetup(ctx, box, steps, req.Spec.Env)
+	return ApplySetup(ctx, box, steps, env)
 }
 
 // SetupReverter is a runner that brings a box a next turn takes, kept or
