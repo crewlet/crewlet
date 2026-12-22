@@ -572,20 +572,7 @@ func (r *retention) tick(ctx context.Context) {
 // a log whose evictions or clock could not be read forgets nobody. Operator
 // acknowledgements are never forgotten. A failed forget is retried next tick.
 func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
-	var logs []logEvictions
-	for _, running := range r.state.running() {
-		if !running.domain.ClaimsIdentity() {
-			continue
-		}
-		tombs, read := r.tombstones(ctx, running, running.runner.Committed().Generation)
-		clock, err := readLog(ctx, r.logClockOf(running))
-		if err != nil && ctx.Err() == nil {
-			log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(),
-				"err", err, "detail", "no backup point is forgotten until it reads")
-		}
-		logs = append(logs, logEvictions{tombs: tombs, read: read, clock: clock})
-	}
-	for _, point := range evictedPoints(logs, shared.backups) {
+	for _, point := range evictedPoints(shared.gone, shared.backups) {
 		if err := r.fleet.ForgetBackupPoint(ctx, point.Owner); err != nil {
 			log.WarnContext(ctx, "retention_backup_point_unforgotten",
 				"node", point.Owner, "err", err)
@@ -596,41 +583,41 @@ func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
 	}
 }
 
-// logEvictions is one identity-claiming log's evictions as this node applied
-// them, whether they could be read at all, and the log's clock, which ages
-// them.
-type logEvictions struct {
-	tombs []statelog.Tombstone
-	read  bool
-	clock coord.LogReading
-}
-
-// evictedPoints is the backup points [retention.forgetEvicted] forgets: every
-// node's whose owner a tombstone older than [statelog.EvictionFenceWindow], on
-// its log's clock, uncounts on EVERY log in logs — one entry per log that
-// counts nodes — and none at all when a log's evictions were not read or no
-// log counts nodes. A log whose clock was not read uncounts nobody. An
-// operator acknowledgement is never a node's, whatever a node is called.
-func evictedPoints(logs []logEvictions, points []coord.BackupPoint) []coord.BackupPoint {
-	if len(logs) == 0 {
-		return nil
-	}
-	uncounted := map[string]int{}
-	for _, l := range logs {
-		if !l.read {
+// evictions is every registered log's that carries them, as this node applied them,
+// each with its clock, read only where there is a tombstone to age; none at all where
+// this node does not run one of them.
+func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
+	var logs []statelog.LogEvictions
+	for _, domain := range registeredDomains() {
+		if !domain.ClaimsIdentity() {
+			continue
+		}
+		running := r.state.Domain(domain.Name())
+		if running == nil {
 			return nil
 		}
-		seen := map[string]bool{}
-		for _, tomb := range l.tombs {
-			if l.clock.Passed(tomb.At, statelog.EvictionFenceWindow) && !seen[tomb.NodeID] {
-				seen[tomb.NodeID] = true
-				uncounted[tomb.NodeID]++
+		on := statelog.LogEvictions{}
+		on.Tombstones, on.Read = r.tombstones(ctx, running, running.runner.Committed().Generation)
+		if len(on.Tombstones) > 0 {
+			var err error
+			if on.Clock, err = readLog(ctx, r.logClockOf(running)); err != nil && ctx.Err() == nil {
+				log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(), "err", err,
+					"detail", "no evicted node leaves the vectors' and the usage days' counted set, and no "+
+						"backup point is forgotten, until it reads")
 			}
 		}
+		logs = append(logs, on)
 	}
+	return logs
+}
+
+// evictedPoints is the backup points [retention.forgetEvicted] forgets: those of the
+// nodes evicted from every log ([statelog.EvictedFromAll]). An operator acknowledgement is never
+// a node's, whatever a node is called.
+func evictedPoints(gone map[string]bool, points []coord.BackupPoint) []coord.BackupPoint {
 	var out []coord.BackupPoint
 	for _, point := range points {
-		if point.Owner != coord.OperatorBackupOwner && uncounted[point.Owner] == len(logs) {
+		if point.Owner != coord.OperatorBackupOwner && gone[point.Owner] {
 			out = append(out, point)
 		}
 	}
@@ -725,7 +712,7 @@ func (r *retention) floorSubjects() []floorSubject {
 		if l.runner == nil {
 			continue
 		}
-		out = append(out, floorSubject{domain: l.domain.Name(),
+		out = append(out, floorSubject{domain: l.domain,
 			generation: l.runner.Committed().Generation})
 	}
 	return out
@@ -752,6 +739,11 @@ type fleetInputs struct {
 	// on the floor it publishes.
 	holders        []statelog.Presence
 	holdersUnknown string
+
+	// gone is every node evicted from every log that carries evictions
+	// ([statelog.EvictedFromAll]): whom the logs that carry none stop counting,
+	// and whose backup point is forgotten.
+	gone map[string]bool
 }
 
 // read fetches the fleet-wide half of the inputs.
@@ -817,16 +809,21 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 			in.holdersUnknown = fmt.Sprintf("the live data nodes could not be listed (%v)", err)
 		}
 	}
+	in.gone = statelog.EvictedFromAll(r.evictions(ctx))
 	return in, nil
 }
 
 // counted is who the trim counts on one log: the positions register's rows
 // naming it, every live data node, less the log's own tombstones past their
-// window on its clock ([statelog.CountedSet]).
+// window on its clock ([statelog.CountedSet]); on a log that carries none, less the
+// nodes every log that does has let go.
 func (shared fleetInputs) counted(running *runningLog, clock coord.LogReading,
 	tombs []statelog.Tombstone) []statelog.NodePosition {
-	return statelog.CountedSet(clock, reportedPositions(shared.positions, running.domain.Name()),
-		shared.holders, tombs)
+	reported := reportedPositions(shared.positions, running.domain.Name())
+	if !running.domain.ClaimsIdentity() {
+		return statelog.CountedLess(reported, shared.holders, shared.gone)
+	}
+	return statelog.CountedSet(clock, reported, shared.holders, tombs)
 }
 
 // domain evaluates and applies one log's trim, and answers the floor the
@@ -874,6 +871,9 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		HoldsReadable:   true,
 		BackupMaxAge:    r.cfg.BackupMaxAge(),
 		HoldStale:       statelog.TrimHoldStale,
+		EachOwn:         !running.domain.ClaimsIdentity(),
+		LogEnd:          stats.LastSeq,
+		StreamCreatedAt: stats.CreatedAt,
 	}
 	// AN UNREAD LOG'S TOMBSTONES ARE NONE HERE, which is the conservative
 	// direction for the trim: a node it could not establish was gone stays
@@ -891,7 +891,8 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 
 	decision := statelog.Trim(in.Terms())
 	r.gauges(name, statelog.ReservationOf(running.domain), stats, decision, shared)
-	first, err := r.apply(ctx, running.log, name, generation, decision, stats.FirstSeq, shared)
+	first, err := r.apply(ctx, running.log, running.domain, generation, decision,
+		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, shared)
 	if err != nil {
 		return statelog.Position{}, err
 	}
@@ -1054,46 +1055,52 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 // licensed, and one it did not count catches up by replay, refusing reads as
 // `behind` meanwhile ([statelog.FloorReplaying]). It answers the log's first
 // surviving sequence, the floor [retention.sweepAnchors] removes below.
-func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, name string,
-	generation uint32, decision statelog.TrimDecision, first uint64, shared fleetInputs) (uint64, error) {
+func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, domain statelog.Domain,
+	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, shared fleetInputs) (uint64, error) {
 
-	if err := r.publish(ctx, name, generation, decision, first, shared); err != nil {
+	if err := r.publish(ctx, domain, generation, decision, ends, shared); err != nil {
 		return 0, err
 	}
-	if decision.Blocked() || decision.To <= first {
-		return first, nil
+	if decision.Blocked() || decision.To <= ends.First {
+		return ends.First, nil
 	}
 	if err := stream.Purge(ctx, decision.To); err != nil {
 		return 0, fmt.Errorf("purge below %d: %w", decision.To, err)
 	}
-	log.InfoContext(ctx, "retention_trimmed", "domain", name,
-		"trim_to", decision.To, "was", first, "generation", generation)
+	log.InfoContext(ctx, "retention_trimmed", "domain", domain.Name(),
+		"trim_to", decision.To, "was", ends.First, "generation", generation)
 	return decision.To, nil
 }
 
-// nextFloor is the [coord.TrimFloor.Floor] a tick publishes: the previous row's
-// floor carried forward, raised by what this tick licenses and what the stream
-// has already lost. It never moves down, though a tick's conclusion does (zero
-// when blocked, a readmitted or restored node's position): records already
-// removed are gone, so a floor following it down would tell that node it holds
-// everything that may be missing, the vacuous comparand [stateLog.trimFloor]
-// once was. A row from a HIGHER generation refuses: publishing over a sequence
-// space the fleet has left would put a floor nobody on the live generation can
-// read where theirs was ([floorFor]); nothing published means nothing purged. A
-// LOWER generation's row is not carried: its sequences name a dead number space.
-func nextFloor(previous coord.TrimFloor, had bool, generation uint32, to, first uint64) (uint64, error) {
-	floor := max(to, first)
+// nextFloor is the [coord.TrimFloor.Floor] a tick publishes, and the generation it
+// publishes it at: the previous row's floor, raised to what this tick licenses and
+// to the log's own first sequence. Never lowered: what was removed is gone, and a
+// lower floor would tell a node that lacks it that it holds everything.
+//
+// A LOWER generation's row is not carried: its sequences name a dead number space. A
+// HIGHER one's refuses: publishing over it would put a floor nobody on the live
+// generation can read where theirs was ([floorFor]). But on a log each node
+// re-anchors for itself (eachOwn) a higher row is carried, at its generation, unless
+// it stands past the log's end: that one is from before the log came back shorter,
+// whichever node's generation it has, and no node would ever reach it. One past the
+// end is not: a log purged empty begins there.
+func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, to uint64, ends statelog.LogEnds) (
+	floor uint64, at uint32, err error) {
+
+	floor = max(to, ends.First)
 	switch {
 	case !had || previous.Generation < generation:
-	case previous.Generation > generation:
-		return 0, fmt.Errorf("the published floor for %s is at generation %d and "+
+	case eachOwn && previous.Floor > ends.Last+1:
+		return floor, previous.Generation, nil
+	case previous.Generation > generation && !eachOwn:
+		return 0, 0, fmt.Errorf("the published floor for %s is at generation %d and "+
 			"this node is on %d — its positions name a sequence space the fleet "+
 			"has left, so it neither publishes over that floor nor purges",
 			previous.Domain, previous.Generation, generation)
 	default:
-		floor = max(floor, previous.Floor)
+		return max(floor, previous.Floor), previous.Generation, nil
 	}
-	return floor, nil
+	return floor, generation, nil
 }
 
 // publish writes what this tick concluded.
@@ -1105,17 +1112,18 @@ func nextFloor(previous coord.TrimFloor, had bool, generation uint32, to, first 
 // the `min_age` window, would never be reached on a fleet whose lease moved
 // even once a week, which is the bug the field exists to close. The floor is
 // the other, and it is carried for the reason [nextFloor] gives.
-func (r *retention) publish(ctx context.Context, name string, generation uint32,
-	decision statelog.TrimDecision, first uint64, shared fleetInputs) error {
+func (r *retention) publish(ctx context.Context, domain statelog.Domain, generation uint32,
+	decision statelog.TrimDecision, ends statelog.LogEnds, shared fleetInputs) error {
 
+	name := domain.Name()
 	previous, had := shared.previous[name]
-	floor, err := nextFloor(previous, had, generation, decision.To, first)
+	floor, at, err := nextFloor(previous, had, !domain.ClaimsIdentity(), generation, decision.To, ends)
 	if err != nil {
 		return err
 	}
 	row := coord.TrimFloor{
 		Domain:     name,
-		Generation: generation,
+		Generation: at,
 		TrimTo:     decision.To,
 		Floor:      floor,
 		BlockedBy:  string(decision.BlockedBy),
@@ -1219,6 +1227,7 @@ func reportedPositions(rows []coord.NodePositions, domain string) []statelog.Nod
 		}
 		out = append(out, statelog.NodePosition{
 			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq,
+			StreamCreatedAt: at.StreamCreatedAt, LogDiverged: at.LogDiverged,
 			SnapshotSeq: at.SnapshotSeq, RecordVersion: at.RecordVersion,
 			// FROM THE INSTANT RATHER THAN THE SEQUENCE. A snapshot
 			// taken while a domain's log was still empty covers it

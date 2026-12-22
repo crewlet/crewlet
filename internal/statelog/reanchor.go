@@ -87,6 +87,10 @@ func confirms(typed string, instant time.Time) bool {
 // ReanchorInputs is everything the guards read, and the one stream they were
 // read from.
 type ReanchorInputs struct {
+	// Node is this node's id, for a refusal that has it evict itself
+	// ([ReanchorInputs.Splitting]).
+	Node string
+
 	// Stream is the log the operator named, the one these facts were read
 	// from. No guard reads it; the log lines carry it so a high-water mark
 	// has a stream to be read against.
@@ -159,6 +163,12 @@ type ReanchorInputs struct {
 	// would refuse every reanchor for ever ([ReanchorInputs.Abandoned]).
 	ReanchoredPeers []string
 
+	// Elsewhere is every OTHER log a live peer re-anchored past this node's rows.
+	// ANY refuses, force or no force: this node adopts that peer's database
+	// whole, which a generation only it holds of this log would prevent, and the
+	// peer could not adopt this node's either.
+	Elsewhere []ReanchoredElsewhere
+
 	// Position is this node's committed sequence at the OLD generation,
 	// and Highest the highest any peer published at that generation ON THE
 	// SAME STREAM (the one these rows are keyed to, or any when unkeyed),
@@ -198,6 +208,77 @@ type ReanchorInputs struct {
 	// decides whether the two fleet guards apply ([PermitReanchor]).
 	// [Reanchor] takes it from the domain, never its caller.
 	ClaimsIdentity bool
+}
+
+// ReanchoredElsewhere is one other log a peer already re-anchored.
+type ReanchoredElsewhere struct {
+	// Stream is that log, and Peer who re-anchored it.
+	Stream string
+	Peer   string
+
+	// Needs is whether Peer's rows hold what the log being re-anchored lost, so
+	// that it has to be re-anchored there as well. Where they don't, the verb
+	// refuses on Peer too: that log goes on from its own records.
+	Needs bool
+
+	// Behind is whether this node stands past Peer's rows of a log as well, by its
+	// own reanchor or an adopted one, so that neither can adopt from the other any
+	// more.
+	Behind bool
+}
+
+// Splitting is the refusal of a reanchor while a peer already re-anchored another
+// log, nil where none did: the split it would make, then what to do instead, by
+// whether that peer has this log to re-anchor.
+func (in ReanchorInputs) Splitting() error {
+	if !in.ClaimsIdentity || len(in.Elsewhere) == 0 {
+		return nil
+	}
+	stream, first := in.Stream, in.Elsewhere[0]
+	logs := make([]words.Said, 0, len(in.Elsewhere))
+	for _, e := range in.Elsewhere {
+		if e.Peer == first.Peer {
+			logs = append(logs, words.Said(e.Stream))
+		}
+	}
+	instead := fmt.Sprintf("Re-anchor %s on %s too, with `-force` if it refuses because this node reaches "+
+		"further, which gives up what only this node holds. This node then adopts its snapshot by itself",
+		stream, first.Peer)
+	if !first.Needs {
+		instead = fmt.Sprintf("%s's rows end within %s, so there's nothing to re-anchor there: that log "+
+			"goes on from its own records. To give up what only this node holds past them, stop this node, "+
+			"move its replicated database aside and start it, and it adopts %s's snapshot", first.Peer, stream, first.Peer)
+	}
+	gone := fmt.Sprintf("If %s is gone for good, evict it (`crewlet retention evict %s -confirm %s`) before you "+
+		"re-run", first.Peer, first.Peer, first.Peer)
+	keyed := IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero())
+	if keyed == StreamRecreated {
+		// The eviction would be refused too ([Publisher.checkIdentity]).
+		gone = "If no live node holds that generation, " + rebuiltRemedy
+	}
+	if first.Behind {
+		// Each was told to go on at the other, and neither could adopt. THE ONE
+		// GIVEN UP EVICTS ITSELF, before it stops: it stands on the stream of the
+		// log it re-anchored, where the other's rows can be keyed to a deleted
+		// one, and then the other's eviction is refused ([Publisher.checkIdentity]).
+		instead = fmt.Sprintf("This node stands past %s's rows of another log as well, so neither can adopt from "+
+			"the other any more. One of the two has to be evicted, and what only its rows hold is given up. To go "+
+			"on with %s's rows, evict this node here (`crewlet retention evict %s -confirm %s -force`), stop it "+
+			"and, if %s's rows reach past %s, re-anchor that log there; once every log is re-anchored there, evict "+
+			"this node there as well", first.Peer, first.Peer, in.Node, in.Node,
+			first.Peer, stream)
+		onward := fmt.Sprintf("To go on with this node's, evict %s on %s the same way, stop it and re-run, "+
+			"then evict it here as well", first.Peer, first.Peer)
+		if keyed == StreamRecreated {
+			gone = onward + ". " + gone
+		} else {
+			gone = fmt.Sprintf("%s. If it no longer starts, evict it here (`crewlet retention evict %s -confirm %s`)",
+				onward, first.Peer, first.Peer)
+		}
+	}
+	return refuseReanchor("%s already re-anchored %s past this node's rows. A snapshot is adopted whole, so "+
+		"once each of two nodes has re-anchored a log, neither can adopt from the other. %s. %s", first.Peer,
+		words.And(logs), instead, gone)
 }
 
 // ReanchorCase is which of the three things that can happen to a log under a
@@ -429,6 +510,9 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 			"of the lost history, and the identity claim would be violated "+
 			"silently and for ever, with no log left to reconcile the two from. "+
 			"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
+	}
+	if refusal := in.Splitting(); refusal != nil {
+		return ReanchorPlan{}, refusal
 	}
 	if in.ClaimsIdentity && !guard.Force {
 		if !in.RegisterReadable {

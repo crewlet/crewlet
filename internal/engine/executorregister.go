@@ -61,7 +61,7 @@ func executorRegistrations() []registration {
 			}
 			fence := executordomain.NewFence(s.estate().Reader(), s.nodeID)
 			name := executordomain.Domain{}.Name()
-			fence.Floor = s.floorOf(name)
+			fence.Floor = s.floorOf(executordomain.Domain{})
 			fence.Ends = s.logEndsOf(name, appendTo, runner)
 			fence.Committed = runner.Committed
 			return writeSeams{Rows: rows, Fence: fence,

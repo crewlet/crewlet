@@ -269,6 +269,75 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	}
 }
 
+// A REANCHOR THAT WOULD SPLIT THE FLEET IS REFUSED, FORCED OR NOT, and says what to
+// do instead by whether the peer has this log to re-anchor.
+//
+// Mutation: let the force flag waive it, or advise the same either way.
+func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
+	t.Parallel()
+	restored := func(elsewhere ...statelog.ReanchoredElsewhere) statelog.ReanchorInputs {
+		in := reanchorInputs()
+		in.KeyedTo = reanchorCreated
+		in.FirstSeq, in.LastSeq, in.Elsewhere = 1, in.Position-50, elsewhere
+		return in
+	}
+	force := confirmed()
+	force.Force, force.Discard = true, true
+	says := func(in statelog.ReanchorInputs) string {
+		t.Helper()
+		_, err := statelog.PermitReanchor(in, force)
+		said, told := statelog.Tell(err)
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !told {
+			t.Fatalf("a forced reanchor beside a peer's = %v, want it refused", err)
+		}
+		return said
+	}
+	needs := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true},
+		statelog.ReanchoredElsewhere{Stream: "THIRD", Peer: "node-2", Needs: true}))
+	for _, want := range []string{"node-2 already re-anchored OTHER and THIRD", "Re-anchor " + probeStream + " on node-2 too",
+		"with `-force`", "`crewlet retention evict node-2 -confirm node-2`"} {
+		if !strings.Contains(needs, want) {
+			t.Errorf("the refusal %q doesn't say %q", needs, want)
+		}
+	}
+	within := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"}))
+	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, "move its replicated database aside") ||
+		strings.Contains(within, "-force") {
+		t.Errorf("where the peer's rows end within the log the refusal says %q, want this node's rows given up", within)
+	}
+	// ROWS KEYED TO A DELETED STREAM cannot evict the peer.
+	rebuilt := reanchorInputs()
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-2", Needs: true}}
+	if said := says(rebuilt); strings.Contains(said, "retention evict") || !strings.Contains(said, "bring back one that does") {
+		t.Errorf("over a rebuilt log the refusal says %q, want no eviction", said)
+	}
+	// WHERE THIS NODE RE-ANCHORED ONE PAST THE PEER TOO, sending it to the peer would
+	// send it round: the peer refuses in the same words, and neither can adopt.
+	both := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Behind: true}
+	// The one given up EVICTS ITSELF: over a rebuilt log the other one can't.
+	const itself = "evict this node here (`crewlet retention evict node-1 -confirm node-1 -force`)"
+	const peerItself, peerHere = "evict node-2 on node-2 the same way", "`crewlet retention evict node-2 -confirm node-2`"
+	split := restored(both)
+	split.Node = "node-1"
+	if said := says(split); !strings.Contains(said, "neither can adopt from the other any more") ||
+		!strings.Contains(said, itself) || !strings.Contains(said, peerItself) || !strings.Contains(said, peerHere) ||
+		!strings.Contains(said, "what only its rows hold is given up") || strings.Contains(said, "adopts its snapshot") {
+		t.Errorf("where each re-anchored a log the refusal says %q, want one of the two evicted, on itself", said)
+	}
+	rebuilt.Elsewhere, rebuilt.Node = []statelog.ReanchoredElsewhere{both}, "node-1"
+	if said := says(rebuilt); !strings.Contains(said, itself) || !strings.Contains(said, peerItself) || strings.Contains(said, peerHere) {
+		t.Errorf("and over a rebuilt log %q, want no eviction of the peer from here", said)
+	}
+	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
+	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})
+	own.ClaimsIdentity = false
+	for name, in := range map[string]statelog.ReanchorInputs{"a log each node keeps": own, "no peer": restored()} {
+		if _, err := statelog.PermitReanchor(in, force); err != nil {
+			t.Errorf("%s: %v, want it permitted", name, err)
+		}
+	}
+}
+
 // A DOMAIN THAT CLAIMS NO IDENTITY IS NOT HELD TO THE FLEET GUARDS.
 //
 // Both guards protect the claim that two nodes at one checkpoint hold the same

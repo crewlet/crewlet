@@ -1003,7 +1003,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
-	if recorded.at != at || consumed.IsZero() || !SameRecord(recorded.consumed, consumed) {
+	if !recorded.about(at, consumed) {
 		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
 	}
 	r.mu.Lock()
@@ -1085,10 +1085,20 @@ func compareCheckpoint(ctx context.Context, log CheckpointLog, at Position,
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's ends to verify the "+
 			"record at the checkpoint %s: %w", at.Stream, at, err)
 	}
+	return compareRecord(ctx, log, at, consumed, LogEnds{First: first, Last: last})
+}
+
+// compareRecord is [compareCheckpoint] over ends the caller already read.
+func compareRecord(ctx context.Context, log LogReader, at Position, consumed time.Time,
+	ends LogEnds) (checkpointCheck, time.Time, error) {
+
+	if at.Seq == 0 || consumed.IsZero() {
+		return checkpointSettled, time.Time{}, nil
+	}
 	switch {
-	case pastEnd(at.Seq, last):
+	case pastEnd(at.Seq, ends.Last):
 		return checkpointUnreached, time.Time{}, nil
-	case at.Seq < first:
+	case at.Seq < ends.First:
 		return checkpointSettled, time.Time{}, nil
 	}
 	_, _, held, ok, err := log.At(ctx, at.Seq)
@@ -1287,7 +1297,14 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, failures{} })
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = waits, "", failures{} })
+}
+
+// SnapshotKeptOut records that this node asked for no snapshot, since one replaces
+// every row and only an operator can give up kept ([RowsTheLogLost]).
+func (r *Runner) SnapshotKeptOut(kept []LostRows) {
+	said := LostRowsSaid(kept)
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = StopUndecided, said, failures{} })
 }
 
 // SnapshotUnasked records an ask that failed before anybody answered it, so it
@@ -1304,8 +1321,8 @@ func (r *Runner) SnapshotUnasked() {
 func (r *Runner) SnapshotFound() {
 	r.updatePassed(func(p *passedGeneration) {
 		p.unasked = failures{}
-		if p.waits == StopNoDonor {
-			p.waits = ""
+		if p.waits == StopNoDonor || p.waits == StopUndecided {
+			p.waits, p.kept = "", ""
 		}
 	})
 }
