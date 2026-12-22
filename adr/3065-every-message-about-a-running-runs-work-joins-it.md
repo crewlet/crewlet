@@ -155,7 +155,7 @@
 
 1. An answer a parked run waits for, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), is that run's and offered to no other.
 2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run takes nothing.
-3. The run whose box made the commit a check failed on. The boxes are asked only where the answer could change which run is told.
+3. The run whose box made the commit a check failed on. A box made it, did not, or could not be asked, and only the first decides: where none says so, or two do, the next in this order has it. The boxes are asked only where the answer could change which run is told, and for ten seconds at most.
 4. The runs charged to its work item.
 5. The runs that read or wrote where it was written. Here and in 4, a run that works takes what one that waits does not.
 

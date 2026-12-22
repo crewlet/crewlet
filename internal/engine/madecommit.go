@@ -24,10 +24,11 @@ const findMakerTimeout = 10 * time.Second
 // change whose it is: never for a run's own conversation, nor for the only run,
 // already related.
 //
-// ONE MAKER OR NONE: where two boxes made it, or one asked did not answer, its
-// maker is not known, and ev is the next closest run's or a turn of its own. A run with no
-// box to read is not asked: one parked keeps its box paused, and a reader
-// resumes nothing.
+// A BOX MADE IT, DID NOT, OR COULD NOT BE ASKED ([Engine.boxMade]), and only the
+// first decides: one that made it is the maker whatever another failed to say,
+// since a box that fetched the commit says it did not. Where none says so, or two
+// do, ev is the next closest run's or a turn of its own, within
+// [findMakerTimeout].
 func (e *Engine) findMaker(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
 	memo *routeMemo, work map[string]runWork) {
 
@@ -55,7 +56,7 @@ func (e *Engine) findMaker(ctx context.Context, handle string, runs []sandbox.Pe
 }
 
 // makerOf is the turn of the one run of runs whose box made commit, "" where
-// none did or it cannot be told.
+// none says it did or two do.
 func (e *Engine) makerOf(ctx context.Context, handle string, runs []sandbox.PendingRun, commit string) string {
 	ctx, cancel := context.WithTimeout(ctx, findMakerTimeout)
 	defer cancel()
@@ -68,12 +69,6 @@ func (e *Engine) makerOf(ctx context.Context, handle string, runs []sandbox.Pend
 		asking.Go(func() { made[i], errs[i] = e.boxMade(ctx, run, commit) })
 	}
 	asking.Wait()
-	if err := errors.Join(errs...); err != nil {
-		log.InfoContext(ctx, "seat_commit_maker_unknown", "seat", handle, "commit", commit, "error", err.Error(),
-			"detail", "a check failed on a commit and a run's box could not be asked whether it made it; "+
-				"the event goes to the next closest run, or runs as a turn of its own")
-		return ""
-	}
 	maker := ""
 	for i, run := range runs {
 		switch {
@@ -83,11 +78,17 @@ func (e *Engine) makerOf(ctx context.Context, handle string, runs []sandbox.Pend
 			maker = run.TurnID
 		}
 	}
+	if err := errors.Join(errs...); err != nil && maker == "" {
+		log.InfoContext(ctx, "seat_commit_maker_unknown", "seat", handle, "commit", commit, "error", err.Error(),
+			"detail", "a check failed on a commit and a run's box could not be asked whether it made it; "+
+				"the event goes to the next closest run, or runs as a turn of its own")
+	}
 	return maker
 }
 
-// boxMade reports whether run's box made commit, false for a box that is gone or
-// paused. A box on another node's host is that node's alone to touch.
+// boxMade reports whether run's box made commit, an error where it could not be
+// asked: gone, paused (a reader resumes nothing), silent, or on another node's
+// host, which is that node's alone to touch.
 func (e *Engine) boxMade(ctx context.Context, run sandbox.PendingRun, commit string) (bool, error) {
 	rt := e.sandbox.Load()
 	if rt == nil || rt.coordinator.Manager() == nil {
@@ -97,10 +98,7 @@ func (e *Engine) boxMade(ctx context.Context, run sandbox.PendingRun, commit str
 		return false, fmt.Errorf("engine: the box of run %s is on node %s's host", run.TurnID, run.LaunchNode)
 	}
 	box, _, err := rt.coordinator.Manager().Attach(ctx, sandbox.Placement(run.Placement), run.SandboxID, run.Harness)
-	switch {
-	case errors.Is(err, sandbox.ErrBoxGone), errors.Is(err, sandbox.ErrBoxPaused):
-		return false, nil
-	case err != nil:
+	if err != nil {
 		return false, fmt.Errorf("engine: reach the box of run %s: %w", run.TurnID, err)
 	}
 	made, err := sandbox.MadeCommit(ctx, box, commit)

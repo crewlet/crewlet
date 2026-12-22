@@ -3671,11 +3671,13 @@ commit.** GitHub's and GitLab's name nothing else of the run's, so the engine
 asks the boxes of the seat's working runs, once per event, which of them made
 that commit, and tells that run, naming the commit: it may have pushed a newer
 one since. A box answers from git's own log of commits in the checkouts under
-its workspace; no git is run and nothing is installed in them. The event runs as
-a turn of its own, or goes to the next closest run, where no box or more than one
-made the commit, where one does not answer within ten seconds, and where the checkout keeps no such log
-(`core.logAllRefUpdates` off, a reftable repository) or lies outside the
-workspace.
+its workspace, where a commit it made reads otherwise than one it fetched or
+checked out; no git is run and nothing is installed in them. A box that cannot be
+asked (gone, paused, silent, on another node) hides no maker another box names.
+Where no box says it made the commit, or two do, the event goes to the next
+closest run, or runs as a turn of its own, after ten seconds at most. So does one
+whose checkout keeps no such log (`core.logAllRefUpdates` off, a reftable
+repository) or lies outside the workspace.
 
 **What asks for a turn of its own gets one**: a mention in a description, a
 question put for a decision and its answer, an access review, an atlas entry to

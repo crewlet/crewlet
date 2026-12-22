@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -31,15 +32,15 @@ func (s boxedRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sand
 	return runs, err
 }
 
-// A FAILED CHECK THAT NAMES NOTHING OF A RUN'S REACHES THE RUN WHOSE BOX MADE THE
-// COMMIT, before one that only wrote where it happened, and where the maker cannot
-// be told (two made it, none did, or one asked did not answer) that one or a turn
-// of its own. A box that is paused or gone is no run's working on, and is passed
-// over. The boxes are asked once, however often the inbox is read.
+// A FAILED CHECK REACHES THE RUN WHOSE BOX MADE THE COMMIT, before one that only
+// wrote where it happened, whatever another box said or failed to say. Where no
+// box says it made it, or two do, it goes to the run that wrote there or else to a
+// turn of its own: never dropped, and held up no longer than the boxes are given.
+// They are asked once, however often the inbox is read.
 //
-// Mutation: take the first box that made it, read a failed answer as a no, ask
-// on every read, ask though a run's own conversation names it, or rank what a run
-// wrote before what its box made, and a case goes red.
+// Mutation: take the first of two makers, let a box that did not answer hide the
+// maker, ask on every read or without a bound, ask though a run's own
+// conversation names it, or rank what a run wrote first, and a case goes red.
 func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 	t.Parallel()
 	const commit, did = "4a6357db00000000000000000000000000000000", "A workflow run you triggered has FAILED."
@@ -47,7 +48,11 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		return sandbox.ExecResult{Stdout: strings.Repeat("0", 40) + " " + commit + " a <a@example.com> 1 +0000\tcommit: mine\n"}, nil
 	}
 	none := func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		return sandbox.ExecResult{Stdout: strings.Repeat("0", 40) + " " + commit + " a <a@example.com> 1 +0000\tcheckout: moving from main to feat\n"}, nil
+		return sandbox.ExecResult{}, nil
+	}
+	fetched := func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		moved := strings.Repeat("0", 40) + " " + commit + " a <a@example.com> 1 +0000\t"
+		return sandbox.ExecResult{Stdout: moved + "fetch -q origin: storing head\n" + moved + "checkout: moving from main to feat\n"}, nil
 	}
 	silent := func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		return sandbox.ExecResult{}, errors.New("the box did not answer")
@@ -57,21 +62,26 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		one, two     answer
 		conversation string
 		wrote        string // the run that wrote where it happened
-		pause        bool   // the second run's box
+		pause, gone  bool   // the second run's box
 		elsewhere    string // the node the second run's box is on
 		want         string // the run it reaches
 		asked        int32
 	}{
-		"the first made it":                 {one: made, two: none, want: "run-1", asked: 2},
-		"the second made it":                {one: none, two: made, want: "run-2", asked: 2},
-		"both made it":                      {one: made, two: made, asked: 2},
-		"neither made it":                   {one: none, two: none, asked: 2},
-		"the other did not answer":          {one: made, two: silent, asked: 2},
-		"the other's box is paused":         {one: made, two: made, pause: true, want: "run-1", asked: 1},
-		"the other's is on another node":    {one: made, two: none, elsewhere: "node-b", asked: 1},
-		"the other wrote where it happened": {one: none, two: made, wrote: "run-1", want: "run-2", asked: 2},
-		"none made it and one wrote there":  {one: none, two: none, wrote: "run-1", want: "run-1", asked: 2},
-		"a run's conversation names it":     {one: none, two: made, conversation: "chat:C1", want: "run-1"},
+		"the first made it":                             {one: made, two: none, want: "run-1", asked: 2},
+		"the second made it, the first fetched it":      {one: fetched, two: made, want: "run-2", asked: 2},
+		"the second made it, the first wrote there":     {one: fetched, two: made, wrote: "run-1", want: "run-2", asked: 2},
+		"the first made it, the second did not answer":  {one: made, two: silent, want: "run-1", asked: 2},
+		"the first made it, the second's box is paused": {one: made, two: made, pause: true, want: "run-1", asked: 1},
+		"the first made it, the second's box is gone":   {one: made, two: made, gone: true, want: "run-1", asked: 1},
+		"the first made it, the second on another node": {one: made, two: made, elsewhere: "node-b", want: "run-1", asked: 1},
+		"both made it":                            {one: made, two: made, asked: 2},
+		"both made it, the second wrote there":    {one: made, two: made, wrote: "run-2", want: "run-2", asked: 2},
+		"neither made it":                         {one: none, two: fetched, asked: 2},
+		"neither made it, the first wrote there":  {one: none, two: none, wrote: "run-1", want: "run-1", asked: 2},
+		"no box answered":                         {one: silent, two: silent, asked: 2},
+		"no box answered, the second wrote there": {one: silent, two: silent, wrote: "run-2", want: "run-2", asked: 2},
+		"a box is gone and the first wrote there": {one: none, two: made, gone: true, wrote: "run-1", want: "run-1", asked: 1},
+		"it is in a run's own conversation":       {one: none, two: made, conversation: "chat:C1", want: "run-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -105,6 +115,9 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 				box := made.(*sandbox.FakeSandbox)
 				box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 					asked.Add(1)
+					if by, ok := ctx.Deadline(); !ok || time.Until(by) > findMakerTimeout {
+						t.Errorf("a box is asked until %v, want %v at most", by, findMakerTimeout)
+					}
 					return says(ctx, cmd, opts)
 				}
 				if boxes[turn] = box.ID(); turn == "run-2" && c.pause {
@@ -112,6 +125,9 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+			}
+			if c.gone {
+				boxes["run-2"] = "no-such-box"
 			}
 			r.runs.store = boxedRuns{PendingStore: r.store, boxes: boxes, nodes: map[string]string{"run-2": c.elsewhere}}
 			conversation := c.conversation
