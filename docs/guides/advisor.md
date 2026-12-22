@@ -72,7 +72,7 @@ A condition both raise is one notice: the `backup_age` alarm is the no-verified-
 
 **Putting a notice off.** Put a condition you accept off from its Inbox row **for a day, 3 days or a week**. It leaves Needs you and the badge, listed under **Put off on this browser** with **Bring back now**. It returns when time is up, sooner if it worsens (cleared and raised again, or now on more servers). The mark is yours and kept on that browser, as your Home's layout is; the engine keeps none, so the notice stays open for other administrators and your other devices.
 
-**A backup taken outside the engine** (a data-directory copy, a disk snapshot) is invisible to it and does not clear the no-verified-backup notice: only one the engine took and verified does (`crewlet backup`, or **Take a backup**).
+**A backup taken outside the engine** (a data-directory copy, a disk snapshot) is invisible to it and does not clear the no-verified-backup notice: only one the engine took and verified does (its own schedule's, `crewlet backup`, or **Take a backup**).
 
 ## What it lists
 
@@ -115,7 +115,7 @@ From the tracker's records and the agents' turn ledger alone, with no model call
 | A service-quality alarm kept firing and clearing within minutes (`objective.false_alarm`), one per node | The node's `objective_burn` alarm cleared within ten minutes of its raise at least 5 times: short bursts it recovered from itself, not outages. Read from the alarms' history (below). |
 | Ask Crewlet sent people to a vendor's page without a link (`assistant.outside_unlinked`), one per integration | At least 3 Ask Crewlet answers still sent a person to the integration's vendor in words after their one correction round ([Ask Crewlet](assistant.md)), counted off each turn record's `outside_unlinked` and never off what anybody asked or was told. A setting that names what the vendor's pages are addressed by, such as each Google Play app's console address, lets it link more. |
 
-One finding read from the engine's own state is yours: **Your company has no recent verified backup** (`durability.no_verified_backup`, `blocks`), listed while the `backup_age` alarm stands, at the backup policy's age. Its fix is a dashboard step (`fix.kind: open_page`, `fix.page: backups`): **Take a backup** opens Backups & retention's dialog to take one now; then schedule backups copied off the server ([Backups](backup.md)). A fix of this kind names the page, never a command, since the dashboard takes the step with one press.
+One finding read from the engine's own state is yours: **Your company has no recent verified backup** (`durability.no_verified_backup`, `blocks`), listed while the `backup_age` alarm stands, at the backup policy's age. Its fix is a dashboard step (`fix.kind: open_page`, `fix.page: backups`): **Take a backup** opens Backups & retention's dialog to take one now; then see why the server's own stopped ([the schedule](backup.md#every-data-node-backs-itself-up)). A fix of this kind names the page, never a command, since the dashboard takes the step with one press.
 
 So is an agent the engine paused. When a failure a retry cannot cure happens twice in a row, the engine pauses the agent rather than retrying ([ADR-0117](../../adr/0117-a-failure-a-retry-cannot-cure-pauses-its-seat.md)), and the advisor lists a blocking finding (`blocks`), one per kind of failure, titled by the kind (**Paused because** the sandbox could not start as configured, say) with every agent it holds in `names`:
 

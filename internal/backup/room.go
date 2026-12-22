@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -107,9 +108,7 @@ type disk struct {
 	// before a byte was copied.
 	needs, free int64
 
-	// leave is what the backup may not take: [nodeReserve] on a disk the node
-	// writes to itself, and nothing on any other, where a full disk costs the
-	// backup alone.
+	// leave is what the backup may not take ([share.leaves]).
 	leave int64
 
 	// read measures what a directory's disk has free ([machine.FreeBytes]), and
@@ -122,40 +121,128 @@ type disk struct {
 	unread int64
 }
 
-// measure weighs a backup into dir against the disks it draws on, and refuses
-// one with no room for it ([NoRoomError]) before anything is pinned or copied:
-// see "The disk it goes to" in the package doc.
-//
-// EACH DATABASE'S OWN DISK is weighed for the log its copy holds back there
-// ([store.DB.CopyHoldsBack]), nothing on a node that has copied nothing yet;
-// where it is the backup's disk too, the two are weighed together.
-func (s *Service) measure(ctx context.Context, dir string, files held, last lastBackup) (*disk, error) {
-	d := &disk{dir: dir, read: s.volumeFree, same: s.sameVolume, unread: reserveEvery}
-	if s.streamDir != "" && s.sameVolume(dir, s.streamDir) {
-		d.leave = nodeReserve
+// share is what this node keeps of its own on the disk a backup goes to.
+type share struct {
+	// writes reports a disk the node writes to itself: a database's, or its
+	// own broker's.
+	writes bool
+
+	// stored is its databases there, and held the write-ahead log their copies
+	// hold back ([store.DB.CopyHoldsBack]).
+	stored, held int64
+
+	// boxes is what a new box wants free there, nothing where this node's boxes
+	// are on another disk ([Options.Boxes]).
+	boxes int64
+}
+
+// leaves is how much of that disk a backup may not take: nothing where the node
+// writes elsewhere, and [nodeReserve] where somebody asked for it. A SCHEDULED
+// one, whose moment nobody chose, leaves the larger of two more beside that: the
+// room `volume_low` clears at ([statelog.VolumeClearFactor]), and what a new box
+// wants, which a build fills within minutes.
+func (s share) leaves(scheduled bool) int64 {
+	switch {
+	case scheduled && (s.writes || s.boxes > 0):
+		alarm := int64(math.Ceil(statelog.VolumeClearFactor*float64(s.stored))) + s.held
+		return nodeReserve + max(alarm, s.boxes)
+	case s.writes:
+		return nodeReserve
 	}
+	return 0
+}
+
+// Room is a disk the node's own backups go to, as they weigh it.
+type Room struct {
+	// Free is what it has free, and Leaves how much of that its scheduled
+	// backups leave alone.
+	Free, Leaves int64
+
+	// Reserve is the part of Leaves the node cannot go on writing without
+	// ([nodeReserve]), nothing on a disk it does not write to.
+	Reserve int64
+}
+
+// Room weighs the disk dir is on, or will be made on.
+func (s *Service) Room(dir string) (Room, error) {
+	files, err := s.estates()
+	if err != nil {
+		return Room{}, err
+	}
+	sizes, err := sizesOf(files)
+	if err != nil {
+		return Room{}, err
+	}
+	free, err := s.volumeFree(dir)
+	if err != nil {
+		return Room{}, fmt.Errorf("backup: %w", err)
+	}
+	own := s.shareOf(dir, sizes)
+	return Room{Free: free, Leaves: own.leaves(true), Reserve: own.leaves(false)}, nil
+}
+
+// fileSize is one database a backup copies: its size, the most its copy takes
+// since a copy is compact, and the log the copy holds back on the file's own
+// disk, nothing on a node that has copied nothing yet.
+type fileSize struct {
+	path         string
+	bytes, holds int64
+}
+
+func sizesOf(files held) ([]fileSize, error) {
+	var out []fileSize
 	for _, db := range files.all() {
 		info, err := os.Stat(db.Path())
 		if err != nil {
 			return nil, fmt.Errorf("backup: measure %s: %w", db.Path(), err)
 		}
-		// THE FILE'S SIZE IS THE MOST ITS COPY TAKES: a copy is compact.
-		d.needs += info.Size()
-		holds, live := db.CopyHoldsBack(info.Size()), filepath.Dir(db.Path())
-		if s.sameVolume(dir, live) {
-			d.leave = nodeReserve
-			d.needs += holds
+		out = append(out, fileSize{path: db.Path(), bytes: info.Size(), holds: db.CopyHoldsBack(info.Size())})
+	}
+	return out, nil
+}
+
+// shareOf is what this node keeps on the disk holding dir.
+func (s *Service) shareOf(dir string, files []fileSize) share {
+	own := share{writes: s.streamDir != "" && s.sameVolume(dir, s.streamDir)}
+	for _, f := range files {
+		if s.sameVolume(dir, filepath.Dir(f.path)) {
+			own.writes, own.stored, own.held = true, own.stored+f.bytes, own.held+f.holds
+		}
+	}
+	if s.boxes != nil {
+		if at, wants := s.boxes(); wants > 0 && s.sameVolume(dir, at) {
+			own.boxes = wants
+		}
+	}
+	return own
+}
+
+// measure weighs a backup into dir against the disks it draws on, and refuses
+// one with no room for it ([NoRoomError]) before anything is pinned or copied:
+// see "The disk it goes to" in the package doc.
+//
+// EACH DATABASE'S OWN DISK is weighed for the log its copy holds back there;
+// where it is the backup's disk too, the two are weighed together.
+func (s *Service) measure(ctx context.Context, dir string, files held, last lastBackup, scheduled bool) (*disk, error) {
+	sizes, err := sizesOf(files)
+	if err != nil {
+		return nil, err
+	}
+	own := s.shareOf(dir, sizes)
+	d := &disk{dir: dir, read: s.volumeFree, same: s.sameVolume, unread: reserveEvery,
+		leave: own.leaves(scheduled), needs: own.held}
+	for _, f := range sizes {
+		d.needs += f.bytes
+		live := filepath.Dir(f.path)
+		if f.holds == 0 || s.sameVolume(dir, live) {
 			continue
 		}
-		if holds == 0 {
-			continue
+		free, readErr := s.volumeFree(live)
+		if readErr != nil {
+			return nil, fmt.Errorf("backup: %w", readErr)
 		}
-		free, err := s.volumeFree(live)
-		if err != nil {
-			return nil, fmt.Errorf("backup: %w", err)
-		}
-		if free < holds {
-			return nil, &NoRoomError{Dir: live, Database: db.Path(), Needs: holds, Free: free}
+		if free < f.holds {
+			return nil, &NoRoomError{Dir: live, Database: f.path, Needs: f.holds, Free: free}
 		}
 	}
 	objects, err := s.objectWrites(ctx, files.replicated, last.objects, dir)
@@ -316,7 +403,7 @@ func removeParts(dir string) error {
 	for _, name := range storeFileNames {
 		failed = errors.Join(failed, store.RemoveCopy(filepath.Join(dir, name)))
 	}
-	for _, name := range []string{streamDirName, objectsDirName, ManifestName + manifestPartSuffix} {
+	for _, name := range []string{streamDirName, ObjectsDirName, ManifestName + manifestPartSuffix} {
 		failed = errors.Join(failed, os.RemoveAll(filepath.Join(dir, name)))
 	}
 	return failed

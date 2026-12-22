@@ -205,17 +205,17 @@ func TestALaunchHandsItsRunTheThreadsItsMemoryIsOf(t *testing.T) {
 }
 
 // A MEMORY CODEX EMPTIED IS NOT KEPT, WHATEVER KEPT IT FROM THE THREADS: where a
-// consolidation of this run chose none of those it was handed, or one that was
-// cut or failed had removed the summary of each, the seat's memory stands. One
-// that chose any is the run's, and so is one whose every thread was past the age
-// Codex chooses to AS THE RUN BEGAN, whatever it used since; whose threads made
-// way for as many as Codex keeps; or that ended before the run. A database not
-// kept, or left missing, takes what is made from it with it, and never the note.
+// consolidation of this run chose none it was handed, or a cut or failed one had
+// removed the summary of each, the seat's memory stands. One that chose any is the
+// run's, as is one whose threads were all past the age Codex chooses to AS THE RUN
+// BEGAN; made way for as many as Codex keeps; that ended before the run; or that
+// Codex's own reset emptied, no thread's row left. A database not kept, or missing,
+// takes what is made from it, never the note.
 //
-// Mutations, each red: judge a consolidation of an earlier run, or pass over one
-// cut or failed; count a thread past its age, by the run's own use of it, or by
-// another limit than the one in force; count past Codex's most; take a new
-// thread's choice for a handed one's; or keep the files of a database not kept.
+// Mutations, each red: judge an earlier run's consolidation, or pass over one cut
+// or failed; count a thread past its age, by the run's own use of it, by a limit not
+// in force, past Codex's most or with no row; take a new one's choice for a handed
+// one's; or keep a lost database's files.
 func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 	t.Parallel()
 	const thread, ended = 1796112000, 1796112100 // the thread's last time, and the consolidation the launch restored
@@ -255,6 +255,7 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 		"within a person's most":           {left: ran(thread+day, 0, 1), answer: limits(`"most":2`), why: none},
 		"a database not kept": {left: strings.Repeat("no store ", 200), why: "was not kept (store_refused)",
 			named: executorkeep.LeftStoreRefused},
+		"emptied by Codex's own reset":       {left: madeStore(t, codexOutputsTable, codexJobsTable), gone: true},
 		"no database left":                   {why: "no database that names them"},
 		"no database, and no summary either": {gone: true},
 	} {
@@ -303,21 +304,23 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 
 // A THREAD CODEX DROPPED BESIDE OTHERS IT KEPT IS NAMED: one of the memory's own,
 // young enough as the run began and that it did not refuse, though the rest is
-// kept. A summary written anew under another name is its thread's still.
+// kept. A summary written anew under another name is its thread's still. Those
+// the database holds no more are counted beside it.
 //
 // Mutations, each red: name none; name one Codex refused, or one past its age;
-// or tell a thread's summary by its path alone.
+// tell a thread's summary by its path alone; or leave the deleted uncounted.
 func TestAThreadCodexDroppedBesideOthersIsNamed(t *testing.T) {
 	t.Parallel()
 	const thread, day = 1796112000, 24 * 60 * 60
 	handed := memoryHanded{Consolidated: thread, Threads: []handedThread{
 		{ID: rememberedA, Used: thread, Text: codexSummariesDir + "/a.md"},
 		{ID: rememberedB, Used: thread, Text: codexSummariesDir + "/b.md"},
-		{ID: rememberedC, Used: thread - 40*day, Text: codexSummariesDir + "/c.md"}, {ID: rememberedD, Used: thread}}}
+		{ID: rememberedC, Used: thread - 40*day, Text: codexSummariesDir + "/c.md"}, {ID: rememberedD, Used: thread},
+		{ID: codexThread, Used: thread}}}
 	anew := "thread_id: " + rememberedB + "\n\nwords\n"
 	of := func(job string, chosen ...string) string {
-		rows := make([]string, len(handed.Threads))
-		for i, h := range handed.Threads {
+		rows := make([]string, len(handed.Threads)-1) // the last one deleted
+		for i, h := range handed.Threads[:len(rows)] {
 			rows[i] = fmt.Sprintf("('%s', %d, 'words', '', 1, %d)", h.ID, thread, strings.Count(strings.Join(chosen, " "), h.ID))
 		}
 		return madeStore(t, codexOutputsTable, codexJobsTable, job, `INSERT INTO stage1_outputs (thread_id,
@@ -348,6 +351,9 @@ func TestAThreadCodexDroppedBesideOthersIsNamed(t *testing.T) {
 				texts: c.texts}, (&storeRoom{}).memoryRoom(t.TempDir()))
 			if err != nil || (said != "") != (len(c.named) > 0) {
 				t.Fatalf("the take is told %q (%v), want %v named", said, err, c.named)
+			}
+			if strings.Contains(said, "no longer holds 1 of the 5 the launch handed it") != (said != "") {
+				t.Errorf("the take is told %q, want the one deleted counted", said)
 			}
 			for _, h := range handed.Threads {
 				if strings.Contains(said, h.ID) != slices.Contains(c.named, h.ID) {

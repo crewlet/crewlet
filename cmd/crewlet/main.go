@@ -36,7 +36,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -1937,16 +1936,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if err != nil {
 		return nil, err
 	}
-	// The engine's own wiring, every registered log included, so a backup
-	// names each and the trim and backup alarm can count it.
-	backupOpts, err := e.BackupOptions()
-	if err != nil {
-		return nil, err
-	}
-	backups, err := backup.New(backupOpts)
-	if err != nil {
-		return nil, err
-	}
 	// The artifacts' routes and read questions, deciding through one shared
 	// admission over the estate router, so a node whose copy is out of
 	// service answers through a peer's.
@@ -2209,8 +2198,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		DeadLetters: feedDeadLetters(e),
 		// Both estates a node holds, reachable only from inside it: the store
 		// is locked to this process and the broker binds no socket
-		// (internal/backup).
-		Backup: backups,
+		// (internal/backup). The engine's one service, so a request and the
+		// node's own schedule never copy at once.
+		Backup: e.Backups(),
 		// The move of the company's files to S3, which only the engine can
 		// make: it reads the objects and the estate naming them, and ends
 		// with the fleet's coordination record.

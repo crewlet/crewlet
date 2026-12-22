@@ -71,8 +71,8 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 
 // EVERY DIRECTORY A NODE KEEPS SOMETHING IN IS MEASURED, by what it keeps there,
 // and none it does not: a store in memory is on no volume, a node without `data`
-// takes no snapshots, an external broker and a Kubernetes box fill disks of
-// their own, and git's cache is there once Gitlet serves here.
+// takes no snapshots and no backups by itself, an external broker and a Kubernetes
+// box fill disks of their own, and git's cache is there once Gitlet serves here.
 //
 // Mutation: drop a directory from machineDirs, or name one whatever the node
 // does, and a case goes red.
@@ -94,8 +94,8 @@ func TestAMachinesVolumesAreWhereTheNodeKeepsThings(t *testing.T) {
 		return &config.Company{Providers: config.Providers{LLM: models, Sandbox: catalogue}}
 	}
 	kept := func(rest ...string) []string {
-		return append([]string{"store /data", "store /estate", "snapshots /data/snapshots", "stream /stream",
-			"backups /backups", "temp " + os.TempDir()}, rest...)
+		return append([]string{"store /data", "store /estate", "snapshots /data/snapshots",
+			"backups /data/backups", "stream /stream", "backups /backups", "temp " + os.TempDir()}, rest...)
 	}
 	logins := []string{"harnesses /logins/a", "harnesses /logins/b"}
 	for name, tc := range map[string]struct {
@@ -106,8 +106,9 @@ func TestAMachinesVolumesAreWhereTheNodeKeepsThings(t *testing.T) {
 		want    []string
 	}{
 		"everything on one node": {boot: all(nil), company: company(local), gitlet: true,
-			want: append([]string{"store /data", "store /estate", "snapshots /data/snapshots", "stream /stream",
-				"git_cache /data/git", "backups /backups", "temp " + os.TempDir(), "boxes /boxes"}, logins...)},
+			want: append([]string{"store /data", "store /estate", "snapshots /data/snapshots",
+				"backups /data/backups", "stream /stream", "git_cache /data/git", "backups /backups",
+				"temp " + os.TempDir(), "boxes /boxes"}, logins...)},
 		"before a company is applied": {boot: all(nil), want: kept()},
 		"no state directory is the default one": {boot: all(nil),
 			company: company(&config.SandboxProvider{Local: &config.LocalSandbox{}, DefaultRunIn: config.PlacementDirect}),
