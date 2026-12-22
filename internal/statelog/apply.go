@@ -849,15 +849,7 @@ func identityOf(domain, stream string, foreign *foreignStream, passed *passedGen
 	case foundRecreated:
 		return foreign.err(domain, stream)
 	case foundPassed:
-		err := passed.err(domain, stream)
-		if foreign == nil {
-			return err
-		}
-		// BOTH ARE WRAPPED: this node's expectations are sequences on another
-		// stream, so the one write a passed generation excuses is still refused
-		// ([Publisher.checkIdentity]).
-		return fmt.Errorf("%w (and %w under these rows, which that snapshot answers too)",
-			err, ErrStreamRecreated)
+		return passed.err(domain, stream, foreign != nil)
 	case foundDiverged:
 		return diverged.err(stream)
 	}
@@ -1277,9 +1269,9 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 }
 
 // SnapshotFound records that a node offers a snapshot this one can use, before it
-// is fetched, or will have one with nobody acting. Only [StopNoDonor] is answered by that: a snapshot this node could
-// not install is not installed by finding it again, and clearing it would raise
-// the alarm afresh on every ask.
+// is fetched, or will have one with nobody acting. Only [StopNoDonor] is answered
+// by that: a snapshot this node could not install is not installed by finding it
+// again, and clearing it would raise the alarm afresh on every ask.
 func (r *Runner) SnapshotFound() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -2033,7 +2025,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		}
 		if r.passed != nil {
 			return fmt.Errorf("%w: %w", ErrStopped,
-				r.passed.err(r.domain.Name(), r.spec.Name))
+				r.passed.err(r.domain.Name(), r.spec.Name, false)) // a recreation returned above
 		}
 		// A divergence is judged by the record the row names: same checkpoint and
 		// record are the same rows, anything else is a file an adoption replaced.

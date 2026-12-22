@@ -101,6 +101,18 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "goes on asking"},
+		// REBUILT AS WELL, where this node cannot write the eviction the last one
+		// advises, so the line may not send anybody to it.
+		{statelog.StopNoDonorRebuilt, func(t *testing.T) *applyHarness {
+			h := newApplyHarness(t, probeDomain{})
+			h.rebuild(probeDomain{}, born)
+			if h.runner.ObserveStream(born.Add(time.Hour)) == nil {
+				t.Fatal("a stream created an hour later established no rebuild")
+			}
+			passByPeer(t, h)
+			h.runner.SnapshotAsked(statelog.StopNoDonor)
+			return h
+		}, "bring it back: evicting it is refused here"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -131,7 +143,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNotInstalled:
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
@@ -338,8 +350,9 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") {
-			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot", said)
+			!strings.Contains(said, "adopts a snapshot") || strings.Contains(said, "crewlet retention") {
+			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and no "+
+				"command it would be refused", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
 		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {

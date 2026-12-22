@@ -370,8 +370,9 @@ const (
 // err is the one sentence every refusal over a passed generation carries — the
 // applier's stop, a read's `wrong_stream` and a write's. THE REMEDY FOLLOWS
 // [passedHolder]: promising adoption where no peer holds the generation leaves
-// a node waiting for ever on a repair that cannot come.
-func (p passedGeneration) err(domain, stream string) error {
+// a node waiting for ever on a repair that cannot come, and rebuilt, a log built
+// again under these rows as well, leaves the eviction refused.
+func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 	lead := fmt.Sprintf("%s's rows are at generation %d of %s", domain, p.at.Generation, stream)
 	who := "a peer"
 	if p.writer != "" {
@@ -395,15 +396,24 @@ func (p passedGeneration) err(domain, stream string) error {
 			"checkpoint with that generation void",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
 	}
-	return fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+
+	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+
 		"history the log now continues is that peer's rows rather than these — "+
 		"neither a read nor a write can be answered from them, and nothing on the log "+
 		"can bring them level; this node adopts a snapshot from a peer at generation "+
-		"%d, which it asks the fleet for on its own — and if no live node holds that "+
-		"generation because the peer that opened it is gone for good, an operator "+
-		"evicts that peer (`crewlet retention evict`) and re-anchors this stream "+
-		"(`crewlet retention reanchor -stream %s`)",
-		ErrGenerationPassed, lead, who, p.fleet, p.fleet, stream)
+		"%d, which it asks the fleet for on its own",
+		ErrGenerationPassed, lead, who, p.fleet, p.fleet)
+	if rebuilt {
+		// BOTH ARE WRAPPED: this node's expectations are sequences on another
+		// stream, so the one write a passed generation excuses is still refused
+		// ([Publisher.checkIdentity]).
+		return fmt.Errorf("%w — and no command releases the log yet without the peer that "+
+			"opened that generation, since this node cannot evict it: its rows are keyed "+
+			"to a stream that was deleted (%w)", adopts, ErrStreamRecreated)
+	}
+	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+
+		"that opened it is gone for good, an operator evicts that peer (`crewlet "+
+		"retention evict`) and re-anchors this stream (`crewlet retention reanchor "+
+		"-stream %s`)", adopts, stream)
 }
 
 // finding is which verdict on an applier's history speaks for its rows.

@@ -417,14 +417,20 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 		if len(peers) > 1 {
 			they = "they stand"
 		}
+		gone := fmt.Sprintf("A peer that's gone for good is evicted (%s) before you "+
+			"re-run: an evicted peer's generation is abandoned, not the fleet's", evict)
+		if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
+			// The eviction would be refused too ([Publisher.checkIdentity]).
+			gone = "If a peer that did is down, bring it back: this node can't evict it, " +
+				"since its rows are keyed to the stream that was deleted, and no command " +
+				"releases the log without that peer yet"
+		}
 		return ReanchorPlan{}, refuseReanchor("%s already re-anchored %s: %s at a "+
 			"later generation of it than this node's %d. A second reanchor from "+
 			"this node's rows would open that generation over a different prefix "+
 			"of the lost history, and the identity claim would be violated "+
 			"silently and for ever, with no log left to reconcile the two from. "+
-			"Adopt %s instead. A peer that's gone for good is evicted (%s) before "+
-			"you re-run: an evicted peer's generation is abandoned, not the "+
-			"fleet's", have, in.Stream, they, in.Generation, snapshot, evict)
+			"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
 	}
 	if in.ClaimsIdentity && !guard.Force {
 		if !in.RegisterReadable {
