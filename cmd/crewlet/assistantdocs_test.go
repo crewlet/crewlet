@@ -1,28 +1,47 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// THE ASSISTANT SEARCHES THIS BUILD'S OWN TABLES: the documentation the binary
-// hands its catalogue holds the generated pages whole, where the tree commits a
-// marker. The catalogue cannot do it for itself, since it may not import what
-// generates them (internal/assistant's import walk).
+// A SERVED NODE'S ASSISTANT SEARCHES THIS BUILD'S OWN TABLES: the catalogue the
+// node mounts offers the documentation, its generated pages whole where the tree
+// commits a marker. The catalogue can do neither for itself: it may not import
+// what generates them (internal/assistant's import walk), and one handed no
+// documentation offers no search of it and says nothing.
 //
-// Mutation: hand the documentation over as committed (a nil expand function).
-func TestTheAssistantsDocumentationHoldsTheGeneratedPages(t *testing.T) {
+// Mutations, each red: mount the catalogue with no Docs; hand the documentation
+// over as committed (an expand function that returns its page).
+func TestAServedNodesAssistantSearchesTheGeneratedPages(t *testing.T) {
 	t.Parallel()
-	tools := assistantDocs().Tools()
+	surface, err := serveNode(t, bootstrapFor(t, reservePort(t)), testEngine(t))
+	if err != nil {
+		t.Fatalf("serveNode: %v", err)
+	}
+	if surface == nil {
+		t.Fatal("no HTTP surface")
+	}
+	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
+	if surface.assistant == nil {
+		t.Fatal("the node mounted no assistant")
+	}
+	person := iam.Principal{ID: uuid.New(), Kind: iam.KindPerson, Stage: iam.StageActive}
+	tools := surface.assistant.tools.Offered(person, nil)
 	i := slices.IndexFunc(tools, func(tool catalog.Tool) bool {
 		return tool.Name == catalog.SearchEngineDocsTool
 	})
 	if i < 0 {
-		t.Fatal("the assistant is handed no search of the documentation")
+		t.Fatal("the node's assistant is offered no search of the documentation")
 	}
 	const page = "docs/reference/metrics.md#counters"
 	found, err := tools[i].Docs(catalog.Args{"query": metrics.AlarmTransitionsDropped})
