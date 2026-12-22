@@ -358,7 +358,7 @@ func TestAFigureThatCannotBeReadIsLoggedWhenThatChanges(t *testing.T) {
 	var got []string
 	for _, err := range []error{nil, gone, gone, both, both, nil, nil, gone} {
 		before := len(logs.records(t))
-		said = sayMachineUnread(t.Context(), said, err)
+		said = sayFailing(t.Context(), said, err, "machine_unread", "machine_read_again", "a figure is missing")
 		line := "-"
 		for _, r := range logs.records(t)[before:] {
 			line = r["msg"].(string)

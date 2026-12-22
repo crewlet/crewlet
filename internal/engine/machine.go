@@ -53,7 +53,8 @@ func (e *Engine) readMachine(ctx context.Context, meter *machine.Meter, unread s
 	e.machine.latest.Store(&reading)
 	recordMachine(e.metrics, reading, since)
 	e.keepRunUses(ctx, since.Over)
-	return sayMachineUnread(ctx, unread, err)
+	return sayFailing(ctx, unread, err, "machine_unread", "machine_read_again", "these figures of this node's "+
+		"machine are shown as not measured until they read again; the others are not affected")
 }
 
 // stopMachineMeter ends the meter, waiting out a reading in flight. Nil-safe.
@@ -61,23 +62,6 @@ func (e *Engine) stopMachineMeter() {
 	if e.machine.loop != nil {
 		e.machine.loop.stop()
 	}
-}
-
-// sayMachineUnread logs what of the machine could not be read where that is not
-// what said names, and answers what is now said: what fails one reading fails
-// the next, and a line every reading would bury the rest of the log.
-func sayMachineUnread(ctx context.Context, said string, err error) string {
-	switch {
-	case err == nil && said == "":
-		return ""
-	case err == nil:
-		log.InfoContext(ctx, "machine_read_again", "was", said)
-		return ""
-	case err.Error() != said:
-		log.WarnContext(ctx, "machine_unread", "error", err.Error(), "detail", "these figures of this "+
-			"node's machine are shown as not measured until they read again; the others are not affected")
-	}
-	return err.Error()
 }
 
 // machineUses is what this process and the boxes on its machine have used of it.
