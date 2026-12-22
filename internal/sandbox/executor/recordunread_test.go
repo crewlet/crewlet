@@ -50,10 +50,11 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	prereqtest.OnPath(t, "mkfifo", "the case stands a pipe for a record", "install coreutils")
 	python := prereqtest.OnPath(t, "python3", "Hermes's count runs on it", "install python3")
-	// GROK'S LOGS AS 2.0.15 WRITES THEM: each request's agent step, then its usage.
+	// GROK'S LOGS AS 2.0.15 WRITES THEM: each request's agent step, then its usage,
+	// its session named, by which a log kept outside the home is the run's.
 	grokLine := func(id string) string {
 		return `@anysphere/agent: Running step {"loop":"local_loop"}` + "\n" +
-			`xai-grok-agent-host usage {"usage":{"invocationId":"` + id +
+			`xai-grok-agent-host usage {"conversationId":"` + fixtureSession + `","usage":{"invocationId":"` + id +
 			`","usage":{"inputTokens":10,"outputTokens":1,"inputTokensDetails":{"cachedTokens":0}}}}` + "\n"
 	}
 	rollout := `{"timestamp":"t","ordinal":5,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_5",` +
