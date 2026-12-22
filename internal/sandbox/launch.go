@@ -265,6 +265,10 @@ type LaunchRequest struct {
 	// digest ([RunRequest.RepoConfig]).
 	RepoConfig *RepoConfigTrusts
 
+	// GitHubMirrors is where the run's repositories are push mirrored on
+	// GitHub ([RunRequest.GitHubMirrors]).
+	GitHubMirrors map[string]string
+
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
 	Browser *BrowserLaunch
@@ -1171,12 +1175,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// once a checkout answers need the job's credential; and it lives in this frame alone: the spec
 	// is never persisted, and a job that continues the run hours later is
 	// launched anew, with credentials of its own.
-	env, gitAccess, err := launchEnv(req, opened.LaunchID, m.EngineHost(req.Spec.Placement))
+	env, added, err := launchEnv(req, opened.LaunchID, m.EngineHost(req.Spec.Placement))
 	if err != nil {
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, fmt.Errorf("sandbox: the run's environment: %w", err)
 	}
 	req.Spec.Env = env
+	gitAccess := added.GitAccess
 	if gitAccess != "" {
 		// THE CREDENTIAL'S FILE, named to the job by its path in the box once the
 		// box is known, and the credential kept for the session's scrub: in no
@@ -1380,6 +1385,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
+		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same
@@ -1409,8 +1415,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
-		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
-		Placement:  req.Spec.Placement,
+		RepoConfig:    repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		GitHubMirrors: req.GitHubMirrors,
+		Placement:     req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].
@@ -1682,6 +1689,9 @@ type LaunchEnv struct {
 	// [GitAccessFileVar], never put in any environment, and kept for the
 	// session's scrub; "" for none.
 	GitAccess string
+	// GitOwn is Env's git variables as they are without the operator's entries
+	// Env keeps beside the engine's ([RunRequest.GitOwn]); nil for none.
+	GitOwn map[string]string
 }
 
 // launchEnv is the environment of THIS LAUNCH's box: the spec's run
@@ -1696,19 +1706,17 @@ type LaunchEnv struct {
 // A COPY, never the spec's own map, which the caller's [Spec] goes on holding:
 // what a box, its setup or its runner does with the map it is handed never
 // reaches the configuration the next launch is built from.
-func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[string]string, gitAccess string, err error) {
+func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[string]string, added LaunchEnv, err error) {
 	defer origin.Stamp(&err)
-	var added LaunchEnv
 	if req.RunEnv != nil {
-		var err error
 		if added, err = req.RunEnv(launchID, host); err != nil {
-			return nil, "", err
+			return nil, LaunchEnv{}, err
 		}
 	}
 	out := make(map[string]string, len(req.Spec.Env)+len(added.Env))
 	maps.Copy(out, req.Spec.Env)
 	maps.Copy(out, added.Env)
-	return out, added.GitAccess, nil
+	return out, added, nil
 }
 
 // reclaimPrior kills the turn's previous box through the cell that holds it.
@@ -1992,12 +2000,12 @@ func followUpOf(c *Continuation) FollowUpReason {
 // memorySetupOf is where a job's listing of what its box's setup left comes
 // from ([MemorySetup]): a box made for it, or one kept or restored from its
 // seal that its take ran the steps again in, lists it, with the scopes that
-// take's revert lost; the turn's own carries the record of the job it was made
+// take's revert could not bring back; the turn's own carries the record of the job it was made
 // for.
 func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
 	switch {
 	case took.box != nil:
-		return MemorySetup{Made: true, Lost: took.setupLost}
+		return MemorySetup{Made: true, Reverted: took.reverted}
 	case reused:
 		return MemorySetup{From: prior.MemoryLaunch}
 	}

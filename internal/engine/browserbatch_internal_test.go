@@ -39,7 +39,7 @@ import (
 // A PERSON'S INPUT CROSSES TO THE SEAT'S HOLDER AND SURVIVES A SEAT MOVE.
 // Node A asks as the route serving the person does; node B launched the job
 // and holds the seat; its box is played below over the job's routes. A batch
-// is applied; one the box leaves unanswered past the wait is pending, and its
+// is applied; what became of one the box leaves unanswered is unknown, and its
 // retry is answered from the job's record, handed to the box once. A second
 // take's seq 1 is its own, though the job keeps the first's records. The seat
 // then moves to node C mid-hold, a batch the box applied caught on the way:
@@ -76,8 +76,8 @@ func TestAPersonsInputCrossesToTheSeatsHolderAndSurvivesASeatMove(t *testing.T) 
 		h.Holder != b.incarnation {
 		t.Fatalf("the first batch was heard %+v, want it applied by %s", h, b.incarnation)
 	}
-	if h := inputAsked(t, a, row, jane, first, clicks(2, 2)); h.Result != control.InputPending {
-		t.Fatalf("a batch the box left unanswered was heard %+v, want it pending", h)
+	if h := inputAsked(t, a, row, jane, first, clicks(2, 2)); !outcomeUnknown(h, b) {
+		t.Fatalf("a batch the box left unanswered was heard %+v, want its outcome unknown", h)
 	}
 	box.play(box.handedAt(first, 2), true)
 	if h := inputAsked(t, a, row, jane, first, clicks(2, 2)); h.Result != control.InputApplied ||
@@ -108,8 +108,8 @@ func TestAPersonsInputCrossesToTheSeatsHolderAndSurvivesASeatMove(t *testing.T) 
 		Text: "Grüße, Jane", Source: browser.SourceTyped}}}
 	asked = askedAside(t, a, row, again, second, typing)
 	caught := box.play(box.handedAt(second, 2), false)
-	if h := heardOf(t, asked); h.Result != control.InputPending {
-		t.Fatalf("a batch whose outcome the box never posted was heard %+v, want it pending", h)
+	if h := heardOf(t, asked); !outcomeUnknown(h, b) {
+		t.Fatalf("a batch whose outcome the box never posted was heard %+v, want its outcome unknown", h)
 	}
 	c := seatMoved(t, job, row, leases)
 	onC, _ := c.bridge.ScreenOf(seat, row.TurnID, job.launch)
@@ -544,6 +544,15 @@ func heardOf(t *testing.T, asked <-chan askedInput) control.InputHeard {
 		t.Fatalf("the seat's holder was not heard within %s", viewedWithin)
 		return control.InputHeard{}
 	}
+}
+
+// outcomeUnknown reports whether h, asked of holder, leaves what became of a
+// batch unknown: holder said pending, or nothing in time. A PERSON IS TOLD THE
+// SAME OF BOTH (browserapi's answerBatch), and which comes is the machine's
+// speed: the holder says pending once most of the asker's budget is spent on
+// the box, and its answer has only the rest to arrive in.
+func outcomeUnknown(h control.InputHeard, holder *Engine) bool {
+	return h.Holder == holder.incarnation && (!h.Answered || h.Result == control.InputPending)
 }
 
 // seatMoved hands the seat of row's run from job's node to node-c, as a

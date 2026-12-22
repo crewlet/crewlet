@@ -93,8 +93,8 @@ var nodeStatusCases = []testCase{
 		// maintenance on the first node of its order that holds the work —
 		// so it has to come back from the store exactly as published: a
 		// number the store hands back as a float64, at a size no int32 and
-		// no rounding to a float32 would carry (the large Gitlet-node class's
-		// background budget, about 68 GiB, and some odd bytes beside it).
+		// no rounding to a float32 would carry (tens of gibibytes, as a large
+		// Gitlet node's background budget is, and some odd bytes beside it).
 		// It rides BESIDE the status, so a beat that carried no status still
 		// says it (n1); a zero is written and comes back a claim, never an
 		// absence (n2); and a row that writes no figure comes back a node

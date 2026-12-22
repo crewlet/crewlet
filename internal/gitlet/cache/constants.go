@@ -317,7 +317,7 @@ func CompactWindowBytes(limits gitlet.Limits) int64 { return 6 * limits.MaxBlobB
 const FloorObjects = 100_000
 
 // MaintenanceFloor is the least background budget a Gitlet node keeps beside
-// its transfers, its serving share giving way for it ([memoryReserve]): one
+// its transfers, its serving share giving way for it ([MemoryReserve]): one
 // compaction of [FloorObjects] at the default limits, 375.3 MiB. SIZED AT THE
 // DEFAULTS: placement ([Cache.MaintenanceCharge]) and admission follow the
 // epoch's max_blob_bytes, so a raised limit moves a repository's maintenance
@@ -376,8 +376,8 @@ const MaintenanceMemoryPerCore int64 = 256 << 20
 // WHAT gitproc.CoreMemory LEAVES, 896 MiB, after the transfer lane's default
 // share and MaintenanceMemoryPerCore: a node with CoreMemory a core gives
 // maintenance exactly MaintenanceMemoryPerCore, a larger one everything past
-// this (docs/concepts/gitlet.md works the sizes through, held by
-// TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures), and one short of
+// this (docs/reference/memory.md works the sizes through, held by
+// TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo), and one short of
 // memory keeps it only for the cores its memory backs. Derived, not measured:
 // nothing that shares it is held to a figure of its own.
 const ServingMemoryPerCore = gitproc.CoreMemory - gitproc.TransfersPerProcess*gitproc.TransferMemory -

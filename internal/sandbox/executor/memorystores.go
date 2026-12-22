@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,9 +108,15 @@ func (t *storeTake) rebuilt(ctx context.Context, change executorkeep.FileChange,
 	*sandbox.HarnessStore, error) {
 	n, err := storeSizes(ctx, t.box, at)
 	size := n.store + n.log
-	switch {
-	case err != nil:
+	if err != nil {
 		return size, nil, err
+	}
+	at, unstage, err := t.reachable(ctx, at)
+	if err != nil {
+		return size, nil, err
+	}
+	defer unstage()
+	switch {
 	case t.room == nil:
 		return size, nil, t.measured(ctx, change, at, n)
 	case n.journal > 0:
@@ -149,6 +156,38 @@ func (t *storeTake) rebuilt(ctx context.Context, change executorkeep.FileChange,
 	}
 	return size, &sandbox.HarnessStore{Size: kept.n, Digest: hex.EncodeToString(kept.sum.Sum(nil)),
 		Open: kept.open}, nil
+}
+
+// reachable is where the store at in the box is read from, and what ends that:
+// itself, or, where a link leads to its directory, a copy of it and the files
+// beside it in the executor's own directory. A box opens no file through a link
+// that leaves its home or is absolute, and one that leads out of a container's
+// home names nothing on its host, so the box's own shell copies it.
+func (t *storeTake) reachable(ctx context.Context, at string) (string, func(), error) {
+	paths, q := PathsFor(t.box), shellword.Quote
+	staged := paths.memoryStoreRead()
+	clear := "(" + clearLaunchFiles(paths.WorkDir(), staged) + ")"
+	res, err := t.box.Exec(ctx, `d=$(cd -P -- `+q(path.Dir(at))+` && pwd -P) && h=$(cd -P -- `+q(paths.Home)+
+		` && pwd -P) || exit 1; [ "$d" != "$h"`+q(strings.TrimPrefix(path.Dir(at), paths.Home))+` ] || exit 0; `+clear+
+		` && mkdir -p -- `+q(staged)+` || exit 1; for s in '' `+storeLogSuffix+` `+storeJournalSuffix+`; do if [ -e `+q(at)+
+		`"$s" ]; then cp -- `+q(at)+`"$s" `+q(staged+"/store")+`"$s" || exit 1; fi; done; echo staged`, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	unstage := func() {
+		if left := execOK(context.WithoutCancel(ctx), t.box, clear, "removing a store's copy"); left != nil {
+			log.WarnContext(ctx, "harness_store_copy_left", "harness", t.harness, "sandbox_id", t.box.ID(),
+				"detail", "the box's next launch removes it", "error", left.Error())
+		}
+	}
+	switch {
+	case err != nil:
+		unstage()
+		return "", nil, fmt.Errorf("executor: copying a store of the seat's memory from where a link leads: %w", err)
+	case strings.TrimSpace(res.Stdout) == "":
+		return at, func() {}, nil
+	}
+	return staged + "/store", unstage, nil
 }
 
 // measured is [errStoreMeasured] for a store of a job that still runs, or

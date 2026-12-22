@@ -247,7 +247,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	written := map[string]map[memoryLayer]map[string]string{
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true)),
 			layerDefaults: flatSettings(t, qwenDefaults()), layerEnv: harnessEnvironment(t, QwenCode{}, req, paths)},
-		CodexName:   {layerCLIFlag: codexOverrides(codexPosture(req))},
+		CodexName:   {layerCLIFlag: codexOverrides(codexServerFlags(t, req, paths))},
 		CopilotName: {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
 		HermesName:  {layerManaged: flatSettings(t, hermesOverlayOf(t))},
 		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
@@ -317,6 +317,20 @@ func flatSettings(t *testing.T, v any) map[string]string {
 	}
 	walk("", tree)
 	return out
+}
+
+// codexServerFlags is the flags a Codex run's script starts its server with
+// where the launch has it pin the memory feature by its old name.
+func codexServerFlags(t *testing.T, req sandbox.RunRequest, paths Paths) []string {
+	t.Helper()
+	for line := range strings.Lines(codexScript(req, Session{ID: "s"}, paths, codexRunTimes())) {
+		if _, flags, ok := strings.Cut(line, "codex app-server --listen "); ok {
+			flags = strings.Replace(flags, `${mt:+-c "$mt"}`, "-c "+codexMemoryToolOff, 1)
+			return strings.Fields(flags)
+		}
+	}
+	t.Fatal("a Codex run's script starts no server")
+	return nil
 }
 
 // codexOverrides is each `-c` key of a Codex command line and its value,
@@ -779,8 +793,8 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 		{"What GitHub Copilot CLI saves to its memory", "that it says what becomes of what Copilot saves"},
 		{"outside the company", "that the memory leaves the company"},
 		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
-		{`"repository", offered only to a run started inside a github.com checkout`, "where the other scope is offered"},
-		{"kept for everyone who can read that repository", "who a repository fact reaches"},
+		{`"repository", offered only to a run started inside a checkout of a github.com repository or one mirrored there`, "where the other scope is offered"},
+		{"kept for everyone who can read that GitHub repository", "who a repository fact reaches"},
 		{"GitHub account a Copilot run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
 		{"every seat and person on that account recalls it", "who recalls a preference"},

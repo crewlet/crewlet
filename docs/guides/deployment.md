@@ -1240,9 +1240,10 @@ beside the engine too
 ([its account](../concepts/code-sandbox.md#each-launchs-session-kept)), at a
 box's priority, so the kernel takes it before the engine. Under either default
 above, its kill would still take the engine, so a node hosting boxes keeps a
-line of its memory for its rebuilds: the memory they share, 3 048 MiB, one
-store at the bound (256 MiB: 160 MiB its process may hold before its limit,
-64 MiB and eleven times its store, and 8 MiB for its main thread's stack),
+line of its memory for its [stores'
+rebuilds](../reference/memory.md#every-line): the memory they share, one store
+at the bound (256 MiB: 160 MiB its process may hold before its limit, 64 MiB and
+eleven times its store, and 8 MiB for its main thread's stack),
 however many smaller ones rebuild side by side within it. Each rebuild is held
 by `RLIMIT_DATA` to its own store's share of data, and one that reaches it ends
 and its store is refused. Data is the private writable memory the kernel counts
@@ -1266,8 +1267,10 @@ least of the machine's and every cgroup limit) less what the node holds outside
 the runtime. That is the store's [page cache](#the-page-cache), its
 [boxes' line](#the-boxes-line), on a node hosting boxes its session stores'
 rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving
-Gitlet, 224 MiB for each admitted git transfer, the background budget its
-maintenance may hold and its read lane's git processes. Near the limit the
+Gitlet, a transfer's memory for each admitted git transfer, the background
+budget its maintenance may hold and its read lane's git processes. [Memory
+lines](../reference/memory.md#every-line) gives every line's figure. Near the
+limit the
 collector works harder rather than let the heap grow, so the executor's pools
 are kept at half again their live size, not twice it, and a Gitlet node keeps
 the same lines from its background work
@@ -1277,15 +1280,15 @@ logs the limit, the memory and where it was read, what git holds, everything
 held outside the runtime and the boxes' line.
 
 A node running seats keeps two more floors in its runtime's line beside the
-others: one **set of stage buffers** (38 MiB) for the reads of its
+others: one **set of stage buffers** for the reads of its
 [live readings](../concepts/code-sandbox.md#watching-a-run-live), and the
-**readings' floor** (157 MiB): one reading of a run at its bound and one
+**readings' floor**: one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
 own host and whose memory cannot hold them beside its boxes' floor, or one
 whose boxes have memory of their own and whose memory cannot hold the engine's
 lines with them, is refused at boot, naming the shortfall. Past those floors
-it keeps more readings, 20 MiB each, and more sets, 38 MiB each, one of each
-in turn, each up to its own count (the readings one for each run it holds, the
+it keeps further readings and further sets, one of each in turn, each up to its
+own count (the readings one for each run it holds, the
 sets its turns and its cores): its boxes' line past its floor; on a Gitlet
 node, past the transfers its lanes were sized to and its background's floor,
 counted once the lanes are, so a node's default lanes are the same whatever it
@@ -1298,9 +1301,9 @@ bounded them (`runs`, `turns` or `memory`).
 Where its objects are in a bucket (`store.objects.backend: s3`), a node
 running seats [seals its evicted kept boxes and restores
 them](../concepts/code-sandbox.md#a-box-sealed-to-move) through its heap, so
-its floors keep one seal and one restore too, 10 MiB of the runtime's line,
-and past them it keeps more restores at once, 5 MiB each, up to its turns and
-its cores, in turn with the readings and the sets. `engine_box_restores` logs
+its floors keep one seal and first restore too, and past them it keeps further
+restores at once, up to its turns and its cores, in turn with the readings and
+the sets. `engine_box_restores` logs
 how many and what bounded them (`turns`, `cores` or `memory`).
 
 Inside the limit, the payload answers a node builds for its peers (a read of
@@ -1308,18 +1311,20 @@ a box, a history or memory page, an assistant replay, a live relay's batches,
 a bridged call's frame, a run's tail, a code search's part, a knowledge
 search's slice, an MCP server's test, a data node's page of the estate) and
 every collection of a run's box share
-one **answer budget** of 256 MiB, each holding its weight (its byte bound times
+one **answer budget**, each holding its weight (its byte bound times
 what it was measured to hold encoding it; a box read five times the files it
 reads, up to 160 MiB) from before its read until its reply is written, in
 arrival order, so the largest is never passed by smaller ones. An answer whose
 asker stops waiting first is answered that the budget was full. A Gitlet node
-keeps the budget as a line of its own, 284 MiB with the limit's tenth.
+keeps the budget as a line of its own, the answers in flight, with the limit's
+tenth.
 `crewlet.queue.answers.wait` and `crewlet.queue.answers.held_bytes` show it;
 the budget is an engine constant, not a setting.
 
 Every node also keeps its [object store](../concepts/object-store.md)'s
-transfer buffers in the runtime's line. On `s3` that is 175.6 MiB: for the
-engine's own work, eight first parts of uploads, which uploads take in the
+transfer buffers in the runtime's line, the object store's buffers. On `s3` they
+are, for the engine's own work, eight first parts of uploads, which uploads take
+in the
 order they arrive (a smaller file takes its own size), and twelve parts an
 upload or a read borrows only while one is free, each 8 MiB with what its
 request holds, and 42 KiB for each of its 52 connections; for downloads served
@@ -1327,12 +1332,13 @@ to clients, which stream one request each and hold no part, 42 KiB for each of
 their 32 connections and 184 KiB for what each download holds as its client
 reads it, the API's own buffers included, and 1 893 KiB for the compressor of
 each of the two the node gzips as they stream at once (a third is sent
-uncompressed). On `nats` it is 35.9 MiB: sixteen 128 KiB messages being
+uncompressed). On `nats` they are sixteen 128 KiB messages being
 filled, each with what its put holds, and sixteen awaiting the broker, 903 KiB
 for each of the 32 downloads (its hand of four messages and the API's own
-buffers) and the same two compressors. With the heap's room and the limit's
-tenth they are 293 MiB and 60 MiB of the line. Both are engine constants, not
-settings. A node moving from `nats` to `s3` needs that room once it restarts
+buffers) and the same two compressors. The heap's room and the limit's tenth are
+kept with either. Both are engine constants, not settings, and the `s3` ones are
+several times the larger. A node moving from `nats` to `s3` needs that room once
+it restarts
 on the bucket, where one short of its floors with it is refused, and
 `crewlet objects migrate` refuses a pass on such a node before it copies
 anything
@@ -1342,24 +1348,24 @@ anything
 
 A node whose company runs seats' harnesses in `direct` boxes, or in `container`
 boxes `run_args` give no memory of their own, keeps a line of its memory for
-those runs, each weighed at least at the largest one-turn peak among them: its
+those runs, the [boxes' line](../reference/memory.md#every-line), each weighed
+at least at the largest one-turn peak among them: its
 harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
-and, in a `direct` box on Linux or macOS, 10 MiB for the supervisor its job runs
-under.
+with, in a `direct` box on Linux or macOS, the supervisor its job runs under.
 With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
 the memory leaves, in this order of keeping:
 
 1. the engine's lines above;
 2. on a node serving no Gitlet, the engine's own share for its broker, its heap
-   past the pools and the store past its page cache: 896 MiB, the figure Gitlet
+   past the pools and the store past its page cache: the serving share Gitlet
    keeps for those holders on each core it serves;
 3. one run at that peak, the least a node running seats exists for;
-4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
-   less than the one transfer it always runs (224 MiB) and its background's
-   floor beside it (375 MiB), 599 MiB
+4. on a Gitlet node, a core's memory for each core the rest backs whole, and
+   never less than the one transfer it always runs and its background's floor
+   beside it
    ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
-5. the readings past their floor, 20 MiB each, and the live readings' sets of
-   stage buffers past the first, 38 MiB each, one of each in turn, each up to
+5. the readings past their floor and the live readings' sets of stage buffers
+   past the first, one of each in turn, each up to
    its own count ([The engine's memory limit](#the-engines-memory-limit));
 6. the boxes, everything left.
 
@@ -1371,21 +1377,20 @@ from rather than reading the run's event stream from its first byte
 ([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Its readings share a **budget of bytes**: after each read a reading is
 charged what it then holds (its decoding, its redaction's stages and the text
 its views keep), measured, not a bound. The budget's floor is one reading at
-its bound, 82.3 MiB (its redaction parked at its stated ceiling with its live
+its bound (its redaction parked at its stated ceiling with its live
 text past the settled point, beside the text its views and its line buffers
 keep; measured, the most is 16.6 MiB, a last message near the 32 MiB a stream
 line may hold that redaction turns into markers end to end), and a typical
-one, 11.75 MiB (measured 10.1 MiB, a Codex run of fifty thousand requests, the
-heaviest runner's): 94.1 MiB, 157 MiB of the runtime's line with the heap's
-room and the limit's tenth. Past the floor it keeps a typical reading for each
+one (measured at 10.1 MiB, a Codex run of fifty thousand requests, the heaviest
+runner's), kept with the heap's room and the limit's tenth. Past the floor it
+keeps a typical reading for each
 further run it holds at once, of what is past its floors: with
 `node.max_box_runs` set, that many runs; unset, as many as its boxes' line
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
-at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (247 MiB at
-7 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
-141 MiB at 8 GiB, 505 MiB at 16 GiB and 1 293 MiB at 32 GiB. After
+at once (`node.max_concurrent`), which a node of modest memory already reaches.
+[Memory lines](../reference/memory.md#every-line) gives the budget at several
+sizes of memory. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
@@ -1415,12 +1420,11 @@ resumes and the memory to add ([Alarms](../reference/alarms.md)).
 A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
-memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 5 961 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 5 598 MiB running only seats at
-`node.max_concurrent` 8; where its objects are in a bucket
-(`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 6 220 MiB and 5 840 MiB. Its error names its memory and what bound it (the
+memory of their own) whose memory cannot hold the engine's lines ([Memory
+lines](../reference/memory.md#every-line) gives the least such a node boots at).
+It needs more where its objects are in a bucket (`store.objects.backend: s3`),
+so it seals and restores its kept boxes. Its error names its memory and what
+bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
@@ -1941,18 +1945,11 @@ start.
 
 Each connection keeps its own cache of the file's pages, for the B-tree's
 interior pages, so a lookup's descent stays off the file; the file itself sits
-in the operating system's page cache. A node gives its store **a sixteenth of
-its memory** (the least of the machine's and its cgroup limit), shared by every
-connection of both files, the pinned writers included, and never less than
-**2 MiB** nor more than **32 MiB** a connection. A data node on up to eight
-cores holds 32 connections, so at the default readers:
-
-| Memory | Each connection | All of them |
-|---|---|---|
-| 2 GiB | 4 MiB | 128 MiB |
-| 4 GiB | 8 MiB | 256 MiB |
-| 8 GiB | 16 MiB | 512 MiB |
-| 16 GiB or more | 32 MiB | 1 GiB |
+in the operating system's page cache. A node gives its store **a share of its
+memory** (the least of the machine's and its cgroup limit), shared by every
+connection of both files, the pinned writers included, within a floor and a cap
+for each connection. [Memory lines](../reference/memory.md#every-line) gives the
+share, both bounds and what each connection keeps at several sizes of memory.
 
 A keyed read is about a tenth slower at the 2 MiB floor than at 8 MiB or
 32 MiB (eight readers over a 1 GiB file). The cache is sized once, at boot,
@@ -2170,10 +2167,10 @@ cache on its own disk. What such a node needs from its host:
   served and what held it back; git itself prints only
   `error: RPC failed; HTTP 503`.
 - **Memory for its transfers, cores for its reads.** Each clone, fetch or push
-  holds a few hundred MiB while it runs (224 MiB at the defaults, plus about
+  holds a few hundred MiB while it runs (a transfer's memory, plus about
   240 bytes for every object of a repository it clones whole) and a core only
-  now and then, so `gitlet.max_transfers` defaults to four a core and no more than
-  one for every 512 MiB of the memory the executor's pools leave
+  now and then, so `gitlet.max_transfers` defaults to four a read slot and
+  no more than the memory its lines leave backs
   ([Sizing Gitlet nodes](#sizing-gitlet-nodes)); reads and background indexing
   take a core each, `gitlet.max_processes` of them. A large ZIP download is the
   one transfer that takes a core for its whole run, so a node makes one for
@@ -2256,8 +2253,8 @@ repository only that node can hold is published there, whatever its home, and
 the rest stay with their homes. A repository at the default `repo_max_bytes`,
 20 GiB or some 60 million objects of a source repository's history, needs
 about 50 GB: the LARGE Gitlet node (96 GiB of memory and 16 cores, whose
-background budget at the default lanes is about 68 GiB once it keeps 224 MiB
-for each of its 64 transfers and 896 MiB for each core) publishes it with
+background budget at the default lanes is in [Memory
+lines](../reference/memory.md#every-line)) publishes it with
 room to spare, and each routine publication of it, a layer over a base
 charged 350 bytes an object rather than the root's 600, reserves about 35 GB
 of that budget while it builds; one such node is all the fleet needs for a bitmap of it
@@ -2265,19 +2262,18 @@ everywhere. A repository NO Gitlet node can hold is still
 served, without a bitmap for what was pushed since its last publication, and
 its home raises [`code_maintenance_refused`](../reference/alarms.md), its
 `code_cache_maintenance_refused` line naming the repository and the charge.
-Every figure above is of the memory the executor's pools, the answers in flight, the store's
-[page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
-Gitlet by what is left
-([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 167 MiB for the
-transcript reads its API answers and its object store's buffers and 2 255 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
-sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
-running seats also holds its harness calls and boxes
-([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools
-alone take it past its memory, leaving nothing for its background work's
-floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
-It is refused at boot: at the default `node.max_concurrent` give a node running
-seats beside Gitlet 8 GiB of memory or more in all, or run Gitlet on a node of
-its own.
+Size a node by the background budget [Memory
+lines](../reference/memory.md#every-line) gives, not by its memory: a Gitlet node
+keeps the executor's pools, the answers in flight, the store's [page
+cache](#the-page-cache) and the read lane first and sizes Gitlet by what is left
+([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The pools of one
+that runs seats too are several times those of one that does not, and it keeps
+its stores' rebuilds beside them. They are the executor's in-process pools
+alone: a node running seats also holds its harness calls and boxes ([Replica
+count](#replica-count)). A small node running seats beside Gitlet is left
+nothing for its background's floor and is refused at boot: give it the memory
+[Memory lines](../reference/memory.md#every-line) says such a node boots from, or
+run Gitlet on a node of its own.
 
 The node that publishes also holds:
 

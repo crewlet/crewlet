@@ -312,6 +312,14 @@ func TestEveryPerLogKindLeadsWithItsMostPressingLog(t *testing.T) {
 			*weak = backedUp(*weak, reportAt.Add(-30*time.Hour))
 			*strong = backedUp(*strong, reportAt.Add(-50*time.Hour))
 		},
+		statelog.KindLogStopped: func(weak, strong *statelog.DomainInputs) {
+			// A RECORD THIS FLEET DID NOT SIGN LEADS: somebody else writes to the
+			// broker, which no other cause says.
+			weak.Stopped = &statelog.Halt{Cause: statelog.StopNewerBuild,
+				At: statelog.Position{Stream: weak.Stream, Generation: 1, Seq: 9}}
+			strong.Stopped = &statelog.Halt{Cause: statelog.StopForged,
+				At: statelog.Position{Stream: strong.Stream, Generation: 1, Seq: 2}}
+		},
 		statelog.KindDeferredOld: func(weak, strong *statelog.DomainInputs) {
 			weak.DeferredAge = statelog.DeferralGrace + time.Minute
 			strong.DeferredAge = statelog.DeferralGrace + time.Hour

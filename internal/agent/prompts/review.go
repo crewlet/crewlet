@@ -230,7 +230,8 @@ var runStepsLead = fmt.Sprintf("The agent's steps that failed, or that it made %
 	"\n- The list shows no other step that worked, so it cannot show how the agent got past one of these. Its "+
 	"account can. What failed among the run's last calls may be how the run ended: where the account says "+
 	"that very thing worked, do not take its word alone."+
-	"\n- A step missing here proves nothing. One that called your tools is under `## What the agent did` too.",
+	"\n- A step missing here proves nothing. One that called your tools is under `## What the agent did` too."+
+	"\n- Where one should not have gone wrong, say whose fault it looks like in `marks`, beside your decision.",
 	runstep.Repeated)
 
 // RunSteps renders the steps of the round's run that failed, or that it made

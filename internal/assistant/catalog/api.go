@@ -346,11 +346,15 @@ func (t *RouteTable) readerOf(path string) (Route, bool) {
 	return Route{}, false
 }
 
-// API is the curated catalogue and the generic API tools over the route table
-// the API binds once it is built: the [Catalogue] a node's assistant offers.
-// Until [API.Bind] has run it offers the curated tools alone, so a node whose
-// table is not bound offers nothing it could not check.
+// API is the curated catalogue, the engine's documentation and the generic API
+// tools over the route table the API binds once it is built: the [Catalogue] a
+// node's assistant offers. Until [API.Bind] has run it offers no generic tool, so
+// a node whose table is not bound offers nothing it could not check.
 type API struct {
+	// Docs is the engine's documentation, everybody's to read as its site is: it
+	// holds no company's data. Nil offers no docs tool.
+	Docs *EngineDocs
+
 	table atomic.Pointer[RouteTable]
 }
 
@@ -377,10 +381,10 @@ func (a *API) Bind(routes []Route) error {
 // Table is the bound route table, nil before [API.Bind].
 func (a *API) Table() *RouteTable { return a.table.Load() }
 
-// Offered are [Offered]'s curated tools, then the generic API tools over the
-// bound table.
+// Offered are [Offered]'s curated tools, then the engine's documentation, then
+// the generic API tools over the bound table.
 func (a *API) Offered(p iam.Principal, acts []string) []Tool {
-	out := Offered(p, acts)
+	out := append(Offered(p, acts), a.Docs.Tools()...)
 	if table := a.table.Load(); table != nil {
 		out = append(out, GenericTools(table, p, acts)...)
 	}
@@ -402,11 +406,16 @@ func GenericTools(table *RouteTable, p iam.Principal, acts []string) []Tool {
 	if len(table.patterns(func(r Route) bool { return !r.reads() })) > 0 {
 		tools = append(tools, g.change())
 	}
+	return declaredTools(tools)
+}
+
+// declaredTools are tools a value of this package declares, each with its schema
+// as the model reads it. One that does not validate is A BUILD DEFECT, as a
+// curated tool is ([Tools]): every descriptor is this package's own.
+func declaredTools(tools []Tool) []Tool {
 	for i := range tools {
 		tools[i].Parameters = tools[i].schema.JSON()
 		if err := tools[i].validate(); err != nil {
-			// A BUILD DEFECT, as a curated tool that does not validate
-			// is ([Tools]): the descriptors are this file's own.
 			panic(err)
 		}
 	}
@@ -915,17 +924,17 @@ func queryValues(v any) (url.Values, error) {
 // company, by path prefix: the events, turns and executors that quote what was
 // said on chat surfaces this engine does not own; a seat's executor sessions
 // (a harness's whole record of a run, every file it read and every command's
-// output, and the listing beside it, whose asks and endings quote them); and
-// the integrations and their agents' access, which carry a vendor's refusals
-// and its names for levels, accounts and scope entries; and the atlas, whose
-// rows an integration's users and anybody with a push name, one entry read as
-// its sources say ([atlasEntryTrust]). An answer of one is fenced as external; every
-// other route's as a colleague's, unless it carries an executor's question
-// (the decisions waiting on a person, and the ones they answered:
-// [decisionRows]) or names a connected knowledge base as its backend.
+// output, and the listing beside it, whose asks and endings quote them); the
+// steps an Advisor finding rests on, which hold what a run's tools printed; the
+// integrations and their agents' access, which carry a vendor's refusals and its
+// names for levels, accounts and scope entries; and the atlas, whose rows an
+// integration's users and anybody with a push name, one entry read as its sources
+// say ([atlasEntryTrust]). An answer of one is fenced as external; every other
+// route's as a colleague's, unless it carries an executor's question (waiting on a
+// person or answered: [decisionRows]) or names a connected knowledge base.
 var outsideRoutes = []string{
 	"/agents/{id}/sessions", "/agents/{id}/sessions/{turn_id}",
-	"/events", "/turns", "/executors", "/query/{what}",
+	"/events", "/turns", "/executors", "/query/{what}", "/advisor/findings/{id}/steps",
 	"/integrations", "/setup/integrations/{kind}/access", "/atlas",
 }
 

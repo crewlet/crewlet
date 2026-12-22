@@ -185,7 +185,7 @@ const copilotStaticBlocked = "compaction_static_context_blocked"
 // resume launches with the sets its session stored, and is relaunched only out
 // of the checkout it started in ([copilotStartLeft]); a run past its first
 // answered request never is.
-func copilotAttempts(paths Paths, harness string) string {
+func copilotAttempts(paths Paths, harness string, mirrors map[string]string) string {
 	q := shellword.Quote
 	res := q(paths.Result())
 	sessions := q(paths.CopilotHome() + "/" + copilotSessionState)
@@ -215,9 +215,16 @@ func copilotAttempts(paths Paths, harness string) string {
 		`node %s %s "$s"; }`, sessions, copilotRefusedMark, q(paths.CopilotStoreCheck()),
 		q(paths.CopilotHome()+"/session-store.db"))
 	b.WriteString(copilotStartLeft(paths))
+	if len(mirrors) > 0 {
+		b.WriteString(copilotMap(paths, mirrors))
+		harness = copilotMappedEnv + harness + copilotMappedFlag
+	}
 	line(`while :; do`)
 	line(`at=$((at + 1))`)
 	b.WriteString(copilotLaunchCompose(paths, `"$kf" "$ka"`))
+	if len(mirrors) > 0 {
+		line(`mapped`)
+	}
 	line(`printf '%%s\n' "$at" > %s && rm -f %s || exit 1`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()))
 	line(`[ "$at" = 1 ] || exec < "$bf"`)
 	line(`so=$(wc -c < %s 2> /dev/null | tr -d ' '); case $so in ''|*[!0-9]*) so=0;; esac`, res)
@@ -225,6 +232,9 @@ func copilotAttempts(paths Paths, harness string) string {
 	b.WriteString(launchWatched(harness, watch, paths))
 	b.WriteString(unwatch)
 	line(`[ -z "$over" ] || printf '%%s\n' '{"type":"%s"}'`, copilotOverEvent)
+	if len(mirrors) > 0 {
+		b.WriteString(copilotMapSeen(paths))
+	}
 	line(`{ [ -z "$endedas" ] && [ "$code" != 0 ] && refused; } || break`)
 	line(`if [ "$k" = yes ]; then if startleft; then printf '{"type":"%s","data":{"resumed":true}}\n'; continue; fi; %s; break; fi`,
 		copilotRelaunchMark, refused("resume"))
@@ -240,6 +250,9 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`kv=$((left - 1)); ka=$kv`)
 	line(`printf '{"type":"%s","data":{"kept":%%d,"sets":%%d}}\n' "$kv" "$n"`, copilotRelaunchMark)
 	line(`done`)
+	if len(mirrors) > 0 {
+		line(`rm -rf %s %s`, q(paths.CopilotMirror()), q(paths.CopilotMapSeen()))
+	}
 	// A CHECKOUT EXTENSION THAT NEVER RAN, said once: written, not switched off
 	// as the guard saw it, its session's mark missing, and that session begun
 	// in this run, its journal grown past what it held at launch (el lines,

@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet"
 	"github.com/crewlet/crewlet/internal/enginedocs"
-	"github.com/crewlet/crewlet/internal/reference"
 )
 
 // The engine's own docs and decision records as two docs tools, answered in
@@ -27,16 +26,29 @@ const (
 	engineDocsMaxHits = 20
 )
 
-// engineDocs is the tree's index, built once, at the first search or read: an
-// index of the whole tree is a few megabytes, and a turn that never reads the
-// documentation never pays for it. A generated page is indexed whole, its tables
-// this build's own.
-var engineDocs = sync.OnceValues(func() (*enginedocs.Index, error) {
-	return enginedocs.New(crewlet.Docs, reference.Expand)
-})
+// EngineDocs is the documentation the docs tools answer from: the tree's index,
+// built once, at the first search or read, because an index of the whole tree is
+// a few megabytes and a turn that never reads the documentation never pays for it.
+type EngineDocs struct {
+	index func() (*enginedocs.Index, error)
+}
 
-func engineDocTools() []Tool {
-	return []Tool{
+// NewEngineDocs is the embedded documentation, each page made whole by whole
+// ([enginedocs.New]). It is HANDED whole rather than importing what generates the
+// pages: that computes them from the engine's own packages, another domain's
+// writer among them, which nothing here may reach (ADR-0050).
+func NewEngineDocs(whole func(body string) (string, error)) *EngineDocs {
+	return &EngineDocs{index: sync.OnceValues(func() (*enginedocs.Index, error) {
+		return enginedocs.New(crewlet.Docs, whole)
+	})}
+}
+
+// Tools are the two docs tools over d, and none where d is nil.
+func (d *EngineDocs) Tools() []Tool {
+	if d == nil {
+		return nil
+	}
+	return declaredTools([]Tool{
 		{
 			Name: SearchEngineDocsTool, Kind: KindDocs, Tier: TierRead,
 			Phrase: "search Crewlet's documentation",
@@ -54,7 +66,7 @@ func engineDocTools() []Tool {
 			Label: func(a map[string]any) string {
 				return "Searching Crewlet's documentation for “" + Args(a).String("query") + "”"
 			},
-			Docs: searchEngineDocs,
+			Docs: d.search,
 		},
 		{
 			Name: ReadEngineDocTool, Kind: KindDocs, Tier: TierRead,
@@ -70,14 +82,14 @@ func engineDocTools() []Tool {
 			Label: func(a map[string]any) string {
 				return "Reading Crewlet's documentation"
 			},
-			Docs: readEngineDoc,
+			Docs: d.read,
 		},
-	}
+	})
 }
 
-// searchEngineDocs is a [SearchEngineDocsTool] call's answer.
-func searchEngineDocs(args Args) (string, error) {
-	ix, err := engineDocs()
+// search is a [SearchEngineDocsTool] call's answer.
+func (d *EngineDocs) search(args Args) (string, error) {
+	ix, err := d.index()
 	if err != nil {
 		return "", err
 	}
@@ -103,9 +115,9 @@ func searchEngineDocs(args Args) (string, error) {
 	return cut(b.String(), docsBytes, "More sections matched; narrow the search."), nil
 }
 
-// readEngineDoc is a [ReadEngineDocTool] call's answer.
-func readEngineDoc(args Args) (string, error) {
-	ix, err := engineDocs()
+// read is a [ReadEngineDocTool] call's answer.
+func (d *EngineDocs) read(args Args) (string, error) {
+	ix, err := d.index()
 	if err != nil {
 		return "", err
 	}
