@@ -1439,7 +1439,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
 		Model:     req.Model,
 		Effort:    req.Effort,
-		Logins:    loginsHeld(req.Spec.CredentialFiles),
+		Logins:    loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules),
 		WebDenied: req.WebDenied,
 		Workflows: req.Workflows,
 		Memory:    memory,
