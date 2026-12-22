@@ -84,6 +84,12 @@
   - `internal/sandbox.TestAReadMadeAgainTakesNoMemoryTheFirstApplied`
   - `internal/sandbox.TestEveryReadOfABoxHandsOnTheSameTake`
   - `internal/sandbox.TestAnUntakenReadLosesToATakenOne`
+  - `internal/sandbox.TestAnUntakenReadLearnsOfAFinalTakeTheRowNeverHeardOf`
+  - `internal/sandbox.TestEveryEndOfAnUnreadJobNamesItsMemoryUntaken`
+  - `internal/sandbox.TestALaunchLostBeforeItsJobStartedSaysNothingOfItsMemory`
+  - `internal/engine.TestATakeThatIsNotFinalYieldsToTheFinalOne`
+  - `internal/executordomain.TestAnApplyYieldsToTheOperationItNamesOnceThatLanded`
+  - `internal/executordomain.TestWhatATurnReadIsNeverUnsaid`
   - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
   - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
@@ -376,6 +382,19 @@ later good one needs.
 says what was left out, once an apply is on the log or there was nothing to
 apply. A later read then takes nothing, and one that took nothing cannot write
 over what the first said.
+
+**A read that could keep nothing yields to the final one on the log.** The mark
+is written after the apply, so a node that stops between the two, or a host
+slower than its asker, leaves a row that never heard of a take that landed. An
+apply that is not the final one names the final one's operation, and its
+decision publishes nothing where the ledger holds it. The other way round
+rights itself: the final take, landing last, replaces what the set names.
+
+**Every end of a job that started is read for its memory, or names it untaken**:
+a collection, a stop, a loss carried on and a loss that ends its run.
+
+**What a turn read is never unsaid.** A later apply of the same turn, which may
+know less, leaves its web and outside marks set.
 
 What it costs: a later read that would have found more adds nothing, and what a
 process the run left behind writes after the job's last read is not kept.

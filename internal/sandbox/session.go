@@ -3160,10 +3160,15 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // ending kept, as is a read here that never started ([errReadUnstarted]); only
 // the store's silence to another node's host, rowRead answered, is given up as
 // a stop's is ([Coordinator.hostGivenUp]), the loss then ending with its notes
-// unconfirmed. Every other failure is logged and answers nil, an unread box's
-// memory named on the run ([Coordinator.memoryUnread]).
+// unconfirmed. Every other failure is logged and answers nil, the memory of a
+// box unread, or gone ([Coordinator.memoryGone]), named on the run
+// ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
+		if c.memoryGone(run) {
+			return c.memoryUnread(ctx, run, fmt.Errorf("the lost run's box is not there to read: %s",
+				run.Lost.Cause.Why()))
+		}
 		return nil
 	}
 	asked, local := c.now(), c.hosts(run)
@@ -3296,6 +3301,13 @@ func (c *Coordinator) capturesLoss(run PendingRun) bool {
 		return false
 	}
 	return run.Lost == nil || run.Lost.Cause.LeavesBox()
+}
+
+// memoryGone reports whether a lost run's ending has memory to name untaken for
+// a box nobody can read ([LossCause.LeavesBox]): its job's, not taken before.
+func (c *Coordinator) memoryGone(run PendingRun) bool {
+	return c.memory != nil && run.Launch.Started && !run.Launch.MemoryTaken && run.lost() &&
+		run.Lost != nil && !run.Lost.Cause.LeavesBox()
 }
 
 // keepsSessions reports whether this coordinator records on an executor log: an

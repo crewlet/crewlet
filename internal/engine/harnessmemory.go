@@ -210,19 +210,24 @@ func (w harnessMemoryWrites) MintedAt(ctx context.Context, turn, launch string,
 // refuses the request's shape (an older build mid-roll,
 // [estate.ErrUnknownKeys]), or the apply failed or its outcome is not known,
 // and [executorkeep.LeftReadersUnknown] where the readers could not be read.
-func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts, bool) {
-	untaken := func(why executorkeep.LeftOutReason) (executorkeep.LeftOuts, bool) {
+//
+// A take that is not the job's final one yields to it: where the final take's
+// operation is on the log, nothing of c is applied and c reads as that take.
+func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
+	executorkeep.TakeState) {
+
+	nowhere := func(why executorkeep.LeftOutReason) (executorkeep.LeftOuts, executorkeep.TakeState) {
 		var left executorkeep.LeftOuts
 		for _, f := range c.Changes {
 			sandbox.LeaveOut(&left, f, why)
 		}
 		left.Join(c.LeftOut)
-		return left, false
+		return left, ""
 	}
-	unapplied := func(detail string) (executorkeep.LeftOuts, bool) {
+	unapplied := func(detail string) (executorkeep.LeftOuts, executorkeep.TakeState) {
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", detail)
-		return untaken(executorkeep.LeftUnapplied)
+		return nowhere(executorkeep.LeftUnapplied)
 	}
 	switch readers := w.readers(ctx); {
 	case readers.below != "":
@@ -231,7 +236,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		log.WarnContext(ctx, "harness_memory_readers_unknown", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", "which record version every node applying the executor log "+
 				"reads could not be read: "+readers.unread)
-		return untaken(executorkeep.LeftReadersUnknown)
+		return nowhere(executorkeep.LeftReadersUnknown)
 	}
 	changes, beside, left, err := w.fit(ctx, c)
 	if err != nil {
@@ -239,7 +244,13 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
 		Files: changes, LeftOut: left, Beside: beside}
-	opID := executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, c.State)
+	idOf := func(state executorkeep.TakeState) string {
+		return executordomain.HarnessApplyOpID(c.MintedAt, c.Handle, c.Harness, c.Provenance.Turn, c.Launch, state)
+	}
+	opID := idOf(c.State)
+	if c.State != executorkeep.TakeFinal {
+		turn.Unless = idOf(executorkeep.TakeFinal)
+	}
 	res, err := w.log.ApplyHarnessTurn(ctx, executordomain.Call{By: sandboxAuthor, OpID: opID}, turn)
 	switch unknown := new(*estate.ErrUnknownKeys); {
 	case errors.As(err, unknown):
@@ -248,8 +259,10 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		return unapplied("the apply failed: " + err.Error())
 	case res.Outcome == statelog.OutcomeUnknown:
 		return unapplied("the executor log did not say whether the apply landed")
+	case res.Yielded:
+		return res.LeftOut, executorkeep.TakeFinal
 	}
-	return res.LeftOut, true
+	return res.LeftOut, c.State
 }
 
 // fit is c's changes as the request carries them: inline, smallest first,

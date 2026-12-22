@@ -23,12 +23,14 @@ import (
 )
 
 // memoryApplies records each capture handed it, and answers left, or that
-// none was taken where unapplied, each change named so.
+// none was taken where unapplied, each change named so. Where the job's final
+// take landed, every other one reads as it, leaving landed out.
 type memoryApplies struct {
 	mu        sync.Mutex
 	got       []MemoryCapture
 	left      func(MemoryCapture) executorkeep.LeftOuts
 	unapplied bool
+	landed    *executorkeep.LeftOuts
 	unminted  error // fails every MintedAt
 }
 
@@ -43,21 +45,25 @@ func (m *memoryApplies) applied() []MemoryCapture {
 	return slices.Clone(m.got)
 }
 
-func (m *memoryApplies) ApplyMemory(_ context.Context, c MemoryCapture) (executorkeep.LeftOuts, bool) {
+func (m *memoryApplies) ApplyMemory(_ context.Context, c MemoryCapture) (executorkeep.LeftOuts,
+	executorkeep.TakeState) {
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.got = append(m.got, c)
 	switch {
+	case m.landed != nil && c.State != executorkeep.TakeFinal:
+		return *m.landed, executorkeep.TakeFinal
 	case m.unapplied:
 		left := c.LeftOut
 		for _, f := range c.Changes {
 			left.Add(f.Path, executorkeep.LeftUnapplied)
 		}
-		return left, false
+		return left, ""
 	case m.left == nil:
-		return c.LeftOut, true
+		return c.LeftOut, c.State
 	}
-	return m.left(c), true
+	return m.left(c), c.State
 }
 
 // takeOf has c make one read's take of run's memory that finds take in the
@@ -571,7 +577,9 @@ type memoryApplied struct {
 	before func(MemoryCapture)
 }
 
-func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts, bool) {
+func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts,
+	executorkeep.TakeState) {
+
 	m.before(c)
 	return m.MemoryWrites.ApplyMemory(ctx, c)
 }
@@ -1034,4 +1042,141 @@ func TestALostBoxNobodyReadNamesItsMemoryUntaken(t *testing.T) {
 			})
 		})
 	}
+}
+
+// EVERY WAY A JOB ENDS WITH ITS BOX UNREAD NAMES ITS MEMORY UNTAKEN, ONCE: a
+// stop's, a loss carried on whatever it was lost to, and a loss that ends its
+// run with no box left to read.
+//
+// Mutations, each red on its own arms: end a stop saying nothing of a box it
+// could not read; carry a loss on without a word; end a loss that left no box
+// as one with nothing to say.
+func TestEveryEndOfAnUnreadJobNamesItsMemoryUntaken(t *testing.T) {
+	t.Parallel()
+	markLost := func(t *testing.T, rig *coordRig, cause LossCause) {
+		t.Helper()
+		if marked, err := rig.pending.MarkLost(t.Context(), "t1", rig.get("t1").LaunchID,
+			JobLoss{Cause: cause, At: rig.now}); err != nil || !marked {
+			t.Fatalf("MarkLost = %v, %v", marked, err)
+		}
+	}
+	carriedOn := func(cause LossCause) func(*testing.T, *coordRig) {
+		return func(t *testing.T, rig *coordRig) {
+			markLost(t, rig, cause)
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			if got := rig.resumer.calls(); len(got) != 1 || got[0].Lost == nil {
+				t.Fatalf("the lost job's turn was resumed as %+v, want once, carried on", got)
+			}
+		}
+	}
+	for name, end := range map[string]func(t *testing.T, rig *coordRig){
+		"a stop": func(t *testing.T, rig *coordRig) {
+			rig.coordinator.countRun("swe", StatusRunning)
+			if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+				t.Fatalf("StopSeat: %v", err)
+			}
+		},
+		"carried on, its box gone":             carriedOn(LossBoxGone),
+		"carried on, its node gone":            carriedOn(LossLaunchNodeGone),
+		"carried on, its node cut off":         carriedOn(LossLaunchNodeStoreSilent),
+		"carried on, its box out of memory":    carriedOn(LossBoxOutOfMemory),
+		"carried on, its read after a restart": carriedOn(LossEngineRestarted),
+		"a loss that ends its run": func(t *testing.T, rig *coordRig) {
+			markLost(t, rig, LossBoxGone)
+			run := rig.get("t1")
+			rig.coordinator.finish(t.Context(), run, ending{fence: fenceOf(run),
+				note: &failureNote{reason: string(LossBoxGone), detail: "the box is gone from its host"}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, _ := keepingRig(t)
+				writes := &memoryApplies{}
+				rig.coordinator.memory = writes
+				rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake { return MemoryTake{} }
+				run := rig.launchWith("t1", restoredAt("launch-digest"))
+				rig.provider.Vanish(run.SandboxID, true)
+				end(t, rig)
+				rig.fireRetries()
+				rig.awaitKeeps()
+				rig.fireRetries()
+				got := writes.applied()
+				if len(got) != 1 || got[0].State != executorkeep.TakeUntaken || got[0].Launch != run.LaunchID ||
+					len(got[0].Changes) != 0 || !slices.Equal(got[0].LeftOut.Files, untakenPlace()) {
+					t.Errorf("the job's end handed on %+v, want its memory named untaken once", got)
+				}
+			})
+		})
+	}
+}
+
+// A READ THAT TOOK NOTHING SAYS WHAT THE FINAL TAKE ON THE LOG SAID, where the
+// row never heard of that take: a node that stopped between its apply and the
+// row's write, or a host slower than its asker. The row then marks the job
+// taken and names what that take left out, never its directory untaken.
+//
+// Mutation: put the read's own word on the row whatever the log answers.
+func TestAnUntakenReadLearnsOfAFinalTakeTheRowNeverHeardOf(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, writes, box := memoryRig(t)
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		want := []executorkeep.LeftOut{{Path: "b.md", Why: executorkeep.LeftTooLarge}}
+		box.err, writes.landed = errors.New("the box refused it"), &executorkeep.LeftOuts{Files: want}
+		if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
+			t.Fatalf("readBox: %v", err)
+		}
+		rig.awaitKeeps()
+		if row := rig.get("t1"); !slices.Equal(leftOnRow(row), want) || !row.Launch.MemoryTaken {
+			t.Errorf("the run names %v left out, taken %v, want the landed take's %v and true", leftOnRow(row),
+				row.Launch.MemoryTaken, want)
+		}
+	})
+}
+
+// A LAUNCH LOST BEFORE ITS JOB STARTED SAYS NOTHING OF THE MEMORY: the box its
+// row names is an earlier job's or never ran one, so nothing there was changed,
+// and a word on it would stand over what that job's own take said. The company
+// keeps sessions, so the loss reads the box all the same.
+//
+// Mutation: hold a job that never started as one with memory due.
+func TestALaunchLostBeforeItsJobStartedSaysNothingOfItsMemory(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		writes := &memoryApplies{}
+		rig.coordinator.memory = writes
+		rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake { return MemoryTake{} }
+		box, err := rig.provider.Create(t.Context(), Spec{TurnID: "t1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = rig.pending.BeginLaunch(t.Context(), PendingRun{TurnID: "t1", AgentHandle: "swe", AgentID: sweID,
+			Role: "SWE", Harness: "claude-code", TraceID: "tr-1", CreatedAt: rig.now}, rigLease); err != nil {
+			t.Fatal(err)
+		}
+		if err = rig.pending.AttachSandbox(t.Context(), "t1", BoxRef{SandboxID: box.ID(), Harness: "claude-code",
+			PauseTTLSec: DefaultPauseTTL.Seconds()}, rigLease); err != nil {
+			t.Fatal(err)
+		}
+		run := rig.get("t1")
+		ended := run
+		ended.Ending = &RecordedEnding{Reason: "engine_restarted"}
+		if run.Launch.Started || !rig.coordinator.capturesLoss(ended) {
+			t.Fatalf("the row says started %v and its loss is read %v, want a launch whose box the loss reads",
+				run.Launch.Started, rig.coordinator.capturesLoss(ended))
+		}
+		rig.coordinator.finish(t.Context(), run, ending{fence: fenceOf(run),
+			note: &failureNote{reason: "engine_restarted", detail: "the engine that ran the job restarted"}})
+		rig.fireRetries()
+		rig.awaitKeeps()
+		rig.fireRetries()
+		if got := writes.applied(); len(got) != 0 {
+			t.Errorf("a job that never ran handed on %+v, want nothing", got)
+		}
+	})
 }

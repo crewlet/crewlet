@@ -5072,7 +5072,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 			}
 			run = collected
 		}
-		if run.Ending.Reclaim && !reclaimed && c.capturesLoss(run) {
+		if run.Ending.Reclaim && !reclaimed && (c.capturesLoss(run) || c.memoryGone(run)) {
 			// THE SESSION FIRST, as a stop's: a lost job may still be working, and
 			// nothing it does after this acts as the seat (it kept acting through
 			// its take when the reclaim was first to close it).

@@ -31,6 +31,7 @@ import (
 type harnessLog struct {
 	err     error
 	outcome statelog.Outcome
+	yielded bool // answers every turn that yields to another as yielding
 	turns   []executordomain.HarnessTurn
 	ops     []string
 	weights []int
@@ -43,7 +44,7 @@ func (l *harnessLog) ApplyHarnessTurn(_ context.Context, call executordomain.Cal
 		return executordomain.HarnessResult{}, err
 	}
 	l.turns, l.ops, l.weights = append(l.turns, t), append(l.ops, call.OpID), append(l.weights, len(raw))
-	res := executordomain.HarnessResult{LeftOut: t.LeftOut}
+	res := executordomain.HarnessResult{LeftOut: t.LeftOut, Yielded: l.yielded && t.Unless != ""}
 	res.Outcome = l.outcome
 	return res, l.err
 }
@@ -90,7 +91,7 @@ func (s *harnessSeals) OpenHarnessFile(context.Context, executordomain.HarnessFi
 // capturedOf is a capture of n files of size bytes each.
 func capturedOf(n, size int) sandbox.MemoryCapture {
 	c := sandbox.MemoryCapture{Handle: "swe", Harness: "claude-code",
-		Provenance: executorkeep.TurnProvenance{Turn: "t1"}}
+		Provenance: executorkeep.TurnProvenance{Turn: "t1"}, State: executorkeep.TakeFinal}
 	for i := range n {
 		content := strings.Repeat(string(rune('a'+i%26)), size)
 		c.Changes = append(c.Changes, executorkeep.FileChange{Path: string(rune('a'+i%26)) + strings.Repeat("x", i/26) + ".md",
@@ -145,8 +146,8 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 		Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(script), Size: int64(len(script)),
 		Captured: &script})
 	c.Beside = map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}
-	left, taken := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
-	if !taken {
+	left, as := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+	if as != executorkeep.TakeFinal {
 		t.Fatalf("the apply was not taken, leaving %+v out", left)
 	}
 	if len(log.turns) != 1 {
@@ -189,8 +190,8 @@ func TestInlineFilesPastTheRequestBudgetAreSealed(t *testing.T) {
 	t.Parallel()
 	log, seals := &harnessLog{}, &harnessSeals{}
 	c := capturedOf(100, executordomain.HarnessInlineMaxBytes)
-	left, taken := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
-	if !taken {
+	left, as := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+	if as != executorkeep.TakeFinal {
 		t.Fatalf("the apply was not taken, leaving %+v out", left)
 	}
 	if len(log.turns) != 1 || !left.Empty() {
@@ -224,8 +225,8 @@ func TestAnApplyNobodyTookIsNamedUnapplied(t *testing.T) {
 		"of no known outcome": writesOver(&harnessLog{outcome: statelog.OutcomeUnknown}, &harnessSeals{},
 			true),
 	} {
-		left, taken := w.ApplyMemory(t.Context(), c)
-		if taken {
+		left, as := w.ApplyMemory(t.Context(), c)
+		if as != "" {
 			t.Errorf("%s: the apply reads as taken", name)
 		}
 		want := map[string]executorkeep.LeftOutReason{"big.md": executorkeep.LeftTooLarge,
@@ -256,9 +257,9 @@ func TestAnUnreadReadersGateNamesItsFilesUnknown(t *testing.T) {
 	log := &harnessLog{}
 	c := capturedOf(1, 10)
 	c.LeftOut.Add("big.md", executorkeep.LeftTooLarge)
-	left, taken := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
+	left, as := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
 		ApplyMemory(t.Context(), c)
-	if taken {
+	if as != "" {
 		t.Error("an apply sent nowhere reads as taken")
 	}
 	want := []executorkeep.LeftOut{{Path: c.Changes[0].Path, Why: executorkeep.LeftReadersUnknown},
@@ -306,6 +307,36 @@ func TestEveryReadOfABoxAppliesUnderOneOperation(t *testing.T) {
 	lost := minted(31 * day) // the read that crashed before its apply
 	if again := minted(32 * day); !lost.Equal(started.Add(31*day)) || !again.Equal(lost) {
 		t.Errorf("two reads past the horizon mint at %s and %s, want the first's instant for both", lost, again)
+	}
+}
+
+// A TAKE THAT IS NOT THE JOB'S FINAL ONE YIELDS TO IT: its apply names the
+// operation the final take applies under, and where that had landed the job
+// reads as taken by it. The final take yields to nothing.
+//
+// Mutations, each red: name no operation to yield to; read a yielded apply as
+// the take's own.
+func TestATakeThatIsNotFinalYieldsToTheFinalOne(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[executorkeep.TakeState]executorkeep.TakeState{
+		executorkeep.TakeFinal: executorkeep.TakeFinal, executorkeep.TakeUntaken: executorkeep.TakeFinal,
+		executorkeep.TakeUnbased: executorkeep.TakeFinal, executorkeep.TakeStillRunning: executorkeep.TakeFinal} {
+		log := &harnessLog{yielded: true}
+		w := writesOver(log, &harnessSeals{}, true)
+		c := capturedOf(1, 10)
+		c.Launch, c.MintedAt = "launch-1", time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+		w.ApplyMemory(t.Context(), c)
+		c.State = state
+		if _, as := w.ApplyMemory(t.Context(), c); as != want {
+			t.Errorf("a %s take beside a final one on the log reads as %q, want %q", state, as, want)
+		}
+		unless := log.ops[0]
+		if state == executorkeep.TakeFinal {
+			unless = ""
+		}
+		if got := log.turns[1].Unless; got != unless {
+			t.Errorf("a %s take yields to %q, want %q", state, got, unless)
+		}
 	}
 }
 
@@ -358,9 +389,9 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 			}}}}
 	for name, refuse := range map[string]error{"sealed": nil, "refused": errors.New("the object store is full")} {
 		log, seals := &harnessLog{}, &harnessSeals{refuse: refuse}
-		left, taken := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
-		if !taken || len(log.turns) != 1 {
-			t.Fatalf("%s: the apply was taken %v with %d turns", name, taken, len(log.turns))
+		left, as := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+		if as != executorkeep.TakeFinal || len(log.turns) != 1 {
+			t.Fatalf("%s: the apply was taken as %q with %d turns", name, as, len(log.turns))
 		}
 		files := log.turns[0].Files
 		if last := files[len(files)-1]; last.Path != gone.Path || !last.Removed() {
@@ -402,11 +433,12 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 		log := &harnessLog{}
 		w := writesOver(log, &harnessSeals{}, true)
 		w.objects = func() (harnessObjects, error) { return nil, errors.New("no object store") }
-		left, taken := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
-			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref})
-		if !taken || len(log.turns) != 1 || !slices.Equal(left.Files,
+		left, as := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
+			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref,
+			State: executorkeep.TakeFinal})
+		if as != executorkeep.TakeFinal || len(log.turns) != 1 || !slices.Equal(left.Files,
 			[]executorkeep.LeftOut{{Path: page, Why: executorkeep.LeftNoRoom}}) {
-			t.Fatalf("%s: the apply came to %+v, taken %v, with %d turns", name, left, taken, len(log.turns))
+			t.Fatalf("%s: the apply came to %+v, taken as %q, with %d turns", name, left, as, len(log.turns))
 		}
 		if got := log.turns[0].Beside; !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 			t.Errorf("%s: the request names %v beside its changes, want %v", name, got, c.want)
@@ -475,12 +507,12 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	eventually(t, "every node to say it reads a seat's harness files", func() bool {
 		return e.executorMediaRead(t.Context()).harness.reads
 	})
-	left, taken := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
+	left, as := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
 		Harness: take.Harness, Provenance: executorkeep.TurnProvenance{Turn: uuid.NewString()},
 		Changes: take.Changes, Stores: take.Stores, Launch: "launch-1", State: executorkeep.TakeFinal,
 		MintedAt: time.Now()})
-	if !taken || !left.Empty() {
-		t.Fatalf("the apply was taken %v and left out %+v, want it whole", taken, left.Files)
+	if as != executorkeep.TakeFinal || !left.Empty() {
+		t.Fatalf("the apply was taken as %q and left out %+v, want it whole", as, left.Files)
 	}
 	if err = os.RemoveAll(room); err != nil {
 		t.Fatal(err)
@@ -532,12 +564,13 @@ func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
 	const at = "projects/p/dream-baseline.json"
 	big := strings.Repeat("s", executordomain.HarnessInlineMaxBytes+1)
 	log := &harnessLog{}
-	left, taken := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
-		t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code", Changes: []executorkeep.FileChange{{
-			Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,
-			Digest: executorkeep.FileDigest(big), Size: int64(len(big)), Captured: &big}}})
-	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; !taken ||
+	left, as := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
+		t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code", State: executorkeep.TakeFinal,
+			Changes: []executorkeep.FileChange{{
+				Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,
+				Digest: executorkeep.FileDigest(big), Size: int64(len(big)), Captured: &big}}})
+	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; as != executorkeep.TakeFinal ||
 		!slices.Equal(left.Files, want) || left.HoldRemovals() {
-		t.Errorf("the apply left out %+v (taken: %v), want %+v", left.Files, taken, want)
+		t.Errorf("the apply left out %+v (taken as %q), want %+v", left.Files, as, want)
 	}
 }
