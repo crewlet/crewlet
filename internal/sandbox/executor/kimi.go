@@ -155,6 +155,8 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	watched, unwatched := threadsWatch()
 	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
+	b.WriteString(launchedStands(paths.KimiMCPConfig(), paths.KimiHomeMCPConfig(), paths))
+	line(`ownhome`)
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
@@ -508,6 +510,9 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = box.WriteFile(ctx, paths.KimiMCPConfig(), merged); err != nil {
 		return "", fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
 	}
+	if err = recordLaunched(ctx, box, paths, merged); err != nil {
+		return "", err
+	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's driver: %w", err)
 	}
@@ -803,9 +808,9 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 // home's own back ([kimiPutBackMCP]); its sessions and login are kept, and the
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
-	return []string{p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
-		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next",
-		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections()}
+	return append(launchedArtifacts(p), p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
+		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords()+".next",
+		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections())
 }
 
 // artifactDirs is the directory a Kimi run leaves in its box of its own: its

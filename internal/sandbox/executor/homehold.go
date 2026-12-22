@@ -48,9 +48,9 @@ const heldShared = ".crewlet-shared"
 
 // heldLockPoll, heldLockBreak and heldLockGiveUp pace a wait for a shared
 // hold's lock, polled every tenth of a second. What holds it does a few
-// copies of one file, so a lock whose holder (its content) has not changed in
-// 30 s was left by a run killed holding it and is broken; one not had in 60 s
-// fails the hold, naming the file.
+// copies of one file, or Muse Code's wiring ([launchedStands]), so a lock whose
+// holder (its content) has not changed in 30 s was left by a run killed holding
+// it and is broken; one not had in 60 s fails the hold, naming the file.
 const (
 	heldLockPoll   = "0.1"
 	heldLockBreak  = 300

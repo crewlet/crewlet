@@ -208,7 +208,8 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`cd %s || { echo 'crewlet: the box home could not be entered' >&2; exit 1; }`, q(paths.Home))
 	// THE GUARD, in the run's directory and environment, before Grok starts.
 	b.WriteString(grokGuard(paths))
-	line(`grokguard || exit 1`)
+	b.WriteString(launchedStands(paths.GrokConfig(), paths.GrokConfigBox(), paths))
+	line(`ownhome; grokguard || exit 1`)
 	// THE CHECKOUTS BELOW THE START DIRECTORY ([Grok.checkoutHome]).
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
 	b.WriteString(home.gate())
@@ -220,6 +221,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(grokTurns(paths))
 	b.WriteString(sinceShell(openCodeClock))
 	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
+	line(`ownhome`)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatch)
 	b.WriteString(grokFlushSkipped(paths))
@@ -372,10 +374,10 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	if rewired {
 		// THE NEW SESSION WIRED TO ITS OWN TOKEN, or not started:
 		// [claudeSessionGate]'s reason.
-		// The settings written into the home's file, never moved over it,
-		// which may be a link the home keeps (a dotfiles checkout).
-		line(`  { cat %[1]s > %[2]s && rm -f %[1]s && rm -rf %[3]s && mv -f %[4]s %[3]s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
-			q(paths.GrokConfigFresh()), q(paths.GrokConfig()), q(paths.GrokRules()), q(paths.GrokRulesFresh()))
+		// The settings go into the home's file with the launch's own, by the
+		// script's next look at it ([launchedStands]).
+		line(`  { mv -f %[1]s %[2]s && rm -rf %[3]s && mv -f %[4]s %[3]s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
+			q(paths.GrokConfigFresh()), q(paths.LaunchedSettings()), q(paths.GrokRules()), q(paths.GrokRulesFresh()))
 		line(`  if [ -f %s ]; then mv -f %s %s || { echo 'crewlet: the new session could not be wired to its notes, so the run does not start' >&2; exit 1; }; fi`,
 			q(paths.GrokTakeConfigFresh()), q(paths.GrokTakeConfigFresh()), q(paths.GrokTakeConfig()))
 	}
@@ -1099,6 +1101,9 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = box.WriteFile(ctx, paths.GrokConfig(), config); err != nil {
 		return "", fmt.Errorf("executor: writing Grok Build's settings: %w", err)
 	}
+	if err = recordLaunched(ctx, box, paths, config); err != nil {
+		return "", err
+	}
 	if err = writeGrokSkills(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
@@ -1229,10 +1234,10 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 // settings, which the run puts back ([grokPutBackConfig]), nor the copy kept
 // of them while a run runs, nor its sessions and login.
 func (Grok) artifactFiles(p Paths) []string {
-	return []string{p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
+	return append(launchedArtifacts(p), p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
 		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
-		p.GrokCheckoutSections(), p.GrokDaemonStart(), p.GrokDaemonStart() + ".next", p.GrokHelper(), p.GrokMemoryTemp(),
-		p.GrokConfigOurs(), p.GrokRecord() + ".read"}
+		p.GrokCheckoutSections(), p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
+		p.GrokConfigOurs(), p.GrokRecord()+".read")
 }
 
 // artifactDirs is the directories a Grok Build run leaves in its box of its

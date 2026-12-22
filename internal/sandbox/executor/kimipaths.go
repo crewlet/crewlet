@@ -42,7 +42,7 @@ func (p Paths) KimiServerPid() string { return p.WorkDir() + "/kimi-server.pid" 
 // KimiMCPConfigFresh is where a continuing run's MCP servers are written a
 // second time, wired to the job's other bridge token, for a session its script
 // starts in the continued one's place ([sandbox.RunRequest.FreshWiring]),
-// which the script moves over [Paths.KimiMCPConfig] where it starts one and
+// which the script lays over [Paths.KimiMCPConfig] where it starts one and
 // removes where it continues ([kimiSessionGate]).
 func (p Paths) KimiMCPConfigFresh() string { return p.WorkDir() + "/kimi-mcp-fresh.json" }
 
