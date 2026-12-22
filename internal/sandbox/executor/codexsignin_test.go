@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,17 +29,21 @@ func codexKeyIn(t *testing.T, key string) map[string]string {
 	return map[string]string{profile.APIKeyEnv: key}
 }
 
-// filesHolding is every file under root that holds word.
+// filesHolding is every file under root that holds word. One gone before it is
+// read is no longer there to hold it: a run's hold refresher outlives the script
+// by up to a second and drops its own ([executor.Paths.HeldRefresh]).
 func filesHolding(t *testing.T, root, word string) []string {
 	t.Helper()
 	var found []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() {
-			return err
+		if err == nil && entry.Type().IsRegular() {
+			var raw []byte
+			if raw, err = os.ReadFile(path); bytes.Contains(raw, []byte(word)) { //nolint:gosec // a file of the case's own box
+				found = append(found, path)
+			}
 		}
-		raw, err := os.ReadFile(path) //nolint:gosec // a file of the case's own box
-		if err == nil && bytes.Contains(raw, []byte(word)) {
-			found = append(found, path)
+		if path != root && errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
 		return err
 	})
@@ -48,16 +53,18 @@ func filesHolding(t *testing.T, root, word string) []string {
 	return found
 }
 
-// A CODEX RUN ON AN API KEY IS SIGNED IN WITH THE KEY, WHICH IT WRITES NOWHERE.
+// A CODEX RUN ON AN API KEY IS SIGNED IN WITH THE KEY, WHICH IS SAVED AS NO LOGIN.
 // The app-server makes the run's requests and does not read the key, so before
-// anything else is asked of it, in a session of its own and a continued one
-// alike, it is handed the key, and it keeps it in its memory: no file of this
-// `direct` box and no command line holds it, and a ChatGPT login in the home is
-// neither used nor changed. A run on that login alone is handed nothing, and
-// Codex keeps the login where it always does.
+// anything else is asked of it, which of the seat's tools it serves and a
+// continued session's load included, it is handed the key, and it keeps it in
+// its memory: the launch writes it to no file of this `direct` box and on no
+// command line, and a ChatGPT login in the home is neither used nor changed. A
+// run on that login alone is handed nothing, and Codex keeps the login where it
+// always does.
 //
-// Mutation: drop the sign-in, ask it after the thread's load, start the server on
-// Codex's own store, or do either for a run with no key, and this goes red.
+// Mutation: drop the sign-in, ask it after the tools or the thread's load, start
+// the server on Codex's own store, or do either for a run with no key, and this
+// goes red.
 func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 	t.Parallel()
 	const login = `{"tokens":{"refresh_token":"placeholder-refresh"}}` + "\n"
@@ -65,10 +72,12 @@ func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 	signedIn := []string{"config/read", "account/login/start"}
 	for name, c := range map[string]struct {
 		key, login, resume string
+		tools              map[string]sandbox.MCPServer
 		asked              []string // what the server was asked before exec began
 	}{
 		"a key":                           {key: codexKey, asked: signedIn},
 		"a key beside a ChatGPT login":    {key: codexKey, login: login, asked: signedIn},
+		"a key, with the seat's tools":    {key: codexKey, tools: loadsBridge, asked: append(slices.Clone(signedIn), "config/read", "mcpServerStatus/list")},
 		"a key, continuing its session":   {key: codexKey, resume: thread, asked: append(slices.Clone(signedIn), "modelProvider/list", "thread/resume")},
 		"a ChatGPT login alone":           {login: login},
 		"a login beside an empty key":     {login: login},
@@ -94,7 +103,7 @@ func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 			if c.key != "" || name == "a login beside an empty key" {
 				env = codexKeyIn(t, c.key)
 			}
-			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", FreshBrief: "start over", Resume: c.resume, Env: env})
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", FreshBrief: "start over", Resume: c.resume, Env: env, MCPServers: c.tools})
 			if !res.Success {
 				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
 			}
