@@ -92,8 +92,8 @@ func (c *secretsClient) List(ctx context.Context) ([]secrets.Record, error) {
 
 // Inventory reads GET /secrets once: every stored name, and the counts the
 // node's listing carries beside them (the engine's own keys, the identity
-// estate's values, the assistant's, the executor sessions' and the access
-// log's commands, per keyring key, none of them named), which the node
+// estate's values, the assistant's, the executor sessions', the harness memory
+// that waits and the access log's commands, per keyring key, none of them named), which the node
 // answers from one pass of the bucket.
 func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 	var body struct {
@@ -101,6 +101,7 @@ func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 		Identity   *iamdomain.SealedCount       `json:"identity_values"`
 		Assistant  *assistantdomain.SealedCount `json:"assistant_values"`
 		Executor   *executordomain.SealedCount  `json:"executor_values"`
+		Waiting    *secretsapi.WaitingCount     `json:"waiting_memory_values"`
 		Access     *accessdomain.SealedCount    `json:"access_values"`
 		Secrets    []struct {
 			Name          string         `json:"name"`
@@ -130,7 +131,8 @@ func (c *secretsClient) Inventory(ctx context.Context) (heldSecrets, error) {
 		})
 	}
 	return heldSecrets{Rows: out, Held: engineHeld{Keys: body.EngineKeys, Identity: body.Identity,
-		Assistant: body.Assistant, Executor: body.Executor, Access: body.Access}}, nil
+		Assistant: body.Assistant, Executor: body.Executor, Waiting: body.Waiting,
+		Access: body.Access}}, nil
 }
 
 // Set stores or rotates one value, and reports the author the node recorded.

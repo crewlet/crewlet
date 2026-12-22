@@ -4,20 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 )
 
-// releaseName is one embedded release's directory name: an exact semantic
-// version, as a runtime contract and a kit release are both named.
-var releaseName = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
-
-// LatestContract asks for the newest contract the build serves, resolved to
-// that exact version at publish.
+// LatestContract asks for this engine's own contract
+// ([artifacts.RuntimeContract]), resolved to that exact version at publish.
 const LatestContract = "latest"
 
 // ReleaseSet is the releases one embedded tree holds: the runtime contracts a
@@ -36,8 +30,8 @@ type ReleaseSet struct {
 // ReleasesIn is the releases a tree holds: one directory per exact version
 // (`1.0.0/`), as the build embeds them and the artifact origin serves them. A
 // tree with no such directory, or none at all, is a build serving no release,
-// which is a set rather than an error: a page that declares no capability needs
-// no runtime, and one that links no kit needs no kit.
+// which is a set rather than an error: an engine built without the page runtime
+// (package static) still boots, and refuses only what needs one.
 func ReleasesIn(tree fs.FS) (ReleaseSet, error) {
 	entries, err := fs.ReadDir(tree, ".")
 	switch {
@@ -48,7 +42,7 @@ func ReleasesIn(tree fs.FS) (ReleaseSet, error) {
 	}
 	set := ReleaseSet{files: map[string]map[string]bool{}}
 	for _, e := range entries {
-		if !e.IsDir() || !releaseName.MatchString(e.Name()) {
+		if _, exact := artifacts.ParseRelease(e.Name()); !exact || !e.IsDir() {
 			continue
 		}
 		files, err := filesIn(tree, e.Name())
@@ -101,27 +95,21 @@ func (r ReleaseSet) Versions() []string { return slices.Clone(r.versions) }
 
 // compareReleases orders two exact versions numerically.
 func compareReleases(a, b string) int {
-	pa, pb := releaseName.FindStringSubmatch(a), releaseName.FindStringSubmatch(b)
-	for i := 1; i <= 3; i++ {
-		x, _ := strconv.Atoi(pa[i])
-		y, _ := strconv.Atoi(pb[i])
-		if x != y {
-			return x - y
-		}
-	}
-	return 0
+	pa, _ := artifacts.ParseRelease(a)
+	pb, _ := artifacts.ParseRelease(b)
+	return slices.Compare(pa[:], pb[:])
 }
 
-// resolveContract is the exact contract a version of kind pins, from what the
-// publish asked for and what the artifact already pins (empty for a create):
+// resolveContract is the exact contract a version of kind pins. An exact version
+// asked for must be one this engine holds; `latest`, and a create that asks for
+// nothing, take the engine's own ([artifacts.RuntimeContract]); any other
+// publish that asks for nothing keeps the artifact's current pin. Only a framed
+// kind runs the runtime: a native one pins no contract and refuses one.
 //
-//   - an empty request keeps the current pin, and a create takes the newest;
-//   - `latest` is the newest this build serves, resolved now and stored exact;
-//   - an exact version must be one this build serves.
-//
-// Only a framed kind runs the runtime; a native kind is drawn by the dashboard,
-// pins none, and refuses one. A version declaring a capability needs a runtime
-// to reach it through.
+// EVERY PAGE PINS A CONTRACT THIS ENGINE HOLDS, one declaring no capability
+// included: the dashboard shows no page whose runtime never says hello, so a
+// page stored without one would be published and never seen, on this engine or
+// the next.
 func (s *Service) resolveContract(kind artifacts.Kind, asked, current string, caps []artifacts.Capability) (string, error) {
 	if !kind.Framed() {
 		// A NATIVE KIND HAS NO PAGE to grant a capability to or run a
@@ -137,25 +125,27 @@ func (s *Service) resolveContract(kind artifacts.Kind, asked, current string, ca
 		}
 		return "", nil
 	}
-	contract := asked
-	switch asked {
-	case "":
-		contract = current
-		if contract == "" {
-			contract = s.runtimes.Latest()
-		}
-	case LatestContract:
-		contract = s.runtimes.Latest()
+	contract, named := asked, true
+	switch {
+	case asked == LatestContract, asked == "" && current == "":
+		contract, named = artifacts.RuntimeContract, false
+	case asked == "":
+		contract, named = current, false
 	}
-	if contract != "" && !s.runtimes.Serves(contract) {
-		return "", fmt.Errorf("%w: %q is not a runtime contract this build serves (latest "+
-			"is %q)", ErrContractUnknown, contract, s.runtimes.Latest())
+	if s.runtimes.Serves(contract) {
+		return contract, nil
 	}
-	if contract == "" && len(caps) > 0 {
-		return "", fmt.Errorf("%w: the version declares %s and this build serves no page "+
-			"runtime to reach them through", ErrContractUnknown, capabilityList(caps))
+	// WHOSE MISTAKE: a contract the publish names and this engine never served
+	// is the author's to change. Anything else is the deployment's, and no
+	// other publish would do better here.
+	holdsOwn := s.runtimes.Serves(artifacts.RuntimeContract)
+	_, exact := artifacts.ParseRelease(contract)
+	why := artifacts.RuntimeMissing(contract, holdsOwn)
+	if named && (holdsOwn || !exact) {
+		return "", fmt.Errorf("%w: %s; `%s` names this engine's own", ErrContractUnknown, why,
+			LatestContract)
 	}
-	return contract, nil
+	return "", fmt.Errorf("%w: %s", ErrRuntimeMissing, why)
 }
 
 // checkCapabilities refuses a capability this build does not serve.

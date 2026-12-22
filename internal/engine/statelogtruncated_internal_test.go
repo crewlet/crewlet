@@ -347,6 +347,34 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 			}
 		}
 	})
+
+	// NO RECORD THERE SETTLES ONLY WHAT WAS TRIMMED: above the log's first, the member
+	// asked has not caught up, and the next one may hold another record.
+	t.Run("asked again where the member asked lacked the record", func(t *testing.T) {
+		for _, tc := range []struct {
+			says  string
+			first uint64
+			again bool
+		}{{"above the log's first record", 1, true}, {"below it", end + 6, false}} {
+			looks := peerLooks{}
+			ask := func(rows []coord.NodePositions, last uint64) *statelog.Truncation {
+				t.Helper()
+				rows[0].At = time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+				got, err := s.truncation(t.Context(), running, truncationReading{
+					rows: rows, at: at, first: tc.first, last: last, looks: &looks})
+				if err != nil {
+					t.Fatalf("%s: %v", tc.says, err)
+				}
+				return got
+			}
+			if got := ask(peer(end+5, named(stored)), end+6); got != nil {
+				t.Fatalf("%s: no record there = %+v, want no finding", tc.says, got)
+			}
+			if got := ask(peer(end-1, named(stored.Add(time.Second))), end); (got != nil) != tc.again {
+				t.Errorf("%s: the next beat finds %+v, want it asked again: %v", tc.says, got, tc.again)
+			}
+		}
+	})
 }
 
 // A PEER SETTLED BEFORE THE RESTORE IS STILL HELD TO ITS FINDING: down, its row is

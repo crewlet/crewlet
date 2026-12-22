@@ -299,7 +299,7 @@ func TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored(t *testing.T) {
 			for _, s := range c.steps {
 				if s.person {
 					if _, err := k.writer.RemoveHarnessFile(t.Context(), personDelete(path, ""), "ana",
-						"claude-code", path); err != nil {
+						"claude-code", path, ""); err != nil {
 						t.Fatalf("%s, %s: %v", kind, c.name, err)
 					}
 					n.drain()
@@ -354,6 +354,59 @@ func TestAStoreItsTurnDidNotChangeIsLeftAsStored(t *testing.T) {
 	}
 }
 
+// errSilent is an object store that did not say what it holds.
+var errSilent = errors.New("the object store did not answer")
+
+// silent is an object store that does not say what it holds.
+type silent struct{ executordomain.HarnessObjects }
+
+func (silent) HoldsHarnessObject(context.Context, objstore.Key) (bool, error) {
+	return false, errSilent
+}
+
+// A ROW NEVER NAMES A STORE THIS NODE'S OBJECT STORE LACKS: a change sealed into
+// another object store is refused ErrObjectNotHeld, and one the store does not
+// say of is that failure and not "missing"; either way the copy stored before
+// stands. Copied over, the same operation lands; asked once more after its object
+// went, it is answered as landed.
+//
+// Mutations, each red: ask nothing; read a silent store as missing, or as
+// holding it; name the change and drop the row; refuse without the ledger.
+func TestARowNamesNoStoreItsObjectStoreLacks(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	here, backend := sessionStore(t, "k1")
+	elsewhere, _ := sessionStore(t, "k1")
+	const path = "memory/state.sqlite"
+	one, two := storeBytes(1<<10), storeBytes(2<<10)
+	applyTurn(t, harnessWriter(t, n, here), turnOf(newTurnID(), storeChange(path, one, sealStore(t, here, path, one))))
+	rewrite := storeChange(path, two, sealStore(t, elsewhere, path, two))
+	rewrite.Base = storeBase(one)
+	call, ht := engineCall(), late(turnOf(newTurnID(), rewrite))
+	for name, c := range map[string]struct {
+		objects executordomain.HarnessObjects
+		want    error
+	}{"missing": {here, executordomain.ErrObjectNotHeld}, "silent": {silent{here}, errSilent}} {
+		_, err := harnessWriter(t, n, c.objects).ApplyHarnessTurn(t.Context(), call, ht)
+		if !errors.Is(err, c.want) || (name == "silent" && errors.Is(err, executordomain.ErrObjectNotHeld)) {
+			t.Errorf("a store the object store is %s of answered %v; want %v", name, err, c.want)
+		}
+		if f, ok := fileIn(harnessSet(t, n), path); !ok || f.Digest != executorkeep.FileDigest(string(one)) {
+			t.Errorf("%s: the set holds %+v; want the copy stored before", name, f)
+		}
+	}
+	res, err := harnessWriter(t, n, elsewhere).ApplyHarnessTurn(t.Context(), call, ht)
+	if f, _ := fileIn(harnessSet(t, n), path); err != nil || f.Digest != executorkeep.FileDigest(string(two)) {
+		t.Fatalf("once held it answered (%+v, %v) and the set holds %+v; want it applied", res, err, f)
+	}
+	if listed(t, backend) != 1 {
+		t.Fatal("the first store holds the second's object; the test proves nothing")
+	}
+	if res, err = harnessWriter(t, n, here).ApplyHarnessTurn(t.Context(), call, ht); err != nil || !res.Collapsed {
+		t.Errorf("the landed operation asked where its object is missing answered (%+v, %v); want it as landed", res, err)
+	}
+}
+
 // A SET'S STORES ARE BOUNDED TOGETHER, APART FROM ITS TEXT: a store past what
 // the set's stores have left is named over_set and the rest kept, and the text
 // bound never counts a store. Mutations, each red: count a store against the
@@ -384,5 +437,62 @@ func TestASetsStoresAreBoundedTogetherApartFromItsText(t *testing.T) {
 	}
 	if set.StoreBytes() != executorkeep.HarnessStoresMaxBytes/2+1 || set.Bytes() > int64(len("notes"))*2 {
 		t.Errorf("the set counts %d bytes of stores and %d of text", set.StoreBytes(), set.Bytes())
+	}
+}
+
+// A FULL SET KEEPS ITS STORE'S CHANGE BEFORE ANY OTHER FILE'S, since the store
+// names what those are of: a new note that sorts before it is the one left out.
+//
+// Mutation, red: fill the set in path order alone.
+func TestAFullSetKeepsItsStoresChangeFirst(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const path = "memory/z.sqlite"
+	one, two := storeBytes(1<<10), storeBytes(2<<10)
+	full := []executorkeep.FileChange{storeChange(path, one, sealStore(t, objects, path, one))}
+	for i := range executorkeep.HarnessSetMaxFiles - 1 {
+		full = append(full, memory(fmt.Sprintf("memory/b%04d.md", i), nil, some("note")))
+	}
+	if res := applyTurn(t, w, turnOf(newTurnID(), full...)); !res.LeftOut.Empty() {
+		t.Fatalf("a set of the most files left out %+v", res.LeftOut)
+	}
+	changed := storeChange(path, two, sealStore(t, objects, path, two))
+	changed.Base = storeBase(one)
+	res := applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("new")), changed))
+	if f, _ := fileIn(harnessSet(t, n), path); f.Digest != executorkeep.FileDigest(string(two)) ||
+		!slices.Equal(res.LeftOut.Files, []executorkeep.LeftOut{{Path: "memory/a.md", Why: executorkeep.LeftOverSet}}) {
+		t.Errorf("the full set holds the store %s and left out %+v; want its change kept and the note named", f.Digest,
+			res.LeftOut.Files)
+	}
+}
+
+// A FILE'S DELETE TAKES EVERY FILE OF THE DIRECTORY NAMED WITH IT, in the one
+// record, and none beside or below that directory.
+//
+// Mutations, each red: delete the file alone; or by the directory's prefix.
+func TestAFilesDeleteTakesTheDirectoryNamedWithIt(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	kept := []string{"memory/of.md", "memory/of/deep/c.md", "memory/often/d.md"}
+	var files []executorkeep.FileChange
+	for _, p := range append([]string{"memory/names.md", "memory/of/a.md", "memory/of/b.md"}, kept...) {
+		files = append(files, memory(p, nil, some(p)))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), files...))
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/names.md", ""), "ana", "claude-code",
+		"memory/names.md", "memory/of"); err != nil {
+		t.Fatal(err)
+	}
+	n.drain()
+	var left []string
+	for _, f := range harnessSet(t, n).Files {
+		left = append(left, f.Path)
+	}
+	if slices.Sort(left); !slices.Equal(left, kept) {
+		t.Errorf("the set holds %q after the delete, want %q", left, kept)
 	}
 }

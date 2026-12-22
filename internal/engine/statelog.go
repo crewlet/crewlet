@@ -515,6 +515,11 @@ var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
 	"snapshot, for a fault of its own")
 
+// errKeptOut reports a runtime join that asked nobody ([joinKeptOut]). Retried
+// like [errNoDonor]: a reanchor elsewhere ends it with nothing said to this node.
+var errKeptOut = errors.New("engine: this node's rows hold records a log lost, which " +
+	"a peer's snapshot would replace")
+
 // estate is the replicated estate's file as the runtime hands it to the
 // framework and domains: resolved through this node's handle on every call,
 // never captured, because an adoption closes the file, renames a peer's
@@ -538,10 +543,20 @@ func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
 		return nil
 	}
-	if _, err := db.OpenReplicated(ctx, estateLogs()); err != nil {
+	if err := openEstate(ctx, db); err != nil {
 		return fmt.Errorf("engine: open the replicated estate this node holds: %w", err)
 	}
 	return nil
+}
+
+// openEstate opens the replicated estate and names a file the migrations just made
+// ([statelog.NameEstate]), before an applier writes to it or an index reads it. The
+// one way the engine opens it.
+func openEstate(ctx context.Context, db *store.DB) error {
+	if _, err := db.OpenReplicated(ctx, estateLogs()); err != nil {
+		return err
+	}
+	return statelog.NameEstate(ctx, db.Replicated(), time.Now())
 }
 
 // domainEstate is the replicated estate as domain-level consumers read it; a
@@ -567,7 +582,7 @@ func (s *stateLog) reopenEstate(ctx context.Context) error {
 	if s.estateOpen() {
 		return nil
 	}
-	if _, err := s.db.OpenReplicated(ctx, estateLogs()); err != nil {
+	if err := openEstate(ctx, s.db); err != nil {
 		return fmt.Errorf("engine: open the replicated estate: %w", err)
 	}
 	return nil
@@ -1290,8 +1305,8 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 // is a lost update. Read on the write's path after the write's read of its
 // subject (statelog's floor theorem), so never from memory
 // ([coord.FloorRegister.Floor]).
-func (s *stateLog) trimFloor(ctx context.Context, domain string, generation uint32) (uint64, error) {
-	return readFloorsOf(ctx, s.fleet, []string{domain}).floor(domain, generation)
+func (s *stateLog) trimFloor(ctx context.Context, domain statelog.Domain, generation uint32) (uint64, error) {
+	return readFloorsOf(ctx, s.fleet, []string{domain.Name()}).floor(domain, generation)
 }
 
 // publishedFloors is one read of the fleet's published trim floors for every
@@ -1387,12 +1402,20 @@ func (p publishedFloors) row(domain string) (coord.TrimFloor, bool, error) {
 
 // floor is domain's floor at generation out of this read ([floorFor]); an
 // unreadable key is the error, refusing that domain alone.
-func (p publishedFloors) floor(domain string, generation uint32) (uint64, error) {
-	row, found, err := p.row(domain)
+//
+// ON A LOG THAT CLAIMS NO IDENTITY the nodes stand at different generations of
+// one stream, whose sequences are one space, so a floor published above generation
+// counts as it stands. FOR EVERY READER: refused by any one of them, a node that
+// had nothing to re-anchor could serve, write and donate nothing for good.
+func (p publishedFloors) floor(domain statelog.Domain, generation uint32) (uint64, error) {
+	row, found, err := p.row(domain.Name())
 	if err != nil {
 		return 0, err
 	}
-	return floorFor(row, found, domain, generation)
+	if !domain.ClaimsIdentity() {
+		generation = max(generation, row.Generation)
+	}
+	return floorFor(row, found, domain.Name(), generation)
 }
 
 // unread is why every unreadable domain failed, joined in name order; nil when
@@ -1420,7 +1443,7 @@ func (p publishedFloors) only(domain string) publishedFloors {
 // the generation of the cursor the fence compares ([statelog.Snap.Checkpoint]),
 // not the applier's live one, which an adoption can move into another sequence
 // space between snapshot and check; [floorFor] then refuses.
-func (s *stateLog) floorOf(domain string) func(context.Context, uint32) (uint64, error) {
+func (s *stateLog) floorOf(domain statelog.Domain) func(context.Context, uint32) (uint64, error) {
 	return func(ctx context.Context, generation uint32) (uint64, error) {
 		return s.trimFloor(ctx, domain, generation)
 	}
@@ -1528,7 +1551,7 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 	floors publishedFloors) (statelog.ReadmissionBound, error) {
 
 	generation := running.runner.Committed().Generation
-	floor, err := floors.floor(running.domain.Name(), generation)
+	floor, err := floors.floor(running.domain, generation)
 	if err != nil {
 		return statelog.ReadmissionBound{}, err
 	}
@@ -1714,7 +1737,7 @@ func readHealthsWith(ctx context.Context, runs []*runningLog,
 		if out[i].err != nil {
 			continue
 		}
-		out[i].health, out[i].err = floored(out[i].health, out[i].running.domain.Name(), read)
+		out[i].health, out[i].err = floored(out[i].health, out[i].running.domain, read)
 	}
 	return out
 }
@@ -1783,7 +1806,7 @@ func (s *stateLog) health(ctx context.Context, running *runningLog,
 	if err != nil {
 		return health, err
 	}
-	return floored(health, running.domain.Name(), floors)
+	return floored(health, running.domain, floors)
 }
 
 // observe is every term of one domain's health but its floor, read now: the
@@ -1888,7 +1911,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 // floored completes an [stateLog.observe]d health with domain's floor out of
 // floors: the published floor, and the four-valued state its checkpoint is in
 // against it and against the stream's first record.
-func floored(health statelog.Health, domain string, floors publishedFloors) (statelog.Health, error) {
+func floored(health statelog.Health, domain statelog.Domain, floors publishedFloors) (statelog.Health, error) {
 	at := health.Position
 	floor, err := floors.floor(domain, at.Generation)
 	if err != nil {
@@ -1971,30 +1994,30 @@ func (e *Engine) applyEpoch() map[string]any { return e.Company().Epoch() }
 // ([statelog.ErrEstateNotRestored]) stops a boot, and a running node reopens
 // it ([stateLog.restoreEstate]).
 func (e *Engine) join(ctx context.Context, s *stateLog,
-	logs map[string]*jetstream.DomainLog) (joinOutcome, statelog.OfferRequest, error) {
+	logs map[string]*jetstream.DomainLog) (joinOutcome, joinNeed, error) {
 
 	conn, ok := e.backends.Queue.(interface{ Conn() *nats.Conn })
 	if !ok || conn.Conn() == nil {
 		// A join needs the broker's own connection (a snapshot is megabytes
 		// over request/reply, outside the queue contract). A backend with
 		// none is the memory twin, with no peer to donate anyway.
-		return joinNoDonor, statelog.OfferRequest{}, nil
+		return joinNoDonor, joinNeed{}, nil
 	}
 
 	need, err := s.replayable(ctx, logs)
 	if err != nil {
-		return "", statelog.OfferRequest{}, err
+		return "", joinNeed{}, err
 	}
 	behind, passed, want := need.behind, need.passed, need.want
 	if len(behind) == 0 && len(passed) == 0 {
-		return joinCurrent, want, nil
+		return joinCurrent, need, nil
 	}
 	if len(behind) > 0 {
 		log.WarnContext(ctx, "statelog_below_the_floor",
 			"node", s.nodeID, "domains", behind,
 			"detail", "this node's checkpoint is below what the log still holds, "+
-				"so it cannot replay the records it is missing; it will ask the "+
-				"fleet for a snapshot")
+				"so it cannot replay the records it is missing and needs a "+
+				"peer's snapshot")
 	}
 	if len(passed) > 0 {
 		generations := make(map[string]uint32, len(passed))
@@ -2005,8 +2028,17 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 			"node", s.nodeID, "domains", passed, "generations", generations,
 			"detail", "a peer re-anchored these logs past the generation this "+
 				"node's rows are at, so the logs now continue from that peer's "+
-				"rows and nothing on them can bring these level; it will ask the "+
-				"fleet for a snapshot at the generation named")
+				"rows and nothing on them can bring these level; it needs a "+
+				"peer's snapshot at the generation named")
+	}
+	if len(need.kept) > 0 {
+		log.ErrorContext(ctx, "statelog_adoption_undecided",
+			"node", s.nodeID, "domains", slices.Concat(behind, passed), "kept", statelog.LostRowsSaid(need.kept),
+			"detail", "this node needs a peer's snapshot, which replaces its whole "+
+				"database, and its rows hold these records that their logs lost, so it "+
+				"asks for none until they are given up: re-anchor those logs on the "+
+				"node whose rows go on, or move this node's replicated database aside")
+		return joinKeptOut, need, nil
 	}
 
 	adopter, err := statelog.NewAdopter(statelog.AdoptDeps{
@@ -2026,10 +2058,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		Hold:  s.holdTail,
 		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
 		Reopen: func(ctx context.Context) error {
-			if _, reopenErr := e.backends.Store.OpenReplicated(ctx, estateLogs()); reopenErr != nil {
-				return reopenErr
-			}
-			return nil
+			return openEstate(ctx, e.backends.Store)
 		},
 		Record: func(ctx context.Context, began time.Time, donor string,
 			m statelog.Manifest, phase statelog.AdoptionPhase) error {
@@ -2039,7 +2068,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		},
 	})
 	if err != nil {
-		return "", statelog.OfferRequest{}, err
+		return "", joinNeed{}, err
 	}
 	adoption, err := adopter.Join(ctx)
 	// An installed artefact's pin outlives the join: the tail it pins is the
@@ -2062,11 +2091,11 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"they could not account for, the domains that gate seat "+
 				"admission keep it from claiming work it cannot answer for, "+
 				"and it asks again on a widening interval")
-		return need.unanswered(none), want, nil
+		return need.unanswered(none), need, nil
 	case errors.Is(err, statelog.ErrAdoptionUnrecorded):
 		// Adopted (see the doc comment). The adopter has logged
 		// `statelog_adopted` and the history row it could not advance.
-		return joinAdopted, want, nil
+		return joinAdopted, need, nil
 	case errors.Is(err, statelog.ErrJoinerFault):
 		// Behind, and this node's own fault (see the doc comment). Error
 		// rather than warn, unlike nobody donating: an operator may have
@@ -2079,15 +2108,15 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"refused it; it comes up on the history it has, as when nobody "+
 				"could donate, and asks again on a widening interval, meeting the "+
 				"same fault until what the error names is fixed")
-		return joinUnable, want, err
+		return joinUnable, need, err
 	case err != nil:
-		return "", statelog.OfferRequest{}, fmt.Errorf("engine: this node cannot "+
+		return "", joinNeed{}, fmt.Errorf("engine: this node cannot "+
 			"replay its way to the fleet on %s and the join failed: %w",
 			words.And(slices.Concat(behind, passed)), err)
 	}
 	// No line of its own: the adopter writes `statelog_adopted`, and a second
 	// here made one adoption read as two.
-	return joinAdopted, want, nil
+	return joinAdopted, need, nil
 }
 
 // joinOutcome is what a join concluded. "Adopted nothing" is several facts to a
@@ -2126,6 +2155,10 @@ const (
 	// Rows untouched, so it stands where [joinNoDonor] leaves a node. The one
 	// answer with an error beside it: the fault.
 	joinUnable joinOutcome = "unable"
+
+	// joinKeptOut: this node is behind and asked nobody, since its rows hold
+	// what a log lost and an artefact replaces them all ([joinNeed.kept]).
+	joinKeptOut joinOutcome = "kept_out"
 )
 
 // waits is what this outcome leaves a node whose log a peer re-anchored waiting
@@ -2136,6 +2169,8 @@ func (o joinOutcome) waits() statelog.StopCause {
 		return statelog.StopNoDonor
 	case joinUnfit, joinUnable:
 		return statelog.StopNotInstalled
+	case joinKeptOut:
+		return statelog.StopUndecided
 	}
 	return ""
 }
@@ -2303,13 +2338,13 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		}
 	}()
 
-	outcome, want, err := e.join(ctx, s, s.openLogs())
+	outcome, need, err := e.join(ctx, s, s.openLogs())
 	switch {
 	case outcome != "":
-		s.snapshotAsked(outcome)
+		s.snapshotAsked(outcome, need.kept)
 	case errors.Is(err, statelog.ErrEstateNotRestored):
 		// Fetched, and no database left open: this node's own fault too.
-		s.snapshotAsked(joinUnable)
+		s.snapshotAsked(joinUnable, nil)
 	case err != nil && ctx.Err() == nil:
 		// Nobody answered: no log was asked for a snapshot, whichever read failed.
 		for _, running := range s.running() {
@@ -2332,11 +2367,13 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		return err
 	case outcome == joinNoDonor, outcome == joinDonorUnready, outcome == joinUnfit:
 		return errNoDonor
+	case outcome == joinKeptOut:
+		return errKeptOut
 	}
 	// Against the instant the join judged the artefact by, not a fresh read
 	// that could fail and leave a runner keyed to the replaced history.
 	s.resetConsumers(ctx, func(name string) (time.Time, error) {
-		return want.StreamCreatedAt[name], nil
+		return need.want.StreamCreatedAt[name], nil
 	})
 	if outcome == joinAdopted {
 		replaced = true
@@ -2351,8 +2388,12 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 // ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
 // keeps every passed one waiting. A donor that is not ready says nothing of a
 // fault of this node's own, which only an install ends.
-func (s *stateLog) snapshotAsked(outcome joinOutcome) {
+func (s *stateLog) snapshotAsked(outcome joinOutcome, kept []statelog.LostRows) {
 	for _, running := range s.running() {
+		if outcome == joinKeptOut {
+			running.runner.SnapshotKeptOut(kept)
+			continue
+		}
 		if outcome == joinDonorUnready {
 			running.runner.SnapshotFound()
 			continue
@@ -2533,6 +2574,11 @@ type joinNeed struct {
 	behind, passed []string
 	want           statelog.OfferRequest
 	rows           []coord.NodePositions
+
+	// kept is what this node's rows hold that a log lost and no peer has
+	// re-anchored past, where it is behind or passed on any log
+	// ([stateLog.undecided]).
+	kept []statelog.LostRows
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -2572,6 +2618,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
+	ends := map[string]statelog.LogEnds{}
 	floors := s.readFloors(ctx)
 	fleet, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
 	// Every domain: an artefact covers them all, so a join with any domain
@@ -2611,12 +2658,20 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if !found || reanchored {
 			generation = fleet[name]
 		}
-		floor, err := floors.floor(name, generation)
+		floor, err := floors.floor(domain, generation)
 		if err != nil {
 			return joinNeed{}, err
 		}
-		want.Generations[name] = generation
+		// NO GENERATION ASKED FOR ON A LOG EACH NODE RE-ANCHORS FOR ITSELF: donor
+		// and joiner can stand at two of them over one stream, and one that had
+		// nothing to re-anchor would refuse for good the snapshot of one that had.
+		// The stream's instant and the log's two ends hold such an artefact
+		// instead ([stateLog.stillUsable]).
+		if domain.ClaimsIdentity() {
+			want.Generations[name] = generation
+		}
 		want.StreamCreatedAt[name] = stats.CreatedAt
+		ends[name] = statelog.LogEnds{First: first, Last: stats.LastSeq}
 		if usable := max(first, floor); usable > 0 {
 			want.Need[name] = usable - 1
 		}
@@ -2646,7 +2701,15 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			behind = append(behind, name)
 		}
 	}
-	return joinNeed{behind: behind, passed: passed, want: want, rows: rows}, nil
+	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
+	if len(behind)+len(passed) > 0 {
+		kept, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
+		if err != nil {
+			return joinNeed{}, err
+		}
+		need.kept = kept
+	}
+	return need, nil
 }
 
 // passedByAReanchor reports a domain a peer has re-anchored past this node's
@@ -2671,29 +2734,30 @@ func passedByAReanchor(domain statelog.Domain, at statelog.Position, found bool,
 func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.DomainLog,
 	m statelog.Manifest) error {
 
-	names := registeredNames()
-	for _, name := range names {
-		if _, named := m.Domains[name]; !named {
-			return fmt.Errorf("the artefact names no position for %s", name)
+	domains := registeredDomains()
+	for _, domain := range domains {
+		if _, named := m.Domains[domain.Name()]; !named {
+			return fmt.Errorf("the artefact names no position for %s", domain.Name())
 		}
 	}
 	floors := make(chan publishedFloors, 1)
 	go func() { floors <- s.readFloors(ctx) }()
-	stats := make([]jetstream.LogStats, len(names))
-	errs := make([]error, len(names))
+	stats := make([]jetstream.LogStats, len(domains))
+	errs := make([]error, len(domains))
 	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Go(func() { stats[i], errs[i] = logs[name].Stats(ctx) })
+	for i, domain := range domains {
+		wg.Go(func() { stats[i], errs[i] = logs[domain.Name()].Stats(ctx) })
 	}
 	wg.Wait()
 	read := <-floors
-	for i, name := range names {
+	for i, domain := range domains {
+		name := domain.Name()
 		at := m.Domains[name]
 		if errs[i] != nil {
 			return errs[i]
 		}
 		first := stats[i].FirstSeq
-		floor, err := read.floor(name, at.Generation)
+		floor, err := read.floor(domain, at.Generation)
 		if err != nil {
 			return err
 		}
@@ -2708,6 +2772,13 @@ func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.D
 				"adopting it would install a history this log does not have",
 				name, at.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
 				stats[i].CreatedAt.UTC().Format(time.RFC3339Nano))
+		}
+		// WHERE THE ASK NAMED NO GENERATION, an artefact from before a restore
+		// matches everything but the log's end, which it stands past.
+		if last := stats[i].LastSeq; !domain.ClaimsIdentity() && at.Seq > last {
+			return fmt.Errorf("%s's log ends at %d and the artefact is at %d, so it "+
+				"was taken before the log lost records and adopting it would install "+
+				"rows past its end", name, last, at.Seq)
 		}
 		// The floor is included here, unlike the behind test: a position
 		// the trim may delete will be gone by the time this node replays.

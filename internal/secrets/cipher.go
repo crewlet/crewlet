@@ -84,6 +84,11 @@ type Cipher interface {
 	Encrypt(plaintext, aad string) (string, error)
 	// Decrypt unseals an envelope, requiring the same aad.
 	Decrypt(token, aad string) (string, error)
+	// Holds reports whether this node's ring has the key id names, an id an
+	// envelope states in the clear ([EnvelopeKeyID]). [ErrDecrypt] never says
+	// which it was, and a value under a key this node has not been given yet
+	// opens on one that has: whoever would destroy it for not opening asks first.
+	Holds(id string) bool
 }
 
 // IsEnvelope reports whether a value is a well-formed sealed envelope.
@@ -217,6 +222,12 @@ func (c *keyringCipher) aead(id string) (cipher.AEAD, error) {
 		return nil, ErrDecrypt
 	}
 	return gcm, nil
+}
+
+// Holds reports whether the ring has the key id names.
+func (c *keyringCipher) Holds(id string) bool {
+	_, ok := c.ring.Keys[id]
+	return ok
 }
 
 // Encrypt seals plaintext under the active key.

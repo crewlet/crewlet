@@ -122,6 +122,43 @@ func harnessSet(t *testing.T, n *writeNode) executordomain.HarnessSet {
 	return read.Set
 }
 
+// leftOuts is what each take of ana's Claude Code set left out, the newest
+// first, less one that left nothing out.
+func leftOuts(t *testing.T, n *writeNode) []executordomain.HarnessLeftOut {
+	t.Helper()
+	return slices.DeleteFunc(listedTakes(t, n), func(l executordomain.HarnessLeftOut) bool { return l.Empty() })
+}
+
+// listedTakes is each take of ana's Claude Code set that its rows hold, the
+// newest first, as a person's view of her memory reads it on n.
+func listedTakes(t *testing.T, n *writeNode) []executordomain.HarnessLeftOut {
+	t.Helper()
+	page, err := n.reader().HarnessSets(t.Context(), "ana", "", statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil {
+		t.Fatalf("list ana's harness sets: %v", err)
+	}
+	for _, set := range page.Sets {
+		if set.Harness == "claude-code" {
+			if set.LeftOuts == nil {
+				t.Fatal("the listing answers a set's left-outs as not known")
+			}
+			return set.LeftOuts
+		}
+	}
+	return nil
+}
+
+// oneLeftOut is the one take n's set names left out, failing t for any other
+// count.
+func oneLeftOut(t *testing.T, n *writeNode) executordomain.HarnessLeftOut {
+	t.Helper()
+	takes := leftOuts(t, n)
+	if len(takes) != 1 {
+		t.Fatalf("the set names what %d takes left out, %+v; want one's", len(takes), takes)
+	}
+	return takes[0]
+}
+
 // fileIn is the file at path in set, and whether it holds one.
 func fileIn(set executordomain.HarnessSet, path string) (executordomain.HarnessFile, bool) {
 	i := slices.IndexFunc(set.Files, func(f executordomain.HarnessFile) bool { return f.Path == path })
@@ -191,7 +228,7 @@ func TestADeleteDuringATurnSticks(t *testing.T) {
 		memory("memory/b.md", nil, some("B"))}
 	applyTurn(t, w, turnOf(newTurnID(), given...))
 
-	removed, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/b.md")
+	removed, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/b.md", "")
 	if err != nil || !removed.Recorded {
 		t.Fatalf("the person's delete answered (%+v, %v)", removed, err)
 	}
@@ -306,8 +343,8 @@ func TestPastABoundWhatAnApplyLeftOutIsNamed(t *testing.T) {
 		t.Errorf("the apply answered left out %+v; want %+v", res.LeftOut, want)
 	}
 	set := harnessSet(t, n)
-	if set.LeftOut == nil || set.LeftOut.Turn != turn || !sameLeftOut(set.LeftOut.Files) {
-		t.Errorf("the set's left-out row is %+v; want %+v of turn %s", set.LeftOut, want, turn)
+	if left := oneLeftOut(t, n); left.Turn != turn || !sameLeftOut(left.Files) {
+		t.Errorf("the set's left-out row is %+v; want %+v of turn %s", left, want, turn)
 	}
 	var kept []string
 	for _, f := range set.Files {
@@ -346,7 +383,7 @@ func TestAnEntrysDeleteTakesThatEntryAlone(t *testing.T) {
 		t.Errorf("deleting an entry the file lacks answered %v; want ErrNotFound", err)
 	}
 	if _, err = w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code",
-		"memory/none.md"); !errors.Is(err, executordomain.ErrNotFound) {
+		"memory/none.md", ""); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("deleting a file the set lacks answered %v; want ErrNotFound", err)
 	}
 }
@@ -358,7 +395,9 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
-	applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), memory("memory/a.md", nil, some("A"))))
+	leaves := turnOf(newTurnID(), memory("memory/a.md", nil, some("A")))
+	leaves.LeftOut.Add("memory/z.bin", executorkeep.LeftNotText)
+	applyTurn(t, harnessWriter(t, n, objects), leaves)
 	handles, err := n.reader().Handles(t.Context(), statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil || !slices.Equal(handles, []string{"ana"}) {
 		t.Fatalf("the seats holding rows are %q (%v); want the seat holding only harness files", handles, err)
@@ -368,6 +407,9 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	}
 	if set := harnessSet(t, n); len(set.Files) != 0 {
 		t.Errorf("the removed seat still keeps %d harness files", len(set.Files))
+	}
+	if takes := leftOuts(t, n); len(takes) != 0 {
+		t.Errorf("the removed seat still names %+v left out", takes)
 	}
 }
 
@@ -399,18 +441,20 @@ func TestACapturesSealedFileIsKeptInItsObject(t *testing.T) {
 		t.Fatalf("the sealed file's row is %+v; want it naming the capture's object %s", row, sealed.Object.Key)
 	}
 	want := []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
-	if !slices.Equal(res.LeftOut.Files, want) || set.LeftOut == nil || !slices.Equal(set.LeftOut.Files, want) {
-		t.Errorf("the apply named left out %+v and the set %+v; want %+v", res.LeftOut, set.LeftOut, want)
+	if left := oneLeftOut(t, n); !slices.Equal(res.LeftOut.Files, want) || !slices.Equal(left.Files, want) {
+		t.Errorf("the apply named left out %+v and the set %+v; want %+v", res.LeftOut, left, want)
 	}
 }
 
 // AN APPLY THAT CHANGES NO FILE STILL RECORDS WHAT IT LEFT OUT: a take a
 // still-running harness or a rewritten launch record keeps from merging names
-// its files on the log beside the set, keeping every file as it stood, and
-// the next apply that leaves nothing out clears the naming.
+// its files on the log beside the set, keeping every file as it stood. THE
+// SEAT'S NEXT APPLY LEAVES THAT ROW, whether it leaves nothing out itself or
+// names files of its own: no other word of the take is left once its run is
+// gone.
 //
-// Mutation: publish nothing for an apply with no file, and the set never
-// names them; leave the naming on an empty apply, and it outlives its take.
+// Mutations, each red: publish nothing for an apply with no file; drop another
+// turn's row in an apply that left nothing out, or in one that did.
 func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -425,12 +469,65 @@ func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "kept" {
 		t.Errorf("the file reads %+v after an apply of no file; want it as kept", f)
 	}
-	if set.LeftOut == nil || set.LeftOut.Turn != ht.Provenance.Turn || !slices.Equal(set.LeftOut.Files, want) {
-		t.Fatalf("the set's left-out row is %+v; want %+v of turn %s", set.LeftOut, want, ht.Provenance.Turn)
+	if left := oneLeftOut(t, n); left.Turn != ht.Provenance.Turn || !slices.Equal(left.Files, want) {
+		t.Fatalf("the set's left-out row is %+v; want %+v of turn %s", left, want, ht.Provenance.Turn)
 	}
 	applyTurn(t, w, turnOf(newTurnID()))
-	if set := harnessSet(t, n); set.LeftOut != nil {
-		t.Errorf("an apply that left nothing out kept %+v named", set.LeftOut)
+	if left := oneLeftOut(t, n); left.Turn != ht.Provenance.Turn || !slices.Equal(left.Files, want) {
+		t.Errorf("after a clean apply the set names %+v; want the earlier take's", left)
+	}
+	next := turnOf(newTurnID())
+	next.LeftOut.Add("memory/b.bin", executorkeep.LeftNotText)
+	applyTurn(t, w, next)
+	if takes := leftOuts(t, n); len(takes) != 2 || !slices.Equal(takes[0].Files, next.LeftOut.Files) ||
+		takes[1].Turn != ht.Provenance.Turn || !slices.Equal(takes[1].Files, want) {
+		t.Errorf("after a take leaving another file out the set names %+v; want its own, then the earlier", takes)
+	}
+}
+
+// newerIndex is [memoryIndex] as a newer build's format, which this one lacks.
+type newerIndex struct{ memoryIndex }
+
+func (newerIndex) Name() string { return "newer_entries" }
+
+// A CAPTURE OF A NEWER BUILD'S FORMAT OR KIND IS REFUSED AS UNKNOWN HERE, NOT FOR
+// GOOD: a file's format or kind, or its author's kind, that this build does not
+// know answers ErrUnknownFormat and never ErrInvalid, writes nothing, and the
+// same operation asked of a node that knows the format lands. A capture of no
+// file has nothing to wait for, so its unknown author is ErrInvalid.
+//
+// Mutations, each red: answer ErrInvalid for any of the three; judge the author
+// after its provenance is validated; judge an author where no file is named.
+func TestACaptureOfANewerBuildIsNotRefusedForGood(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	newer := executorkeep.Formats{newerIndex{}.Name(): newerIndex{}}
+	format := memory("memory/a.md", nil, some("A"))
+	format.Format = newerIndex{}.Name()
+	kind := memory("memory/a.md", nil, some("A"))
+	kind.Kind = "newer_kind"
+	author := turnOf(newTurnID(), memory("memory/a.md", nil, some("A")))
+	author.Provenance.Authors = []executorkeep.EntryAuthor{{Kind: "newer_author"}}
+	call, held := engineCall(), turnOf(newTurnID(), format)
+	for name, ht := range map[string]executordomain.HarnessTurn{"a format": held,
+		"a kind": turnOf(newTurnID(), kind), "an author's kind": author} {
+		if res, err := w.ApplyHarnessTurn(t.Context(), call, ht); !errors.Is(err, executordomain.ErrUnknownFormat) ||
+			errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("%s of a newer build answered (%+v, %v); want ErrUnknownFormat alone", name, res, err)
+		}
+	}
+	if files := harnessSet(t, n).Files; len(files) != 0 {
+		t.Fatalf("the refused captures wrote %+v; want nothing", files)
+	}
+	res, err := harnessWriterWith(t, n, objects, newer).ApplyHarnessTurn(t.Context(), call, held)
+	if _, ok := fileIn(harnessSet(t, n), "memory/a.md"); err != nil || !ok {
+		t.Errorf("a node that knows the format answered (%+v, %v), kept %v; want it applied", res, err, ok)
+	}
+	author.Files = nil
+	if _, err = w.ApplyHarnessTurn(t.Context(), engineCall(), author); !errors.Is(err, executordomain.ErrInvalid) {
+		t.Errorf("a capture of no file by an unknown author answered %v; want ErrInvalid", err)
 	}
 }
 
@@ -480,7 +577,7 @@ func TestAPersonDeletesAFileAndItsIndexLinesGo(t *testing.T) {
 		memory("memory/a.md", nil, some("A")), memory("memory/b.md", nil, some("B"))))
 
 	res, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
-		"memory/b.md")
+		"memory/b.md", "")
 	if err != nil || res.Outcome != statelog.OutcomeApplied || !res.Recorded {
 		t.Fatalf("the person's delete answered (%+v, %v)", res, err)
 	}
@@ -511,7 +608,7 @@ func TestAPersonsDeleteOfAClaudeMemoryTakesItsIndexLine(t *testing.T) {
 		memory("a.md", nil, some("A")), memory("b.md", nil, some("B"))))
 
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("b.md", ""), "ana", "claude-code",
-		"b.md"); err != nil {
+		"b.md", ""); err != nil {
 		t.Fatalf("the person's delete: %v", err)
 	}
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Content != "- [A](a.md) - about a\n" {
@@ -551,7 +648,7 @@ func TestTheDeleteRecordNamesThePerson(t *testing.T) {
 		memory("memory/b.md", nil, some("B"))))
 
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
-		"memory/b.md"); err != nil {
+		"memory/b.md", ""); err != nil {
 		t.Fatal(err)
 	}
 	record, err := executordomain.Decode(lastRecord(t, n))
@@ -669,7 +766,7 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 	before := harnessSet(t, n)
 
 	for _, part := range []string{"skills/deploy/scripts/go.sh", "skills/deploy/SKILL.md"} {
-		_, err := w.RemoveHarnessFile(t.Context(), personDelete(part, ""), "ana", "claude-code", part)
+		_, err := w.RemoveHarnessFile(t.Context(), personDelete(part, ""), "ana", "claude-code", part, "")
 		var refused *executordomain.PartOfSkillError
 		if !errors.As(err, &refused) || refused.Skill != "skills/deploy" || refused.Path != part ||
 			!errors.Is(err, executordomain.ErrInvalid) {
@@ -685,7 +782,7 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 	}
 
 	res, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
-		"skills/deploy")
+		"skills/deploy", "")
 	if err != nil || res.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("the skill's delete answered (%+v, %v)", res, err)
 	}
@@ -705,7 +802,7 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 		t.Errorf("after the skill's delete the set holds %q; want the other skill and the memory", kept)
 	}
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/review/x", ""), "ana", "claude-code",
-		"skills/review/x"); !errors.Is(err, executordomain.ErrNotFound) {
+		"skills/review/x", ""); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("deleting a path that is neither a file nor a skill answered %v; want ErrNotFound", err)
 	}
 }
@@ -726,7 +823,7 @@ func TestAPersonsDeleteOfASkillForgetsItsRecord(t *testing.T) {
 		skill("skills/review/SKILL.md", "---\nname: review\n---\n"), record))
 
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
-		"skills/deploy"); err != nil {
+		"skills/deploy", ""); err != nil {
 		t.Fatal(err)
 	}
 	f, ok := fileIn(harnessSet(t, n), "skills/.usage.json")
@@ -1166,7 +1263,7 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 				w = harnessWriterWith(t, n, objects, executorkeep.Formats{format.Name(): strict})
 			}
 			res, err := w.RemoveHarnessFile(t.Context(), personDelete(tc.delete, ""), "ana", "claude-code",
-				tc.delete)
+				tc.delete, "")
 			if err != nil || res.Outcome != statelog.OutcomeApplied {
 				t.Fatalf("the skill's delete answered (%+v, %v); want it applied", res, err)
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -161,6 +162,33 @@ func (q *Queue) VolumeClaim() (VolumeClaim, bool, error) {
 		return VolumeClaim{}, false, errors.New("jetstream: the embedded server reports JetStream disabled, so it states no store limit")
 	}
 	return VolumeClaim{Dir: q.cfg.StoreDir, Limit: info.Config.MaxStore, Stored: int64(info.Store)}, true, nil
+}
+
+// CoordinationRoom is what this node's embedded broker can still store beside
+// what every stream it keeps may come to hold: its limit less each stream's
+// ceiling, or its bytes stored where it has none. False where [Queue.VolumeClaim]
+// is. Unlike [VolumeClaim.Unclaimed] it counts room a state log has reserved and
+// not filled yet as taken, since the log will fill it.
+func (q *Queue) CoordinationRoom() (int64, bool, error) {
+	claim, ok, err := q.VolumeClaim()
+	if err != nil || !ok || claim.Limit < 0 {
+		return 0, false, err
+	}
+	info, err := q.embedded.ns.Jsz(&server.JSzOptions{Accounts: true, Streams: true, Config: true})
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: read what the embedded server's streams hold: %w", err)
+	}
+	room := claim.Limit
+	for _, account := range info.AccountDetails {
+		for _, stream := range account.Streams {
+			held := int64(stream.State.Bytes)
+			if stream.Config != nil && stream.Config.MaxBytes > 0 {
+				held = max(held, stream.Config.MaxBytes)
+			}
+			room -= held
+		}
+	}
+	return room, true, nil
 }
 
 // StreamBudget is what the broker will let this node reserve for a new stream

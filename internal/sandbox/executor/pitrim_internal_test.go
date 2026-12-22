@@ -546,8 +546,7 @@ func TestEveryPiPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewPi().PackSave(t.Context(), box, "node:1", piTrimSession); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.ReplaceAll(trimRelVar+"="+shellword.Quote(piSupported())+"\n", "'", `'\''`)
-	if execs := box.Execs(); len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, want) {
-		t.Errorf("a save names no release off its record to trim by: %+v", execs)
+	if script, want := packedBy(t, box), trimRelVar+"="+shellword.Quote(piSupported())+"\n"; !strings.Contains(script, want) {
+		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }

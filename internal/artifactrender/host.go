@@ -57,7 +57,7 @@ func (u *run) hostScript() string {
 		target = "*"
 	}
 	init, _ := json.Marshal(map[string]any{
-		"type": "bridge.init", "contract": u.r.contract, "capabilities": u.frame.Capabilities,
+		"type": "bridge.init", "contract": artifacts.RuntimeContract, "capabilities": u.frame.Capabilities,
 		"viewer": map[string]any{"seat": u.req.Viewer.Seat, "kind": u.req.Viewer.Kind,
 			"displayName": u.req.Viewer.DisplayName, "role": string(u.req.Viewer.Role)},
 		"connection": "live",

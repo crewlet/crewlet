@@ -802,8 +802,9 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 				"re-anchor although this node may not be the most caught-up "+
 					"on the stream its rows came from, or the positions "+
 					"register cannot be read. It never overrides a peer that "+
-					"has already re-anchored the stream: that peer's rows are "+
-					"the fleet's history in the new generation, and this node "+
+					"has already re-anchored the stream, or another one: that "+
+					"peer's rows are the fleet's history in the new generation, "+
+					"and this node "+
 					"adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
 				"re-anchor a RESTORED log although it holds records this "+
@@ -847,6 +848,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Nothing    string                `json:"nothing_to_reanchor"`
 		Discards   *statelog.TailRecord  `json:"discards"`
 		Discarding string                `json:"discarding"`
+		Splitting  string                `json:"splitting"`
 	}
 	if err := client.get(ctx,
 		"/worklet/retention/reanchor?stream="+url.QueryEscape(ask.stream), &status); err != nil {
@@ -870,6 +872,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "There is nothing to re-anchor: %s\n", status.Nothing)
 			return errors.New("nothing to re-anchor")
 		}
+		if status.Splitting != "" {
+			// NOR ONE NO FLAG LETS THROUGH.
+			fmt.Fprintf(stdout, "%s\n", status.Splitting)
+			return errors.New("another node already re-anchored a log")
+		}
+		reanchorStandings(ctx, client, stdout)
 		flags := ""
 		if status.Discards != nil {
 			// WHAT IT WOULD DISCARD, before the command that would: the
@@ -924,6 +932,24 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"newest was %s.\n", *answer.Discarded)
 	}
 	return nil
+}
+
+// reanchorStandings prints, before the first reanchor, every log that lost records
+// and how far each node's rows reach on it ([retentionLostTails]). The transition
+// moves one log, and the other nodes then replace their whole database: which node
+// is chosen decides about every log at once. Unread, it says so, never that there
+// is no other.
+func reanchorStandings(ctx context.Context, client *nodeClient, stdout io.Writer) {
+	var report retentionReport
+	if err := client.get(ctx, "/query/retention", &report); err != nil {
+		fmt.Fprintf(stdout, "Couldn't read how far each node's rows reach on the other logs (%v). Look at "+
+			"`crewlet retention status` before you confirm.\n\n", err)
+		return
+	}
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	retentionLostTails(w, report, "")
+	_ = w.Flush()
+	fmt.Fprintln(stdout)
 }
 
 // reanchorCaseText is what a reanchor of this case would do, in the words an

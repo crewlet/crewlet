@@ -819,7 +819,6 @@ var allowed = []Entry{
 	{File: "internal/objstore/s3obj/readahead_test.go", Func: "TestAClosedReadFillsNoBufferAfterClose", HeadStart: 1, Piece: 9},
 	{File: "internal/objstore/s3obj/readahead_test.go", Func: "TestAFailedRangeEndsTheRangesAfterIt", HeadStart: 1, ExemptWait: 2, Piece: 9},
 	{File: "internal/objstore/s3obj/readahead_test.go", Func: "TestARangeReadAheadIsHandedOutAsItLands", ExemptWait: 1, Piece: 9},
-	{File: "internal/objstore/s3obj/readahead_test.go", Func: "TestASlowReaderHoldsOneSpare", PositiveDeadline: 1, Piece: 9},
 	{File: "internal/objstore/s3obj/readahead_test.go", Func: "waitFor", ExemptWait: 1, ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/s3obj/retry_test.go", Func: "TestABriefFailureIsRiddenThrough", ExemptWait: 1, ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/s3obj/retry_test.go", Func: "TestAFailingRequestsLastAttemptsAreSpreadOverTheirBounds", ExemptElapsed: 1, Piece: 9},

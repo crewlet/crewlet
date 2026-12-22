@@ -14,9 +14,12 @@
  * many more, whether any came from outside the company and whether it read
  * the web. Those marks are why a part is worth reading: a note a turn wrote
  * after reading an outsider's words is one a reader checks before trusting.
- * What a harness's newest apply left out (a file its launch delivered, one
- * past a bound, one the harness was still writing) heads its panel, read off
- * the log, so it outlives the run whose take it was.
+ * What a harness's takes left out (a file the launch delivered, one past a
+ * bound, one the harness was still writing) heads its panel, a line a file and
+ * reason, read off the log, so each outlives the run whose take it was. It is a
+ * warning only while the newest take left something out.
+ * Memory that waits for a node to apply it is in no panel yet, so it is said
+ * above them all.
  * The seat's lead deletes a file, or one keyed entry of it, from here, asked
  * first (`HarnessMemoryDelete.tsx`). A skill is one entry: its files are
  * listed under its directory, which carries the one delete, and neither a file
@@ -41,12 +44,14 @@
  * runs get, and sent to whoever may read the panel.
  */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button, Callout, Card, CodeBlock, EmptyState, Skeleton, Tag } from "@crewlethq/ui";
 import { BrainGlyph } from "@crewlethq/icons/glyphs";
 import { href, useRoute } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
+import { useShown } from "~/components/useShown.tsx";
 import { fmtBytes, fmtDateTime, plural, relTime } from "~/lib/format.ts";
+import { ago } from "~/lib/ago.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { usePaged } from "~/lib/usePaged.ts";
@@ -62,6 +67,7 @@ import type {
   HarnessMemoryFile,
   HarnessMemoryLeftOut,
   HarnessMemorySet,
+  HarnessMemoryWaiting,
   HarnessTurnRead,
 } from "~/contract/harnessMemory.ts";
 
@@ -84,12 +90,28 @@ const pickSets = (a: HarnessMemoryAnswer) => a.harnesses;
 const setId = (s: HarnessMemorySet) => s.harness;
 const nextOf = (a: HarnessMemoryAnswer) => a.next_cursor ?? "";
 
+/**
+ * How often the listing is read again while memory of the seat waits: a node
+ * applying it pushes nothing, and tries what waits as a run starts or ends and
+ * every quarter of an hour, so a minute is as soon as a reader is served. While
+ * whether any waits is not known too: one unanswered read must not end it.
+ */
+const WAITING_POLL_MS = 60_000;
+
 export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
   const { socket } = useClient();
   const handle = seat.handle;
   const asked = { id: handle };
+  const [waits, setWaits] = useState(false);
+  const listing = useQuery("seat_harness_memory", asked, {
+    enabled: handle !== "",
+    pollMs: waits ? WAITING_POLL_MS : undefined,
+  });
+  const waiting =
+    listing.data != null && (listing.data.waiting === null || listing.data.waiting.runs > 0);
+  useEffect(() => setWaits(waiting), [waiting]);
   const sets = usePaged(
-    useQuery("seat_harness_memory", asked, { enabled: handle !== "" }),
+    listing,
     asked,
     (cursor) =>
       socket.query(
@@ -114,7 +136,15 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
       )}
       <QueryState error={sets.error} refusal={sets.refusal} loading={sets.loading && !first}>
         {first && (
-          <HarnessSets handle={handle} sets={sets.items} now={now} vendorKept={first.vendor_kept} />
+          <>
+            <MemoryWaiting waiting={first.waiting} now={now} />
+            <HarnessSets
+              handle={handle}
+              sets={sets.items}
+              now={now}
+              vendorKept={first.vendor_kept}
+            />
+          </>
         )}
         {(sets.more || sets.paging || sets.pageError) && (
           <footer className="panel-foot">
@@ -129,6 +159,47 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
         )}
       </QueryState>
     </Card>
+  );
+}
+
+/**
+ * What waits of the seat's memory for a node that can apply it: none of it is in
+ * the panels, so a reader is told before taking them for all there is. Null is
+ * not known, which is said, never drawn as none.
+ */
+export function MemoryWaiting({
+  waiting,
+  now,
+}: {
+  waiting: HarnessMemoryWaiting | null;
+  now: number;
+}) {
+  if (!waiting) {
+    return (
+      <p className="t-caption">
+        Whether any of its memory waits to be applied is not known: the coordination store did not
+        answer.
+      </p>
+    );
+  }
+  const { runs, since, unread } = waiting;
+  if (!runs && !unread) return null;
+  return (
+    <Callout variant="warning" title="Memory not applied yet">
+      <div className="col gap-1">
+        {runs > 0 && (
+          <span className="t-caption">
+            {`What ${plural(runs, "run")} saved waits for a data node that can apply it, and is not listed here.`}
+            {since && ` The oldest was taken ${ago(since, now)}.`}
+          </span>
+        )}
+        {unread > 0 && (
+          <span className="t-caption">
+            {`${plural(unread, "waiting record")} cannot be read, and will never be applied.`}
+          </span>
+        )}
+      </div>
+    </Callout>
   );
 }
 
@@ -171,7 +242,7 @@ export function HarnessSets({
             <h4 className="mono">{set.harness}</h4>
             <span className="t-caption">{plural(set.files.length, "file")}</span>
           </div>
-          {set.left_out && <SetLeftOut left={set.left_out} now={now} />}
+          <SetLeftOuts lines={set.left_outs} now={now} />
           <div className="list">
             {bySkill(set.files).map((item) =>
               "skill" in item ? (
@@ -200,25 +271,81 @@ export function HarnessSets({
   );
 }
 
+/** How many past left-outs a set shows before the rest take a press. */
+const PAST_SHOWN = 3;
+
 /**
- * What a set's newest apply left out, file by file, and the turn whose take it
- * was: kept on the log beside the set, so it reads the same after the run is
- * gone.
+ * What a set's takes left out, a line a file and reason, kept on the log beside
+ * the set, so each reads the same after its run is gone. THE WARNING IS THE
+ * NEWEST TAKE'S: what only earlier ones left out is listed under it as past.
+ * Null is not known, which is said, never drawn as none.
  */
-export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: number }) {
+export function SetLeftOuts({
+  lines,
+  now,
+}: {
+  lines: readonly HarnessMemoryLeftOut[] | null;
+  now: number;
+}) {
+  const past = lines?.filter((l) => !l.newest) ?? [];
+  const { rows, more, listID } = useShown(past, PAST_SHOWN);
+  if (!lines) {
+    return (
+      <p className="t-caption">
+        What its runs left out is not known: the data node that answered runs an older build.
+      </p>
+    );
+  }
+  const newest = lines.filter((l) => l.newest);
   return (
-    <Callout variant="warning" title="Left out of the last apply">
-      <div className="col gap-1">
-        {left.files.map((f) => (
-          <span key={f.path} className="t-caption">
-            <span className="mono">{f.path}</span>: {leftOutWords(f)}
-          </span>
-        ))}
-        {left.more > 0 && <span className="t-caption">and {plural(left.more, "file")} more</span>}
-        <TurnLink turn={left.turn_id} words="Taken from turn" />
-        <span className="t-caption">{relTime(left.at, now)}</span>
-      </div>
-    </Callout>
+    <>
+      {newest.length > 0 && (
+        <Callout variant="warning" title="Left out of its memory">
+          <div className="col gap-2">
+            {newest.map((l) => (
+              <LeftOutLine key={`${l.why} ${l.path}`} line={l} now={now} />
+            ))}
+          </div>
+        </Callout>
+      )}
+      {past.length > 0 && (
+        <div className="col gap-2">
+          <div className="t-label">Left out by earlier runs</div>
+          <div id={listID} className="col gap-2">
+            {rows.map((l) => (
+              <LeftOutLine key={`${l.why} ${l.path}`} line={l} now={now} />
+            ))}
+          </div>
+          {more}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** One file left out and why, the last turn whose take left it out, when the log
+ *  recorded that take, and how many did where more than one. */
+function LeftOutLine({ line, now }: { line: HarnessMemoryLeftOut; now: number }) {
+  return (
+    <div className="col gap-1">
+      <span className="t-caption">
+        {line.path ? (
+          <>
+            <span className="mono">{line.path}</span>: {leftOutWords(line)}
+          </>
+        ) : (
+          `${plural(line.files, "file")}, not named`
+        )}
+      </span>
+      <TurnLink
+        turn={line.turn_id}
+        words={line.takes > 1 ? "Last taken from turn" : "Taken from turn"}
+      />
+      <span className="t-caption">
+        recorded {ago(line.at, now)}
+        {line.takes > 1 && `, ${line.takes} times in all`}
+      </span>
+    </div>
   );
 }
 

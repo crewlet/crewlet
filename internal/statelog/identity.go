@@ -241,6 +241,13 @@ type divergedLog struct {
 	consumed, held time.Time
 }
 
+// about reports whether d was found against the rows at checkpoint at, which
+// consumed the record stored at consumed. Any other is about rows a reanchor or an
+// adoption replaced.
+func (d divergedLog) about(at Position, consumed time.Time) bool {
+	return d.at == at && !consumed.IsZero() && SameRecord(d.consumed, consumed)
+}
+
 // err is the one sentence every refusal over a diverged log carries — the
 // applier's stop, a read's `wrong_stream` and a write's.
 func (d divergedLog) err(stream string) error {
@@ -337,6 +344,10 @@ type passedGeneration struct {
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause
+
+	// kept is what [StopUndecided] waits over, as an operator reads it
+	// ([Runner.SnapshotKeptOut]). Said already, so two verdicts stay comparable.
+	kept string
 
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).

@@ -788,23 +788,28 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 // executordomain.HarnessRecordVersion reads them; one that said a lower
 // version is below, named; one that has not said is unknown, never below, so
 // its take's files are named for what was not known rather than for an older
-// node that is not there.
+// node that is not there. A late apply's is asked apart, at
+// executordomain.HarnessLateRecordVersion: a reader between the two holds back that
+// alone.
 //
-// Mutation: read a reader at zero as below, or answer reads past one below,
-// and a case goes red.
+// Mutation: read a reader at zero as below, answer reads past one below, or ask
+// one version of both, and a case goes red.
 func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
 	t.Parallel()
-	v := executordomain.HarnessRecordVersion
+	v, late := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
 		rows                 []coord.NodePositions
 		reads, below, unread bool
+		lateReads            bool
 	}{
-		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", v),
-			mediaRow("data-b", v+1)}, reads: true},
+		"every log reader at the late version": {rows: []coord.NodePositions{mediaRow("data-a", late),
+			mediaRow("data-b", late+1)}, reads: true, lateReads: true},
+		"a log reader below the late version alone": {rows: []coord.NodePositions{mediaRow("data-a", late),
+			mediaRow("data-b", v)}, reads: true},
 		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", v),
 			mediaRow("data-b", v-1)}, below: true},
-		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", v)}, unread: true},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", late)}, unread: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -818,9 +823,14 @@ func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
 			sayStamp(t, leases, "data-b", data, sandbox.MediaStampVersion)
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
-			got := e.executorMediaReaders(t.Context()).harness
+			answer := e.executorMediaReaders(t.Context())
+			got := answer.harness
 			if got.reads != tc.reads || (got.below != "") != tc.below || (got.unread != "") != tc.unread {
 				t.Errorf("the gate answers %+v", got)
+			}
+			if got = answer.late; got.reads != tc.lateReads || (got.below != "") != (!tc.lateReads && !tc.unread) ||
+				(got.unread != "") != tc.unread {
+				t.Errorf("the late gate answers %+v", got)
 			}
 		})
 	}

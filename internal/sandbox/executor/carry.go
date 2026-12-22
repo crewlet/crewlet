@@ -67,7 +67,7 @@ type sessionRecord struct {
 	release string
 	// searched is the record's `searched` line, raw: each of the seat's other
 	// sessions the script did not take into its store, `id:why` apart by
-	// spaces ([searchSkipped]); Hermes's alone writes one.
+	// spaces ([searchSkipped]); Hermes's and Qwen Code's write one.
 	searched string
 	// unremoved is the record's `unremoved` line: why the script could not
 	// delete from its store the sessions earlier runs took in that this run
@@ -556,6 +556,10 @@ type carryingHarness interface {
 func (r *Runner) boxRelease(ctx context.Context, box sandbox.Sandbox, carries carrier) (release, silent string, err error) {
 	return releaseIn(ctx, box, r.harness, carries)
 }
+
+// startsFrom is a [Harness] every start of which in a box, a read of its release
+// too, follows shell of its own.
+type startsFrom interface{ startsFrom(paths Paths) string }
 
 // releaseIn is [Runner.boxRelease] of h, whose carrier is carries.
 func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carrier) (release, silent string, err error) {
