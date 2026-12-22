@@ -546,7 +546,7 @@ func codexConfirmsATake(t *testing.T) {
 }
 
 // codexWakeRead is what a Codex session handed wake as a steered user message
-// reads back as: its archive, the rollout under the name it is restored by.
+// reads back as: its archive, the rollout under its path in sessions/.
 func codexWakeRead(t *testing.T, wake string) []executor.TranscriptEntry {
 	t.Helper()
 	const thread = "019a1f00-0000-7000-8000-0000000000aa"
@@ -560,7 +560,7 @@ func codexWakeRead(t *testing.T, wake string) []executor.TranscriptEntry {
 	var archive bytes.Buffer
 	zw := gzip.NewWriter(&archive)
 	tw := tar.NewWriter(zw)
-	if err := tw.WriteHeader(&tar.Header{Name: "rollout-2020-01-01T00-00-00-" + thread + ".jsonl", Mode: 0o600,
+	if err := tw.WriteHeader(&tar.Header{Name: "2026/11/22/rollout-2026-11-22T09-00-00-" + thread + ".jsonl", Mode: 0o600,
 		Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
 		t.Fatalf("tar: %v", err)
 	}

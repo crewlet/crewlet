@@ -19,14 +19,14 @@ func TestACollectedLaunchNamesTheDayItWasCharged(t *testing.T) {
 	c := &Coordinator{account: spy}
 	result := Result{InputTokens: 70, OutputTokens: 30, Turns: 4}
 
-	charged, companyCharged, in := c.charge(t.Context(), PendingRun{TurnID: "t1", AgentID: "a-1"}, result)
-	if !charged || !companyCharged || fmt.Sprint(in) != fmt.Sprint(spyWindows("2026-09-22")) {
-		t.Fatalf("charge = (%v, %v, %+v), want it recorded in the 22nd's windows", charged, companyCharged, in)
+	mark := c.charge(t.Context(), PendingRun{TurnID: "t1", AgentID: "a-1"}, result)
+	if mark.Seat != 100 || mark.Company != 100 || fmt.Sprint(mark.In) != fmt.Sprint(spyWindows("2026-09-22")) {
+		t.Fatalf("charge = %+v, want 100 on both counters in the 22nd's windows", mark)
 	}
 	// The publish is retried on the 23rd, by whichever node holds the row.
-	run := PendingRun{TurnID: "t1", AgentID: "a-1", Charged: true, CompanyCharged: true, ChargedIn: in}
-	if _, _, again := c.charge(t.Context(), run, result); fmt.Sprint(again) != fmt.Sprint(in) {
-		t.Errorf("a charge already recorded answered windows %+v, want the row's %+v", again, in)
+	run := PendingRun{TurnID: "t1", AgentID: "a-1", Charge: mark}
+	if again := c.charge(t.Context(), run, result); fmt.Sprint(again) != fmt.Sprint(mark) {
+		t.Errorf("a charge already recorded answered %+v, want the row's %+v", again, mark)
 	}
 	days := launchDays(c.spendDay(run), result)
 	if len(days) != 1 || days[0].Day != "2026-09-22" || days[0].TotalTokens != 100 || days[0].Calls != 4 {
@@ -36,15 +36,16 @@ func TestACollectedLaunchNamesTheDayItWasCharged(t *testing.T) {
 		t.Errorf("a launch no charge carried names %q, want the accountant's day now, 2026-09-23", day)
 	}
 
-	// A partial: the company's share landed in the 22nd's windows; the retry
-	// hands them back for the seat's.
+	// A partial: the company's share landed in the 22nd's windows; the next
+	// charge hands them back for the seat's alone.
 	spy.partial = true
-	_, companyCharged, in = c.charge(t.Context(), PendingRun{TurnID: "t2", AgentID: "a-1"}, result)
-	if !companyCharged {
-		t.Fatal("a partial was not recorded as the company's share")
+	partial := c.charge(t.Context(), PendingRun{TurnID: "t2", AgentID: "a-1"}, result)
+	if partial.Company != 100 || partial.Seat != 0 {
+		t.Fatalf("a partial was recorded as %+v, want the company's share alone", partial)
 	}
-	c.charge(t.Context(), PendingRun{TurnID: "t2", AgentID: "a-1", CompanyCharged: true, ChargedIn: in}, result)
-	if handed := spy.ins[len(spy.ins)-1]; fmt.Sprint(handed) != fmt.Sprint(in) {
-		t.Errorf("the seat's retry was handed windows %+v, want the company's %+v", handed, in)
+	settled := c.charge(t.Context(), PendingRun{TurnID: "t2", AgentID: "a-1", Charge: partial}, result)
+	if handed := spy.ins[len(spy.ins)-1]; fmt.Sprint(handed) != fmt.Sprint(partial.In) || settled.Seat != 100 {
+		t.Errorf("the seat's share was handed windows %+v and left %+v, want the company's %+v and 100 "+
+			"on the seat", handed, settled, partial.In)
 	}
 }

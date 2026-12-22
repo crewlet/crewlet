@@ -320,6 +320,12 @@ func TestEveryPerLogKindLeadsWithItsMostPressingLog(t *testing.T) {
 			strong.Stopped = &statelog.Halt{Cause: statelog.StopForged,
 				At: statelog.Position{Stream: strong.Stream, Generation: 1, Seq: 2}}
 		},
+		statelog.KindLogTruncated: func(weak, strong *statelog.DomainInputs) {
+			weak.Rewound = &statelog.Rewind{Self: "node-1", Node: "node-2", Last: 5, For: 2 * time.Minute,
+				At: statelog.Position{Stream: weak.Stream, Generation: 1, Seq: 9}}
+			strong.Rewound = &statelog.Rewind{Self: "node-1", Node: "node-2", Last: 5, For: time.Hour,
+				At: statelog.Position{Stream: strong.Stream, Generation: 1, Seq: 9}}
+		},
 		statelog.KindDeferredOld: func(weak, strong *statelog.DomainInputs) {
 			weak.DeferredAge = statelog.DeferralGrace + time.Minute
 			strong.DeferredAge = statelog.DeferralGrace + time.Hour

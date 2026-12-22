@@ -350,7 +350,7 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 // notes here.
 func (d *runsDesk) takesMessages(run sandbox.PendingRun) bool {
 	rt := d.engine.sandbox.Load()
-	return rt != nil && run.Ending == nil && slices.Contains(sandbox.ItemStatuses, run.Status) &&
+	return rt != nil && run.Ending == nil && run.TakesItems() &&
 		rt.coordinator.ReadsNotes(run.Harness)
 }
 

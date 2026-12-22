@@ -243,6 +243,7 @@ func (QwenCode) readsCommands() {}
 var (
 	_ artifactHolder    = QwenCode{}
 	_ artifactDirHolder = QwenCode{}
+	_ finisher          = QwenCode{}
 )
 
 // artifactFiles is what a Qwen Code run leaves in a box beside the shared
@@ -541,6 +542,18 @@ type qwenHelperConfig struct {
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
 	MemoryChainMs  int64 `json:"memoryChainMs"`
 	MemoryAnswerMs int64 `json:"memoryAnswerMs"`
+	// PassIdleMs and PassRetryMs are how long after an agent's last request it
+	// is taken as done, the request answered ([qwenPassIdle]) or failed
+	// ([qwenPassRetry]); PassBoundMs the most that wait may be ([qwenPassBound])
+	// and PassExitMs the room past it ([qwenPassExit]); Finishing and PassesEnded
+	// where the helper says the wait began ([Paths.Finishing]) and how each pass
+	// ended ([Paths.PassesEnded]).
+	PassIdleMs  int64  `json:"passIdleMs"`
+	PassRetryMs int64  `json:"passRetryMs"`
+	PassBoundMs int64  `json:"passBoundMs"`
+	PassExitMs  int64  `json:"passExitMs"`
+	Finishing   string `json:"finishing"`
+	PassesEnded string `json:"passesEnded"`
 }
 
 // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
@@ -558,9 +571,39 @@ const qwenMCPWait = 60 * time.Second
 // (DEFAULT_AUTO_SKILL_TIMEOUT_MS), the dream's and the user dream's 5
 // (MAX_TIME_MINUTES); they run side by side (measured), but an extraction that
 // writes user memory starts the user dream as it ends (runExtract,
-// scheduleUserDream), so 2 + 5. The helper takes 2T for a limit T set, and no
-// bound for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
+// scheduleUserDream), so 2 + 5. The helper takes 2T for a limit T set, and
+// [qwenPassBound] for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
 const qwenMemoryChain = 7 * time.Minute
+
+// qwenPassIdle is how long after its last request was answered an agent of Qwen
+// Code's memory is taken as done, its end being told nowhere. What lies between
+// two is a local tool, 0.36 s at most (measured over 38 runs on 0.28.4 and
+// 0.30.9), and the conversation's next message waits this out, so room on a
+// slower box and no more.
+const qwenPassIdle = 5 * time.Second
+
+// qwenPassRetry is [qwenPassIdle] after a request that failed, which Qwen Code
+// may send again: a 429 after 15, 30 and then 60 s and up to a quarter more, any
+// other after 30 s or so at most, a stream limited on its way after 60 s first
+// (read: 0.30.9's HTTP_429_ESTABLISHMENT_MAX_DELAY_MS, DEFAULT_RETRY_OPTIONS,
+// RATE_LIMIT_RETRY_OPTIONS). That last one's later waits, up to five minutes,
+// cut the pass: an account limited that long loses it until the next one.
+const qwenPassRetry = 90 * time.Second
+
+// qwenPassBound is the most a box's own limit on Qwen Code's memory agents may
+// hold its passes to: the hour after which Qwen Code itself takes a dream's
+// lock for a dead dream's (read: 0.30.9's DREAM_LOCK_STALE_MS), so none it
+// still counts as alive is cut. A box nobody waits on needs some end.
+const qwenPassBound = time.Hour
+
+// qwenPassExit is the room past the wait's bound for the helper to record how
+// the passes ended and Qwen Code to go: the ten seconds it is given to exit
+// (qwen_helper.mjs, exitWaitMs), three times over for a busy box, so the
+// engine's bound never ends a helper that is ending itself.
+const qwenPassExit = 30 * time.Second
+
+// passBound implements [finisher].
+func (QwenCode) passBound() time.Duration { return qwenPassBound + qwenPassExit }
 
 // qwenMemoryAnswer is room past an agent's limit for its last request's
 // answer, which the limit does not cut short. A request cut off by the bound
@@ -579,6 +622,12 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		Defaults:       paths.QwenSystemDefaults(),
 		MemoryChainMs:  qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs: qwenMemoryAnswer.Milliseconds(),
+		PassIdleMs:     qwenPassIdle.Milliseconds(),
+		PassRetryMs:    qwenPassRetry.Milliseconds(),
+		PassBoundMs:    qwenPassBound.Milliseconds(),
+		PassExitMs:     qwenPassExit.Milliseconds(),
+		Finishing:      paths.Finishing(),
+		PassesEnded:    paths.PassesEnded(),
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL

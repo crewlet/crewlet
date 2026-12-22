@@ -626,6 +626,10 @@ type DomainInputs struct {
 	// ([Reading.Stopped]).
 	Stopped *Halt
 
+	// Rewound is this log ending below rows the fleet holds
+	// ([Reading.Rewound]).
+	Rewound *Rewind
+
 	// DeferredAge and DeferredRecord are the oldest record this node holds
 	// on this log and cannot decode, as [Reading] defines them, zero while
 	// it holds none. Per log, not on the node's reading: each log's copy is
@@ -1113,6 +1117,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			// As the caller measured them from its own applier and
 			// floor observations.
 			Stopped:                   held.Stopped,
+			Rewound:                   held.Rewound,
 			DeferredAge:               held.DeferredAge,
 			DeferredRecord:            held.DeferredRecord,
 			FloorUnknownFor:           held.FloorUnknownFor,
@@ -1214,10 +1219,10 @@ func pastWindow(d DomainReport) uint64 {
 // urgent than current's, which decides whose measurement the alarm leads with:
 // the log with the least headroom left, the ceiling that holds the least of its
 // window, the trim held longest, the log with no backup at all or else the
-// oldest one, the log somebody outside the fleet wrote to, the record held
-// longest, the floor unreadable longest, the dead letter nearest its expiry and
-// the read rate furthest past its census. A tie keeps the log the report reached
-// first, which is the report's own order.
+// oldest one, the log somebody outside the fleet wrote to, the log below the
+// fleet's rows longest, the record held longest, the floor unreadable longest,
+// the dead letter nearest its expiry and the read rate furthest past its census.
+// A tie keeps the log the report reached first, which is the report's own order.
 func morePressing(kind Kind, r, current Reading) bool {
 	switch kind {
 	case KindLogHeadroom:
@@ -1243,6 +1248,8 @@ func morePressing(kind Kind, r, current Reading) bool {
 		return current.BackupAge != nil && *r.BackupAge > *current.BackupAge
 	case KindLogStopped:
 		return r.Stopped.Cause == StopForged && current.Stopped.Cause != StopForged
+	case KindLogTruncated:
+		return r.Rewound.For > current.Rewound.For
 	case KindDeferredOld:
 		return r.DeferredAge > current.DeferredAge
 	case KindFloorUnknown:

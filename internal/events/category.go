@@ -244,6 +244,8 @@ var categories = map[string]placement{
 	"executor_launched": {"task", RateEngine},
 	"executor_asked":    {"task", RateEngine},
 	"executor_finished": {"task", RateEngine},
+	// A job's harness's own passes after its turn, over (ADR-2865).
+	"executor_passes_over": {"task", RateEngine},
 	// A run settled WITHOUT its turn resuming. Categorised beside the
 	// completion rather than kept live-only: this is the durable record
 	// that a turn was lost, and it is the one an operator goes looking for
