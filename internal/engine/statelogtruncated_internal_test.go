@@ -304,7 +304,7 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := s.truncation(t.Context(), running, truncationReading{
-				rows: tc.rows, at: at, first: tc.first, last: tc.last, standing: tc.standing, looks: peerLooks{},
+				rows: tc.rows, at: at, first: tc.first, last: tc.last, standing: tc.standing, looks: &peerLooks{},
 			})
 			if err != nil {
 				t.Fatalf("truncation: %v", err)
@@ -341,7 +341,7 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		} {
 			rows := peer(end-1, named(step.record))
 			rows[0].At = beat.Add(step.after)
-			got, err := s.truncation(step.ctx, running, truncationReading{rows: rows, at: at, last: end, looks: looks})
+			got, err := s.truncation(step.ctx, running, truncationReading{rows: rows, at: at, last: end, looks: &looks})
 			if (err != nil) != step.failing || (got != nil) != step.finds {
 				t.Fatalf("beat %d, %s: truncation = %+v, %v", i, step.says, got, err)
 			}
@@ -371,7 +371,7 @@ func TestAFindingIsAskedAboutPastAnAnswerFromBeforeIt(t *testing.T) {
 			worklet.Domain{}.Name(): {Seq: stats.LastSeq, Generation: running.runner.Committed().Generation,
 				StreamCreatedAt: running.runner.KeyedTo(), CheckpointStoredAt: stored.Add(time.Second)},
 		}}},
-		at: running.runner.Committed(), last: stats.LastSeq + 1, looks: looks,
+		at: running.runner.Committed(), last: stats.LastSeq + 1, looks: &looks,
 		standing: &statelog.Truncation{Peer: "node-peer", Seq: stats.LastSeq, Last: stats.LastSeq - 1},
 	})
 	if err != nil || got == nil || !got.Diverged {
