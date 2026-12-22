@@ -492,11 +492,13 @@ func TestALostTurnIsEndedLostOnlyIfNothingTouchedItSince(t *testing.T) {
 }
 
 // A SEAT'S REMOVAL IS FORGOTTEN ONLY PAST ITS CUTOFF: the retention of a
-// removal made after the cutoff it was listed under is refused not due.
+// removal made after the cutoff it was listed under is refused not due, and so
+// is one within a derived operation's horizon whatever the cutoff, since a late
+// harness apply of that age is refused by it.
 //
-// Mutation: drop the decide's instant check from ExpireRemoval and a removal
-// made a moment ago is forgotten while a capture decided before it may still
-// land.
+// Mutations, each red: drop the decide's instant check from ExpireRemoval, and a
+// removal made a moment ago is forgotten while a capture decided before it may
+// still land; hold it to the cutoff alone.
 func TestASeatsRemovalIsForgottenOnlyPastItsCutoff(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -507,11 +509,20 @@ func TestASeatsRemovalIsForgottenOnlyPastItsCutoff(t *testing.T) {
 		time.Now().Add(-time.Hour)); !errors.Is(err, executordomain.ErrNotDue) {
 		t.Errorf("the retention of a removal made after its cutoff: %v, want ErrNotDue", err)
 	}
-	if _, err := n.writer.ExpireRemoval(t.Context(), engineCall(), "ana",
+	recent, err := executordomain.NewWriter(executordomain.WriterDeps{Publisher: n.pub, DB: n.db.Reader(),
+		Now: func() time.Time { return time.Now().Add(statelog.MintHorizon - time.Hour) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = recent.ExpireRemoval(t.Context(), engineCall(), "ana",
+		time.Now().Add(time.Hour)); !errors.Is(err, executordomain.ErrNotDue) {
+		t.Errorf("the retention of a removal within the horizon: %v, want ErrNotDue", err)
+	}
+	if _, err = n.writer.ExpireRemoval(t.Context(), engineCall(), "ana",
 		time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("the retention of a removal past its cutoff: %v", err)
 	}
-	if _, err := n.writer.ExpireRemoval(t.Context(), engineCall(), "ana",
+	if _, err = n.writer.ExpireRemoval(t.Context(), engineCall(), "ana",
 		time.Now().Add(time.Hour)); !errors.Is(err, executordomain.ErrNotDue) {
 		t.Errorf("the retention of a removal already forgotten: %v, want ErrNotDue", err)
 	}

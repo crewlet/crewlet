@@ -78,6 +78,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 	// may forget either: a trust holds until withdrawn (repoconfigsweep.go).
 	jobs = append(jobs, e.repoConfigTrustJobs()...)
 	if fleet := e.backends.Fleet; fleet != nil {
+		// AND THE HARNESS MEMORY THAT WAITS for a node to apply it, whichever
+		// seat no launch or take has come for since (harnesspending.go).
+		jobs = append(jobs, e.harnessPendingJobs()...)
 		// AND THE MEETS BETWEEN SEATS: an open meet goes quiet without
 		// closing, and its record has no age, so closing one and deleting a
 		// closed one are decisions under the singleton duty. The engine, not

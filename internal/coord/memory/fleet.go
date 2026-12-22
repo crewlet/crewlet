@@ -63,7 +63,12 @@ type Fleet struct {
 	// runParts are the parts beside the runs' records, by turn id and part
 	// ([coord.RunPart]) — kept apart from runs as the KV keeps them under
 	// keys a listing of records never reads.
-	runParts     map[runPartKey]coord.Record
+	runParts map[runPartKey]coord.Record
+	// harnessPending is the harness memory that waits, by its key.
+	harnessPending map[string]pendingCapture
+	// harnessMost is the queue's ceiling, zero for a company that keeps none
+	// ([Fleet.HoldHarnessPending]).
+	harnessMost  int64
 	secrets      map[string]coord.SecretRecord
 	integrations map[string][]byte
 	atlasSources map[string][]byte
@@ -330,6 +335,8 @@ func NewFleet() *Fleet {
 		runs:              map[string]coord.Record{},
 		runStandings:      map[string]coord.RunStanding{},
 		runParts:          map[runPartKey]coord.Record{},
+		harnessPending:    map[string]pendingCapture{},
+		harnessMost:       coord.HarnessPendingMaxBytes,
 		secrets:           map[string]coord.SecretRecord{},
 		integrations:      map[string][]byte{},
 		surfaceFindings:   map[string][]byte{},

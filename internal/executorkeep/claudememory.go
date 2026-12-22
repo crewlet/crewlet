@@ -74,6 +74,9 @@ func (claudeMemoryIndex) Join(entries []Entry) string {
 	return b.String()
 }
 
+// LastLineMayBeOpen marks the format [LastLineOpen].
+func (claudeMemoryIndex) LastLineMayBeOpen() {}
+
 func (claudeMemoryIndex) Refers(index string, e Entry) (string, bool) {
 	if e.Key == "" {
 		return "", false
