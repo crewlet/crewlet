@@ -204,7 +204,7 @@ func loadedStart(config, gitlet string, stderr io.Writer) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s %w", file, err)
 	}
-	run.Shared = !c.RepoConfig.Trusts.inHome(file)
+	run.Shared = !inHome(c.RepoConfig.Trusts.Home, file)
 	d, err := c.RepoConfig.decideTrusts(file, listed, run)
 	if err != nil || run.Start == "" || d.Untrusted != "" || !copilottrust.Trusts(d.Folders, run.Start) {
 		return "", err
@@ -234,11 +234,11 @@ func (rc *launchRepoConfig) decideTrusts(file string, listed []string, r copilot
 	return copilottrust.Decision{}, copilottrust.Refusal(file, d.Above, r.Workspace, held)
 }
 
-// inHome reports whether file is known to lie in the box's home, both as their
+// inHome reports whether file is known to lie in home, the box's, both as their
 // links resolve, what is not there yet lying where the directory above it does.
 // NOT KNOWN COUNTS AS OUTSIDE: what stands there may be somebody else's.
-func (t *launchTrusts) inHome(file string) bool {
-	home, err := filepath.EvalSymlinks(t.Home)
+func inHome(home, file string) bool {
+	home, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		return false
 	}
@@ -332,7 +332,7 @@ func (rc *launchRepoConfig) setTrusts(r copilottrust.Run, replace func(file stri
 			}
 		}
 	}
-	r.Shared = !rc.Trusts.inHome(file)
+	r.Shared = !inHome(rc.Trusts.Home, file)
 	var d copilottrust.Decision
 	if err = editTrusts(file, rc.startEdit(file, r, &d), replace); err != nil {
 		return none, err

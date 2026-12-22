@@ -23,10 +23,10 @@ import (
 // a SIGKILL all there): its spend. Each grok process writes a log,
 // `daemon-<pid>-<hex>.log`, under [Paths.GrokDaemonLogs], which only GROK_HOME
 // (unset for a run) moves. A box runs one job at a time
-// ([sandbox.PriorBox.ContinuesIn]), so every line past the launch's sizes is
-// the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's, a
-// compaction's and a capture's, and usage.json is written once a turn ends. The
-// cap counts agents' steps ([grokStepPrefix]).
+// ([sandbox.PriorBox.ContinuesIn]), so in its home every line past the launch's
+// sizes is the run's ([grokDaemonPast]), unlike one out of it ([grokCharged]). The
+// stream's `usage` lines miss the title's, a compaction's and a capture's, and
+// usage.json comes once a turn ends. The cap counts steps ([grokStepPrefix]).
 
 // grokUsagePrefix opens a daemon log's line for one answered request, a JSON
 // object after it ([grokDaemonLine]).
@@ -40,6 +40,53 @@ const grokUsagePrefix = "xai-grok-agent-host usage "
 // TestGrokCountsEachAgentStepOfEveryRecordedLog). A release that words it
 // otherwise logs none, which the count reads as unknown ([errGrokUnmarked]).
 const grokStepPrefix = "@anysphere/agent: Running step "
+
+// grokTurnPrefix opens the daemon log line 2.0.15 writes as a conversation's
+// turn starts, a JSON object naming its `conversationId` after it, before any
+// step or usage line; and grokServingOpen, grokServingAt and grokServingEnd are
+// the words around the one directory a log's `[mcp <name>] serving <dir>; …`
+// names before that: where its Grok started, its links resolved (measured with
+// ~/.grok, and with the home itself, a link; each *.daemon-log.txt under
+// testdata/grok holds one). Its socket's line names where ~/.grok leads instead,
+// whichever box wrote it.
+const (
+	grokTurnPrefix  = "@anysphere/agent-host:turn-routing: Selected Agent Host turn runtime "
+	grokServingOpen = "[mcp "
+	grokServingAt   = "] serving "
+	grokServingEnd  = "; its MCP servers start at their first use"
+)
+
+// grokWhoseLog reads a daemon log to its first answered request, past which a
+// line may hold what a tool or a message said, and prints own where a turn or
+// that request is the session's in the awk variable own, else 1 where the log
+// shows a request asked, 0 where not, then the directory its Grok started in,
+// none where the log names none, two that differ, or in another form.
+var grokWhoseLog = `BEGIN { at = ` + awkString(grokServingAt) + `; end = ` + awkString(grokServingEnd) + ` } ` +
+	`index($0, ` + awkString(grokServingOpen) + `) == 1 && (i = index($0, at)) { ` +
+	`p = substr($0, i + length(at)); n = length(p) - length(end); ` +
+	`if (n < 1 || substr(p, n + 1) != end || (dir != "" && dir != substr(p, 1, n))) bad = 1; else dir = substr(p, 1, n) } ` +
+	`index($0, ` + awkString(grokStepPrefix) + `) == 1 { asked = 1 } ` +
+	`index($0, ` + awkString(grokTurnPrefix) + `) == 1 || index($0, ` + awkString(grokUsagePrefix) + `) == 1 { ` +
+	`asked = 1; if (index($0, own)) { print "own"; done = 1; exit } } ` +
+	`index($0, ` + awkString(grokUsagePrefix) + `) == 1 { exit } ` +
+	`END { if (!done) print (asked + 0) (bad ? "" : dir) }`
+
+// grokCharged defines grokcharged, whether the daemon log $1 is charged to the
+// run, its session $s: 0 for one that is, 1 for one that is not, another box's or
+// one that shows no request yet, and 2 where that is not known, so the run is
+// short. In the box's home every log is ([boxhome]). Out of it a log is the run's
+// by its session, or by the directory its Grok started in: ANOTHER BOX'S LIVE
+// RUN, OR THE PERSON'S OWN GROK, LOGS BESIDE THIS RUN'S. Never by its name's
+// process id, which two containers may share. internal/notehelper's
+// grokDaemonCount judges alike.
+func grokCharged(paths Paths) string {
+	return homeInsideShell(paths.Home) + whoseShell(paths.Home) + `grokall=; ! crinhome ` + shellword.Quote(paths.GrokDaemonLogs()) + ` || grokall=1
+grokcharged() { [ -z "$grokall" ] || return 0
+gd=$(awk -v own='"conversationId":"'"${s-}"'"' ` + shellword.Quote(grokWhoseLog) + ` "$1" 2> /dev/null) || return 2
+[ "$gd" != own ] || return 0
+crwhose "${gd#?}"; case $?$gd in 0*) return 0 ;; 1* | 20*) return 1 ;; esac; return 2; }
+`
+}
 
 // errGrokUnmarked is daemon logs that gained answered requests and no agent's
 // step ([grokStepPrefix]): a release that no longer logs the line, so the
@@ -146,13 +193,16 @@ func sedLiteral(s string) string {
 }
 
 // grokDaemonLogs is the shell that runs each, a command, for every daemon log
-// ([grokDaemonPast]): its path in f, and the lines it gained what grokpast prints.
+// ([grokDaemonPast]) that gained lines and is the run's ([grokCharged]): its path
+// in f, and those lines what grokpast prints. One not known to be the run's or
+// another's is said unread.
 func grokDaemonLogs(paths Paths, each string) string {
 	q := shellword.Quote
-	return `grokpast() { { if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; }; }; ` +
+	return grokCharged(paths) + `grokpast() { { if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; }; }; ` +
 		`if crroot ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
 		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) +
-		`) || { crunread; continue; }; ` + each + `; done; fi`
+		`) || { crunread; continue; }; [ -n "$grokall" ] || { gz=$(wc -c < "$f") || { crunread; continue; }; [ "${gz##* }" != "${o:-0}" ] || continue; }; ` +
+		`grokcharged "$f"; case $? in 1) continue ;; 2) crunread; continue ;; esac; ` + each + `; done; fi`
 }
 
 // grokDaemonUsage is the part of a run's script that adds to its stream, once
@@ -182,13 +232,14 @@ const grokUnmarkedNote = "Grok Build's daemon logs show requests answered and no
 // counts in what the daemon logs gained since the launch ([grokCapLines]); ok
 // is false until the script has recorded the logs' sizes. A log, or the sizes,
 // the box cannot read, or not within [storeCountWait], is [errStoreAnswer],
-// never a lower count; answered requests and no step, [errGrokUnmarked]. ONE
-// EXEC A READ, as a box lists no directory.
+// never a lower count, as is one that does not say whose it is ([grokCharged]);
+// answered requests and no step, [errGrokUnmarked]. ONE EXEC A READ, as a box
+// lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	res, err := box.Exec(ctx, boundedInBox(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
-		grokCapLines(paths)+`; else crunread; fi`+
+	res, err := box.Exec(ctx, boundedInBox(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then s=$(sed -n 's/^id //p' `+
+		q(paths.SessionRecord())+` 2> /dev/null); `+grokCapLines(paths)+`; else crunread; fi`+
 		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { r = 1 } $0 == "s" { n++ } $0 == "u" { a++ } `+
 		`END { if (r) print "unread"; else if (a && !n) print "unmarked"; else print "requests " n + 0 }'`,
 		storeCountWait), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})

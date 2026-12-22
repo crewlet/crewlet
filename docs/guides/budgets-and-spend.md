@@ -176,7 +176,7 @@ A run is marked so, cut or unknown by whether the rest stated any spend, where a
 
 - **Codex**: its rollout, each rollout of its sub-agents, and one that does not say whose session it is.
 - **Copilot**: its session's `events.jsonl`, rotated files included.
-- **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them.
+- **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them; and, where `~/.grok` leads out of the box's home, a daemon log that shows a request and [not whose it is](../concepts/code-sandbox.md#records-in-a-directory-two-homes-share).
 - **Hermes Agent**: its plugin's record, which holds its spend alone. Its session store, read for the count alone, leaves the cap unheld where it cannot be read, and the spend unknown only where nothing else stated it.
 - **Kimi Code**: an agent's `wire.jsonl`, or the lines each held before the run.
 - **Muse Code**: its session's `session.jsonl`, a subagent's, or the lines a subagent's held before the run.

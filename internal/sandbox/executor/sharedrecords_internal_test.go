@@ -2,13 +2,18 @@ package executor
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/boxhome"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // siblingBoxes is two boxes of one engine host, each ~/.qwen, ~/.grok and
@@ -148,5 +153,152 @@ func TestACodexRunReadsNoOtherSessionsRollout(t *testing.T) {
 				t.Errorf("the live count is named %q, want the rollout among them: %v", names, c.on)
 			}
 		})
+	}
+}
+
+// A BOX'S SHELL JUDGES A DIRECTORY AS THE ENGINE DOES ([boxhome.Homes.Of]), under
+// each shell and userland a box may have, for a home reached through a link: by
+// its path as spelled and as it lies, at a name's end alone.
+//
+// Mutations, each red: judge by either path alone; compare by the text alone; take
+// a directory beside the home for another box's; answer 0 for one it cannot read.
+func TestABoxsShellTellsWhoseADirectoryIsAsTheEngineDoes(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lies, spelled := root+"/data/boxes/h1/home", root+"/srv/h1/home"
+	if err = os.MkdirAll(lies, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(t, root+"/data/boxes", root+"/srv")
+	homes := boxhome.Homes{spelled, lies}
+	code := map[boxhome.Whose]string{boxhome.Own: "0", boxhome.Another: "1", boxhome.Unsaid: "2"}
+	seen := map[boxhome.Whose]bool{}
+	dirs := []string{"", "/", "/tmp", "tmp", root, root + "/data/boxes", root + "/data/boxes/home", root + "/data/boxes/h2/tmp/home"}
+	for _, home := range homes {
+		dirs = append(dirs, home, home+"/work space", home+"2", home+"/", home+"/../home", strings.Replace(home, "h1/", "h1//", 1),
+			strings.Replace(home, "h1", "h10", 1), strings.Replace(home, "h1", "h2", 1)+"/work", strings.Replace(home, "h1", "h2", 1)+"2")
+	}
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			for _, dir := range dirs {
+				script := homeInsideShell(spelled) + whoseShell(spelled) + "crwhose " + shellword.Quote(dir) + `; printf %s "$?"`
+				out, err := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...).Output() //nolint:gosec // the case's own script
+				whose := homes.Of(dir)
+				seen[whose] = true
+				if err != nil || string(out) != code[whose] {
+					t.Errorf("%q answers %q (%v), want %s as the engine reads it", dir, out, err, code[whose])
+				}
+			}
+		})
+	}
+	if len(seen) != len(code) {
+		t.Errorf("the directories show %d of the %d answers", len(seen), len(code))
+	}
+}
+
+// A GROK RUN IS CHARGED, AND CAPPED BY, THE DAEMON LOGS OF ITS SESSION AND OF ITS
+// BOX'S HOME: where another box's home leads to the same ~/.grok, a log is the
+// run's by its session, or by the directory its Grok started in, its own shell's
+// among them; another box's is not; and one that shows a request and says neither
+// leaves the spend short and the count unknown, never lower in silence. Only
+// Grok's own line above the first answer says it. In a ~/.grok in the home every
+// log is the run's, whatever it names.
+//
+// Mutations, each red: charge every log; judge by the session alone, or by the
+// directory alone; leave an unsaid one out; read past the first answer; take the
+// first of two lines, or one in another form; judge a log that gained nothing, or
+// shows no request; judge one in the home.
+func TestAGrokRunIsChargedTheDaemonLogsOfItsHome(t *testing.T) {
+	t.Parallel()
+	main, other := grokFixture(t, "resumed-subagent.daemon-log.txt"), string(grokFixture(t, "capture-retried.daemon-log.txt"))
+	_, rest, _ := strings.Cut(string(main), `"conversationId":"`)
+	session, _, _ := strings.Cut(rest, `"`)
+	const from = "[mcp user] serving /home/user" + grokServingEnd + "\n"
+	answer := strings.Index(other, grokUsagePrefix)
+	turn := strings.Index(other, grokTurnPrefix)
+	if session == "" || strings.Count(other, from) != 1 || answer < turn || turn < strings.Index(other, from) {
+		t.Fatal("the fixtures are not the logs this test takes them for")
+	}
+	answered := answer + strings.IndexByte(other[answer:], '\n') + 1
+	serving := func(dir string) string { return "[mcp x] serving " + dir + grokServingEnd + "\n" }
+	with := func(lines string) string { return strings.Replace(other, from, lines, 1) }
+	for name, c := range map[string]struct {
+		launch, log     func(home, others string) string
+		charged, unread bool // with the directory shared
+	}{
+		"one its shell started": {log: func(home, _ string) string { return with(serving(home + "/workspace/repo")) }, charged: true},
+		"another box's":         {log: func(_, others string) string { return with(serving(others)) }},
+		"another box's, begun before the launch": {
+			launch: func(_, others string) string { return with(serving(others))[:turn] },
+			log:    func(_, others string) string { return with(serving(others)) }},
+		"another box's, this home named below its first answer": {log: func(home, others string) string {
+			return strings.Replace(with(serving(others)), other[answer:answered], other[answer:answered]+serving(home), 1)
+		}},
+		"one started elsewhere":     {log: func(_, _ string) string { return with(serving("/tmp")) }, unread: true},
+		"a home whose name goes on": {log: func(home, _ string) string { return with(serving(home + "2")) }, unread: true},
+		"no such line":              {log: func(_, _ string) string { return with("") }, unread: true},
+		"two that differ":           {log: func(home, _ string) string { return with(serving(home) + serving("/tmp")) }, unread: true},
+		"one in another form":       {log: func(home, _ string) string { return with("[mcp x] serving " + home + " now\n") }, unread: true},
+		"this home and one in another form": {log: func(home, _ string) string { return with(serving(home) + "[mcp x] serving " + home + "\n") },
+			unread: true},
+		"this home named below its first answer alone": {log: func(home, _ string) string {
+			return strings.Replace(with(""), other[answer:answered], other[answer:answered]+serving(home), 1)
+		}, unread: true},
+		"elsewhere, nothing asked yet": {log: func(_, _ string) string { return with(serving("/tmp"))[:turn] }},
+		"elsewhere, nothing since the launch": {
+			launch: func(_, _ string) string { return with(serving("/tmp")) },
+			log:    func(_, _ string) string { return with(serving("/tmp")) }},
+	} {
+		for _, shared := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: "/shared", false: "/in the home"}[shared], func(t *testing.T) {
+				t.Parallel()
+				boxes := siblingBoxes(t, shared)
+				p := PathsFor(boxes[0])
+				launch, before := map[string][]byte{}, ""
+				if c.launch != nil {
+					before = c.launch(p.Home, PathsFor(boxes[1]).Home)
+					launch["daemon-2-bb.log"] = []byte(before)
+				}
+				log := c.log(p.Home, PathsFor(boxes[1]).Home)
+				added := grokDaemonRunIn(t, p, session, launch, map[string][]byte{"daemon-1-aa.log": main, "daemon-2-bb.log": []byte(log)})
+				requests, steps, unread := 4, 3, shared && c.unread
+				if !shared || c.charged {
+					requests += strings.Count(log, grokUsagePrefix) - strings.Count(before, grokUsagePrefix)
+					steps += strings.Count(log, grokStepPrefix) - strings.Count(before, grokStepPrefix)
+				}
+				if got := bytes.Contains(added, []byte(unreadRecordMark)); got != unread {
+					t.Errorf("the stream says a record unread: %v, want %v", got, unread)
+				}
+				charged := bytes.ReplaceAll(added, []byte("\n"+unreadRecordMark), nil)
+				if _, got := grokDaemonCharged(t, grokStream, charged); got != requests {
+					t.Errorf("the run is charged %d requests, want %d", got, requests)
+				}
+				n, _, err := (Grok{}).storeRequests(t.Context(), boxes[0], p)
+				if errors.Is(err, errStoreAnswer) != unread || !unread && (n != steps || err != nil) {
+					t.Errorf("the cap's count read %d (%v), want it unknown: %v, else %d", n, err, unread, steps)
+				}
+			})
+		}
+	}
+}
+
+// EVERY RECORDED GROK LOG NAMES WHERE ITS GROK STARTED as [grokWhoseLog] reads it,
+// so one of a new release that words the line otherwise goes red.
+//
+// Mutation: change a word around the directory, and every recording goes red.
+func TestEveryRecordedGrokLogNamesWhereItsGrokStarted(t *testing.T) {
+	t.Parallel()
+	logs, err := filepath.Glob(filepath.Join("testdata", "grok", "*", "*.daemon-log.txt"))
+	if err != nil || len(logs) == 0 {
+		t.Fatalf("no recorded log was found (%v)", err)
+	}
+	for _, log := range logs {
+		out := string(runSh(t, "awk -v own=none "+shellword.Quote(grokWhoseLog)+" "+shellword.Quote(log)))
+		if out != "1/home/user\n" && out != "1/home/user/work\n" {
+			t.Errorf("%s reads %q, want a request asked and the directory its recording ran in", log, out)
+		}
 	}
 }

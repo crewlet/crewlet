@@ -598,6 +598,18 @@ func TestAGrokSubagentIsOfferedNoGoalTool(t *testing.T) {
 func grokDaemonRun(t *testing.T, launch, after map[string][]byte) (Paths, []byte) {
 	t.Helper()
 	p := museScriptHome(t, nil)
+	return p, grokDaemonRunIn(t, p, "s", launch, after)
+}
+
+// grokDaemonRunIn is [grokDaemonRun] of the run of session in the box home p.
+func grokDaemonRunIn(t *testing.T, p Paths, session string, launch, after map[string][]byte) []byte {
+	t.Helper()
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.SessionRecord(), []byte("id "+session+"\ncontinued no\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	put := func(logs map[string][]byte) {
 		if err := os.MkdirAll(p.GrokDaemonLogs(), 0o700); err != nil {
 			t.Fatal(err)
@@ -612,7 +624,7 @@ func grokDaemonRun(t *testing.T, launch, after map[string][]byte) (Paths, []byte
 	// The one script's word that it measured the logs, carried to its part after exit.
 	gsz := string(runSh(t, grokRunStart(p)+`printf '%s' "$gsz"`))
 	put(after)
-	return p, recordsAdded(t, runSh(t, "gsz="+gsz+"\n"+grokDaemonUsage(p)))
+	return recordsAdded(t, runSh(t, "s="+session+" gsz="+gsz+"\n"+grokDaemonUsage(p)))
 }
 
 // grokDaemonCharged is what grokEvents charges and counts of a run whose
