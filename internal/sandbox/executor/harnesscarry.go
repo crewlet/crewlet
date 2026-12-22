@@ -596,9 +596,9 @@ func memoryFiles(tmp string, bounds memoryBounds) string {
 files() { r=$1; at=$2; e=$3; shift 3; u=; read -r u < ` + q("used") + `; ` + sizeWithin("u", n) + ` && ` + sizeWithin("r", n) + ` || return 1
 l=$((` + strconv.Itoa(bounds.files) + `-u-r)); w=$({ { find "$@" -print0; echo "$?" >&3; } | ` + swap + ` | head -n "$((l+1))" > ` + q("names") + `; } 3>&1)
 c=$(sed -n '$=' ` + q("names") + `) && c=${c:-0} && ` + sizeWithin("c", n+1) + ` || return 1
-if [ "$c" -gt "$l" ]; then [ ! -L "$at" ] || return 1; c=$l; w=1; fi
-echo "$((u+c))" > ` + q("used") + `
-` + shellword.OverFound(`head -n "$c" `+q("names")+` | `+swap, `sh -c "$e" _ `+shellword.Quote(tmp)) + ` && [ "$w" = 0 ]; }
+fit=$c; if [ "$c" -gt "$l" ]; then [ ! -L "$at" ] || return 1; fit=$l; w=1; fi
+echo "$((u+fit))" > ` + q("used") + `
+` + shellword.OverFound(`head -n "$fit" `+q("names")+` | `+swap, `sh -c "$e" _ `+shellword.Quote(tmp)) + ` && [ "$w" = 0 ]; }
 `
 }
 
