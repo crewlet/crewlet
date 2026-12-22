@@ -404,6 +404,88 @@ func TestACodexCopyAPersonMovedContinuesHoweverOftenTheyMoveIt(t *testing.T) {
 	}
 }
 
+// A LINK TO A CODEX COPY OUTLIVES THE BOX'S HOME: where the home's `.codex` is a
+// link to a person's own directory, the links a run leaves there open the copy
+// once that home is gone, whichever of the three ways a run comes to write one.
+//
+// Mutation: write any of the three with the path through the box's home, and
+// its row fails.
+func TestALinkToACodexCopyOutlivesTheBoxsHome(t *testing.T) {
+	t.Parallel()
+	whole := codexRolloutFixture(t)
+	packed := codexBox(t, whole)
+	if _, errText, code := codexShell(t, packed.Home, "sid="+codexThread+" packed=\n"+codexCapture(packed)); code != 0 {
+		t.Fatalf("the capture exited %d: %s", code, errText)
+	}
+	moved, read := "my old runs/"+path.Base(codexOwnPath), "2026/11/20/rollout-2026-11-20T07-08-09-"+codexThread+".jsonl"
+	for row, c := range map[string]struct {
+		files map[string]string // what the sessions directory holds before the run
+		link  string            // the path the run links to the copy
+	}{
+		"a copy put back":            {files: map[string]string{moved: string(whole)}, link: moved},
+		"a path Codex read it at":    {files: map[string]string{codexOwnPath: string(whole), codexRememberedPlaced: read + "\n"}, link: read},
+		"a copy a restore took over": {files: map[string]string{moved: "old\n"}, link: moved},
+	} {
+		p, own := codexBox(t, nil), filepath.Join(t.TempDir(), "codex")
+		if err := errors.Join(os.Rename(p.CodexHome(), own), os.Symlink(own, p.CodexHome())); err != nil {
+			t.Fatal(err)
+		}
+		for rel, body := range c.files {
+			put(t, p.CodexSessions(), rel, body)
+		}
+		if c.files[c.link] == "old\n" {
+			if err := os.WriteFile(p.SessionCarried(), codexFile(t, packed.SessionCapture()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+			t.Fatalf("%s: continued %q because %q", row, k, w)
+		}
+		if err := os.Rename(p.Home, filepath.Join(t.TempDir(), "gone")); err != nil {
+			t.Fatal(err)
+		}
+		at := filepath.Join(own, "sessions", c.link)
+		to, err := os.Readlink(at)
+		if err != nil {
+			t.Fatalf("%s: the run left no link: %v", row, err)
+		}
+		if got, err := os.ReadFile(filepath.Clean(at)); err != nil || !bytes.Equal(got, whole) {
+			t.Errorf("%s: with the box's home gone, the link to %s opens %d bytes (%v), want the copy's %d", row, to, len(got), err, len(whole))
+		}
+	}
+}
+
+// THE RESTORED PATH IS NEVER LINKED TO ITSELF, whatever name the search finds
+// it by: through the box's home where `.codex` is linked out of it, or through
+// another directory where one under sessions/ is a link to it. BusyBox's mv
+// refuses to replace such a link, so the restore would fail with the box's copy
+// gone.
+//
+// Mutation: tell the two apart by the name found, and both rows go red.
+func TestTheRestoredCodexPathIsNeverLinkedToItself(t *testing.T) {
+	t.Parallel()
+	for row, found := range map[string]string{
+		"through the box's home":    "2026",
+		"through another directory": "last year",
+	} {
+		p, own := codexBox(t, []byte("old\n")), filepath.Join(t.TempDir(), "codex")
+		year := filepath.Join(p.CodexSessions(), "2026")
+		if err := errors.Join(os.Rename(year, filepath.Join(p.CodexSessions(), "last year")), os.Symlink("last year", year),
+			os.Rename(p.CodexHome(), own), os.Symlink(own, p.CodexHome())); err != nil {
+			t.Fatal(err)
+		}
+		at := filepath.Join(p.CodexSessions(), found, strings.TrimPrefix(codexOwnPath, "2026/"))
+		if _, errText, code := codexShell(t, p.Home, "pf="+shellword.Quote(codexDated(p))+"; to="+codexReal("pf")+
+			"; sh -c "+shellword.Quote(codexReplaced)+` _ "$to" `+shellword.Quote(at)); code != 0 {
+			t.Fatalf("%s: exit %d: %s", row, code, errText)
+		}
+		if _, err := os.Lstat(codexDated(p)); !errors.Is(err, os.ErrNotExist) {
+			to, _ := os.Readlink(codexDated(p))
+			t.Errorf("%s: a link to %q stands at the restored path before the restore (%v)", row, to, err)
+		}
+	}
+}
+
 // A KEPT CODEX COPY IS NEVER MOVED OVER ANOTHER FILE, nor where its name gives
 // no path: each file stays as it was.
 //
