@@ -133,7 +133,7 @@ func (e *Engine) boxRoom() (dir string, wants int64) {
 // begun would wait for a copy the store cannot cut, and a copy of a node behind
 // its logs is an older company than another node's.
 func (e *Engine) backupReady(ctx context.Context) (backupschedule.Skip, string) {
-	if e.ShuttingDown() || e.tornDown() != nil {
+	if e.ShuttingDown() {
 		return backupschedule.SkipStopping, "the next backup is taken once this node is back"
 	}
 	c := e.core.Load()

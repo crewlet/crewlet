@@ -104,7 +104,7 @@ func TestANodeToldNotToRunsNoSchedule(t *testing.T) {
 // copy nothing can cut: from the drain's first moment, which may last as long as
 // a turn does.
 //
-// Mutation: read only the teardown, and one begins during the drain.
+// Mutation: read the teardown instead, and one begins during the drain.
 func TestNoScheduledBackupBeginsOnANodeGoingDown(t *testing.T) {
 	t.Parallel()
 	e := bootDirectoryNode(t, nil)
