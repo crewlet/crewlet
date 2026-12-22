@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -47,6 +48,9 @@ type unconfiguredNode struct {
 	base   string
 	token  string
 	client *http.Client
+	// timeout is when the test binary is timed out: the test's Deadline, which
+	// a synctest bubble's test may not ask.
+	timeout func() (time.Time, bool)
 }
 
 // bootUnconfigured boots and serves a node with no company, its API guarded by
@@ -111,9 +115,10 @@ func bootUnconfiguredAs(t *testing.T, gitlet bool, token string, amend func(*con
 	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
 	return &unconfiguredNode{
 		t: t, boot: boot, e: e, reconciler: reconciler, surface: surface,
-		base:   "http://127.0.0.1:" + strconv.Itoa(boot.API.Port),
-		token:  token,
-		client: httpxtest.Pool(t),
+		base:    "http://127.0.0.1:" + strconv.Itoa(boot.API.Port),
+		token:   token,
+		client:  httpxtest.Pool(t),
+		timeout: t.Deadline,
 	}
 }
 
@@ -180,19 +185,68 @@ func (n *unconfiguredNode) put(doc string) int64 {
 // (a native runtime at the first company that runs a state log among it)
 // exists by the time this returns.
 func (n *unconfiguredNode) settle(epoch int64) error {
-	deadline := time.Now().Add(30 * time.Second)
-	var last healthSample
-	for time.Now().Before(deadline) {
-		sample, err := n.health(n.t.Context())
-		if err == nil {
-			last = sample
-			if sample.AppliedEpoch >= epoch && sample.Posture == "serve" {
-				return nil
+	return n.await(fmt.Sprintf("epoch %d was never applied and served", epoch),
+		func(ctx context.Context) (bool, string) {
+			sample, err := n.health(ctx)
+			if err != nil {
+				return false, fmt.Sprintf("GET /health: %v", err)
 			}
-		}
-		time.Sleep(10 * time.Millisecond)
+			return sample.AppliedEpoch >= epoch && sample.Posture == "serve",
+				fmt.Sprintf("/health = %+v", sample)
+		})
+}
+
+// await asks there until it answers true, and ends only with n's test: a
+// loaded runner makes a node slow, so how long it took says nothing of it. Just
+// before the binary is timed out ([lastWords]) it returns never, with what
+// there last saw and what the node's reconcile loop last said, which tell a
+// node that is stuck from one that is slow.
+func (n *unconfiguredNode) await(never string, there func(context.Context) (bool, string)) error {
+	ctx := n.t.Context()
+	if at, set := n.timeout(); set {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, at.Add(-lastWords))
+		defer cancel()
 	}
-	return fmt.Errorf("epoch %d was never applied and served (last /health: %+v)", epoch, last)
+	return awaitUntil(ctx, never, there, n.lastAttempt)
+}
+
+// lastWords is how long before the test binary's -timeout a wait gives up, so
+// that its failure is printed and not only the goroutine dump, which says
+// where a wait stood and nothing of the node: ten seconds, far past what a
+// loaded runner takes to print one.
+const lastWords = 10 * time.Second
+
+// awaitUntil is [unconfiguredNode.await] ended by ctx, loop answering what the
+// reconcile loop last said.
+func awaitUntil(ctx context.Context, never string, there func(context.Context) (bool, string),
+	loop func() string) error {
+
+	for last := "nothing"; ; {
+		ok, saw := there(ctx)
+		if ok {
+			return nil
+		}
+		if ctx.Err() == nil {
+			last = saw
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s: %w; last seen: %s; its reconcile loop: %s", never, ctx.Err(), last, loop())
+		case <-time.After(20 * time.Millisecond): //fixedwait:liveness
+		}
+	}
+}
+
+// lastAttempt is what the node's reconcile loop last said of itself: its last
+// concluded apply, and how it ended.
+func (n *unconfiguredNode) lastAttempt() string {
+	said, concluded := n.reconciler.Attempt()
+	if !concluded {
+		return "it has concluded no apply"
+	}
+	return fmt.Sprintf("its apply of epoch %d ended %q (%s), epoch %d applied", said.Epoch, said.Status,
+		cmp.Or(said.Error, "no error"), said.Applied)
 }
 
 // get reads path from the node's API as the operator, answering the status
@@ -206,25 +260,46 @@ func (n *unconfiguredNode) get(t *testing.T, path string) (int, string) {
 // status and the body — JSON, as every answer this API writes is.
 func (n *unconfiguredNode) send(t *testing.T, method, path string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, n.base+path, nil)
+	status, body, err := n.ask(t.Context(), method, path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return status, body
+}
+
+// getWithin is get for a wait ([unconfiguredNode.await]), under the wait's
+// ctx: a request still open when the wait ends ends with it, and is the wait's
+// to report. Any other failed request fails t at once, as get's does.
+func (n *unconfiguredNode) getWithin(ctx context.Context, t *testing.T, path string) (int, string) {
+	t.Helper()
+	status, body, err := n.ask(ctx, http.MethodGet, path)
+	if err != nil && ctx.Err() == nil {
+		t.Fatal(err)
+	}
+	return status, body
+}
+
+// ask is the request send and getWithin make.
+func (n *unconfiguredNode) ask(ctx context.Context, method, path string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, method, n.base+path, nil)
+	if err != nil {
+		return 0, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+n.token)
 	res, err := n.client.Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return 0, "", fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return 0, "", fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	if !json.Valid(body) {
-		t.Fatalf("%s %s answered %d with a body that is not JSON: %q", method, path,
+		return 0, "", fmt.Errorf("%s %s answered %d with a body that is not JSON: %q", method, path,
 			res.StatusCode, body)
 	}
-	return res.StatusCode, string(body)
+	return res.StatusCode, string(body), nil
 }
 
 // bindToken binds the Tier A token id to the human seat seat through the
@@ -261,25 +336,27 @@ func (n *unconfiguredNode) bindToken(id, seat string) {
 	if res.StatusCode != http.StatusCreated {
 		n.t.Fatalf("POST /iam/people for %s = %d %s, want 201", login, res.StatusCode, created)
 	}
-	var last string
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		status, answer := n.get(n.t, "/iam/node-tokens")
-		last = answer
-		var listing struct {
-			Tokens []struct {
-				ID   string `json:"id"`
-				Row  string `json:"row"`
-				Seat string `json:"seat"`
-			} `json:"tokens"`
-		}
-		if status != http.StatusOK || json.Unmarshal([]byte(answer), &listing) != nil {
-			continue
-		}
-		for _, token := range listing.Tokens {
-			if token.ID == id && token.Row == "held" && token.Seat == seat {
-				return
+	if err := n.await("the node never reported "+login+" bound to "+seat,
+		func(ctx context.Context) (bool, string) {
+			status, answer := n.getWithin(ctx, n.t, "/iam/node-tokens")
+			saw := fmt.Sprintf("GET /iam/node-tokens = %d %s", status, answer)
+			var listing struct {
+				Tokens []struct {
+					ID   string `json:"id"`
+					Row  string `json:"row"`
+					Seat string `json:"seat"`
+				} `json:"tokens"`
 			}
-		}
+			if status != http.StatusOK || json.Unmarshal([]byte(answer), &listing) != nil {
+				return false, saw
+			}
+			for _, token := range listing.Tokens {
+				if token.ID == id && token.Row == "held" && token.Seat == seat {
+					return true, saw
+				}
+			}
+			return false, saw
+		}); err != nil {
+		n.t.Fatal(err)
 	}
-	n.t.Fatalf("the node never reported %s bound to %s: GET /iam/node-tokens = %s", login, seat, last)
 }

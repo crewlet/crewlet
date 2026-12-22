@@ -10,12 +10,20 @@ import (
 )
 
 // The package's own tests hold its setup helpers to the outcomes statelog
-// answers (pending_test.go).
+// answers (pending_test.go), and its sender of engine writes to the one answer it
+// waits out (unserved_test.go).
 var (
 	NewCase   = newCase
 	PushEach  = pushEach
 	BulkPacks = bulkPacks
+	SendWrite = sendWrite
 )
+
+// MustLand is mustLand, the sender the suite's cases land a write through.
+func (c *Case) MustLand(w gitlet.EngineWrite) gitlet.EngineWriteResult {
+	c.T.Helper()
+	return c.mustLand(w)
+}
 
 // Gesture is gesture with the store's own publication handed in.
 func (d *DataNode) Gesture(t testing.TB, node string,

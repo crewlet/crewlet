@@ -438,10 +438,10 @@ func cutWarnings(found []lint.Finding) []lint.Finding {
 	return kept
 }
 
-// compose assembles the next version from the request: every file's bytes
-// found, read back and checked, the edits applied, every page and stylesheet
-// linted and its CDN references copied in, the objects the run wrote stored
-// under its reservation, the contract resolved, and the manifest composed.
+// compose assembles the next version from the request: the contract resolved,
+// every file's bytes found, read back and checked, the edits applied, every page
+// and stylesheet linted and its CDN references copied in, the objects the run
+// wrote stored under its reservation, and the manifest composed.
 func (r *run) compose(ctx context.Context, mode manifest.Mode, specs []FileSpec, list []edits.Edit,
 	entry, contract string, caps []artifacts.Capability) (artifactsdomain.PublishInput, error) {
 
@@ -451,22 +451,28 @@ func (r *run) compose(ctx context.Context, mode manifest.Mode, specs []FileSpec,
 	if err := checkCapabilities(caps); err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
-	if err := r.nameFiles(ctx, mode, specs); err != nil {
+	// BEFORE ANY FILE IS READ: no rewrite of the page helps where this engine
+	// can't run it, so its author is told that rather than the linter's findings.
+	resolved, err := r.s.resolveContract(r.kind, contract, r.headContract, caps)
+	if err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
-	if err := r.applyEdits(ctx, list, entry); err != nil {
+	if err = r.nameFiles(ctx, mode, specs); err != nil {
+		return artifactsdomain.PublishInput{}, err
+	}
+	if err = r.applyEdits(ctx, list, entry); err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
 	if mode == manifest.ModePatch {
-		if err := r.keepBase(); err != nil {
+		if err = r.keepBase(); err != nil {
 			return artifactsdomain.PublishInput{}, err
 		}
 	}
-	if err := r.checkNewText(); err != nil {
+	if err = r.checkNewText(); err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
 	if r.kind == artifacts.KindBrand {
-		if err := r.sanitizeBrandAssets(ctx); err != nil {
+		if err = r.sanitizeBrandAssets(ctx); err != nil {
 			return artifactsdomain.PublishInput{}, err
 		}
 	}
@@ -474,25 +480,21 @@ func (r *run) compose(ctx context.Context, mode manifest.Mode, specs []FileSpec,
 	// on the artifact origin, so its HTML (a deck's slides) is its format's
 	// to judge, never linted, nonce-marked or given CDN copies as a page.
 	if r.kind.Framed() {
-		if err := r.lintFiles(ctx); err != nil {
+		if err = r.lintFiles(ctx); err != nil {
 			return artifactsdomain.PublishInput{}, err
 		}
-		if err := r.carryVendored(ctx); err != nil {
+		if err = r.carryVendored(ctx); err != nil {
 			return artifactsdomain.PublishInput{}, err
 		}
 	}
-	resolved, err := r.s.resolveContract(r.kind, contract, r.headContract, caps)
-	if err != nil {
-		return artifactsdomain.PublishInput{}, err
-	}
-	if err := r.stageProduced(ctx); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+	if err = r.stageProduced(ctx); err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
 	m, uploaded, err := r.manifest(mode, entry)
 	if err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
-	if err := r.checkFormat(ctx, m); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+	if err = r.checkFormat(ctx, m); err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
 	search, err := r.searchText(ctx, m)

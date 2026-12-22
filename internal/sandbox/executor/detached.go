@@ -2026,6 +2026,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		said = append(said, result.Error)
 	}
 
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
+	// node: the run started all the same, and one that succeeds shows its error
+	// stream to nobody. After the last read a collection can fail in: one that
+	// fails is made again, and would say it twice.
+	if rec.unchecked != "" {
+		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
+			"detail", sandbox.BoundFellBack(rec.unchecked))
+	}
+
 	// A RUN ITS HARNESS ENDED WITHOUT CONNECTING ITS BRIDGE had none of its
 	// seat's tools, so what it reported is no result ([bridgeUnconnected]); its
 	// failure says so first. Not for a run ended on request or never ended,

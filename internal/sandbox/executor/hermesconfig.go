@@ -328,9 +328,19 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 		q(paths.HermesPlugin()))
 	// NOT OVER A PERSON'S DISABLE: `plugins enable` takes the plugin out of a
 	// box file's `plugins.disabled` (measured on 0.23.3), so a box that
-	// disables it before its first run is refused rather than switched back on.
-	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not load the run'"'"'s own plugin: %%s, which the run never switches back on (remove it). The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; esac; }`,
-		q(paths.HermesEnabled()), hermesPluginName)
+	// disables it before its first run is refused rather than switched back on,
+	// and one whose config.yaml does not read before Hermes would save over it.
+	// WHERE THE LIST CANNOT BE READ, by Hermes or without it, a home's config.yaml
+	// that names the plugin at all is refused, and one that does not holds no
+	// disable to undo.
+	config := paths.HermesHome() + "/config.yaml"
+	line(`[ -e %s ] || { po=$(hcarry plugoff %s); case "$po" in %[6]s %[3]s esac
+case "$po" in 'crewlet-carry ok') ;; *) if grep -qsF %[2]s %[4]s; then echo %[5]s >&2; exit 1; fi;; esac; }`,
+		q(paths.HermesEnabled()), hermesPluginName,
+		hermesUnchecked("po", "whether the box switches the run's own plugin off was not checked"), q(config),
+		q("crewlet: "+config+" names the run's own plugin, "+hermesPluginName+", and whether it switches it off could not be "+
+			"read, so the run does not switch it on over that (remove the name). The run was refused before Hermes Agent started."),
+		hermesRefused("po"))
 	line(`[ -e %s ] || { hermes plugins enable %s < /dev/null > /dev/null 2>&1 && : > %s; } || { echo 'crewlet: hermes plugins enable %s failed, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesEnabled()), hermesPluginName, q(paths.HermesEnabled()), hermesPluginName)
 	line(`if [ -s %[1]s ]; then while IFS= read -r s; do case "$s" in ''|*/*|.*) ;; *) rm -rf %[2]s/"$s";; esac; done < %[1]s; fi`,

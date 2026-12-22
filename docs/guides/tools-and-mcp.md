@@ -345,7 +345,10 @@ before it finishes.
 and writes at most 128 MiB; past either the call is refused `turn_quota` and
 told to stop and report. A file the object store has no room for is refused
 [`store_full`](#when-a-tool-refuses), naming the file: nothing is published, and
-the same call is refused until an operator makes room. A version outside its
+the same call is refused until an operator makes room. A page or a design on an
+engine that doesn't hold its
+[runtime](../reference/artifact-runtime.md#versions-of-the-contract) is refused
+`unavailable`, at its publish, its restore and its render alike. A version outside its
 policy or its format is refused with every finding at once, the first 20 listed
 and the rest counted, and a closed format's refusal points at
 `get_artifact_format`. Any write tool (an artifact's or another) that answers a
@@ -605,6 +608,8 @@ names under its label. Each call that reaches the engine is audited as
 `repo_config_trust_acted`. An administrator lists every seat's trusts and
 revokes one on **Settings › Access › Repository configs** or the seat's
 Settings tab, or through [`/setup/access/repo-config-trusts`](../reference/api-endpoints.md#a-seats-trusted-repository-configs).
+Each job a turn starts is handed the trust as it is then, so one given or
+withdrawn while it waited to start counts for it.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a

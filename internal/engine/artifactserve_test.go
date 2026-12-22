@@ -23,6 +23,39 @@ func (nobody) Principal(context.Context, string) (iam.Principal, iam.Resolution)
 	return iam.Principal{}, iam.Anonymous
 }
 
+// AN ENGINE BUILT WITHOUT THE PAGE RUNTIME STILL SERVES ITS ARTIFACT ORIGIN,
+// over both trees such a build embeds: no directory of the runtime at all, and
+// its .gitignore alone. The runtime's address is a 404 there, never a failure
+// to boot; what a publish and a frame say is internal/artifactupload's and
+// internal/artifactserve's to test.
+func TestTheArtifactOriginIsBuiltWithoutThePageRuntime(t *testing.T) {
+	t.Parallel()
+	boot := bootstrap(t, func(b *config.Bootstrap) {
+		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+		b.API.ExternalURL = "http://127.0.0.1:8000"
+		b.API.Artifacts = config.APIArtifacts{Host: "127.0.0.1", Port: 8001,
+			ExternalURL: "http://127.0.0.1:8001"}
+	})
+	e := newEngine(t, engine.Options{Bootstrap: boot})
+	for name, tree := range map[string]fstest.MapFS{
+		"no directory":       {"artifacts/kit/0.1.0/kit.css": {Data: []byte(":root{}")}},
+		"only its gitignore": {"artifacts/runtime/.gitignore": {Data: []byte("/1.0.0/\n")}},
+	} {
+		h, stop, err := engine.ArtifactOrigin(e, boot, nobody{}, tree)
+		if err != nil {
+			t.Errorf("%s: ArtifactOrigin: %v", name, err)
+			continue
+		}
+		t.Cleanup(stop)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"http://127.0.0.1:8001/_crewlet/runtime/1.0.0/runtime.js", nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: the absent runtime answered %d", name, rec.Code)
+		}
+	}
+}
+
 // THE ARTIFACT ORIGIN IS BUILT OVER THIS ENGINE, from its own Tier A: it serves
 // the embedded runtime from the tree's `artifacts/` directory, answers the API's
 // paths with an empty 404, and this data node's copy comes to answer for its

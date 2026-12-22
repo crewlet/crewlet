@@ -66,24 +66,25 @@ type searchedSet struct {
 }
 
 // searchedSessions is the seat's other sessions a launch on runner hands its
-// run: those its harness searches now ([SessionSearcher]), and none, said, where
-// the company keeps no session ([Coordinator.continuesNoKept]), it searches none
-// or too few, or the log cannot be read. Each row is taken newest first while
-// its plaintext fits [executorkeep.SearchedPlainMaxBytes] (one stating none
-// counted at [executorkeep.SessionPlainMaxBytes]), never the session continuing
-// names; each read whole once, within [searchedReadWait] for them all, and
-// opened again as the runner writes it, held to that read
-// ([Coordinator.fetchSession]). One left out, the read's cut included, is named
-// with why; the launch never fails on one.
+// run, started on memory: those its harness searches now ([SessionSearcher]),
+// and none, said, where the company keeps no session
+// ([Coordinator.continuesNoKept]), it searches none or too few, or the log
+// cannot be read. Each row is taken newest first while its plaintext fits
+// [executorkeep.SearchedPlainMaxBytes] (one stating none counted at
+// [executorkeep.SessionPlainMaxBytes]), never the session continuing names;
+// each read whole once, within [searchedReadWait] for them all, and opened
+// again as the runner writes it, held to that read ([Coordinator.fetchSession]).
+// One left out, the read's cut included, is named with why; the launch never
+// fails on one.
 func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, runner Runner,
-	continuing string) searchedSet {
+	memory *HarnessMemory, continuing string) searchedSet {
 
 	var set searchedSet
 	searcher, ok := runner.(SessionSearcher)
 	if c.searches == nil || !ok || req.Turn.ConversationKey == "" {
 		return set
 	}
-	search, searches := searcher.SessionSearch(req.Memory, req.Spec.Env, continuing, c.now())
+	search, searches := searcher.SessionSearch(memory, req.Spec.Env, continuing, c.now())
 	if !searches {
 		return set
 	}
