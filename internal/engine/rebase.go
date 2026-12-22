@@ -58,6 +58,18 @@ func rebaseFor(ctx context.Context, store rebaseStore, identity builtin.Actor,
 		// each id fresh at its call.
 		return time.Time{}, nil
 	}
+	return rebasedAt(ctx, store, seed, start, at)
+}
+
+// rebasedAt is the instant the attempt at `at` mints seed's operation ids at,
+// the work having begun at start: start itself inside [statelog.MintHorizon],
+// asking the store nothing, else the instant an earlier attempt recorded while
+// that is still inside it, else `at`, recorded before it is answered. An error
+// keeps the attempt from writing, for [rebaseFor]'s reason.
+func rebasedAt(ctx context.Context, store rebaseStore, seed string, start, at time.Time) (time.Time, error) {
+	if mint, rebases := statelog.MintAt(start, at); !rebases {
+		return mint, nil
+	}
 	if store == nil {
 		return time.Time{}, fmt.Errorf("engine: the work %q began at %s, past the "+
 			"%s the operation ledger can vouch for, and this node has no "+
@@ -93,7 +105,7 @@ func rebaseFor(ctx context.Context, store rebaseStore, identity builtin.Actor,
 		if won {
 			log.InfoContext(ctx, "turn_rebased", "seed", seed, "began", start,
 				"inherited", carried, "rebased_to", mint,
-				"detail", "this turn's work began longer ago than the operation "+
+				"detail", "this work began longer ago than the operation "+
 					"ledger can vouch for, so its writes are minted at this "+
 					"attempt instead of at that start; a write an earlier "+
 					"attempt made under the old instant and this one repeats "+
