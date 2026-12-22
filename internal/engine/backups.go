@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"context"
-
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
@@ -46,6 +44,6 @@ func (e *Engine) BackupOptions() (backup.Options, error) {
 		Clock: e.FleetTime(),
 		// The teardown, not the drain: a drain waits for running turns with no
 		// bound, and a backup finishes during it as on any other day.
-		Closing: func() error { return context.Cause(e.teardownSignal()) },
+		Closing: e.tornDown,
 	}, nil
 }
