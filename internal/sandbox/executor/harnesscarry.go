@@ -233,7 +233,7 @@ func copySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, files []st
 // and never one in a checkout, which is the repository's.
 func sharedListScopes(paths Paths, row memoryStore) []memoryListScope {
 	var out []memoryListScope
-	for _, ls := range memoryListScopes(paths, row, nil) {
+	for _, ls := range memoryListScopes(paths, row, nil, nil) {
 		if sc, _ := row.scopeOf(paths, ls.stored); sc.Shared && ls.checkout == "" {
 			out = append(out, ls)
 		}
@@ -297,7 +297,8 @@ type memoryRead struct {
 
 	// inCheckout is each scope, stored, that lies in a repository's checkout
 	// ([executorkeep.LeftInCheckout]), and otherKeys each directory, in the
-	// box, beside a keyed scope's own ([executorkeep.LeftOtherKey]).
+	// box, beside a keyed scope's own ([executorkeep.LeftOtherKey]), or in its
+	// place where the listing looked in none.
 	inCheckout []string
 	otherKeys  []string
 
@@ -325,37 +326,53 @@ func (m memoryRead) asLeft(p string) setupFile {
 
 // memoryListScope is one scope as a listing finds it: its directory in the
 // box under the root, its stored one, what puts it in a checkout
-// ([memoryInCheckout]), and a keyed scope's key directory.
+// ([memoryInCheckout]), and, for a keyed scope, the directory its key ones lie
+// in and its own's name there. BESIDE ALONE is a keyed scope not looked in, or
+// placed nowhere: what lies beside it is named all the same.
 type memoryListScope struct {
-	dir, stored, checkout, key string
+	dir, stored, checkout, parent, key string
+	besideAlone                        bool
 }
 
 // memoryListCommand writes into out a record of every file in scopes under
 // root, each as [memoryListEach] names it: only the scopes, since a root may
-// be the whole home. A scope in a checkout is `C` and its stored path alone;
-// each entry beside a keyed scope's key directory is `S` and its path. `E` and
-// its stored path end a scope's records, so a reader of a cut listing knows
-// which scopes it has whole; a scope find could not walk whole has none.
+// be the whole home. Each entry beside a keyed scope's key directory is `S` and
+// its path, all of them first, so no cut by what a scope holds loses one. A
+// scope in a checkout is `C` and its stored path alone. `E` and its stored path
+// end a scope's records, so a reader of a cut listing knows which scopes it has
+// whole; a scope find could not walk whole has none.
 // Paths are NUL-ended; a missing scope is an empty one, and so is every scope
 // of a missing root. Whatever a run left at out, in within, is removed first.
 func memoryListCommand(root, within, out string, scopes []memoryListScope, each string) string {
 	q := shellword.Quote
 	ends := ""
 	for _, s := range scopes {
-		ends += ` ` + q(s.stored)
+		if !s.besideAlone {
+			ends += ` ` + q(s.stored)
+		}
 	}
 	cmd := `LC_ALL=C; export LC_ALL; ` + clearLaunchFiles(within, out) + `; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
 		q(root) + ` 2>/dev/null || { printf 'E%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
-	for _, s := range scopes {
+	for i, s := range scopes {
+		if s.parent != "" {
+			beside := "beside" + strconv.Itoa(i)
+			cmd += `; ` + beside + `=1; if [ -d ` + q(s.parent) + ` ]; then find ` + q(s.parent) +
+				` -mindepth 1 -maxdepth 1 ! -name ` + q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || ` +
+				beside + `=; fi`
+		}
+	}
+	for i, s := range scopes {
+		if s.besideAlone {
+			continue
+		}
 		// A SCOPE A FIND CANNOT WALK (a directory the run left unenterable) gets
 		// no end mark: it reads as unlisted, never failing the listing.
-		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
-			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; fi`
-		if s.key != "" {
-			parent := path.Dir(s.dir)
-			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
-				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || ok=; fi`
+		ok := "1"
+		if s.parent != "" {
+			ok = "$beside" + strconv.Itoa(i)
 		}
+		list := `ok=` + ok + `; if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
+			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; fi`
 		list += `; [ -z "$ok" ] || printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
 		if s.checkout != "" {
 			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` >> ` + q(out) + `; else ` + list + `; fi`
@@ -386,18 +403,23 @@ func memoryInCheckout(paths Paths, abs string) string {
 
 // memoryListScopes is how a listing finds row's scopes in a box whose placed
 // scopes places names; a placed scope it names no directory for is not looked
-// in. A scope's checkout is judged where the box holds it.
-func memoryListScopes(paths Paths, row memoryStore, places map[string]string) []memoryListScope {
+// in, nor is one of passed. A scope's checkout is judged where the box holds it.
+func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
+	passed map[string]bool) []memoryListScope {
 	var out []memoryListScope
 	for _, sc := range row.Scopes {
 		dir, ok := sc.inBox(places)
-		if !ok {
+		unlooked := !ok || passed[sc.stored()]
+		if unlooked && sc.Key == nil {
 			continue
 		}
 		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
 			checkout: memoryInCheckout(paths, path.Join(row.Root(paths), dir))}
 		if sc.Key != nil {
-			s.key = path.Base(dir)
+			s.parent, s.besideAlone = sc.Dir, unlooked
+			if ok {
+				s.key = path.Base(dir)
+			}
 		}
 		out = append(out, s)
 	}
@@ -439,12 +461,11 @@ func memoryNameEach() string {
 
 // listMemory lists row's scopes in box, whose placed scopes places names,
 // keeping what lies in a scope and outside the row's never-carried globs, and
-// not looking in a scope of passed ([setupState.passedOver]).
+// not looking in a scope of passed ([setupState.passedOver]), of which it names
+// what lies beside a keyed one alone.
 func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	places map[string]string, passed map[string]bool) (memoryRead, error) {
-	scopes := slices.DeleteFunc(memoryListScopes(paths, row, places),
-		func(s memoryListScope) bool { return passed[s.stored] })
-	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach())
+	return listScopes(ctx, box, paths, row, places, memoryListScopes(paths, row, places, passed), memoryListEach())
 }
 
 // listScopes lists scopes of row in box with each ([memoryListCommand]),
@@ -462,7 +483,9 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 	defer func() { _ = body.Close() }()
 	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}}
 	for _, s := range scopes {
-		read.unlisted = append(read.unlisted, s.stored)
+		if !s.besideAlone {
+			read.unlisted = append(read.unlisted, s.stored)
+		}
 	}
 	r := bufio.NewReader(&io.LimitedReader{R: body, N: memoryListingMaxBytes})
 	for {
@@ -1366,8 +1389,8 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		skipped[p] = true
 		take.LeftOut.Add(p, executorkeep.LeftInCheckout)
 	}
-	// THE LAUNCH'S OWN PLACE IS NO OTHER KEY where the run's harness kept the
-	// scope elsewhere ([memoryStore.heldToStated]): the launch wrote it.
+	// THE LAUNCH'S OWN PLACE IS NO OTHER KEY where the take reads the scope
+	// elsewhere or nowhere ([memoryStore.heldToStated]): the launch wrote it.
 	launchPlaces := slices.Collect(maps.Values(rec.Places))
 	read.otherKeys = slices.DeleteFunc(read.otherKeys, func(p string) bool { return slices.Contains(launchPlaces, p) })
 	for i, p := range read.otherKeys {

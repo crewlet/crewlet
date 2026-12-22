@@ -393,7 +393,8 @@ const (
 
 	// LeftOtherKey is a memory directory its harness named after a working
 	// directory other than the box's own: not the one the seat's memory is
-	// restored into, so not the seat's.
+	// restored into, so not the seat's. Where the scope is left out too, as
+	// unkeyed say, which of them is the box's own is not known.
 	LeftOtherKey LeftOutReason = "other_key"
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:

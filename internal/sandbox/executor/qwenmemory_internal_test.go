@@ -627,8 +627,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 	for _, tc := range []struct {
 		name, printed string
 		dirs          func(sanitized, hashed string) []string
-		// ambiguous is a row of which nothing is taken: named, its scope unkeyed
-		// where the launch predicted no directory, else each other_key.
+		// ambiguous is a row of which nothing is taken: each directory named
+		// other_key, and the scope unkeyed where the launch predicted none.
 		ambiguous bool
 		// held is a row whose run also wrote, there, a note the seat held.
 		held bool
@@ -683,10 +683,10 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 				want := map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed}
 				if _, keyed := qwenProjectKey(memoryFacts{Realpath: realpath, Release: releaseOf(tc.printed),
 					Prerelease: prereleaseOf(tc.printed)}); keyed {
-					want = map[string]executorkeep.LeftOutReason{token: executorkeep.LeftPlaceUnchecked}
-					for _, d := range dirs {
-						want[qwenProjects+"/"+d] = executorkeep.LeftOtherKey
-					}
+					want[token] = executorkeep.LeftPlaceUnchecked
+				}
+				for _, d := range dirs {
+					want[qwenProjects+"/"+d] = executorkeep.LeftOtherKey
 				}
 				if len(changes) != 0 || !maps.Equal(left, want) {
 					t.Errorf("the take changes %v and leaves out %v: want nothing taken, %v left out", keysOf(changes),
@@ -733,6 +733,10 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 		})
 	}
 }
+
+// qwenKeyUnread is a release past every one whose bundle was read: it keys by
+// the newest rule, which nothing measured of it.
+const qwenKeyUnread = "0.31.0"
 
 // A QWEN RUN THAT WROTE AT THE LAUNCH'S PLACE KEPT ITS NOTES THERE, whatever a
 // Qwen started elsewhere in the box (the model's own `qwen -p` in a checkout)
@@ -834,67 +838,65 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 	}
 }
 
-// WHERE A QWEN RUN KEPT ITS NOTES IS CHECKED IN THE BOX UNDER QWEN'S OWN ROOT, not
-// the home: a directory the run made a checkout of is left out, named so, and
-// nothing in it taken.
+// NO DIRECTORY BESIDE A SEAT'S PROJECT NOTES GOES UNNAMED WHERE THE SCOPE ITSELF
+// IS LEFT OUT: where the place a run kept them at is refused, a checkout in
+// Qwen's own root; where the launch could not empty projects/; and where its
+// record does not read, whose own place is named too, nothing telling it apart.
+// A projects/ that could not be emptied says nothing of where the run kept its
+// notes, so the next launch that can empty it restores by its rule.
 //
-// Mutation, red: check the place under the home.
-func TestAQwenRunsPlaceIsCheckedUnderQwensRoot(t *testing.T) {
+// Mutations, each red: check a stated place under the home; name nothing beside
+// a scope not looked in; read what an unemptied projects/ holds as the run's.
+func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
 	r, paths := NewQwenCode(), PathsFor(box)
-	setQwenRelease(t, paths, qwenKeyNewestRead)
-	qwenLaunch(t, r, box, paths, sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}})
-	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/.git/HEAD", "ref: refs/heads/main\n")
-	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/first.md", "first\n")
-	take, err := r.TakeMemory(t.Context(), box, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if left := leftByPath(take); len(take.Changes) != 0 ||
-		left[qwenProjects+"/"+memoryKeyToken] != executorkeep.LeftInCheckout {
-		t.Errorf("the take changes %v and leaves out %v: want nothing taken, the scope %q", takenPaths(take), left,
-			executorkeep.LeftInCheckout)
-	}
-}
-
-// A LAUNCH THAT COULD NOT EMPTY QWEN'S PROJECTS KEEPS NO PLACE FROM WHAT STAYED:
-// a directory there may be older than its run, so the take, which leaves the
-// scope out (`place_unusable`), names it as no run's, and the next launch that
-// can empty it restores where its rule places the notes.
-//
-// Mutation, red: read what an unemptied projects/ holds as the run's.
-func TestAQwenLaunchThatCouldNotEmptyItsProjectsKeepsNoPlaceFromThem(t *testing.T) {
-	t.Parallel()
-	_, box, _ := memoryBox(t)
-	r, paths := NewQwenCode(), PathsFor(box)
-	setQwenRelease(t, paths, qwenKeyNewestRead)
+	setQwenRelease(t, paths, qwenKeyUnread)
 	token := qwenProjects + "/" + memoryKeyToken
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: token + "/memory/deploys.md", Content: "Fridays\n"}}}}
+	takes := func(name string, want map[string]executorkeep.LeftOutReason) {
+		t.Helper()
+		take, err := r.TakeMemory(t.Context(), box, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left := leftByPath(take); len(take.Changes) != 0 || !maps.Equal(left, want) {
+			t.Errorf("%s: the take changes %v and leaves out %v, want nothing and %v", name, takenPaths(take), left, want)
+		}
+	}
 	qwenLaunch(t, r, box, paths, req)
 	own := readLaunchRecord(t, box).Places[qwenProjects]
+	put(t, paths.QwenMemoryDir(), qwenProjects+"/-checkout/.git/HEAD", "ref: refs/heads/main\n")
+	put(t, paths.QwenMemoryDir(), qwenProjects+"/-checkout/memory/first.md", "first\n")
+	takes("a checkout", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftInCheckout,
+		qwenProjects + "/-checkout": executorkeep.LeftOtherKey})
+	if err := os.RemoveAll(paths.memoryStated(QwenCodeName)); err != nil {
+		t.Fatal(err)
+	}
+
 	put(t, paths.QwenMemoryDir(), own+"/memory/x.md", "x\n")
 	lockedDir(t, paths.QwenMemoryDir(), qwenProjects+"/-stale/locked")
 	qwenLaunch(t, r, box, paths, req)
 	if rec := readLaunchRecord(t, box); !slices.Equal(rec.Uncleared, []string{token}) {
 		t.Fatalf("the launch named %v uncleared, want %s", rec.Uncleared, token)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if left := leftByPath(take); left[token] != executorkeep.LeftPlaceUnusable || len(take.Changes) != 0 {
-		t.Errorf("the take leaves out %v and carries %d changes: want %s, %q, and nothing", left, len(take.Changes),
-			token, executorkeep.LeftPlaceUnusable)
-	}
-	if err = os.Chmod(filepath.Join(paths.QwenMemoryDir(), qwenProjects, "-stale", "locked"), 0o700); err != nil {
+	takes("not emptied", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftPlaceUnusable,
+		qwenProjects + "/-stale": executorkeep.LeftOtherKey})
+	if err := os.Chmod(filepath.Join(paths.QwenMemoryDir(), qwenProjects, "-stale", "locked"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	qwenLaunch(t, r, box, paths, req)
 	if at := readLaunchRecord(t, box).Places[qwenProjects]; at != own {
 		t.Errorf("the next launch restored at %s, want %s", at, own)
 	}
+
+	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/y.md", "y\n")
+	if err := os.WriteFile(paths.memoryLaunchRecord(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	takes("a record that does not read", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed,
+		own: executorkeep.LeftOtherKey, qwenProjects + "/-elsewhere": executorkeep.LeftOtherKey})
 }
 
 // A PRE-RELEASE NAMES THE RELEASE IT BUILDS TOWARD, a bare release or a word
