@@ -884,3 +884,11 @@ func ClaudeThreads(p Paths, session string) (define, start, stop string) {
 	start, stop = threadsWatch()
 	return "s=" + session + "\n" + claudeThreads(p), start, stop
 }
+
+// MuseThreads is the part of a Muse Code run's script that names the subagents
+// of session, which it continues, for the live count: its `musechildren`
+// ([museChildrenNamed]), after the lines each held already ([museChildUsage]).
+func MuseThreads(p Paths, session string) string {
+	before, _ := museChildUsage(p)
+	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
+}

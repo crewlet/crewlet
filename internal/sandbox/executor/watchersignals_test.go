@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,4 +204,61 @@ func TestARunsLastNamingStandsOverAKilledWatchers(t *testing.T) {
 			t.Errorf("exit %d, the list reads\n%s\nwant\n%s\nthe script said:\n%s", run.code, got, want, run.stderr)
 		}
 	})
+}
+
+// EACH SUB-AGENT IS NAMED WITH THE LINES IT HELD ITSELF AS THE RUN BEGAN, one
+// that began since with none and one gone since not at all, IN ONE PASS over
+// both lists: the watcher names them each second, and a session keeps every
+// sub-agent of all its runs.
+//
+// Mutations, each red: look each up in the whole list; keep the last one's lines
+// for a sub-agent that was not listed.
+func TestEverySubAgentIsNamedWithItsOwnLinesInOnePass(t *testing.T) {
+	t.Parallel()
+	const agents = 60
+	for harness, records := range map[string]func(p executor.Paths) (dir, record, define, name, names string){
+		"claude code": func(p executor.Paths) (dir, record, define, name, names string) {
+			define, _, _ = executor.ClaudeThreads(p, namedSession)
+			return p.ClaudeConfigDir() + "/projects/-a b/" + namedSession + "/subagents/", ".jsonl", define, "crthreads", p.ClaudeAgentRecords()
+		},
+		"muse code": func(p executor.Paths) (dir, record, define, name, names string) {
+			session := p.MuseSessions() + "/2026/12/22/" + namedSession
+			plantFile(t, session+"/session.jsonl", "{}\n")
+			return session + "/subagent/", "/session.jsonl", executor.MuseThreads(p, namedSession), "musechildren " + shellword.Quote(session), p.MuseChildRecords()
+		},
+	} {
+		t.Run(harness, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				p := executor.Paths{Home: t.TempDir()}
+				plantFile(t, p.JobScript(), "")
+				dir, record, define, name, names := records(p)
+				at := func(agent string) string { return dir + agent + record }
+				late := []string{at("agent-7x"), at("agent-3x")}
+				want := []string{"0 " + late[0], "0 " + late[1]}
+				for i := range agents {
+					agent := fmt.Sprintf("agent-%d", i)
+					plantFile(t, at(agent), strings.Repeat("{}\n", i+1))
+					if agent != "agent-7" {
+						want = append(want, fmt.Sprintf("%d %s", i+1, at(agent)))
+					}
+				}
+				slices.SortFunc(want, func(a, b string) int { return strings.Compare(a[strings.Index(a, "/"):], b[strings.Index(b, "/"):]) })
+				q := shellword.Quote
+				run := startPieces(t, sh, define+"rm "+q(at("agent-7"))+"\nfor f in "+q(late[0])+" "+q(late[1])+`; do mkdir -p "${f%/*}"; : > "$f"; done
+read() { echo read >> looks; command read "$@"; }
+sed() { echo sed >> looks; command sed "$@"; }
+`+name+"\n").wait()
+				if got := strings.Split(strings.TrimSpace(readIn(t, "", names)), "\n"); run.code != 0 || !slices.Equal(got, want) {
+					t.Errorf("exit %d, the list reads\n%s\nwant\n%s\nthe script said:\n%s", run.code, strings.Join(got, "\n"),
+						strings.Join(want, "\n"), run.stderr)
+				}
+				// EACH LIST GOES THROUGH ONE sed, and each line of both is read once.
+				looks := readIn(t, run.dir, "looks")
+				if seds, reads := strings.Count(looks, "sed\n"), strings.Count(looks, "read\n"); reads == 0 || reads > 2*agents+3 || seds > 2 {
+					t.Errorf("one naming of %d sub-agents ran sed %d times and read %d lines, want each list read once", agents, seds, reads)
+				}
+			})
+		})
+	}
 }
