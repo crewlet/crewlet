@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -150,11 +151,15 @@ func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 			req := continuingBase("t3", base)
 			req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
 			done := make(chan error, 1)
-			// ON THE BUBBLE'S CLOCK: a box never let go fails here, not by a hang.
+			// ON THE BUBBLE'S CLOCK, which moves only once every launch waits: a box
+			// never let go outlasts it, whatever the launch did after.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			go func() {
 				defer cancel()
 				_, err := rig.coordinator.Launch(ctx, m, req)
+				if over := ctx.Err(); over != nil {
+					err = fmt.Errorf("it waited for a box nobody let go: %w", errors.Join(over, err))
+				}
 				done <- err
 			}()
 			synctest.Wait()
