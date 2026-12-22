@@ -4419,7 +4419,7 @@
                     }
                   ]
                 },
-                "review": {
+                "intake": {
                   "anyOf": [
                     {
                       "type": [
@@ -4442,7 +4442,7 @@
                     }
                   ]
                 },
-                "intake": {
+                "review": {
                   "anyOf": [
                     {
                       "type": [
