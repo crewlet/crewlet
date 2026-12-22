@@ -290,7 +290,7 @@ func TestATakeWhoseReadersAreUnreadIsAppliedNowhere(t *testing.T) {
 	log := &harnessLog{}
 	c := capturedOf(1, 10)
 	c.LeftOut.Add("big.md", executorkeep.LeftTooLarge)
-	left, as := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
+	left, as, _ := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
 		ApplyMemory(t.Context(), c)
 	if as != "" {
 		t.Error("an apply sent nowhere reads as taken")
@@ -451,7 +451,7 @@ func TestATextNoObjectTookIsTriedAgainWhole(t *testing.T) {
 	c := capturedOf(2, 10)
 	big := strings.Repeat("p", executordomain.HarnessInlineMaxBytes+1)
 	c.Changes[0].Captured, c.Changes[0].Size = &big, int64(len(big))
-	left, as := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).
+	left, as, _ := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).
 		ApplyMemory(t.Context(), c)
 	if as != "" || len(log.turns) != 0 || len(left.Files) != 2 {
 		t.Errorf("the take came to %+v, taken as %q in %d applies, want both files unapplied and none", left, as,
