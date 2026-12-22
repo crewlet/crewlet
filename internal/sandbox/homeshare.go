@@ -43,9 +43,9 @@ func ThroughHomeFiles(box Sandbox) Sandbox {
 }
 
 // ReplaceHomeFile writes p, a file the engine keeps whole itself (a setup
-// step's, a seat's token file): by the box's own write where no link is in
-// its way, which replaces the file whatever mode a step or a run gave it, as
-// a key a step closed to 0400 is; and where the box refuses it for a link,
+// step's, a seat's token file): where no link is in its way by a write that
+// replaces the file whatever mode a step or a run gave it, as a key a step
+// closed to 0400 is ([stagedWrites]); and where the box refuses it for a link,
 // through that link ([HomeFiles.WriteFile]), whose target is the person's, so
 // one whose mode grants no write is refused.
 func ReplaceHomeFile(ctx context.Context, box Sandbox, p string, content []byte) error {

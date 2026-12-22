@@ -32,8 +32,13 @@ func (b *crossVMBox) WriteStream(ctx context.Context, path string, content io.Re
 	return b.write(path, func() error { return b.homeBox.WriteStream(ctx, path, content) })
 }
 
-// WriteFileStaged and WriteStreamStaged are a home file's writes, which
-// replace the file on the engine host as the box's own writes do.
+// ReplaceFileStaged, WriteFileStaged and WriteStreamStaged are a setup step's
+// and a home file's writes, which replace the file on the engine host as the
+// box's own writes do.
+func (b *crossVMBox) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.write(path, func() error { return b.homeBox.ReplaceFileStaged(ctx, path, content, stage) })
+}
+
 func (b *crossVMBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
 	return b.write(path, func() error { return b.homeBox.WriteFileStaged(ctx, path, content, stage) })
 }

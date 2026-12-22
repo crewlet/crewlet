@@ -801,6 +801,12 @@ func (b *writesRecorded) WriteFileStaged(ctx context.Context, path string, conte
 	return b.FakeSandbox.WriteFileStaged(ctx, path, content, stage)
 }
 
+// ReplaceFileStaged records as WriteFile does: a setup step's file takes it.
+func (b *writesRecorded) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	b.written = append(b.written, path)
+	return b.FakeSandbox.ReplaceFileStaged(ctx, path, content, stage)
+}
+
 // WriteOutsideStaged records as WriteFile does: a home file's write out of
 // the home takes it.
 func (b *writesRecorded) WriteOutsideStaged(ctx context.Context, path string, content io.Reader, stage string) error {

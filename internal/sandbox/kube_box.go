@@ -665,6 +665,16 @@ func (b *kubeBox) WriteFileStaged(ctx context.Context, p string, content []byte,
 	return b.homeFiles().writeFile(ctx, p, abs, at, content)
 }
 
+// ReplaceFileStaged is [kubeBox.WriteFile] through the staged file stage
+// ([stagedWrites]).
+func (b *kubeBox) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	abs, at, err := b.stagedIn(p, stage)
+	if err != nil {
+		return err
+	}
+	return b.files().writeFile(ctx, p, abs, at, content)
+}
+
 // homeFiles is the box's home as a home file's writes reach it ([scripted]).
 func (b *kubeBox) homeFiles() scripted {
 	s := b.files()

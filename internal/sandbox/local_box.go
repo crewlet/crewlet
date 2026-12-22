@@ -561,6 +561,25 @@ func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content 
 	return b.writeAt(ctx, path, rel, content, homeReplaced(b.layout.id, path, filepath.Dir(path), at))
 }
 
+// ReplaceFileStaged is [directBox.WriteFile] through the staged file stage
+// ([stagedWrites]).
+func (b *directBox) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	rel, err := b.homeRel(path)
+	if err != nil {
+		return err
+	}
+	at, err := b.homeRel(stage)
+	if err != nil {
+		return err
+	}
+	if err := stagedBeside(path, rel, at); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, bytes.NewReader(content), func(root *os.Root, name string, content io.Reader) error {
+		return hostbox.ReplaceFileStaged(root, name, at, content)
+	})
+}
+
 // writeAt is a write of path, rel in the home, by replace once its directory
 // is made.
 func (b *directBox) writeAt(ctx context.Context, path, rel string, content io.Reader, replace boxReplace) error {
@@ -1145,6 +1164,25 @@ func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, conte
 		return err
 	}
 	return b.writeAt(ctx, path, rel, content, homeReplaced(b.layout.id, path, filepath.Dir(path), at))
+}
+
+// ReplaceFileStaged is [containerBox.WriteFile] through the staged file stage
+// ([stagedWrites]).
+func (b *containerBox) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	rel, err := b.homeRel(path)
+	if err != nil {
+		return err
+	}
+	at, err := b.homeRel(stage)
+	if err != nil {
+		return err
+	}
+	if err := stagedBeside(path, rel, at); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, bytes.NewReader(content), func(root *os.Root, name string, content io.Reader) error {
+		return hostbox.ReplaceFileStaged(root, name, at, content)
+	})
 }
 
 // writeAt is a write of path, rel in the home, by replace once its directory

@@ -1089,8 +1089,15 @@ func (b *unwritableBox) WriteStream(ctx context.Context, path string, content io
 	return b.FakeSandbox.WriteStream(ctx, path, content)
 }
 
-// WriteFileStaged, WriteStreamStaged and WriteOutsideStaged fail as WriteFile
-// does: a home file's write takes them.
+// ReplaceFileStaged, WriteFileStaged, WriteStreamStaged and WriteOutsideStaged
+// fail as WriteFile does: a token file's write and a home file's take them.
+func (b *unwritableBox) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	if b.refuse != nil {
+		return b.refuse
+	}
+	return b.FakeSandbox.ReplaceFileStaged(ctx, path, content, stage)
+}
+
 func (b *unwritableBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
 	if b.refuse != nil {
 		return b.refuse
