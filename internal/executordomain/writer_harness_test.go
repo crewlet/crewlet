@@ -485,6 +485,11 @@ func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	}
 }
 
+// newerIndex is [memoryIndex] as a newer build's format, which this one lacks.
+type newerIndex struct{ memoryIndex }
+
+func (newerIndex) Name() string { return "newer_entries" }
+
 // A CAPTURE OF A NEWER BUILD'S FORMAT OR KIND IS REFUSED AS UNKNOWN HERE, NOT FOR
 // GOOD: a file's format or kind, or its author's kind, that this build does not
 // know answers ErrUnknownFormat and never ErrInvalid, writes nothing, and the
@@ -498,9 +503,9 @@ func TestACaptureOfANewerBuildIsNotRefusedForGood(t *testing.T) {
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
 	w := harnessWriter(t, n, objects)
-	newer := executorkeep.Formats{"newer_entries": memoryIndex{}}
+	newer := executorkeep.Formats{newerIndex{}.Name(): newerIndex{}}
 	format := memory("memory/a.md", nil, some("A"))
-	format.Format = "newer_entries"
+	format.Format = newerIndex{}.Name()
 	kind := memory("memory/a.md", nil, some("A"))
 	kind.Kind = "newer_kind"
 	author := turnOf(newTurnID(), memory("memory/a.md", nil, some("A")))
