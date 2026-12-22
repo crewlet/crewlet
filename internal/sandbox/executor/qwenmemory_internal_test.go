@@ -905,7 +905,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 		}
 		tc.wrote(at)
 		put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/y.md", "y\n")
-		var in sandbox.Sandbox = box
+		in := box
 		if tc.untimed {
 			in = stateless
 		}

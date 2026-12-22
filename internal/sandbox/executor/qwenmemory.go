@@ -222,7 +222,8 @@ for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; 
 		return "", statedSilent, nil
 	}
 	if placed {
-		if wrote, err := row.wroteWherePlaced(ctx, box, paths, rec, row.Scopes[at], places); err != nil || wrote {
+		var wrote bool
+		if wrote, err = row.wroteWherePlaced(ctx, box, paths, rec, row.Scopes[at], places); err != nil || wrote {
 			return "", statedSilent, err
 		}
 	}
@@ -243,14 +244,13 @@ for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; 
 }
 
 // qwenRekeyed reports whether a run may have kept its notes elsewhere than at
-// own, where its launch, reading release, placed them (stored under
-// projects/, "" for nowhere): always where no measured rule placed them there
-// ([qwenKeyRuled]), else only where Qwen was updated under the run, its release
-// at the take (now) another. ruled is an update to a release whose rule was
-// read, so the notes are where a measured rule names. A take whose Qwen says no
-// release shows no update, so it adopts nothing; nor does a launch (now nil),
-// which cannot tell an update under the run from one since, and keys by the
-// release it reads itself.
+// own, where its launch, reading release, placed them ("" for nowhere): always
+// where no measured rule did ([qwenKeyRuled]), else only where Qwen was updated
+// under the run, its release at the take (now) another. ruled is an update to a
+// release whose rule was read, so the notes are where a measured rule names. A
+// take whose Qwen says no release shows no update, so it adopts nothing; nor
+// does a launch (now nil), which cannot tell an update under the run from one
+// since, and keys by the release it reads itself.
 //
 // THE COST: a clock stepped back between the launch's restore and its record
 // makes the restore read as the run's write ([memoryStore.wroteWherePlaced]),
