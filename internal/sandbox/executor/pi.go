@@ -330,6 +330,10 @@ const piDamaged = 40
 // damaged is given up.
 const piUnchecked = "the Pi session it continues was not checked for damage: this box's node could not read it"
 
+// piSavedUnchecked is what a pack on demand says of a session it packed unread
+// ([packUnchecked]), before why.
+const piSavedUnchecked = "the Pi session it packs was not checked for damage: "
+
 // piEarlier and piBehind are what it says where one of the box's copy and the
 // archive carried to it cannot be continued and gives way to the other, which does
 // not end as it does: the model is not told what the one continued lacks.
@@ -561,7 +565,7 @@ func (Pi) meter(context.Context, io.Reader, string, string, *passBudget) (meterR
 // piCapture is the part of a run's script that packs its session once its
 // harness has exited ([piPack]), trimmed by the box's release, n ([trimRelVar]).
 func piCapture(paths Paths) string {
-	return trimRelVar + "=$n\n" + piPack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
+	return "unchecked=\n" + trimRelVar + "=$n\n" + piPack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
 }
 
 // piPack is ONE PACK, the run's end's, a pack on demand's and a save's, at the
@@ -575,13 +579,17 @@ func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt()
 // DAMAGED IS NOT PACKED ([piWholeProgram]), as a write a full disk cut short
 // leaves it: its archive would be the newest, and the last good one stands. So
 // would one of no conversation ([piConversation]), which is nothing to pack.
+// One that could not be read is packed, unchecked then saying why, as is one
+// unchecked already says why not to read.
 func piPackAt(paths Paths, at packAt, trim trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	home := paths.Home
 	line(`if %s; then`, piHolds(q(home)+`/.pi/sessions/"$s".jsonl`))
-	line(`  if %s; [ $? -eq %d ]; then`, piWhole("piw", q(home)+`/.pi/sessions/"$s".jsonl`), piDamaged)
+	line(`  pis=0; if [ -z "$unchecked" ]; then %s; pis=$?; fi`, piWhole("piw", q(home)+`/.pi/sessions/"$s".jsonl`))
+	line(`  case $pis in 0|%d) ;; *) unchecked="this box's node could not read it";; esac`, piDamaged)
+	line(`  if [ "$pis" -eq %d ]; then`, piDamaged)
 	line(`    echo "crewlet: the session $s was not packed to be continued in another box: its file is damaged" >&2`)
 	line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    set -- .pi/sessions/"$s".jsonl`)
@@ -612,12 +620,14 @@ func (Pi) Pack(paths Paths, session, staged, dest string, working bool) string {
 
 // PackSave packs a save of rec's session beside a harness that may still be
 // working ([saver]): the file is append-only, so the rule of a pack beside a
-// working harness holds it ([claudeHeldTar]). The record refuses no save, and a box
-// that lacks the memory to check the file beside the run does ([packNoRoom]).
+// working harness holds it ([claudeHeldTar]). The record refuses no save, nor does
+// a box that lacks the memory to check the file beside the run: the pack itself
+// takes some 11 MiB, so it is packed UNCHECKED and says so, and the launch that
+// continues it checks it.
 func (Pi) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
 	room := sandbox.MemoryDomainScript + "\n" + saveRoom("check", piSaveNeedFactor, piSaveNeedBase) + "\n" +
-		fmt.Sprintf(`crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size %s)" || exit %d`+"\n",
-			shellword.Quote(paths.PiSessionFile(rec.id)), packNoRoom)
+		fmt.Sprintf(`short=$(crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size %s)" 2>&1) || unchecked=${short#crewlet: }`+"\n",
+			shellword.Quote(paths.PiSessionFile(rec.id)))
 	return piOnDemand(paths, rec.id, room, packAt{staged: staged, dest: dest, working: true}), nil
 }
 
@@ -631,13 +641,17 @@ const (
 )
 
 // piOnDemand is a pack the engine makes of session outside the run's own
-// script, at at, after room, a script's lines that may refuse it.
+// script, at at, after room, a script's lines that may set unchecked, why its
+// file is not to be read. What a pack made unread is said on its stdout
+// ([packUnchecked]).
 func piOnDemand(paths Paths, session, room string, at packAt) string {
-	return "s=" + shellword.Quote(session) + " packed=\n" +
+	return "s=" + shellword.Quote(session) + " packed= unchecked=\n" +
 		fmt.Sprintf("%s || exit %d\n", piHolds(shellword.Quote(paths.PiSessionFile(session))), packNothing) +
 		room +
 		piPack(paths, at) +
-		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed)
+		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed) +
+		fmt.Sprintf(`[ -z "$unchecked" ] || printf '\n%%s%%s%%s\n' %s %s "$unchecked"`+"\n",
+			shellword.Quote(packUncheckedMark), shellword.Quote(piSavedUnchecked))
 }
 
 // Output is where a job writes under `--mode json`: its stream is its result,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -518,26 +519,34 @@ func TestOnlyTheMeasuredPiReleaseIsTrimmed(t *testing.T) {
 	}
 }
 
-// A PI SAVE WAITS FOR THE ROOM ITS CHECK TAKES beside the working run: once its
-// session plus 96 MiB, read before any Node starts, else [packNoRoom] and nothing
-// made. A room not read refuses nothing, and a pack on demand is held to none: it
-// would lose the job's newest state.
+// A PI SAVE SHORT OF ITS CHECK'S ROOM IS PACKED UNCHECKED, AND SAYS SO: the check
+// needs once its session plus 96 MiB beside the working run, read before any Node
+// starts, and the pack some 11 MiB, so only the check is left out. With the room, or
+// one not read, the file is checked as before; one the box's Node could not read is
+// packed too, and said in the same words. A pack on demand asks for no room.
 //
-// Mutation: drop the check, leave the session out of the need, check after the
-// file is read, or hold the pack on demand to it, and a case goes red.
-func TestAPiSaveWaitsForTheRoomItsCheckTakes(t *testing.T) {
+// Mutation: refuse the save, check it all the same, leave the session out of the
+// need, or say nothing, and a case goes red.
+func TestAPiSaveShortOfItsChecksRoomIsPackedUnchecked(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
 	const id = "3f1c2a4e-5b00-4c00-8000-000000000001"
 	record := piFixture(t, "compacted-twice.session.jsonl")
 	need := len(record) + 96<<20
+	short := fmt.Sprintf("the save's check needs about %d bytes of memory, and its box has %d", need, need-1)
 	for name, c := range map[string]struct {
-		room string // what the box's memory reads
-		want int
+		room    string // what the box's memory reads
+		node    int    // what its Node ends with
+		checked bool
+		said    string // why it was not checked
+		code    int
 	}{
-		"just enough":     {fmt.Sprintf("limit=%d\nheld=1000\n", need+1000), 0},
-		"one byte short":  {fmt.Sprintf("limit=%d\nheld=1000\n", need+999), packNoRoom},
-		"a room not read": {"limit=max\n", 0},
+		"just enough":                      {fmt.Sprintf("limit=%d\nheld=1000\n", need+1000), 0, true, "", 0},
+		"one byte short":                   {fmt.Sprintf("limit=%d\nheld=1000\n", need+999), 0, false, short, 0},
+		"one byte short, the file damaged": {fmt.Sprintf("limit=%d\nheld=1000\n", need+999), piDamaged, false, short, 0},
+		"enough, the file damaged":         {fmt.Sprintf("limit=%d\nheld=1000\n", need+1000), piDamaged, true, "", packFailed},
+		"enough, a node that cannot read":  {fmt.Sprintf("limit=%d\nheld=1000\n", need+1000), 9, true, "this box's node could not read it", 0},
+		"a room not read":                  {"limit=max\n", 0, true, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -547,7 +556,8 @@ func TestAPiSaveWaitsForTheRoomItsCheckTakes(t *testing.T) {
 				os.WriteFile(p.PiSessionFile(id), record, 0o600)); err != nil {
 				t.Fatal(err)
 			}
-			writeHostProgram(t, filepath.Join(bin, "node"), []byte("#!/bin/sh\n: > "+shellword.Quote(ran)+"\n"), 0o700)
+			writeHostProgram(t, filepath.Join(bin, "node"),
+				fmt.Appendf(nil, "#!/bin/sh\n: > %s\nexit %d\n", shellword.Quote(ran), c.node), 0o700)
 			save, err := Pi{}.PackSave(p, sessionRecord{id: id}, p.SessionSaveStaging("t", "1"), dest)
 			if err != nil {
 				t.Fatal(err)
@@ -557,19 +567,57 @@ func TestAPiSaveWaitsForTheRoomItsCheckTakes(t *testing.T) {
 				t.Fatalf("a save reads its box's memory %d times, want once", strings.Count(save, read))
 			}
 			save = strings.Replace(save, read, "printf %s "+shellword.Quote(c.room)+" |", 1)
-			_, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+`:"$PATH"`+"\n"+save)
+			out, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+`:"$PATH"`+"\n"+save)
 			_, checked := os.Stat(ran)
 			_, packed := os.Stat(dest)
-			if fits := c.want == 0; code != c.want || (checked == nil) != fits || (packed == nil) != fits ||
-				strings.Contains(errText, "the save's check needs about") == fits {
-				t.Errorf("the save ended %d, its session read %v and packed %v, saying %q; want %d", code,
-					checked == nil, packed == nil, errText, c.want)
+			if code != c.code || (checked == nil) != c.checked || (packed == nil) != (c.code == 0) {
+				t.Errorf("the save ended %d, its session checked %v and packed %v, saying %q; want %d and checked %v", code,
+					checked == nil, packed == nil, errText, c.code, c.checked)
+			}
+			want := c.said
+			if want != "" {
+				want = piSavedUnchecked + want
+			}
+			if got := packUnchecked(out); got != want {
+				t.Errorf("the save says %q was not checked, want %q", got, want)
 			}
 		})
 	}
 	p := Paths{Home: "/home/user"}
 	if strings.Contains(Pi{}.Pack(p, id, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true), "crewlet_memory") {
 		t.Error("a pack on demand is held to its box's room")
+	}
+}
+
+// WHAT A SAVE'S PACK COULD NOT CHECK REACHES ITS ARCHIVE'S DESCRIPTION, whatever a
+// login shell says before it, and never from the launch's own record, which says it
+// of the session the run continued.
+//
+// Mutation: read the first line alone, or keep the record's own.
+func TestASavesDescriptionSaysWhatItsPackCouldNotCheck(t *testing.T) {
+	t.Parallel()
+	const id = "3f1c2a4e-5b00-4c00-8000-000000000001"
+	for name, c := range map[string]struct{ stdout, want string }{
+		"unchecked": {"a login shell's words\n\n" + packUncheckedMark + piSavedUnchecked + "why\n", piSavedUnchecked + "why"},
+		"checked":   {"a login shell's words\n", ""},
+	} {
+		box := sandbox.NewFakeSandbox("box-1")
+		p := PathsFor(box)
+		box.Put(p.SessionRecord(), "id "+id+"\ncontinued yes\nwhy \nunchecked the launch's own\nrelease "+piSupported()+"\n")
+		var dest string
+		box.ExecFunc = func(_ context.Context, _ string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			dest = regexp.MustCompile(regexp.QuoteMeta(p.WorkDir()) + `/session-save\.[0-9a-f]+\.[0-9a-f-]{36}`).
+				FindString(packedBy(t, box))
+			box.Put(dest, "an archive")
+			return sandbox.ExecResult{Stdout: c.stdout}, nil
+		}
+		save, err := NewPi().PackSave(t.Context(), box, "node:1", "")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if save.Path == "" || save.Path != dest || save.Unchecked != c.want {
+			t.Errorf("%s: the save at %q says %q was not checked, want %q at %q", name, save.Path, save.Unchecked, c.want, dest)
+		}
 	}
 }
 

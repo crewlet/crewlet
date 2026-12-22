@@ -301,10 +301,10 @@ type saver interface {
 	// digest kept as every pack's is. It ends as [carrier.Pack] does
 	// ([packNothing] where the harness holds none of the session, [packFailed]
 	// where no save was made, its error stream saying why), or [packNoRoom]
-	// where its box lacks the memory to pack it now, and runs as it does. An
-	// error, and no script, where the record alone refuses the save: handed
-	// the record as the box holds it ([Runner.packNow]), a saver judges it
-	// before any script runs.
+	// where its box lacks the memory to pack it now, and runs as it does; one
+	// that could not check the session says so ([packUnchecked]). An error, and
+	// no script, where the record alone refuses the save, which a saver judges
+	// as the box holds it ([Runner.packNow]) before any script runs.
 	PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error)
 }
 
