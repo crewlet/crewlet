@@ -659,8 +659,8 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// boot is given.
 	if err = s.recordReads(provisionCtx); err != nil {
 		s.Stop()
-		return nil, fmt.Errorf("record which fields this node's build reads in the coordination "+
-			"store before it applies a record (start it again once the store answers): %w", err)
+		return nil, fmt.Errorf("engine: record which fields this node's build reads "+
+			"before it applies a record, %w", err)
 	}
 
 	// The estate's file first: the join below asks each log's rows where they
@@ -3646,20 +3646,35 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 // standing says nothing of a record beside it.
 //
 // The logs at once, so a slow store holds the beat for one record's time and
-// never for every log's. Each failure is returned.
+// never for every log's. One failure is returned, the first in the register's
+// order, with how many logs it stands for: a store that does not answer fails
+// every log alike.
 func (s *stateLog) recordReads(ctx context.Context) error {
 	domains := registeredDomains()
 	failed := make([]error, len(domains))
 	var wg sync.WaitGroup
 	for i, domain := range domains {
 		wg.Go(func() {
-			if err := s.recordReadsOn(ctx, domain); err != nil {
-				failed[i] = fmt.Errorf("%s: %w", domain.Name(), err)
-			}
+			failed[i] = s.recordReadsOn(ctx, domain)
 		})
 	}
 	wg.Wait()
-	return errors.Join(failed...)
+	var first error
+	var of string
+	count := 0
+	for i, err := range failed {
+		if err == nil {
+			continue
+		}
+		if first == nil {
+			first, of = err, domains[i].Name()
+		}
+		count++
+	}
+	if first == nil {
+		return nil
+	}
+	return fmt.Errorf("on %d of %d logs, %s first: %w", count, len(domains), of, first)
 }
 
 // recordReadsOn is [stateLog.recordReads] for one log. A store that did not

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -142,6 +144,61 @@ var errReadsRefused = errors.New("the store did not answer")
 // stampedStore names the embedded fleet so the field is not called Fleet, which
 // is one of the interface's own methods.
 type stampedStore = coord.Fleet
+
+// A STORE THAT DOES NOT ANSWER STOPS THE BOOT HERE AS IT DOES A STEP LATER: one
+// line naming what the node was doing, the store unavailable, and the cause,
+// from the same call. Whoever watches a node start reads one refusal, whichever
+// of the two reads met the outage.
+//
+// Mutation: join every log's failure, or drop the engine's name or the store's
+// own error from the refusal, and this is red.
+func TestAnUnreachableStoreStopsTheBootInOneWordingAtEitherRead(t *testing.T) {
+	t.Parallel()
+	said := regexp.MustCompile(`^engine: [^\n]+: ` +
+		regexp.QuoteMeta(coord.ErrUnavailable.Error()+": "+errNoAnswer.Error()) + `$`)
+	for step, words := range map[string]string{
+		"reads": "which fields this node's build reads",
+		"join":  "read the fleet's published positions",
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			_, err := aNodeBooted(t, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
+				b.Fleet = &silentStore{stampedStore: b.Fleet, step: step}
+			})
+			if err == nil {
+				t.Fatal("a node whose coordination store did not answer started")
+			}
+			if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, errNoAnswer) ||
+				!strings.Contains(err.Error(), words) || !said.MatchString(err.Error()) {
+				t.Errorf("the start answers %q, want one line: the engine, %q, the store "+
+					"unavailable and why", err, words)
+			}
+		})
+	}
+}
+
+// errNoAnswer is why [silentStore] does not answer.
+var errNoAnswer = errors.New("no responders")
+
+// silentStore is a fleet store that does not answer one step's read.
+type silentStore struct {
+	stampedStore
+	step string
+}
+
+func (f *silentStore) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+	if f.step == "reads" {
+		return coord.RecordReads{}, false, fmt.Errorf("%w: %w", coord.ErrUnavailable, errNoAnswer)
+	}
+	return f.stampedStore.RecordReadsOf(ctx, log, node)
+}
+
+func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePosition, error) {
+	if f.step == "join" {
+		return nil, fmt.Errorf("%w: %w", coord.ErrUnavailable, errNoAnswer)
+	}
+	return f.stampedStore.Positions(ctx)
+}
 
 // refusedReads is a fleet store that refuses to record what a node reads while
 // it is down, and does everything else.
