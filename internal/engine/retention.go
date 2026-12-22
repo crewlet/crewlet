@@ -1118,7 +1118,7 @@ func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 // nextRemoved is the [coord.TrimFloor.Removed] a tick publishes of the stream created
 // at created: what this tick purges, or what an earlier one did of the same stream,
 // unless that stands past the log's end, which came back shorter since ([nextFloor]).
-// Zero names the stream as well: "nothing was removed" is an answer readers need.
+// The stream is named also where nothing was removed.
 func nextRemoved(previous coord.TrimFloor, decision statelog.TrimDecision, ends statelog.LogEnds,
 	created time.Time) (uint64, time.Time) {
 
@@ -1127,7 +1127,7 @@ func nextRemoved(previous coord.TrimFloor, decision statelog.TrimDecision, ends 
 		previous.Removed <= ends.Last+1 {
 		removed = previous.Removed
 	}
-	if removes(decision, ends) && !created.IsZero() {
+	if removes(decision, ends) {
 		removed = max(removed, decision.To)
 	}
 	return removed, created.UTC()

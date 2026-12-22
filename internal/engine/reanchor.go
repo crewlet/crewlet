@@ -271,9 +271,9 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		switch {
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
 			name := running.domain.Name()
-			removed, stated, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt)
-			in.LacksUnread = stats.FirstSeq > 1 && (floorErr != nil || !stated)
-			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, removed, stated, time.Now())
+			removed, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
+			in.LacksUnread = stats.FirstSeq > 1 && floorErr != nil
+			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, removed, time.Now())
 			in.LacksSince = stats.CreatedAt
 		case which == statelog.ReanchorRestored:
 			from, fromErr := s.restoredFrom(ctx, running, checkpoint, stats.CreatedAt)
@@ -283,7 +283,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 					"from there. Check the broker and re-run", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread = from.lacks && from.stated, fromErr != nil || from.lacks && !from.stated
+			in.Lacks, in.LacksUnread = from.lacks, fromErr != nil
 		}
 		return in, nil
 	}

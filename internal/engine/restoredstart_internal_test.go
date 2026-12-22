@@ -478,25 +478,26 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	reanchorForced(t, a, running)
 }
 
-// WHAT A TRIM REMOVED IS KNOWN OR IT IS NOT: a row that names no stream says nothing of
-// it, and answers the floor, below which every record may be gone. A log whose row nobody
-// can read answers nothing at all.
+// WHAT A TRIM REMOVED OF A STREAM is what its row says of that very stream, never the
+// row's floor: that also follows the log's start past a replaced record, and a log brought
+// back shorter would refuse every copy by it. A row nobody can read answers nothing.
 //
-// Mutation: a row that names no stream reads as nothing removed, and a copy with a hole
-// passes.
-func TestAFloorThatNamesNoStreamDoesNotSayNothingWasRemoved(t *testing.T) {
+// Mutations: answer the floor, and a copy that can read every record is refused; believe
+// a number past the log's end, and one of a log that came back shorter is.
+func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 	t.Parallel()
 	days, made := usage.Domain{}, time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	for name, tc := range map[string]struct {
-		row    *coord.TrimFloor
-		below  uint64
-		stated bool
+		row   *coord.TrimFloor
+		last  uint64
+		below uint64
 	}{
-		"no tick has run":              {stated: true},
-		"it removed some":              {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, below: 40, stated: true},
-		"it removed none":              {row: &coord.TrimFloor{Floor: 90, RemovedFrom: made}, stated: true},
-		"it removed another stream's":  {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made.Add(-time.Hour)}, stated: true},
-		"it does not say of which log": {row: &coord.TrimFloor{Floor: 90}, below: 90},
+		"no tick has run":             {last: 100},
+		"it removed some":             {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 100, below: 40},
+		"it removed all":              {row: &coord.TrimFloor{Floor: 90, Removed: 90, RemovedFrom: made}, last: 89, below: 90},
+		"it removed none":             {row: &coord.TrimFloor{Floor: 90, RemovedFrom: made}, last: 100},
+		"it removed another stream's": {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made.Add(-time.Hour)}, last: 100},
+		"the log came back shorter":   {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 30},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -508,17 +509,16 @@ func TestAFloorThatNamesNoStreamDoesNotSayNothingWasRemoved(t *testing.T) {
 				}
 			}
 			read := (&stateLog{fleet: fleet}).readFloors(t.Context())
-			below, stated, err := read.removed(days.Name(), made)
-			if err != nil || below != tc.below || stated != tc.stated {
-				t.Errorf("removed below %d, stated %v (%v), want %d, %v", below, stated, err, tc.below, tc.stated)
+			if below, err := read.removed(days.Name(), made, tc.last); err != nil || below != tc.below {
+				t.Errorf("removed below %d (%v), want %d", below, err, tc.below)
 			}
-			if reach, err := read.reach(days, 0, made); err != nil || reach != tc.below {
+			if reach, err := read.reach(days, 0, made, tc.last); err != nil || reach != tc.below {
 				t.Errorf("a copy is held to %d (%v), want %d", reach, err, tc.below)
 			}
 		})
 	}
 	unread := (&stateLog{fleet: &oneFloorUnread{fleetRegister: coordmem.NewFleet(), domain: days.Name()}}).readFloors(t.Context())
-	if _, err := unread.reach(days, 0, made); !errors.Is(err, coord.ErrFloorUnreadable) {
+	if _, err := unread.reach(days, 0, made, 100); !errors.Is(err, coord.ErrFloorUnreadable) {
 		t.Errorf("a copy was weighed against a row nobody could read (%v)", err)
 	}
 }

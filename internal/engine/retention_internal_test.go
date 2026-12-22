@@ -186,7 +186,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	}
 	first := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
-	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, time.Time{}, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, fleetInputs{
 		at: first, previous: map[string]coord.TrimFloor{},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -198,11 +198,15 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	if !published[0].BlockedSince.Equal(first) {
 		t.Fatalf("blocked_since = %s, want %s", published[0].BlockedSince, first)
 	}
+	if !published[0].RemovedFrom.Equal(logMade) {
+		t.Fatalf("a tick that removed nothing names the stream created at %s, want %s",
+			published[0].RemovedFrom, logMade)
+	}
 
 	// THE DUTY MOVES to another node three hours later.
 	later := first.Add(3 * time.Hour)
 	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b"})
-	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, time.Time{}, fleetInputs{
+	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, fleetInputs{
 		at: later, previous: map[string]coord.TrimFloor{"tracker": published[0]},
 	}); err != nil {
 		t.Fatalf("publish from the new holder: %v", err)
@@ -255,7 +259,7 @@ func TestABlockedTrimIsSaidWhenItStartsChangesAndEnds(t *testing.T) {
 		for _, f := range published {
 			previous[f.Domain] = f
 		}
-		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, time.Time{}, fleetInputs{
+		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, logMade, fleetInputs{
 			at: at, previous: previous}); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
@@ -335,7 +339,7 @@ func TestATrimThatAdvancesClearsItsBlockedClock(t *testing.T) {
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermBackupFloor, Seq: 900, Known: true}},
 	}
-	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, time.Time{}, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, logMade, fleetInputs{
 		at: first.Add(time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -366,7 +370,7 @@ func TestATrimThatAdvancedAndBlockedAgainStartsANewClock(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
+	}, statelog.LogEnds{}, logMade, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	published, _ := fleetFloors(ctx, r.fleet)
@@ -391,7 +395,7 @@ func TestABlockedTrimsClockSurvivesTheTermChangingUnderIt(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, time.Time{}, fleetInputs{
+	}, statelog.LogEnds{}, logMade, fleetInputs{
 		at: first.Add(9 * time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -486,7 +490,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: 900, Known: true}},
-	}, statelog.LogEnds{First: 1}, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
+	}, statelog.LogEnds{First: 1}, logMade, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
 		t.Fatalf("publish the advance: %v", err)
 	}
 	advanced, err := fleetFloors(ctx, r.fleet)
@@ -496,7 +500,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-	}, statelog.LogEnds{First: 1}, time.Time{}, fleetInputs{
+	}, statelog.LogEnds{First: 1}, logMade, fleetInputs{
 		at: now.Add(statelog.TrimInterval), previous: map[string]coord.TrimFloor{"tracker": advanced[0]},
 	}); err != nil {
 		t.Fatalf("publish the block: %v", err)
@@ -520,6 +524,10 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 // fleetRegister is [coord.Fleet] under a name that does not collide with the
 // interface's own Fleet method, so a wrapper can embed it.
 type fleetRegister = coord.Fleet
+
+// logMade is when the log of a case that publishes a row by hand was created: every row
+// names its stream.
+var logMade = time.Date(2031, 4, 1, 0, 0, 0, 0, time.UTC)
 
 // orderFleet is a register that notes what the log still held at the instant
 // a floor reached it, and can refuse the write.
@@ -644,7 +652,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -720,7 +728,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}

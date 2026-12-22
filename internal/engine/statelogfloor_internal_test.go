@@ -1181,12 +1181,12 @@ func (u *oneFloorUnread) Floor(ctx context.Context, domain string) (coord.TrimFl
 }
 
 // A FLOOR PAST THE END OF A LOG EACH NODE RE-ANCHORS FOR ITSELF GOES WITH THE NEXT TRIM,
-// at whatever generation it stands: it is from before the log came back shorter. Kept,
-// every read of that log here is refused as behind, and no node adopts anything, since
-// no snapshot reaches it.
+// at whatever generation it stands: it is from before the log came back shorter. Until
+// then it is no reason to refuse a snapshot or a read of that log as behind.
 //
 // Mutations: carry the row by its generation alone, and the floor stays at 900; ask for
-// what the floor names, and until the tick no snapshot reaches it.
+// what the row names, and until the tick no snapshot reaches it; judge the node's health
+// by its floor, and it reads as behind.
 func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 	t.Parallel()
 	days := usage.Domain{}.Name()
@@ -1205,6 +1205,7 @@ func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
+				Removed: stats.LastSeq + 900, RemovedFrom: stats.CreatedAt.UTC(),
 				At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatal(err)
 			}
@@ -1212,6 +1213,10 @@ func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 			if need, needErr := s.replayable(t.Context(), s.openLogs()); needErr != nil || need.want.Need[days] > stats.LastSeq {
 				t.Errorf("under that floor a join asks for the usage log at %d (%v), past its end at %d",
 					need.want.Need[days], needErr, stats.LastSeq)
+			}
+			if h, healthErr := s.health(t.Context(), running, s.readFloors(t.Context())); healthErr != nil ||
+				h.Floor.State != statelog.FloorOK {
+				t.Errorf("under that floor this node, which holds all the log does, reads as %s (%v)", h.Floor.State, healthErr)
 			}
 			var got coord.TrimFloor
 			waitUntil(t, 20*time.Second, "this node's trim to publish over it", func() bool {

@@ -231,8 +231,8 @@ func (in ReanchorInputs) Lacking() error {
 		return nil
 	case in.LacksUnread:
 		return refuseReanchor("%s no longer holds its first records, and whether any this node's rows "+
-			"lack are among them isn't known: what the trim removed couldn't be read, or no trim has "+
-			"said yet. Re-run in a minute, or with the force flag if going on without them is accepted",
+			"lack are among them isn't known: what the trim removed couldn't be read. Re-run in a "+
+			"minute, or with the force flag if going on without them is accepted",
 			in.Stream)
 	}
 	return refuseReanchor("%s starts at %d now, and records written to it since %s are gone from below "+

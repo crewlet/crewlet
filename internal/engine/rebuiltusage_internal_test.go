@@ -133,7 +133,7 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 		t.Fatalf("the premise: the log holds %d..%d (%v), want it to start past 1 and B's old place at %d to "+
 			"read as one on it", stats.FirstSeq, stats.LastSeq, err, d.place)
 	}
-	removed, _, err := s.readFloors(t.Context()).removed(days, stats.CreatedAt)
+	removed, err := s.readFloors(t.Context()).removed(days, stats.CreatedAt, stats.LastSeq)
 	if err != nil || (removed > 1) != trimmed {
 		t.Fatalf("the trim says it removed records below %d (%v), want any: %v", removed, err, trimmed)
 	}
@@ -337,9 +337,7 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 		at      uint64
 		first   uint64
 		removed uint64
-		// unstated is a floor in place of what was removed, which no tick has said yet.
-		unstated bool
-		want     bool
+		want    bool
 	}{
 		"the live log, the next record there": {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 7},
 		"the live log, the next record gone":  {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 8, want: true},
@@ -349,8 +347,6 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 			created: made, at: 6, first: 40},
 		"a rebuilt log the trim removed from": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6,
 			first: 4, removed: 4, want: true},
-		"a rebuilt log no tick has said that of": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6,
-			first: 4, removed: 4, unstated: true},
 		"a rebuilt log older than its records are kept": {domain: search.Domain{}, keyed: made.Add(-200 * 24 * time.Hour),
 			created: now.Add(-search.VectorLogMaxAge - time.Hour), at: 6, first: 4, want: true},
 		"as old, with its first record": {domain: search.Domain{}, keyed: made.Add(-200 * 24 * time.Hour),
@@ -362,7 +358,7 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 			t.Parallel()
 			stats := jetstream.LogStats{FirstSeq: tc.first, LastSeq: tc.first + 10, CreatedAt: tc.created}
 			at := statelog.Position{Stream: tc.domain.Stream().Name, Seq: tc.at}
-			if got := lacksRemoved(tc.domain, at, tc.keyed, stats, tc.removed, !tc.unstated, now); got != tc.want {
+			if got := lacksRemoved(tc.domain, at, tc.keyed, stats, tc.removed, now); got != tc.want {
 				t.Errorf("rows at %d of a log from %d, removed below %d: lacking %v, want %v", tc.at, tc.first, tc.removed, got, tc.want)
 			}
 		})
@@ -391,7 +387,6 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		"it purges further":                  {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60},
 		"the log was rebuilt since":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 3, Last: 90}, created: made.Add(time.Hour)},
 		"the log came back shorter":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 20}, created: made},
-		"its stream could not be named":      {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
