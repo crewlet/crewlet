@@ -536,6 +536,12 @@ const (
 	// not kept, whatever for: the stored copy stands, and nothing the turn
 	// removed waits for it.
 	LeftStateFile LeftOutReason = "state_file"
+
+	// LeftUntaken is a memory directory no read took anything of: the take
+	// failed or ran out of its time, what to scrub it of was not known, or the
+	// box or its record of its launch was gone. What the run changed there is
+	// not known, and the stored copy stands.
+	LeftUntaken LeftOutReason = "untaken"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -558,6 +564,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftUnapplied:      true,
 	LeftReadersUnknown: true,
 	LeftStillRunning:   true,
+	LeftUntaken:        true, // no take: a file it changed may lie there
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
@@ -599,7 +606,8 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
-	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile}
+	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
+	LeftUntaken}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -688,6 +696,34 @@ func (l LeftOuts) Within() bool {
 	}
 	return true
 }
+
+// TakeState is what a take of a seat's harness memory found its job in: part
+// of the take's operation id (executordomain.HarnessApplyOpID), so a read that
+// could keep no file never spends the id of a later one that can.
+type TakeState string
+
+const (
+	// TakeFinal is a take of a job that is over, from a box holding the record
+	// its launch wrote: the only one that changes files.
+	TakeFinal TakeState = "final"
+
+	// TakeStillRunning is a take whose harness outlived its stop
+	// ([LeftStillRunning]).
+	TakeStillRunning TakeState = "still_running"
+
+	// TakeUnbased is a take whose box holds another record than its launch
+	// wrote ([LeftUnbased]), whether or not its job is over.
+	TakeUnbased TakeState = "unbased"
+
+	// TakeUntaken is a take that read nothing ([LeftUntaken]).
+	TakeUntaken TakeState = "untaken"
+)
+
+// TakeStates are the four.
+var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken}
+
+// Valid is whether s is one of this build's states.
+func (s TakeState) Valid() bool { return slices.Contains(TakeStates, s) }
 
 // KeptBytes is what a file costs its set's bound ([HarnessSetMaxBytes]): its
 // content as a record encodes it where kept inline (escaping grows text up to

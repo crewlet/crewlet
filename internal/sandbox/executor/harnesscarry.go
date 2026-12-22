@@ -1737,8 +1737,81 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for p, base := range rec.Base {
 		given[p] = base.Digest
 	}
+	return boundTake(take, given), nil
+}
+
+// MemoryPlaces is each directory the runner's harness keeps the seat's memory
+// in, as the seat's set names it ([memoryScope.stored]): never the key a box
+// filed one under. Nil where the harness carries none.
+func (r *Runner) MemoryPlaces() []string {
+	row, on := memoryOf(r.harness.Name())
+	if !on {
+		return nil
+	}
+	out := make([]string, len(row.Scopes))
+	for i, s := range row.Scopes {
+		out[i] = s.stored()
+	}
+	return out
+}
+
+// boundTake is take holding no more than a set may ([withinSet]), each file
+// past it left out ([executorkeep.LeftOverSet]): no set could keep more of one
+// turn, so nothing past it is sealed or sent. What given, the files its box was
+// given by digest, holds beside its changes ([sandbox.MemoryTake]'s Beside) is
+// named AFTER: a file past the bound is no change, so its copy given counts.
+func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryTake {
+	kept, over := withinSet(take.Changes)
+	take.Changes = kept
+	for _, c := range over {
+		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet)
+		delete(take.Stores, c.Path)
+	}
 	take.Beside = executorkeep.SkillFilesBeside(given, take.Changes)
-	return take, nil
+	return take
+}
+
+// withinSet parts changes into those a set may hold, in their own order, and
+// the written files past it: the files their harness loads first, then those it
+// only keeps, each in path order, as the log's writer ranks them, up to
+// [executorkeep.HarnessSetMaxBytes] of text and [executorkeep.HarnessSetMaxFiles]
+// files. A removal frees room, so every one is kept and none counted; a store's
+// bytes are bounded as it is rebuilt ([storeTake.keep]).
+func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.FileChange) {
+	written := make([]executorkeep.FileChange, 0, len(changes))
+	for _, c := range changes {
+		if c.Digest != "" {
+			written = append(written, c)
+		}
+	}
+	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
+		switch {
+		case a.Unloaded == b.Unloaded:
+			return strings.Compare(a.Path, b.Path)
+		case b.Unloaded:
+			return -1
+		}
+		return 1
+	})
+	past := map[string]bool{}
+	size, files := int64(0), 0
+	for _, c := range written {
+		cost := c.Size
+		if c.Binary {
+			cost = 0
+		}
+		if files == executorkeep.HarnessSetMaxFiles || size+cost > executorkeep.HarnessSetMaxBytes {
+			past[c.Path], over = true, append(over, c)
+			continue
+		}
+		size, files = size+cost, files+1
+	}
+	for _, c := range changes {
+		if !past[c.Path] {
+			kept = append(kept, c)
+		}
+	}
+	return kept, over
 }
 
 // statedAt is where a take reads a stated scope: the place, and whether it is

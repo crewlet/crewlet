@@ -531,8 +531,8 @@ func TestAFirstTakeChecksThePlaceInTheBox(t *testing.T) {
 }
 
 // A FIRST TAKE READS ANY NUMBER OF THE RUN'S FILES: more notes at the place
-// than one shell argument of 128 KiB holds the names of are each carried, and
-// the take does not fail.
+// than one shell argument of 128 KiB holds the names of are each read, as many
+// carried as a set may hold and the rest named, and the take does not fail.
 //
 // Mutation, red: name every file in one command.
 func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
@@ -550,8 +550,16 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}
-	if got := len(take.Changes); got != n {
-		t.Errorf("the take carried %d notes, want %d", got, n)
+	over := take.LeftOut.More
+	for _, f := range take.LeftOut.Files {
+		if f.Why != executorkeep.LeftOverSet {
+			t.Errorf("the take left %s out as %q, want it past the set's bound", f.Path, f.Why)
+		}
+		over++
+	}
+	if got := len(take.Changes); got != executorkeep.HarnessSetMaxFiles || got+over != n {
+		t.Errorf("the take carried %d notes and named %d over the set, want %d and the rest of %d", got, over,
+			executorkeep.HarnessSetMaxFiles, n)
 	}
 }
 
