@@ -95,9 +95,9 @@ import {
 import { droppedWords } from "~/lib/dropped.ts";
 import { notContinuedSentence } from "~/lib/sessionLoss.ts";
 import { NotContinuedCallout } from "./NotContinued.tsx";
+import { StepMarkRow } from "./StepMarkRow.tsx";
 import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
 import {
-  causeLabel,
   decisionLabel,
   decisionTone,
   deliveredLine,
@@ -105,7 +105,6 @@ import {
   phaseDuration,
   roundTokens,
   runGroups,
-  stepCounts,
   transcriptLength,
   type Invocation,
   type PhaseRecord,
@@ -774,18 +773,7 @@ function StepMarks({ marks }: { marks: readonly StepMark[] }) {
       </div>
       <ul className="run-ledger">
         {marks.map((m, i) => (
-          <li key={i} className="run step-mark">
-            <div className="run-head">
-              <Tag variant="neutral">{causeLabel(m.cause)}</Tag>
-              <span className="mono t-caption">{m.call ? `${m.tool}: ${m.call}` : m.tool}</span>
-            </div>
-            {m.why && <div className="t-caption">{m.why}</div>}
-            <div className="t-caption muted">
-              {stepCounts(m)}
-              {m.first && <div className="mono">{m.first}</div>}
-              {m.last && <div className="mono">{m.last}</div>}
-            </div>
-          </li>
+          <StepMarkRow key={i} mark={m} />
         ))}
       </ul>
     </section>

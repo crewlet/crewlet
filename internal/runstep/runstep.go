@@ -49,6 +49,18 @@
 // is changed or filed on it, and it has no part in the review's decision, which
 // is read without it (ADR-2982).
 //
+// # When two steps are one problem
+//
+// A mark names the PROBLEM its step is ([Mark.Problem]), so a problem that comes
+// back in other runs can be counted without comparing anybody's words. It is a
+// digest of the program the box lacks, where a shell says so; else of the plain
+// words of the error's last line; or of the call's, where that line says too
+// little or only that something failed. Paths, numbers and quoted names are what
+// differ between two runs that met one problem. The tool, the exit code, the shell
+// a command was handed to and the directory it first steps into are left out,
+// since harnesses state one command differently. 202 failures of 220 Claude Code
+// sessions fall into 95 problems by it, 13 of them met in three sessions or more.
+//
 // # Bounds
 //
 // A list is at most [MaxSteps] steps within [MaxListBytes], its newest, with

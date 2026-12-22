@@ -37,6 +37,11 @@ export function useFinding(id: string) {
   return useQuery("advisor_finding", { id }, { pollMs: FINDINGS_POLL_MS });
 }
 
+/** The steps a repeated step's finding rests on, off the turns it names (`advisor_finding_steps`). */
+export function useFindingSteps(id: string) {
+  return useQuery("advisor_finding_steps", { id });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 

@@ -1,11 +1,12 @@
 /**
  * The Advisor's findings as its duty keeps them (ADR-0164): `GET
- * /advisor/findings`, `GET /advisor/findings/{id}`, `GET /advisor/runs/latest`,
- * `GET /advisor/notices`, `GET /advisor/reports` and `GET
+ * /advisor/findings`, `GET /advisor/findings/{id}` and its `/steps`, `GET
+ * /advisor/runs/latest`, `GET /advisor/notices`, `GET /advisor/reports` and `GET
  * /advisor/reports/{week}`, and the writes `POST /advisor/runs` and `POST
  * /advisor/findings/{id}/decision`. The engine's shapes are in
- * `internal/api/queries` (advisorlog.go, advisorrun.go, advisorreport.go). A
- * nullable field is always sent, as `null` where it has no value.
+ * `internal/api/queries` (advisorlog.go, advisorsteps.go, advisorrun.go,
+ * advisorreport.go). A nullable field is always sent, as `null` where it has no
+ * value.
  */
 
 import type {
@@ -15,6 +16,7 @@ import type {
   AdvisorNotice,
   AdvisorSeverity,
 } from "./advisor.ts";
+import type { Coverage } from "../contract/coverage.ts";
 
 /** Where a finding is: open and applied are live, the rest closed. */
 export type AdvisorState = "open" | "applied" | "resolved" | "retired" | "expired" | "dismissed";
@@ -332,6 +334,41 @@ export interface AdvisorFindingDetail extends AdvisorKeptFinding {
     closed_at: string | null;
     close_reason: AdvisorCloseReason;
   }[];
+}
+
+/** One step of a run, by how often it was made and failed (`internal/runstep`). */
+export interface RunStep {
+  tool: string;
+  /** What it was given, absent where the harness's stream doesn't say. */
+  call?: string;
+  made: number;
+  failed: number;
+  worked: boolean;
+  at: number;
+  of: number;
+  first?: string;
+  last?: string;
+}
+
+/** A step a finding rests on, as its turn's newest review that marked it did. */
+export interface AdvisorStep {
+  at: string;
+  turn_id: string;
+  /** Whose turn it was: empty for a seat the company no longer has, which `name` still names. */
+  seat: string;
+  name: string;
+  step: RunStep;
+  cause: "agent" | "setup" | "crewlet" | (string & {});
+  why?: string;
+  problem?: string;
+}
+
+/** `GET /advisor/findings/{id}/steps`: a repeated step as each turn the finding names met it. */
+export interface AdvisorSteps {
+  steps: AdvisorStep[];
+  /** How many turns were looked for: one that has left the event log has no step. */
+  turns: number;
+  coverage: Coverage;
 }
 
 /** A finding's notice names the finding whose fix ends it. */

@@ -35,6 +35,7 @@ import type {
   AdvisorReportList,
   AdvisorRunSummary,
   AdvisorSnapshot,
+  AdvisorSteps,
 } from "./advisorFindings.ts";
 import type {
   ModelCheck,
@@ -9145,6 +9146,7 @@ export interface QueryMap {
   advisor_analysis: AdvisorAnalysisAnswer;
   advisor_findings: AdvisorFindingList;
   advisor_finding: AdvisorFindingDetail;
+  advisor_finding_steps: AdvisorSteps;
   advisor_run: AdvisorRunSummary;
   advisor_notices: AdvisorNoticesAnswer;
   advisor_reports: AdvisorReportList;
