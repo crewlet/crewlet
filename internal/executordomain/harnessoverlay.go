@@ -40,15 +40,12 @@ func NewHarnessOverlay(set HarnessSet, instants HarnessInstants, objects Harness
 
 	snap := harnessSnap{set: set, removedAt: instants.SeatRemovedAt, basis: harnessBasis{
 		turns: encodedInstants(instants.Turns), lost: encodedInstants(instants.Lost)}}
-	if len(set.Files) != len(instants.Files) {
+	if set.Version != instants.Version {
 		return nil, ErrHarnessMoved
 	}
 	for _, f := range set.Files {
-		at, held := instants.Files[f.Path]
-		if !held || !at.WrittenAt.Equal(f.WrittenAt) {
-			return nil, ErrHarnessMoved
-		}
-		snap.basis.versions = append(snap.basis.versions, harnessFileVersion{path: f.Path, asOf: store.EncodeTime(at.AsOf)})
+		snap.basis.versions = append(snap.basis.versions, harnessFileVersion{path: f.Path,
+			asOf: store.EncodeTime(instants.Files[f.Path])})
 	}
 	return &HarnessOverlay{harnessPlans: harnessPlans{now: func() time.Time { return now },
 		formats: executorkeep.BuiltinFormats()}, objects: objects, contentKey: contentKey, snap: snap, at: now}, nil
@@ -190,7 +187,7 @@ func (s harnessSnap) after(record HarnessFiles, contents map[string]string, by s
 	}
 	out := harnessSnap{set: s.set, removedAt: s.removedAt, basis: harnessBasis{removal: s.basis.removal, lost: lost,
 		turns: map[string]int64{}}}
-	out.set.Files = nil
+	out.set.Files, out.set.Version = nil, "" // of no version the log holds
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		f := files[path]
 		out.set.Files, out.basis.versions = append(out.set.Files, f), append(out.basis.versions, versions[path])

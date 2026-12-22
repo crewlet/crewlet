@@ -228,8 +228,8 @@ func TestACaptureTheSetHoldsAlreadyIsLaidOverItUnchanged(t *testing.T) {
 }
 
 // A SET AND INSTANTS OF TWO STATES OF IT MAKE NO OVERLAY: a file written again,
-// added or removed between the reads is told. Mutations, each red: compare the
-// paths alone; compare no count.
+// added or removed between the reads is told. Mutations, each red: compare no
+// version; make it of the count alone; make it of the last position alone.
 func TestAnOverlayRefusesASetWrittenBetweenItsReads(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]executorkeep.FileChange{
@@ -243,6 +243,7 @@ func TestAnOverlayRefusesASetWrittenBetweenItsReads(t *testing.T) {
 			objects, _ := sessionStore(t, "k1")
 			w := harnessWriter(t, n, objects)
 			applyTurn(t, w, turnOf(newTurnID(), memory("a.md", nil, some("a"))))
+			applyTurn(t, w, turnOf(newTurnID(), memory("z.md", nil, some("written last"))))
 			before := harnessSet(t, n)
 			applyTurn(t, w, turnOf(newTurnID(), change))
 			instants, err := n.reader().HarnessInstants(t.Context(), "ana", "claude-code",

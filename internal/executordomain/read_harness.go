@@ -84,9 +84,10 @@ const (
 	harnessTurnStatement = `SELECT turn_id, authors, more_authors, outside, web FROM executor_harness_turns
 		INDEXED BY ` + harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
 
-	// harnessWrittenStatement is when each of a set's files was last written.
-	harnessWrittenStatement = `SELECT path, written_at FROM executor_harness_files INDEXED BY ` + harnessFilesKey + `
-		WHERE agent_handle = ? AND harness = ?`
+	// harnessSetVersionStatement is what a set's version is made of
+	// ([HarnessSet.Version]).
+	harnessSetVersionStatement = `SELECT count(*), coalesce(max(version), 0) FROM executor_harness_files
+		INDEXED BY ` + harnessFilesKey + ` WHERE agent_handle = ? AND harness = ?`
 
 	// harnessLeftOutsStatement is what each of a set's takes left out, the
 	// newest first, and harnessLeftOutStatement one take's, by its operation.
@@ -170,6 +171,12 @@ type HarnessSet struct {
 	Harness  string
 	Files    []HarnessFile
 	LeftOuts []HarnessLeftOut
+
+	// Version is the set the files are of, whichever node answered: how many
+	// files it holds and the last position one was written at. A write puts that
+	// past every earlier one and a delete leaves one file fewer, so two sets of
+	// one version hold the same files.
+	Version string
 }
 
 // Bytes is what the set keeps of text, as its bound counts it
@@ -240,7 +247,10 @@ func (r *Reader) HarnessSet(ctx context.Context, handle, harness string,
 	var out HarnessSet
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		var readErr error
-		out, readErr = readHarnessSet(ctx, tx, handle, harness, harnessSetStatement)
+		if out, readErr = readHarnessSet(ctx, tx, handle, harness, harnessSetStatement); readErr != nil {
+			return readErr
+		}
+		out.Version, readErr = readHarnessSetVersion(ctx, tx, handle, harness)
 		return readErr
 	})
 	if err != nil {
@@ -249,24 +259,29 @@ func (r *Reader) HarnessSet(ctx context.Context, handle, harness string,
 	return HarnessRead{Set: out, Position: answer.Position, Complete: answer.Complete}, nil
 }
 
-// HarnessInstants is when each part of a set was last changed, what a capture that
-// waited is judged by ([HarnessOverlay]). Files is each file's, by its path, Turns
-// each turn's its entries name, Lost that of each file the set lost and still keeps
-// one for, and SeatRemovedAt when the seat was last removed, zero for never.
-//
-// A READ OF ITS OWN, never a part of the set's, whose answer at its caps leaves it
-// no room; so it says when each file was written, by which a caller tells that the
-// two show one state of the set.
-type HarnessInstants struct {
-	Files         map[string]HarnessFileInstants
-	Turns, Lost   map[string]time.Time
-	SeatRemovedAt time.Time
-	Complete      bool
+// readHarnessSetVersion is a set's version in tx ([HarnessSet.Version]).
+func readHarnessSetVersion(ctx context.Context, tx *sql.Tx, handle, harness string) (string, error) {
+	var files, last int64
+	if err := tx.QueryRowContext(ctx, harnessSetVersionStatement, handle, harness).Scan(&files, &last); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d.%d", files, last), nil
 }
 
-// HarnessFileInstants is when a file was last written ([HarnessFile.WrittenAt]), and
-// the instant it was last changed as of, before that where a late capture wrote it.
-type HarnessFileInstants struct{ WrittenAt, AsOf time.Time }
+// HarnessInstants is the instant each part of a set was last changed as of, what a
+// capture that waited is judged by ([HarnessOverlay]): before it was written, where a
+// late capture wrote it. Files is each file's, by its path, Turns each turn's its
+// entries name, Lost that of each file the set lost and still keeps one for, and
+// SeatRemovedAt when the seat was last removed, zero for never.
+//
+// A READ OF ITS OWN, never a part of the set's, whose answer at its caps leaves it
+// no room; so it names the set it is of ([HarnessSet.Version]).
+type HarnessInstants struct {
+	Version            string
+	Files, Turns, Lost map[string]time.Time
+	SeatRemovedAt      time.Time
+	Complete           bool
+}
 
 // HarnessInstants reads one harness's instants of a seat in one transaction at the
 // level fresh asks for.
@@ -295,20 +310,16 @@ func readInstants(ctx context.Context, tx *sql.Tx, handle, harness string) (Harn
 	if err != nil {
 		return HarnessInstants{}, err
 	}
-	out := HarnessInstants{Files: map[string]HarnessFileInstants{}, Turns: decodedInstants(basis.turns),
+	out := HarnessInstants{Files: map[string]time.Time{}, Turns: decodedInstants(basis.turns),
 		Lost: decodedInstants(basis.lost)}
 	if out.SeatRemovedAt, err = readRemovedAt(ctx, tx, handle); err != nil {
 		return HarnessInstants{}, err
 	}
-	written, err := readHarnessInstants(ctx, tx, harnessWrittenStatement, handle, harness)
-	if err != nil {
-		return HarnessInstants{}, err
-	}
 	for _, v := range basis.versions {
-		out.Files[v.path] = HarnessFileInstants{WrittenAt: store.DecodeTime(written[v.path]),
-			AsOf: store.DecodeTime(v.asOf)}
+		out.Files[v.path] = store.DecodeTime(v.asOf)
 	}
-	return out, nil
+	out.Version, err = readHarnessSetVersion(ctx, tx, handle, harness)
+	return out, err
 }
 
 // HarnessPage is a page of a seat's harness sets, without their contents, and
@@ -345,6 +356,9 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 				return err
 			}
 			if set.LeftOuts, err = readLeftOuts(ctx, tx, handle, harness); err != nil {
+				return err
+			}
+			if set.Version, err = readHarnessSetVersion(ctx, tx, handle, harness); err != nil {
 				return err
 			}
 			if !held.TakeEncoded(set) {

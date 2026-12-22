@@ -30,10 +30,10 @@ type launchReads struct {
 func (r *launchReads) HarnessSet(_ context.Context, handle, harness string, _ statelog.Freshness) (
 	executordomain.HarnessRead, error) {
 	r.sets++
-	set := executordomain.HarnessSet{Handle: handle, Harness: harness, Files: []executordomain.HarnessFile{{Handle: handle,
-		Harness: harness, Path: "stored.md", Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
-		Digest: executorkeep.FileDigest("stored"), Size: 6, KeptBytes: 6, Inline: true, Content: "stored",
-		WrittenAt: r.writtenAt, Entries: []executordomain.HarnessEntry{{Turn: "t0"}}}}}
+	set := executordomain.HarnessSet{Handle: handle, Harness: harness, Version: r.writtenAt.String(),
+		Files: []executordomain.HarnessFile{{Handle: handle, Harness: harness, Path: "stored.md", Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
+			Digest: executorkeep.FileDigest("stored"), Size: 6, KeptBytes: 6, Inline: true, Content: "stored",
+			WrittenAt: r.writtenAt, Entries: []executordomain.HarnessEntry{{Turn: "t0"}}}}}
 	if r.sets <= r.moves {
 		r.writtenAt = r.writtenAt.Add(time.Second) // after this read, before the instants'
 	}
@@ -43,8 +43,8 @@ func (r *launchReads) HarnessSet(_ context.Context, handle, harness string, _ st
 func (r *launchReads) HarnessInstants(ctx context.Context, _, _ string, _ statelog.Freshness) (
 	executordomain.HarnessInstants, error) {
 	r.asked++
-	return executordomain.HarnessInstants{Files: map[string]executordomain.HarnessFileInstants{
-		"stored.md": {WrittenAt: r.writtenAt, AsOf: r.writtenAt}}, Turns: map[string]time.Time{"t0": r.writtenAt},
+	return executordomain.HarnessInstants{Version: r.writtenAt.String(),
+		Files: map[string]time.Time{"stored.md": r.writtenAt}, Turns: map[string]time.Time{"t0": r.writtenAt},
 		Complete: !r.partial}, errors.Join(r.unknown, ctx.Err())
 }
 

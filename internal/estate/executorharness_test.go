@@ -83,7 +83,7 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 		harnessFileAtCaps(maxPath, executorkeep.HarnessSetMaxEntries))
 
 	set := executordomain.HarnessSet{Handle: strings.Repeat("h", iam.MaxLogin),
-		Harness: strings.Repeat("c", executorkeep.HarnessMaxBytes)}
+		Harness: strings.Repeat("c", executorkeep.HarnessMaxBytes), Version: "1024.9223372036854775807"}
 	perFile := executorkeep.HarnessSetMaxEntries / executorkeep.HarnessSetMaxFiles
 	for i := range executorkeep.HarnessSetMaxFiles {
 		path := strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
@@ -114,10 +114,10 @@ func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	path := func(i int) string {
 		return strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
 	}
-	instants := executordomain.HarnessInstants{Files: map[string]executordomain.HarnessFileInstants{},
+	instants := executordomain.HarnessInstants{Files: map[string]time.Time{}, Version: "1024.9223372036854775807",
 		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, SeatRemovedAt: at, Complete: true}
 	for i := range executorkeep.HarnessSetMaxFiles {
-		instants.Files[path(i)] = executordomain.HarnessFileInstants{WrittenAt: at, AsOf: at}
+		instants.Files[path(i)] = at
 	}
 	for i := range executorkeep.HarnessSetMaxRemovals {
 		instants.Lost[path(i)] = at

@@ -538,7 +538,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 
 // harnessSetOf is one harness's set with every field set.
 func harnessSetOf(handle, harness string) executordomain.HarnessSet {
-	return executordomain.HarnessSet{Handle: handle, Harness: harness,
+	return executordomain.HarnessSet{Handle: handle, Harness: harness, Version: "1.5",
 		Files:    []executordomain.HarnessFile{harnessFileOf(handle, harness, "MEMORY.md")},
 		LeftOuts: []executordomain.HarnessLeftOut{{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}}
 }
@@ -574,9 +574,8 @@ func (l *logbook) HarnessInstants(_ context.Context, _, _ string, fresh statelog
 	executordomain.HarnessInstants, error) {
 	l.asked("harness_instants", fresh)
 	at := time.Unix(1_700_000_000, 0).UTC()
-	return executordomain.HarnessInstants{Files: map[string]executordomain.HarnessFileInstants{
-		"MEMORY.md": {WrittenAt: at, AsOf: at.Add(-time.Hour)}}, Turns: map[string]time.Time{endedTurn: at},
-		Lost: map[string]time.Time{"gone.md": at}, SeatRemovedAt: at, Complete: true}, nil
+	return executordomain.HarnessInstants{Version: "1.5", Files: map[string]time.Time{"MEMORY.md": at},
+		Turns: map[string]time.Time{endedTurn: at}, Lost: map[string]time.Time{"gone.md": at}, SeatRemovedAt: at, Complete: true}, nil
 }
 
 func (l *logbook) HarnessSets(_ context.Context, handle, after string,
@@ -791,7 +790,6 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("harness instants = (%+v, %v)", instants, err)
 	}
 	whole(t, "a harness set's instants", instants)
-	whole(t, "a harness file's instants", instants.Files["MEMORY.md"])
 	hereInstants, err := here.HarnessInstants(ctx, "swe", "claude-code", linearizable)
 	sameHere(t, "harness instants", instants, hereInstants, err)
 
