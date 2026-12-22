@@ -58,7 +58,10 @@ export interface AdvisorFix {
   url?: string;
   /** The dashboard page an `open_page` fix is taken on (`ADVISOR_PAGES`). */
   page?: AdvisorPage | (string & {});
-  /** What that page opens on: an item's key, a seat's handle. */
+  /**
+   * What that page opens on: an item's key, a seat's handle. On a bug the engine
+   * found in itself, the fingerprint its record is under (`issue_reports`).
+   */
   target?: string;
   /** The question an `ask_crewlet` fix asks Ask Crewlet. */
   prompt?: string;

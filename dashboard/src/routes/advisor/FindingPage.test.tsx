@@ -17,6 +17,7 @@ import type {
   AdvisorStep,
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
+import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
 
 const NOW = Date.now();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -79,7 +80,12 @@ const json = (body: unknown, status = 200) =>
 const asked: string[] = [];
 
 /** What the engine answers over the socket now: a test changes it as a later check would, or has it refuse. */
-let engine: { finding: AdvisorFindingDetail; steps: AdvisorSteps; refuses?: string };
+let engine: {
+  finding: AdvisorFindingDetail;
+  steps: AdvisorSteps;
+  reports?: IssueReportsAnswer;
+  refuses?: string;
+};
 
 /** The engine: the finding and its steps over the socket, each decision answered with `answered`, every request recorded. */
 function mount(
@@ -109,7 +115,9 @@ function mount(
         ? engine.finding
         : name === "advisor_finding_steps"
           ? engine.steps
-          : {},
+          : name === "issue_reports"
+            ? engine.reports
+            : {},
     );
   };
   const control: AssistantControl = {
@@ -488,6 +496,118 @@ test("a finding whose steps have left the event log says why it has no draft", a
   });
   expect(await screen.findByText("node-b")).toBeDefined();
   expect(screen.queryByRole("region", { name: "The draft issue" })).toBeNull();
+});
+
+const PANICKED = "ab".repeat(32);
+
+/** The page of a bug the engine found in itself, whose record is `row` beside another bug's. */
+function mountDefect(
+  row: Partial<IssueReportRow> | null,
+  inert: IssueReportsAnswer["inert"] = "",
+): void {
+  const record = (fingerprint: string, site: string): IssueReportRow => ({
+    class: "engine.panicked",
+    title: "The engine panicked",
+    fingerprint,
+    first_at: ago(60),
+    last_at: ago(60),
+    status: "unsent",
+    issue: "",
+    payload: { class: "engine.panicked", fingerprint, site },
+  });
+  const held = row?.status === "held";
+  mount(
+    detail({
+      class: "engine.defect",
+      title: "Crewlet hit a bug in its own code.",
+      fix: {
+        kind: held ? "external_step" : "draft_issue",
+        sentence: "Tell the Crewlet team.",
+        options: [],
+        target: PANICKED,
+      },
+    }),
+  );
+  engine.reports = {
+    enabled: false,
+    inert,
+    relay: "https://reports.crewlet.com/v1/reports",
+    previews: [],
+    reports: [
+      record("cd".repeat(32), "internal/other.place"),
+      ...(row ? [{ ...record(PANICKED, "internal/tools.call"), ...row }] : []),
+    ],
+  };
+}
+
+// A BUG THE ENGINE FOUND IN ITSELF IS DRAFTED FROM ITS OWN RECORD, the one the finding
+// names, with a look for whoever reported it already first.
+//
+// Mutations, each red: draft the first record there is; leave out where to look.
+test("a bug the engine found is drafted from the record the finding names", async () => {
+  mountDefect({});
+  const found = await screen.findByRole("textbox", { name: "Title" });
+  expect((found as HTMLInputElement).value).toBe("The engine panicked: internal/tools.call");
+  expect(description().value).toContain(PANICKED);
+  expect(description().value).not.toContain("internal/other.place");
+  expect(
+    screen.getByRole("link", { name: /See whether somebody has reported it/ }).getAttribute("href"),
+  ).toContain(PANICKED);
+  expect(screen.queryByText(/change of your own/)).toBeNull();
+  expect(asked).not.toContain("advisor_finding_steps");
+});
+
+// A DEVELOPMENT BUILD'S BUG IS OFTEN ITS DEVELOPER'S, which an issue on the project's
+// tracker would be about code nobody else has.
+//
+// Mutation: say nothing of the build.
+test("a build that isn't an official one says to look at one's own changes first", async () => {
+  mountDefect({}, "modified");
+  expect(await screen.findByText(/isn't in a change of your own/)).toBeDefined();
+});
+
+// A CRASH SOMEBODY OUTSIDE COULD CAUSE IS NEVER DRAFTED AS AN ISSUE: a public one
+// would show how to stop every engine.
+//
+// Mutation: draft it like any other.
+test("a crash kept private offers the private report and no issue", async () => {
+  mountDefect({ status: "held" });
+  expect(await screen.findByText("This crash wasn't sent")).toBeDefined();
+  expect(screen.getByRole("button", { name: /copy the report/i })).toBeDefined();
+  expect(
+    screen.getByRole("link", { name: /report privately on github/i }).getAttribute("href"),
+  ).toBe("https://github.com/crewlet/crewlet/security/advisories/new");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("link", { name: /Open on GitHub/ })).toBeNull();
+});
+
+// WHAT THE ENGINE HAS REPORTED ITSELF IS NOT REPORTED AGAIN, and a record that is gone
+// is said to be.
+//
+// Mutations, each red: draft it all the same; draw an empty section for no record.
+test("a bug the engine reported itself says where, and one with no record says so", async () => {
+  mountDefect({ status: "duplicate", issue: "https://github.com/crewlet/crewlet/issues/42" });
+  expect((await screen.findByRole("link", { name: /issue #42/ })).getAttribute("href")).toBe(
+    "https://github.com/crewlet/crewlet/issues/42",
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  cleanup();
+  mountDefect(null);
+  expect(await screen.findByText(/no longer has its record of this bug/)).toBeDefined();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+// WHAT SOMEBODY WROTE STAYS though the engine has sent a report of its own since.
+//
+// Mutation: draw no draft of a bug the engine reported.
+test("a draft somebody wrote stays once the engine has reported the bug itself", async () => {
+  mountDefect({});
+  await screen.findByRole("textbox", { name: "Title" });
+  fireEvent.change(description(), { target: { value: "Mine." } });
+  cleanup();
+  mountDefect({ status: "filed", issue: "https://github.com/crewlet/crewlet/issues/42" });
+  expect(await screen.findByRole("link", { name: /issue #42/ })).toBeDefined();
+  expect(description().value).toBe("Mine.");
 });
 
 // ONLY A STEP'S FINDING ASKS FOR STEPS. Mutation: ask for every class.
