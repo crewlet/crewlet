@@ -248,8 +248,11 @@ type boxLoser interface {
 // Activated is the activation instant of the revision the cell serves
 // ([coord.ActivationAt], ordered as the activations are), which a record's
 // setup key is compared under; zero for a company no activation named.
+// TakeRecords is KeptRecords for a launch that takes a box: List and Take ask
+// again while the cell's API does not answer, within the take's own bound.
 type selfRecording interface {
 	KeptRecords() KeptBoxes
+	TakeRecords() KeptBoxes
 	KeptLoss(ctx context.Context, turn string) (executorkeep.BoxLoss, error)
 	Activated() time.Time
 }
@@ -893,8 +896,9 @@ func (c *Coordinator) meterKept(ctx context.Context) {
 // took it, else why not; sealed is the sealed box it was restored from, which
 // the launch releases once the box is its row's ([Coordinator.Launch]).
 type keptTake struct {
-	// err ends the launch: its box was not let go in time, or its seat moved
-	// while it waited ([launchHolds.wait]).
+	// err ends the launch: its box was not let go in time, its seat moved while
+	// it waited ([launchHolds.wait]), or a cell keeping its own records did not
+	// say whether the box is there for it ([unasked]).
 	err     error
 	box     Sandbox
 	runner  Runner
@@ -973,7 +977,17 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if own != nil && opened.Base.Session.KeptOn != "" {
 		store, own = m.KeptBoxes(), nil // KEPT ON A NODE'S DISK, so not in this cell
 	}
+	if own != nil {
+		store = own.TakeRecords()
+	}
 	records, err := store.List(ctx)
+	if own != nil && unasked(ctx, err) {
+		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
+		// home, which no later turn then continues in.
+		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
+			"detail", "the launch ends, and a later one looks for the home again")
+		return keptTake{err: fmt.Errorf("sandbox: looking for the home the conversation's last turn left: %w", err)}
+	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
 			"detail", "the launch starts in a new box")
@@ -1055,6 +1069,10 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
 	switch {
+	case own != nil && unasked(ctx, err):
+		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", err.Error(), "detail", "the launch ends, and a later one takes the home")
+		return keptTake{err: fmt.Errorf("sandbox: taking the home the conversation's last turn left: %w", err)}
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error())
@@ -1111,6 +1129,13 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	_, homeOnly := keeper.(homeKeeper)
 	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, reverted: reverted,
 		homeOnly: homeOnly}
+}
+
+// unasked reports whether err, of a step of a take, is no answer: its cell did
+// not give one, or the launch's own context ended first. A refusal is one.
+func unasked(ctx context.Context, err error) bool {
+	why, _ := WhyOf(err)
+	return err != nil && (ctx.Err() != nil || why == WhyProviderUnavailable)
 }
 
 // unrecorded is why this node holds no record of a box the end of a turn, at
@@ -1235,7 +1260,9 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 // waiting, and what its scan removed. keptOn is the node turn's end named as
 // keeping it, "" for none: one kept on a node is on that node's disk, so no
 // cell keeping its own records ([selfRecording]) is asked for it, nor fails the
-// read. A box such a cell let go is answered gone, by why.
+// read. A box such a cell let go is answered gone, by why. It is asked again
+// while its API does not answer, as the take is: a launch with no lead for a box
+// takes none.
 func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string) (KeptBox, bool, error) {
 	r, found, err := c.keptOf(ctx, turn)
 	m := c.mgr()
@@ -1247,7 +1274,7 @@ func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string) (KeptB
 		if !ok {
 			continue
 		}
-		if r, found, err := recordOf(ctx, own.KeptRecords(), turn); err != nil || found {
+		if r, found, err := recordOf(ctx, own.TakeRecords(), turn); err != nil || found {
 			return r, found, err
 		}
 		loss, err := own.KeptLoss(ctx, turn)

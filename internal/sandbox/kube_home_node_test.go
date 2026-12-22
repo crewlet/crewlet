@@ -39,6 +39,8 @@ type hookedHomes struct {
 
 func (h hookedHomes) KeptRecords() KeptBoxes { return hookedRecords{h.KubeHomes.KeptRecords(), h.node} }
 
+func (h hookedHomes) TakeRecords() KeptBoxes { return hookedRecords{h.KubeHomes.TakeRecords(), h.node} }
+
 type hookedRecords struct {
 	KeptBoxes
 	node *KeptHomesNode
@@ -217,6 +219,24 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 	executorkeep.BoxLoss, string) {
 
 	t.Helper()
+	before := len(n.meter.said())
+	_, reason, err := n.TakeUnder(t.Context(), base, turn, spec, setup...)
+	if err != nil {
+		t.Fatalf("the take ended its launch: %v", err)
+	}
+	counted := n.meter.said()[before:]
+	if len(counted) != 1 {
+		t.Fatalf("the launch's box was counted %v, want once", counted)
+	}
+	return reason, counted[0]
+}
+
+// TakeUnder is [KeptHomesNode.Take] under ctx: whether the launch has the home,
+// why it starts in a new box where it goes on without it, and the error it ends
+// with where it does not go on.
+func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec Spec, setup ...SetupStep) (
+	bool, executorkeep.BoxLoss, error) {
+
 	req := launchReq(turn)
 	req.Spec, req.Setup = spec, setup
 	req.Spec.Harness = "claude-code"
@@ -228,13 +248,8 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 	}
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
-	before := len(n.meter.said())
-	took := n.rig.coordinator.takeKept(t.Context(), n.manager, req, opened)
-	counted := n.meter.said()[before:]
-	if len(counted) != 1 {
-		t.Fatalf("the launch's box was counted %v, want once", counted)
-	}
-	return took.reason, counted[0]
+	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
+	return took.box != nil, took.reason, took.err
 }
 
 // Left is what a launch's lead reads of the home base left.
