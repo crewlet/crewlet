@@ -138,6 +138,12 @@ check "git does not know the published commit" yes "git does not know"
 reset
 printf 'b%.0s' {1..40} >"$work/revision"
 check "git does not know the image's commit" yes "git does not know"
+reset
+tree="$(git rev-parse "$code^{tree}")"
+tree=".git/objects/${tree:0:2}/${tree:2}"
+mv "$tree" "$work/tree"
+check "git cannot compare the two commits" fail "git diff exited"
+mv "$work/tree" "$tree"
 
 reset
 : >"$work/no-image"
@@ -148,4 +154,7 @@ check "the image names no commit" fail "names no commit"
 reset
 echo "x" >"$work/pages/Not A Page"
 check "the image lists what is no page" fail "no page's name"
+reset
+mkdir "$work/pages/broken" # listed, and the stand-in cannot print it
+check "a page cannot be printed" fail "pages/broken"
 exit "$failed"

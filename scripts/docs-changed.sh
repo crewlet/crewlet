@@ -14,6 +14,10 @@
 # Compared with what is PUBLISHED, never with the commit before: a site build
 # that failed or was superseded is then asked for again by the next image.
 #
+# One `no` is wrong: while the site still builds a docs change, an image that
+# reverts it is compared with the build before and matches. The reverted text then
+# stays up until the next image is compared.
+#
 # DOCS_PUBLISHED names another record; the suite's (docs-changed_test.sh).
 set -euo pipefail
 
