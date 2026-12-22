@@ -1008,8 +1008,7 @@ func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 // TestAReanchorShowsEveryLogThatLostRecords: the other nodes replace their whole
 // database with the one the first reanchor runs on, so the prompt shows how far each
 // node reaches on every log that lost records before it offers the command, and says
-// so when it couldn't. A node on another generation or evicted is no candidate, a
-// compacted log is each node's own, and a log nobody is past is left out.
+// so when it couldn't.
 func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	t.Parallel()
 	node := newFakeCapacityNode(t)
@@ -1026,42 +1025,26 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 		!strings.Contains(said, "-confirm 2031-04-02T03:00:00Z") {
 		t.Fatalf("with the report unread the prompt says:\n%s", said)
 	}
-	zero := uint64(0)
-	at := func(seq uint64, state statelog.GenerationState, diverged bool) statelog.NodeDomainReport {
-		return statelog.NodeDomainReport{Seq: seq, GenerationState: state, Lag: &zero, LogDiverged: diverged}
-	}
-	const now = statelog.GenerationCurrent
-	node.report = &statelog.Report{
-		Domains: []statelog.DomainReport{
-			{Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", LastSeq: 100, Replay: statelog.ReplayStrict},
-			{Domain: "pages", Stream: "CREWLET_PAGES_LOG", LastSeq: 200, Replay: statelog.ReplayStrict},
-			{Domain: "chat", Stream: "CREWLET_QUIET", LastSeq: 300, Replay: statelog.ReplayStrict},
-			{Domain: "vectors", Stream: "CREWLET_COMPACTED", LastSeq: 5, Replay: statelog.ReplayCompacted},
-		},
-		Nodes: []statelog.NodeReport{
-			{NodeID: "node-a", Live: true, Domains: map[string]statelog.NodeDomainReport{
-				"tracker": at(107, now, false), "pages": at(200, now, false), "chat": at(300, now, false),
-				"vectors": at(9, now, false)}},
-			{NodeID: "node-b", Domains: map[string]statelog.NodeDomainReport{
-				"tracker": at(100, now, false), "pages": at(199, now, true), "chat": at(290, now, false)}},
-			{NodeID: "node-left", Domains: map[string]statelog.NodeDomainReport{
-				"tracker": at(900, statelog.GenerationLeft, false), "chat": at(900, statelog.GenerationLeft, false)}},
-			{NodeID: "node-gone", Evicted: &statelog.EvictionReport{}, Domains: map[string]statelog.NodeDomainReport{
-				"chat": at(901, now, false)}},
-		},
-	}
+	node.report = &statelog.Report{Domains: []statelog.DomainReport{
+		{Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", LastSeq: 100, LostRecords: []statelog.RowsReach{
+			{NodeID: "node-a", Seq: 107, Rows: statelog.RowsPastEnd, Furthest: true},
+			{NodeID: "node-b", Seq: 99, Rows: statelog.RowsWithin}}},
+		{Domain: "pages", Stream: "CREWLET_PAGES_LOG", LastSeq: 200, LostRecords: []statelog.RowsReach{
+			{NodeID: "node-b", Seq: 198, Rows: statelog.RowsOtherHistory, Furthest: true}}},
+		{Domain: "iam", Stream: "CREWLET_IAM_LOG", LastSeq: 5, LostRecords: []statelog.RowsReach{
+			{NodeID: "node-c", Seq: 3, Rows: statelog.RowsOtherStream, Furthest: true}}},
+		{Domain: "chat", Stream: "CREWLET_QUIET", LastSeq: 300},
+	}}
 	said := prompt()
 	block, rest, _ := strings.Cut(said, "Re-anchor all of them on one node.")
-	for _, want := range []string{"LOGS THAT LOST RECORDS", "past its end", "another history", "within the log",
-		"107", "199", "CREWLET_PAGES_LOG"} {
+	for _, want := range []string{"LOGS THAT LOST RECORDS", "past its end, the furthest", "another history",
+		"within the log\n", "of the deleted stream", "107", "198", "CREWLET_PAGES_LOG"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the prompt never shows %q:\n%s", want, said)
 		}
 	}
-	for _, not := range []string{"CREWLET_QUIET", "CREWLET_COMPACTED", "node-left", "node-gone"} {
-		if strings.Contains(block, not) {
-			t.Errorf("the prompt shows %q, which is no choice:\n%s", not, said)
-		}
+	if strings.Contains(block, "CREWLET_QUIET") {
+		t.Errorf("the prompt shows a log that lost nothing:\n%s", said)
 	}
 	if !strings.Contains(rest, "-confirm 2031-04-02T03:00:00Z") {
 		t.Errorf("the command isn't offered after the logs:\n%s", said)

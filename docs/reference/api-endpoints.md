@@ -6168,6 +6168,13 @@ domain's reads and refuses its writes: `code` `log_truncated`, with `detail`
 naming the peer whose rows hold records the log lost. Both are the answering
 node's own facts, like the replica block.
 
+**`lost_records`** is present while the answering node finds that the log lost
+records some node's rows hold, as after a broker restored from an older copy, on
+a log that claims identity. It lists each node that counts for the choice of
+where to re-anchor: `node_id`, `seq` (its position), `rows` (`within` the log,
+`past_end`, `other_history` or `other_stream`) and `furthest`, true for the one
+whose rows reach furthest of those the log lost.
+
 Each node's per-domain row carries **`generation_state`**: `current`, `left`
 (a generation the log has since left), `ahead` (one above the answering node's)
 or `unknown` (a domain the answering node does not run). `lag` is present only

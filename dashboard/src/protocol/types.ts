@@ -191,6 +191,7 @@ import type { AssistantInstructions } from "../contract/instructions.ts";
 import type {
   RetentionGenerationState,
   RetentionIdentityCause,
+  RetentionRowsStanding,
   RetentionTermName,
   RetentionTrimFloorState,
 } from "../contract/retention.ts";
@@ -2670,6 +2671,9 @@ export interface RetentionDomain {
   /** Why it refuses this domain's WRITES while serving its reads — a peer's
    *  rows hold records the log lost (`log_truncated`). */
   writes_refused?: RetentionRefusal;
+  /** While the answering node finds that the log lost records some node's rows
+   *  hold: how far each node's rows reach on it. ABSENT otherwise. */
+  lost_records?: RetentionRowsReach[];
   /** The sentence a blocked trim leads with. */
   prose?: string;
   /** The snapshot loop's OWN skip reason — a different problem from a blocked
@@ -2691,6 +2695,16 @@ export interface RetentionDomain {
    * `backup_age` names, per log.
    */
   backup_at?: string;
+}
+
+/** How far one node's rows reach on a log that lost records. */
+export interface RetentionRowsReach {
+  node_id: string;
+  seq: number;
+  /** Kept open, so a standing a newer node names is shown rather than dropped. */
+  rows: RetentionRowsStanding | (string & {});
+  /** The one that reaches furthest of those holding what the log lost. */
+  furthest: boolean;
 }
 
 /** Why the answering node refuses a domain. */

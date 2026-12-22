@@ -23,6 +23,7 @@ func TestTheDashboardKnowsEveryRetentionReportState(t *testing.T) {
 		{"RetentionTrimFloorState", stringsOf(statelog.TrimFloorStates())},
 		{"RetentionGenerationState", stringsOf(statelog.GenerationStates())},
 		{"RetentionIdentityCause", stringsOf(statelog.IdentityCauses())},
+		{"RetentionRowsStanding", stringsOf(statelog.RowsStandings())},
 		{"RetentionTermName", stringsOf(statelog.TermNames)},
 	} {
 		client, err := clientsource.Union(clientsource.Tree(t), gate.declaration)

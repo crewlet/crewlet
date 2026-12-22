@@ -204,6 +204,11 @@ type DomainReport struct {
 	NotReady      *DomainRefusal `json:"not_ready,omitempty"`
 	WritesRefused *DomainRefusal `json:"writes_refused,omitempty"`
 
+	// LostRecords is, while this node finds that the log lost records some node's
+	// rows hold, how far each node's rows reach on it, for choosing the one node
+	// every such log is re-anchored on ([RowsReach]); absent otherwise.
+	LostRecords []RowsReach `json:"lost_records,omitempty"`
+
 	// Prose is the sentence a blocked trim leads with: the answer to the
 	// question this command is run for.
 	Prose string `json:"prose,omitempty"`
@@ -821,6 +826,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 		SnapshotBlockedBy:   d.SnapshotSkip,
 		NotReady:            d.NotReady,
 		WritesRefused:       d.WritesRefused,
+		LostRecords:         in.lostRecords(d),
 		EvictionsUnreadable: d.EvictionsUnreadable,
 		BackupAt:            d.BackupAt.UTC(),
 		// Never null, though a domain with no conclusion has no terms

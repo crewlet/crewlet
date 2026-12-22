@@ -185,6 +185,14 @@ type retentionDomain struct {
 	NotReady      *retentionRefusal `json:"not_ready"`
 	WritesRefused *retentionRefusal `json:"writes_refused"`
 
+	// LostRecords is how far each node's rows reach on a log that lost records.
+	LostRecords []struct {
+		NodeID   string `json:"node_id"`
+		Seq      uint64 `json:"seq"`
+		Rows     string `json:"rows"`
+		Furthest bool   `json:"furthest"`
+	} `json:"lost_records"`
+
 	// EvictionsUnreadable says the answering node could not read this
 	// log's evictions, so the node block's EVICTED column is not an answer
 	// for it — see [statelog.DomainReport.EvictionsUnreadable].
@@ -543,58 +551,50 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 	}
 }
 
-// retentionLostTails prints every log that some node's rows are past, or hold
-// another history than, with how far each node's rows reach: which node to
-// re-anchor on is one choice for all of them, since the others adopt its database
-// whole. Nothing where there is none.
-//
-// A COMPACTED LOG IS LEFT OUT: each node re-anchors its own copy of it.
+// retentionLostTails prints every log that lost records some node's rows hold, with
+// how far each node's rows reach: which node to re-anchor on is one choice for all of
+// them, since the others adopt its database whole. The node judges it
+// ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
+// is none.
 func retentionLostTails(w io.Writer, report retentionReport, only string) {
 	headed := false
 	for _, d := range report.Domains {
-		if (only != "" && d.Domain != only) || d.Replay == string(statelog.ReplayCompacted) {
-			continue
-		}
-		type reach struct {
-			node  retentionNode
-			seat  retentionNodeSeat
-			state string
-		}
-		var nodes []reach
-		lost := false
-		for _, n := range report.Nodes {
-			seat, runs := n.Domains[d.Domain]
-			if !runs || n.Evicted != nil || seat.GenerationState != string(statelog.GenerationCurrent) {
-				continue
-			}
-			at := reach{node: n, seat: seat, state: "within the log"}
-			switch {
-			case seat.LogDiverged:
-				at.state, lost = "another history", true
-			case seat.Lag != nil && seat.Seq > d.LastSeq:
-				at.state, lost = "past its end", true
-			}
-			nodes = append(nodes, at)
-		}
-		if !lost {
+		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
 			continue
 		}
 		if !headed {
-			fmt.Fprintln(w, "\nLOGS THAT LOST RECORDS\tENDS AT\tNODE\tROWS REACH\tROWS ARE\tLIVE\tAT")
+			fmt.Fprintln(w, "\nLOGS THAT LOST RECORDS\tENDS AT\tNODE\tROWS REACH\tROWS ARE")
 			headed = true
 		}
-		for i, at := range nodes {
-			stream, last := d.Stream, strconv.FormatUint(d.LastSeq, 10)
-			if i > 0 {
-				stream, last = "", ""
+		stream, last := d.Stream, strconv.FormatUint(d.LastSeq, 10)
+		for _, at := range d.LostRecords {
+			said := rowsStandingText(at.Rows)
+			if at.Furthest {
+				said += ", the furthest"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", stream, last, at.node.NodeID, at.seat.Seq,
-				at.state, yesNo(at.node.Live), noteOrStamp(at.node))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
+			stream, last = "", ""
 		}
 	}
 	if headed {
 		fmt.Fprintln(w, "Re-anchor all of them on one node. The others replace their whole database with its.")
 	}
+}
+
+// rowsStandingText is a [statelog.RowsStanding] in words, and one this build
+// doesn't know as the node sent it.
+func rowsStandingText(rows string) string {
+	switch statelog.RowsStanding(rows) {
+	case statelog.RowsWithin:
+		return "within the log"
+	case statelog.RowsPastEnd:
+		return "past its end"
+	case statelog.RowsOtherHistory:
+		return "another history"
+	case statelog.RowsOtherStream:
+		return "of the deleted stream"
+	}
+	return rows
 }
 
 // retentionNodes prints the fleet's own rows.
