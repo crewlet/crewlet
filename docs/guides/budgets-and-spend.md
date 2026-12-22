@@ -212,7 +212,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Antigravity CLI | its stream, a reply cut off part-way; **words** of its own log, the rest | 1.5.30 |
 | Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone. Known gap: on any other release, a lost request of a hook of type `prompt` or `agent` in the box's own settings is not marked where it ran on the run's own model, as a `prompt` one does by default | 2.1.310, 2.1.322, 2.1.330 |
 | Codex | **words** of its stream and of its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
-| Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.114 |
+| Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.129 |
 | Grok Build | **words** of its daemon logs | 2.0.15 |
 | Hermes Agent | **words** of its own warnings, through the run's plugin | 0.23.3 |
 | Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
@@ -229,7 +229,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 
 ### Requests still unanswered when a run ended
 
-A run stopped while a model request is out, its own or a subagent's, is charged every request its records show answered and marked `run interrupted while it worked`, or `sub-agent cut while working` where a subagent was at work then: cut, or unknown where none was answered. Its charge is a lower bound: the vendor may bill what it had made of a request out, which no harness states, and an answer that came as the run was stopped may be in no record. A Claude Code run whose workflow agents the engine ended at its cap recorded 15,510 of the 16,521 input tokens answered (measured on 2.1.330), a Copilot one, ended at a cap of 6 with four agents at work, 22,036 of 24,078 (on 1.0.114). A run stopped **inside a tool call**, its own or a subagent's, with no other request out, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too, where its main agent stopped a subagent whose request was out.
+A run stopped while a model request is out, its own or a subagent's, is charged every request its records show answered and marked `run interrupted while it worked`, or `sub-agent cut while working` where a subagent was at work then: cut, or unknown where none was answered. Its charge is a lower bound: the vendor may bill what it had made of a request out, which no harness states, and an answer that came as the run was stopped may be in no record. A Claude Code run whose workflow agents the engine ended at its cap recorded 15,510 of the 16,521 input tokens answered (measured on 2.1.330), a Copilot one, ended at a cap of 6 with four agents at work, 23,055 of 25,105 (on 1.0.129). A run stopped **inside a tool call**, its own or a subagent's, with no other request out, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too, where its main agent stopped a subagent whose request was out.
 
 | Harness | What says a request was out |
 |---|---|
@@ -243,7 +243,7 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 | Muse Code | its session's `session.jsonl` and each subagent's: a trace or an attempt with no `model_completed` |
 | OpenCode | its server's message list: a stopped session's newest request states no tokens |
 | Pi | its stream: a turn or a compaction begun with no message after it |
-| Qwen Code | its stream, and its chat file for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled` |
+| Qwen Code | its stream, and its chat file for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled`; its memory's extraction, dream and skill review are waited for past the turn, up to 450 seconds, or twice the box's `memory.agentTimeoutMinutes` and 30 seconds where it is set (0: no limit but the run's own end), and one still working then is marked so |
 
 ### Side requests given up
 

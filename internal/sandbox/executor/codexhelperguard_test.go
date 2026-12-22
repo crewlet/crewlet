@@ -88,9 +88,12 @@ exit 0
 				// that exits at once stays a zombie, as under a run's `wait`; busybox
 				// gives up the FIFO's open when the helper's SIGCHLD interrupts it,
 				// so the read is tried again. Its `end` stands in for the run's,
-				// recording what the guard stopped; its trace is the failure's account.
+				// recording what the guard stopped, each record renamed into place so
+				// that one the case finds is whole; its trace is the failure's account.
+				stopped, next := q(rec("stopped")), q(rec("stopped.next"))
 				script := sh.prelude + "exec 2>> " + q(rec("trace")) + "; set -x\n" + executor.GoneFunction +
-					`end() { echo "$*" >> ` + q(rec("stopped")) + `; kill "$1" 2> /dev/null; }` + "\n" + server + "\necho \"$apid\" > " + q(rec("apid")) + "\n" +
+					`end() { { cat ` + stopped + ` 2> /dev/null; echo "$*"; } > ` + next + `; mv -f ` + next + ` ` + stopped +
+					`; kill "$1" 2> /dev/null; }` + "\n" + server + "\necho \"$apid\" > " + q(rec("apid")) + "\n" +
 					executor.CodexStartHelper(sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 5}}, p) +
 					"until read -r _ < " + q(release) + " 2> /dev/null; do [ -p " + q(release) + " ] || exit 1; done\n" +
 					"kill \"$apid\" 2> /dev/null\nexit 0\n"

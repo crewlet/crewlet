@@ -19,9 +19,9 @@ message or thread instead, leave the full context in your message, and end
 your turn — they reply asynchronously.
 
 **If your manager cannot join** (busy, paused, out of budget), send them a
-direct message with your half of the review, say the 1:1 is open to a meet,
-and end your turn. A manager who reads that calls the meet before answering
-in writing.
+direct message with your half of the review and end your turn. A manager who
+reads it weighs, as before any written answer, whether settling it will take
+more than one round trip, and calls you into a meet where it will.
 
 **A meet is short.** It carries at most 16 messages and closes after an hour
 without one. So put the whole of your half in your first message, keep the

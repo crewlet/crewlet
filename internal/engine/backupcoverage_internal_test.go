@@ -156,3 +156,21 @@ func TestABackupOfLogsNobodyWroteRestoresWhole(t *testing.T) {
 		}
 	}
 }
+
+// THE BACKUP SERVICE HEARS ITS ENGINE'S TEARDOWN, and not before it: a backup
+// asked for or running during a drain finishes. Mutation, red: wire nothing.
+func TestTheBackupServiceHearsTheTeardown(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	opts, err := e.BackupOptions()
+	if err != nil {
+		t.Fatalf("e.BackupOptions(): %v", err)
+	}
+	if err := opts.Closing(); err != nil {
+		t.Fatalf("a running engine's backups are told it is stopping: %v", err)
+	}
+	e.Stop(context.WithoutCancel(t.Context()))
+	if err := opts.Closing(); err == nil {
+		t.Error("a stopped engine's backups may still begin a copy")
+	}
+}

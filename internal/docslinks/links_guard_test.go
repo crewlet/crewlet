@@ -372,6 +372,11 @@ func TestDocumentationLinksNameAPublishedPath(t *testing.T) {
 // the site builds besides its own home.
 var versioned = regexp.MustCompile(`^/(engine|operator)/(latest|next|v[0-9]+\.[0-9]+)/(.*)$`)
 
+// publishedRecord is the file the site writes beside a version's pages, naming
+// the commit and the generated pages it was built from (scripts/docs-changed.sh
+// reads main's), so no file here is its source.
+const publishedRecord = "reference.json"
+
 // apiReference is where the site publishes the API reference, unversioned.
 const apiReference = "/api/"
 
@@ -398,6 +403,9 @@ func unpublished(root, path string) string {
 	product, version, rest := parts[1], parts[2], parts[3]
 	if product != "engine" || strings.HasPrefix(version, "v") {
 		return "" // a tree that is not this one
+	}
+	if rest == publishedRecord {
+		return ""
 	}
 
 	for _, tree := range rawTrees {
@@ -454,6 +462,7 @@ func TestUnpublishedKnowsWhatTheSiteBuilds(t *testing.T) {
 		{"/engine/latest/schema/company.schema.json", true},
 		{"/engine/next/schema/bootstrap.schema.json", true},
 		{"/engine/latest/skills/company-architect/SKILL.md", true},
+		{"/engine/next/reference.json", true},
 		{"/engine/v0.2/concepts/anything/", true},
 		{"/operator/latest/anything/", true},
 		{"/operator/next/", true},
@@ -471,6 +480,7 @@ func TestUnpublishedKnowsWhatTheSiteBuilds(t *testing.T) {
 		{"/api", false},
 		{"/apis/", false},
 		{"/engine/latest/concepts/no-such-page/", false},
+		{"/engine/next/concepts/reference.json", false},
 		{"/engine/latest/schema/no-such.schema.json", false},
 		{"/engine/latest/schema/", false},
 		{"/engine/latest/skills/no-such/SKILL.md", false},

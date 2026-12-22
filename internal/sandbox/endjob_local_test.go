@@ -91,10 +91,11 @@ func unsignalled(t *testing.T, pid int, heard, what string) {
 // and a direct job runs as the engine's user, so it could name any of that
 // user's processes. The request reaches only a member of the job's recorded
 // group; a process outside it, a pid below 2 and a handle the box's record
-// does not name are [ErrNotJobProcess] and sent nothing.
+// does not name are [ErrNotJobProcess] and sent nothing. No handle (a start
+// that failed once its job began answered none) names the group recorded.
 //
-// Mutation: signal the pid as it was read, past the group check, and the
-// stranger's trap writes its file.
+// Mutations, each red: signal the pid as it was read, past the group check,
+// and the stranger's trap writes its file; refuse a request naming no handle.
 func TestADirectBoxEndsOnlyAProcessOfItsJob(t *testing.T) {
 	t.Parallel()
 	local := newDirect(t)
@@ -118,10 +119,14 @@ func TestADirectBoxEndsOnlyAProcessOfItsJob(t *testing.T) {
 		t.Fatalf("an end request for a job the box's record does not name was answered %v, "+
 			"want ErrNotJobProcess", err)
 	}
+	if err := box.EndJob(t.Context(), "", stranger); !errors.Is(err, ErrNotJobProcess) {
+		t.Fatalf("an end request naming no handle, to a process outside the job, was answered %v, "+
+			"want ErrNotJobProcess", err)
+	}
 	unsignalled(t, script, heard, "the script was signalled for a job the record does not name")
 
-	if err := box.EndJob(t.Context(), handle, script); err != nil {
-		t.Fatalf("EndJob of the job's own script: %v", err)
+	if err := box.EndJob(t.Context(), "", script); err != nil {
+		t.Fatalf("EndJob of the job's own script, naming no handle: %v", err)
 	}
 	waitFor(t, 5*time.Second, func() bool {
 		_, err := os.Stat(heard)
@@ -376,7 +381,8 @@ func TestABoxSharingTheHostsProcessesKillsItsJobsGroupAlone(t *testing.T) {
 	if strings.Contains(rig.logged(), "kill -USR1 1 ") {
 		t.Fatalf("pid 1 was sent the end request:\n%s", rig.logged())
 	}
-	if err := rig.box.EndJob(t.Context(), handle, script); err != nil {
+	// NAMING NO HANDLE, as a start that failed once its job began does.
+	if err := rig.box.EndJob(t.Context(), "", script); err != nil {
 		t.Fatalf("EndJob of the job's script: %v", err)
 	}
 	waitFor(t, 5*time.Second, func() bool {

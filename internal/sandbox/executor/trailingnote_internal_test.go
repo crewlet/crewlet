@@ -53,7 +53,7 @@ func QwenTrailingNoteHeld(t *testing.T) bool {
 	return slices.Contains(held, "i-1")
 }
 
-// CopilotTrailingNoteHeld is whether a note 1.0.114 recorded before the
+// CopilotTrailingNoteHeld is whether a note 1.0.129 recorded before the
 // process was killed, before its request answered (killed-in-gap), is held.
 func CopilotTrailingNoteHeld(t *testing.T) bool {
 	held, err := copilotNotesHeld(t.Context(), bytes.NewReader(copilotFixture(t, "killed-in-gap.events.jsonl")),

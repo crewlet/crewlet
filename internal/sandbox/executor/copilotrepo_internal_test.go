@@ -111,7 +111,7 @@ func TestACheckoutClonedDuringACopilotRunIsListedOnce(t *testing.T) {
 // OWN: on Copilot's refusal of the launch (session.warning
 // compaction_static_context_blocked) the extension opens Copilot's client on
 // the internal parent-process connection, starts it and bulk-deletes exactly
-// the session Copilot named it, as 1.0.114 does it (the stand-in refuses any
+// the session Copilot named it, as 1.0.129 does it (the stand-in refuses any
 // other client, row R19g, or a call before start, R17a). A resumed session, a
 // refusal after an answered request, and another warning delete nothing.
 //
@@ -195,7 +195,7 @@ func TestEachCopilotLaunchAttemptKeepsItsOwnState(t *testing.T) {
 
 // A REFUSED ATTEMPT'S STORE ROWS ARE FOUND BY NAME: the check a run makes
 // before a relaunch counts the session in sessions.id and in every table keyed
-// by session_id, as Copilot 1.0.114's session-store.db holds them (row R21:
+// by session_id, as Copilot 1.0.129's session-store.db holds them (row R21:
 // sessions, turns, search_index and the rest), reading it read-only; it
 // passes a store without the session and a box with no store, and fails,
 // naming what it found or why it could not read, with one stream line the

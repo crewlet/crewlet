@@ -129,6 +129,45 @@
 // exception to ADR-0040 that this provenance, the executor prompt's rule and
 // a person's delete stand in for (ADR-0211).
 //
+// # Qwen Code's memory metadata
+//
+// [QwenMemoryMeta]'s files say when each dream and extraction last ran, which
+// gates the next, and a seat runs two boxes at once, so the turn and the kept
+// copy both rewriting one file is the rule, and the turn's write winning whole
+// would put back an older lastDreamAt and let a dream run early. Each member
+// is decided against the turn's base ([Resolver]). One only one side changed
+// is that side's. Where both changed, a group Qwen writes together goes as a
+// unit to the side whose own time is later: the dream's by lastDreamAt, the
+// extraction's by lastExtractionAt, 0.30.9's capacity dream by
+// lastCapacityDream.completedAt, else its pending batch's startedAt, else (a
+// fingerprint alone, which its dream writes) that side's lastDreamAt, its
+// upper bound and not its time: a later dream may move lastDreamAt and leave
+// the fingerprint, which nothing in the file tells, so a stale one may stand
+// over a capacity dream completed between the two, at the cost of at most one
+// capacity dream run again, never a note. updatedAt is the later of the two,
+// and so is any other member: the side whose updatedAt is later, the turn's on
+// a tie, as for a group whose times tie. The user file's dirtyMutations counts
+// the notes no dream has reviewed: each note adds one, and a dream takes off
+// what it reviewed (0.28.4: all there were as it started; 0.30.9: at most its
+// batch's topics). So the merged count is both sides' less the base's, one
+// side's dream or none, the base keeping that member whole beside its digest
+// ([BaseValuer]): both hold the base's notes, or one does and the other's
+// dream reviewed them. A base that kept no text of it, an older build having
+// launched the box, counts as 0, so the merged count is over by the base's
+// once, the safe way. The two counts add as they stand where both dreamt since
+// the base (lastDreamAt moved), each having taken those notes off, and where a
+// side's file was started afresh (a createdAt not the base's: Qwen makes a
+// missing or broken file anew, counting from 0) and never held them. That sum
+// may be over, which only a dream sooner than due costs: by the base's notes
+// not reviewed by both dreams (of a base of 10, two dreams of 8, 6 of them the
+// same, leave 2 and 2, a sum of 4 where no note is unreviewed), or by those a
+// fresh file's dream reviewed. It loses no note either side counts. It never
+// goes below 0, which Qwen reads as a broken file. The user file's status and
+// pendingReason follow updatedAt: Qwen derives them from the count again at
+// the next note written (read: 0.28.4's recordUserAutoMemoryMutation). A copy
+// not in Qwen's layout merges whole ([ErrUnsplit]), the later take's file
+// standing.
+//
 // # A harness searches the seat's other sessions
 //
 // A harness that searches its own store (Hermes Agent's `session_search`)

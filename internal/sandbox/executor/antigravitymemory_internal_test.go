@@ -263,7 +263,8 @@ func TestAnAgySkillIsTakenAsOneEntryADeleteRemovesWhole(t *testing.T) {
 // skill's name rule exactly where one of its scopes is a shared skill scope,
 // since a take refuses a seat's skill under a launched skill's name; and agy's
 // rule is the one 1.5.30 was measured listing skills by (its frontmatter's
-// name, quotes dropped, else the directory's; testdata/agy/1.5.30/memory).
+// name, quotes dropped, else the directory's; testdata/agy/1.5.30/memory). A
+// row reserving names has such a scope.
 //
 // Mutations, each red: drop a row's SkillName; read agy's name with its quotes.
 func TestASharedSkillScopeNamesItsSkillsAsItsHarnessDoes(t *testing.T) {
@@ -275,6 +276,9 @@ func TestASharedSkillScopeNamesItsSkillsAsItsHarnessDoes(t *testing.T) {
 		if shared != (row.SkillName != nil) {
 			t.Errorf("%s's row has a shared skill scope: %v, and names how its skills are named: %v; "+
 				"exactly a shared skill scope's row names it", name, shared, row.SkillName != nil)
+		}
+		if row.Reserved != nil && !shared {
+			t.Errorf("%s's row reserves skill names with no shared skill scope to hold them to", name)
 		}
 	}
 	for content, want := range map[string]string{

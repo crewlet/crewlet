@@ -247,13 +247,15 @@ var (
 
 // artifactFiles is what a Qwen Code run leaves in a box beside the shared
 // artefacts ([artifactHolder]): its settings ([Paths.QwenSettings], in its
-// work directory, never the home's own), which hold its key, the helper,
-// the hold client it imports and its configuration, a fresh session's copies of both, and where the run
-// began in its session.
+// work directory, never the home's own), which hold its key, Crewlet's
+// defaults, the helper, the hold client it imports and its configuration, a
+// fresh session's copies of both, and where the run began in its session. The
+// defaults outlive no launch: each writes them anew, and the helper merges a
+// box's own into them from that box's file, not from an earlier merge.
 func (QwenCode) artifactFiles(p Paths) []string {
-	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.HoldClient(), p.QwenHelperConfig(),
-		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
-		p.QwenCheckoutSections(), p.QwenContextHomes()}
+	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
+		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
+		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
 
 // artifactDirs is the directory a Qwen Code run leaves of its own
@@ -302,6 +304,11 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		return "", err
 	}
 	memory := qwenMemoryFits(realpath)
+	defaults, err := json.MarshalIndent(qwenDefaults(), "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("executor: rendering Qwen Code's defaults: %w", err)
+	}
+	files[paths.QwenSystemDefaults()] = defaults
 	if err = qwenWired(files, req, paths, paths.QwenSettings(), paths.QwenHelperConfig(), helped, memory); err != nil {
 		return "", err
 	}
@@ -362,13 +369,14 @@ var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mod
 // ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
 // stays in the run's environment too); every MCP server, each tool offered
 // from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
-// run's git hook credits a commit), the dream, the skill review, structured
-// recall, team memory, the follow-up suggestion, usage statistics and the
-// update check; managed memory on, its requests counted off the usage file
-// ([markTotal]), off where its key would end the session ([qwenMemoryFits]);
-// the chat file kept, since a note is confirmed by its record there; the tools
-// denied ([qwenDenied]); the round cap, as model.maxSessionTurns; the run's
-// skills beside every other level's, with the hook reporting each load.
+// run's git hook credits a commit), structured recall, team memory, the
+// follow-up suggestion, usage statistics and the update check; managed memory
+// on, its requests counted off the usage file ([markTotal]), off where its key
+// would end the session ([qwenMemoryFits]); the chat file kept, since a note
+// is confirmed by its record there; the tools denied ([qwenDenied]); the round
+// cap, as model.maxSessionTurns; the run's skills beside every other level's,
+// with the hook reporting each load. The dream and the skill review are
+// Crewlet's defaults ([qwenDefaults]), for a home or a repository to decide.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
@@ -376,17 +384,19 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 			"enableAutoUpdate": false,
 			"chatRecording":    true,
 		},
-		// The dream and auto-skill's review off, requests neither a
-		// session/update nor the usage file counts whole; memory's extraction
-		// and recall are counted off the usage file. Structured recall off,
+		// MANAGED MEMORY AT THIS TIER, which outranks the home's and a
+		// checkout's .qwen/settings.json: on, the store the seat's memory is
+		// carried in, or off where its key would end the session. Its
+		// extraction's, recall's, the dream's and the skill review's requests
+		// are counted off the usage file (measured on 0.28.4 and 0.30.9,
+		// testdata/qwen/<release>/dream/measured.json). Structured recall off,
 		// which brings memory tools and a prompt of its own, and team memory,
-		// which writes outside what a take carries (harnessMemory's row).
-		// Stated here, as this tier outranks the home's and a checkout's
-		// .qwen/settings.json, which turned each on where it went unstated
-		// (measured on 0.28.4, the fixtures tiers.json and memory/measured.txt);
-		// the wrapper unsets the variable above each of the last two.
-		"memory": map[string]any{"enableManagedAutoMemory": memory, "enableManagedAutoDream": false,
-			"enableAutoSkill": false, "enableStructuredRecall": false, "enableTeamMemory": false},
+		// which writes outside what a take carries (harnessMemory's row), each
+		// stated here as a home or a checkout turned it on where it went
+		// unstated (measured on 0.28.4, testdata/qwen/0.28.4/memory/measured.txt);
+		// the wrapper unsets the variable above each.
+		"memory": map[string]any{"enableManagedAutoMemory": memory,
+			"enableStructuredRecall": false, "enableTeamMemory": false},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose
 		// counts no session/update carries (measured against the stub).
@@ -447,6 +457,19 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 // seconds: the ten a hook is given in every runner, far past one POST to the
 // skill route; Qwen Code goes on past a hook it kills.
 const qwenHookTimeout = 10 * time.Second
+
+// qwenDefaults is Crewlet's defaults for a run ([Paths.QwenSystemDefaults]),
+// below the home's and the working directory's settings, so an explicit
+// setting there wins as in a person's own session (measured on 0.28.4 and
+// 0.30.9, testdata/qwen/<release>/dream/measured.json): the dream on, as their
+// own default has it, and the skill review on, unconfirmed. Both default
+// enableAutoSkill off and autoSkillConfirm on (read, each bundle's
+// DEFAULT_QWEN_MEMORY_SETTINGS), and a confirmed review stages its skills
+// under .qwen/pending-skills for a person who never answers a headless run.
+func qwenDefaults() map[string]any {
+	return map[string]any{"memory": map[string]any{"enableManagedAutoDream": true, "enableAutoSkill": true,
+		"autoSkillConfirm": false}}
+}
 
 // qwenMCP is one server in Qwen Code's settings vocabulary: `httpUrl` and
 // `headers` for streamable HTTP (`url` is its SSE form, which never
@@ -509,6 +532,15 @@ type qwenHelperConfig struct {
 	// model requests (0 none), which a report's steps_left counts down.
 	Hold    *holdSettings `json:"hold,omitempty"`
 	TurnCap int           `json:"turnCap,omitempty"`
+	// Defaults is Crewlet's defaults file ([Paths.QwenSystemDefaults]), which
+	// the helper hands Qwen Code under the keys of a defaults file the box
+	// names itself (QWEN_CODE_SYSTEM_DEFAULTS_PATH), 0.28.4 reading only one.
+	Defaults string `json:"defaults"`
+	// MemoryChainMs and MemoryAnswerMs make the helper's bound on its wait for
+	// memory's own agents past the turn, with Qwen Code's own limit on them
+	// ([qwenMemoryChain], [qwenMemoryAnswer]).
+	MemoryChainMs  int64 `json:"memoryChainMs"`
+	MemoryAnswerMs int64 `json:"memoryAnswerMs"`
 }
 
 // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
@@ -518,15 +550,35 @@ type qwenHelperConfig struct {
 // seat for a bridge that is not coming.
 const qwenMCPWait = 60 * time.Second
 
+// qwenMemoryChain is the longest Qwen Code's memory agents run past the turn,
+// which a closed stdin cuts off (measured on 0.28.4 and 0.30.9), where its
+// memory.agentTimeoutMinutes is unset: each agent's own limit is its
+// maxTimeMinutes default (read: 0.28.4's chunk-SDZQBXJZ.js, 0.30.9's
+// chunk-2C6M7G4D.js), the extraction's and the skill review's 2
+// (DEFAULT_AUTO_SKILL_TIMEOUT_MS), the dream's and the user dream's 5
+// (MAX_TIME_MINUTES); they run side by side (measured), but an extraction that
+// writes user memory starts the user dream as it ends (runExtract,
+// scheduleUserDream), so 2 + 5. The helper takes 2T for a limit T set, and no
+// bound for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
+const qwenMemoryChain = 7 * time.Minute
+
+// qwenMemoryAnswer is room past an agent's limit for its last request's
+// answer, which the limit does not cut short. A request cut off by the bound
+// is marked interrupted.
+const qwenMemoryAnswer = 30 * time.Second
+
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
-		AuthType:  qwenSignIn(req.Env),
-		QwenHome:  paths.QwenDir(),
-		Servers:   slices.Sorted(maps.Keys(req.MCPServers)),
-		MCPWaitMs: qwenMCPWait.Milliseconds(),
-		Namespace: sandbox.SkillNamespace,
-		Kept:      paths.QwenRunStart(),
+		AuthType:       qwenSignIn(req.Env),
+		QwenHome:       paths.QwenDir(),
+		Servers:        slices.Sorted(maps.Keys(req.MCPServers)),
+		MCPWaitMs:      qwenMCPWait.Milliseconds(),
+		Namespace:      sandbox.SkillNamespace,
+		Kept:           paths.QwenRunStart(),
+		Defaults:       paths.QwenSystemDefaults(),
+		MemoryChainMs:  qwenMemoryChain.Milliseconds(),
+		MemoryAnswerMs: qwenMemoryAnswer.Milliseconds(),
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL
