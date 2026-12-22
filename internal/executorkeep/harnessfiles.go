@@ -433,14 +433,16 @@ const (
 	LeftStillRunning LeftOutReason = "still_running"
 
 	// LeftUnkeyed is a memory directory its harness names after the box's
-	// working directory, by a rule measured for characters or a length that
-	// directory's path does not keep to: the directory the harness used is not
-	// known, so it is neither restored nor taken, and the stored copy stands.
+	// working directory, by a rule measured for characters, a length or
+	// releases that directory's path or the box's harness does not keep to:
+	// the directory the harness used is not known, so it is neither restored
+	// nor taken, and the stored copy stands.
 	LeftUnkeyed LeftOutReason = "unkeyed"
 
 	// LeftOtherKey is a memory directory its harness named after a working
 	// directory other than the box's own: not the one the seat's memory is
-	// restored into, so not the seat's.
+	// restored into, so not the seat's. Where the scope is left out too, as
+	// unkeyed say, which of them is the box's own is not known.
 	LeftOtherKey LeftOutReason = "other_key"
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
