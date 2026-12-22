@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"os/exec"
@@ -616,8 +617,9 @@ func TestALinkedHermesHomeThatTakesNoDirectoryRefusesTheRun(t *testing.T) {
 
 // ownGatewayAsked runs script, a part of a run's, against the stand-in Hermes
 // whose modules moved replaces, with a Hermes home holding files, one of the
-// run's own where own; and answers what it said and how it ended.
-func ownGatewayAsked(t *testing.T, own bool, files, moved map[string]string, env []string, script func(Paths) string) (string, error) {
+// run's own where linked, what the home it is linked from holds, is not nil; and
+// answers what it said and how it ended, the two homes as <home> and <linked>.
+func ownGatewayAsked(t *testing.T, linked, files, moved map[string]string, env []string, script func(Paths) string) (string, error) {
 	t.Helper()
 	sh := boxShellsHere(t)[0]
 	bin, paths := hermesLauncherStandIn(t), Paths{Home: t.TempDir()}
@@ -628,14 +630,24 @@ func ownGatewayAsked(t *testing.T, own bool, files, moved map[string]string, env
 	for rel, body := range files {
 		putAt(t, filepath.Join(paths.HermesHome(), rel), body)
 	}
-	hhown := map[bool]string{true: "yes"}[own]
+	hhown := ""
+	if linked != nil {
+		hhown = t.TempDir()
+	}
+	for rel, body := range linked {
+		putAt(t, filepath.Join(hhown, rel), body)
+	}
 	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", //nolint:gosec // the script under test
-		"hhown="+hhown+"\n"+hermesCarryRun(paths)+script(paths))...)
+		"hhown="+shellword.Quote(hhown)+"\n"+hermesCarryRun(paths)+script(paths))...)
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
-	return strings.ReplaceAll(string(out), paths.HermesHome(), "<home>"), err
+	said := strings.ReplaceAll(string(out), paths.HermesHome(), "<home>")
+	if hhown != "" {
+		said = strings.ReplaceAll(said, hhown, "<linked>")
+	}
+	return said, err
 }
 
 // A RUN WHOSE OWN GATEWAY WOULD CONNECT A CHAT PLATFORM ALL THE SAME IS REFUSED,
@@ -663,7 +675,11 @@ func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			for _, own := range []bool{true, false} {
-				out, err := ownGatewayAsked(t, own, tc.files, nil, tc.env, func(Paths) string { return hermesQuiet })
+				linked := tc.files
+				if !own {
+					linked = nil
+				}
+				out, err := ownGatewayAsked(t, linked, tc.files, nil, tc.env, func(Paths) string { return hermesQuiet })
 				if !own {
 					if err != nil || out != "" {
 						t.Errorf("in a home in the box the launch answered %v, saying %q; want it to go on", err, out)
@@ -699,7 +715,12 @@ func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			for _, own := range []bool{true, false} {
-				out, err := ownGatewayAsked(t, own, map[string]string{"config.yaml": `{}`}, map[string]string{tc.moved: "raise RuntimeError('moved')\n"}, nil,
+				config := map[string]string{"config.yaml": `{}`}
+				linked := config
+				if !own {
+					linked = nil
+				}
+				out, err := ownGatewayAsked(t, linked, config, map[string]string{tc.moved: "raise RuntimeError('moved')\n"}, nil,
 					func(p Paths) string {
 						putAt(t, p.HermesOverlay(), `{}`)
 						return tc.script(p)
@@ -707,6 +728,55 @@ func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
 				if refused := err != nil && strings.Contains(out, tc.says); refused != own || (!own && err != nil) {
 					t.Errorf("in a home of its own %v the launch answered %v, saying %q; want it refused: %v", own, err, out, own)
 				}
+			}
+		})
+	}
+}
+
+// A TOOLSET OFF IN THE LINKED HOME'S config.yaml IS OFF IN EVERY RUN, whatever a
+// run set in the copy of its own, and whether or not the run disables one itself;
+// as a list or as the string `hermes config set` writes. A machine's managed
+// scope that states the list stands in place of the home's, as Hermes reads it.
+//
+// Mutations, each red: read the copy alone; state the list only where the run
+// disables one; put the linked home's beside the machine's; drop a string.
+func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		linked, copied, machine, run string
+		want                         []string
+	}{
+		"gone from the copy": {linked: `{"agent": {"disabled_toolsets": ["moa"]}}`, copied: `{}`,
+			run: `{"agent": {"disabled_toolsets": ["browser"]}}`, want: []string{"moa", "browser"}},
+		"a run that disables none": {linked: `{"agent": {"disabled_toolsets": ["moa"]}}`, copied: `{"agent": {"max_turns": 9}}`,
+			run: `{}`, want: []string{"moa"}},
+		"one more in the copy": {linked: `{"agent": {"disabled_toolsets": ["moa"]}}`, copied: `{"agent": {"disabled_toolsets": ["tts", "moa"]}}`,
+			run: `{"agent": {"disabled_toolsets": ["browser"]}}`, want: []string{"tts", "moa", "browser"}},
+		"a string": {linked: `{"agent": {"disabled_toolsets": "[\"moa\", \"web\"]"}}`, copied: `{"agent": {"disabled_toolsets": "tts"}}`,
+			run: `{"agent": {"disabled_toolsets": ["browser"]}}`, want: []string{"tts", "moa", "web", "browser"}},
+		"the machine's list": {linked: `{"agent": {"disabled_toolsets": ["moa"]}}`, copied: `{}`,
+			machine: `{"agent": {"disabled_toolsets": ["homeassistant"]}}`,
+			run:     `{"agent": {"disabled_toolsets": ["browser"]}}`, want: []string{"homeassistant", "browser"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := ownGatewayAsked(t, map[string]string{"config.yaml": tc.linked}, map[string]string{"config.yaml": tc.copied}, nil, nil,
+				func(p Paths) string {
+					putAt(t, p.HermesOverlayStaged(), tc.run)
+					install := hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+					if tc.machine != "" {
+						install = `d=$(dirname "$(command -v hermes)")/etc-hermes; mkdir -p "$d"; printf %s ` + shellword.Quote(tc.machine) +
+							` > "$d/config.yaml"` + "\n" + install
+					}
+					return install + "cat " + shellword.Quote(p.HermesOverlay())
+				})
+			var overlay struct {
+				Agent struct {
+					Disabled []string `json:"disabled_toolsets"`
+				} `json:"agent"`
+			}
+			if err != nil || json.Unmarshal([]byte(out), &overlay) != nil || !slices.Equal(overlay.Agent.Disabled, tc.want) {
+				t.Errorf("the run's overlay reads %s (%v), want the toolsets %v off", out, err, tc.want)
 			}
 		})
 	}
