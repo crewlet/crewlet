@@ -247,7 +247,7 @@ func joinBroker(t *testing.T) *server.Server {
 // and a node whose donor cannot take one waits in silence.
 func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 	t.Parallel()
-	const domain, other, vectors = "tracker", "knowledge_base", "vectors"
+	const domain, other, vectors, untouched = "tracker", "knowledge_base", "vectors", "chat"
 	holds := func(generations map[string]uint32) coord.NodePositions {
 		row := coord.NodePositions{NodeID: "holder", Domains: map[string]coord.DomainPosition{}}
 		for name, generation := range generations {
@@ -255,7 +255,7 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 		return row
 	}
-	needed := map[string]uint32{domain: 2, other: 1, vectors: 3}
+	needed := map[string]uint32{domain: 2, other: 1, vectors: 3, untouched: 0}
 	holder := func(skip statelog.SkipReason) coord.NodePositions {
 		row := holds(needed)
 		row.SnapshotSkip = string(skip)
@@ -263,7 +263,7 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 	}
 	passed := coord.NodePositions{NodeID: "passed-too",
 		Domains: map[string]coord.DomainPosition{domain: {Generation: 1}, other: {Generation: 1},
-			vectors: {Generation: 3}}}
+			vectors: {Generation: 3}, untouched: {}}}
 	unready := func(nodes ...string) *statelog.NoOffer { return &statelog.NoOffer{Unready: nodes} }
 	for name, tc := range map[string]struct {
 		none  *statelog.NoOffer
@@ -277,11 +277,12 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		// each other's for good, and so does a node whose own copy of a log every
 		// node re-anchors for itself is at another generation.
 		"a holder behind on another log": {unready("holder"),
-			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 0, vectors: 3})}, statelog.StopNoDonor},
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 0, vectors: 3, untouched: 0})}, statelog.StopNoDonor},
 		"a holder at another generation of the vectors": {unready("holder"),
-			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 4})}, statelog.StopNoDonor},
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 4, untouched: 0})}, statelog.StopNoDonor},
+		// ONE NOBODY EVER RE-ANCHORED, whose missing entry reads as generation 0 too.
 		"a holder that does not run one of the logs": {unready("holder"),
-			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1})}, statelog.StopNoDonor},
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 3})}, statelog.StopNoDonor},
 		"a node the register does not hold": {unready("holder"), nil, statelog.StopNoDonor},
 		"a donor at its transfer limit":     {&statelog.NoOffer{Busy: true}, nil, ""},
 		"an artefact that did not survive": {&statelog.NoOffer{Unfit: true},

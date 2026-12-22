@@ -650,7 +650,7 @@ func collectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 	expect func(context.Context) ([]string, error)) (offers []Offer, declined []string, err error) {
 	// A CALLER THAT HAS ALREADY GIVEN UP ASKS NOBODY: a request published
 	// now is one every donor answers for a joiner that will not read it.
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("statelog: ask for offers: %w", err)
 	}
 	body, err := json.Marshal(req)

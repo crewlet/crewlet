@@ -180,7 +180,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// another over. The worst of the rest, because the reading describes one
 		// NODE: averaging would hide the one log that is behind.
 		_, judged := running.runner.Judged()
-		if halt, halted := running.runner.Halted(); halted {
+		if halt, halted := running.runner.Halted(now); halted {
 			d.Stopped = &halt
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
 			d.Rewound, judged = &rewind, rewind.Ahead

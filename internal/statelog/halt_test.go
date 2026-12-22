@@ -101,17 +101,36 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "goes on asking"},
+		// REBUILT AS WELL, where this node cannot write the eviction the last one
+		// advises, so the line may not send anybody to it.
+		{statelog.StopNoDonorRebuilt, func(t *testing.T) *applyHarness {
+			h := newApplyHarness(t, probeDomain{})
+			h.rebuild(probeDomain{}, born)
+			if h.runner.ObserveStream(born.Add(time.Hour)) == nil {
+				t.Fatal("a stream created an hour later established no rebuild")
+			}
+			passByPeer(t, h)
+			h.runner.SnapshotAsked(statelog.StopNoDonor)
+			return h
+		}, "bring back one that does, with its database: this node cannot evict it"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNotInstalled)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "`statelog_join_unable`"},
+		{statelog.StopNotAsked, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotUnasked()
+			h.runner.SnapshotUnasked()
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "`statelog_rejoin_deferred`"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
 			h := tc.stop(t)
-			halt, stands := h.runner.Halted()
+			halt, stands := h.runner.Halted(afterGrace())
 			if !stands || halt.Cause != tc.cause || halt.At.Stream != probeStream {
 				t.Fatalf("Halted = %+v (%v), want %s on %s", halt, stands, tc.cause, probeStream)
 			}
@@ -122,6 +141,11 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, halt.At.String()) {
 				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, halt.At, tc.says)
 			}
+			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
+			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != (tc.cause == statelog.StopNoDonor) {
+				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good alone",
+					tc.cause, fired[0].Detail)
+			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
 					tc.cause, fired[0].Detail)
@@ -131,7 +155,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNotInstalled:
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
@@ -162,7 +186,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	loop := h.looping(t)
 	// PAST ITS START, reading the log, with the record not delivered again.
 	until(t, "the second run fetching", func() bool { return h.fetch.fetchCount() > fetched+1 })
-	if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopForged {
+	if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopForged {
 		t.Fatalf("Halted = %+v (%v) in a second run that applied nothing, want the first one's", halt, stands)
 	}
 	if kind, named := h.runner.NamedBy(statelog.RefuseStalled); !named {
@@ -170,7 +194,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	}
 	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
 	until(t, "the record past the stop", func() bool { return h.runner.Committed().Seq == 2 })
-	if halt, stands := h.runner.Halted(); stands {
+	if halt, stands := h.runner.Halted(time.Now()); stands {
 		t.Errorf("Halted = %+v once the checkpoint moved past the stop, want none", halt)
 	}
 	if err := loop.stop(); err != nil {
@@ -206,7 +230,7 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 	if got := h.runner.Committed().Seq; got != 2 {
 		t.Fatalf("the checkpoint is at %d, want the barrier's 2 committed after the stop", got)
 	}
-	if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopForged {
+	if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopForged {
 		t.Errorf("Halted = %+v (%v) once the commit beside the stop landed, want the stop", halt, stands)
 	}
 }
@@ -235,7 +259,7 @@ func TestAStartPastItsOwnStopAnswersIt(t *testing.T) {
 	fetched := h.fetch.fetchCount()
 	h.looping(t)
 	until(t, "the second run fetching", func() bool { return h.fetch.fetchCount() > fetched })
-	if halt, stands := h.runner.Halted(); stands {
+	if halt, stands := h.runner.Halted(time.Now()); stands {
 		t.Errorf("Halted = %+v in a run that started past the stop, want none", halt)
 	}
 	if got := h.runner.Committed(); got != at {
@@ -256,7 +280,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 	rebuilt := born.Add(time.Hour)
 	quiet := func(t *testing.T, h *applyHarness, what string) {
 		t.Helper()
-		if halt, stands := h.runner.Halted(); stands {
+		if halt, stands := h.runner.Halted(afterGrace()); stands {
 			t.Errorf("%s is a halt (%+v), want none", what, halt)
 		}
 	}
@@ -291,12 +315,22 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			}
 		}
 		quiet(t, h, "a record no heartbeat has judged")
+		// NOR CAN ONE THAT CANNOT READ WHO RUNS, which speaks from the second in a row.
+		h.runner.PassedUnread()
+		quiet(t, h, "one heartbeat that could not read who runs")
+		recheck(1, everyNodeRuns)
+		h.runner.PassedUnread()
+		quiet(t, h, "a peer seen finishing its reanchor between two failures")
+		h.runner.PassedUnread()
+		if halt, stands := h.runner.Halted(afterGrace()); !stands || halt.Cause != statelog.StopNotAsked {
+			t.Fatalf("Halted = %+v (%v) once two in a row could not, want %s", halt, stands, statelog.StopNotAsked)
+		}
 		recheck(1, everyNodeRuns)
 		quiet(t, h, "a peer still finishing its reanchor")
 		recheck(1, noNodeRuns)
 		waits := func(when string) {
 			t.Helper()
-			if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+			if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNoDonor {
 				t.Fatalf("Halted = %+v (%v) %s, want %s", halt, stands, when, statelog.StopNoDonor)
 			}
 		}
@@ -324,7 +358,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		if h.runner.ObserveStream(rebuilt) == nil {
 			t.Fatal("a stream created an hour later established no rebuild")
 		}
-		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopRecreated {
+		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopRecreated {
 			t.Fatalf("Halted = %+v (%v) before the peer re-anchored, want the recreation", halt, stands)
 		}
 		passByPeer(t, h)
@@ -338,18 +372,65 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") {
-			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot", said)
+			!strings.Contains(said, "adopts a snapshot") || strings.Contains(said, "crewlet retention") {
+			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and no "+
+				"command it would be refused", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
 		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
-		halt, stands := h.runner.Halted()
+		halt, stands := h.runner.Halted(time.Now())
 		if refusal = h.runner.StreamIdentity(); !stands || halt.Cause != statelog.StopRecreated ||
 			!strings.HasPrefix(refusal.Error(), statelog.ErrStreamRecreated.Error()) {
 			t.Errorf("Halted = %+v (%v) beside the refusal %v, want both to name the recreation",
 				halt, stands, refusal)
+		}
+	})
+
+	// AN ASK THAT FAILS SAYS NOTHING of whether a snapshot is coming, even after one
+	// that did: twice in a row, over a minute, somebody is told. What an ask concluded
+	// stands.
+	//
+	// Mutation: speak at the first, inside the minute, or never, or keep the count over
+	// an ask that was answered, and this fails.
+	t.Run("a log a peer re-anchored, whose asks fail", func(t *testing.T) {
+		t.Parallel()
+		h := appliedThrough(t, 1)
+		h.runner.SnapshotUnasked()
+		h.runner.SnapshotUnasked()
+		passByPeer(t, h)
+		quiet(t, h, "a node whose asks failed before the reanchor")
+		untold := func(when string) {
+			t.Helper()
+			before := time.Now()
+			h.runner.SnapshotUnasked()
+			first := time.Now()
+			quiet(t, h, "one failed ask "+when)
+			h.runner.SnapshotUnasked()
+			// A MINUTE SINCE THE FIRST, however soon the second came.
+			if halt, stands := h.runner.Halted(before.Add(statelog.StallGrace)); stands {
+				t.Errorf("two failed asks %s are a halt (%+v) inside the grace, want none", when, halt)
+			}
+			if halt, stands := h.runner.Halted(first.Add(statelog.StallGrace + 1)); !stands || halt.Cause != statelog.StopNotAsked {
+				t.Fatalf("Halted = %+v (%v) on the second failed ask %s, want %s", halt, stands, when,
+					statelog.StopNotAsked)
+			}
+			namedByLogStopped(t, h)
+		}
+		untold("from the start")
+		h.runner.SnapshotAsked("")
+		quiet(t, h, "a node whose peer is taking its snapshot")
+		untold("after one that said a snapshot is coming")
+		h.runner.SnapshotFound()
+		quiet(t, h, "a node a donor answered")
+		untold("after a donor answered")
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
+		h.runner.SnapshotUnasked()
+		h.runner.SnapshotUnasked()
+		if halt, stands := h.runner.Halted(afterGrace()); !stands || halt.Cause != statelog.StopNoDonor {
+			t.Errorf("Halted = %+v (%v) as later asks fail, want %s, the last answer there was", halt, stands,
+				statelog.StopNoDonor)
 		}
 	})
 
@@ -364,7 +445,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		passByPeer(t, h)
 		quiet(t, h, "a node that has not asked")
 		h.runner.SnapshotAsked(statelog.StopNoDonor)
-		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNoDonor {
 			t.Fatalf("Halted = %+v (%v) with no donor, want %s", halt, stands, statelog.StopNoDonor)
 		}
 		h.runner.SnapshotFound()
@@ -373,7 +454,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		// next ask finds it first, and the alarm would clear and fire on each.
 		h.runner.SnapshotAsked(statelog.StopNotInstalled)
 		h.runner.SnapshotFound()
-		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 			t.Fatalf("Halted = %+v (%v) as the snapshot is offered again, want %s", halt, stands,
 				statelog.StopNotInstalled)
 		}
@@ -383,7 +464,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
-		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopPassed {
+		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopPassed {
 			t.Errorf("Halted = %+v (%v) once only evicted nodes hold it, want %s", halt, stands, statelog.StopPassed)
 		}
 	})
@@ -407,7 +488,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		// AND A READING THAT CONFIRMS IT IS WHAT MAKES IT ONE, through a re-run.
 		h.runner.ObserveStream(rebuilt)
 		for _, when := range []string{"confirmed", "confirmed, and run again"} {
-			if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopRecreated {
+			if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopRecreated {
 				t.Fatalf("a recreation %s = %+v (%v), want the halt", when, halt, stands)
 			}
 			halted(t, h, statelog.ErrStreamRecreated)
@@ -456,6 +537,10 @@ func halted(t *testing.T, h *applyHarness, want error) *applyHarness {
 	}
 	return h
 }
+
+// afterGrace is an instant at which failures recorded until now have lasted
+// longer than [statelog.StallGrace].
+func afterGrace() time.Time { return time.Now().Add(2 * statelog.StallGrace) }
 
 // passByPeer has the register say a peer is a generation past h's rows.
 func passByPeer(t *testing.T, h *applyHarness) {

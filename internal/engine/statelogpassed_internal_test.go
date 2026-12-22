@@ -329,8 +329,27 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 
 	// A PEER STILL FINISHING ITS REANCHOR has no row out, and needs nobody.
 	s.publishPositions(t.Context())
-	if halt, stands := running.runner.Halted(); stands {
+	if halt, stands := running.runner.Halted(time.Now()); stands {
 		t.Fatalf("Halted = %+v while the peer that wrote the record runs, want none", halt)
+	}
+	// ONE THIS NODE CANNOT TELL FROM A PEER THAT IS GONE does, beat after beat.
+	reads := func(live func(context.Context) ([]statelog.Presence, error)) (was func(context.Context) ([]statelog.Presence, error)) {
+		s.publishing.Lock()
+		defer s.publishing.Unlock()
+		was, s.live = s.live, live
+		return was
+	}
+	sees := reads(func(context.Context) ([]statelog.Presence, error) { return nil, errors.New("not listed yet") })
+	s.publishPositions(t.Context())
+	s.publishPositions(t.Context())
+	lasted := time.Now().Add(2 * statelog.StallGrace)
+	if halt, stands := running.runner.Halted(lasted); !stands || halt.Cause != statelog.StopNotAsked {
+		t.Fatalf("Halted = %+v (%v) while no beat can read who runs, want %s", halt, stands, statelog.StopNotAsked)
+	}
+	reads(sees)
+	s.publishPositions(t.Context())
+	if halt, stands := running.runner.Halted(lasted); stands {
+		t.Fatalf("Halted = %+v once a beat saw the peer again, want none", halt)
 	}
 
 	// WHILE NOBODY CAN DONATE, SOMEBODY IS TOLD: quiet until this node has asked
@@ -354,7 +373,7 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	if err := e.backends.Fleet.PutPositions(t.Context(), peer); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
 	}
-	if halt, stands := running.runner.Halted(); stands {
+	if halt, stands := running.runner.Halted(time.Now()); stands {
 		t.Fatalf("Halted = %+v before the node asked for a snapshot, want none", halt)
 	}
 	// A PEER STILL COPYING ITS ESTATE offers what it took before, and nobody has to
@@ -375,14 +394,14 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
 		t.Fatalf("rejoin = %v over the peer's old artefact, want %v", err, errNoDonor)
 	}
-	if halt, stands := running.runner.Halted(); stands {
+	if halt, stands := running.runner.Halted(time.Now()); stands {
 		t.Fatalf("Halted = %+v while the peer takes its snapshot, want none", halt)
 	}
 	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
 	// the alarm would clear at one ask and fire again at the next.
 	s.snapshotAsked(joinUnable)
 	s.snapshotAsked(joinDonorUnready)
-	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
 	}
 	// AND GONE, it answers nothing.
@@ -392,14 +411,14 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
 		t.Fatalf("rejoin = %v with nobody to donate, want %v", err, errNoDonor)
 	}
-	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNoDonor {
 		t.Fatalf("Halted = %+v (%v) once no node offered a snapshot, want %s", halt, stands, statelog.StopNoDonor)
 	}
 	// AS SOON AS ONE IS OFFERED it is over, before the transfer is.
 	var waiting, fetched atomic.Bool
 	pinned.onPin(func() {
 		fetched.Store(true)
-		_, stands := running.runner.Halted()
+		_, stands := running.runner.Halted(time.Now())
 		waiting.Store(waiting.Load() || stands)
 	})
 	s.rejoinMu.Lock()

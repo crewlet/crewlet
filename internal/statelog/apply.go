@@ -852,15 +852,7 @@ func identityOf(domain, stream string, foreign *foreignStream, passed *passedGen
 	case foundRecreated:
 		return foreign.err(domain, stream)
 	case foundPassed:
-		err := passed.err(domain, stream)
-		if foreign == nil {
-			return err
-		}
-		// BOTH ARE WRAPPED: this node's expectations are sequences on another
-		// stream, so the one write a passed generation excuses is still refused
-		// ([Publisher.checkIdentity]).
-		return fmt.Errorf("%w (and %w under these rows, which that snapshot answers too)",
-			err, ErrStreamRecreated)
+		return passed.err(domain, stream, foreign != nil)
 	case foundDiverged:
 		return diverged.err(stream)
 	}
@@ -1182,7 +1174,9 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			p.holder, p.waits, p.vanished = r.passed.holder, r.passed.waits, r.passed.vanished
+			writer := p.writer
+			p = *r.passed
+			p.writer = writer
 		default:
 			return false
 		}
@@ -1262,13 +1256,21 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.passed != held || held.holder == holder && held.vanished == vanished {
+	next := *held
+	next.holder, next.vanished, next.unread = holder, vanished, failures{}
+	if r.passed != held || next == *held {
 		return false, nil
 	}
-	next := *held
-	next.holder, next.vanished = holder, vanished
 	r.passed = &next
-	return true, nil
+	return next.holder != held.holder || next.vanished != held.vanished, nil
+}
+
+// PassedUnread records a heartbeat that could not read who holds the generation a
+// passed verdict names, which [Runner.RecheckPassed] judges by. The verdict stays
+// as it was ([failures]).
+func (r *Runner) PassedUnread() {
+	at := r.now()
+	r.updatePassed(func(p *passedGeneration) { p.unread = p.unread.another(at) })
 }
 
 // SnapshotAsked records what this node's ask for a snapshot came to:
@@ -1277,31 +1279,39 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.waitsLocked(waits)
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, failures{} })
+}
+
+// SnapshotUnasked records an ask that failed before anybody answered it, so it
+// says nothing of whether a snapshot is coming ([failures]).
+func (r *Runner) SnapshotUnasked() {
+	at := r.now()
+	r.updatePassed(func(p *passedGeneration) { p.unasked = p.unasked.another(at) })
 }
 
 // SnapshotFound records that a node offers a snapshot this one can use, before it
-// is fetched, or will have one with nobody acting. Only [StopNoDonor] is answered by that: a snapshot this node could
-// not install is not installed by finding it again, and clearing it would raise
-// the alarm afresh on every ask.
+// is fetched, or will have one with nobody acting. A snapshot this node could not
+// install is not installed by finding it again, so [StopNotInstalled] stands:
+// clearing it would raise the alarm afresh on every ask.
 func (r *Runner) SnapshotFound() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.passed != nil && r.passed.waits == StopNoDonor {
-		r.waitsLocked("")
-	}
+	r.updatePassed(func(p *passedGeneration) {
+		p.unasked = failures{}
+		if p.waits == StopNoDonor {
+			p.waits = ""
+		}
+	})
 }
 
-// waitsLocked is [Runner.SnapshotAsked]'s write. The caller holds mu.
-func (r *Runner) waitsLocked(waits StopCause) {
-	if r.passed == nil || r.passed.waits == waits {
+// updatePassed applies change to a passed verdict, where there is one. TO A NEW
+// VALUE, never through the shared pointer.
+func (r *Runner) updatePassed(change func(*passedGeneration)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed == nil {
 		return
 	}
-	// A NEW VALUE, never a write through the shared pointer.
 	next := *r.passed
-	next.waits = waits
+	change(&next)
 	r.passed = &next
 }
 
@@ -2039,7 +2049,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		}
 		if r.passed != nil {
 			return fmt.Errorf("%w: %w", ErrStopped,
-				r.passed.err(r.domain.Name(), r.spec.Name))
+				r.passed.err(r.domain.Name(), r.spec.Name, false)) // a recreation returned above
 		}
 		// A divergence is judged by the record the row names: same checkpoint and
 		// record are the same rows, anything else is a file an adoption replaced.
@@ -2361,11 +2371,11 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			}
 			r.mu.Lock()
 			r.passedLocked(observed)
-			verdict := *r.passed
+			verdict, rebuilt := *r.passed, r.foreign != nil
 			r.mu.Unlock()
 			return nil, r.stop(ctx, fmt.Errorf("%w: the record at sequence %d, "+
 				"written in generation %d, is not applied: %w", ErrStopped, m.Seq,
-				env.Gen, verdict.err(r.domain.Name(), r.spec.Name)))
+				env.Gen, verdict.err(r.domain.Name(), r.spec.Name, rebuilt)))
 		}
 		out = append(out, Record{
 			Envelope: env,

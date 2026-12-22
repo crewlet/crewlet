@@ -3,9 +3,11 @@ package engine
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -162,6 +164,69 @@ func TestTheReportRaisesApplyLagOverAStuckLog(t *testing.T) {
 	}
 	if rep = r.Report(t.Context()); alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindLogStopped) {
 		t.Errorf("a log waiting for a peer's snapshot raised %+v", rep.Alarms)
+	}
+}
+
+// LOGS ARE RE-ANCHORED ONE BY ONE after a restore, while the asks of a node left
+// behind on the first grow minutes apart. The next log waits for its first ask as
+// long, which is no fault of its applier; and a log that ENDS AT THE CHECKPOINT owes
+// nothing by its sequence, so only `log_stopped` can say that its asks fail.
+//
+// Mutation: judge a log by its lag until an ask is answered and the first half
+// fails; leave a failed ask untold and the second does.
+func TestALogAPeerReanchoredIsJudgedByItsAsksAlone(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	first, second := r.state.Domain(worklet.Domain{}.Name()), r.state.Domain(doclet.Domain{}.Name())
+	for _, running := range []*runningLog{first, second} {
+		waitUntil(t, 20*time.Second, "the log to drain", func() bool {
+			h, err := r.state.observe(t.Context(), running)
+			return err == nil && h.Lag != nil && *h.Lag == 0
+		})
+	}
+	// NO HEARTBEAT JUDGES THE VERDICTS, which no register row stands behind.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
+	pass := func(running *runningLog) {
+		t.Helper()
+		if !running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1) {
+			t.Fatal("a peer's reanchor past these rows established nothing")
+		}
+	}
+	pass(first)
+	first.runner.SnapshotAsked(statelog.StopNoDonor)
+	pass(second)
+	second.progress.mu.Lock()
+	second.progress.movedAt, second.progress.behind = time.Now().Add(-2*statelog.StallGrace), true
+	second.progress.mu.Unlock()
+	stopped := func() []string {
+		t.Helper()
+		rep := r.Report(t.Context())
+		if alarmed(rep, statelog.KindApplyLag) {
+			t.Errorf("a log a peer re-anchored raised apply_lag: %+v", rep.Alarms)
+		}
+		var logs []string
+		for _, a := range rep.Alarms {
+			if a.Kind == statelog.KindLogStopped {
+				for _, d := range a.Domains {
+					logs = append(logs, d.Domains...)
+				}
+			}
+		}
+		return logs
+	}
+	if logs := stopped(); !slices.Equal(logs, []string{first.domain.Name()}) {
+		t.Errorf("log_stopped names %v, want the log that was asked for alone", logs)
+	}
+	second.progress.mu.Lock()
+	second.progress.behind = false
+	second.progress.mu.Unlock()
+	second.runner.SnapshotUnasked()
+	second.runner.SnapshotUnasked()
+	r.now = func() time.Time { return time.Now().Add(2 * statelog.StallGrace) }
+	if logs := stopped(); !slices.Contains(logs, second.domain.Name()) {
+		t.Errorf("log_stopped names %v once the asks for a drained log fail, want that log too", logs)
 	}
 }
 

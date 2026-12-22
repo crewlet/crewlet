@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // StopCause is why an applier stopped, told apart by what ends the stop: the
@@ -46,14 +47,25 @@ const (
 	// [Runner.RecheckPassed]).
 	StopNoDonor StopCause = "no_donor"
 
+	// StopNoDonorRebuilt is [StopNoDonor] on a log that was rebuilt under the
+	// rows too. ITS OWN CAUSE because the other's advice fails there: this node
+	// cannot write the eviction ([Publisher.checkIdentity]).
+	StopNoDonorRebuilt StopCause = "no_donor_rebuilt"
+
 	// StopNotInstalled is a log a live peer re-anchored past the rows, whose
 	// snapshot this node was offered and could not install.
 	StopNotInstalled StopCause = "not_installed"
+
+	// StopNotAsked is a log a live peer re-anchored past the rows, while this node
+	// keeps failing to find out whether a snapshot is coming
+	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
+	StopNotAsked StopCause = "not_asked"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
-	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNotInstalled}
+	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
+	StopNotInstalled, StopNotAsked}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -63,7 +75,8 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 // record the loop cannot go past, and refuses [RefuseStalled] ([Health.Refusal]).
 func (c StopCause) anotherHistory() bool {
 	switch c {
-	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNotInstalled:
+	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
+		StopNotAsked:
 		return true
 	}
 	return false
@@ -75,6 +88,13 @@ func (c StopCause) anotherHistory() bool {
 // thing an operator would try, for what that costs.
 const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
 	"deleting the log loses everything written after it"
+
+// rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
+// peer, once no live node holds that peer's generation. It names no command: the
+// eviction and the reanchor that release any other such log are both refused here
+// ([Publisher.checkIdentity], [PermitReanchor]).
+const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
+	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
 
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.
@@ -103,12 +123,26 @@ var stopWords = map[StopCause][2]string{
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
 	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
 		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
-		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, and " +
-		"`crewlet retention status` on the peer why that takes none. If the peer is gone for good, evict it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
+		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
+		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
+		"that takes none. If the peer is gone for good, evict " +
+		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
 		"`crewlet retention reanchor -stream %s`"},
+	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
+		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
+		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
+		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
+		"retention status` on the peer why that takes none. If " +
+		"no live node holds the generation that peer opened, " + rebuiltRemedy},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
-		"`statelog_adoption_refused` or `statelog_estate_lost`: it asks again and adopts the snapshot by itself"},
+		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +
+		"later ask failed: it asks again and adopts the snapshot by itself"},
+	StopNotAsked: {"a peer re-anchored the log past this node's rows, and this node keeps failing to find out " +
+		"whether a snapshot of what it continues from is coming", "Fix what this node's log names on " +
+		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
+		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
+		"the snapshot by itself"},
 }
 
 // stopError is a stop that says its cause. Its text is the error's own.
@@ -157,7 +191,7 @@ func (h Halt) said() string {
 		strings.ReplaceAll(words[1], "%s", h.At.Stream))
 }
 
-// Halted is the stop this applier stays at until somebody acts, and false for
+// Halted is the stop this applier stays at, at now, until somebody acts, and false for
 // one that is running or that needs nobody: a loop its context ended stopped at
 // nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
 // that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
@@ -166,7 +200,7 @@ func (h Halt) said() string {
 //
 // The verdicts first, in the refusals' own order ([findingOf]), since each
 // refuses the rows before the loop meets it.
-func (r *Runner) Halted() (Halt, bool) {
+func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at := r.cursor
@@ -179,7 +213,10 @@ func (r *Runner) Halted() (Halt, bool) {
 		if r.passed.holder != passedByPeer {
 			return halt(StopPassed), true
 		}
-		cause := r.passed.waitsOver()
+		cause := r.passed.waitsOver(now)
+		if cause == StopNoDonor && r.foreign != nil {
+			cause = StopNoDonorRebuilt
+		}
 		return halt(cause), cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true

@@ -67,7 +67,8 @@ var alarmMeaning = map[Kind]string{
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
-		"up or do not fit this node, or this node could not install one.",
+		"up or do not fit this node, or this node could not install one, or it has failed for " +
+		"more than a minute to find out whether one is coming.",
 	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
 		"a minute, as after a broker restored from an older copy. No rows were " +
 		"deleted. The node with those rows refuses the log's reads and writes, every " +

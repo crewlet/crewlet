@@ -115,7 +115,7 @@ func TestALogIsNotNamedBelowRowsAnotherVerdictSpeaksFor(t *testing.T) {
 			if _, err := h.runner.VerifyCheckpoint(t.Context()); err != nil {
 				t.Fatalf("VerifyCheckpoint: %v", err)
 			}
-			if _, halted := h.runner.Halted(); !halted {
+			if _, halted := h.runner.Halted(time.Now()); !halted {
 				t.Fatal("the premise: a diverged log is no halt")
 			}
 		},

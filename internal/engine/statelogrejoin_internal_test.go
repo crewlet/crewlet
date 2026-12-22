@@ -971,13 +971,19 @@ func TestARejoinThatFailedBeforeItAskedReplacesNothing(t *testing.T) {
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	s := e.core.Load().log
 	quietHeartbeat(s)
-	_, at, _ := pushBelowTheFloor(t, e, n.q)
+	running, at, _ := pushBelowTheFloor(t, e, n.q)
 
 	heard := &heardMoves{}
 	e.SetOnIdentityMoved(heard.hear)
+	// ONLY THE ASKS COUNT below: a beat fails to read the register as they do.
+	s.publishing.Lock()
+	beats := sync.OnceFunc(s.publishing.Unlock)
+	defer beats()
+	if !running.runner.ObserveFleetGeneration(at.Generation + 1) {
+		t.Fatal("the premise: a peer's reanchor past these rows established nothing")
+	}
 	positions.armed.Store(true)
 	err := e.rejoin(s.run, s)
-	positions.armed.Store(false)
 	if !errors.Is(err, errPositionsRefused) {
 		t.Fatalf("rejoin = %v, want the refused positions read — the staging "+
 			"never reached the join's first fleet read", err)
@@ -986,6 +992,28 @@ func TestARejoinThatFailedBeforeItAskedReplacesNothing(t *testing.T) {
 		t.Fatalf("rejoin = %v: a join that failed before it asked anybody "+
 			"reports the estate lost", err)
 	}
+	// NOBODY SAID WHETHER A SNAPSHOT IS COMING, which somebody is told from the second
+	// ask in a row; then the same of the beats, which no ask is made without.
+	lasted := func() time.Time { return time.Now().Add(2 * statelog.StallGrace) }
+	if halt, stands := running.runner.Halted(lasted()); stands {
+		t.Errorf("Halted = %+v after one failed ask, want none yet", halt)
+	}
+	untold := func(what string) {
+		t.Helper()
+		if halt, stands := running.runner.Halted(lasted()); !stands || halt.Cause != statelog.StopNotAsked {
+			t.Errorf("Halted = %+v (%v) after %s, want %s", halt, stands, what, statelog.StopNotAsked)
+		}
+	}
+	if err = e.rejoin(s.run, s); !errors.Is(err, errPositionsRefused) {
+		t.Fatalf("the second rejoin = %v, want the refused positions read", err)
+	}
+	untold("two failed asks")
+	running.runner.SnapshotAsked("")
+	beats()
+	s.publishPositions(t.Context())
+	s.publishPositions(t.Context())
+	untold("two beats that could not read the register")
+	positions.armed.Store(false)
 	if got := heard.take(); slices.ContainsFunc(got,
 		func(m iamdomain.Moved) bool { return m.Everyone }) {
 		t.Fatalf("the credential listener heard %+v: a join that failed before "+
@@ -1029,6 +1057,9 @@ func TestARejoinThatCouldNotOpenWhatItInstalledSaysTheRowsWereReplaced(t *testin
 	heard := &heardMoves{}
 	e.SetOnIdentityMoved(heard.hear)
 	refuse.arm(t, n.back.Store.ReplicatedFile())
+	// NO BEAT JUDGES THE VERDICT below, which no register row stands behind.
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
 	if !running.runner.ObserveFleetGeneration(at.Generation + 1) {
 		t.Fatal("the premise: a peer's reanchor past these rows established nothing")
 	}
@@ -1038,7 +1069,7 @@ func TestARejoinThatCouldNotOpenWhatItInstalledSaysTheRowsWereReplaced(t *testin
 			"store would not open it", err, statelog.ErrEstateNotRestored)
 	}
 	// AND THE ALARM SAYS IT ONCE A PEER RE-ANCHORED THE LOG, or only a log line does.
-	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Errorf("Halted = %+v (%v) with the database lost, want %s", halt, stands, statelog.StopNotInstalled)
 	}
 	if refuse.refused.Load() == 0 {
