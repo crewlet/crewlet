@@ -538,30 +538,11 @@ doing the thing, or does more), so read the file when you touch it:
   read and write, as a secret of the `dependabot-recreate` ENVIRONMENT limited to
   the selected branch `main`, because that scope can also approve pull requests.
   Create the environment first (a workflow naming a missing one creates it
-  open to every branch) and never reuse the bundle token, which can push. An empty
+  open to every branch) and never give the token a scope that can push: with both
+  it could land anything alone. An empty
   secret fails the run, and so does Dependabot answering "only users with push
   access"; weakening the filter, the environment or the token's scope stays
   green.
-- **`.github/workflows/dependabot-dashboard.yml`'s guard, its two-job split and
-  the token's scope.** The `push` job holds a personal access token that can
-  write to a branch; its `if:` (author AND actor both Dependabot, repeated on the
-  job holding the token, not only the builder) stops a run a person
-  triggered reaching it. The `build` job runs a dependency's install scripts, so
-  it keeps `contents: read`, no secrets and no persisted checkout credential.
-  The `push` job's file-name allowlist stays an allowlist: every tree it
-  writes is inside the Go module, so a `.go` file would run on every
-  contributor's machine. Where it writes stays its own reading of the
-  Makefile's `UI_OUT`, as text from its own checkout, held to directories
-  directly under `static/` and refusing a file outside them; never a list the
-  `build` job hands over, and never `make`, which would run the checkout beside
-  the token. The token stays fine-grained, this repository alone, at
-  Contents: read and write (Workflows would let it rewrite workflows, a
-  classic token reaches every repository its account can, Pull
-  requests would let it approve them), and `v*` needs a tag ruleset its account
-  cannot bypass. It expires, so the date wants a calendar entry. While `main`'s
-  ruleset keeps approvals across pushes, anything pushed onto an open Dependabot
-  branch merges once CI is green, so the token's scope is the only limit on what
-  it can land. Weakening any of these makes the workflow reach *more*, never fail.
 - **`.github/workflows/pins.yml` runs, on its schedule, with `contents: read`
   and `issues: write` and no secret.** It is the only watcher of
   `scripts/git-pin.env`, `scripts/chromium-pin.env` and

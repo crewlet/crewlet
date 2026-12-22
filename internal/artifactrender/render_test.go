@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/static"
@@ -151,6 +152,10 @@ func newRig(t *testing.T, chrome string, mode artifacts.OriginMode, external str
 	tree, err := fs.Sub(static.FS(), "artifacts")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := fs.Stat(tree, "runtime/1.0.0/runtime.js"); err != nil {
+		prereqtest.Missing(t, "no page runtime is embedded, and a rendered page runs on it",
+			"run `make dashboard`")
 	}
 	kit := newestKit(t, tree)
 	store, err := objstore.NewStoreAt(memobj.NewAt(time.Now), time.Now)

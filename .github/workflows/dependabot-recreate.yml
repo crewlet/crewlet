@@ -78,7 +78,7 @@ jobs:
             const DEPENDABOT_LOGINS = new Set(['dependabot', 'dependabot[bot]']);
             const DEPENDABOT_ID = 49699333;
             // A commit carrying this is one Dependabot force-pushes over, so it
-            // does not stop Dependabot rebasing (dependabot-dashboard.yml's is one).
+            // does not stop Dependabot rebasing.
             const SKIP_MARKER = /\[(dependabot[ -]skip|skip[ -]dependabot)\]/i;
             const isDependabot = (a) =>
               !!a && (DEPENDABOT_LOGINS.has((a.login || '').toLowerCase()) ||

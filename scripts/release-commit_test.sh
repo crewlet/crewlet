@@ -47,22 +47,27 @@ export PATH="$TMPROOT/node:$PATH"
 pass=0
 fail=0
 
-# newrepo makes a repository whose main holds some source and a .gitignore
-# keeping the dashboard build out, as main does.
+# newrepo makes a repository whose main holds some source, a .gitignore keeping
+# the dashboard build out, and a kit and an older page runtime committed, as
+# main does.
 newrepo() {
-	local d="$TMPROOT/$1"
-	mkdir -p "$d/static/dashboard" "$d/static/protocol"
+	local d="$TMPROOT/$1" art="$TMPROOT/$1/static/artifacts"
+	mkdir -p "$d/static/dashboard" "$d/static/protocol" "$art/kit/0.1.0" "$art/runtime/0.9.0"
 	git -C "$d" init -q -b main
 	echo source >"$d/main.go"
 	printf '*\n!.gitignore\n' >"$d/static/dashboard/.gitignore"
 	printf '*\n!.gitignore\n' >"$d/static/protocol/.gitignore"
+	printf '# built\n/1.0.0/\n' >"$art/runtime/.gitignore"
+	echo kit >"$art/kit/0.1.0/kit.css"
+	echo old >"$art/runtime/0.9.0/runtime.js"
 	git -C "$d" add -A
 	git -C "$d" commit -qm "chore: seed"
 	echo "$d"
 }
 
 build() { # <repo>: the dashboard build, as `make dashboard` leaves it
-	mkdir -p "$1/static/dashboard/assets"
+	mkdir -p "$1/static/dashboard/assets" "$1/static/artifacts/runtime/1.0.0"
+	echo runtime >"$1/static/artifacts/runtime/1.0.0/runtime.js"
 	echo shell >"$1/static/dashboard/index.html"
 	echo app >"$1/static/dashboard/assets/index-abc.js"
 	echo protocol >"$1/static/protocol/protocol.js"
@@ -95,6 +100,8 @@ run "a release commit is made on main's commit" pass "on branch release/v0.2.0" 
 	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
 run "B adds the build" pass "static/dashboard/index.html" \
 	git -C "$r" diff --name-only release/v0.2.0^^ release/v0.2.0^
+run "B adds the page runtime" pass "static/artifacts/runtime/1.0.0/runtime.js" \
+	git -C "$r" diff --name-only release/v0.2.0^^ release/v0.2.0^
 run "R restores main's tree" pass "" \
 	test "$(git -C "$r" rev-parse release/v0.2.0^{tree})" = "$(git -C "$r" rev-parse main^{tree})"
 run "both commits are signed off" pass "2" \
@@ -118,7 +125,8 @@ run "a tag on the release's merge commit fails" fail "has 2 parents" bash -c "cd
 # would write from C; each other one departs from it by one file.
 rebuild() { # <name> <want> <says> <more of the build command>
 	run "$1" "$2" "$3" bash -c "cd '$r' && '$REBUILD' v0.2.0 bash -c '
-		mkdir -p static/dashboard/assets static/protocol
+		mkdir -p static/dashboard/assets static/protocol static/artifacts/runtime/1.0.0
+		echo runtime >static/artifacts/runtime/1.0.0/runtime.js
 		echo shell >static/dashboard/index.html
 		echo app >static/dashboard/assets/index-abc.js
 		echo protocol >static/protocol/protocol.js
@@ -134,6 +142,10 @@ rebuild "a file only the tag has fails, naming it" fail "D	static/dashboard/asse
 	"rm static/dashboard/assets/index-abc.js"
 rebuild "a file only the rebuild has fails, naming it" fail "A	static/protocol/extra.js" \
 	"echo extra >static/protocol/extra.js"
+rebuild "a page runtime that differs fails, naming it" fail "M	static/artifacts/runtime/1.0.0/runtime.js" \
+	"echo other >static/artifacts/runtime/1.0.0/runtime.js"
+rebuild "a build that writes no page runtime is not a match" fail "left one of these out" \
+	"rm -r static/artifacts/runtime/1.0.0"
 # Mutation, red: do not ask node its version.
 run "a rebuild on another Node is refused, naming both" fail "Node 'v26.3.1' and the node on PATH is 'v26.4.0'" \
 	bash -c "cd '$r' && PATH='$TMPROOT/othernode':\$PATH '$REBUILD' v0.2.0 true"
@@ -153,6 +165,10 @@ run "a build main commits does not stand in for the rebuild" fail "D	static/dash
 
 r="$(newrepo refusals)"
 run "an unbuilt checkout is refused" fail "make dashboard" bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
+build "$r"
+rm -r "$r/static/artifacts/runtime/1.0.0"
+run "a checkout with no page runtime is refused, naming it" fail "no static/artifacts/runtime/1.0.0/runtime.js" \
+	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
 build "$r"
 run "a version that is not semver is refused" fail "not a release version" bash -c "cd '$r' && '$MAKE_IT' 0.2.0 main v26.3.1"
 for version in v01.2.3 v1.2 v1.2.3-.. v1.2.3-01 v1.2.3+build; do
@@ -241,6 +257,38 @@ run "a release commit without the shell fails" fail "holds no static/dashboard/i
 r="$(newrepo outside)"
 byhand "$r" "echo sneaked >>main.go" :
 run "a release commit changing source fails, naming it" fail "changes main.go" bash -c "cd '$r' && '$CHECK' v0.2.0 main"
+
+r="$(newrepo no-runtime)"
+byhand "$r" "git rm -rq --cached static/artifacts/runtime/1.0.0" :
+run "a release commit without the page runtime fails" fail "holds no static/artifacts/runtime/1.0.0/runtime.js" \
+	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
+
+# Mutation, red: allow static/artifacts/*, or static/artifacts/runtime/*.
+artifact() { # <repo> <path under static/artifacts>: a B that writes it too
+	r="$(newrepo "$1")"
+	byhand "$r" "mkdir -p 'static/artifacts/$(dirname "$2")' && echo sneaked >'static/artifacts/$2' && git add -f static" :
+	run "a release commit writing static/artifacts/$2 fails, naming it" fail "changes static/artifacts/$2" \
+		bash -c "cd '$r' && '$CHECK' v0.2.0 main"
+}
+artifact changed-kit kit/0.1.0/kit.css
+artifact new-kit kit/0.2.0/kit.css
+artifact old-contract runtime/0.9.0/runtime.js
+artifact other-contract runtime/1.1.0/runtime.js
+artifact moved-contract runtime/.gitignore
+
+# The directory every script above asks for. Mutation, red: print whatever the
+# file holds.
+names() { # <name> <want> <says> <the .gitignore, as printf writes it>
+	printf "$4" >"$r/static/artifacts/runtime/.gitignore"
+	run "$1" "$2" "$3" bash -c "cd '$r' && '$SCRIPT_DIR/page-runtime.sh'"
+}
+r="$(newrepo names)"
+names "the page runtime is the one directory ignored" pass "static/artifacts/runtime/2.10.0" '# a comment\n\n/2.10.0/\n'
+names "ignoring two directories is refused" fail "one contract's directory" '/1.0.0/\n/2.0.0/\n'
+names "ignoring everything is refused" fail "one contract's directory" '*\n!.gitignore\n'
+names "ignoring nothing is refused" fail "one contract's directory" '# nothing\n'
+run "a commit's own page runtime is read from it" pass "static/artifacts/runtime/1.0.0" \
+	bash -c "cd '$r' && '$SCRIPT_DIR/page-runtime.sh' HEAD"
 
 # Mutation, red: drop the tree comparison.
 r="$(newrepo partial)"

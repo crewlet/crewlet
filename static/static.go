@@ -34,9 +34,13 @@
 // `@crewlethq/artifact-kit` package's own built files, copied unchanged.
 // internal/artifactserve serves both from the api.artifacts listener, and
 // internal/artifactupload reads which runtime contracts the tree holds when a
-// publish pins one. COMMITTED, unlike the other two: a page keeps the kit version
-// it was published with, so versions no build writes any more stay served.
-// `make dashboard-check` rebuilds it and fails when it has drifted.
+// publish pins one. EVERY KIT AND EVERY OLDER CONTRACT IS COMMITTED, unlike the
+// rest of the build: a page keeps the ones it was published with, so versions no
+// build writes any more stay served (kit_test.go and runtime_test.go keep the
+// ledgers). The contract the source builds now is not, so an engine built without
+// the dashboard's build has no page runtime either: it refuses to publish or open
+// a page that needs one, saying how to get it (artifacts.RuntimeRemedy).
+// `make dashboard-check` rebuilds the tree and fails when it has drifted.
 package static
 
 import (

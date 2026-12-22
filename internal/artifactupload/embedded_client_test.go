@@ -9,26 +9,27 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/static"
 )
 
 // THE EMBEDDED ARTIFACT TREE SERVES WHAT THE DASHBOARD BUILDS.
 //
-// The artifact origin serves the page runtime from `artifacts/runtime/<contract>/`
-// and the design system's kit from `artifacts/kit/<version>/`, both out of this
-// package's embed, and the upload pipeline pins every new version to the newest
-// contract embedded (artifactupload.ReleasesIn). The dashboard's third build
-// writes both trees, so a source that moved the contract or the kit's version
-// without a rebuild would leave the bridge telling a page one contract while
-// the origin serves another, and every page that pinned the new one a 404. So
-// this reads the contract the source declares, and the kit version the
-// dashboard pins, and holds the embed to both.
+// The artifact origin serves the page runtime from `artifacts/runtime/<contract>/`,
+// out of this package's embed, and the upload pipeline pins every new version to
+// the newest contract embedded (artifactupload.ReleasesIn). So an engine built
+// from one source and a runtime from another would leave the bridge telling a
+// page one contract while the origin serves another. This reads the contract the
+// source declares and holds the embed to it.
 func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
 	t.Parallel()
-	tree := clientsource.Tree(t)
-	contract, err := clientsource.Scalar(tree, "RUNTIME_CONTRACT")
+	contract, err := clientsource.Scalar(clientsource.Tree(t), "RUNTIME_CONTRACT")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := fs.Stat(static.FS(), "artifacts/runtime/"+contract+"/runtime.js"); err != nil {
+		prereqtest.Missing(t, "no build of page runtime contract "+contract+", which the dashboard's "+
+			"source declares, is embedded, and this case reads it", "run `make dashboard`")
 	}
 	runtimes, err := fs.Sub(static.FS(), "artifacts/runtime")
 	if err != nil {
@@ -38,19 +39,18 @@ func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !set.Serves(contract) {
-		t.Errorf("the dashboard builds runtime contract %s and the embed serves %v: "+
-			"run `make dashboard` and commit static/artifacts", contract, set.Versions())
-	}
 	if latest := set.Latest(); latest != contract {
 		t.Errorf("a new version would pin contract %s, the newest embedded, and the "+
 			"dashboard's bridge speaks %s", latest, contract)
 	}
-	if _, err := fs.Stat(static.FS(), "artifacts/runtime/"+contract+"/runtime.js"); err != nil {
-		t.Errorf("contract %s embeds no runtime.js: %v", contract, err)
-	}
+}
 
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(tree), "package.json"))
+// THE EMBED HOLDS THE KIT THE DASHBOARD PINS, which is committed, so a source
+// that moved the pin without its directory would have the engine tell every seat
+// to link an older kit than the dashboard previews with.
+func TestTheEmbeddedArtifactTreeHoldsTheKitTheDashboardPins(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(clientsource.Tree(t)), "package.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
 	for _, file := range []string{"kit.js", "kit.css", "theme.js"} {
 		if _, err := fs.Stat(static.FS(), "artifacts/kit/"+kit+"/"+file); err != nil {
 			t.Errorf("the dashboard pins kit %s and the embed holds no %s for it: %v "+
-				"(run `make dashboard` and commit static/artifacts)", kit, file, err)
+				"(run `make dashboard` and commit static/artifacts/kit/%s)", kit, file, err, kit)
 		}
 	}
 }

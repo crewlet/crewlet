@@ -286,7 +286,7 @@ help: ## list every target
 	@echo
 
 # UI_BUILT stands for the dashboard's whole build (one `npm run build` writes
-# every UI_OUT tree): what an engine that serves the dashboard, and a suite that
+# all three trees): what an engine that serves the dashboard, and a suite that
 # reads it, depends on. Defined here, above the first rule naming it, since make
 # expands a rule's prerequisites as it reads the line.
 UI_BUILT := static/dashboard/index.html
@@ -341,11 +341,12 @@ tidy: ## tidy go.mod / go.sum
 #
 # The dashboard's build goes with the list of what it was built from, in
 # build/. `git clean` leaves what git tracks: both trees' .gitignore, and a
-# release tag's own build.
+# release tag's own build. Of static/artifacts/runtime, only the contract this
+# source builds: an older one not yet committed is nothing a build remakes.
 clean: ## remove the build output (./crewlet, the note helper beside it, the dashboard's build, dist/ and build/)
 	rm -f $(BIN) $(NOTEHELPER_FILES)
 	rm -rf dist build
-	git clean -fdxq -- $(UI_LOCAL)
+	runtime="$$(scripts/page-runtime.sh)" && git clean -fdxq -- $(UI_LOCAL) "$$runtime"
 	rm -rf $(UI)/node_modules
 
 ##@ Dashboard
@@ -360,16 +361,11 @@ UI := dashboard
 # build writes (dashboard/ignored.ts).
 UI_LOCAL := static/dashboard static/protocol
 
-# The tree that IS committed, so what the drift gate judges: a kit version stays
-# served after a newer one ships, so the build alone cannot remake it
-# (dashboard/vite.runtime.config.ts).
-#
-# And every tree .github/workflows/dependabot-dashboard.yml commits for a
-# dependency bump, which reads it HERE rather than keep a list of its own: its
-# build job asks make, and its push job, which holds a token and so runs
-# nothing of this checkout, reads this line as TEXT. So it stays ONE
-# `UI_OUT :=` line of directories directly under static/; that job refuses
-# any other shape rather than guess at it.
+# The tree the drift gate judges. Its kits and older page runtimes are
+# committed, since a published page keeps the ones it was made with and a build
+# writes only the newest (dashboard/vite.runtime.config.ts). The runtime this
+# source builds is not, and scripts/page-runtime.sh names its directory: asked
+# in a recipe, never set here, because the build writes what it reads.
 UI_OUT := static/artifacts
 
 # UI_BUILT's rule: rebuilt only when a source under dashboard/ is newer, a new
@@ -427,13 +423,14 @@ $(UI)/node_modules: $(UI)/package-lock.json | require-npm
 # rule, whose $(MAKE) line runs under `make -n`, and for dashboard-check too.
 UI_BUILD = (cd $(UI) && npm run build) || { rm -f $(UI_BUILT); exit 1; }
 
-dashboard: $(UI)/node_modules $(UI_LIST) ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit static/artifacts)
+dashboard: $(UI)/node_modules $(UI_LIST) ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit a new kit in static/artifacts)
 	$(UI_BUILD)
 
 dashboard-dev: $(UI)/node_modules ## run the dashboard dev server against a local engine on :8000
 	cd $(UI) && npm run dev
 
-dashboard-test: $(UI)/node_modules ## the dashboard's own suites, its layout suites in a headless browser included (ci: dashboard)
+# UI_BUILT, since one suite runs the page runtime the build wrote.
+dashboard-test: $(UI)/node_modules $(UI_BUILT) ## the dashboard's own suites, its layout suites in a headless browser included (ci: dashboard)
 	cd $(UI) && npm run typecheck && npm test && npm run test:layout
 
 # A GATE, NOT A CONVENIENCE, which is why `check` depends on it. It was a
@@ -444,13 +441,14 @@ dashboard-test: $(UI)/node_modules ## the dashboard's own suites, its layout sui
 dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dashboard)
 	cd $(UI) && npm run format:check
 
-# THE DRIFT GATE. The committed tree has to be what this source builds, and
-# nothing else can tell you when it is not: a stale runtime or kit compiles,
-# embeds, serves and passes every Go test — it just runs code nobody wrote.
+# THE DRIFT GATE. The committed kit has to be the one this source pins, and
+# nothing else can tell you when it is not: a stale one compiles, embeds, serves
+# and passes every Go test — it just runs code nobody wrote.
 #
-# THE TREES NO COMMIT CARRIES are held to that first: emitted names are
-# content-hashed, so a branch that committed its build merges into main without
-# a conflict, and main would carry chunks nothing loads. The TREE is judged, not
+# WHAT NO COMMIT CARRIES is held to that first: the dashboard's emitted names
+# are content-hashed, so a branch that committed its build merges into main
+# without a conflict, and main would carry chunks nothing loads; and a committed
+# page runtime conflicts with every bump of Vite. The TREE is judged, not
 # each commit, so a release's pull request passes: its commit B adds the build
 # and R restores main's tree (scripts/release-commit.sh). Their .gitignore is
 # diffed with the rest, since the build writes it.
@@ -465,7 +463,9 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # to it — and that is the file a commit most often leaves out: a new contract or
 # kit version is a NEW directory, and `git commit -a` stages modified and deleted
 # files but never a new one. The second question is `git ls-files --others`: is
-# there anything on disk under static/artifacts the index does not hold at all.
+# there anything on disk under static/artifacts, but for the page runtime this
+# source builds, the index does not hold at all. When the contract moves, that
+# is the directory of the old one, which has to be committed.
 #
 # `--others` WITHOUT `--exclude-standard`, so an ignored file fails too. The
 # embed is `all:artifacts`, which ships every file on disk whatever
@@ -482,21 +482,23 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # drops the staged-only lines (`grep -v '^. '`, an unchanged second column)
 # for the same reason: what it prints is the drift and nothing else.
 dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/artifacts is not what dashboard/ builds, or the dashboard's build is committed (ci: dashboard)
-	@committed="$$(git ls-files -- $(UI_LOCAL) ':(exclude)*/.gitignore')" || exit 1; \
+	@runtime="$$(scripts/page-runtime.sh)" || exit 1; \
+	committed="$$(git ls-files -- $(UI_LOCAL) "$$runtime" ':(exclude)*/.gitignore')" || exit 1; \
 	if [ -n "$$committed" ]; then \
 	  { echo "the dashboard's build is committed, and no commit on main carries it:"; \
 	    echo "$$committed" | head -5; \
-	    echo "run: git rm -rq --cached -- $(UI_LOCAL) && git add -- $(UI_LOCAL:=/.gitignore)"; } >&2; \
+	    echo "run: git rm -rq --cached --ignore-unmatch -- $(UI_LOCAL) $$runtime && git add -- $(UI_LOCAL:=/.gitignore)"; } >&2; \
 	  exit 1; \
 	fi
 	$(UI_BUILD)
-	@untracked="$$(git ls-files --others -- $(UI_OUT))" || exit 1; \
+	@runtime="$$(scripts/page-runtime.sh)" || exit 1; \
+	untracked="$$(git ls-files --others -- $(UI_OUT) ":(exclude)$$runtime")" || exit 1; \
 	if ! git diff --exit-code -- $(UI_OUT) $(UI_LOCAL) || [ -n "$$untracked" ]; then \
 	  { echo; \
 	    echo "$(UI_OUT) or a build tree's .gitignore is not what dashboard/ builds."; \
 	    echo "What a rebuild changed or wrote that the index does not carry:"; \
 	    git status --porcelain --untracked-files=all --ignored=matching \
-	      -- $(UI_OUT) $(UI_LOCAL:=/.gitignore) | grep -v '^. '; \
+	      -- $(UI_OUT) ":(exclude)$$runtime" $(UI_LOCAL:=/.gitignore) | grep -v '^. '; \
 	    echo "run: make dashboard && git add -A -- $(UI_OUT) $(UI_LOCAL)"; } >&2; \
 	  exit 1; \
 	fi
@@ -727,6 +729,8 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 
 # THE TWO TEST HALVES RUN IN THE RECIPE, one after the other, and everything
 # else stays a prerequisite — which is about correctness rather than tidiness.
+# (`dashboard-test` runs there too, before them: it reads the build
+# `dashboard-check` rewrites.)
 # As prerequisites they were independent, so `make -j check` was free to start
 # both race suites at once — putting the multi-member cluster packages back on
 # the machine beside the whole parallel partition, which is exactly the
@@ -772,8 +776,9 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
 	@status=0; \
+	$(MAKE) dashboard-test || status=1; \
 	$(MAKE) test TEST_SHARD= || status=1; \
 	$(MAKE) test-solo TEST_SHARD= || status=1; \
 	[ $$status -eq 0 ] || exit $$status; \
