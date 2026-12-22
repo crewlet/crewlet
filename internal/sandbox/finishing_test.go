@@ -14,10 +14,15 @@ import (
 )
 
 // inItsPasses launches t1 on rig and has its job's harness found in its passes
-// after the turn, as the launching node's poll records them, and counts it.
-func inItsPasses(t *testing.T, rig *coordRig) PendingRun {
+// after the turn, as the launching node's poll records them, and counts it; with
+// edits its row as it launches.
+func inItsPasses(t *testing.T, rig *coordRig, with ...func(*PendingRun)) PendingRun {
 	t.Helper()
-	launched := rig.launch("t1")
+	launched := rig.launchWith("t1", func(run *PendingRun) {
+		for _, edit := range with {
+			edit(run)
+		}
+	})
 	rig.coordinator.countRun("swe", StatusRunning)
 	if _, won, err := rig.pending.MarkFinishing(t.Context(), "t1", launched.LaunchID,
 		[]HarnessPass{PassMemory}, time.Hour); err != nil || !won {
@@ -28,9 +33,9 @@ func inItsPasses(t *testing.T, rig *coordRig) PendingRun {
 
 // answeredAndFinishing has t1's turn answered while its passes run and its turn
 // end, as a resumed frame does: the run then waits for them in finishing.
-func answeredAndFinishing(t *testing.T, rig *coordRig, answer Result) PendingRun {
+func answeredAndFinishing(t *testing.T, rig *coordRig, answer Result, with ...func(*PendingRun)) PendingRun {
 	t.Helper()
-	run := inItsPasses(t, rig)
+	run := inItsPasses(t, rig, with...)
 	rig.runner.Answers(answer)
 	if err := rig.complete("t1"); err != nil {
 		t.Fatalf("the answer's completion: %v", err)
