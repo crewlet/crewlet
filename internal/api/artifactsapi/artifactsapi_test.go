@@ -355,7 +355,7 @@ func TestAFrameWithoutItsRuntimeSaysWhatIsMissing(t *testing.T) {
 	if w.Code != http.StatusConflict || errorOf(t, w) != "artifact_runtime_missing" {
 		t.Fatalf("a frame with no runtime: %d %s", w.Code, w.Body)
 	}
-	want := "this engine was built without the page runtime version 1 runs on: " + artifacts.RuntimeRemedy
+	want := "This engine was built without the page runtime version 1 runs on: " + artifacts.RuntimeRemedy + "."
 	if got := fields(t, w)["detail"]; got != want {
 		t.Errorf("the reader is told %q, want %q", got, want)
 	}
