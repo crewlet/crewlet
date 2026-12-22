@@ -100,8 +100,9 @@ const (
 	// room a later build adds keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound
 	// and executorkeep.TurnMoreAuthorsMax hashes past them,
 	// executorkeep.LeftOutNamedMax paths at their bound in the byte that
-	// escapes the most, and a digest, which TestARunsMemoryFieldsFitTheirFigure
-	// weighs; 28 KiB leaves a little over.
+	// escapes the most with the operation whose take named them, and a digest,
+	// which TestARunsMemoryFieldsFitTheirFigure weighs; 28 KiB leaves a little
+	// over.
 	memoryRowBytes = 28 << 10
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a

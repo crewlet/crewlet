@@ -95,6 +95,8 @@
   - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
   - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
+  - `internal/sandbox.TestAFinalTakeOfNothingReplacesItsJobsEarlierWord`
+  - `internal/sandbox.TestAWaitingTakeSettlesItsOwnWordAlone`
   - `internal/executorkeep.TestALateCaptureBringsBackNoEntryDeletedSince`
   - `internal/executorkeep.TestAFormatDecidingItsOwnEntriesDecidesALateOne`
   - `internal/executordomain.TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote`
