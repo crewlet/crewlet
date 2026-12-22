@@ -208,6 +208,8 @@ const qwenProjects = qwenMemoryDir + "/projects"
 // says nothing of what it finds. Of several, or where Qwen was updated to a
 // release whose rule was read, the one a measured rule names for the box's
 // workspace, where exactly one is, else unread, or silent after such an update.
+// A link counts as the directory it stands for, and is then refused as a place
+// ([alsoCommand]), so the scope is named for it and nothing taken through it.
 func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	now func() (memoryFacts, error)) (string, statedRead, error) {
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
@@ -231,7 +233,7 @@ func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, r
 	res, err := box.Exec(ctx, `w=$(cd -P -- `+q(path.Join(paths.Home, sandbox.WorkspaceSubdir))+
 		` 2>/dev/null && pwd -P) && printf 'W%s\0' "$w"
 cd -P -- `+q(path.Join(paths.Home, qwenProjects))+` 2>/dev/null || exit 0
-for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; done; exit 0`,
+for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then printf 'D%s\0' "$d"; fi; done; exit 0`,
 		sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))

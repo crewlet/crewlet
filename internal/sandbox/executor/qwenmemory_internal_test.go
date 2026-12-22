@@ -620,9 +620,9 @@ func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req s
 // is the seat's; where neither or both are, none is ([qwenStatedProjects]).
 //
 // Mutations, each red: drop the row's Stated; restore a keyed scope at both
-// places; name the launch's own place as another key; refuse two one rule
-// singles out, or take one of two rules both name; judge the stated place under
-// the home, not Qwen's root; count the restore as the run's write.
+// places; refuse two one rule singles out, or take one of two rules both name;
+// judge the stated place under the home; name the launch's own as another key;
+// count the restore as the run's write; pass a linked place over in silence.
 func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -635,6 +635,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 		ambiguous bool
 		// held is a row whose run also wrote, there, a note the seat held.
 		held bool
+		// linked is a row whose run left that directory a link: refused as a place.
+		linked bool
 	}{
 		{name: "unreadable version", printed: "qwen code",
 			dirs: func(_, h string) []string { return []string{h} }},
@@ -644,6 +646,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			dirs: func(_, h string) []string { return []string{h} }},
 		{name: "a rule no release measured has", printed: qwenKeyUnread,
 			dirs: func(string, string) []string { return []string{"-tmp-a-later-rule-0123"} }},
+		{name: "that directory a link", printed: qwenKeyUnread, linked: true,
+			dirs: func(string, string) []string { return []string{"-elsewhere"} }},
 		{name: "the launch's place left alone", printed: qwenKeyUnread, held: true,
 			dirs: func(string, string) []string { return []string{"-elsewhere"} }},
 		{name: "two, one by a measured rule", printed: "qwen code",
@@ -675,11 +679,30 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			if tc.held {
 				put(t, paths.Home, qwenProjects+"/"+dirs[0]+"/memory/deploys.md", "Mondays\n")
 			}
+			target := filepath.Join(paths.Home, "dotfiles", "notes")
+			if tc.linked {
+				moveBehindLink(t, filepath.Join(paths.Home, qwenProjects, dirs[0]), target)
+			}
 			take, err := r.TakeMemory(ctx, box, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			changes, left := changesByPath(take), leftByPath(take)
+			if tc.linked {
+				want := map[string]executorkeep.LeftOutReason{qwenProjects + "/" + memoryKeyToken: executorkeep.LeftPlaceUnusable,
+					qwenProjects + "/" + dirs[0]: executorkeep.LeftOtherKey}
+				if len(changes) != 0 || !maps.Equal(left, want) {
+					t.Errorf("the take changes %v and leaves out %v, want nothing taken through the link and %v",
+						keysOf(changes), left, want)
+				}
+				qwenLaunch(t, r, box, paths, req)
+				at := filepath.Join(paths.Home, readLaunchRecord(t, box).Places[qwenProjects])
+				if fi, err := os.Lstat(at); err != nil || !fi.IsDir() || readBoxFile(at, "memory/deploys.md") != "Fridays\n" ||
+					readBoxFile(target, "memory/first.md") == "" || readBoxFile(target, "memory/deploys.md") != "" {
+					t.Errorf("the next launch did not restore the seat's note in a directory of its own at %s (%v)", at, err)
+				}
+				return
+			}
 			if tc.ambiguous {
 				token := qwenProjects + "/" + memoryKeyToken
 				want := map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed}
