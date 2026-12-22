@@ -159,14 +159,14 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 			Addressed: addressed, Owes: owes,
 		}, events.TraceContext{})
 	}
-	if got := ReplyFor([]*events.Event{answered(true, "slack")}); got != turn.ToolReply("slack") {
+	if got := ReplyFor([]*events.Event{answered(true, "slack")}); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("an informed answer owes %+v, want a tool delivery on slack", got)
 	}
-	if got := ReplyFor([]*events.Event{answered(false, "slack")}); got != turn.ToolReply("slack") {
+	if got := ReplyFor([]*events.Event{answered(false, "slack")}); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("an owed wake its source read as unaddressed owes %+v — the "+
 			"promise is the obligation", got)
 	}
-	if got := ReplyFor([]*events.Event{answered(true, "")}); got != turn.ToolReply(worklet.Source) {
+	if got := ReplyFor([]*events.Event{answered(true, "")}); !got.Equal(turn.ToolReply(worklet.Source)) {
 		t.Errorf("an answer owing no chat surface owes %+v, want the tracker", got)
 	}
 
@@ -181,7 +181,7 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 	if err := json.Unmarshal(raw, &back); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got := ReplyFor([]*events.Event{&back}); got != turn.ToolReply("slack") {
+	if got := ReplyFor([]*events.Event{&back}); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("an informed answer off the wire owes %+v, want slack", got)
 	}
 }
@@ -245,7 +245,7 @@ func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
 			t.Errorf("a partition of %d wakes beside a meet's question owes %s, want %s", len(tc.evs), got, tc.want)
 		}
 	}
-	if got := replySurface(turn.MeetReply()); got != replyMeet {
-		t.Errorf("a meet's turn ends owed on %q, want %q", got, replyMeet)
+	if got, also := replySurfaces(turn.MeetReply()); got != replyMeet || len(also) > 0 {
+		t.Errorf("a meet's turn ends owed on %q and %q, want %q alone", got, also, replyMeet)
 	}
 }

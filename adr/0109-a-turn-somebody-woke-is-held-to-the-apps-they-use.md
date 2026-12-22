@@ -227,9 +227,9 @@ amendment.
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
 asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
 (a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
-handed as a wake item told as somebody else's information and never a request, claimed once a step reads
-it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
-writer's conversation. Any other writer's message is a turn of its own (the amendment below).
+handed as a wake item told as somebody else's information that may also be a request, claimed once a
+step reads it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers
+it in that writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
 ## Amendment: another writer's request is a turn of its own
 

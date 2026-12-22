@@ -106,15 +106,15 @@ const (
 	listedSessionsDefault = listedSessionsMax
 
 	// listedSessionsMax is the most a page holds, and a larger limit is
-	// clamped to it: NINE, the most rows whose worst case (every field any row
+	// clamped to it: SEVEN, the most rows whose worst case (every field any row
 	// can carry at its record's bound, prose at [listedProseBytes] with its
-	// fence lines; 6,663 bytes a row when set) fits one 64 KiB tool answer
-	// ([ToolAnswerBytes]) with the note and envelope.
-	// TestAPageOfSessionsAtItsWorstFitsOneAnswer fails on a page of nine
-	// refused and on room for a tenth. A page JSON escaping pushes past it
-	// anyway is refused naming `limit`, never cut short silently: its cursor
-	// is its last row.
-	listedSessionsMax = 9
+	// fence lines, and every surface its reply was owed on; 8,583 bytes a row
+	// when set) fits one 64 KiB tool answer ([ToolAnswerBytes]) with the note
+	// and envelope. TestAPageOfSessionsAtItsWorstFitsOneAnswer fails on a page
+	// of seven refused and on room for an eighth. A page JSON escaping pushes
+	// past it anyway is refused naming `limit`, never cut short silently: its
+	// cursor is its last row.
+	listedSessionsMax = 7
 
 	// listedProseBytes cuts each of a listed row's words (its ask, its
 	// ending's accounts, its went-on and shed notes), on a rune boundary and

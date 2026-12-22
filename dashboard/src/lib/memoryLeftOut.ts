@@ -18,7 +18,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   unapplied: "no data node could apply it yet",
   readers_unknown: "which version every data node reads could not be told",
   still_running: "the harness was still running when it was read",
-  unkeyed: "its harness names it after the box's path in a way not measured for that path",
+  unkeyed:
+    "its harness names it after the box's path in a way not measured for that path or for the harness's release",
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "inside a repository's checkout, which keeps it",
   never_carried: "its harness's own state or configuration, never carried with the seat",

@@ -1552,7 +1552,7 @@ const (
 // deliveryOf is the state of a message with these answers and takes: a
 // person's post by its reach, and nothing for any other message. A seat whose
 // running turn absorbed it owes it nothing, so counts as answered; one that
-// joined it still owes the answer.
+// joined it, or handed it back to a turn of its own, still owes the answer.
 func deliveryOf(m Message, answered []Answer, taken []Take) Delivery {
 	r := m.Reach
 	settled := len(answered)

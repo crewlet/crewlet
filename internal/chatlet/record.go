@@ -24,8 +24,13 @@ import (
 //
 // Versions: 1 every shape; 2 an agent's ask, the seats held back and asked, and
 // the asks answered (ADR-0113); 3 [MutationRecord.WorkingFor] (ADR-0109); 4 [OpTake];
-// 5 a carrier's pinned grants.
-const RecordVersion = CarrierGrantsVersion
+// 5 a carrier's pinned grants; 6 a take of [TakenHandedBack].
+const RecordVersion = HandedBackVersion
+
+// HandedBackVersion is the version from which a take may be of
+// [TakenHandedBack], which replaces a take of [TakenJoined]: an older build
+// would refuse it, or keep the joined take that came first.
+const HandedBackVersion = 6
 
 // CarrierGrantsVersion is the version from which a record's carrier pins the
 // grants its turn held for a seat ([types.WorkingFor.Grants], ADR-0109): an
@@ -74,6 +79,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "MutationRecord.WorkingFor", Since: WorkingForVersion, Path: []string{"working_for"}},
 	{Name: "RecordEnvelope.Op take", Since: TakeVersion, Path: []string{"op"}, Equals: string(OpTake)},
 	{Name: "WorkingFor.Grants", Since: CarrierGrantsVersion, Path: []string{"working_for", "grants"}},
+	{Name: "ReceiptTake.As handed_back", Since: HandedBackVersion, Op: string(OpTake),
+		Path: []string{"mutation", "as"}, Equals: string(TakenHandedBack)},
 }
 
 // GateRecordVersion is the version every gate-installing record carries, FOR

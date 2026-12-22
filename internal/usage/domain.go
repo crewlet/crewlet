@@ -163,7 +163,7 @@ func (Domain) Stream() statelog.StreamSpec {
 func (Domain) RecordVersion() int { return RecordVersion }
 
 // RecordFields is every versioned field this build reads.
-func (Domain) RecordFields() statelog.RecordFields { return versionedFields }
+func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
 // Envelope decodes the half every build can read.
 func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {

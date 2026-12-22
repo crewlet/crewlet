@@ -46,13 +46,14 @@ has the mechanism):
   brief, relaunch reseed, and the brief a continued session gets after its lead)
   carries `## How this conversation's earlier turns
   ended` above `## Task`. For each turn, oldest first: its outcome and its
-  reviewer's last word; whether its reply reached the party waiting and on what
-  surface, or that this is not known; what its reviewer said landed; what blocked
-  it; who stopped it and why; what failed, as the engine recorded it; that its
-  newest session was not kept, and why; and what it was asked. A reply that reached the party waiting is
-  not said again; one that did not may still be owed; everything else a turn did
-  took effect, so follow up rather than redo. It is history, not current state:
-  where it and the task disagree, the task wins.
+  reviewer's last word; whether its reply reached each party waiting and on what
+  surfaces, every one it owed named, or that this is not known; what its
+  reviewer said landed; what blocked it; who stopped it and why; what failed,
+  as the engine recorded it; that its newest session was not kept, and why; and
+  what it was asked. A reply that reached the party waiting is not said again;
+  one that did not may still be owed; everything else a turn did took effect,
+  so follow up rather than redo. It is history, not current state: where it and
+  the task disagree, the task wins.
 - **Where the new turn begins.** A continued session gets a lead first, saying:
   everything above is the conversation through the base's turn and the instant it
   ended (where that turn's end said it went on past the session, up to the instant

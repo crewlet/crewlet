@@ -125,15 +125,17 @@ var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefu
 func (l Loss) Valid() bool { return slices.Contains(Losses, l) }
 
 // Within reports whether l is inside the bound a record holds a loss to: a
-// UTF-8 word of 1 to [WordMaxBytes] bytes, a newer build's included. What every
-// writer and reader of a record holds it to, so a newer build's loss is relayed,
-// never refused. Where this build originates one it is one of [Losses] (the
-// package doc's "A session not continued").
+// word of 1 to [WordMaxBytes] bytes of UTF-8 that JSON writes as itself
+// ([wordWithin]), a newer build's included. What every writer and reader of a
+// record holds it to, so a newer build's loss is relayed, never refused. Where
+// this build originates one it is one of [Losses] (the package doc's "A session
+// not continued").
 func (l Loss) Within() bool { return wordWithin(string(l)) }
 
-// wordWithin reports whether w is an engine word a record holds: 1 to
-// [WordMaxBytes] bytes of UTF-8.
-func wordWithin(w string) bool { return w != "" && len(w) <= WordMaxBytes && utf8.ValidString(w) }
+// wordWithin reports whether w is an engine word a record holds: a [plainWord]
+// of UTF-8. Every engine word is a code constant, so none is refused, and the
+// end record's bound counts each at its bytes.
+func wordWithin(w string) bool { return plainWord(w) && utf8.ValidString(w) }
 
 // Stated is l, or [LossUnstated] where l says nothing. What an end's unkept
 // capture is written and read through, so an empty loss never reaches a
@@ -267,10 +269,11 @@ func Lost(loss Loss, instead Instead, detail string) *NotContinued {
 func (n NotContinued) Validate() error {
 	switch {
 	case !n.Loss.Within():
-		return fmt.Errorf("the session's loss %q is not a word of 1 to %d bytes of UTF-8", n.Loss, WordMaxBytes)
+		return fmt.Errorf("the session's loss %q is not a word of 1 to %d bytes of UTF-8 that JSON writes "+
+			"as itself", n.Loss, WordMaxBytes)
 	case !n.Instead.Within():
-		return fmt.Errorf("what the run did instead, %q, is not a word of 1 to %d bytes of UTF-8", n.Instead,
-			WordMaxBytes)
+		return fmt.Errorf("what the run did instead, %q, is not a word of 1 to %d bytes of UTF-8 that JSON "+
+			"writes as itself", n.Instead, WordMaxBytes)
 	case n.Instead == InsteadFresh && (n.OlderTurn != "" || n.Older != nil):
 		return fmt.Errorf("a run that started a fresh session names an older one it continued")
 	case n.OlderTurn != "" && n.Older != nil:

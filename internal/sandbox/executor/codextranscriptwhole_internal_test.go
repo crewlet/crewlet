@@ -380,27 +380,40 @@ func (c *codexCounting) readWhole(ctx context.Context, rollout io.Reader) error 
 			return err
 		}
 		var env struct {
-			Type    string `json:"type"`
-			Ordinal int64  `json:"ordinal"`
-			Payload struct {
-				Type string `json:"type"`
-				Info *struct {
-					Last *struct {
-						Input int64 `json:"input_tokens"`
-						Total int64 `json:"total_tokens"`
-					} `json:"last_token_usage"`
-					Window int64 `json:"model_context_window"`
-				} `json:"info"`
-				WindowID string `json:"window_id"`
-			} `json:"payload"`
+			Type    string          `json:"type"`
+			Ordinal int64           `json:"ordinal"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		var payload struct {
+			Info *struct {
+				Last *struct {
+					Input int64 `json:"input_tokens"`
+					Total int64 `json:"total_tokens"`
+				} `json:"last_token_usage"`
+				Reasoned bool `json:"last_usage_includes_reasoning"`
+			} `json:"info"`
+			Hash     string            `json:"comp_hash"`
+			WindowID string            `json:"window_id"`
+			Kept     []json.RawMessage `json:"replacement_history"`
 		}
 		if !wireDecodes(body, &env) {
 			return nil
 		}
-		l := codexCountLine{typ: env.Type, ordinal: env.Ordinal, took: true, payloadType: env.Payload.Type,
-			windowID: env.Payload.WindowID}
-		if info := env.Payload.Info; info != nil {
-			l.info, l.window = true, info.Window
+		item, ok := codexItemWhole(env.Payload)
+		if !ok || env.Payload != nil && !wireDecodes(env.Payload, &payload) {
+			return nil
+		}
+		l := codexCountLine{typ: env.Type, ordinal: env.Ordinal, took: true, codexCountPayload: codexCountPayload{
+			item: item, hash: payload.Hash, windowID: payload.WindowID}}
+		for _, raw := range payload.Kept {
+			kept, ok := codexItemWhole(raw)
+			if !ok {
+				return nil
+			}
+			l.kept.take(&kept)
+		}
+		if info := payload.Info; info != nil {
+			l.info, l.reasoned = true, info.Reasoned
 			if last := info.Last; last != nil {
 				l.last, l.input, l.total = true, last.Input, last.Total
 			}
@@ -411,6 +424,43 @@ func (c *codexCounting) readWhole(ctx context.Context, rollout io.Reader) error 
 		return fmt.Errorf("%w: line %d", errCodexRolloutLine, n)
 	})
 	return err
+}
+
+// codexItemWhole is raw, one of a session's items, decoded whole as the count
+// reads it, its size raw's own, and false where the decode refuses it.
+func codexItemWhole(raw json.RawMessage) (codexCountItem, bool) {
+	if raw == nil {
+		return codexCountItem{}, true
+	}
+	var item struct {
+		Type    string          `json:"type"`
+		Role    string          `json:"role"`
+		Sealed  string          `json:"encrypted_content"`
+		Content json.RawMessage `json:"content"`
+		Output  json.RawMessage `json:"output"`
+	}
+	if !wireDecodes(raw, &item) {
+		return codexCountItem{}, false
+	}
+	read := codexCountItem{typ: item.Type, role: item.Role, sealed: int64(len(item.Sealed))}
+	if raw[0] == '{' {
+		read.size = int64(len(raw))
+	}
+	for _, list := range []json.RawMessage{item.Content, item.Output} {
+		var parts []json.RawMessage
+		if list == nil || !wireDecodes(list, &parts) {
+			continue
+		}
+		for _, part := range parts {
+			var typed struct {
+				Type any `json:"type"`
+			}
+			if wireDecodes(part, &typed) {
+				read.media = read.media || typed.Type == "input_image" || typed.Type == "input_audio"
+			}
+		}
+	}
+	return read, true
 }
 
 // wireDecodes reports whether raw decodes into v ([wireDecode]).

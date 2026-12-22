@@ -141,6 +141,12 @@ func Declaration(c Candidate) []error {
 	if err := fields.Check(c.Domain.RecordVersion()); err != nil {
 		add("%s: %w", name, err)
 	}
+	if again := c.Domain.RecordFields(); len(fields) != 0 && len(again) != 0 &&
+		(&fields[0] == &again[0] || len(fields[0].Path) != 0 && len(again[0].Path) != 0 &&
+			&fields[0].Path[0] == &again[0].Path[0]) {
+		add("%s hands out its own versioned-field table — its encoder stamps by it, so a "+
+			"caller's write would change every record: answer with RecordFields.Clone", name)
+	}
 	if len(fields) != 0 && c.Carrying == nil {
 		add("%s declares %d versioned field(s) and no record carrying one — the "+
 			"stamp is certified by encoding a record that carries each field, so "+

@@ -52,6 +52,12 @@ type Reply struct {
 	// engine reads off its own record ([Work.Answer]): a comment alone
 	// records nothing the engine can act on (ADR-0122).
 	Item string
+
+	// Also is every further answer the turn owes, each a tool's on a surface
+	// or item of its own: a wake its run read owes its writer one where they
+	// wrote ([Reply.With]). Every one is enforced ([Reply.Unanswered]); the
+	// head names an item whenever any of them does. Nil for one answer.
+	Also []Reply
 }
 
 // ReplyKind is the shape of a turn's delivery obligation.
@@ -112,10 +118,107 @@ func ToolReply(surface string) Reply { return Reply{Kind: ReplyTool, Surface: su
 // last. Nor is an item on anything but a tool obligation: a pickup's answer
 // is a tool's write.
 func (r Reply) Valid() bool {
-	if r.Item != "" && r.Kind != ReplyTool {
+	if r.Item != "" && r.Kind != ReplyTool || len(r.Also) > 0 && r.Kind != ReplyTool {
 		return false
 	}
+	for _, also := range r.Also {
+		if also.Kind != ReplyTool || len(also.Also) > 0 || also.Item != "" && r.Item == "" {
+			return false
+		}
+	}
 	return r.Kind == ReplyNone || r.Kind == ReplyTool || r.Kind == ReplyMeet
+}
+
+// Equal reports whether r and o owe the same answers in the same order: a
+// Reply holding [Reply.Also] is no comparable value.
+func (r Reply) Equal(o Reply) bool {
+	return sameAnswer(r, o) && slices.EqualFunc(r.Also, o.Also, sameAnswer)
+}
+
+// head is r without its further answers.
+func (r Reply) head() Reply {
+	r.Also = nil
+	return r
+}
+
+// sameAnswer reports whether a and b owe the same head answer.
+func sameAnswer(a, b Reply) bool {
+	return a.Kind == b.Kind && a.Surface == b.Surface && a.Item == b.Item
+}
+
+// Owed is every tool answer r holds, its head first ([Reply.Also]); none for
+// an obligation no tool answers.
+func (r Reply) Owed() []Reply {
+	if r.Kind != ReplyTool {
+		return nil
+	}
+	return append([]Reply{r.head()}, r.Also...)
+}
+
+// With is r holding owed too, ONE ANSWER PER SURFACE OR ITEM: a stronger kind
+// replaces a weaker one ([replyRank]); a tool answer r already holds, or one
+// any delivery gives while r owes a delivery anywhere, changes nothing; an
+// item's moves to the head, so [Reply.Item] names the pickup the turn answers
+// typed (ADR-0122); any other is held beside the rest. Invalid owed changes
+// nothing.
+func (r Reply) With(owed Reply) Reply {
+	if !owed.Valid() || replyRank[owed.Kind] < replyRank[r.Kind] {
+		return r
+	}
+	if owed.Kind != ReplyTool || r.Kind != ReplyTool {
+		if replyRank[owed.Kind] > replyRank[r.Kind] {
+			return owed
+		}
+		return r
+	}
+	out := r
+	for _, one := range owed.Owed() {
+		out = out.with(one)
+	}
+	return out
+}
+
+// with is [Reply.With] for one tool answer, both r and one tool answers.
+func (r Reply) with(one Reply) Reply {
+	owed := r.Owed()
+	if slices.ContainsFunc(owed, func(o Reply) bool { return o.Surface == one.Surface && o.Item == one.Item }) ||
+		one.Surface == "" && one.Item == "" {
+		return r
+	}
+	if r.Surface == "" && r.Item == "" {
+		// THE HEAD OWED A DELIVERY ANYWHERE, which the answer on a surface gives.
+		one.Also = r.Also
+		return one
+	}
+	if one.Item != "" && r.Item == "" {
+		one.Also = owed
+		return one
+	}
+	out := r
+	out.Also = append(slices.Clip(r.Also), one)
+	return out
+}
+
+// replyRank orders the obligation kinds for [Reply.With]: a tool's is the one
+// the engine ENFORCES ([Check], [OverrideDone]); a meet's answer is no
+// delivery, so it ranks below it; both outrank none. A value not in the map
+// ranks zero, below every real obligation.
+var replyRank = map[ReplyKind]int{
+	ReplyNone: 1,
+	ReplyMeet: 2,
+	ReplyTool: 3,
+}
+
+// Unanswered is the first answer r owes that calls deliver nowhere it is owed
+// ([DeliveredTo]), head first, and whether there is one: what every delivery
+// check names, so a turn that answered one writer is told of the other.
+func (r Reply) Unanswered(calls []ledger.Call, s Surface) (Reply, bool) {
+	for _, one := range r.Owed() {
+		if !deliveredOn(calls, s, one) {
+			return one, true
+		}
+	}
+	return Reply{}, false
 }
 
 // itemMark separates a pickup's item from the rest of a stored obligation. An
@@ -123,10 +226,12 @@ func (r Reply) Valid() bool {
 // resume, so the completion goes back for a build that holds the turn to it.
 const itemMark = "@"
 
-// String encodes the obligation for the one place it is stored rather than
-// passed: a parked run's row, which outlives the process that
-// parked it. `tool:slack`, the bare kind when no surface is named, and
-// `tool@<item>` for a pickup's.
+// String encodes the obligation's HEAD for the places it is stored rather than
+// passed (a parked run's row, a sealed note), which a peer of another build
+// may read: `tool:slack`, the bare kind when no surface is named, and
+// `tool@<item>` for a pickup's. Every build reads this as one answer, so the
+// further answers ride beside it in a field of their own ([Reply.AlsoStrings]),
+// which an older build carries unread rather than misreads as a surface.
 func (r Reply) String() string {
 	out := string(r.Kind)
 	if r.Surface != "" {
@@ -138,6 +243,20 @@ func (r Reply) String() string {
 	return out
 }
 
+// AlsoStrings encodes r's further answers ([Reply.Also]), each as [Reply.String]
+// writes one, nil for none: a list, never one joined string, because a surface
+// is any name a source gives and no separator is one it cannot hold.
+func (r Reply) AlsoStrings() []string {
+	if len(r.Also) == 0 {
+		return nil
+	}
+	said := make([]string, len(r.Also))
+	for i, also := range r.Also {
+		said[i] = also.String()
+	}
+	return said
+}
+
 // ParseReply decodes what [Reply.String] wrote. An unrecognised kind comes
 // back as [ReplyUnset] rather than an error, which [Run] then refuses by the
 // same rule as any other invalid input — one refusal, in one place.
@@ -145,6 +264,16 @@ func ParseReply(s string) Reply {
 	s, item, _ := strings.Cut(s, itemMark)
 	kind, surface, _ := strings.Cut(s, ":")
 	return Reply{Kind: ReplyKind(kind), Surface: surface, Item: item}
+}
+
+// WithAlso is r holding the further answers [Reply.AlsoStrings] wrote, as
+// written: one this build does not know leaves r invalid ([Reply.Valid]), so
+// a resume refuses it as any unknown obligation, never drops it.
+func (r Reply) WithAlso(also []string) Reply {
+	for _, one := range also {
+		r.Also = append(slices.Clip(r.Also), ParseReply(one))
+	}
+	return r
 }
 
 // PickupUntyped is the correction of a pickup's turn that has put nothing typed
@@ -247,9 +376,23 @@ func KnownDelivered(calls []ledger.Call, s Surface) bool {
 	return false
 }
 
-// DeliveredTo reports whether this turn's record shows a call that reached the
-// party who is waiting, ON THE SURFACE THEY ARE WAITING ON; for [ReplyMeet], a
-// meet tool's call that put the seat's words in the meet ([meetAnswers]).
+// DeliveredTo reports whether this turn's record shows a call that reached
+// each party who is waiting, ON THE SURFACE THEY ARE WAITING ON
+// ([deliveredOn]): EVERY ANSWER OWED ([Reply.Owed]), since a turn that
+// answered one writer has not answered another waiting elsewhere
+// ([Reply.Unanswered]). For [ReplyMeet], a meet tool's call that put the
+// seat's words in the meet ([meetAnswers]).
+func DeliveredTo(calls []ledger.Call, s Surface, reply Reply) bool {
+	if reply.Kind == ReplyMeet {
+		return slices.ContainsFunc(calls, func(c ledger.Call) bool {
+			return !c.Failed && slices.Contains(meetAnswers, c.Name)
+		})
+	}
+	_, missed := reply.Unanswered(calls, s)
+	return !missed
+}
+
+// deliveredOn is [DeliveredTo] for one tool answer, on its surface alone.
 //
 // The flat [Delivered] lets a Slack DM's turn discharge its obligation by
 // filing a work item. NARROWED ONLY WHERE IT CAN BE; both fallbacks use the
@@ -259,12 +402,7 @@ func KnownDelivered(calls []ledger.Call, s Surface) bool {
 //     ticket, and narrowing on a surface nobody chose refuses correct turns.
 //   - A surface THIS SEAT CANNOT REACH: no tool delivers there, and holding the
 //     turn open would loop it to exhaustion over a missing integration.
-func DeliveredTo(calls []ledger.Call, s Surface, reply Reply) bool {
-	if reply.Kind == ReplyMeet {
-		return slices.ContainsFunc(calls, func(c ledger.Call) bool {
-			return !c.Failed && slices.Contains(meetAnswers, c.Name)
-		})
-	}
+func deliveredOn(calls []ledger.Call, s Surface, reply Reply) bool {
 	want := reply.Surface
 	if want == "" || !s.Reaches(want) {
 		return Delivered(calls, s)
@@ -578,6 +716,8 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 	// that read a dashboard and found nothing wrong has genuinely delivered,
 	// and demanding a call there loops every research turn to exhaustion.
 	if w.Outcome == OutcomeDelivered && reply.Kind == ReplyTool && !delivered {
+		// THE ANSWER STILL OWED, named, where the turn owes more than one.
+		reply, _ = reply.Unanswered(record, s)
 		on := reply.Surface
 		named := on != "" && s.Reaches(on)
 		switch {
@@ -638,7 +778,8 @@ func OverrideDone(w Work, earlier []ledger.Iteration, reply Reply, s Surface,
 	if UntypedPickup(w, reply) {
 		return true, PickupUntyped
 	}
-	if reply.Kind != ReplyTool || DeliveredTo(record, s, reply) {
+	reply, missed := reply.Unanswered(record, s)
+	if !missed {
 		return false, ""
 	}
 	on := reply.Surface

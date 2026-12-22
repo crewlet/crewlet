@@ -191,3 +191,22 @@ func TestAnEndKeepsTheFirstAndNewestVerdict(t *testing.T) {
 		t.Error("an unkept capture naming no loss was accepted")
 	}
 }
+
+// EVERY LOSS AND EVERY INSTEAD IS A WORD AN ENDING TAKES: an ending refuses an
+// engine word JSON escapes ([checkWord]), so a value added to [Losses] or
+// [Insteads] that broke the rule would lose every end naming it.
+//
+// Mutation: add a loss holding `&` to Losses, and this goes red.
+func TestEveryLossAndEveryInsteadIsAWordAnEndingTakes(t *testing.T) {
+	t.Parallel()
+	for _, loss := range Losses {
+		if err := checkWord("loss", string(loss)); err != nil || !loss.Within() {
+			t.Errorf("loss %q: %v, Within = %v", loss, err, loss.Within())
+		}
+	}
+	for _, instead := range Insteads {
+		if err := checkWord("instead", string(instead)); err != nil || !instead.Within() {
+			t.Errorf("instead %q: %v, Within = %v", instead, err, instead.Within())
+		}
+	}
+}

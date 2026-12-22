@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = harnessUnloadedVersion
+const RecordVersion = deliveredAlsoVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -171,6 +171,12 @@ const followUpVersion = 22
 // file the harness loads. Gated as [HarnessRecordVersion] is.
 const harnessUnloadedVersion = 23
 
+// deliveredAlsoVersion stamps an end naming every further surface its turn's
+// reply was owed on ([executorkeep.Ending.DeliveredAlso]). An older build
+// retains it: applied without them, its row would say the turn owed its head
+// writer alone, and the next turn would be told so.
+const deliveredAlsoVersion = 24
+
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
 const FollowUpRecordVersion = followUpVersion
@@ -252,6 +258,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "plain_bytes"}},
 	{Name: "End.Ending.KeptOn", Since: keptOnVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "kept_on"}},
+	{Name: "End.Ending.DeliveredAlso", Since: deliveredAlsoVersion, Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "delivered_also"}},
 	{Name: "RecordEnvelope.Op harness_apply", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessApply)},
 	{Name: "RecordEnvelope.Op harness_remove", Since: harnessVersion, Path: []string{"op"},

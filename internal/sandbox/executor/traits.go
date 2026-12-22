@@ -10,7 +10,7 @@ import (
 // What the layers above ask a harness instead of its name: each an optional
 // capability of the harness, read through the runner (the sandbox layer's,
 // [Runner.ThreadTraits]) or looked up by the harness's name (the engine's,
-// [Window], [SessionTraits]), so a harness that states none reads as zero.
+// [SessionTraits]), so a harness that states none reads as zero.
 
 // threadHarness is a [mainThreadHarness] stating what its read settles: Reads
 // for the seven that count a thread, never for one that reads its summary
@@ -63,41 +63,20 @@ func (r *Runner) ExportsTelemetry() bool {
 	return ok && h.exportsTelemetry()
 }
 
-// windowHarness is a harness whose run the engine tells where to compact
-// ([harnessprofile.FirstRequestWindow]): Codex.
-type windowHarness interface {
-	Window(model string) sandbox.ExecutorWindow
-}
-
-// Window is the window a run on harness is pinned to for model, the model
-// argument its member hands it, and false for a harness that keeps its own or
-// one this build does not drive.
-func Window(harness, model string) (sandbox.ExecutorWindow, bool) {
-	if h, ok := harnessNamed(harness).(windowHarness); ok {
-		return h.Window(model), true
-	}
-	return sandbox.ExecutorWindow{}, false
-}
-
-// sessionJudge is a harness whose continued sessions a relaunch judges. Its
-// first request is its built-in profile's alone, which the issue report reads
-// too, so its traits here leave it unset.
+// sessionJudge is a harness whose continued sessions a relaunch judges.
 type sessionJudge interface {
 	sessionTraits() sandbox.SessionTraits
 }
 
 // SessionTraits is what a relaunch reads of the harness named harness
-// ([sandbox.SessionTraits]), its first request from its profile's executor
-// block; zero for one that states none or this build does not drive.
+// ([sandbox.SessionTraits]); zero for one that states none or this build does
+// not drive.
 func SessionTraits(harness string) sandbox.SessionTraits {
 	h, ok := harnessNamed(harness).(sessionJudge)
 	if !ok {
 		return sandbox.SessionTraits{}
 	}
-	traits := h.sessionTraits()
-	block, _ := harnessprofile.ExecutorOf(harness)
-	traits.FirstRequest = block.FirstRequest
-	return traits
+	return h.sessionTraits()
 }
 
 // launchRouted is a harness measured, on its newest release, to send a resumed
@@ -243,13 +222,13 @@ type homeMender interface {
 
 // artifactDirHolder is a harness whose runs leave directories of their own in
 // a box ([Runner.ClearArtifacts]), removed whole: apart from [artifactHolder],
-// since a harness that leaves none (Codex) has none to name.
+// since a harness may leave directories alone (Pi).
 type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }
 
-// boxPointHarness is a harness that compacts at a point only its box can say
-// ([harnessprofile.FirstRequestBox]).
+// boxPointHarness is a harness whose box says where it compacts, which only the
+// box can: its model's window and what a person set are the harness's to know.
 type boxPointHarness interface {
 	readBoxPoint(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk) (sandbox.BoxPoint, error)
 }

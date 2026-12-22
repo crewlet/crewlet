@@ -241,6 +241,10 @@ type Turn struct {
 	Task  string
 	Reply string
 
+	// ReplyAlso is the further answers Reply's head leaves out
+	// ([sandbox.PendingRun.ReplyAlso]), carried beside it for the same reason.
+	ReplyAlso []string
+
 	// Title is what a person reads this turn's work by: what the turn was
 	// asked, in its trigger's own words, redacted and with no fence (the
 	// turn's record of it, [types.TurnCompleted.Ask]), or where the trigger

@@ -265,8 +265,7 @@ kilobyte as encoded, and drops a link past two; a lane whose access would
 outgrow the record, in its vendor's names and whichever way its steps end,
 takes no step and is told to narrow it, while a lane going off is never held.
 Every class a boot reads (a node's positions, a floor, a capacity window, an
-admission, the fields it reads on a log) is small, read at the term, so no boot
-window moves. Two readers that cannot wait a crossing read less: the atlas
+admission) is small, read at the term, so no boot window moves. Two readers that cannot wait a crossing read less: the atlas
 lists the MCP listings from the node's watched copy, never the store, and one
 seat's access record (a turn's, a Google Cloud token's, a Slack install
 link's) is read by its key, never its integration's ledger. The MCP beat reads the definitions a moved

@@ -2052,12 +2052,6 @@ type launchBriefs struct {
 	// found held, read in place of keptHolds where that brief is handed. Zero
 	// where none rides.
 	exact exactHolds
-
-	// unheldHolds is the value the kept continuation's telling for a box whose
-	// release the resume was not read in was decided by ([keptTellings.led]),
-	// read in place of keptHolds where that brief is handed
-	// ([SessionDecision.Unheld]).
-	unheldHolds sessionHolds
 }
 
 // sessionDecided is what a launch tells the runner once it has decided how its
@@ -2078,8 +2072,7 @@ type launchBriefs struct {
 // THE VALUE THAT TELLING WAS DECIDED BY ([exactHolds]): beside the save point's
 // loads, the job's own loads among the calls its reading found held (past
 // BridgeFrom, as [ownCalls] judges), a subagent's included; none where the
-// session may be a summary. For a box whose release the resume was not read in
-// ([SessionDecision.Unheld]), that telling's value.
+// session may be a summary.
 //
 // IT PUBLISHES THE PROMPT HANDED, of whichever telling in the form the box
 // takes, or the fresh brief, as the phase's opening frame ([emitter.prompted])
@@ -2140,7 +2133,6 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				holds.compacts = true
 				brief, replaced = b.kept.Summarized.Brief, b.kept.Summarized.Replaced
 			case d.Unheld && b.kept.Unheld != nil:
-				holds = b.unheldHolds
 				brief, replaced = b.kept.Unheld.Brief, b.kept.Unheld.Replaced
 			}
 			// None where it may be a summary, which holds a skill's body in its

@@ -61,6 +61,18 @@ type VersionedField struct {
 // silent divergence; a row no build reads is a version nothing can apply.
 type RecordFields []VersionedField
 
+// Clone is a copy sharing nothing with f, which a domain answers with: its own
+// table is what its encoder stamps by, so a caller's write to it would change
+// every record.
+func (f RecordFields) Clone() RecordFields {
+	out := make(RecordFields, len(f))
+	for i, field := range f {
+		field.Path = slices.Clone(field.Path)
+		out[i] = field
+	}
+	return out
+}
+
 // Minimum is the lowest record version a record may be stamped at, given its
 // op and its encoded JSON: 1 when it carries no versioned field. A record
 // that is not a JSON object is refused: the caller encoded the wrong value.
