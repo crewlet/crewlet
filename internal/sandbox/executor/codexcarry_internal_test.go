@@ -287,21 +287,22 @@ func TestABoxsOwnCodexCopyIsKeptOnlyWhereItHoldsTheCarriedArchive(t *testing.T) 
 }
 
 // A CODEX SESSION IS PACKED UNDER THE PATH CODEX GAVE ITS FILE, and a box that
-// never held it gets it there: at the sessions root as in a day's directory. A
-// person's own directory is left out, which a resume does not need, and a file
-// under a name Codex refuses is nothing to pack.
+// never held it gets it there. So it is where a person moved the file since,
+// which the box's own Codex still looks for at that path; and a file under a
+// name Codex refuses is nothing to pack.
 //
-// Mutation: pack a fixed name, keep any directory, or pack any file with the
-// thread's id, and a row fails.
+// Mutation: pack a fixed name, keep the directory the file is in, or pack any
+// file with the thread's id, and a row fails.
 func TestACodexSessionIsRestoredAtThePathCodexGaveIt(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
 	name := path.Base(codexOwnPath)
 	for _, c := range []struct{ at, member string }{
 		{codexOwnPath, codexOwnPath},
-		{name, name},
-		{"my old runs/" + name, name},
-		{"2026/11/" + name, name},
+		{name, codexOwnPath},
+		{"my old runs/" + name, codexOwnPath},
+		{"2026/11/" + name, codexOwnPath},
+		{"2025/01/02/" + name, codexOwnPath},
 		{"rollout-carried-" + codexThread + ".jsonl", ""},
 	} {
 		from := codexBox(t, nil)
@@ -349,10 +350,24 @@ func TestACodexSessionIsRestoredAtThePathCodexGaveIt(t *testing.T) {
 // Codex mints, so the gate names none.
 //
 // Mutation: continue where the archive did not restore, or name the asked id
-// for the new thread, and the run goes on a session it does not have.
+// for the new thread, and the run goes on a session it does not have. Take a
+// link for the rollout, or one at a path Codex makes none at, and so it does.
 func TestACarriedCodexSessionTheBoxCannotRestoreStartsANewOne(t *testing.T) {
 	t.Parallel()
-	for name, carried := range map[string][]byte{"none carried": nil, "no tar": []byte("not a tar\n")} {
+	whole := codexRolloutFixture(t)
+	elsewhere := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(elsewhere, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var link bytes.Buffer
+	zw := gzip.NewWriter(&link)
+	tw := tar.NewWriter(zw)
+	if err := errors.Join(tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: codexOwnPath, Linkname: elsewhere, Mode: 0o600}),
+		tw.Close(), zw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for name, carried := range map[string][]byte{"none carried": nil, "no tar": []byte("not a tar\n"),
+		"a link": link.Bytes(), "a rollout at no path of Codex's": tarGzOf(t, path.Base(codexOwnPath), whole)} {
 		p := codexBox(t, nil)
 		if carried != nil {
 			if err := os.WriteFile(p.SessionCarried(), carried, 0o600); err != nil {
