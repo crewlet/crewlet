@@ -192,11 +192,10 @@ func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 // when, no archive streamed, counting only those the launch could hand; and a
 // harness that searches none now has its reason said and the log left unread.
 //
-// Mutation: ask the log from the zero instant, trust its answer or its cut, drop
-// Kept or date it by the capture alone, ask the harness under no environment,
-// count the continued session or one of a release no box takes among the fewest,
-// read the log before None, or leave the harness untold which session the run
-// continues, and a check goes red.
+// Mutations, each red: ask the log from the zero instant, trust its answer or
+// its cut, drop Kept or date it by the capture alone, count the continued session
+// or one of a release no box takes, read the log before None, or leave the
+// harness untold the box's environment or which session the run continues.
 func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	t.Parallel()
 	log := searchedWorld(t)

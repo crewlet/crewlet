@@ -168,10 +168,9 @@ func checkSwitchOff(t *testing.T, box sandbox.Sandbox, res sandbox.Result, c swi
 // so such a run is refused before it starts, naming the file, the key and the
 // entry, a home's `.env` behind the working directory's, a quoted value
 // followed by a comment and a settings value naming a variable too, each `.env`
-// read as dotenv reads it; another
-// name, a case or specifier Qwen Code misses, an `mcp.allowed` another file
-// completes, a higher file's false or number, safe mode off or a switch on a
-// run with no hook start it, the run's settings never setting the key.
+// read as dotenv reads it; another name, a case or specifier Qwen Code misses, an
+// `mcp.allowed` another file completes, a higher file's false or number, safe mode
+// off or a switch on a run with no hook start it.
 // Mutations, each red: drop the guard or its hook or skills check; fold a
 // case; skip the working directory; read each `mcp.allowed` alone or only the
 // first `.env`; let a lower file or a settings env win; read "false" as false.

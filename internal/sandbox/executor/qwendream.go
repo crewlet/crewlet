@@ -128,14 +128,11 @@ var _ sessionSearcher = QwenCode{}
 // (switched off, or failing), or when one last ran is not known. A run that
 // passes that mark while it works leaves the dream to the next.
 //
-// NOR WHERE THE RUN GOES ON WITH THE SESSION THAT DREAMED LAST: Qwen Code never
-// dreams twice running in one, however long ago (measured on 0.28.4 and 0.31.0).
-// Handed some, that run would hold them back a day from the conversations whose
-// dream can come; handed none, it writes no record.
-//
-// NOR WHERE STRUCTURED RECALL WAITS FOR NOTES TO BE REWRITTEN, which its dream
-// waits for too ([qwenDreamWaits]), for the same reason. A home whose own
-// settings turn the recall on is not known to the launch, and holds them back.
+// NOR WHERE THE RUN GOES ON WITH THE SESSION THAT DREAMED LAST, in which Qwen
+// Code never dreams again (measured on 0.28.4 and 0.31.0), nor where the dream
+// waits for structured recall ([qwenDreamWaits]), unknown where a home's own
+// settings turn that on. Handed some, such a run would hold them back a day from
+// the conversations whose dream can come; handed none, it writes no record.
 func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string,
 	now time.Time) sandbox.SessionSearch {
 	if memory == nil {
