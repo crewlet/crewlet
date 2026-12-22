@@ -319,10 +319,15 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"holds 9.0 GiB of its 10.0 GiB reservation",
 		},
 		"harness memory that waits near its bound": {
-			statelog.KindHarnessMemoryNearLimit,
+			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
 				HarnessMemoryOldest: 3 * time.Hour, HarnessMemorySeat: "swe", HarnessMemorySeatUsed: 27.0 / 32},
 			"27 run(s)' harness memory waits to be applied, the oldest for 3h",
+		},
+		"harness memory that waits and does not read": {
+			statelog.KindHarnessMemoryHeldUp,
+			statelog.Reading{HarnessMemoryUnread: 2, HarnessMemoryUnreadSeat: "swe"},
+			"2 record(s) of harness memory waiting to be applied cannot be read, the first of seat swe",
 		},
 		"an object bucket raise a boot did not make": {
 			statelog.KindObjectsBucketRaiseRefused,
@@ -1736,22 +1741,29 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 }
 
 // THE WAITING MEMORY'S ALARM FIRES AT FOUR FIFTHS OF EITHER BOUND, the seat's or
-// the company's, and not on a node that measured neither. Mutation: judge one
-// bound alone.
-func TestTheWaitingMemoryAlarmFiresAtEitherBound(t *testing.T) {
+// the company's, once the oldest has waited a day however little waits, and for
+// one record nobody reads; and not on a node that measured nothing. Mutations,
+// each red: judge one bound alone; leave the age out; leave the unread out.
+func TestTheWaitingMemoryAlarmFiresWhereItIsHeldUp(t *testing.T) {
 	t.Parallel()
+	const day = statelog.HarnessMemoryAlarmAge
 	for _, c := range []struct {
 		bytes, max int64
 		seat       float64
+		age        time.Duration
+		unread     int
 		fires      bool
 	}{
-		{79, 100, 0.79, false}, {80, 100, 0.1, true}, {1, 100, 0.8, true}, {0, 0, 0, false}, {5, 0, 0, false},
+		{79, 100, 0.79, day - time.Second, 0, false}, {80, 100, 0.1, 0, 0, true}, {1, 100, 0.8, 0, 0, true},
+		{1, 100, 0.1, day, 0, true}, {0, 100, 0, 0, 1, true}, {0, 0, 0, 0, 0, false}, {5, 0, 0, 0, 0, false},
 	} {
 		_, fired := find(statelog.Evaluate(statelog.Reading{HarnessMemoryWaits: 1,
 			HarnessMemoryBytes: c.bytes << 20, HarnessMemoryMaxBytes: c.max << 20, HarnessMemorySeatUsed: c.seat,
-		}), statelog.KindHarnessMemoryNearLimit)
+			HarnessMemoryOldest: c.age, HarnessMemoryUnread: c.unread,
+		}), statelog.KindHarnessMemoryHeldUp)
 		if fired != c.fires {
-			t.Errorf("%d MiB of %d MiB with a seat at %v: fired %v, want %v", c.bytes, c.max, c.seat, fired, c.fires)
+			t.Errorf("%d MiB of %d MiB with a seat at %v, the oldest %s and %d unread: fired %v, want %v", c.bytes,
+				c.max, c.seat, c.age, c.unread, fired, c.fires)
 		}
 	}
 }
