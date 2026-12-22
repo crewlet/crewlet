@@ -697,9 +697,9 @@ type Result struct {
 	// ([Coordinator.readMainThread]): recorded on the job's record with
 	// HarnessEnd, in that read's one write ([LaunchRecord.ResumedCount]), and
 	// carried back for the claim it collects for. Set by the coordinator, never by a runner; nil where the
-	// read asked no count (a stop's, a loss's, a job of neither Claude Code
-	// nor OpenCode, [asksMainThread]), and from a host of an older build,
-	// which reads as a copy that may compact.
+	// read asked no count (a stop's, a loss's, a job whose runner reads no
+	// thread, [asksMainThread]), and from a host of an older build, which
+	// reads as a copy that may compact.
 	ResumedCount *ResumedCount
 
 	// CountAnchor is what the reply ResumedCount rests on was made under, off
@@ -776,8 +776,8 @@ type Result struct {
 
 	// ContextExhausted says the run ended because its conversation no longer
 	// fits the model's context, as its harness named the cause: Claude Code's
-	// terminal reason `prompt_too_long`, OpenCode's ContextOverflowError. It
-	// is what tells such a run from every other failed one on its record
+	// terminal reason `prompt_too_long`, OpenCode's ContextOverflowError,
+	// Codex's `context_window_exceeded`. It is what tells such a run from every other failed one on its record
 	// (types.ExecutorErrorContextExhausted), and no later launch continues the
 	// session it ran ([ranOutOfContext]). Read only on a run that did not
 	// succeed. The box's word: a run that forges it costs only its own

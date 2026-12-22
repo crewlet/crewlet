@@ -6174,23 +6174,23 @@ the two.
 **The launch reads the box's point** in one exec: the threshold of the window
 its release states for the model, and Qwen Code's reminder beside the brief; a
 knob's name found in any source it loads, or Qwen Code's subscription login,
-is `settings`. `BoxPoint.Anchored` keeps OpenCode's provider check to
-OpenCode's points: Qwen Code counts no provider.
+is `settings`. Its point names no anchor (`BoxPoint.Anchor`), so no count is
+held to one: Qwen Code counts no provider.
 
 **What the scrub took out is counted back.** The meter reads the scrub's
 output, but a box that resumes its own copy resumes it unscrubbed, and every
 value or redaction the scrub took out may have cost its harness more than the
 marker left in its place, so a length less its marker's is no bound. So the
 take tallies, for the members whose bytes its meter's count charges
-(`carrier.charges`; not Codex's, a figure its rollout states), what each text
-loses: its charge less that of the own words its kept text holds, each byte
-charged as JSON.stringify writes it, a credential's whole value and a loaded
-tool definition the cut takes out among it. The tally travels with the bytes
-through the scrub's spool and its ways, cut back with them, and is added once
-the scrub ends: to the bound and to the next request's estimate at a token a
-byte, above every charge these harnesses put on a byte of a file their JSON
-writer wrote, and for Qwen Code also to the size its clearing reads. A marker
-the text already held counts as taken, which only tells more.
+(`carrier.charges`), what each text loses: its charge less that of the own
+words its kept text holds, each byte charged as JSON.stringify writes it, a
+credential's whole value and a loaded tool definition the cut takes out among
+it. The tally travels with the bytes through the scrub's spool and its ways,
+cut back with them, and is added once the scrub ends: to the bound and to the
+next request's estimate at a token a byte, above every charge these harnesses
+put on a byte of a file their JSON writer wrote, and for Qwen Code also to the
+size its clearing reads. A marker the text already held counts as taken, which
+only tells more.
 
 **A run's start is a counted prefix** (`RunStart.Lines`): the script records
 the chat file's line count and the POSIX `cksum` of those lines once the gate

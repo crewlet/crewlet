@@ -3583,7 +3583,7 @@ type PriorBox struct {
 	// under, where its harness is not launch-routed ([EntryContinues]).
 	Entry string
 	// Writer is the release that wrote that copy, as the job's record's count named it
-	// ([LaunchRecord.CountRelease]): what the box's OpenCode point is paired with where
+	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
 	Writer string
 	// Wakes are the wake items of the job that used the box that no step read, which
@@ -4062,17 +4062,17 @@ type LaunchRecord struct {
 
 	// CountAnchor is what the reply ResumedCount rests on was made under, which a
 	// continuation must share to be held to the count ([BoxPoint.Anchor]), as the same read
-	// found it: an OpenCode reply's provider, since the count is OpenCode's estimate for the
-	// provider that answered. BESIDE THE COUNT, NEVER IN IT: ResumedCount is closed, so a
-	// later build's knowledge of a count rides a key of the record holding it, which an
-	// older build's write carries in Extra. Written and cleared where the count is
-	// ([LaunchRecord.counted]), NEVER CARRIED. "" for a harness whose count holds whatever
-	// continues it (Claude Code), and where none was read. Held to [ValidCountAnchor].
+	// found it: an OpenCode reply's provider, or the compaction hash of a Codex turn's model.
+	// BESIDE THE COUNT, NEVER IN IT: ResumedCount is closed, so a later build's knowledge of
+	// a count rides a key of the record holding it, which an older build's write carries in
+	// Extra. Written and cleared where the count is ([LaunchRecord.counted]), NEVER CARRIED.
+	// "" for a harness whose count holds whatever continues it (Claude Code), and where none
+	// was read. Held to [ValidCountAnchor].
 	CountAnchor string `json:"count_anchor,omitempty"`
 
 	// CountRelease is the release of the harness whose thread ResumedCount read
 	// ([Result.HarnessVersion]): the writer of the copy the box holds, which a relaunch
-	// continuing it pairs the box's OpenCode point with ([PriorBox.Writer]). On the
+	// continuing it pairs the box's point with ([PriorBox.Writer]). On the
 	// record, not only a capture's stamp, since a company keeping no session takes none.
 	// Written and cleared where the count is ([LaunchRecord.counted]), NEVER CARRIED, held
 	// to [ValidRelease]. "" where no read named a release and on an older build's record:

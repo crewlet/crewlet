@@ -84,7 +84,8 @@ type BoxPoint struct {
 	// Anchor is what the count's reply must have been made under for the count
 	// to bound this run's first request ([LaunchRecord.CountAnchor]): the
 	// launch's provider in an OpenCode box, the word its model's compaction
-	// goes by in a Codex one; "" where the count holds whatever continues it.
+	// goes by in a Codex one; "" where the count holds whatever continues it,
+	// as on a Codex model with no such word.
 	Anchor string
 	// Never says the box's configuration turns compaction off (OpenCode's
 	// `compaction.auto: false`, Claude Code's `autoCompactEnabled`), which

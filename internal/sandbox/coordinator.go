@@ -2076,7 +2076,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// the claim was read before that write, and the resume on this claim (a round
 	// a replaced sign-in carries on in the box) reads it here. The same for the
 	// newest request's size ([LaunchRecord.Context]), the harness's count, its
-	// provider and release ([LaunchRecord.counted]: what the copy may have
+	// anchor and release ([LaunchRecord.counted]: what the copy may have
 	// compacted away) and its next-request estimate ([LaunchRecord.nextRequested]),
 	// each by the rule its record follows.
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
@@ -2483,9 +2483,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// retired by the same collection.
 	at.spent = sessionSpent(asCollected(run, result, ended))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
-	// (mainthread.go): the harness's count of the session and its provider (an
-	// OpenCode count's reply), and its next-request estimate, kept on the result
-	// and written with how the harness ended after the take; and the receipts of
+	// (mainthread.go): the harness's count of the session with its anchor, and
+	// its next-request estimate, kept on the result and written with how the
+	// harness ended after the take; and the receipts of
 	// its hooks' serves, settled BEFORE the take, a verdict the store does not
 	// answer handing the read back box-answered ([boxAnsweredError]).
 	asked := c.asksSummary(runner)

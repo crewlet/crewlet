@@ -1362,13 +1362,13 @@ type SessionContinuation struct {
 	// ([Coordinator.continueKept]).
 	Exact *ExactTelling
 
-	// Summarized is the briefs told as a session that may be a summary, where
-	// the session's first request is the launch's to judge in its box (an
-	// OpenCode session whose count has a bound): handed where the box's point
-	// does not prove the brief the launch would hand sends the session whole
-	// ([BoxPoint.SendsWhole]). Nil where the runner judged the first
-	// request itself. Count and CountAnchor are what that is judged by: the
-	// count the runner judged the kept path by, and its anchor.
+	// Summarized is the briefs told as a session that may be a summary, beside
+	// the held telling Brief and Replaced are, where the session's count has a
+	// bound ([ResumedCount.Bound]): handed where the box's point does not prove
+	// the brief the launch would hand sends the session whole
+	// ([BoxPoint.SendsWhole]). Nil where it has none, Brief and Replaced then
+	// that telling. Count and CountAnchor are what the box is judged by: the
+	// kept path's count and its anchor.
 	Summarized  *SummarizedTelling
 	Count       *ResumedCount
 	CountAnchor string

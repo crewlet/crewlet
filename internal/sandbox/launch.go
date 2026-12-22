@@ -711,13 +711,12 @@ type Continuation struct {
 	Told, Fresh BriefTold
 
 	// Summarized is the prompt the copy is given told as a session that may
-	// be a summary, beside Brief, where its first request is the launch's to
-	// judge in the box (an OpenCode copy whose count has a bound), and
-	// SummarizedTold what it told of the round: handed where the box's point
-	// does not prove Brief sends the copy whole ([BoxPoint.SendsWhole]).
-	// "" where the runner judged the first request itself. Count and
-	// CountAnchor are the copy's count off the job's record and its anchor,
-	// which it is judged by.
+	// be a summary, beside Brief, where the copy's count has a bound
+	// ([ResumedCount.Bound]), and SummarizedTold what it told of the round:
+	// handed where the box's point does not prove Brief sends the copy whole
+	// ([BoxPoint.SendsWhole]). "" where it has none, Brief then that telling.
+	// Count and CountAnchor are the copy's count off the job's record and its
+	// anchor, which the box is judged by.
 	Summarized     string
 	SummarizedTold BriefTold
 	Count          *ResumedCount

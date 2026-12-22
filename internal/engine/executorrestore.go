@@ -229,8 +229,8 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// either holds of its node's memory.
 		PlainBytes: captured.PlainBytes, CopyPlain: continued.CopyPlain,
 		// AND WHAT ITS HARNESS COUNTS THE CAPTURE'S SESSION AT, as its take
-		// read its archive whole, with the provider an OpenCode count's reply
-		// was answered by: what the kept path's first request is judged by.
+		// read its archive whole, with that count's anchor: what the kept
+		// path's first request is judged by.
 		Count: captured.ResumedCount, CountAnchor: captured.CountAnchor,
 		// AND THE READS AT OR BELOW IT THE SESSION HOLDS ONLY AS ITS JOB'S
 		// BRIEF'S COUNT, which the brief continuing it tells.

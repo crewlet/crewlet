@@ -1631,8 +1631,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if out.Events {
 		result.LastRequest = r.lastRequest(ctx, request)
 		// And the window the run reported, here for the same reason: the
-		// collected record states it, and a continuation of the copy is judged
-		// under it where it is less than the window the engine pins.
+		// collected record states it, and nothing decides by it.
 		result.ReportedWindow = window
 		result.Limits = limits
 		result.SubagentGap = subagents

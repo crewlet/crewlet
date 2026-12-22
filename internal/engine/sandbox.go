@@ -1824,11 +1824,11 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// ([runner.Resume.NextRequest]).
 		NextRequest: in.Run.Launch.NextRequest(),
 		// AND WHAT ITS HARNESS COUNTS THAT COPY AT, as the read that
-		// collected the job found it, with the provider an OpenCode count's
-		// reply was answered by, and the restart the job's launch handed it,
-		// which the copy's own and a capture of the job are compared with: a
-		// relaunch judges whether the session reaches its first request whole
-		// by them ([runner.Resume.Count], [runner.Resume.BasisRestart]).
+		// collected the job found it, with that count's anchor, and the restart
+		// the job's launch handed it, which the copy's own and a capture of the
+		// job are compared with: whether the session reaches a relaunch's first
+		// request whole is judged by them ([runner.Resume.Count],
+		// [runner.Resume.BasisRestart]).
 		Count: in.Run.Launch.ResumedCount, CountAnchor: in.Run.Launch.CountAnchor,
 		BasisRestart: in.Run.Launch.RestartBasis(),
 		// AND THE TURN'S LEADS AS THE RESUME READ THEM BESIDE ITS ROW, opened,

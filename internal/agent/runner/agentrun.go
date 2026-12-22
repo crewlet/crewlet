@@ -924,9 +924,9 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		// ITS LEAD IS THE REVIEW, which the run keeps beside its record as the
 		// review of the round it closed, for a later brief to a session that
 		// may lack this one to tell again.
-		// AND JUDGED ON THAT LEAD, known before the budget is asked: where
-		// its harness may hand the session to its model as a summary, the
-		// telling of a session that may be one is handed ([firstRequest]).
+		// AND TOLD BOTH WAYS ON THAT LEAD, known before the budget is asked: as
+		// it is held, and as one its harness may hand its model as a summary,
+		// the launch picking between them in its box ([firstRequest.judged]).
 		briefs.kept, briefs.keptHolds, briefs.exact = r.keptTellings(ctx, basis, collected,
 			round, nil, history, built, fresh, "").led(ctx, r, withLost(r.sendBackLead(notes).Text, contSection),
 			reviewLead(history))
@@ -1154,10 +1154,10 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// the message that woke the turn is ([Asked.Continuation]), and every call
 	// the briefs below tell is defused under it.
 	fence := r.cfg.Turn.Context.FenceBoundary()
-	// EACH PATH'S TELLINGS ITS VERDICT MAY HAND (firstrequest.go): the held one,
-	// and the one told as a session its harness may hand its model as a
-	// summary, each only where the verdict before any brief does not rule it
-	// out; which one is handed is judged once the lead exists.
+	// EACH PATH'S TELLINGS ITS LAUNCH MAY HAND (firstrequest.go): the one told
+	// as a session its harness may hand its model as a summary and, where the
+	// session's count has a bound a box can judge, the held one; their lead
+	// comes once the approved call is made.
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,

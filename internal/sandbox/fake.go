@@ -1233,7 +1233,7 @@ type FakeRunner struct {
 	packedIn map[string]string
 	released []string
 	packs    int
-	// Point, when set, is what a read of a box's OpenCode point answers
+	// Point, when set, is what a read of a box's point answers
 	// ([FakeRunner.ReadBoxPoint]); unset, every read is an error, a box
 	// that could not be asked. Set it before the launch that reads.
 	Point func(PointAsk) (BoxPoint, error)
@@ -2445,7 +2445,7 @@ func (r *FakeRunner) ReadBoxPoint(_ context.Context, _ Sandbox, ask PointAsk) (B
 	return point(ask)
 }
 
-// PointAsks is every ask a read of a box's OpenCode point was handed, in
+// PointAsks is every ask a read of a box's point was handed, in
 // order.
 func (r *FakeRunner) PointAsks() []PointAsk {
 	r.mu.Lock()

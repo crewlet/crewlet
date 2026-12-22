@@ -3,17 +3,14 @@ package sandbox
 import "slices"
 
 // WHAT ITS HARNESS COUNTS A SESSION AT BEFORE ITS NEXT REQUEST
-// ([ResumedCount]). Before every request, a resumed run's first included,
-// Claude Code compares its count with its window less its reply reserve and a
-// 13,000-token buffer, and there COMPACTS the session to a summary (2.1.310,
-// 2.1.322); OpenCode and Qwen Code by rules of their own, judged in the box
-// (boxpoint.go). The engine's floor continues a session whose next request and
-// brief fit the window less 20,000 tokens, so what it counts as held may be
-// gone. So the count is bounded FROM ABOVE wherever a copy is read whole
-// ([SessionCapture.ResumedCount], [LaunchRecord.ResumedCount]), a continuation
-// not proven whole told as cut off (internal/agent/runner's firstRequest);
-// what the bound cannot see is a [CountMark]. NEVER CARRIED: a carried count
-// could under-state a grown copy.
+// ([ResumedCount]). Before a request, a resumed run's first included, a harness
+// compares its count of the session with a point of its own, which its box says
+// (boxpoint.go), and there COMPACTS the session to a summary: what a brief
+// counts as held may be gone. So the count is bounded FROM ABOVE wherever a
+// copy is read whole ([SessionCapture.ResumedCount],
+// [LaunchRecord.ResumedCount]), a continuation not proven whole told as cut off
+// (internal/agent/runner's firstRequest); what the bound cannot see is a
+// [CountMark]. NEVER CARRIED: a carried count could under-state a grown copy.
 
 // CountMark is why a [ResumedCount] holds no bound: what a whole read of the
 // main thread could not bound by its bytes, or why it was not read whole. Every
@@ -32,8 +29,8 @@ const (
 	// not read in: none named, or one below internal/sandbox/executor's
 	// claudeCountFloor (2.1.310); or an OpenCode session from a release outside
 	// the set its rules were read in (internal/sandbox/executor's
-	// openCodeCountRead), or none named; or a Qwen Code session from any
-	// release but the one measured.
+	// openCodeCountRead), or none named; or a Codex or Qwen Code session from
+	// any release but the one measured.
 	CountRelease CountMark = "release"
 	// CountPrecompact is a session holding a saved compaction Claude Code swaps
 	// in for a summary where its threshold fires
@@ -43,7 +40,8 @@ const (
 	// CountCompacted is a thread whose last main compact boundary has no
 	// counted reply after it: the segment the compaction preserved sits before
 	// the boundary, off the chain the count reads, yet the harness sends it;
-	// or a Qwen Code compression whose figure or history does not read.
+	// or a Codex compaction Codex stated no figure after; or a Qwen Code
+	// compression whose figure or history does not read.
 	CountCompacted CountMark = "compacted"
 	// CountMasked is a Qwen Code session whose tool answers may reach the size
 	// past which its first request clears the oldest. Each is replaced by a
@@ -52,7 +50,8 @@ const (
 	CountMasked CountMark = "masked"
 	// CountUnanchored is an OpenCode session with no counted reply since its
 	// start or its newest completed compaction: OpenCode then estimates the
-	// system prompt, the tools and every message, which no export holds.
+	// system prompt, the tools and every message, which no export holds; or a
+	// Codex session whose rollout states no figure.
 	CountUnanchored CountMark = "unanchored"
 	// CountUsage is a reply since the last boundary whose usage does not read
 	// as Claude Code counts it, or one with no usage and no message id; or a
@@ -70,8 +69,10 @@ const (
 	// Claude Code counts at a flat 2,000 tokens, unbounded by its bytes; or any
 	// other file in an OpenCode session after its counted reply (a person's
 	// message's files, a tool's answer that is no text), whose estimate is not
-	// its bytes; or twenty tool-answer images in a Qwen Code session, which
-	// its first request compacts at whatever its count.
+	// its bytes; or an image or audio in what a Codex session's figure leaves
+	// out, which Codex estimates by its pixels or length; or twenty tool-answer
+	// images in a Qwen Code session, which its first request compacts at
+	// whatever its count.
 	CountMedia CountMark = "media"
 )
 
@@ -123,12 +124,12 @@ func ValidCountAnchor(a string) bool {
 	return true
 }
 
-// ResumedCount is at least what Claude Code counts a resumed session at before
-// the brief and the resume's own attachments, read whole off its main thread
-// (internal/sandbox/executor's resumedReading), or what OpenCode counts a
-// session at before its next request, read whole off its export (its
-// openCodeCountReading), or why no bound could be read; and the thread's newest
-// restart. CLOSED: a later build adds a key beside it on its record
+// ResumedCount is at least what its harness counts a session at before its next
+// request, without the brief and what the box hands over beside it, read whole
+// off the session's own record by its runner (internal/sandbox/executor: Claude
+// Code's resumedReading, OpenCode's openCodeCountReading, Codex's codexCounting,
+// Qwen Code's qwenCounting), or why no bound could be read; and the thread's
+// newest restart. CLOSED: a later build adds a key beside it on its record
 // (wirekeys.go's other way), never a field, so it carries no Extra.
 type ResumedCount struct {
 	// Tokens is the bound; 0 where Mark says there is none.
