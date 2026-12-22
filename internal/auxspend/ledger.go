@@ -100,7 +100,8 @@ type bucket struct {
 // FIFTEEN SECONDS, the usage domain's and the live meters' cadence, so a named
 // window trails the counter by at most two.
 //
-// SAFE FOR CONCURRENT USE: a flush may run on the timer and at the stop at once. A publish never runs under its lock.
+// SAFE FOR CONCURRENT USE: a flush may run on the timer and at the stop at once.
+// A publish never runs under its lock.
 type Ledger struct {
 	l *coalesce.Ledger[key, bucket]
 }

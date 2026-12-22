@@ -43,12 +43,12 @@ func TestTheLiveAndStoredProducersAgreeOnAnAuxiliaryRecord(t *testing.T) {
 	for name, rec := range map[string]types.AuxiliarySpend{
 		"a seat's": {Agent: "a-1", AgentHandle: "lead", RoleName: "Lead",
 			Stage: types.AuxStageBackground, Purpose: types.AuxIntake,
-			TurnID: "run-1", Model: "haiku", ProviderKey: "cheap",
+			Model: "haiku", ProviderKey: "cheap",
 			Calls: 4, InputTokens: 900, OutputTokens: 40, TotalTokens: 940,
 			CacheReadTokens: 300},
 		"a person's": {ActorSeat: "maya", ActorRole: "Founder",
 			Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
-			Model: "haiku", ProviderKey: "cheap", Calls: 1, TotalTokens: 70},
+			TurnID: "t-1", Model: "haiku", ProviderKey: "cheap", Calls: 1, TotalTokens: 70},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

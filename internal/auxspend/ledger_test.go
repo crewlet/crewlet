@@ -87,11 +87,11 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
-	l.Add(call(types.AuxIntake, "t-1", 0, 1000, 100))
-	failed := call(types.AuxIntake, "t-1", 10*time.Second, 500, 0)
+	l.Add(call(types.AuxIntake, "", 0, 1000, 100))
+	failed := call(types.AuxIntake, "", 10*time.Second, 500, 0)
 	failed.Failed = true
 	l.Add(failed)
-	l.Add(call(types.AuxProviderProbe, "t-1", 20*time.Second, 300, 20))
+	l.Add(call(types.AuxProviderProbe, "", 20*time.Second, 300, 20))
 	l.Flush(t.Context())
 
 	got := pub.records(t)
@@ -115,7 +115,7 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 		t.Errorf("span = %s..%s over %dms, want the first call's start, the last call's "+
 			"end and four seconds of calls", r.StartedAt, r.EndedAt, r.DurationMS)
 	}
-	if r.Stage != types.AuxStageBackground || r.TurnID != "t-1" ||
+	if r.Stage != types.AuxStageBackground || r.TurnID != "" ||
 		r.Agent != "a-1" || r.AgentHandle != "dev" || r.RoleName != "Dev" ||
 		r.Model != "haiku" || r.ProviderKey != "cheap" {
 		t.Errorf("attribution = %+v", r)
@@ -140,9 +140,9 @@ func TestALedgersBucketNeverStraddlesTwoDays(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
-	late := call(types.AuxIntake, "t-1", 0, 100, 10)
+	late := call(types.AuxIntake, "", 0, 100, 10)
 	late.Days[0].Day = "2026-09-23"
-	early := call(types.AuxIntake, "t-1", time.Minute, 200, 20)
+	early := call(types.AuxIntake, "", time.Minute, 200, 20)
 	early.Days[0].Day = "2026-09-24"
 	l.Add(late)
 	l.Add(early)
@@ -259,8 +259,8 @@ func TestAPersonsSpendNamesThePerson(t *testing.T) {
 func TestANilLedgerIsInert(t *testing.T) {
 	t.Parallel()
 	var l *auxspend.Ledger
-	l.Add(call(types.AuxIntake, "t-1", 0, 1, 1))
+	l.Add(call(types.AuxIntake, "", 0, 1, 1))
 	l.Flush(t.Context())
 	l.Stop(t.Context())
-	auxspend.NewLedger(nil, nil).Add(call(types.AuxIntake, "t-1", 0, 1, 1))
+	auxspend.NewLedger(nil, nil).Add(call(types.AuxIntake, "", 0, 1, 1))
 }

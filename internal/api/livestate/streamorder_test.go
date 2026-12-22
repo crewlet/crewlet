@@ -240,7 +240,7 @@ func TestAnAuxiliaryChargeRepeatedAfterALaterOneIsCountedOnce(t *testing.T) {
 		return types.AuxiliarySpend{
 			Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
 			Stage: types.AuxStageBackground, Purpose: types.AuxIntake,
-			TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
+			Model: "claude-haiku-4-5", ProviderKey: "cheap",
 			SpendDays: []types.SpendDay{{Day: "2026-06-14", TotalTokens: tokens, Calls: 1}},
 			Calls:     1, TotalTokens: tokens, StartedAt: at, EndedAt: at,
 		}
@@ -475,7 +475,7 @@ func TestAChargeStampedAheadIsCountedOnceAfterItAgesOut(t *testing.T) {
 	first := auxiliaryEnv(t, types.AuxiliarySpend{
 		Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
 		Stage: types.AuxStageBackground, Purpose: types.AuxIntake,
-		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
+		Model: "claude-haiku-4-5", ProviderKey: "cheap",
 		SpendDays: []types.SpendDay{{Day: "2026-06-14", TotalTokens: 100, Calls: 1}},
 		Calls:     1, TotalTokens: 100, StartedAt: ahead, EndedAt: ahead,
 	}, at(ahead.Format(time.RFC3339Nano)), id("aux-ahead"))

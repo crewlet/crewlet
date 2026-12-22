@@ -270,6 +270,10 @@ func TestAFailedCallIsRecordedAndChargedWhatItReported(t *testing.T) {
 	}
 }
 
+// titleUse is a call the assistant's turn makes beside its rounds, the one kind a
+// turn's meter is charged for ([auxspend.Use.Budget]).
+var titleUse = auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle, TurnID: "t-1"}
+
 // turnBudget is a turn's meter as the seam reaches it: what it was asked to
 // record, and the refusal it holds, if any.
 type turnBudget struct {
@@ -283,17 +287,17 @@ func (b *turnBudget) Held(context.Context) error {
 	return b.held
 }
 
-// A TURN'S CALL IS CHARGED THROUGH THE TURN'S OWN METER, never beside it: the
+// A CALL OF THE ASSISTANT'S TURN IS CHARGED THROUGH THE TURN'S OWN METER, never beside it: the
 // counters are the same either way, but only through the meter does the turn
 // learn of a window the call filled, so its next round is refused before it is
-// sent and billed. A call carrying no meter (between two segments) is charged
-// on the seat's recorder.
-func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
+// sent and billed. A call carrying no meter, a background pass's, is charged on
+// the seat's recorder.
+func TestAnAssistantTurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 	t.Parallel()
 	seat := &countingMeter{}
 	r := newSeamRig(&answeringProvider{in: 700, out: 300}, seat)
 	budget := &turnBudget{}
-	use := intakeUse
+	use := titleUse
 	use.Budget = budget
 	if _, err := r.complete(t, dev, use); err != nil {
 		t.Fatalf("Complete: %v", err)
@@ -321,7 +325,7 @@ func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 // A CALL THE TURN'S METER ALREADY REFUSES IS NOT MADE: it would be billed by
 // the vendor and its charge refused. Nothing is charged or recorded, and the
 // caller gets the budget's refusal.
-func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
+func TestACallTheAssistantTurnsMeterRefusesIsNotMade(t *testing.T) {
 	t.Parallel()
 	provider := &answeringProvider{in: 700, out: 300}
 	seat := &countingMeter{}
@@ -329,7 +333,7 @@ func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 	budget := &turnBudget{held: &toolloop.BudgetError{
 		Scope: "agent", Used: 1600, Limit: 1000, Period: period.Day, Window: "2026-09-23",
 	}}
-	use := intakeUse
+	use := titleUse
 	use.Budget = budget
 
 	_, err := r.complete(t, dev, use)

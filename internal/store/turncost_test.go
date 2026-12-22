@@ -37,7 +37,7 @@ func TestATurnsCostLeavesAuxiliaryRecordsOut(t *testing.T) {
 		total     int
 	}{
 		{"newer", "claude-haiku-4-5", "a_newer_stage", 500 * time.Millisecond, 300},
-		{"background", "a-background-model", types.AuxStageBackground, 10 * time.Second, 5000},
+		{"operator", "an-assistants-model", types.AuxStageOperator, 10 * time.Second, 5000},
 	} {
 		payload, err := json.Marshal(types.AuxiliarySpend{
 			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxIntake,
@@ -102,14 +102,14 @@ func TestATurnsCostLeavesAuxiliaryRecordsOut(t *testing.T) {
 	}
 
 	// AND THE MODEL FILTER IS THE MODELS COLUMN'S OWN PREDICATE: a turn is
-	// listed for a model its row names, and for no model only its
-	// background record used — the reader filtered for it would find a row saying
-	// it never ran on it.
+	// listed for a model its row names, and for no model only an auxiliary
+	// record used — the reader filtered for it would find a row saying it never
+	// ran on it.
 	for _, tc := range []struct {
 		model string
 		want  []string
 	}{
-		{"a-background-model", nil},
+		{"an-assistants-model", nil},
 		{"claude-haiku-4-5", nil},
 		{"claude-opus-5", []string{"t-2", "t-1"}},
 	} {
