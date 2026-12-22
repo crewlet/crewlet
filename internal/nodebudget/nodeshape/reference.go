@@ -131,8 +131,8 @@ func writeLines(b *strings.Builder) {
 		{"**Executor's pools**", "What the engine's own work holds at its worst: transcript reads, the object " +
 			"store's buffers and, with seats, collecting and reading its boxes' runs. Half again is kept for the " +
 			"heap's room, and the tenth the memory limit leaves",
-			fmt.Sprintf("%s with seats and %s without, at the default `node.max_concurrent` on the `nats` object "+
-				"store, before what the memory adds past its floors", pools(everyRole), pools(withoutSeats)), "every one"},
+			fmt.Sprintf("%s with seats and %s without, serving ingress at the default `node.max_concurrent` on "+
+				"the `nats` object store, before what the memory adds past its floors", pools(everyRole), pools(withoutSeats)), "every one"},
 		{"**Answers in flight**", "The node's answer budget, " + size(queue.AnswerBudgetBytes) + ", with the " +
 			"memory limit's tenth", mib(nodebudget.AnswersLine), "every one"},
 		{"**Page cache**", "The store's, shared by the connections of its files",
@@ -145,8 +145,9 @@ func writeLines(b *strings.Builder) {
 		{"**Transfers**", "Gitlet's clones, fetches and pushes", "a transfer's memory for each at once",
 			"serving Gitlet"},
 		{"**Serving share**", "The broker, the engine's own heap and the store past its page cache",
-			fmt.Sprintf("%s for each core the memory left by the lines above backs at %s, less what the "+
-				"background's floor needs of it", mib(cache.ServingMemoryPerCore), size(gitproc.CoreMemory)),
+			fmt.Sprintf("%s for each core the memory past every line but Gitlet's own three backs at %s, less "+
+				"what the background's floor needs of it (the three are the transfers, this share and the "+
+				"background budget)", mib(cache.ServingMemoryPerCore), size(gitproc.CoreMemory)),
 			"serving Gitlet"},
 		{"**Background budget**", "Gitlet's indexing, compaction and publication", "the rest, never under the " +
 			"background's floor", "serving Gitlet"},
@@ -167,13 +168,18 @@ func writeTerms(b *strings.Builder) {
 			backend, tenth(held))
 	}
 	boxes := executor.NodeWork{Boxes: true, Turns: 1}
-	turns := boxes
+	turns, people := boxes, boxes
 	turns.Turns++
+	people.PersonReads = true
+	// What people's reads take on a node running seats is past its seats' own.
+	reads := pool(executor.NodeWork{PersonReads: true})
+	seatReads := reads - (pool(people) - pool(boxes))
 	b.WriteString("A figure \"of the line\" is what the term adds to the executor's pools, its heap's room and the " +
 		"limit's tenth included.\n\n")
 	table(b, []string{"Term", "What it is", "Figure"}, [][]string{
-		{"**Transcript reads**", "The reads of seats' sessions the API answers at once, on a node serving ingress",
-			line(pool(executor.NodeWork{PersonReads: true})) + " of the line"},
+		{"**Transcript reads**", "The reads of seats' sessions the node answers at once: people's and its seats' on one " +
+			"serving ingress, its seats' alone on one running seats without it",
+			line(reads) + " of the line serving ingress, " + line(seatReads) + " without"},
 		{"**Object store's buffers**", "What uploads, reads and served downloads hold at once",
 			buffers(config.ObjectBackendNATS) + "; " + buffers(config.ObjectBackendS3)},
 		{"**Turn's reads**", "Collecting and reading the runs of one more turn at once",

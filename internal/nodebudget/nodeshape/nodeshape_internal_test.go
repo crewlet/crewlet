@@ -70,6 +70,25 @@ func TestEveryNodeCountsItsObjectStoresBuffers(t *testing.T) {
 	}
 }
 
+// A SET node.max_box_runs IS THE RUNS A NODE'S BOXES' LINE HOLDS; unset, the
+// line's floor is one.
+//
+// Mutation: leave it out of the node.
+func TestANodesBoxLineHoldsTheRunsItsConfigurationNames(t *testing.T) {
+	t.Parallel()
+	floor := func(set int) int64 {
+		boot := &config.Bootstrap{}
+		boot.Node.MaxBoxRuns = set
+		n := Node(boot.Profile("node-a"), boot, 4)
+		n.Runs = claudeDirect
+		bytes, _ := n.BoxFloor()
+		return bytes
+	}
+	if one, three := floor(0), floor(3); one == 0 || three != 3*one {
+		t.Errorf("node.max_box_runs 3 keeps a boxes' line of %d bytes and unset %d, want three runs and one", three, one)
+	}
+}
+
 // A NODE'S STORE KEEPS THE CONNECTIONS ITS FILES OPEN: its readers, by its cores
 // where store.max_open_conns is unset, on both files of a data node with a
 // writer for each state log, and on its own file alone without `data`.

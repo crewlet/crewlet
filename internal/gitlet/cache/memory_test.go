@@ -1346,10 +1346,11 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 // by, and nodeshape computes them without a pool. Each row is computed here
 // from a real pool's lanes (lanesOf), the engine's lines and the cache's
 // reserve; the lanes on s3, the largest repository each budget maintains and
-// writes a bitmap of, the least a node running seats needs and what the
-// transcript reads cost it likewise.
+// writes a bitmap of, the least a node running seats needs, what the transcript
+// reads cost it and what its boxes' line leaves Gitlet likewise.
 //
-// Mutations, each red: size the lanes at other lines than the floors'; leave the
+// Mutations, each red: size the lanes at other lines than the floors'; count
+// the transfers among the lines the serving share is sized past; leave the
 // serving share in the background budget; print the most transfers past the
 // floor; leave the seal out of a node on s3.
 func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) {
@@ -1373,7 +1374,7 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 			t.Errorf("crewlet reference memory gives %q no figure of %q", term, figure)
 		}
 	}
-	says(fmt.Sprintf("%s MiB for each core the memory left by the lines above backs at %s",
+	says(fmt.Sprintf("%s MiB for each core the memory past every line but Gitlet's own three backs at %s",
 		mib(cache.ServingMemoryPerCore), amount(t, gitproc.CoreMemory)))
 	says(fmt.Sprintf("One compaction of a repository of %s objects at the default limits", spaced(cache.FloorObjects)))
 	says(fmt.Sprintf("| %s MiB a read slot |", mib(gitproc.ReadMemory)))
@@ -1411,6 +1412,17 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 		kept := cache.MemoryReserve(transfers, cores, memory, lines.Kept())
 		serving := kept - lines.Kept() - int64(transfers)*gitproc.TransferMemory
 		background := max(0, memory-kept)
+		// THE SERVING SHARE IS SIZED PAST EVERY LINE BUT GITLET'S OWN, the
+		// transfers not taken out first, and gives way to the floor: the rule the
+		// page prints, worked here to the mebibyte.
+		past := max(0, memory-lines.Kept())
+		ruled := min(int64(cores)*cache.ServingMemoryPerCore,
+			int64(float64(past)/float64(gitproc.CoreMemory)*float64(cache.ServingMemoryPerCore)))
+		ruled = min(ruled, max(0, past-int64(transfers)*gitproc.TransferMemory-cache.MaintenanceFloor()))
+		if off := serving - ruled; off < -1<<20 || off > 1<<20 {
+			t.Errorf("a node of %d cores and %d MiB (seats %v) keeps a serving share of %d MiB, and the rule the "+
+				"reference prints gives %d", cores, memory>>20, seats, serving>>20, ruled>>20)
+		}
 		row := nodeRow(t, cores, memory, seats)
 		boots := background >= cache.MaintenanceFloor()
 		largest, ceiling := maintains(t, background), fmt.Sprint(cache.TransfersHeld(memory, keeps(memory)))
@@ -1464,17 +1476,26 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 	says(fmt.Sprintf("with 64 cores and 8 GiB, without seats, it runs %d read slots and 1 transfer, not 64 and %d.",
 		slots, gitproc.TransfersPerProcess*64))
 
-	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
-	// of 12 GiB on four and its boxes the rest (nodebudget's order of keeping).
+	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet the shape of the
+	// cores its memory backs, two of 12 GiB's four, and its boxes the rest
+	// (nodebudget's order of keeping); Gitlet's transfers are a real pool's.
 	claude, _ := executor.ResidentPeakOn("claude-code", sandbox.Direct)
-	boxNode := gitletNode(true, 4, config.ObjectBackendNATS)
-	boxNode.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
-	boxLines := boxNode.WithSets(12<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
-	if kept := int64(12<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
-		t.Errorf("a seats node of 12 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
-	}
 	says(fmt.Sprintf("With Claude Code's runs in `direct` boxes, %s MiB each", mib(claude.Base())))
-	says(fmt.Sprintf("%s %s MiB | %s MiB |", nodeRow(t, 4, 12<<30, true), mib(boxLines.Boxes), mib(2*gitproc.CoreMemory)))
+	for _, n := range []struct {
+		cores         int
+		memory, backs int64
+	}{{4, 12 << 30, 2}, {4, 16 << 30, 4}, {8, 32 << 30, 8}} {
+		boxed := gitletNode(true, n.cores, config.ObjectBackendNATS)
+		boxed.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
+		lines := boxed.WithSets(n.memory, n.cores, 0) // its sets come from the box line, whatever Gitlet's lanes
+		left := n.memory - lines.Kept()
+		if left != n.backs*gitproc.CoreMemory {
+			t.Errorf("a seats node of %d GiB on %d cores with box runs keeps Gitlet %d, want the shape of %d cores",
+				n.memory>>30, n.cores, left, n.backs)
+		}
+		says(fmt.Sprintf("%s %s MiB | %s MiB | %d |\n", nodeRow(t, n.cores, n.memory, true), mib(lines.Boxes),
+			mib(left), lanesOf(t, n.cores, n.memory, keepsOf(boxed, n.cores))))
+	}
 }
 
 // nodeRow is the first two cells of a reference table's row: the node's memory,
