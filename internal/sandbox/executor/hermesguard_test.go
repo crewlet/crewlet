@@ -256,6 +256,16 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
+// boxStandIn is the source of module of the stand-in in bin.
+func boxStandIn(t *testing.T, bin, module string) string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join(bin, "py", module))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(src)
+}
+
 // hermesGuarded runs a run with the bridge in box, and returns its result, its
 // error stream and its session record.
 func hermesGuarded(t *testing.T, runner *executor.Runner, box sandbox.Sandbox) (sandbox.Result, string, string) {
@@ -344,6 +354,20 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		"a function of the gateway's renamed": {moved: func(t *testing.T, bin string) {
 			executor.HermesRenamed(t, bin, "hermes_cli/gateway_runtime.py", "attachable")
 		}, said: []string{"has no hermes_cli.gateway_runtime.attachable"}},
+		"a call to the gateway renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "gateway/session_controls.py", "HANDLERS = {'session.resume': 'resume', 'session.nudge': 'steer'}\n")
+		}, said: []string{"a message sent during the run waits for its review, since this Hermes Agent has no 'session.steer' in gateway"}},
+		"a hook renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "hermes_cli/plugins.py", strings.Replace(boxStandIn(t, bin, "hermes_cli/plugins.py"),
+				"transform_tool_result", "rewrite_tool_result", 1))
+		}, said: []string{"a repository cloned during the run is not handed its instructions and skills, since this Hermes Agent " +
+			"has no 'transform_tool_result' in hermes_cli.plugins"}},
+		"a method of the gateway's client renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/gateway_client.py", "rpc")
+		}, said: []string{"has no hermes_cli.gateway_client.GatewayClient.rpc"}},
+		"a method of a class that inherits, nowhere": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/plugins_context.py", "register_hook")
+		}, said: []string{"has no hermes_cli.plugins_context.PluginContext.register_hook"}},
 		"a logger gone": {moved: gone("agent/stream_diag.py"),
 			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
 	} {

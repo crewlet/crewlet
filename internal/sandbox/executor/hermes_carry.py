@@ -1484,7 +1484,8 @@ def plugoff(plugin):
 # same tool result, Hermes keeps the first answer, so that clone's instructions are not handed during the run; the
 # plugin never orders itself ahead of another. ONLY A NAME NOTHING STANDS IN FOR IS LISTED: what only sizes a hand is
 # in PLUGIN_INTERNALS. A Hermes release bump re-checks the three lists against its source; a test holds them to every
-# name of Hermes's the two scripts read.
+# name the two scripts import from Hermes, every hook they register and every call they make to its gateway. A method
+# of what Hermes answers with is listed by hand, and what such an answer holds is not.
 CHECKOUT_INTERNALS = (
     ("hermes_cli.env_loader", "load_hermes_dotenv", ("hermes_home", "load_external_secrets")),
     ("agent.prompt_builder", "build_context_files_prompt", ("cwd", "skip_soul", "context_length")),
@@ -1529,7 +1530,8 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
     ("hermes_cli.gateway_chat", "_ENV_LAUNCH_FLAGS"), ("hermes_constants", "get_default_hermes_root"),
     ("utils", "is_truthy_value"), ("agent.skill_utils", "parse_config_string_list"),
-    ("hermes_cli.plugins", "get_plugin_manager"), ("hermes_cli.plugins_manifest", "manifest_key"),
+    ("hermes_cli.plugins", "get_plugin_manager"), ("hermes_cli.plugins", "PluginManager.get_portable_mcp_server_plugins"),
+    ("hermes_cli.plugins_manifest", "manifest_key"),
     ("hermes_cli.plugins_discovery", "collect_directory_manifests"), ("hermes_cli.plugins_discovery", "gate_manifest"),
     ("hermes_cli.plugins_discovery", "_get_disabled_plugins"), ("hermes_cli.plugins_discovery", "_get_enabled_plugins"),
     ("hermes_cli.skills_config", "get_disabled_skills"), ("hermes_cli.tools_config", "_get_platform_tools"),
@@ -1539,24 +1541,40 @@ CONTRACT_INTERNALS = (
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
 )
 
-# WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for a
-# smaller hand to a checkout cloned during the run (its floor, the plugin's _room), said nowhere; the others are said at
-# the launch (lost_to_plugin). A name of None is a module that names its logger after itself.
+# WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for
+# what costs a run nothing it would miss (a smaller hand to a checkout cloned during the run, the plugin's _room; a
+# turn's end, after which Hermes rejects a note), said nowhere; the others are said at the launch (lost_to_plugin). A
+# name of None is a module that names its logger after itself, a dotted one a class's own, and a quoted one a string:
+# a hook's name, or a call's to the gateway, whose package is searched whole, since a call may move within it.
 PLUGIN_INTERNALS = (
-    ("", ((BUDGET_PLACES, "budget_for_context_window"), ("agent.runtime_cwd", "scope_terminal_cwd"),
-          ("agent.subdirectory_hints", "SubdirectoryHintTracker"))),
+    ("", ((BUDGET_PLACES, "budget_for_context_window"), (BUDGET_PLACES, "BudgetConfig.resolve_threshold"),
+          (BUDGET_PLACES, "BudgetConfig.default_result_size"), (BUDGET_PLACES, "BudgetConfig.turn_budget"),
+          ("agent.runtime_cwd", "scope_terminal_cwd"), ("agent.subdirectory_hints", "SubdirectoryHintTracker"),
+          ("agent.subdirectory_hints", "SubdirectoryHintTracker.check_tool_call"),
+          ("hermes_cli.plugins", "'post_llm_call'"))),
+    ("the run's plugin records nothing and hands nothing over",
+     (("hermes_cli.plugins_context", "PluginContext.register_hook"),)),
     ("a message sent during the run waits for its review",
      (("hermes_constants", "get_hermes_home"), ("hermes_cli.gateway_client", "connect_gateway"),
-      ("hermes_cli.gateway_runtime", "attachable"), ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"),
-      ("hermes_cli.gateway_runtime", "gateway_profile_home"))),
+      ("hermes_cli.gateway_client", "GatewayClient.rpc"), ("hermes_cli.gateway_runtime", "attachable"),
+      ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"), ("hermes_cli.gateway_runtime", "gateway_profile_home"),
+      ("gateway", "'session.resume'"), ("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
     ("a model request Hermes loses and sends again is not counted",
      (("agent.stream_diag", None), ("agent.conversation_loop", None))),
+    ("what each model request spent is not recorded", (("hermes_cli.plugins", "'post_api_request'"),)),
+    ("what a side request (a summary, a title) spent is not recorded", (("hermes_cli.plugins", "'post_auxiliary_call'"),)),
+    ("whether a model request was unanswered as the run ended is not known",
+     (("hermes_cli.plugins", "'pre_api_request'"), ("hermes_cli.plugins", "'api_request_error'"))),
+    ("the skills the run loads and how its long commands ended are not recorded",
+     (("hermes_cli.plugins", "'post_tool_call'"),)),
+    ("a repository cloned during the run is not handed its instructions and skills",
+     (("hermes_cli.plugins", "'transform_tool_result'"),)),
 )
 
 
-def top_names(source):
-    """Every name a module of source binds as it loads, without running it."""
-    names, todo = set(), list(ast.parse(source).body)
+def bound(body):
+    """Every name the statements of body bind, without running them: a module's, or a class's own."""
+    names, todo = set(), list(body)
     while todo:
         node = todo.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1572,6 +1590,33 @@ def top_names(source):
     return names
 
 
+def sources(spec):
+    """The source of spec's module, or of every module of its package."""
+    if spec.submodule_search_locations is None:
+        yield spec.loader.get_source(spec.name)
+        return
+    for place in spec.submodule_search_locations:
+        for path in sorted(Path(place).rglob("*.py")):
+            yield path.read_text(encoding="utf-8", errors="replace")
+
+
+def has(spec, name):
+    """Whether spec's module has name, as PLUGIN_INTERNALS writes one. What its source leaves to another module is taken
+    to be there (a star import, a class it imports), and a method its class may inherit is looked for in the whole
+    package: only a name surely gone is said."""
+    if name.startswith("'"):
+        return any(name in source or '"%s"' % name.strip("'") in source for source in sources(spec))
+    body = ast.parse(spec.loader.get_source(spec.name)).body
+    name, _, member = name.partition(".")
+    names = bound(body)
+    if name not in names:
+        return bool(names & {"*", "__getattr__"})
+    own = next((n for n in body if isinstance(n, ast.ClassDef) and n.name == name), None)
+    if not member or own is None or member in bound(own.body):
+        return True
+    return bool(own.bases) and any("def %s(" % member in source for source in sources(importlib.util.find_spec(spec.parent)))
+
+
 def lost_to_plugin():
     """What the run loses to a name its plugin reads that this Hermes no longer has, a sentence for each group. Read off
     the modules' source: the agent's loop is not imported to ask whether it is there."""
@@ -1585,10 +1630,8 @@ def lost_to_plugin():
                 spec = None
             if spec is None:
                 gone.append(module)
-            elif name is not None:
-                have = top_names(spec.loader.get_source(module))
-                if not have & {name, "*", "__getattr__"}:
-                    gone.append("%s.%s" % (module, name))
+            elif name is not None and not has(spec, name):
+                gone.append("%s in %s" % (name, module) if name.startswith("'") else "%s.%s" % (module, name))
         if gone:
             out.append("%s, since this Hermes Agent has no %s" % (loses, " and no ".join(dict.fromkeys(gone))))
     return out
