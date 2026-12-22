@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -962,6 +963,24 @@ func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
 	}
 }
 
+// withWc is sh with a wc of the case's own first on PATH: script, in which
+// `sized` is the wc sh would have run.
+func withWc(t *testing.T, sh shellHere, script string) []string {
+	t.Helper()
+	wc, err := exec.LookPath("wc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, dirs := sh.argv, os.Getenv("PATH")
+	if sh.name == "busybox-tools" {
+		wc = prereqtest.OnPath(t, "busybox", "Alpine's boxes run it", "install busybox, as ci.yml does") + " wc"
+		argv, dirs = sh.argv[2:], strings.TrimPrefix(sh.argv[1], "PATH=")
+	}
+	dir := t.TempDir()
+	writeHostProgram(t, filepath.Join(dir, "wc"), []byte("#!/bin/sh\nsized() { "+wc+" \"$@\"; }\n"+script), 0o700)
+	return append([]string{"env", "PATH=" + dir + string(os.PathListSeparator) + dirs}, argv...)
+}
+
 // A BOX WITH NO xargs LOSES NOTHING OF THE SEAT'S: its listing hands no file
 // over, so a take names each scope unlisted and changes nothing, and a launch
 // goes on, restoring nothing where it could not read what stands there.
@@ -988,5 +1007,139 @@ func TestABoxWithNoXargsLosesNothingOfTheSeats(t *testing.T) {
 				t.Errorf("the take after that box's launch changes %v (%v), want none", keysOf(changesByPath(take)), err)
 			}
 		})
+	}
+}
+
+// A LISTING JUDGES EACH FILE BY WHAT STANDS THERE AS IT READS IT, under every
+// shell and busybox's own tools: one that became a link since find met it is
+// never followed, one that will not open and one with a newline in its name are
+// unread at once, and one that goes before it is sized never takes the next
+// one's size.
+//
+// Mutations, each red: take a file for what find met; send one that will not
+// open, or a name with a newline, to wc; take wc's lines in turn whatever they
+// name.
+func TestAListingJudgesEachFileAsItReadsIt(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			tmp := filepath.Join(home, "tmp")
+			put(t, home, "theirs.md", "theirs\n")
+			put(t, home, "notes/a.md", "a\n")
+			put(t, home, "notes/gone.md", "g\n")
+			put(t, home, "notes/closed.md", "c\n")
+			closeDir(t, filepath.Join(home, "notes", "closed.md"))
+			put(t, home, "notes/huge.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+			put(t, home, "notes/a.md\nb", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+			link(t, "../theirs.md", filepath.Join(home, "notes", "link.md"))
+			if err := os.Mkdir(tmp, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			argv := withWc(t, sh, "case $* in *notes/gone.md*) rm -f notes/gone.md ;; esac\nsized \"$@\"\n")
+			cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), "-c", memoryListEach(), "_", tmp,
+				"notes/gone.md", "notes/huge.md", "notes/a.md", "notes/closed.md", "notes/a.md\nb", "notes/link.md")...)
+			cmd.Dir = home
+			out, err := cmd.Output()
+			want := "Lnotes/closed.md\x00Lnotes/a.md\nb\x00Lnotes/link.md\x00" +
+				"Lnotes/gone.md\x00Bnotes/huge.md\x00Fnotes/a.md\x002\x00a\n"
+			if err != nil || string(out) != want {
+				t.Errorf("the listing wrote %q (%v), want %q", out, err, want)
+			}
+		})
+	}
+}
+
+// A LISTING READS A CHUNK OF FILES AS IT WOULD EACH ALONE, under every shell
+// and busybox's own tools: every name (blanks, a newline, one that looks like
+// wc's total), every content (none, NULs, bytes that look like a record), the
+// owner's executable bit, a file past the bound, one that will not open, a link
+// and a pipe; and a file that grows, shrinks or goes while its chunk is read has
+// a record that is true of it, and spoils none beside it.
+//
+// Mutations, each red: join a chunk whatever its length; join one by its length
+// alone.
+func TestAListingReadsAChunkOfFilesAsEachAlone(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		// What a run still at work does to a chunk of files between their sizing
+		// and their reading, $1 and $2 two of them and sized the box's wc: what the
+		// first of two gains the second loses, so the sum of their sizes stays.
+		for change, does := range map[string]string{"still": "",
+			"one gains what another loses": "printf more >> \"$1\"; n=$(sized -c < \"$2\"); head -c $((n-4)) \"$2\" > cut; cat cut > \"$2\"",
+			"one grows":                    "printf more >> \"$1\"",
+			"one goes":                     "rm -- \"$1\"",
+		} {
+			t.Run(sh.name+"/"+change, func(t *testing.T) {
+				t.Parallel()
+				_, plain, _ := memoryBox(t)
+				paths := PathsFor(plain)
+				dir := filepath.Join(paths.Home, "notes")
+				row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+					Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
+				want, runs := map[string]string{}, map[string]bool{}
+				for i := range 2*memoryChunkFiles + 5 {
+					want["n"+strconv.Itoa(i)+".md"] = strings.Repeat("x", i) + "\n"
+				}
+				want["empty.md"], want["nul.md"] = "", "a\x00b\x00"
+				want[" lead.md"], want["trail "], want["two  blanks.md"], want["7 total"] = "l\n", "t\n", "b\n", "s\n"
+				want["record.md"] = "Enotes\x00Fnotes/forged.md\x001\x00x"
+				want["run.sh"], runs["notes/run.sh"] = "#!/bin/sh\n", true
+				for name, content := range want {
+					put(t, dir, name, content)
+				}
+				if err := os.Chmod(filepath.Join(dir, "run.sh"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				// Names no stored path may hold, so they read as unread.
+				put(t, dir, "new\nline.md", "n\n")
+				put(t, dir, "huge.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+				put(t, dir, "closed.md", "c\n")
+				closeDir(t, filepath.Join(dir, "closed.md"))
+				link(t, "n1.md", filepath.Join(dir, "link.md"))
+				if err := syscall.Mkfifo(filepath.Join(dir, "pipe.md"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				argv := sh.argv
+				moved := filepath.Join(paths.Home, "moved")
+				if does != "" {
+					argv = withWc(t, sh, "sized \"$@\"\nc=$?\n[ ! -e moved ] || exit $c\n"+
+						"set -- $(for a; do case $a in notes/n??.md) echo \"$a\" ;; esac; done)\n"+
+						"[ $# -gt 1 ] || exit $c\n: > moved\n"+does+"\nexit $c\n")
+				}
+				read, err := listMemory(t.Context(), underShellBox{Sandbox: plain, argv: argv}, paths, row, nil, nil)
+				if err != nil || len(read.unlisted) != 0 {
+					t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
+				}
+				if _, err := os.Stat(moved); (err == nil) != (does != "") {
+					t.Fatalf("whether a file changed under the listing: %v, want %v", err == nil, does != "")
+				}
+				files, gone := map[string]string{}, map[string]bool{}
+				for name := range want {
+					now, err := os.ReadFile(filepath.Join(dir, name))
+					if err != nil {
+						gone["notes/"+name] = true
+						continue
+					}
+					files["notes/"+name] = string(now)
+				}
+				unread := []string{"notes/closed.md", "notes/link.md", "notes/new\nline.md", "notes/pipe.md"}
+				if got := slices.DeleteFunc(slices.Sorted(slices.Values(read.unread)),
+					func(p string) bool { return gone[p] }); !slices.Equal(got, unread) {
+					t.Errorf("the listing left unread %q, want %q", got, unread)
+				}
+				for p := range files {
+					if got, ok := read.files[p]; !ok || got != files[p] {
+						t.Errorf("the listing read %q as %.60q (%v), want %.60q", p, got, ok, files[p])
+					}
+				}
+				if len(read.files) != len(files) || !maps.Equal(read.executable, runs) ||
+					!slices.Equal(read.tooLarge, []string{"notes/huge.md"}) {
+					t.Errorf("the listing read %d files of %d, executable %v, too large %v", len(read.files), len(files),
+						read.executable, read.tooLarge)
+				}
+			})
+		}
 	}
 }

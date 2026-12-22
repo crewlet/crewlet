@@ -543,20 +543,72 @@ func memoryFiles(tmp string) string {
 	return `files() { e=$1; shift; ` + shellword.OverFound(`find "$@" -print0`, `sh -c "$e" _ `+shellword.Quote(tmp)) + `; }; `
 }
 
-// memoryListEach is the listing's script over the files [memoryFiles] hands it: `F`,
-// its path, its size and its bytes for a regular file within the per-file
-// bound, `X` for `F` where its owner's executable bit is set; `B` and its
-// path for one past it; `L` and its path for a link, anything else, never
-// followed, or a file whose size reads as no number. The size is held by its digits ([sizePast]), never by the shell's
-// arithmetic, which wraps past 2 GiB in 32 bits. The bit is the mode's own,
-// never `[ -x ]`, which says no on a noexec mount and so would drop it.
+// memoryChunkFiles and memoryChunkBytes bound what [memoryListEach] reads at
+// once. 64 files share its programs and 128 took as long; past that it slows,
+// since a shell copies its whole list of files with each one it adds. The bytes,
+// past which one more file adds at most its own bound, keep what a box holds
+// aside within 2 MiB.
+const (
+	memoryChunkFiles = 64
+	memoryChunkBytes = 1 << 20
+)
+
+// memoryListEach is the listing's script over the files [memoryFiles] hands it:
+// `F`, its path, its size and its bytes for a regular file within the per-file
+// bound, `X` for `F` where its owner's executable bit is set, the mode's own and
+// never `[ -x ]`, which says no on a noexec mount; `B` and its path for one past
+// it; `L` and its path for a link, never followed, anything else, a file that
+// will not read, or a name with a newline. The size is held by its digits ([sizePast]), which no 32-bit
+// shell wraps.
+//
+// NO PROGRAM A FILE ([memoryChunkFiles]): wc sizes a chunk, the shell writes each
+// header, one cat joins them and wc sizes the chunk again. One that is not what
+// its headers say, a file having changed under it, is read again a file at a
+// time ([memoryListOne]).
 func memoryListEach() string {
+	limit, chunk := int64(executorkeep.HarnessFileMaxBytes), int64(memoryChunkBytes)
+	return "d=$1; shift; lf='\n'\n" + memoryListOne() +
+		// 255 stops xargs, which would go on with the next batch.
+		//
+		// put writes i files of s bytes with their headers, handed a header and
+		// its file in turn, z the size and name of each: sized again once read,
+		// since one that grew and one that shrank keep the sum.
+		`put() { [ "$i" != 0 ] || return 0; cat -- "$@" 2>/dev/null | head -c "$((s+1))" > "$d/all"; ` +
+		`m=$(wc -c < "$d/all") || exit 255; m=${m##* }; wc -c -- "$@" > "$d/after" 2>/dev/null; exec 4< "$d/after"; y=
+while [ "$i" != 0 ]; do i=$((i-1)); IFS= read -r v <&4 && IFS= read -r v <&4 || v=; y=$y${v#"${v%%[! ]*}"}$lf; done
+if [ "$m" = "$s" ] && [ "$y" = "$z" ]; then cat -- "$d/all" || exit 255; ` +
+		`else while [ "$#" != 0 ]; do one "$2"; shift 2; done; fi; s=0; z=; }
+` +
+		// chunk reads its sizes, and which files are executable, in the order of
+		// its files: a line that is not the file's is a later one's, wc having
+		// passed over one that went.
+		`chunk() { wc -c -- "$@" > "$d/sizes" 2>/dev/null; exec 3< "$d/sizes"
+find "$@" -prune -type f -perm -100 > "$d/runs" 2>/dev/null; exec 5< "$d/runs"; r=; l=; i=0; s=0; z=; new=1
+for f; do [ -z "$new" ] || { set --; new=; }
+[ -n "$r" ] || IFS= read -r r <&5 || r=; k=F; [ "$r" != "$f" ] || { k=X; r=; }; [ -n "$l" ] || IFS= read -r l <&3 || l=
+l=${l#"${l%%[! ]*}"}; [ "${l#* }" = "$f" ] || { one "$f"; continue; }; n=${l%% *}; l=
+if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$f"; continue; fi
+` + sizeWithin("n", limit) + ` || { one "$f"; continue; }
+i=$((i+1)); printf "$k"'%s\0%s\0' "$f" "$n" > "$d/$i"; s=$((s+n+${#f}+${#n}+3)); z=$z$n' '$f$lf; set -- "$@" "$d/$i" "$f"
+if ` + sizePast("s", chunk) + `; then put "$@"; set --; fi; done; put "$@"; }
+` +
+		// What a file was when find met it may be a link or a pipe by now; and no
+		// stored path holds a newline, which wc's lines could not be told apart by.
+		`j=0; new=1; for f; do [ -z "$new" ] || { set --; new=; }
+[ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] && [ "${f#*"$lf"}" = "$f" ] || { printf 'L%s\0' "$f"; continue; }
+set -- "$@" "$f"; j=$((j+1))
+if [ "$j" = ` + strconv.Itoa(memoryChunkFiles) + ` ]; then chunk "$@"; set --; j=0; fi; done
+[ "$j" = 0 ] || chunk "$@"`
+}
+
+// memoryListOne is the shell function `one`, which writes the record of one
+// file: a copy of it, so what is sized is what is written.
+func memoryListOne() string {
 	limit := int64(executorkeep.HarnessFileMaxBytes)
-	return `shift; for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
-		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$f"; ` +
-		`elif ` + sizeWithin("n", limit) + `; then k=F; [ -z "$(find "$f" -prune -perm -100)" ] || k=X; ` +
-		`printf "$k"'%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
-		`else printf 'L%s\0' "$f"; fi; done`
+	return `one() { if [ -f "$1" ] && [ ! -L "$1" ] && head -c ` + strconv.FormatInt(limit+1, 10) + ` -- "$1" > "$d/one" 2>/dev/null; then n=$(wc -c < "$d/one"); n=${n##* }; k=F; [ -z "$(find "$1" -prune -perm -100)" ] || k=X
+if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$1"; else printf "$k"'%s\0%s\0' "$1" "$n"; cat -- "$d/one" || exit 255; fi
+else printf 'L%s\0' "$1"; fi; }
+`
 }
 
 // memorySkillHeadBytes is what a clear's listing reads of a skill file: the
