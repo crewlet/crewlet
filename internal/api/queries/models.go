@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -229,14 +228,18 @@ type ModelSittingOut struct {
 	Said     string     `json:"said,omitempty"`
 	Since    time.Time  `json:"since"`
 	Nodes    []string   `json:"nodes"`
+
+	// of is the models its window is of, as its report named them: which of
+	// Limits it is ([llm.LimitReading.SitsOut]).
+	of string
 }
 
 // ModelLimit is one window of the entry's sign-in's vendor limit, as the
 // newest report across live nodes left it ([modelLimits]).
 type ModelLimit struct {
 	// Window is session, weekly, model or unknown (llm.LimitWindow); Hours
-	// its length as the vendor names it, 0 where unsaid; Model the model
-	// family a model window is of.
+	// its length as the vendor names it, 0 where unsaid; Model the models a
+	// model window is of, as the vendor names them.
 	Window string `json:"window"`
 	Hours  int    `json:"hours"`
 	Model  string `json:"model,omitempty"`
@@ -687,7 +690,7 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 				//fleettime:local
 				until := now.Add(left)
 				e.SittingOut = &ModelSittingOut{Until: until, Window: out.Window,
-					Said: out.Said, Since: out.Since, Nodes: nodes}
+					Said: out.Said, Since: out.Since, Nodes: nodes, of: out.Of}
 				if !out.ResetsAt.IsZero() {
 					resets := out.ResetsAt
 					e.SittingOut.ResetsAt = &resets
@@ -759,9 +762,12 @@ func modelLimits(key, model string, reports []nodeModels, sitting *ModelSittingO
 		// The sit-out's end as this answer restated it (fleettime's package doc):
 		//fleettime:local
 		until := sitting.Until
-		i := slices.IndexFunc(out, func(l ModelLimit) bool { return sitsOut(l, sitting.Window, model) })
+		i := slices.IndexFunc(out, func(l ModelLimit) bool {
+			return llm.LimitReading{Window: llm.LimitWindow(l.Window), Model: l.Model}.SitsOut(
+				llm.LimitWindow(sitting.Window), sitting.of, model)
+		})
 		if i < 0 {
-			out = append(out, ModelLimit{Window: sitting.Window, Seen: sitting.Since})
+			out = append(out, ModelLimit{Window: sitting.Window, Model: sitting.of, Seen: sitting.Since})
 			i = len(out) - 1
 		}
 		out[i].State, out[i].Until, out[i].Stale = string(llm.LimitReached), &until, false
@@ -789,19 +795,6 @@ func limitOf(l coord.ModelLimit, age, left time.Duration, known bool) ModelLimit
 		out.ResetsAt = &resets
 	}
 	return out
-}
-
-// sitsOut reports whether the sit-out of window, on an entry running model,
-// is the window l: the same kind, and for a model window, the family the
-// entry's model names.
-func sitsOut(l ModelLimit, window, model string) bool {
-	if l.Window != window {
-		return false
-	}
-	if window != string(llm.LimitModel) {
-		return l.Model == ""
-	}
-	return l.Model != "" && strings.Contains(strings.ToLower(model), strings.ToLower(l.Model))
 }
 
 // modelHealth is [ModelHealth]'s one reading of an entry: its youngest

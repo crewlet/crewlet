@@ -24,7 +24,8 @@ type LimitReport struct {
 	State EventState `yaml:"state,omitempty"`
 
 	// Window is where the event names its own window, and how the vendor's
-	// names map onto the engine's; an unmapped name dates a limit as unknown.
+	// names map onto the engine's; a name it does not read dates a limit as
+	// unknown.
 	Window EventWindow `yaml:"window,omitempty"`
 
 	// Used is where the event carries the fraction of its window used.
@@ -86,11 +87,54 @@ func (u InstantUnit) Valid() bool {
 type EventWindow struct {
 	Path Path                  `yaml:"path,omitempty"`
 	Map  map[string]WindowName `yaml:"map,omitempty"`
+
+	// ModelSeparator reads a name that goes on after one the map holds as that
+	// window for some models alone, which the rest of it names: under "_",
+	// `seven_day_opus` is `seven_day`'s length, of "opus". Listed instead, the
+	// limit the vendor gives its next model is one no profile knows, and an
+	// unknown limit holds every model on the plan ([EventWindow.Named]).
+	ModelSeparator string `yaml:"model_separator,omitempty"`
+}
+
+// MaxLimitModelBytes bounds what a limit's name may say of the models it is of:
+// a family or two. A longer one is no name.
+const MaxLimitModelBytes = 32
+
+// limitModelRE is what the rest of a limit's name may hold to name models: it is
+// shown to a person and to a model, so nothing but words.
+var limitModelRE = regexp.MustCompile(`^[a-z0-9]+( [a-z0-9]+)*$`)
+
+// Named is the window a vendor's name says: the map's, or one of some models
+// alone ([EventWindow.ModelSeparator]); false for a name neither reads.
+func (w EventWindow) Named(name string) (WindowName, bool) {
+	if held, ok := w.Map[name]; ok {
+		return held, true
+	}
+	if w.ModelSeparator == "" {
+		return WindowName{}, false
+	}
+	var (
+		base  WindowName
+		of    string
+		found bool
+	)
+	for prefix, held := range w.Map {
+		// The longest name wins: `seven_day_opus` before a `seven`.
+		rest, ok := strings.CutPrefix(name, prefix+w.ModelSeparator)
+		if ok && (!found || len(rest) < len(of)) {
+			base, of, found = held, rest, true
+		}
+	}
+	of = strings.ReplaceAll(of, w.ModelSeparator, " ")
+	if !found || len(of) > MaxLimitModelBytes || !limitModelRE.MatchString(of) {
+		return WindowName{}, false
+	}
+	return WindowName{Window: llm.LimitModel, Hours: base.Hours, Model: of}, true
 }
 
 // WindowName is one of the vendor's windows in the engine's words: its kind,
-// its length in hours where the vendor's name says it, and the model family a
-// [llm.LimitModel] window is of.
+// its length in hours where the vendor's name says it, and the models a
+// [llm.LimitModel] window is of, as the vendor names them.
 type WindowName struct {
 	Window llm.LimitWindow `yaml:"window,omitempty"`
 	Hours  int             `yaml:"hours,omitempty"`
@@ -102,9 +146,30 @@ type WindowName struct {
 // [llm.LimitWeekly]. Compared case-sensitively, as a sentinel is, against the
 // sentence the classification already took as the vendor's report, so it
 // reads nothing the model wrote.
+//
+// [LimitModelWord] in it stands for whatever models the sentence names: "hit
+// your {model} limit" is a model's window for "You've hit your Opus limit" and
+// for the vendor's next model alike. The first wording that matches decides, so
+// one with it follows those of the whole plan.
 type LimitWindowWording struct {
 	Contains string          `yaml:"contains,omitempty"`
 	Window   llm.LimitWindow `yaml:"window,omitempty"`
+}
+
+// LimitModelWord stands in a [LimitWindowWording] for the models a limit is of.
+const LimitModelWord = "{model}"
+
+// in reports whether said holds the wording, its [LimitModelWord] as at most
+// [MaxLimitModelBytes] of one clause.
+func (w LimitWindowWording) in(said string) bool {
+	before, after, names := strings.Cut(w.Contains, LimitModelWord)
+	if !names {
+		return strings.Contains(said, w.Contains)
+	}
+	_, rest, opens := strings.Cut(said, before)
+	models, _, closes := strings.Cut(rest, after)
+	return opens && closes && models != "" && len(models) <= MaxLimitModelBytes &&
+		!strings.ContainsAny(models, "·\n")
 }
 
 // AuthEvent recognises a refused sign-in by the harness's own STRUCTURED report,
@@ -160,7 +225,7 @@ type StatusFields struct {
 // profile's [Profile.LimitWindows], or [llm.LimitUnknown].
 func (p *Profile) ReadsLimitWindow(said string) llm.LimitWindow {
 	for _, w := range p.LimitWindows {
-		if strings.Contains(said, w.Contains) {
+		if w.in(said) {
 			return w.Window
 		}
 	}
@@ -380,6 +445,11 @@ func (p *Profile) validateEventReports(add func(string, ...any)) {
 			add("limit_windows[%d].window %q (want %s, %s, %s or %s)", i, w.Window,
 				llm.LimitSession, llm.LimitWeekly, llm.LimitModel, llm.LimitUnknown)
 		}
+		before, after, names := strings.Cut(w.Contains, LimitModelWord)
+		if names && (w.Window != llm.LimitModel || strings.TrimSpace(before) == "" || strings.TrimSpace(after) == "") {
+			add("limit_windows[%d].contains %q names models in %s: it needs the vendor's words on both sides, "+
+				"and window: %s", i, w.Contains, LimitModelWord, llm.LimitModel)
+		}
 	}
 }
 
@@ -415,6 +485,9 @@ func (e LimitReport) validate(what string, named bool, add func(string, ...any))
 			add("%s.window.map[%q].model is set on a %s window: only a %s window is one model's",
 				what, name, w.Window, llm.LimitModel)
 		}
+	}
+	if e.Window.ModelSeparator != "" && len(e.Window.Map) == 0 {
+		add("%s.window.model_separator is set with no map: a model's limit is named after a window the map holds", what)
 	}
 	instant := func(field string, at EventInstant) {
 		if len(at.Path) > 0 && !at.Unit.Valid() {
@@ -468,8 +541,9 @@ func (p Profile) cloneSignIn(out *Profile) {
 // clone copies a report so that no slice or map is shared.
 func (e LimitReport) clone() LimitReport {
 	out := LimitReport{Match: cloneMatches(e.Match),
-		State:    EventState{Path: slices.Clone(e.State.Path), Map: maps.Clone(e.State.Map)},
-		Window:   EventWindow{Path: slices.Clone(e.Window.Path), Map: maps.Clone(e.Window.Map)},
+		State: EventState{Path: slices.Clone(e.State.Path), Map: maps.Clone(e.State.Map)},
+		Window: EventWindow{Path: slices.Clone(e.Window.Path), Map: maps.Clone(e.Window.Map),
+			ModelSeparator: e.Window.ModelSeparator},
 		Used:     slices.Clone(e.Used),
 		ResetsAt: EventInstant{Path: slices.Clone(e.ResetsAt.Path), Unit: e.ResetsAt.Unit}}
 	if w := e.Windows; w != nil {

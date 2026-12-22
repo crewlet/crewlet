@@ -546,8 +546,8 @@ claude-code:
         map:
           five_hour: {window: session, hours: 5}
           seven_day: {window: weekly, hours: 168}
-          seven_day_opus: {window: model, hours: 168, model: opus}
-          seven_day_sonnet: {window: model, hours: 168, model: sonnet}
+        # Some models' own limit goes on after one of these (seven_day_opus).
+        model_separator: "_"
       used: ["rate_limit_info", "utilization"]
       resets_at: {path: ["rate_limit_info", "resetsAt"], unit: epoch}
       windows:
@@ -559,8 +559,11 @@ claude-code:
     - {contains: "session limit", window: session}
     - {contains: "5-hour limit", window: session}
     - {contains: "weekly limit", window: weekly}
-    - {contains: "Opus limit", window: model}
-    - {contains: "Sonnet limit", window: model}
+    # What people capped holds every model; any other limit is of the models it
+    # names ("You've hit your Opus limit").
+    - {contains: "spend limit", window: unknown}
+    - {contains: "usage limit", window: unknown}
+    - {contains: "hit your {model} limit", window: model}
   # The usage screen, which reads the plan with no model call (measured on
   # 2.1.325: no turn, no API time, no cost). Only a login kept in files has one.
   # A slash command it does not know goes to the model as a prompt, so the

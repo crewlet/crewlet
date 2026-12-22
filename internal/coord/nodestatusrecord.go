@@ -537,11 +537,11 @@ type ModelLimit struct {
 	Read bool
 }
 
-// MaxModelLimits bounds the windows a model row carries: a plan has a handful
-// (Claude Code names four), and a profile's map is what names them.
+// MaxModelLimits bounds the windows a model row carries: every one a sign-in
+// keeps (harness.MaxLimits).
 const MaxModelLimits = 8
 
-// MaxModelLimitModelBytes bounds a window's model family ("opus") on the wire.
+// MaxModelLimitModelBytes bounds the models a window is of ("opus") on the wire.
 const MaxModelLimitModelBytes = 32
 
 // ModelSitOut is a sit-out window on the wire.
@@ -557,8 +557,10 @@ type ModelSitOut struct {
 	Left time.Duration
 
 	// Window is which of the vendor's limits it is, in harness's words
-	// (session, weekly, model, unknown).
-	Window string
+	// (session, weekly, model, unknown), and Of the models a model's own is of,
+	// as the vendor names them ([ModelLimit.Model]); "" where its report named
+	// none.
+	Window, Of string
 
 	// Said is the head of the vendor's own sentence, bounded to
 	// [MaxModelSaidBytes].
@@ -956,6 +958,9 @@ func (m ModelStatus) meta() map[string]any {
 		if !o.ResetsAt.IsZero() {
 			sit["resets_at"] = stamp(o.ResetsAt)
 		}
+		if o.Of != "" {
+			sit["of"] = fitBytes(o.Of, MaxModelLimitModelBytes)
+		}
 		row["sitting_out"] = sit
 	}
 	if !m.LastAnswer.IsZero() {
@@ -1231,6 +1236,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 			Since:    instant(sit["since"]),
 			Left:     millis(sit["left"]),
 			Window:   stringFromMeta(sit["window"]),
+			Of:       stringFromMeta(sit["of"]),
 			Said:     stringFromMeta(sit["said"]),
 		}
 	}
