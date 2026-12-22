@@ -2194,7 +2194,8 @@ Each refusal is logged once as `code_cache_maintenance_refused` (a compaction's
 build as `code_cache_compaction_refused`) with its charge and the budget, and
 counted by `crewlet.code.cache.maintenance.refusals`. A refused bitmap raises
 the [`code_maintenance_refused`](../reference/alarms.md) alarm while it stays
-refused. A step that fits the budget alone but not beside what is running waits,
+refused; the alarm's remedy ends with how that node divided its memory when it
+started. A step that fits the budget alone but not beside what is running waits,
 and the first such repository in the queue is given the room it needs: nothing
 smaller starts in its place.
 
