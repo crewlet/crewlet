@@ -1008,25 +1008,19 @@ var grokHelperScript []byte
 // and the brief a new session is handed in a continued one's place, each as
 // words ([briefNotACommand]).
 func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
 	box = homeFiles(box)
 	if session.ID == "" || (session.Continues && session.Fresh == "") {
 		return "", errors.New("executor: a Grok Build run names no session to name its MCP servers for")
 	}
 	// THE BOX'S OWN SETTINGS HELD FIRST, before any other write, and the run's
 	// tables laid into the held bytes, the box's own however another run
-	// holding the file left it ([holdHomeAt]); a run failing before its
-	// script starts puts them back at once.
+	// holding the file left it ([holdHomeAt]); the launch puts them back where
+	// the run does not start ([Runner.putBackUnstarted]).
 	boxOwn, err := holdHomeBytes(ctx, box, paths.GrokConfig(), paths.GrokConfigBox())
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, grokPutBackConfig(paths),
-				"putting back "+paths.GrokConfig()+" for a run that did not start"))
-		}
-	}()
 	if err = grokSkillsHidden(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}

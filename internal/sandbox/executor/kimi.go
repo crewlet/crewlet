@@ -476,7 +476,7 @@ func kimiProfileName() (string, error) {
 // and settings beside them ([sandbox.RunRequest.FreshWiring]). What an
 // earlier run wrote there the clear removes first ([Kimi.artifacts]).
 func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
 	box = homeFiles(box)
 	name, err := kimiProfileName()
 	if err != nil {
@@ -484,18 +484,12 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	// THE HOME'S OWN mcp.json HELD FIRST, before any other write, and the
 	// run's servers merged into the held bytes, the person's own however
-	// another run holding the file left it ([holdHomeAt]); a run failing
-	// before its script starts puts it back at once.
+	// another run holding the file left it ([holdHomeAt]); the launch puts it
+	// back where the run does not start ([Runner.putBackUnstarted]).
 	held, err := holdHomeBytes(ctx, box, paths.KimiMCPConfig(), paths.KimiHomeMCPConfig())
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, kimiPutBackMCP(paths),
-				"putting back "+paths.KimiMCPConfig()+" for a run that did not start"))
-		}
-	}()
 	home := string(held)
 	system := req.System
 	if req.Steer.Set() {

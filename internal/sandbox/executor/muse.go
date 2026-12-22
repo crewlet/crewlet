@@ -979,7 +979,7 @@ func museServerName(name string) bool {
 // ([writeMuseCheckouts]); and its brief, and the brief a new session is handed in a
 // continued one's place, which `--prompt-file` names.
 func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
 	box = homeFiles(box)
 	if session.ID == "" || (session.Continues && session.Fresh == "") {
 		return "", errors.New("executor: a Muse Code run names no session to name its MCP servers for")
@@ -995,18 +995,12 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	// THE HOME'S OWN SETTINGS HELD FIRST, before any other write, and every
 	// read of them is of the held bytes, the home's own however another run
-	// holding the file left it ([holdHomeAt]); a run failing before its
-	// script starts puts them back at once.
+	// holding the file left it ([holdHomeAt]); the launch puts them back where
+	// the run does not start ([Runner.putBackUnstarted]).
 	held, err := holdHomeBytes(ctx, box, paths.MuseSettings(), paths.MuseHeldSettings())
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, musePutBack(paths),
-				"putting back "+paths.MuseSettings()+" for a run that did not start"))
-		}
-	}()
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, whose nested
 	// hook hands a checkout cloned during the run ([museNestedCommand]); a box
 	// with none starts without it, unless notes or loads need the helper.
