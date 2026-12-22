@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,7 +76,37 @@ func piPersonVariants() []string {
 		`{"type":"message","timestamp":5}`, `{"type":5}`, `{"id":"x"}`, `{"type":""}`,
 		`{"message":{"role":"user","content":"typed last"},"type":"message"}`,
 		`{"type":"session","version":3,"id":"s","cwd":"/w"}`,
-	}, boundedLines()...)
+	}, append(piFieldVariants(), boundedLines()...)...)
+}
+
+// piFieldVariants are an entry, a message and a usage with each member their
+// types decode written as a number and as a string, one a line: each field's
+// kind refuses one of the two at least, but for a raw one's, so a member a read
+// on the walk does not know is a line it takes and the whole-line decode
+// refuses. The members are the types' own, so a field added to one is here.
+func piFieldVariants() []string {
+	entry := func(more string) string {
+		return `{"type":"custom_message","id":"f1","parentId":"n1","customType":"` + piNoteType +
+			`","content":"a note","details":{"inbox":"f1"}` + more + `}`
+	}
+	message := func(more string) string {
+		return `{"type":"message","id":"f1","parentId":"n1","message":{"role":"assistant","content":"words"` +
+			more + `}}`
+	}
+	var out []string
+	each := func(of any, line func(member string) string) {
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(of)) {
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			for _, value := range []string{`5`, `"x"`} {
+				out = append(out, line(`"`+name+`":`+value))
+			}
+		}
+	}
+	each(piEntry{}, func(m string) string { return entry("," + m) })
+	each(piMessage{}, func(m string) string { return message("," + m) })
+	each(piUsage{}, func(m string) string { return entry(`,"usage":{` + m + `}`) })
+	each(piUsage{}, func(m string) string { return message(`,"usage":{` + m + `}`) })
+	return out
 }
 
 // A PERSON'S READ OF A PI SESSION ON THE WALK IS ITS WHOLE-LINE READ'S: over
@@ -85,8 +116,9 @@ func piPersonVariants() []string {
 // under every bounded read.
 //
 // Mutation: keep a blank block, place a call before the words' entry, read a
-// block past the bound written out of order, or keep a message's words where
-// a block is of no shape: a variant fails.
+// block past the bound written out of order, keep a message's words where a
+// block is of no shape, or leave a member of [piEntry], [piMessage] or
+// [piUsage] unread: a variant fails.
 func TestAPersonsReadOfAPiSessionIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	reads := boundedReads()
@@ -122,8 +154,8 @@ func TestAPersonsReadOfAPiSessionIsItsWholeLineRead(t *testing.T) {
 // them, read whole and in pieces of seventeen bytes, it holds the notes the
 // whole-line read holds.
 //
-// Mutation: read a line one of whose members is of another kind as an entry,
-// or tell two ids apart by their first bytes alone: a case fails.
+// Mutation: read a line one of whose members is of another kind as an entry (a
+// usage's among them), or tell two ids apart by their first bytes alone: a case fails.
 func TestACollectionsReadOfAPiSessionIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	long := func(c string) string { return strings.Repeat("x", 300) + c }

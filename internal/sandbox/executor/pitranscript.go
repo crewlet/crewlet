@@ -124,7 +124,7 @@ func (r *piReading) linesPast() error { return r.b.linesPast("record", "lines") 
 
 // piEntryFields are the members of an entry that [piEntry] decodes and this
 // read does not, by their fields' kinds; piMessageFields a message's, and
-// piUsageFields its usage's.
+// piUsageFields those of a usage, a message's or an entry's.
 var (
 	piEntryFields = map[string]fieldKind{"id": fieldString, "parentId": fieldString, "details": fieldAny,
 		"data": fieldAny, "targetId": fieldString}
@@ -155,6 +155,8 @@ func (r *piReading) record() error {
 			ok, err = r.messageField(k)
 		case "summary":
 			r.summary, ok, err = r.stringText(&r.words, TranscriptEntry{Kind: EntrySummary}, k)
+		case "usage":
+			ok, err = r.typedObject(k, piUsageFields)
 		default:
 			kind, read := piEntryFields[name]
 			if !read {
@@ -589,6 +591,8 @@ func (l *piNoteLine) read(w *lineWalk) error {
 			}
 		case "timestamp":
 			ok, err = w.typedField(k, fieldString)
+		case "usage":
+			ok, err = w.typedObject(k, piUsageFields)
 		default:
 			return w.scan.Skip()
 		}
