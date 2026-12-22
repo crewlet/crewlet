@@ -38,7 +38,8 @@ func baselineShell(t *testing.T, env []string, script string) string {
 //
 // Mutations, each red: make a baseline of whatever files were restored; keep
 // one of another tree; make a kept box's anew, its pending change with it; read
-// the box's git settings; act where no memory was restored.
+// the box's git settings, or its home's attributes; leave out what its home
+// ignores; act where no memory was restored.
 func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 	t.Parallel()
 	client := gittest.NewClient(t)
@@ -46,10 +47,11 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 	// A BOX WHOSE GIT WOULD STORE OTHER FILES, and is pointed at another
 	// repository: none of it is Codex's.
 	settings := filepath.Join(t.TempDir(), "gitconfig")
-	put(t, filepath.Dir(settings), "ignored", "*.md\n")
-	put(t, filepath.Dir(settings), "gitconfig", "[core]\n\tautocrlf = input\n\texcludesFile = "+
-		filepath.Join(filepath.Dir(settings), "ignored")+"\n")
-	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=" + settings,
+	put(t, filepath.Dir(settings), "gitconfig", "[core]\n\tautocrlf = input\n")
+	home := t.TempDir()
+	put(t, home, ".config/git/ignore", "*.md\n")
+	put(t, home, ".config/git/attributes", "*.md text\n")
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_GLOBAL=" + settings,
 		"GIT_DIR=" + t.TempDir(), "GIT_INDEX_FILE=" + filepath.Join(t.TempDir(), "index")}
 
 	files := map[string]string{"MEMORY.md": "a note\r\n", "rollout_summaries/a.md": "words\n", ".hidden": "x\n"}
@@ -81,6 +83,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 		change  map[string]string
 		without string
 		unnamed bool
+		named   string // the tree the memory names, "" for the baseline's own
 		// want is what git says changed since the baseline, or none.
 		want string
 	}{
@@ -93,6 +96,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 		"a kept box with a pending change":   {kept: true, change: map[string]string{"new.md": "more\n"}, want: "?? new.md"},
 		"a kept box with a pending deletion": {kept: true, without: "MEMORY.md", want: "D MEMORY.md"},
 		"a kept box, no baseline named":      {kept: true, unnamed: true, want: none},
+		"a kept box of another baseline":     {kept: true, named: strings.Repeat("0", 40), want: none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -109,6 +113,9 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 			memory := filepath.Join(paths.CodexHome(), baselineMemory)
 			for f, body := range c.change {
 				put(t, memory, f, body)
+			}
+			if c.named != "" {
+				put(t, paths.CodexHome(), codexBaselineFile(baselineMemory), c.named+"\n")
 			}
 			for _, p := range []struct {
 				gone bool

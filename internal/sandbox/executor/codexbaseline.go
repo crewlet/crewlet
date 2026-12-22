@@ -17,11 +17,12 @@ var codexMemoryDirs = []string{"memories", "memories_v2"}
 func codexBaselineFile(dir string) string { return "crewlet-" + dir + "-baseline" }
 
 // codexBaselineGit is the shell's git over the memory directory $m, for a
-// repository of Codex's own form: none of the box's git settings apply, so a
-// file is stored by its bytes, as Codex stores it.
+// repository of Codex's own form: none of the box's git settings apply, nor the
+// attributes a home keeps, which git reads without any, so a file is stored by
+// its bytes, as Codex stores it.
 const codexBaselineGit = `unset $(git rev-parse --local-env-vars) GIT_TEMPLATE_DIR GIT_DEFAULT_HASH
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
-g() { git --git-dir="$m/.git" --work-tree="$m" -c core.excludesFile=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false "$@"; }
+g() { git --git-dir="$m/.git" --work-tree="$m" -c core.attributesFile=/dev/null "$@"; }
 based() { [ -d "$m/.git" ] && [ ! -L "$m/.git" ] && [ "$(cat "$m/.git/codex-baseline-version" 2> /dev/null)" = 1 ] && g rev-parse -q --verify 'HEAD^{tree}' 2> /dev/null; }
 `
 
