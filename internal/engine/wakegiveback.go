@@ -291,29 +291,20 @@ func (s *runSteers) openCopy(turnID string, c sandbox.DroppedCopy) (*events.Even
 	return &ev, nil
 }
 
-// giveBack gives back every wake a step of run read and its turn did not answer
-// ([answeredBy]), in the order this file opens with; but one the run handed back
-// already, a meet's message, which its meet settled, and the stopper's own where
-// a stop ended the run ([stoppedByWriter]), which ends with it, and with every
-// turn an earlier run's hand-back left it ([runSteers.settleHandedBack]).
-//
-// AN ERROR FAILS THE ENDING, which is retried: past it the record is deleted and
-// nothing else says the message went unanswered. Every step repeated is
-// harmless. A row whose end the log already has was given back by the attempt
-// that recorded it.
-func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error {
-	if s.completions == nil || len(run.OwedEnd) == 0 && run.EndRecorded {
-		return nil
-	}
+// owedEnding is the end run's row owes the log, zero where it owes none this
+// build reads.
+func owedEnding(run sandbox.PendingRun) executorkeep.Ending {
 	var end executorkeep.Ending
-	if len(run.OwedEnd) > 0 && json.Unmarshal(run.OwedEnd, &end) != nil {
-		end = executorkeep.Ending{}
+	if len(run.OwedEnd) == 0 || json.Unmarshal(run.OwedEnd, &end) != nil {
+		return executorkeep.Ending{}
 	}
-	this := steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy}
-	if err := s.awaitWakeKeys(ctx, run, this); err != nil {
-		return err
-	}
-	var back, ended []sandboxWake
+	return end
+}
+
+// unanswered is every wake a step of run read and its turn, ended as end, did not
+// answer ([answeredBy]): the ones its ending gives back, and the stopper's own,
+// which end with it ([runSteers.giveBack]).
+func (s *runSteers) unanswered(run sandbox.PendingRun, end executorkeep.Ending) (back, ended []sandboxWake) {
 	for _, n := range run.Steer.Notes {
 		if n.WakeEnd() != types.JoinDelivered {
 			continue
@@ -328,6 +319,70 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 			}
 		}
 	}
+	return back, ended
+}
+
+// givesBack reports whether a message waits on run's ending
+// ([sandbox.CoordinatorOptions.GivesBack]), as [runSteers.giveBack] will judge:
+// one it gives back, or one it waits to open. False on an engine that hands its
+// runs nothing.
+func (s *runSteers) givesBack(run sandbox.PendingRun) bool {
+	if s == nil || s.gaveBack(run) {
+		return false
+	}
+	back, _ := s.unanswered(run, owedEnding(run))
+	return len(back) > 0 || len(s.lockedWakes(run)) > 0
+}
+
+// gaveBack reports whether run's ending has no message to give back: nothing
+// here records one, or the log has the turn's end, recorded by the attempt that
+// gave them.
+func (s *runSteers) gaveBack(run sandbox.PendingRun) bool {
+	return s.completions == nil || len(run.OwedEnd) == 0 && run.EndRecorded
+}
+
+// lockedWakes is every wake a step of run read, not marked answered or handed
+// back, that is sealed under a key this node does not hold.
+func (s *runSteers) lockedWakes(run sandbox.PendingRun) []sandbox.SealedWake {
+	if s.wake == nil {
+		return nil
+	}
+	var out []sandbox.SealedWake
+	for _, n := range run.Steer.Notes {
+		if !n.IsWake() || n.WakeEnd() != types.JoinDelivered {
+			continue
+		}
+		for _, w := range n.Wake.Wakes {
+			if w.HandedBack != nil || w.Answered {
+				continue
+			}
+			if _, verdict := s.wake.verifier.Open(w.Sealed); verdict == recordseal.KeyUnknown {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
+// giveBack gives back every wake a step of run read and its turn did not answer
+// ([answeredBy]), in the order this file opens with; but one the run handed back
+// already, a meet's message, which its meet settled, and the stopper's own where
+// a stop ended the run ([stoppedByWriter]), which ends with it, and with every
+// turn an earlier run's hand-back left it ([runSteers.settleHandedBack]).
+//
+// AN ERROR FAILS THE ENDING, which is retried: past it the record is deleted and
+// nothing else says the message went unanswered. Every step repeated is
+// harmless.
+func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error {
+	if s.gaveBack(run) {
+		return nil
+	}
+	end := owedEnding(run)
+	this := steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy}
+	if err := s.awaitWakeKeys(ctx, run, this); err != nil {
+		return err
+	}
+	back, ended := s.unanswered(run, end)
 	ident := identityOfRun(run)
 	if err := s.settleHandedBack(ctx, ident, triggersOf(ended)); err != nil {
 		return fmt.Errorf("engine: ending turn %s, whose stop ends its writer's own messages: %w", run.TurnID, err)
@@ -381,28 +436,14 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 // it still on the inbox runs, answered or its stopper's own though it may be, and
 // one the inbox dropped is lost.
 func (s *runSteers) awaitWakeKeys(ctx context.Context, run sandbox.PendingRun, this steer.EarlierRun) error {
-	if s.wake == nil {
-		return nil
-	}
 	var waits []string
 	var lost []givenBackMark
-	for _, n := range run.Steer.Notes {
-		if !n.IsWake() || n.WakeEnd() != types.JoinDelivered {
+	for _, w := range s.lockedWakes(run) {
+		if s.awaitsKey(ctx, run, w.ID, w.Sealed, s.wake.verifier.KeyIDs()) {
+			waits = append(waits, w.ID)
 			continue
 		}
-		for _, w := range n.Wake.Wakes {
-			if w.HandedBack != nil || w.Answered {
-				continue
-			}
-			if _, verdict := s.wake.verifier.Open(w.Sealed); verdict != recordseal.KeyUnknown {
-				continue
-			}
-			if s.awaitsKey(ctx, run, w.ID, w.Sealed, s.wake.verifier.KeyIDs()) {
-				waits = append(waits, w.ID)
-				continue
-			}
-			lost = append(lost, givenBackMark{trigger: w.ID, runs: []steer.EarlierRun{this}})
-		}
+		lost = append(lost, givenBackMark{trigger: w.ID, runs: []steer.EarlierRun{this}})
 	}
 	// AFTER ALL OF THEM, so each names the key it waits for.
 	if len(waits) > 0 {
@@ -431,12 +472,17 @@ func (s *runSteers) awaitWakeKeys(ctx context.Context, run sandbox.PendingRun, t
 }
 
 // awaitsKey reports whether run's ending still waits for the key sealed, message
-// wake or its copy, names, which is none of held ([lostKeyWait], from when the
-// ending was decided), and says once that it does.
+// wake or its copy, names, which is none of held, and says once that it does:
+// [lostKeyWait] from when the ending was decided, or from the end of the harness's
+// passes it waited for, before which it asked for no key.
 func (s *runSteers) awaitsKey(ctx context.Context, run sandbox.PendingRun, wake string, sealed []byte,
 	held []string) bool {
 
-	until := run.Ending.At.Add(lostKeyWait)
+	from := run.Ending.At
+	if p := run.JobPasses(); p != nil && p.CollectedAt.After(from) {
+		from = p.CollectedAt
+	}
+	until := from.Add(lostKeyWait)
 	if !s.now().Before(until) {
 		return false
 	}

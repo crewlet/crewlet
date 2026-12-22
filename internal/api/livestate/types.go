@@ -637,13 +637,17 @@ const (
 	// question, and the resume it drives is owed: the engine is working on
 	// it, and nobody is being waited on any more.
 	ExecutorAnswered ExecutorStatus = "answered"
+	// ExecutorFinishing — the run's turn is over and its harness still runs
+	// its own passes after it in the box (ADR-2865): no slot held, its box
+	// kept until they end.
+	ExecutorFinishing ExecutorStatus = "finishing"
 )
 
 // ExecutorStatuses is the closed set a live entry can carry. The record's
 // `resumed` is deliberately not in it: the run itself is over and the turn
 // that launched it has taken its result back, so it is not a run in flight.
 var ExecutorStatuses = []ExecutorStatus{
-	ExecutorLaunching, ExecutorRunning, ExecutorAwaiting, ExecutorReseed, ExecutorAnswered,
+	ExecutorLaunching, ExecutorRunning, ExecutorAwaiting, ExecutorReseed, ExecutorAnswered, ExecutorFinishing,
 }
 
 // Valid reports whether s is a status a live entry can carry.

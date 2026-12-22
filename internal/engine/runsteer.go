@@ -60,11 +60,6 @@ const SteerWakeDomain = "seat.wake.item"
 // beside a run's record: its own, so nothing else opens as words to publish.
 const SteerDroppedDomain = "seat.wake.dropped"
 
-// steerTakeStatuses are the statuses a run's own harness takes notes in: from the
-// launch that opens its job — the job may be working before its turn has
-// parked into the record — to the claim of its completion.
-var steerTakeStatuses = []string{sandbox.StatusLaunching, sandbox.StatusRunning}
-
 // steerDeliveredNamespace and steerEndedNamespace derive the ids a note's
 // records are published under: delivered by a run's inbox, from the turn and
 // the note, since a note is read once; and whatever an ending reports of it,
@@ -1917,8 +1912,7 @@ func (i *runInbox) bound() (string, *noteWatch) {
 // liveFor reports whether a view of the record is one the job's harness takes notes
 // from: the job's own, working, its ending not decided.
 func liveFor(view sandbox.NotesView, launch string) bool {
-	return view.Found && !view.EndingDecided && view.LaunchID == launch &&
-		slices.Contains(steerTakeStatuses, view.Status)
+	return view.Found && !view.EndingDecided && view.LaunchID == launch && view.TakesItems
 }
 
 // Take answers one hook of the run's main agent — see [mcpbridge.SteerInbox]:
@@ -1967,7 +1961,7 @@ func (i *runInbox) Take(ctx context.Context, event string, call *sandbox.NoteCal
 	take := takeName()
 	cancelLost := servesOfCalls(notes, launch, cancelled, "")
 	served, err := i.steers.store.ServeHook(ctx, i.ident.turn.TurnID, sandbox.HookServe{
-		IDs: ids, Launch: launch, Statuses: steerTakeStatuses,
+		IDs: ids, Launch: launch, Statuses: sandbox.ItemStatuses,
 		Serve:     sandbox.HookServed{Take: take, Boundary: string(boundary), Iteration: i.round, Call: call},
 		Cancelled: cancelled, Unanswered: unanswered, Wakes: wakesHanded(candidates),
 	})
@@ -2026,7 +2020,7 @@ func (i *runInbox) candidates(ctx context.Context, event, launch string, watch *
 				"which its review reads")
 		return types.SteerBoundaryFinish, nil, nil
 	}
-	if !found || run.Ending != nil || run.LaunchID != launch || !slices.Contains(steerTakeStatuses, run.Status) {
+	if !found || run.Ending != nil || run.LaunchID != launch || !run.TakesItems() {
 		return types.SteerBoundaryFinish, nil, nil
 	}
 	return types.SteerBoundaryFinish, run.Steer.Notes, slices.DeleteFunc(
@@ -2286,7 +2280,7 @@ func (i *runInbox) Wait(ctx context.Context, after int) ([]mcpbridge.SteerNote, 
 	served := map[string]bool{}
 	if len(unserved) > 0 {
 		marked, err := i.steers.store.ServeNotes(ctx, i.ident.turn.TurnID, sandbox.NoteServe{
-			IDs: unserved, Launch: launch, Statuses: steerTakeStatuses, Wakes: wakesHanded(due),
+			IDs: unserved, Launch: launch, Statuses: sandbox.ItemStatuses, Wakes: wakesHanded(due),
 			Inbox: i.inboxItems(launch, due, messages)})
 		if err != nil {
 			log.WarnContext(ctx, "steer_notes_unserved", "turn_id", i.ident.turn.TurnID, "error", err.Error(),
@@ -2323,7 +2317,7 @@ func (i *runInbox) Again(ctx context.Context, ids []string) (map[string]string, 
 		return nil, nil, mcpbridge.ErrNoteUntaken
 	}
 	granted, spent, err := i.steers.store.AgainNotes(ctx, i.ident.turn.TurnID, sandbox.NoteAgain{IDs: ids,
-		Launch: launch, Statuses: steerTakeStatuses})
+		Launch: launch, Statuses: sandbox.ItemStatuses})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2510,7 +2504,7 @@ func (i *runInbox) confirm(ctx context.Context, launch string, candidates []open
 	// ITS HARNESS'S OWN WORD THAT IT DELIVERED THEM, so a late call among them
 	// is told as one the job's session holds ([sandbox.NoteTake.Confirms]).
 	taken, err := i.steers.store.TakeNotes(ctx, i.ident.turn.TurnID, sandbox.NoteTake{
-		IDs: ids, Launch: launch, Statuses: steerTakeStatuses, Read: read, Confirms: true, Seen: seen,
+		IDs: ids, Launch: launch, Statuses: sandbox.ItemStatuses, Read: read, Confirms: true, Seen: seen,
 	})
 	if err != nil {
 		settled, settleErr := i.steers.settleOnce(context.WithoutCancel(ctx), i.ident.turn.TurnID,

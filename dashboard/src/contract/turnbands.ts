@@ -135,6 +135,10 @@ export const GIVEN: ReadonlySet<string> = new Set([
  * executor's answer is work that happened to this turn between its two segments,
  * whichever route it came by.
  *
+ * `executor_passes_over` is here beside the completion it follows: the
+ * harness's own passes after the turn (its memory, its skills) ended, and
+ * what they spent is in the launch's record (ADR-2865).
+ *
  * `executor_stopped` is here beside the completion it stands in for, and
  * NOT in WENT_WRONG: an executor a person stopped by pausing its seat ended because
  * somebody meant it to, and the turn's own `agent_turn_stopped` already says
@@ -160,6 +164,7 @@ export const DID: ReadonlySet<string> = new Set([
   "executor_asked",
   "executor_answered",
   "executor_finished",
+  "executor_passes_over",
   "executor_stopped",
   "skill_used",
   "knowledge_read",

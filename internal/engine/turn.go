@@ -130,12 +130,13 @@ type Dispatcher struct {
 	// the seat's running executor runs (ADR-0169): the key it waits aside
 	// under, empty where it starts a turn of its own beside them; an error is a
 	// store that could not say, which defers it rather than run beside a run
-	// that may be doing its work. SetAside is told one set aside, and
+	// that may be doing its work. SetAside is told one set aside, an error
+	// deferring it instead, and
 	// HoldAside asks the coordinator to hold the inbox for one that would pass
 	// what the inbox keeps aside ([queue.AsideRoom]), unless full says there is
 	// room again, which it answers false to. Nil starts every one.
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
-	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
+	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error
 	HoldAside func(ctx context.Context, handle string, full func() bool) bool
 
 	// Intake is asked last, of a delivery about to start a turn: whether a

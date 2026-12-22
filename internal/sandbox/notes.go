@@ -906,6 +906,9 @@ type NotesView struct {
 	// nothing takes a note off the record.
 	EndingDecided bool
 
+	// TakesItems is [PendingRun.TakesItems] of the record.
+	TakesItems bool
+
 	Steer RunSteer
 }
 
@@ -915,6 +918,7 @@ type notesWire struct {
 	LaunchID string          `json:"launch_id"`
 	Ending   json.RawMessage `json:"ending"`
 	Steer    RunSteer        `json:"steer"`
+	Passes   *RunPasses      `json:"passes"`
 }
 
 // viewOf decodes the view of one state of a run's record.
@@ -930,6 +934,7 @@ func viewOf(update coord.SandboxRunUpdate) (NotesView, error) {
 	return NotesView{
 		Found: true, Status: wire.Status, LaunchID: wire.LaunchID,
 		EndingDecided: len(ending) > 0 && !bytes.Equal(ending, []byte("null")),
+		TakesItems:    PendingRun{Status: wire.Status, LaunchID: wire.LaunchID, Passes: wire.Passes}.TakesItems(),
 		Steer:         wire.Steer,
 	}, nil
 }
@@ -1047,16 +1052,33 @@ func personsNotes(notes []RunNote, job string) (mine, waiting int) {
 }
 
 // ItemStatuses are the statuses an item for one job is filed in, a late call's
-// or a wake's: those a run's own harness takes notes in, from the launch that
-// opens its job to the claim of its completion (internal/engine's
-// steerTakeStatuses, held equal by a test). A job parked, claimed or collected
-// is handed nothing more: a late call is left to the next continuation, which
-// tells it, and a wake to a turn of its own.
+// or a wake's, and the ones its box's own takes read in ([PendingRun.TakesItems]):
+// those a run's own harness takes notes in, from the launch that opens its job
+// to the claim of its completion. ONE LIST for the filer and the inbox, so no
+// item is filed in a status no reader of the job takes. A job parked, claimed
+// or collected is handed nothing more: a late call is left to the next
+// continuation, which tells it, and a wake to a turn of its own.
 var ItemStatuses = []string{StatusLaunching, StatusRunning}
+
+// TakesItems reports whether run's job is handed an item now: in [ItemStatuses],
+// and its harness not yet in its own passes after the turn ([RunPasses]), which
+// read no item: one filed then would wait on a job that never reads it.
+func (r PendingRun) TakesItems() bool {
+	return slices.Contains(ItemStatuses, r.Status) && r.JobPasses() == nil
+}
+
+// takesIn reports whether a take naming statuses reads run now: its status one
+// of them and, in a status of the job's own ([ItemStatuses]), the box's harness
+// still taking items ([PendingRun.TakesItems]). A take in another status (the
+// resumed turn's, [StatusResumed]) is the engine's, and reads on while the box
+// runs its passes.
+func (r PendingRun) takesIn(statuses []string) bool {
+	return slices.Contains(statuses, r.Status) && (r.TakesItems() || !slices.Contains(ItemStatuses, r.Status))
+}
 
 // fileLateItems files a late-call item for job, of the round round, for each of
 // calls the record does not hold one of yet ([RunNote.LateCall]): in ONE live
-// write of the record, pinned to the job, [ItemStatuses] and an undecided
+// write of the record, pinned to the job, [PendingRun.TakesItems] and an undecided
 // ending, in the calls' order and up to [MaxJobItems] items for the job. A call
 // an older build appended unnumbered, one a person approved and one no save
 // point leaves unheld are none. See the package doc, "A late call is handed
@@ -1079,8 +1101,7 @@ func (s *CoordStore) fileLateItems(ctx context.Context, turnID, job, round strin
 		// answer carries tells every call nobody waited for, with what it
 		// returned, and an item here would leave that session holding the
 		// call without it (callwait.go).
-		filed, spent, moved = 0, 0, run.LaunchID != job || !slices.Contains(ItemStatuses, run.Status) ||
-			run.WaitsOnCall()
+		filed, spent, moved = 0, 0, run.LaunchID != job || !run.TakesItems() || run.WaitsOnCall()
 		if moved {
 			return false
 		}
@@ -1156,8 +1177,7 @@ func (s *CoordStore) TakeNotes(ctx context.Context, turnID string, take NoteTake
 	var taken []RunNote
 	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		taken = nil
-		if run.LaunchID != take.Launch || !slices.Contains(take.Statuses, run.Status) ||
-			outranked(*run, take.Fence) {
+		if run.LaunchID != take.Launch || !run.takesIn(take.Statuses) || outranked(*run, take.Fence) {
 			return false
 		}
 		// THIS WRITE'S PLACE among the record's reads, stamped on each read
@@ -1220,7 +1240,7 @@ func (s *CoordStore) ServeNotes(ctx context.Context, turnID string, serve NoteSe
 	var served []RunNote
 	_, _, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
 		served = nil
-		if run.LaunchID != serve.Launch || !slices.Contains(serve.Statuses, run.Status) {
+		if run.LaunchID != serve.Launch || !run.takesIn(serve.Statuses) {
 			return false
 		}
 		notes := slices.Clone(run.Steer.Notes)
@@ -1286,7 +1306,7 @@ func (s *CoordStore) AgainNotes(ctx context.Context, turnID string, ask NoteAgai
 	}
 	_, _, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
 		granted, spent = nil, nil
-		if run.LaunchID != ask.Launch || !slices.Contains(ask.Statuses, run.Status) {
+		if run.LaunchID != ask.Launch || !run.takesIn(ask.Statuses) {
 			return false
 		}
 		notes := slices.Clone(run.Steer.Notes)
@@ -1394,7 +1414,7 @@ func (s *CoordStore) ServeHook(ctx context.Context, turnID string, serve HookSer
 	var served []RunNote
 	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		served = nil
-		if run.LaunchID != serve.Launch || !slices.Contains(serve.Statuses, run.Status) {
+		if run.LaunchID != serve.Launch || !run.takesIn(serve.Statuses) {
 			return false
 		}
 		notes := slices.Clone(run.Steer.Notes)

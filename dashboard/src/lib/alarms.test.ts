@@ -22,6 +22,7 @@ describe("an alarm kind is read as words", () => {
   test.each([
     ["apply_lag", "Apply lag"],
     ["log_stopped", "Log stopped"],
+    ["log_truncated", "Log truncated"],
     ["read_refusals", "Read refusals"],
     ["barrier_slow", "Barrier slow"],
     ["log_headroom", "Log headroom"],

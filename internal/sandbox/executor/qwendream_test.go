@@ -411,6 +411,79 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 	}
 }
 
+// A DREAM THAT ENDS AFTER THE RUN'S ANSWER WAS READ LEAVES ALL IT SHOULD: the
+// earlier sessions stay in the box while it works, and go as it ends, and the
+// memory taken then says to the next launch what this dream searched.
+//
+// Mutations, each red: remove what was placed as the answer is read; pack the
+// memory before the harness is over.
+func TestAQwenDreamThatEndsAfterTheAnswerIsKnownToTheNextLaunch(t *testing.T) {
+	t.Parallel()
+	runner, box, chats := qwenDreamBox(t, `
+printf '{"type":"crewlet_qwen_session","session_id":"%s"}\n' "$s"
+echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
+f=$(sed -n 's/.*"finishing":"\([^"]*\)".*/\1/p' "$3")
+echo '{"v":1,"code":0,"passes":["memory"],"bound_s":300}' > "$f.next" && mv "$f.next" "$f"
+n=0; until [ -e "$HOME/dream" ]; do n=$((n+1)); [ $n -lt 600 ] || exit 3; sleep 0.05; done
+cp -pR "$c" "$HOME/dreamt"
+for m in "$HOME"/.qwen-memory/projects/*/meta.json; do
+  printf '{"lastDreamAt":"%s","lastDreamSessionId":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$s" > "$m"
+done
+exit 0
+`)
+	kept := time.Date(2026, 12, 20, 7, 30, 0, 123e6, time.UTC)
+	handle, err := runner.Start(t.Context(), box, qwenDreamRequest(
+		qwenMemoryOf(`{"lastDreamAt":"2026-12-19T07:30:00.000Z","lastDreamSessionId":"another"}`, ""),
+		qwenSearchedOf(qwenEarlierA, kept, qwenChatOf(t, qwenEarlierA, "a\n"))))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForFile(t, executor.PathsFor(box).Finishing(), "the answer")
+	if state, err := runner.Poll(t.Context(), box, handle); err != nil || state != sandbox.JobFinishing {
+		t.Fatalf("with its dream at work the run is %q (%v), want finishing", state, err)
+	}
+	handle.Finishing = true
+	answer, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil || !answer.Success {
+		t.Fatalf("the answer's read is %+v (%v), want a run that answered", answer, err)
+	}
+	if err := os.WriteFile(filepath.Join(box.Home(), "dream"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { //fixedwait:liveness
+		state, err := runner.Poll(t.Context(), box, handle)
+		if err != nil {
+			t.Fatalf("Poll: %v", err)
+		}
+		if state.Over() {
+			break
+		}
+		if time.Now().After(deadline) { //fixedwait:liveness
+			t.Fatal("the run never finished")
+		}
+	}
+	if got := chatTexts(t, filepath.Join(box.Home(), "dreamt")); !slices.Contains(got, "a\n") {
+		t.Errorf("past the answer the dream searched %q, want the earlier session among them", got)
+	}
+	if got := chatsIn(t, chats); !slices.Equal(got, []string{answer.SessionID + ".jsonl"}) {
+		t.Errorf("the run leaves the chats %v, want its own", got)
+	}
+	take, err := runner.TakeMemory(t.Context(), box, nil, nil)
+	if err != nil {
+		t.Fatalf("TakeMemory: %v", err)
+	}
+	taken := map[string]string{}
+	for _, change := range take.Changes {
+		if change.Captured != nil {
+			taken[change.Path] = *change.Captured
+		}
+	}
+	search, _ := runner.SessionSearch(qwenMemoryOf(taken[qwenMetaStored], taken[qwenDreamStored]), "", time.Now().Add(48*time.Hour))
+	if search.None != "" || !search.After.Equal(kept) {
+		t.Errorf("two days on the launch searches %+v, want after %v (%v)", search, kept, taken)
+	}
+}
+
 // A RUN WHOSE EARLIER SESSIONS COULD NOT BE FILED AT ALL SAYS SO OF EACH and
 // starts without them, any it had filed gone again.
 //
