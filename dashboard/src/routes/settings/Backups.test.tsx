@@ -549,7 +549,7 @@ test("the alarms lead the page, and the backup they ask for is the page bar's on
     snapshots: [],
     replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
     backup_owner: "platform-oncall",
-    alarms: engineAlarms("young"),
+    alarms: engineAlarms("never_backed_up"),
   } as RetentionReport;
   mount({}, { retention: report });
   await settle();
@@ -613,7 +613,7 @@ describe("arriving for the alarms", () => {
     replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
     // THE ENGINE'S OWN RENDERING of a fleet with no backup yet: one alarm,
     // every log named beside its one sentence.
-    alarms: engineAlarms("young"),
+    alarms: engineAlarms("never_backed_up"),
   } as RetentionReport;
   /**
    * The alarm's headline: the measurement every log was taken alike on, as a

@@ -2961,7 +2961,7 @@ export interface RetentionAlarm {
  * One measurement an alarm stands on, and the logs it was taken on:
  * `statelog.AlarmDomain`. ONE LOG where a term is set, since a held trim's
  * instant and count are its own; EVERY LOG MEASURED IN THE SAME WORDS
- * otherwise, so a young fleet's missing backup arrives once, naming every log,
+ * otherwise, so a missing backup arrives once, naming every log,
  * and is drawn once.
  */
 export interface RetentionAlarmDomain {

@@ -25,11 +25,11 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// objectsDirName holds the objects a backup carries, each under the name the
+// ObjectsDirName holds the objects a backup carries, each under the name the
 // store keeps it under ([objstore.Key.Name]) — the layout an S3 backend's
 // bucket has under its prefix, so restoring them is one sync of the directory
 // into the bucket (docs/guides/backup.md).
-const objectsDirName = "objects"
+const ObjectsDirName = "objects"
 
 // ObjectIndexName is the digest list of every object a backup carries in its
 // objects directory, one `<sha256>  files/<key>` line each in sha256sum's
@@ -235,7 +235,7 @@ func (s *Service) newObjectPass(dest *disk, copyPath, prev string) (*objectPass,
 		return nil, err
 	}
 	p := &objectPass{objs: s.objects, required: required, copyPath: copyPath, disk: dest,
-		root: filepath.Join(dest.dir, objectsDirName), pageRead: s.pageRead,
+		root: filepath.Join(dest.dir, ObjectsDirName), pageRead: s.pageRead,
 		deferredRead: s.deferredRead, win: newWindow(), unheld: map[objstore.Key]reference{}}
 	// EVERY DECLARING LOG'S VERIFIER BEFORE A BYTE IS READ, for the reason
 	// each declaration is held to name its log: a keyring that cannot open one
@@ -289,7 +289,7 @@ func (p *objectPass) artifact() *ObjectArtifact {
 		if p.inStream() {
 			p.art = &ObjectArtifact{Stream: p.objs.Stream}
 		} else {
-			p.art = &ObjectArtifact{Dir: objectsDirName, ReusedFrom: p.prev}
+			p.art = &ObjectArtifact{Dir: ObjectsDirName, ReusedFrom: p.prev}
 		}
 	}
 	return p.art

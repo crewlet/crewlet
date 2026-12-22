@@ -138,8 +138,8 @@ func (e *Engine) machineDirs() []machine.Dir {
 }
 
 // storeDirs is where a node of boot keeps its database files and, where it
-// holds the company's data, its snapshots of them. A store in memory is on no
-// volume.
+// holds the company's data, its snapshots of them and its scheduled backups. A
+// store in memory is on no volume.
 func storeDirs(boot *config.Bootstrap, data bool) []machine.Dir {
 	var dirs []machine.Dir
 	files := []string{boot.Store.Path}
@@ -153,6 +153,9 @@ func storeDirs(boot *config.Bootstrap, data bool) []machine.Dir {
 	}
 	if data {
 		dirs = append(dirs, machine.Dir{Holds: machine.HoldsSnapshots, Path: boot.Store.SnapshotDirFor()})
+		if boot.BacksUp() {
+			dirs = append(dirs, machine.Dir{Holds: machine.HoldsBackups, Path: boot.Backup.DirFor(boot.Store)})
+		}
 	}
 	return dirs
 }

@@ -1139,6 +1139,29 @@ func TestNoBackupAtAllFiresAndSaysSoRatherThanNamingAnAge(t *testing.T) {
 			"exist", alarm.Detail)
 	}
 
+	// A LOG YOUNGER THAN THE POLICY IS OWED NONE YET, or every new company
+	// opens on an alarm its first scheduled backup is minutes from clearing. One
+	// whose age nobody knows is judged as old, never excused.
+	for name, tc := range map[string]struct {
+		age  *time.Duration
+		want bool
+	}{
+		"made this second":       {statelog.Age(0), false},
+		"as old as the policy":   {statelog.Age(policy), false},
+		"a minute older than it": {statelog.Age(policy + time.Minute), true},
+		"of an age nobody knows": {nil, true},
+	} {
+		got := statelog.Evaluate(statelog.Reading{BackupMaxAge: policy, LogAge: tc.age})
+		if _, firing := find(got, statelog.KindBackupAge); firing != tc.want {
+			t.Errorf("a log %s with no backup fires = %v, want %v", name, firing, tc.want)
+		}
+	}
+	stale := statelog.Reading{BackupAge: statelog.Age(policy + time.Minute), BackupMaxAge: policy,
+		LogAge: statelog.Age(time.Minute)}
+	if _, firing := find(statelog.Evaluate(stale), statelog.KindBackupAge); !firing {
+		t.Error("a young log excused a backup that is measured and old")
+	}
+
 	// THE MEASURED CASE STILL NAMES ITS AGE, so the two states are told
 	// apart by what the operator reads rather than only by a nil.
 	got = statelog.Evaluate(statelog.Reading{
@@ -1222,8 +1245,8 @@ func TestAnAlarmIsLoggedOnItsTransitionsAndTheGaugeIsALevel(t *testing.T) {
 // AN ENTRY NAMING SEVERAL LOGS IS A LINE PAIR PER LOG.
 //
 // The report carries a measurement taken alike on several logs once, naming
-// them ([statelog.AlarmDomain.Domains]) — a young fleet's missing backup, on
-// every log. That is how it is carried, and nothing about which log lines are
+// them ([statelog.AlarmDomain.Domains]) — a missing backup, on every log. That
+// is how it is carried, and nothing about which log lines are
 // written: each log it names raises its own `alarm_raised`, and one leaving it
 // while the rest stand writes its own `alarm_cleared`.
 //

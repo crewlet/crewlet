@@ -627,7 +627,7 @@ func noVerifiedBackup(ev Evidence, _ func(string) SeatKind) []Finding {
 		// press: an external step's sentence sent a person to `crewlet backup`
 		// for it, beside the page that does it.
 		Fix: Fix{Kind: FixOpenPage, Page: PageBackups, Options: []Option{},
-			Sentence: "Take a backup now, then schedule backups that are copied off this server."},
+			Sentence: "Take a backup now, then see why the scheduled ones stopped."},
 	}}
 }
 

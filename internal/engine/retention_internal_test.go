@@ -1743,7 +1743,10 @@ func coveringEvery(owner string, at time.Time, logs map[string]string) coord.Bac
 // log, by name. The alarm must fire (`backup_floor` refuses until a backup
 // exists, so such a company never trims), but on the absence: an age filled in
 // to reach the threshold names a backup nobody took, beside a trim term saying
-// none was recorded.
+// none was recorded. And not before its logs are as old as the policy: a new
+// company is owed none yet.
+//
+// Mutation: leave out when a log was made, and the first report raises it.
 func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -1754,7 +1757,12 @@ func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 		t.Fatal("the node runs no log, so this case evaluates nothing")
 	}
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"})
+	if young := backupAlarms(t, r.Report(t.Context())); len(young) != 0 {
+		t.Errorf("a node made just now raised backup_age: %v", young)
+	}
 
+	owed := time.Now().UTC().Add(r.cfg.BackupMaxAge() + time.Hour)
+	r.now = func() time.Time { return owed }
 	none := r.Report(t.Context())
 	fired := backupAlarms(t, none)
 	for domain := range logs {
@@ -1777,7 +1785,7 @@ func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 
 	// AND A REAL BACKUP IS STILL MEASURED, per log, so the absence above is
 	// the state rather than a field nothing fills.
-	taken := time.Now().UTC().Add(-2 * time.Hour)
+	taken := owed.Add(-2 * time.Hour)
 	if err := e.backends.Fleet.PutBackupPoint(t.Context(),
 		coveringEvery("node-a", taken, logs)); err != nil {
 		t.Fatal(err)
@@ -1803,8 +1811,10 @@ func TestTheBackupAlarmAgesThePointThePolicyCounts(t *testing.T) {
 	e.stopRetention()
 	s := e.core.Load().log
 	logs := everyLog(s)
+	// On logs a day old, which are owed a backup by now.
+	owed := time.Now().UTC().Add(config.TrackerRetention{}.BackupMaxAge() + time.Hour)
 	if err := e.backends.Fleet.PutBackupPoint(t.Context(),
-		coveringEvery("node-a", time.Now().UTC().Add(-time.Hour), logs)); err != nil {
+		coveringEvery("node-a", owed.Add(-time.Hour), logs)); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -1817,7 +1827,7 @@ func TestTheBackupAlarmAgesThePointThePolicyCounts(t *testing.T) {
 		{config.BackupFloorOperator, true},
 	} {
 		r := onDutysClock(&retention{state: s, fleet: e.backends.Fleet, nodeID: "node-a",
-			cfg: config.TrackerRetention{BackupFloor: c.floor}})
+			cfg: config.TrackerRetention{BackupFloor: c.floor}, now: func() time.Time { return owed }})
 		fired := backupAlarms(t, r.Report(t.Context()))
 		for domain := range logs {
 			if _, got := fired[domain]; got != c.fires {
