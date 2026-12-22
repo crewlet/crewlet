@@ -70,9 +70,10 @@ func Kept(listed []string, r Run) []string {
 }
 
 // Trusts reports whether an entry of folders trusts dir: one naming it, or a
-// folder above it.
+// folder above it, a `..` after a link in it stepping up from where the link
+// leads, the one way Copilot takes it (measured on 1.0.129).
 func Trusts(folders []string, dir string) bool {
-	return slices.ContainsFunc(folders, func(e string) bool { return filepath.IsAbs(e) && within(dir, e) })
+	return slices.ContainsFunc(folders, func(e string) bool { return filepath.IsAbs(e) && within(dir, resolved(e)) })
 }
 
 // within reports whether p is dir or lies below it, as either is written or
@@ -296,14 +297,23 @@ func Set(raw []byte, folders []string) ([]byte, bool, error) {
 	return append(out, body[at:]...), changed, nil
 }
 
-// commentLines is raw's leading lines that open with `//`, each whole.
+// commentLines is raw's leading lines that open with `//`, each whole. A LONE
+// CARRIAGE RETURN ENDS ONE TOO, as it does for Copilot (measured on 1.0.129):
+// what follows it is read, not part of the comment.
 func commentLines(raw []byte) []byte {
-	var out []byte
-	for line := range bytes.Lines(raw) {
-		if !bytes.HasPrefix(bytes.TrimSpace(line), []byte("//")) {
-			break
+	at := 0
+	for {
+		line := raw[at:]
+		if i := bytes.IndexAny(line, "\r\n"); i >= 0 {
+			end := i + 1
+			if bytes.HasPrefix(line[i:], []byte("\r\n")) {
+				end++
+			}
+			line = line[:end]
 		}
-		out = append(out, line...)
+		if !bytes.HasPrefix(bytes.TrimSpace(line), []byte("//")) {
+			return slices.Clone(raw[:at])
+		}
+		at += len(line)
 	}
-	return out
 }

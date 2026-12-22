@@ -85,13 +85,42 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 	}
 }
 
+// AN ENTRY TRUSTS WHAT COPILOT TRUSTS BY IT: the folder it names and those below
+// it, a `..` after a link stepping up from where the link leads.
+//
+// Mutation: read the entry as written too, and this is red.
+func TestAnEntryTrustsTheFoldersCopilotReadsItAs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, away := filepath.Join(root, "workspace", "app"), filepath.Join(root, "away")
+	for _, dir := range []string{app, filepath.Join(away, "repo")} {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, out := filepath.Join(away, "in"), filepath.Join(root, "workspace", "out")
+	for at, to := range map[string]string{in: app, out: filepath.Join(away, "repo")} {
+		if err = os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for entry, want := range map[string]bool{app: true, root: true, in: true, in + "/..": true, out + "/..": false,
+		away: false, app + "-old": false, "workspace": false} {
+		if got := Trusts([]string{entry}, app); got != want {
+			t.Errorf("the entry %s trusts %s: %t, want %t", entry, app, got, want)
+		}
+	}
+}
+
 // THE LIST ALONE CHANGES: the login, Copilot's own comment lines and every key
 // nothing here knows stay byte for byte, whatever the file's layout, and a
 // list already right is not written.
 //
 // Mutations, each red: re-encode the file; set the first of a key written
 // twice; read one spelling of the key alone; report a change where there is
-// none.
+// none; end a comment line at a line feed alone, or at each half of a CRLF.
 func TestSettingTheTrustedFoldersKeepsEveryOtherByte(t *testing.T) {
 	const comments = "// User settings belong in settings.json.\n// This file is managed automatically.\n"
 	for _, tc := range []struct {
@@ -102,6 +131,10 @@ func TestSettingTheTrustedFoldersKeepsEveryOtherByte(t *testing.T) {
 		{"no file", "", []string{"/w/app"}, `{"trustedFolders":["/w/app"]}` + "\n"},
 		{"comments alone", comments, []string{"/w/app"}, comments + `{"trustedFolders":["/w/app"]}` + "\n"},
 		{"a comment line with no end", "// managed", []string{"/w/app"}, "// managed\n" + `{"trustedFolders":["/w/app"]}` + "\n"},
+		{"a comment line a carriage return ends", "// managed\r" + `{"trustedFolders":["/w/app"]}`, nil,
+			"// managed\r" + `{"trustedFolders":[]}`},
+		{"comment lines ended as on Windows", "// a\r\n// b\r\n" + `{"trustedFolders":["/w/app"]}`, nil,
+			"// a\r\n// b\r\n" + `{"trustedFolders":[]}`},
 		{"no key", comments + "{\n  \"copilotTokens\": {\"h\": \"t<&>\"}\n}\n", []string{"/w/app"},
 			comments + "{\"trustedFolders\":[\"/w/app\"],\n  \"copilotTokens\": {\"h\": \"t<&>\"}\n}\n"},
 		{"an empty object", "{ }", []string{"/w/app"}, `{"trustedFolders":["/w/app"] }`},
