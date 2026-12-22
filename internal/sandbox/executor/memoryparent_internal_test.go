@@ -200,8 +200,19 @@ func TestTwoBoxesOverOneDirectoryTakeNothingOfEachOthers(t *testing.T) {
 					t.Errorf("box %d's take carries %q, another box's", i, *take.Changes[0].Captured)
 				}
 			}
-			if goes == (dirs[0] == dirs[1]) || !maps.Equal(treeOf(t, target), before) {
-				t.Errorf("the boxes' runs kept the memory at %v, or a take changed the shared directory", dirs)
+			if !maps.Equal(treeOf(t, target), before) {
+				t.Errorf("a take changed the shared directory:\n%v\nwant\n%v", treeOf(t, target), before)
+			}
+			// By where they really lie: each box names them under its own home.
+			shared, err := filepath.EvalSymlinks(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, dir := range dirs {
+				var really string
+				if really, err = filepath.EvalSymlinks(dir); err != nil || within(really, shared) == goes {
+					t.Errorf("box %d's run kept the memory at %s (%v), in the shared directory: want %v", i, really, err, !goes)
+				}
 			}
 		})
 	}
