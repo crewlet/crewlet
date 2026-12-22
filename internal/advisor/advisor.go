@@ -55,6 +55,20 @@
 // ([TestNoDetectorCallsAModel]). Every class says one thing for every subject,
 // so it reads as one row ([TestEveryClassSaysOneThingAboutEverySubject]).
 //
+// # Work that ends on failed turns
+//
+// failures.go counts the turns that ENDED their work failed, by the kind the engine
+// recorded ([ClassTurnFailed]), never failed records: a turn that broke before it
+// wrote anything goes back to its seat's inbox, up to 25 times, and a finished run's
+// turn is resumed again, so work can leave many failed records and still be
+// finished. Which of the two a record is, the engine says on it
+// ([types.AgentTurnCompleted.WillRetry]). A kind another class reads off a better
+// record stays that class's; the engine's own defects are its issue reports'; and a
+// server's own failure (a full disk, a store that did not answer) is no company
+// setting's to stop. A turn that ran out of rounds counts by what its last run
+// failed on: where that run did not fail, a reviewer read the work and sent it
+// back, as it should.
+//
 // # What the atlas shows needs a person
 //
 // atlas.go reads five more classes off the company's atlas as its asker reads
@@ -344,6 +358,8 @@ const (
 	UnreadStaffing     = "staffing"
 	UnreadCapacity     = "capacity"
 	UnreadUnlinked     = "assistant_answers"
+	// UnreadFailures is the turns the week's work ended on, failed.
+	UnreadFailures = "failed_turns"
 )
 
 // Inputs is what one answer is read from.

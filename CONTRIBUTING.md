@@ -878,6 +878,12 @@ The prerequisites that legitimately vary by machine:
   make test-cross
   ```
 
+**A program a test writes and then runs is written by
+`programtest.WriteFile`** (`internal/programtest`), or by its package's own
+writer where it has one, never by `os.WriteFile`: a child a parallel test forks
+meanwhile holds the file open, and Linux then refuses to run it ("Text file
+busy"). A script handed to a shell to read needs neither.
+
 Tests never call real LLM APIs; use the fakes in `internal/providers`. A phase
 that offers tools plays its model as a scripted harness run over the real tool
 session (`internal/providers/llm/llmtest`), never by calling the dispatcher

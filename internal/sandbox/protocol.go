@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -871,6 +872,15 @@ type Result struct {
 	TranscriptElidedLines int
 	TranscriptElidedBytes int
 
+	// Steps is the run's steps that failed or were made over and over
+	// ([runstep]), oldest first, and StepsDropped how many more it left out:
+	// counted off the run's whole stream, so the transcript's bound hides none.
+	// Set by a runner that reads its harness's calls, held to the list's bounds
+	// again where the box is read ([boundBox]), and kept for the round's review
+	// ([PendingRun.RoundSteps]).
+	Steps        []runstep.Step
+	StepsDropped int
+
 	// Withheld is every piece the collection refused or did not show, for
 	// the node that read the box to count ([CoordinatorOptions.Collects]);
 	// never sent on, so each is counted once, where it was read.
@@ -1589,6 +1599,13 @@ type RunRequest struct {
 	// repository's config at a trusted digest, or the launch carries none: a
 	// runner whose harness does then loads no checkout's config.
 	RepoConfig *RepoConfigLaunch
+
+	// GitHubMirrors is the github.com repository each Gitlet repository the
+	// run is granted is push mirrored to, `https://github.com/<owner>/<name>.git`
+	// by the directory the box is given it in ([RunRepo.Repo]): only those
+	// with one the seat may read, for a harness whose memory GitHub keeps by
+	// repository. Nil for every other run.
+	GitHubMirrors map[string]string
 
 	// Placement is the cell the run's box is in ([BoxSpec.Placement]). In a
 	// [Direct] one the person's own answers in their harness are honoured,

@@ -20,9 +20,10 @@ const mirrorSync = "W: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/no
 	"E: Unable to locate package openssh-server"
 
 // fakeStep is a step that fails its first fails runs printing say, then
-// prints "installed": a stand-in for the update and install a build runs.
-const fakeStep = `#!/bin/sh
-n=$(cat "$COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$COUNT"
+// prints "installed": a stand-in for the update and install a build runs. A
+// shell reads it (`sh <file>`), never the kernel, which refuses a file this
+// process wrote while a child forked meanwhile holds it open (ETXTBSY).
+const fakeStep = `n=$(cat "$COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$COUNT"
 if [ "$n" -le "$FAILS" ]; then printf '%s\n' "$SAY"; exit 100; fi
 echo installed
 `
@@ -61,11 +62,11 @@ func TestAStepThatMeetsAMirrorMidSyncRunsAgainAndRecovers(t *testing.T) {
 				t.Fatal(err)
 			}
 			step := filepath.Join(dir, "step")
-			if err := os.WriteFile(step, []byte(fakeStep), 0o755); err != nil {
+			if err := os.WriteFile(step, []byte(fakeStep), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			count := filepath.Join(dir, "count")
-			cmd := exec.Command(sh, "-c", aptRetryText(lists, aptAttempts, 0)+`crewlet_apt_retry "$@"`, "sh", step)
+			cmd := exec.Command(sh, "-c", aptRetryText(lists, aptAttempts, 0)+`crewlet_apt_retry "$@"`, "sh", sh, step)
 			cmd.Env = append(os.Environ(), "COUNT="+count, "FAILS="+strconv.Itoa(c.fails), "SAY="+c.say)
 			out, err := cmd.CombinedOutput()
 

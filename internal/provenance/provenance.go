@@ -160,10 +160,12 @@ const (
 	// holds, read back by the seat itself: a past run's transcript — its
 	// briefs, the notes a person sent it, what its model wrote, every tool it
 	// called and what answered — and its row's words, what its turn was
-	// asked and how it ended. Apart from [SourceExecutor], which is what an
-	// executor said to a person: a reader auditing a transcript would take a
-	// fence of that source for a question put to somebody, and this is a past
-	// run's whole record. Every door labels it by one rule ([ExecutorSession]).
+	// asked and how it ended; or the lines of a run's transcript its round's
+	// reviewer is told, its failed and repeated steps. Apart from
+	// [SourceExecutor], which is what an executor said to a person: a reader
+	// auditing a transcript would take a fence of that source for a question
+	// put to somebody, and this is a past run's record. Every door labels it by
+	// one rule ([ExecutorSession]).
 	SourceExecutorSession Source = "executor_session"
 	// SourceCheckLog is what a check of a commit said — its summary, the
 	// tail of its output, the failures its reports named and pages of its
@@ -936,8 +938,9 @@ func Executor(seat string) Label {
 
 // ExecutorSession is the label of what one of a seat's kept executor sessions
 // holds as the seat reads it back (a transcript entry, what its turn was
-// asked, how it ended), naming the seat whose run kept it where known: THE ONE
-// RULE for those words, whichever door they reach a model through.
+// asked, how it ended), and of the steps a round's reviewer is told, naming the
+// seat whose run kept it where known: THE ONE RULE for those words, whichever
+// door they reach a model through.
 //
 // EXTERNAL, by [Executor]'s reasoning: a transcript holds a brief that may be
 // an outside message, people's notes, the model's text and whatever its tools

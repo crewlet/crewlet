@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -78,12 +79,11 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// perLog is each identity-claiming log's own tombstones, which the node
 	// block folds into one answer per node below.
 	var perLog [][]statelog.Tombstone
-	// healths is each domain's readiness, read ONCE here and handed to the
-	// alarm reading below rather than read again there: both are one
-	// node's answer about the same instant, and two reads a broker round
-	// trip apart could disagree about it.
+	// applyLag is how far behind the furthest behind of this node's logs is, from
+	// the health each one's row reads and handed to the alarm reading below: two
+	// reads a round trip apart could put one figure on the row and judge another.
 	held := r.state.running()
-	healths := make(map[string]domainHealth, len(held))
+	var applyLag time.Duration
 	// EACH LOG'S CENSUS, read off the recorder once for every log, as the
 	// reading's other windowed figures are ([retention.census]) — and sized,
 	// for a log whose census counts readers of its own, by the ceiling the
@@ -140,7 +140,6 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// probe reads — so the not-ready state the guides send an operator
 		// here to find is a line this report prints, naming the finding.
 		health, healthErr := r.state.health(ctx, running, read)
-		healths[name] = domainHealth{health: health, err: healthErr}
 		if healthErr != nil {
 			// THE PROBE'S OWN ANSWER to a health nobody could read.
 			d.NotReady = &statelog.DomainRefusal{
@@ -174,6 +173,16 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
+		// ONE STOP, ONE ALARM: `log_stopped` names a halted log, and why, and a log
+		// it holds off over (a peer's snapshot is coming) needs nobody. The worst
+		// of the others, because the reading describes one NODE: averaging would
+		// hide the one log that is behind.
+		if halt, halted := running.runner.Halted(now); halted {
+			d.Stopped = &halt
+		} else if _, judged := running.runner.Judged(); !judged {
+			applyLag = max(applyLag, applyLagOf(health,
+				running.runner.Drain(), running.progress.frozenFor(now)))
+		}
 		r.deferral(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
 		// than taken, because its age is an interval between observations —
@@ -214,13 +223,13 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	in.Tombstones = fleetTombstones(perLog)
 
 	// THE CAPACITY WINDOWS, READ ONCE and handed to both the banner and the
-	// alarm, for the healths' reason: two reads a round trip apart could
+	// alarm, for the lag's reason: two reads a round trip apart could
 	// disagree about whether a window is open, and the report would show one
 	// answer under an alarm evaluated on the other. A log whose window
 	// couldn't be read is named as such ([readWindows]), never read as one
 	// with no window.
 	windows := readWindows(ctx, r.fleet)
-	in.Reading = r.reading(ctx, now, healths, r.windows.observe(ctx, now, windows))
+	in.Reading = r.reading(ctx, now, applyLag, r.windows.observe(ctx, now, windows))
 	in.Maintenance = r.openMaintenance(ctx, windows)
 	in.MaintenanceUnread = windows.unread
 	return statelog.NewReport(in)
@@ -465,35 +474,13 @@ func (r *retention) replica() statelog.ReplicaReport {
 // backend and no maintenance in flight evaluate the same table as one with all
 // three.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	healths map[string]domainHealth, windows []judgedWindow) statelog.Reading {
+	applyLag time.Duration, windows []judgedWindow) statelog.Reading {
 
-	var out statelog.Reading
+	out := statelog.Reading{ApplyLag: applyLag}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {
 		out.Up, _ = r.alarms.Standing()
-	}
-	// THE FLOORS ARE READ AT MOST ONCE, and only where a health was not
-	// handed in: one read of every domain's key answers every domain's floor.
-	var floors *publishedFloors
-	for _, running := range r.state.running() {
-		name := running.domain.Name()
-		read, ok := healths[name]
-		if !ok {
-			if floors == nil {
-				read := r.state.readFloors(ctx)
-				floors = &read
-			}
-			read.health, read.err = r.state.health(ctx, running, *floors)
-		}
-		if read.err != nil {
-			continue
-		}
-		health := read.health
-		// THE WORST OF THE DOMAINS, because the reading describes one
-		// NODE: a two-domain node whose second applier is wedged is a
-		// node that is behind, and averaging would hide it.
-		out.ApplyLag = max(out.ApplyLag, applyLagOf(health, running))
 	}
 	out.SemanticCoverage = r.semanticCoverage()
 	// THE INBOUND GROUP'S UNHANDLED DELIVERIES, beside the feeds' dead
@@ -541,13 +528,6 @@ func (r *retention) measures() nodeMeasures {
 		volumes: r.volumes}
 }
 
-// domainHealth is one domain's readiness as the report read it, or why it
-// could not be read.
-type domainHealth struct {
-	health statelog.Health
-	err    error
-}
-
 // oldestWindow is the oldest capacity window the alarm judges open.
 //
 // THE OLDEST, because the alarm is about how long publishing has been stopped
@@ -575,25 +555,19 @@ func oldestWindow(now time.Time, windows []judgedWindow, out *statelog.Reading) 
 	}
 }
 
-// applyLagOf converts a health's record backlog into the time the alarm table
-// is written in.
+// applyLagOf is how far behind one log is for the alarm table: by the request
+// path's rule ([runningLog.Lag]), over the backlog health has just read at the
+// applier's drain rate and how long its checkpoint has been frozen.
 //
-// AT THE MEASURED DRAIN, so the number an alarm fires on is a duration rather
-// than a count: "this node is 4m12s behind" is actionable and "this node is
-// 500 000 records behind" is a number an operator has to divide.
-func applyLagOf(health statelog.Health, running *runningLog) time.Duration {
+// NOT THAT PATH'S SAMPLE, which is a heartbeat old: taken at a boot before the
+// first batch it divides the backlog by a rate nobody has measured, and would
+// raise the alarm over a log drained seconds later. An unread backlog
+// contributes nothing, and the frozen time still counts.
+func applyLagOf(health statelog.Health, drain float64, frozen time.Duration) time.Duration {
 	if health.Lag == nil {
-		// UNMEASURED IS NOT ZERO anywhere else in this file, and it is
-		// zero here for one reason: an alarm reading has no third value
-		// either, so the only honest thing a reading can say about a
-		// lag nobody could measure is nothing.
-		return 0
+		return frozen
 	}
-	// ONE IMPLEMENTATION of the arithmetic, shared with the figure the
-	// request path reads. Written twice, an alarm firing at the stall
-	// grace and a session answering 503 at the same grace would
-	// eventually disagree about the same node.
-	return lagDurationOf(*health.Lag, 0, running.runner.Drain())
+	return max(lagDurationOf(*health.Lag, 0, drain), frozen)
 }
 
 // observed fills the fields that come from this process's own recorder, read
@@ -681,7 +655,11 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 			// this contributes is "there are refusals", and the
 			// tracker beside it is what turns that into how long
 			// they have been going on.
-			if snapshot.Total > 0 && !refusalIsOrdinaryLag(snapshot) {
+			//
+			// NOT ONE ANOTHER ALARM NAMES, decided as the read was refused
+			// ([statelog.Runner.NamedBy]): judged against the log's state now,
+			// a day's refusals would raise this alarm when that stop ends.
+			if snapshot.Total > 0 && !refusalIsOrdinaryLag(snapshot) && !refusalIsNamed(snapshot) {
 				out.RefusalsSince = max(out.RefusalsSince, statelog.RefusalAlarmFloor)
 			}
 		}
@@ -791,4 +769,9 @@ func p95Duration(s metrics.Snapshot) time.Duration {
 func refusalIsOrdinaryLag(s metrics.Snapshot) bool {
 	code := statelog.ReadRefusal(s.Attrs["code"])
 	return code == statelog.RefuseBehind || code == statelog.RefuseTooStale
+}
+
+// refusalIsNamed reports whether another alarm said why these reads were refused.
+func refusalIsNamed(s metrics.Snapshot) bool {
+	return slices.Contains(statelog.Kinds(), statelog.Kind(s.Attrs["alarm"]))
 }

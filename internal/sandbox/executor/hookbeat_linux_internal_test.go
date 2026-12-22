@@ -107,12 +107,7 @@ func endShells() map[string]func(t *testing.T) ([]string, []string) {
 			sh, env := busyboxApplets(t)
 			grep := filepath.Join(strings.TrimPrefix(env[0], "PATH="), "grep")
 			script := "#!" + sh[0] + " sh\nexec " + shellword.Quote(sh[0]) + " grep -F \"$@\"\n"
-			if err := os.Remove(grep); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(grep, []byte(script), 0o700); err != nil { //nolint:gosec // the stand-in run here
-				t.Fatal(err)
-			}
+			writeHostProgram(t, grep, []byte(script), 0o700) // over the applet's link
 			return sh, env
 		},
 	}

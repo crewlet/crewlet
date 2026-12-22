@@ -509,8 +509,9 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 			settings, _ := json.Marshal(map[string]any{"checkouts": map[string]any{"helper": filepath.Join(dir, "helper"),
 				"config": filepath.Join(dir, "nested.json"), "carry": filepath.Join(dir, "carry.py"), "margin": 1,
 				"render_reserve": c.reserve, "claim_reserve": c.reserve / 2}})
-			for name, body := range map[string]string{"helper": helper, "carry.py": carry, "settings.json": string(settings)} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
+			writeStandIn(t, filepath.Join(dir, "helper"), helper)
+			for name, body := range map[string]string{"carry.py": carry, "settings.json": string(settings)} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

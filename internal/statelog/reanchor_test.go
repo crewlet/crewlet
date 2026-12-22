@@ -207,6 +207,8 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	t.Parallel()
 	in := reanchorInputs()
+	in.KeyedTo = reanchorCreated // restored, where the log ends below the rows
+	in.FirstSeq, in.LastSeq = 1, in.Position-50
 	in.ReanchoredPeers = []string{"node-2"}
 	_, err := statelog.PermitReanchor(in, confirmed())
 	said, told := statelog.Tell(err)
@@ -227,6 +229,25 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		if !strings.Contains(said, want) {
 			t.Errorf("two peers are not named as two: %q doesn't say %q", said, want)
 		}
+	}
+
+	// ROWS KEYED TO THE STREAM THAT WAS DELETED cannot evict the peer either, so the
+	// refusal may not send anybody to a second one.
+	in = reanchorInputs()
+	in.ReanchoredPeers = []string{"node-2"}
+	_, err = statelog.PermitReanchor(in, confirmed())
+	said, _ = statelog.Tell(err)
+	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "bring back one that does") ||
+		strings.Contains(said, "retention evict") {
+		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot, the peer back and no eviction", said)
+	}
+	// ROWS KEYED TO NO STREAM are not held to a deleted one: that eviction goes through.
+	// Mutation: refuse it there as well and this fails.
+	in.KeyedTo = time.Time{}
+	_, err = statelog.PermitReanchor(in, confirmed())
+	said, _ = statelog.Tell(err)
+	if !strings.Contains(said, "`crewlet retention evict node-2 -confirm node-2`") {
+		t.Errorf("over rows keyed to no stream the refusal says %q, want the eviction", said)
 	}
 
 	// AND A LOG THAT STILL HOLDS WHAT THE ROWS ARE MISSING names them too:
@@ -1813,7 +1834,7 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		says(t, h.runner.Stopped(), own, []string{"adopts a snapshot", "peer"})
 		// AND ONLY THE REANCHOR ENDS IT: no reading of the register makes
 		// this node's own record somebody else's.
-		if changed, err := h.runner.RecheckPassed(t.Context(), 5); err != nil || changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 5, everyNodeRuns); err != nil || changed {
 			t.Fatalf("RecheckPassed on this node's own attempt = (%v, %v), want nothing", changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), own, []string{"adopts a snapshot"})
@@ -1825,13 +1846,13 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		h := passedBy(t, "node-peer", func(string) bool { return gone })
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 		gone = true
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed after the peer's eviction = (%v, %v), want the remedy moved",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), nothingToAdopt, []string{"adopts a snapshot"})
 		gone = false
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed after the readmission = (%v, %v), want it moved back",
 				changed, err)
 		}
@@ -1851,12 +1872,12 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 		// EVERY UN-EVICTED PEER NOW STANDS BELOW IT: the ones that held it
 		// were evicted, since a published row is withdrawn by nothing else.
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed with no live holder = (%v, %v), want the remedy moved",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), nothingToAdopt, []string{"adopts a snapshot"})
-		if changed, err := h.runner.RecheckPassed(t.Context(), 2); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 2, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed with a live peer at 2 = (%v, %v), want an adoption again",
 				changed, err)
 		}

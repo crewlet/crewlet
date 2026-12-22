@@ -194,6 +194,45 @@ func (s *suite) runAside(t *testing.T) {
 		}
 	})
 
+	t.Run("a_handler_reads_the_room_as_it_stands", func(t *testing.T) {
+		t.Parallel()
+		// What a seat that hands its own waiting mail back leans on: it holds its
+		// mailbox only while the list is full, and its own Readmit empties it.
+		//
+		// Mutation: state the room once, as the handler begins, and the Readmit
+		// makes none.
+		q := s.start(ctx, t)
+		j := newAsideJournal()
+		var (
+			mu    sync.Mutex
+			rooms []int
+		)
+		subscribeBatch(ctx, t, q, "aside.t", "g", j.handler(func(ctx context.Context, evs []*events.Event, before int) string {
+			if labelOf(evs[0]) == "a" {
+				return asideFirst("k")(ctx, evs, before)
+			}
+			was, _ := queue.AsideRoom(ctx)
+			if _, err := q.Readmit(ctx, "aside.t", "g", "k"); err != nil {
+				t.Errorf("Readmit inside the handler: %v", err)
+			}
+			now, _ := queue.AsideRoom(ctx)
+			mu.Lock()
+			defer mu.Unlock()
+			rooms = append(rooms, was, now)
+			return ""
+		}), nil)
+		publish(ctx, t, q, "aside.t", newConvEvent("a", "ca"))
+		j.awaitSizes(t, "a, set aside", 1)
+		publish(ctx, t, q, "aside.t", newConvEvent("b", "cb"))
+		j.awaitSizes(t, "b, and a, which b's handler readmitted", 1, 1, 1)
+		mu.Lock()
+		defer mu.Unlock()
+		if len(rooms) != 2 || rooms[0] != queue.MaxAside-1 || rooms[1] != queue.MaxAside {
+			t.Fatalf("b's handler read the rooms %v, want %d with a aside and %d once it was handed back", rooms,
+				queue.MaxAside-1, queue.MaxAside)
+		}
+	})
+
 	t.Run("a_release_hands_aside_mail_back_at_one_delivery", func(t *testing.T) {
 		t.Parallel()
 		// Mutation: forget aside mail at the detach, and a waits out its ack

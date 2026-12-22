@@ -108,6 +108,32 @@ var reviewSchema = map[string]any{
 			"description": "On done, the final text to return. Empty reuses " +
 				"the executor's own output. At most " + kept.Size(finalArtifactBytes) + ".",
 		},
+		// ITS PARTS AND THEIR TYPES, NO MORE: a harness that holds a call to its
+		// schema answers the model itself on a mismatch, so a cause or a part
+		// demanded here would cost the review a request (ADR-2982).
+		marksArg: map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"step": map[string]any{"type": "integer", "description": "The step's number in that list."},
+					"cause": map[string]any{
+						"type": "string",
+						"description": "One of these words. agent: the agent's own mistake. setup: something the " +
+							"people who run this agent can change — a tool, an access, a limit or an " +
+							"instruction that is missing or wrong. crewlet: the engine that runs the agent " +
+							"looks broken — one of its own tools, or what it told the agent.",
+					},
+					"why": map[string]any{
+						"type":        "string",
+						"description": "In one sentence, what went wrong and what would prevent it.",
+					},
+				},
+			},
+			"description": "The steps listed under `## Steps that failed or repeated` that should not have " +
+				"gone wrong, for the people who run this agent: at most one mark a step, and most steps need " +
+				"none. It changes nothing about this turn, so decide as if you had marked nothing.",
+		},
 	},
 	"required": []any{"decision"},
 }

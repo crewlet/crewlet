@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
@@ -307,7 +308,7 @@ logout) if grep -q '"key"' "$f" 2>/dev/null; then printf '{}' > "$f" && : > '` +
 *) echo "grok: unexpected arguments: $*" >&2; exit 2 ;;
 esac
 `
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own stand-in
+	if err := programtest.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return bin

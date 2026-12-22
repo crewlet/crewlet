@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/runstep"
 )
 
 // The agent turn: its phases, its live progress, and its two completion
@@ -375,6 +376,12 @@ type AgentTurnCompleted struct {
 	// the agent's LLM-history view does not read — so the turn a dashboard
 	// showed had no way to say why it stopped.
 	Failed bool `json:"failed"`
+	// WillRetry is whether the messages that woke a failed turn went back to its
+	// seat's inbox, for a later turn to try. ONLY THIS SAYS THE WORK GOES ON: the
+	// later turn has a turn id of its own and, where newer mail joins them, a work
+	// key of its own too. False on a turn that ended its work, and on a segment
+	// its own turn id completes again, which reads Suspended.
+	WillRetry bool `json:"will_retry"`
 	// Stopped is true when a PERSON ended the turn — a pause that asked to
 	// stop the running turn reached its next round, or ended the executor
 	// the turn was parked on ([ExecutorStopped]) — rather than the turn
@@ -907,6 +914,11 @@ type AgentPhaseCompleted struct {
 	// Notes is free text kept short: review's notes, rejected sub-agent tools,
 	// missing tool names from Execute.
 	Notes string `json:"notes"`
+	// StepMarks is what a review said of the steps of the run it judged, one a
+	// step, in the order it was shown them: whose fault each looked like, and why.
+	// The review's word and no fact ([runstep.Mark]), so a reader shows it as one.
+	// Absent on a review that marked none and on every other phase.
+	StepMarks []runstep.Mark `json:"step_marks,omitempty"`
 	// ToolsAvailable is the tools whose JSON schemas were actually passed in
 	// the call: what the model could invoke. On the execute phase that
 	// collects its executor it is what the run held: every tool its seat

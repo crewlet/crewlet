@@ -75,12 +75,12 @@ func (b *reorderBuffer) admit(batch []Record, cursor Position, protocol ReplayPr
 // checked returns the ready prefix unless the buffer has grown past its bound.
 func (b *reorderBuffer) checked(ready []Record, next uint64) ([]Record, error) {
 	if b.bytes > ReorderBufferBytes {
-		return nil, fmt.Errorf("%w: %d bytes of records above sequence %d are "+
+		return nil, stopFor(StopHole, fmt.Errorf("%w: %d bytes of records above sequence %d are "+
 			"waiting for a record that has not arrived, past the %d-byte reorder "+
 			"bound — a hole this wide in an ordered log is a stream that is not "+
 			"the one this applier checkpointed against, and applying past it "+
 			"would produce state no other node holds",
-			ErrStopped, b.bytes, next, ReorderBufferBytes)
+			ErrStopped, b.bytes, next, ReorderBufferBytes))
 	}
 	return ready, nil
 }

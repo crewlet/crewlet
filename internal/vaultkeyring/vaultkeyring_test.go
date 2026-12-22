@@ -118,40 +118,46 @@ func TestNoFailureCarriesATokenACiphertextOrAKey(t *testing.T) {
 
 // Each way a decrypt can go wrong ends the start, names the entry, and carries
 // nothing it was sent.
+//
+// In the case with no answer the deadline falls once Vault holds the decrypt,
+// and the handler aborts rather than returns: a return sends an empty 200, and
+// a client closing its connection at the deadline may still read one.
 func TestEveryBadDecryptAnswerFailsClosed(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, want string
-		answer     http.HandlerFunc
-		deadline   bool
+		answer     http.HandlerFunc // nil for none before the deadline
 	}{
 		{"a server error", "status 503", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, `{"errors":["Vault is sealed"]}`, http.StatusServiceUnavailable)
-		}, false},
+		}},
 		{"a 2xx with no plaintext", "no plaintext", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"data":{}}`))
-		}, false},
+		}},
 		{"an oversized answer", "larger than", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"data":{"plaintext":"` + strings.Repeat("A", 70<<10) + `"}}`))
-		}, false},
+		}},
 		{"a truncated answer", "not JSON", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"data":{"plaintext":"AAAA`))
-		}, false},
-		{"no answer before the deadline", "deadline", func(_ http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
-		}, true},
+		}},
+		{"no answer before the deadline", "deadline", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			v := vaultkeyringtest.New(t)
 			v.Decrypt = c.answer
 			ctx := t.Context()
-			if c.deadline {
+			if c.answer == nil {
 				// The start's own bound is requestTimeout; a cancelled start
 				// ends the same way, sooner.
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
-				defer cancel()
+				bounded, end := context.WithCancelCause(ctx)
+				defer end(nil)
+				ctx = bounded
+				v.Decrypt = func(_ http.ResponseWriter, r *http.Request) {
+					end(context.DeadlineExceeded)
+					<-r.Context().Done()
+					panic(http.ErrAbortHandler)
+				}
 			}
 			wrapped := map[string]string{"key-1": v.Wrap(t, make([]byte, 32))}
 			_, err := vaultkeyring.Unwrap(ctx, source(t, v), wrapped)

@@ -267,6 +267,12 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 	for turn, run := range c.waitingRuns {
 		waited[turn] = run.handle == handle
 	}
+	worked := map[string]heldRun{}
+	for turn, run := range c.heldRuns {
+		if run.handle == handle {
+			worked[turn] = run
+		}
+	}
 	for _, set := range []map[string]heldRun{c.heldRuns, c.waitingRuns} {
 		maps.DeleteFunc(set, func(turn string, run heldRun) bool {
 			gone := run.handle == handle && c.writing[turn] == nil
@@ -291,6 +297,11 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 			c.waitingRuns[run.TurnID] = held
 		}
 	}
+	for turn, run := range worked {
+		if _, works := c.heldRuns[turn]; !works {
+			c.stoppedLocked(turn, run)
+		}
+	}
 }
 
 // heldMovedLocked records where the moves so far leave the run of writes, by
@@ -307,7 +318,9 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 	if writes.counted.holding == 0 || writes.handle == "" {
 		run, held := c.heldRuns[turn]
-		if !held {
+		if held {
+			c.stoppedLocked(turn, run)
+		} else {
 			run, held = c.waitingRuns[turn]
 		}
 		delete(c.heldRuns, turn)
@@ -352,6 +365,13 @@ const runKeyPrefix = "run/"
 // conversation, waits aside under: freed when that run leaves [Holding].
 func RunKey(turn string) string { return runKeyPrefix + turn }
 
+// AnyRunKey is the key a delivery related to none of the seat's runs waits
+// aside under while the seat finishes what it is working on (ADR-0169). No run
+// holds it: it is handed back EACH TIME one of the seat's leaves [Holding],
+// whatever the others do, since what the seat chose was chosen beside that run.
+// No turn id is a star.
+const AnyRunKey = runKeyPrefix + "*"
+
 // keyBusyLocked reports whether one of handle's runs still holds key: the run
 // [RunKey] names in [Holding] or parked on another run, or a conversation
 // [Coordinator.busyLocked] finds busy. Under mu.
@@ -392,6 +412,12 @@ func (c *Coordinator) resumedLocked(turn string, run heldRun) {
 	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn, resumed: true})
 	}
+}
+
+// stoppedLocked records that run left [Holding], ended or parked: what waits
+// on any of the seat's runs is handed back, whatever the others do. Under mu.
+func (c *Coordinator) stoppedLocked(turn string, run heldRun) {
+	c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: AnyRunKey, turn: turn})
 }
 
 // readmitFreed hands back on handle's inbox the mail set aside under each key
@@ -435,18 +461,43 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 	c.mu.Unlock()
 }
 
+// HandBack hands back on handle's inbox the mail set aside under key though no
+// run's leaving freed it, for a caller that ended the wait itself
+// (internal/engine's intake), and answers how many. It lifts the hold
+// [Coordinator.HoldForAside] took WHATEVER THAT IS: the delivery that found the
+// list full may have waited by the choice now ended, though all the list holds
+// waits on a run. One that still waits takes the hold again.
+func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, error) {
+	if c.hold == nil {
+		return 0, nil
+	}
+	n, err := c.hold.Readmit(ctx, handle, key, "")
+	c.mu.Lock()
+	delete(c.asideFull, handle)
+	c.mu.Unlock()
+	c.reconcileHold(ctx, handle)
+	return n, err
+}
+
 // HoldForAside holds handle's inbox for a delivery that would wait aside
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
 // the mail behind it waits on the broker in order, as at the cap, until a
 // readmit hands some back or no run of the seat holds
 // ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile.
-func (c *Coordinator) HoldForAside(ctx context.Context, handle string) {
+//
+// full says whether the inbox still keeps no more, asked under the lock a
+// readmit lets the hold go under: a run leaving between the caller's own look
+// and this one hands everything back, and a hold taken after it has nothing
+// left to end it. False is an inbox with room again, not held.
+func (c *Coordinator) HoldForAside(ctx context.Context, handle string, full func() bool) bool {
 	c.mu.Lock()
-	if c.runs[handle].holding > 0 {
+	still := full()
+	if still && c.runs[handle].holding > 0 {
 		c.asideFull[handle] = true
 	}
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
+	return still
 }
 
 // HeldBeside is how many of handle's runs other than turn's hold the seat or

@@ -322,16 +322,21 @@ describe("the setup card's words", () => {
             max_turns: 40,
             hold_check_seconds: 3600,
             max_concurrent_runs: 2,
+            concurrency: "auto",
           },
         }),
       ),
     ).toBe(
-      "2 setup steps · 2 variables · 1 tool server · a browser · up to 40 turns · held runs checked every 1 hour · 2 runs at once",
+      "2 setup steps · 2 variables · 1 tool server · a browser · up to 40 turns · held runs checked every 1 hour · 2 runs at once · decides what it takes on",
     );
     // Zero is an explicit "uncapped", said as itself rather than as a cap of 0.
     expect(sandboxWords(role({ sandbox: { max_turns: 0 } }))).toBe("No turn cap");
     // A cap written as 1 is said as the one run it allows, not hidden as the default.
     expect(sandboxWords(role({ sandbox: { max_concurrent_runs: 1 } }))).toBe("1 run at a time");
+    // `fixed` is the default written out, so it adds nothing.
+    expect(sandboxWords(role({ sandbox: { concurrency: "fixed" } }))).toBe(
+      "The catalogue's defaults",
+    );
     // A browser is a part like any other, with its capital where it comes
     // first; turned off, which is the default, it adds nothing.
     expect(sandboxWords(role({ sandbox: { browser: true } }))).toBe("A browser");

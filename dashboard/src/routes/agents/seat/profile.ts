@@ -448,6 +448,7 @@ export function sandboxWords(role: ConfigRole): string {
     max_turns?: number;
     hold_check_seconds?: number;
     max_concurrent_runs?: number;
+    concurrency?: string;
   };
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const parts: string[] = [];
@@ -467,6 +468,7 @@ export function sandboxWords(role: ConfigRole): string {
   if (typeof box.max_concurrent_runs === "number") {
     parts.push(count(box.max_concurrent_runs, "run at a time", "runs at once"));
   }
+  if (box.concurrency === "auto") parts.push("decides what it takes on");
   if (parts.length === 0) return "The catalogue's defaults";
   const [first, ...rest] = parts;
   return [first!.charAt(0).toUpperCase() + first!.slice(1), ...rest].join(" · ");

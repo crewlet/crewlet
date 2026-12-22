@@ -96,34 +96,40 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 	turns := []usage.TurnLedgerRow{{AgentID: "a-1", Handle: "app", Wake: "chat:message",
 		Disposition: "started", Outcome: "moved", Turns: 2}}
 	read := ledgerUsage{rows: turns}
+	backup := advisor.Backup{Standing: true}
 	for _, c := range []struct {
 		name      string
 		work      patternsWork
 		usage     UsageReads
 		evaluated func() bool
-		want      advisor.Evidence
+		want      func(ev *advisor.Evidence)
 	}{
 		{"every source read", patternsWork{work: worklet.WorkPatterns{AgentComments: 3}}, read,
-			func() bool { return true }, advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true, Work: worklet.WorkPatterns{AgentComments: 3},
-				Ledger: turns, Backup: advisor.Backup{Standing: true}}},
+			func() bool { return true }, func(ev *advisor.Evidence) {
+				ev.Work, ev.Ledger, ev.Backup = worklet.WorkPatterns{AgentComments: 3}, turns, backup
+			}},
 		{"the tracker failed", patternsWork{err: errors.New("no data node answered")}, read,
-			func() bool { return true }, advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true, WorkUnread: true, Ledger: turns,
-				Backup: advisor.Backup{Standing: true}}},
+			func() bool { return true }, func(ev *advisor.Evidence) {
+				ev.WorkUnread, ev.Ledger, ev.Backup = true, turns, backup
+			}},
 		{"the ledger failed", patternsWork{}, ledgerUsage{err: errors.New("no data node answered")},
-			func() bool { return true }, advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true, LedgerUnread: true,
-				Backup: advisor.Backup{Standing: true}}},
+			func() bool { return true }, func(ev *advisor.Evidence) { ev.LedgerUnread, ev.Backup = true, backup }},
 		{"a node with no usage half", patternsWork{}, nil, func() bool { return true },
-			advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, SkipsUnread: true, StaffingUnread: true, LedgerUnread: true, Backup: advisor.Backup{Standing: true}}},
+			func(ev *advisor.Evidence) { ev.LedgerUnread, ev.SkipsUnread, ev.Backup = true, true, backup }},
 		{"the alarms not yet evaluated", patternsWork{}, read, func() bool { return false },
-			advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true, Ledger: turns, AlarmsUnread: true}},
+			func(ev *advisor.Evidence) { ev.AlarmsUnread, ev.Ledger = true, turns }},
 		{"a node with no alarm table", patternsWork{}, read, nil,
-			advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true, EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true, Ledger: turns, AlarmsUnread: true}},
+			func(ev *advisor.Evidence) { ev.AlarmsUnread, ev.Ledger = true, turns }},
 	} {
 		s := Sources{FleetTime: fleettime.New(nil, nil), Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
 			Alarms: func() []statelog.Alarm { return standing }}
-		got := s.advisorEvidence(t.Context(), &config.Company{}, now)
-		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: evidence %+v, want %+v", c.name, got, c.want)
+		// WHAT THIS NODE NEVER READS, with no event log, advisor log or flow record.
+		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
+			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
+			FailuresUnread: true}
+		c.want(&want)
+		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
 		}
 	}
 }

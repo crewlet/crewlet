@@ -225,6 +225,12 @@ const (
 	// (internal/engine, meetclaim.go). Every node serves it and only the
 	// incarnation the seat's lease names answers.
 	HeldMeet = HeldPrefix + "meet"
+	// HeldIntake is where a meet's caller asks the node holding a seat it
+	// calls that decides what it takes on whether that seat stays out, a
+	// request a seat, before any slot is claimed (internal/engine,
+	// meetintake.go). Every node serves it and only the incarnation the
+	// seat's lease names answers.
+	HeldIntake = HeldPrefix + "intake"
 
 	// RelayPrefix prefixes the subjects a data node RELAYS what its own
 	// appliers announced on, to a peer whose own copy is out of service

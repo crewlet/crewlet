@@ -53,7 +53,10 @@ func newBesideDispatcher(conds inbox.Conditions,
 		SetAside: func(_ context.Context, _ string, _ besideAnswer, evs []*events.Event) {
 			b.aside = append(b.aside, evs)
 		},
-		HoldAside:    func(context.Context, string) { b.holds++ },
+		HoldAside: func(_ context.Context, _ string, full func() bool) bool {
+			b.holds++
+			return full()
+		},
 		HoldSandbox:  func(context.Context, string) { b.sandboxHolds++ },
 		NoteDeferred: func(string) {},
 		Now:          time.Now,
@@ -86,13 +89,15 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 		return besideAnswer{Key: "chat:C1", Run: "run-1", Rule: ruleConversation}, nil
 	}
 	for name, tc := range map[string]struct {
-		conds   inbox.Conditions
-		beside  func(context.Context, []*events.Event) (besideAnswer, error)
-		room    int
-		outcome queue.Outcome
-		ran     int
-		aside   int
-		holds   int
+		conds  inbox.Conditions
+		beside func(context.Context, []*events.Event) (besideAnswer, error)
+		// room is how many more the inbox keeps aside, and again how many by the
+		// time it would be held for being full.
+		room, again int
+		outcome     queue.Outcome
+		ran         int
+		aside       int
+		holds       int
 	}{
 		"waiting on a run, it is set aside": {conds: free, beside: waits, room: queue.MaxAside,
 			outcome: queue.OutcomeAside, aside: 1},
@@ -106,11 +111,13 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 			outcome: queue.OutcomeDefer},
 		"past what the inbox keeps aside, the inbox is held": {conds: free, beside: waits, room: 0,
 			outcome: queue.OutcomeDefer, holds: 1},
+		"with room again by the time it would be held, it is set aside": {conds: free, beside: waits, room: 0,
+			again: 1, outcome: queue.OutcomeAside, aside: 1, holds: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := newBesideDispatcher(tc.conds, tc.beside)
-			ctx := queue.WithAsideRoom(t.Context(), tc.room)
+			ctx := queue.WithAsideRoom(t.Context(), func() int { return max(tc.room, tc.again*b.holds) })
 			got := b.Dispatch(ctx, "swe", []*events.Event{personsMessage("chat:C1")})
 			if got.Outcome != tc.outcome || b.ran != tc.ran || len(b.aside) != tc.aside || b.holds != tc.holds {
 				t.Fatalf("outcome %v, %d turns, %d aside, %d holds; want %v, %d, %d, %d",
@@ -155,9 +162,44 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 	})
 }
 
+// attachedHold is the engine's inbox hold taken for the attachment the inbox has,
+// in place of the one a seat's recovery tells its coordinator: no case here
+// recovers its seat, and a hold for no attachment is refused.
+type attachedHold struct{ seatHold }
+
+func (h attachedHold) attachment(ctx context.Context, handle string) (queue.Attachment, error) {
+	subject, group, err := h.inboxOf(handle)
+	if err != nil {
+		return 0, err
+	}
+	return h.engine.backends.Queue.Attachment(ctx, subject, group)
+}
+
+func (h attachedHold) Hold(ctx context.Context, handle string, _ queue.Attachment) error {
+	at, err := h.attachment(ctx, handle)
+	if err != nil {
+		return err
+	}
+	return h.seatHold.Hold(ctx, handle, at)
+}
+
+func (h attachedHold) Release(ctx context.Context, handle string, _ queue.Attachment) error {
+	at, err := h.attachment(ctx, handle)
+	if err != nil {
+		return err
+	}
+	return h.seatHold.Release(ctx, handle, at)
+}
+
 // besideRig is [newRouterRig]'s engine with a coordinator counting run-1 on
 // swe's seat, capped at two, whose inbox hold and readmits are the engine's own.
 func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
+	t.Helper()
+	return besideRigCapped(t, 2)
+}
+
+// besideRigCapped is [besideRig] with swe's seat capped at limit.
+func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator) {
 	t.Helper()
 	r := newRouterRig(t)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
@@ -171,8 +213,8 @@ func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Pushes: noPushes{}, Audience: noAudience{}, Queue: r.q, Pending: r.store,
-		Manager: manager, Resume: &resumeSpy{}, Hold: seatHold{engine: r.e},
-		SeatCap: func(string) int { return 2 },
+		Manager: manager, Resume: &resumeSpy{}, Hold: attachedHold{seatHold{engine: r.e}},
+		SeatCap: func(string) int { return limit },
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -201,22 +243,13 @@ func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 // run leaves, or drop the unread follow-up with the read one, and this goes red.
 func TestABusySeatsWakeIsRoutedSetAsideAndReadmittedAsTheRunLeaves(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	r, coordinator := besideRig(t)
 	ran := subscribeBeside(t, r)
 
 	read := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
-	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
-	viewHolds(t, box, 1)
-	taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
-	if !strings.Contains(taken, "use staging") {
+	if taken := readByRun(t, r); !strings.Contains(taken, "use staging") {
 		t.Fatalf("the hook was not handed the follow-up set aside: %s", taken)
 	}
-	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 
 	unread := r.post(t, "lead", "chat:C1", "and ping me after", 8)
 	other := r.post(t, "ceo", "chat:C1", "and fix the logo", 9)
@@ -286,9 +319,124 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	}
 }
 
+// A WAKE ROUTED AS ITS SEAT IS PAUSED STARTS NO TURN, WHOEVER ASKED. A model is
+// asked about it, for up to [decisionTimeout]; the run it relates to stops
+// meanwhile, and a person's pause keeps the wake from starting as it does any
+// other. The seat's router asks as often as the delivery does, since it reads the
+// inbox as a message lands, and the delivery waits for it. Once the seat is
+// resumed the wake runs, once, and no model is asked of it again.
+//
+// Mutation: start it on what the gates answered before the model was asked, or
+// count only what the delivery asked itself, and a turn runs on a paused seat.
+func TestAWakeRoutedAsItsSeatIsPausedStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	for name, byRouter := range map[string]bool{
+		"asked by the delivery":                   false,
+		"asked by the router the delivery awaits": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, coordinator := besideRig(t)
+			asking, awaited := make(chan struct{}), make(chan struct{})
+			asked := decisionRun("request", "it asks for work of its own")
+			asked.Responses[0].Writing = func() {
+				if byRouter {
+					close(asking)
+					<-awaited
+				}
+				foldPause(t.Context(), r.e, false)
+				runLeaves(t, r, coordinator)
+			}
+			newTriageRigFor(t, r, asked)
+			ev := r.post(t, "boss", "chat:C2", "and add a down step", 7)
+
+			var router sync.WaitGroup
+			if byRouter {
+				router.Go(func() {
+					route := r.e.seatRoute("swe")
+					route.mu.Lock()
+					defer route.mu.Unlock()
+					r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route.memo)
+				})
+				<-asking
+				// The delivery reads each run's log, then waits for the router.
+				r.e.runSteers.store = runLogRead{PendingStore: r.store,
+					meanwhile: sync.OnceFunc(func() { close(awaited) })}
+			}
+			ran := subscribeBeside(t, r, screensHolds(t))
+			router.Wait()
+			if got := ran(); len(got) != 0 {
+				t.Fatalf("turns ran on %v, want none on a paused seat", got)
+			}
+			foldResume(t.Context(), r.e)
+			if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{ev.ID.String()}) {
+				t.Fatalf("once the seat was resumed turns ran on %v, want the message, once", got)
+			}
+			if asked := len(r.model.Seen()); asked != 1 {
+				t.Errorf("a model was asked %d times of one message, want once", asked)
+			}
+		})
+	}
+}
+
+// A WAKE ITS RUN READ WHILE ANOTHER WAS ROUTED IS NOT RUN AGAIN. A lead's two
+// messages come as one delivery: the first is input and joins the run, which reads
+// it and stops while a model is asked about the second. The second alone starts a
+// turn.
+//
+// Mutation: start the delivery on what the ledger said before the model was asked,
+// and the message the run read is worked twice.
+func TestAWakeItsRunReadWhileAnotherWasRoutedIsNotRunAgain(t *testing.T) {
+	t.Parallel()
+	r, coordinator := besideRig(t)
+	second := decisionRun("request", "it asks for work of its own")
+	second.Responses[0].Writing = func() {
+		if taken := readByRun(t, r); !strings.Contains(taken, "the EU region") {
+			t.Errorf("the run was not handed the message that joined it: %s", taken)
+		}
+		runLeaves(t, r, coordinator)
+	}
+	newTriageRigFor(t, r, decisionRun("input", "a fact the work needs"), second)
+	r.post(t, "boss", "chat:C2", "the customer is on the EU region", 7)
+	unread := r.post(t, "boss", "chat:C2", "and add a down step", 8)
+	ran := subscribeBeside(t, r)
+	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{unread.ID.String()}) {
+		t.Fatalf("turns ran on %v, want the message the run never read, alone", got)
+	}
+}
+
+// runLogRead is a run store that has something happen as a run's log is read,
+// before it answers.
+type runLogRead struct {
+	sandbox.PendingStore
+	meanwhile func()
+}
+
+func (s runLogRead) TurnLog(ctx context.Context, run sandbox.PendingRun) (sandbox.BridgeLog, error) {
+	s.meanwhile()
+	return s.PendingStore.TurnLog(ctx, run)
+}
+
+// readByRun has run-1 read the one wake filed for it, recorded as worked by its
+// turn, and answers what its hook was handed.
+func readByRun(t *testing.T, r *routerRig) string {
+	t.Helper()
+	ctx := t.Context()
+	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+	viewHolds(t, box, 1)
+	taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
+	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
+	return taken
+}
+
 // subscribeBeside subscribes to swe's inbox a dispatcher screening with r's
-// engine's own routing, answering the wakes of each turn it started.
-func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
+// engine's own routing, once each of with has set what its case needs,
+// answering the wakes of each turn it started.
+func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispatcher)) func() [][]string {
 	t.Helper()
 	var mu sync.Mutex
 	var ran [][]string
@@ -300,8 +448,12 @@ func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
 			ran = append(ran, wakeIDsOf(req.Events))
 			return turn.Result{Decision: phase.Done}, nil
 		},
-		Beside: r.e.beside, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
-		HoldSandbox: r.e.holdSandboxSeat,
+		Beside: r.e.beside, Intake: r.e.intake, Started: r.e.noteStarted, SetAside: r.e.setAside,
+		HoldAside: r.e.holdAside, HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
+		Gone: r.e.deliveryGone,
+	}
+	for _, set := range with {
+		set(r, d)
 	}
 	if err := r.q.SubscribeBatch(t.Context(), r.subject, r.group,
 		func(ctx context.Context, evs []*events.Event) queue.Result { return d.Dispatch(ctx, "swe", evs) },
@@ -319,11 +471,17 @@ func subscribeBeside(t *testing.T, r *routerRig) func() [][]string {
 // coordinator recount it: the transition that readmits what waited on it.
 func runLeaves(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator) {
 	t.Helper()
+	parks(t, r, coordinator, "run-1")
+}
+
+// parks is [runLeaves] for the run of turn.
+func parks(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turn string) {
+	t.Helper()
 	ctx := t.Context()
-	if err := r.store.SetStatus(ctx, "run-1", sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
+	if err := r.store.SetStatus(ctx, turn, sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
-	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
 		t.Fatalf("OnStarted: %v", err)
 	}
 }

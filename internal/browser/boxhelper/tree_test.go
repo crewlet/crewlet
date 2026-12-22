@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // fault is a file-system failure the probe stages: every call of method
@@ -1114,7 +1115,7 @@ func TestABoxWithoutAUsableNPMSaysWhy(t *testing.T) {
 					t.Fatal(err)
 				}
 				script := "#!/bin/sh\nPATH=\"$PATH:/usr/bin:/bin\"\nchmod 0644 \"$0\"\necho 11.0.0\n"
-				if err := os.WriteFile(npm, []byte(script), 0o755); err != nil {
+				if err := programtest.WriteFile(npm, []byte(script), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}, nil, "npm_missing"},

@@ -93,6 +93,26 @@ func (r *recordStream) peek(ctx context.Context) (store.EventRecord, bool, error
 	return r.page[0], true, nil
 }
 
+// takeNewest takes the newest record the streams hold next, and is which of them
+// held it: at one instant the last of them, and -1 once none holds any more.
+func takeNewest(ctx context.Context, streams []*recordStream) (int, store.EventRecord, error) {
+	at := -1
+	var newest store.EventRecord
+	for i, stream := range streams {
+		rec, ok, err := stream.peek(ctx)
+		if err != nil {
+			return -1, store.EventRecord{}, err
+		}
+		if ok && (at < 0 || !rec.Time.Before(newest.Time)) {
+			at, newest = i, rec
+		}
+	}
+	if at >= 0 {
+		streams[at].at++
+	}
+	return at, newest, nil
+}
+
 // eachOf hands every record of eventType in [since, until] to fold, newest
 // first, with no ceiling: what the caller keeps of them is its own. floorAt is
 // [Sources.streamOf]'s.
@@ -254,27 +274,17 @@ func (s Sources) seatStops(ctx context.Context, floorAt, from, to time.Time) (ma
 		streams[i] = s.streamOf(floorAt, floor, to, kind.kind, nil)
 	}
 	for {
-		best := -1
-		var newest store.EventRecord
-		for i, stream := range streams {
-			rec, ok, err := stream.peek(ctx)
-			if err != nil {
-				return nil, err
-			}
-			// AT ONE INSTANT, AN END BEFORE A BEGIN: read oldest first, the
-			// begin came first ([stopEvents] lists each begin before its end).
-			if ok && (best < 0 || rec.Time.After(newest.Time) || rec.Time.Equal(newest.Time)) {
-				best, newest = i, rec
-			}
-		}
-		if best < 0 {
-			break
-		}
-		if _, _, err := streams[best].next(ctx); err != nil {
+		// AT ONE INSTANT, AN END BEFORE A BEGIN: read oldest first, the begin
+		// came first, and [stopEvents] lists each begin before its end.
+		at, rec, err := takeNewest(ctx, streams)
+		if err != nil {
 			return nil, err
 		}
-		kind := stopEvents[best]
-		fold.mark(newest.AgentID, kind.cause, kind.begins, newest.Time.UTC())
+		if at < 0 {
+			break
+		}
+		kind := stopEvents[at]
+		fold.mark(rec.AgentID, kind.cause, kind.begins, rec.Time.UTC())
 	}
 	fold.done()
 	// EVERY LIVE PAUSE STANDS FROM ITS RECORD, whatever its event says: one

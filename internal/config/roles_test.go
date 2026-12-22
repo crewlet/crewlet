@@ -135,6 +135,7 @@ roles:
       max_turns: 40
       hold_check_seconds: 900
       max_concurrent_runs: 3
+      concurrency: auto
       pause_ttl_seconds: 0
       env: {GITHUB_TOKEN: "${GH}"}
       mcp: {servers: [gitlab]}
@@ -173,6 +174,10 @@ roles:
 	if got := seat.Sandbox.ConcurrentRuns(); got != 3 {
 		t.Fatalf("the seat's run cap = %d, want the 3 it names: the engine reads the runtime seat, "+
 			"so a cap the conversion drops is one no admission enforces", got)
+	}
+	if !seat.Sandbox.DecidesIntake() {
+		t.Fatal("the seat's concurrency is gone: the engine reads the runtime seat, so an auto the " +
+			"conversion drops leaves the seat starting whatever there is room for")
 	}
 	if !seat.Sandbox.Browser {
 		t.Fatal("the seat's browser is gone: the engine reads the runtime seat, so a browser the " +

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -62,14 +63,21 @@ type copilotData struct {
 			ShellID string `json:"shellId"`
 		} `json:"structuredContent"`
 	} `json:"result"`
-	// ShellExecution is on the call of a shell that ended in it.
-	ShellExecution json.RawMessage `json:"shellExecution"`
-	// Kind is what a `system.notification` tells of.
+	// ShellExecution is on the call of a shell that ended in it, a success
+	// whatever its command exited with (measured on 1.0.129).
+	ShellExecution *struct {
+		ExitCode int `json:"exitCode"`
+	} `json:"shellExecution"`
+	// Text is a piece of what a call's command printed, on a
+	// `tool.shell_output`.
+	Text json.RawMessage `json:"text"`
+	// Kind is what a `system.notification` tells of, ExitCode a shell's.
 	Kind struct {
-		Type    string `json:"type"`
-		ShellID string `json:"shellId"`
-		AgentID string `json:"agentId"`
-		RunID   string `json:"runId"`
+		Type     string `json:"type"`
+		ShellID  string `json:"shellId"`
+		ExitCode *int   `json:"exitCode"`
+		AgentID  string `json:"agentId"`
+		RunID    string `json:"runId"`
 	} `json:"kind"`
 	// ParentID is a `subagent.started`'s sub-agent that started it, and
 	// WorkflowRunID its workflow's run, each none for one of the main agent's.
@@ -106,9 +114,13 @@ type copilotData struct {
 	// A launch attempt's lines ([copilotAttempts]): a relaunch's sets Kept of
 	// Sets, or that it Resumed its session out of a checkout, and a refusal's Reason, with the Session, the Node or the Message
 	// it names.
-	Kept    int    `json:"kept"`
-	Sets    int    `json:"sets"`
-	Resumed bool   `json:"resumed"`
+	Kept    int  `json:"kept"`
+	Sets    int  `json:"sets"`
+	Resumed bool `json:"resumed"`
+	// Mirror is a relaunch without the mapping to a GitHub mirror
+	// ([copilotMapSeen]), and Release the Copilot that needed it.
+	Mirror  bool   `json:"mirror"`
+	Release string `json:"release"`
 	Reason  string `json:"reason"`
 	Session string `json:"session"`
 	Node    string `json:"node"`
@@ -258,6 +270,10 @@ type copilotEvents struct {
 	// a seat tool's (one the run's own MCP configuration declared).
 	calls peakMap[string, copilotCall]
 	seq   int
+	// printed is what each running command printed so far, by its call, and
+	// shells the call of each left running, by its shell's id.
+	printed peakMap[string, printedEnds]
+	shells  peakMap[string, string]
 
 	// marked is whether the script's usage mark was read; spent what the
 	// records after it state, requests how many, and window the least prompt
@@ -443,6 +459,10 @@ func (d *copilotEvents) Line(line []byte) {
 		}
 	case "tool.execution_start":
 		d.started(data)
+	case "tool.shell_output":
+		if so, ok := d.printed.get(data.ToolCallID); ok {
+			d.printed.put(data.ToolCallID, so.add(looseString(data.Text)))
+		}
 	case "tool.execution_complete":
 		d.completed(data, root)
 	case "model.call_finished":
@@ -477,7 +497,7 @@ func (d *copilotEvents) Line(line []byte) {
 		d.shellsLeft()
 	case "system.notification":
 		if data.Kind.Type == "shell_completed" {
-			d.shellEnded(data.Kind.ShellID)
+			d.commandEnded(data.Kind.ShellID, data.Kind.ExitCode, "")
 		}
 		d.handed(func(id string, by copilotStart) bool {
 			return id == data.Kind.AgentID || by.workflow != "" && by.workflow == data.Kind.RunID
@@ -510,6 +530,11 @@ func (d *copilotEvents) Line(line []byte) {
 			how = "Copilot refused to resume the session in the repository it starts in: its static context passed the " +
 				"model's budget, so the run started again in its workspace; that repository's instructions arrive when a " +
 				"file in it is first viewed"
+		}
+		if data.Mirror {
+			how = fmt.Sprintf("GitHub Copilot CLI %s does not keep %s from what it starts, so the run started again "+
+				"without its repository's GitHub mirror, and is not offered the memory GitHub keeps for it",
+				data.Release, copilotMapVar)
 		}
 		d.transcript.add(activityline.Words(activityline.TagNote, how))
 	case copilotRefusedMark:
@@ -642,9 +667,10 @@ func (d *copilotEvents) started(data copilotData) {
 		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat, command: copilotShellCommand(data),
 			given: copilotCallAgents(data, "write_agent"), read: copilotCallAgents(data, "read_agent")})
 	}
-	for _, l := range activityline.Call(d.seq, tool, copilotSubject(data.Arguments)) {
-		d.transcript.add(l)
+	if tool == copilotShell && d.printed.len() < copilotPrinting {
+		d.printed.put(data.ToolCallID, printedEnds{})
 	}
+	d.transcript.call(d.seq, tool, copilotSubject(data.Arguments), data.Arguments)
 }
 
 // completed adds a call's end, and notes a seat tool a hook refused.
@@ -657,9 +683,10 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 		d.seq++
 		call = copilotCall{seq: d.seq, tool: firstNonBlank(data.ToolName, "tool")}
 	}
-	if id := data.Result.Structured.ShellID; id != "" {
-		d.shell(id, call, data)
+	if id := data.Result.Structured.ShellID; id != "" && d.shell(id, call, data) {
+		return
 	}
+	streamed, _ := d.printed.take(data.ToolCallID)
 	if looseTrue(data.Success) {
 		for _, id := range call.given {
 			// It takes the work up only as the main agent's turn ends.
@@ -667,7 +694,8 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 				d.subagentStarted(id)
 			}
 		}
-		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+		code, printed := copilotExit(data, streamed.String())
+		d.transcript.exited(call.seq, code, printed, activityline.Took{})
 		return
 	}
 	var failed struct {
@@ -676,7 +704,7 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	}
 	_ = json.Unmarshal(data.Error, &failed)
 	why := firstNonBlank(failed.Message, errorText(data.Error), "failed")
-	d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
+	d.transcript.failed(call.seq, why, activityline.Took{})
 	if !call.seat || failed.Code != copilotDenied || !strings.HasPrefix(failed.Message, copilotDeniedBy) {
 		return
 	}
@@ -692,17 +720,80 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	}
 }
 
-// shell follows the shell id a call's result names: left running by the call
-// that began it, or found ended, or stopped, by one that asked after it
-// (measured on 1.0.129), whose last line says so: those before are the shell's
-// own output, whatever they say.
-func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) {
+// shell follows the shell id a call's result names, and reports whether the call
+// left its command running there, so has no result yet: by the call that began it,
+// or found ended, or stopped, by one that asked after it (measured on 1.0.129),
+// whose last line says so: those before are the shell's own output, whatever they
+// say.
+func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) (left bool) {
+	said := data.Result.Content
+	last := strings.LastIndexByte(said, '\n') + 1
+	stated, over := strings.CutPrefix(said[last:], "<shellId: "+id+" completed")
 	switch {
-	case call.command != "" && data.ShellExecution == nil:
-		d.shellStarted(id, call.command)
-	case call.tool == "stop_bash" && looseTrue(data.Success), bytes.HasPrefix(lastLine([]byte(data.Result.Content)), []byte("<shellId: "+id+" completed")):
-		d.shellEnded(id)
+	case call.tool == copilotShell && data.ShellExecution == nil && looseTrue(data.Success):
+		if call.command != "" {
+			d.shellStarted(id, call.command)
+		}
+		if d.shells.len() < maxPendingCalls {
+			d.shells.put(id, data.ToolCallID)
+		}
+		d.transcript.left(call.seq, id)
+		return true
+	case call.tool == "stop_bash" && looseTrue(data.Success):
+		d.commandEnded(id, nil, "")
+	case over:
+		var code *int
+		if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(stated, " with exit code "), ">")); err == nil {
+			code = &n
+		}
+		d.commandEnded(id, code, said[:last])
 	}
+	return false
+}
+
+// commandEnded says the shell id is over, its command having exited code, and
+// printed what the stream showed as it ran or, where that was not held, what
+// said, a result's text, has of it; stopped where there is no code.
+func (d *copilotEvents) commandEnded(id string, code *int, said string) {
+	d.shellEnded(id)
+	call, _ := d.shells.take(id)
+	streamed, _ := d.printed.take(call)
+	if code == nil {
+		d.transcript.cut(id)
+		return
+	}
+	d.transcript.ended(id, exitFailure(*code, firstNonBlank(streamed.String(), copilotPrinted(said, ""))))
+}
+
+// copilotPrinting is how many running commands at once have what they print held:
+// past what a run leaves behind, at 2 KiB each.
+const copilotPrinting = 64
+
+// copilotExit is what the command of a shell's finished call exited with and
+// printed, without the line Copilot ends its result on, which names the shell
+// and the code; 0 for a call of any other tool.
+func copilotExit(data copilotData, streamed string) (code int, printed string) {
+	if data.ShellExecution == nil {
+		return 0, ""
+	}
+	said := data.Result.Content
+	if last := strings.LastIndexByte(said, '\n') + 1; strings.HasPrefix(said[last:], "<shellId: ") {
+		said = said[:last]
+	}
+	return data.ShellExecution.ExitCode, copilotPrinted(said, streamed)
+}
+
+// copilotPrinted is what a command printed, off said, its result's text. Past
+// some 20 KB that is Copilot's own words on the file it saved the output to and
+// the output's first 500 characters (measured on 1.0.129), so it is streamed
+// then, what the command's pieces showed, or those 500 where none were held.
+func copilotPrinted(said, streamed string) string {
+	if !strings.HasPrefix(said, "Output too large to read at once (") {
+		return said
+	}
+	_, said, _ = strings.Cut(said, "\n\nPreview (first ")
+	_, start, _ := strings.Cut(said, "):\n")
+	return firstNonBlank(streamed, cutShort(start))
 }
 
 // copilotCallAgents is the sub-agents a call of the tool names, none for
@@ -721,6 +812,9 @@ func copilotCallAgents(data copilotData, tool string) []string {
 	return input.Agents
 }
 
+// copilotShell is the tool that runs a command.
+const copilotShell = "bash"
+
 // copilotShellCommand is the command a `bash` call runs, "" for another tool's
 // and for one the model detached, which Copilot's end does not stop.
 func copilotShellCommand(data copilotData) string {
@@ -728,7 +822,7 @@ func copilotShellCommand(data copilotData) string {
 		Command string `json:"command"`
 		Detach  bool   `json:"detach"`
 	}
-	if data.ToolName != "bash" || json.Unmarshal(data.Arguments, &input) != nil || input.Detach {
+	if data.ToolName != copilotShell || json.Unmarshal(data.Arguments, &input) != nil || input.Detach {
 		return ""
 	}
 	return input.Command
@@ -833,7 +927,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 	}
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
