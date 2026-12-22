@@ -14,9 +14,9 @@ import (
 func fleetPath(key string) Path { return entry(field("providers.llm_fleets"), key) }
 
 // validateLLMFleets holds every fleet's shape: its key, a name unique ignoring
-// case, its strategy and threshold, and members that are entries of one class
-// on one harness, each once. ADMISSION, beside [Company.validateLLMKeys]: a
-// stored revision breaking one still routes, its unknown members skipped.
+// case, its strategy and threshold, and members that are entries on one
+// harness, each once. ADMISSION, beside [Company.validateLLMKeys]: a stored
+// revision breaking one still routes, its unknown members skipped.
 func (c *Company) validateLLMFleets() error {
 	var p problems
 	fleets := c.Providers.Fleets()
@@ -68,12 +68,14 @@ func (c *Company) validateLLMFleets() error {
 	return p.err()
 }
 
-// validateFleetMembers holds a fleet's members to entries of one class on one
-// harness, each listed once; the first member sets the class.
+// validateFleetMembers holds a fleet's members to entries on one harness, each
+// listed once; the first member sets it. Members may run different models:
+// their author chose them, and the engine has no reading of a model id that
+// could tell which are alike (ADR-0180).
 func (c *Company) validateFleetMembers(path Path, f LLMFleet) error {
 	var p problems
 	seen := make(map[string]bool, len(f.Members))
-	first := ""
+	first, fleet := "", "" // the first member, and the harness it sets
 	for i, key := range f.Members {
 		at := idx(at(path, "members"), i)
 		if seen[key] {
@@ -82,47 +84,26 @@ func (c *Company) validateFleetMembers(path Path, f LLMFleet) error {
 			continue
 		}
 		seen[key] = true
-		if _, ok := c.Providers.LLM[key]; !ok {
+		member, ok := c.Providers.LLM[key]
+		if !ok {
 			p.addSaying(at, ErrUnknownValue, key+" is not a model under Models",
 				"%q is not a providers.llm key: a member is one of %s", key,
 				words.Or(slices.Sorted(maps.Keys(c.Providers.LLM))))
 			continue
 		}
+		runs := member.HarnessName()
 		if first == "" {
-			first = key
+			first, fleet = key, runs
 			continue
 		}
-		if runs, fleet := c.fleetClasses(key, first); runs != fleet {
-			p.addSaying(at, ErrConflict, fmt.Sprintf("Runs %s; this fleet runs %s.", runs, fleet),
-				"%q runs %s, and the fleet's first member, %q, runs %s: a fleet's members run one "+
-					"model class on one harness, so any member can take any of its seats' work",
+		if runs != fleet {
+			p.addSaying(at, ErrConflict, fmt.Sprintf("Runs on %s; this fleet runs on %s.", runs, fleet),
+				"%q runs on %s, and the fleet's first member, %q, on %s: a fleet's members run on one "+
+					"harness, so any member can continue any of its seats' work",
 				key, runs, first, fleet)
 		}
 	}
 	return p.err()
-}
-
-// fleetClasses is the class entries a and b run, as a person tells them apart:
-// the harness is named beside the class only where the two differ in it.
-func (c *Company) fleetClasses(a, b string) (string, string) {
-	ea, eb := c.Providers.LLM[a], c.Providers.LLM[b]
-	ca, cb := ModelClass(ea.Model), ModelClass(eb.Model)
-	if ea.HarnessName() != eb.HarnessName() {
-		return ca + " on " + ea.HarnessName(), cb + " on " + eb.HarnessName()
-	}
-	return ca, cb
-}
-
-// FleetClass is the class fleet key runs, its first member's, and "" for a
-// fleet with no member under providers.llm.
-func (c *Company) FleetClass(key string) string {
-	f, _ := c.Providers.Fleet(key)
-	for _, member := range f.Members {
-		if entry, ok := c.Providers.LLM[member]; ok {
-			return ModelClass(entry.Model)
-		}
-	}
-	return ""
 }
 
 // fleetReferenceProblem holds a written chain naming a fleet: alone, and a
