@@ -1,6 +1,7 @@
 package sandbox_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -441,6 +443,168 @@ func TestALaterLaunchOfATurnEndsTheEarlierOnesPodOnItsHome(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A KEPT HOME OUTLASTS AN API SERVER THAT IS AWAY FOR A MOMENT, whichever call of
+// its take meets it, carried out or not: the take makes the call again and has
+// the home, on one pod, the earlier launch's ended.
+//
+// Mutation: make any one of these calls once, or make its create again without
+// looking for the first, and its row goes red.
+func TestAKeptHomeOutlastsAnAPIServerAwayForAMoment(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		verb, resource string
+		landed         bool
+		// again readies the cluster to go on once the pod is watched again.
+		again func(f *kubeFixture, earlier string)
+	}{
+		"reading the claim":                       {"get", "persistentvolumeclaims", false, nil},
+		"making the pod":                          {"create", "pods", false, nil},
+		"making the pod, its answer lost":         {"create", "pods", true, nil},
+		"giving it the claim":                     {"update", "persistentvolumeclaims", false, nil},
+		"giving it the claim, its answer lost":    {"update", "persistentvolumeclaims", true, nil},
+		"listing the pods on the home":            {"list", "pods", false, nil},
+		"reading or ending the earlier pod":       {"get", "pods", false, nil},
+		"ending the earlier pod":                  {"delete", "pods", false, nil},
+		"ending the earlier pod, its answer lost": {"delete", "pods", true, nil},
+		"making the Secret":                       {"create", "secrets", false, nil},
+		"making the Secret, its answer lost":      {"create", "secrets", true, nil},
+		"waiting for the earlier pod to go": {"watch", "pods", false, func(f *kubeFixture, earlier string) {
+			f.cluster.SetPod(earlier, func(p *corev1.Pod) { p.Finalizers = []string{"test/held"} })
+			onceWatchedAgain(f, f.cluster.Release)
+		}},
+		"waiting for its own pod to be ready": {"watch", "pods", false, func(f *kubeFixture, _ string) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.start = func(corev1.Pod, corev1.Secret) {}
+			onceWatchedAgain(f, f.cluster.Ready)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, record := keepOne(t, f, homes)
+			earlier, _, err := takeHome(t, homes, record, "t2")
+			if err != nil {
+				t.Fatalf("the earlier launch's take: %v", err)
+			}
+			if c.again != nil {
+				c.again(f, earlier.ID())
+			}
+			f.cluster.Fail(c.verb, c.resource, 1, c.landed)
+			box, _, err := homes.TakeBox(t.Context(), record, conversing("t2"))
+			if err != nil {
+				t.Fatalf("the take = %v; want the home, the API server being back", err)
+			}
+			if n := f.cluster.Failing(); n != 0 {
+				t.Fatalf("%d calls were never made, so nothing was asked again", n)
+			}
+			if got := run(t, box, "cat notes.txt"); got != "kept" {
+				t.Errorf("the home taken holds %q, want what was kept", got)
+			}
+			if pods := f.cluster.Pods(); !slices.Equal(pods, []string{box.ID()}) {
+				t.Errorf("pods after the take = %v, want its own alone and not %s", pods, earlier.ID())
+			}
+		})
+	}
+}
+
+// onceWatchedAgain runs do on a pod watched once no call is left to fail.
+func onceWatchedAgain(f *kubeFixture, do func(pod string)) {
+	f.cluster.API().Core.(*fake.Clientset).PrependWatchReactor("pods",
+		func(action k8stesting.Action) (bool, watch.Interface, error) {
+			if pod, ok := action.(k8stesting.WatchAction).GetWatchRestrictions().Fields.
+				RequiresExactMatch("metadata.name"); ok && f.cluster.Failing() == 0 {
+				do(pod)
+			}
+			return false, nil, nil
+		})
+}
+
+// AN API SERVER AWAY PAST THE TAKE'S WAIT LEAVES THE HOME UNREACHABLE, a refusal
+// of what the engine may do or a launch stopped meanwhile ends the take at its
+// first call, and none of them leaves a pod.
+//
+// Mutation: go on past the wait, make a refused call again, or wait out a
+// stopped launch, and a case goes red.
+func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
+	t.Parallel()
+	const long = 1 << 20
+	for name, c := range map[string]struct{ verb, resource string }{
+		"reading the claim":            {"get", "persistentvolumeclaims"},
+		"making the pod":               {"create", "pods"},
+		"giving it the claim":          {"update", "persistentvolumeclaims"},
+		"listing the pods on the home": {"list", "pods"},
+		"making the Secret":            {"create", "secrets"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, record := keepOne(t, f, homes)
+			if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+				t.Fatal(err)
+			}
+			sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 3*time.Second, time.Hour, time.Second, time.Hour)
+			f.cluster.Fail(c.verb, c.resource, long, false)
+			_, _, err := homes.TakeBox(t.Context(), record, conversing("t2"))
+			var lost interface{ Loss() executorkeep.BoxLoss }
+			if !errors.Is(err, sandbox.ErrBoxGone) || !errors.As(err, &lost) ||
+				lost.Loss() != executorkeep.BoxClaimUnreachable {
+				t.Fatalf("the take of an API server that stays away = %v; want the home unreachable", err)
+			}
+			if n := long - f.cluster.Failing(); n < 2 {
+				t.Errorf("the call was made %d times, want it asked again within the wait", n)
+			}
+			if pods := f.cluster.Pods(); len(pods) != 0 {
+				t.Errorf("the failed take left pods %v", pods)
+			}
+		})
+	}
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		_, record := keepOne(t, f, homes)
+		var made atomic.Int32
+		f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+			func(a k8stesting.Action) (bool, runtime.Object, error) {
+				made.Add(1)
+				return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", errors.New("refused"))
+			})
+		sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 5*time.Second, time.Hour, time.Second, time.Hour)
+		_, _, err := takeHome(t, homes, record, "t2")
+		if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration || made.Load() != 1 {
+			t.Errorf("the refused take = %v (%s) after %d tries; want configuration at the first", err, why, made.Load())
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		_, record := keepOne(t, f, homes)
+		if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		var made atomic.Int32
+		f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+			func(a k8stesting.Action) (bool, runtime.Object, error) {
+				stop()
+				if made.Add(1) > 1 { // which ends the take, for the count to say why
+					return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", errors.New("refused"))
+				}
+				return true, nil, apierrors.NewServiceUnavailable("restarting")
+			})
+		// ONLY ITS OWN END: the take's wait is an hour here.
+		sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, time.Hour, time.Second, time.Hour)
+		if _, _, err := homes.TakeBox(ctx, record, conversing("t2")); err == nil || errors.Is(err, sandbox.ErrBoxGone) ||
+			made.Load() != 1 {
+			t.Errorf("the stopped take = %v after %d tries; want it ended at the first, the home not called gone", err, made.Load())
+		}
+	})
 }
 
 // A LAUNCH WHOSE TURN WAS LAUNCHED AGAIN MEANWHILE LEAVES THE HOME TO THAT ONE:

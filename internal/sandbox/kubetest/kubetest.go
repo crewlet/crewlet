@@ -95,6 +95,7 @@ type Cluster struct {
 	deletedBy  map[string]string
 	changed    chan struct{}
 	argvs      [][]string
+	failing    map[string]*away
 	reapers    map[string]*reaperConn
 	reaperErrs []error
 	claims     claimState
@@ -119,9 +120,9 @@ func New(t testing.TB) *Cluster {
 		claims: newClaimState(),
 	}
 	core := fake.NewClientset()
-	core.PrependReactor("*", "pods", c.podReaction)
-	core.PrependReactor("*", "secrets", c.secretReaction)
-	core.PrependReactor("*", "persistentvolumeclaims", c.claimReaction)
+	core.PrependReactor("*", "pods", c.failingFirst(c.podReaction))
+	core.PrependReactor("*", "secrets", c.failingFirst(c.secretReaction))
+	core.PrependReactor("*", "persistentvolumeclaims", c.failingFirst(c.claimReaction))
 	core.PrependReactor("*", "storageclasses", c.classReaction)
 	core.PrependWatchReactor("pods", c.watchReaction)
 	metrics := metricsfake.NewSimpleClientset()
@@ -578,6 +579,10 @@ func (c *Cluster) secretReaction(action k8stesting.Action) (bool, runtime.Object
 			return true, nil, apierrors.NewForbidden(corev1.Resource("secrets"), s.Name,
 				errors.New("cannot create secrets"))
 		}
+		if _, held := c.secrets[s.Name]; held {
+			c.mu.Unlock()
+			return true, nil, apierrors.NewAlreadyExists(corev1.Resource("secrets"), s.Name)
+		}
 		stored := s.DeepCopy()
 		c.bumpLocked(&stored.ObjectMeta)
 		c.secrets[stored.Name] = stored
@@ -641,6 +646,11 @@ func (c *Cluster) watchReaction(action k8stesting.Action) (bool, watch.Interface
 	sent, _ := strconv.Atoi(restrictions.ResourceVersion)
 	c.mu.Lock()
 	c.watches++
+	c.mu.Unlock()
+	if _, err := c.failed(action); err != nil {
+		return true, nil, err
+	}
+	c.mu.Lock()
 	expired := c.expire > 0
 	if expired {
 		c.expire--
