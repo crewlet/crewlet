@@ -1172,9 +1172,9 @@ func worstRow(t *testing.T) PendingRun {
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
-		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
-		// began waiting for it.
-		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
+		// THE ROOM ITS BOX HOLDS on its node, and when its launch began waiting
+		// for it.
+		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
 		// time counts its park from.
 		ParkedAt: worstAt, ClaimedAt: worstAt,

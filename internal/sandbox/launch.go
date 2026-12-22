@@ -158,12 +158,11 @@ type TurnRef struct {
 type LaunchRequest struct {
 	Turn TurnRef
 
-	// BoxWeight is what the run's harness holds of its node's memory at the
-	// session it may resume, as the engine weighed it: what the launch waits
-	// for of the node's box line before it gets a box ([BoxBudget]), and the
-	// box then holds until the job is over. Zero for a box in a cell that holds
-	// none of the node's memory, which waits for nothing.
-	BoxWeight int64
+	// BoxRoom is what the run may need of its node's machine, as the engine
+	// reckoned it: what the launch waits for before it gets a box
+	// ([BoxBudget]), and the box then holds until the job is over. Zero for a
+	// box that is not on the node's machine, which waits for nothing.
+	BoxRoom BoxRoom
 
 	// ReadBox asks a fresh box to be read once after its setup ([ReadBoxFacts]):
 	// set where no reading is kept for the box as it is made now.
@@ -1210,9 +1209,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
-	// THE NODE'S MEMORY FOR THE RUN, waited for in arrival order before the
-	// box is made or reattached, and given back unbound wherever the launch
-	// gets no box (boxadmit.go).
+	// ROOM ON THE NODE FOR THE RUN, waited for in arrival order before the box
+	// is made or reattached, and given back unbound wherever the launch gets no
+	// box (boxadmit.go).
 	admission, err := c.admitBox(ctx, req)
 	if err != nil {
 		c.abandon(ctx, m, req, fence, "")
@@ -1247,13 +1246,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// in the same write: a relaunch may run in another cell than the job
 	// before it, and the row is how every later reader reaches the box.
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
-		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxWeight: admission.Weight()}
+		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxRoom: admission.Holds()}
 	ref.Since = took.since
 	if err = store.AttachSandbox(ctx, req.Turn.TurnID, ref, fence); err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
 	}
-	// THE BOX HOLDS THE WEIGHT FROM HERE, as its row now says.
+	// THE BOX HOLDS THE ROOM FROM HERE, as its row now says.
 	admission.Bind(box.ID(), opened.LaunchID)
 	// A BOX RESTORED FROM ITS SEALED ARCHIVE is the row's now, so its archive
 	// goes: a relaunch before here restores it again (boxrestore.go).

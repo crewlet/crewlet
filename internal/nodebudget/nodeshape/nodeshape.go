@@ -62,8 +62,7 @@ const BoxReadsHeld = queue.ConcurrentAnswers
 // are computed from, its page cache sized by its memory. The runs its company
 // makes on its host ([nodebudget.Node.Runs]) are the caller's to add.
 func Node(profile placement.NodeProfile, boot *config.Bootstrap, cores int) nodebudget.Node {
-	n := nodebudget.Node{Work: Work(profile, boot), Conns: connections(boot, cores), PageCacheSized: true,
-		BoxRuns: boot.Node.MaxBoxRuns}
+	n := nodebudget.Node{Work: Work(profile, boot), Conns: connections(boot, cores), PageCacheSized: true}
 	turns := node.TurnsAtOnce(boot.Node.MaxConcurrent)
 	n.LiveAdvancesAtMost, n.LiveAdvancesAtMostBy = executor.LiveAdvancesAtMost(turns, cores)
 	n.RestoresAtMost, n.RestoresAtMostBy = sandbox.RestoresAtMost(turns, cores)

@@ -352,38 +352,47 @@ func serviceInstruments() []Instrument {
 				"refused as `no_spool_room` too, and is not a wait here.",
 		},
 		{
-			Name: ExecutorBoxMemoryWait, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Name: ExecutorBoxRoomWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"outcome"},
-			Shows: "How long each executor launch on this node waited for its " +
-				"run's share of the node's memory kept for its boxes' harness " +
-				"runs (`node.max_box_runs`, deployment's \"The boxes' line\"), " +
-				"by `outcome`: `admitted`, at once where it fit; `ended`, the " +
-				"launch was stopped or the node stopped while it waited. A " +
-				"launch in a cell that holds none of the node's memory is not " +
-				"counted. A long `admitted` tail is a node whose box runs " +
-				"outgrow its line: give it more memory, or move runs to a cell " +
-				"with memory of its own; the waiting run's record says " +
-				"`memory_wait_since` meanwhile, logged as " +
-				"`sandbox_launch_waits_for_memory`.",
+			Shows: "How long each executor launch on this node waited for the " +
+				"memory and processors its run needs (deployment's \"The boxes' " +
+				"line\"), by `outcome`: `admitted`, at once where it fit; " +
+				"`ended`, the launch was stopped or the node stopped while it " +
+				"waited. A launch whose box is not on the node's machine is not " +
+				"counted. A long `admitted` tail is a node with more runs than " +
+				"room: give it more memory or processors, raise `node.boxes` " +
+				"where that sets less than it has, or add a node; the waiting " +
+				"run's record says `room_wait_since` meanwhile, logged as " +
+				"`sandbox_launch_waits_for_room` with what it needs, what is " +
+				"held and the room there is.",
 		},
 		{
-			Name: ExecutorBoxMemoryHeldBytes, Kind: KindGauge, Unit: UnitBytes,
+			Name: ExecutorBoxRoomMemory, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
-			Shows: "Bytes of this node's box line its boxes' harness runs hold: " +
-				"each run's measured peak at the session it resumes, from its " +
-				"admission until its job is over. A paused box holds none. At " +
-				"the line for long, with `crewlet.executor.box_memory.wait` " +
-				"counting, is a node short of memory for its runs.",
+			Shows: "Bytes of memory held for the runs in boxes on this node's " +
+				"machine, each what it may need at most, from its admission " +
+				"until its job is over. A paused box holds none. At the room " +
+				"the node has (logged as `engine_box_room` when it starts) for " +
+				"long, with `crewlet.executor.box_room.wait` counting, is a " +
+				"node short of memory for its runs.",
 		},
 		{
-			Name: ExecutorBoxMemoryCorrectedBytes, Kind: KindCounter, Unit: UnitBytes,
+			Name: ExecutorBoxRoomCores, Kind: KindGauge, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Processors held for the runs in boxes on this node's " +
+				"machine, each what its agent's last runs used on average, for " +
+				"as long as it holds its memory. At the room the node has for " +
+				"long, with `crewlet.executor.box_room.wait` counting, is a " +
+				"node short of processors for its runs.",
+		},
+		{
+			Name: ExecutorBoxRoomCorrected, Kind: KindCounter, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes a recount of this node's box budget from its runs' " +
-				"records corrected: a weight held for a job no record " +
-				"names, or none for one at work, logged as " +
+				"records corrected: room held for a job no record names, or " +
+				"none for one at work, logged as " +
 				"`sandbox_box_budget_corrected`. Above zero is a job whose " +
-				"end missed giving its weight back: report it with the log " +
-				"line.",
+				"end missed giving its room back: report it with the log line.",
 		},
 		{
 			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
