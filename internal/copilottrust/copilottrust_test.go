@@ -78,7 +78,8 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 // list already right is not written.
 //
 // Mutations, each red: re-encode the file; set the first of a key written
-// twice; report a change where there is none.
+// twice; read one spelling of the key alone; report a change where there is
+// none.
 func TestSettingTheTrustedFoldersKeepsEveryOtherByte(t *testing.T) {
 	const comments = "// User settings belong in settings.json.\n// This file is managed automatically.\n"
 	for _, tc := range []struct {
@@ -97,6 +98,11 @@ func TestSettingTheTrustedFoldersKeepsEveryOtherByte(t *testing.T) {
 		{"a null", `{"trustedFolders":null}`, []string{"/x"}, `{"trustedFolders":["/x"]}`},
 		{"the key twice", `{"trustedFolders":[],"trustedFolders":["/w/app"]}`, nil,
 			`{"trustedFolders":[],"trustedFolders":[]}`},
+		{"the key twice, the first listing more", `{"trustedFolders":["/w/app"],"trustedFolders":[]}`, nil,
+			`{"trustedFolders":[],"trustedFolders":[]}`},
+		{"another spelling", `{"trusted_folders":["/w/app"],"a":1}`, nil, `{"trusted_folders":[],"a":1}`},
+		{"every spelling", `{"TrustedFolders":["/w/app","/x"],"trusted_folders":["/w"],"trustedFolders":["/x"]}`,
+			[]string{"/x"}, `{"TrustedFolders":["/x"],"trusted_folders":["/x"],"trustedFolders":["/x"]}`},
 		{"already so", `{"trustedFolders" : [ "/x" ]}`, []string{"/x"}, ""},
 		{"none, and none asked", `{"a":1}`, nil, ""},
 		{"no file, and none asked", "", nil, ""},
@@ -131,6 +137,7 @@ func TestAConfigCopilotCouldNotReadIsRefused(t *testing.T) {
 		"no object":          `["sk-secret"]`,
 		"null":               `null`,
 		"a string":           `{"copilotTokens":"sk-secret","trustedFolders":"/w/app"}`,
+		"another spelling":   `{"copilotTokens":"sk-secret","trusted_folders":"/w/app"}`,
 		"a list with others": `{"copilotTokens":"sk-secret","trustedFolders":[1,"/w/app"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {

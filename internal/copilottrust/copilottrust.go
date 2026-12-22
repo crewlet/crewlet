@@ -1,7 +1,8 @@
 // Package copilottrust is the one reading and writing of the folders GitHub
 // Copilot CLI trusts: `trustedFolders` in its config.json, the only place it
-// reads them from (never settings.json; measured on 1.0.129). A trusted folder
-// trusts everything below it.
+// reads them from (never settings.json; measured on 1.0.129), under any
+// spelling Copilot takes for that name ([isKey]). A trusted folder trusts
+// everything below it.
 //
 // THE LIST IS SET, NEVER ADDED TO ([Kept], [Set]): a box's config.json
 // outlives a run, so an entry an earlier start wrote, or a run wrote itself,
@@ -107,11 +108,47 @@ func resolved(p string) string {
 	return p
 }
 
-// Folders is the folders raw, a config.json, lists. Its error follows the
-// file's name in a sentence, and quotes nothing of the file but the key's own
-// value.
+// Folders is the folders raw, a config.json, lists, under every spelling of
+// the key ([isKey]), each spelling's last value as a JSON reader takes it. Its
+// error follows the file's name in a sentence, and quotes nothing of the file
+// but the key's own value.
 func Folders(raw []byte) ([]string, error) {
-	body := raw[len(commentLines(raw)):]
+	lists, err := listsOf(raw[len(commentLines(raw)):])
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	for i, l := range lists {
+		if slices.ContainsFunc(lists[i+1:], func(later list) bool { return later.name == l.name }) {
+			continue
+		}
+		for _, e := range l.folders {
+			if !slices.Contains(folders, e) {
+				folders = append(folders, e)
+			}
+		}
+	}
+	return folders, nil
+}
+
+// list is one member of a config.json that lists trusted folders: its name as
+// written, its folders, and where its value lies in the object's bytes.
+type list struct {
+	name       string
+	folders    []string
+	start, end int
+}
+
+// isKey reports whether Copilot reads a member called name as [Key]: it takes
+// `trusted_folders` and `TrustedFolders` for it too (measured on 1.0.129), so
+// every spelling differing in case and separators alone is one.
+func isKey(name string) bool {
+	return strings.EqualFold(strings.NewReplacer("_", "", "-", "").Replace(name), Key)
+}
+
+// listsOf is every member of body, a config.json past its comment lines, that
+// lists trusted folders, in order, a repeated one included.
+func listsOf(body []byte) ([]list, error) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil, nil
 	}
@@ -124,16 +161,33 @@ func Folders(raw []byte) ([]string, error) {
 		return nil, fmt.Errorf("holds no JSON object after its comment lines (%w): fix the file, or remove it "+
 			"from the box", err)
 	}
-	listed, ok := config[Key]
-	if !ok {
-		return nil, nil
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if _, err = dec.Token(); err != nil {
+		return nil, err
 	}
-	var folders []string
-	if err = json.Unmarshal(listed, &folders); err != nil {
-		return nil, fmt.Errorf("sets %s to %s, which is not a list of folders (%w): fix the key, or remove it", Key,
-			shown(listed), err)
+	var lists []list
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var value json.RawMessage
+		if err = dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		name, _ := token.(string)
+		if !isKey(name) {
+			continue
+		}
+		l := list{name: name, end: int(dec.InputOffset())}
+		l.start = l.end - len(value)
+		if err = json.Unmarshal(value, &l.folders); err != nil {
+			return nil, fmt.Errorf("sets %s to %s, which is not a list of folders (%w): fix the key, or remove it",
+				name, shown(value), err)
+		}
+		lists = append(lists, l)
 	}
-	return folders, nil
+	return lists, nil
 }
 
 // shown is value as an error quotes it, cut to a line's worth.
@@ -145,65 +199,43 @@ func shown(value []byte) string {
 	return strings.ToValidUTF8(string(value[:most]), "") + "…"
 }
 
-// Set is raw listing exactly folders, and false where it already does.
+// Set is raw listing exactly folders wherever it lists any, under every
+// spelling of the key, and false where it already does.
 func Set(raw []byte, folders []string) ([]byte, bool, error) {
-	listed, err := Folders(raw)
-	if err != nil {
-		return nil, false, err
-	}
-	if slices.Equal(listed, folders) {
-		return raw, false, nil
-	}
-	if folders == nil {
-		folders = []string{}
-	}
-	value, err := json.Marshal(folders)
-	if err != nil {
-		return nil, false, err
-	}
 	header := commentLines(raw)
 	body := raw[len(header):]
-	if len(bytes.TrimSpace(body)) == 0 {
-		return slices.Concat(header, []byte(`{"`+Key+`":`), value, []byte("}\n")), true, nil
-	}
-	start, end, err := valueSpan(body)
+	lists, err := listsOf(body)
 	if err != nil {
 		return nil, false, err
 	}
-	if start >= 0 {
-		return slices.Concat(header, body[:start], value, body[end:]), true, nil
-	}
-	open := bytes.IndexByte(body, '{') + 1
-	member := slices.Concat([]byte(`"`+Key+`":`), value)
-	if bytes.TrimLeft(body[open:], " \t\r\n")[0] != '}' {
-		member = append(member, ',')
-	}
-	return slices.Concat(header, body[:open], member, body[open:]), true, nil
-}
-
-// valueSpan is where the value of body's [Key] lies, its last occurrence as a
-// JSON reader takes it, and -1, -1 where there is none.
-func valueSpan(body []byte) (int, int, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if _, err := dec.Token(); err != nil {
-		return 0, 0, err
-	}
-	start, end := -1, -1
-	for dec.More() {
-		name, err := dec.Token()
-		if err != nil {
-			return 0, 0, err
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return 0, 0, err
-		}
-		if name == Key {
-			end = int(dec.InputOffset())
-			start = end - len(value)
+	value := []byte("[]")
+	if len(folders) > 0 {
+		if value, err = json.Marshal(folders); err != nil {
+			return nil, false, err
 		}
 	}
-	return start, end, nil
+	if len(lists) == 0 {
+		if len(folders) == 0 {
+			return raw, false, nil
+		}
+		member := slices.Concat([]byte(`"`+Key+`":`), value)
+		if len(bytes.TrimSpace(body)) == 0 {
+			return slices.Concat(header, []byte("{"), member, []byte("}\n")), true, nil
+		}
+		open := bytes.IndexByte(body, '{') + 1
+		if bytes.TrimLeft(body[open:], " \t\r\n")[0] != '}' {
+			member = append(member, ',')
+		}
+		return slices.Concat(header, body[:open], member, body[open:]), true, nil
+	}
+	out, at, changed := slices.Clone(header), 0, false
+	for _, l := range lists {
+		if !slices.Equal(l.folders, folders) {
+			out = append(append(out, body[at:l.start]...), value...)
+			at, changed = l.end, true
+		}
+	}
+	return append(out, body[at:]...), changed, nil
 }
 
 // commentLines is raw's leading lines that open with `//`, each whole.
