@@ -87,9 +87,10 @@ const (
 type alsoAct int
 
 const (
-	alsoCheck alsoAct = iota // a take's, which changes nothing
-	alsoEmpty                // a launch's at a place it no longer restores to
-	alsoMake                 // a launch's at the place it restores to
+	alsoCheck  alsoAct = iota // a take's, which changes nothing
+	alsoEmpty                 // a launch's at a place it no longer restores to
+	alsoMake                  // a launch's at the place it restores to
+	alsoRemake                // the same where the box's last launch made it: a link there now is the run's, and goes
 )
 
 // alsoCommand checks the stated place rel under home in the box on its
@@ -97,34 +98,45 @@ const (
 // the home, or below a file, exits 21; one with a `.git` at it or any
 // directory above it in the home, a checkout, 22; one it cannot empty or
 // make, 23 (made after the clear, it is the launch's own). Emptied whole, as a
-// launch empties its own place: every place is this box's own harness's. One command, so nothing the run does
-// comes between; a racer in the box is that box's own compromise.
+// launch empties its own place: every place is this box's own harness's. One
+// command, so nothing the run does comes between; a racer in the box is that
+// box's own compromise. A link [alsoRemake] replaces is judged by the directory
+// it stands in, never by where it leads, and printed as [clearLinkNamed]'s.
 func alsoCommand(home, rel string, act alsoAct) string {
 	q, n := shellword.Quote, strconv.Itoa
-	rm, mk := "", ""
+	stands, rm, mk := "", "", ""
+	if act == alsoRemake {
+		stands = `; [ ! -L "$t" ] || d=${t%/*}`
+	}
 	if act != alsoCheck {
 		rm = `if [ "$d" = "$t" ]; then rm -rf -- "$t" || exit ` + n(alsoExitUnusable) + "; fi\n"
 	}
-	if act == alsoMake {
+	if act == alsoRemake {
+		rm = `if [ -L "$t" ]; then to=$(readlink -- "$t" 2>/dev/null); rm -f -- "$t" || exit ` + n(alsoExitUnusable) +
+			`; printf 'L%s\n%s\0' "$t" "$to"; fi` + "\n" + rm
+	}
+	if act >= alsoMake {
 		mk = `mkdir -p -- "$t" || exit ` + n(alsoExitUnusable) + "\n"
 	}
-	return `h=$(cd -P -- ` + q(home) + ` && pwd -P) || exit ` + n(alsoExitLinked) + `; t=$h/` + q(rel) + `; d=$t
+	return `h=$(cd -P -- ` + q(home) + ` && pwd -P) || exit ` + n(alsoExitLinked) + `; t=$h/` + q(rel) + `; d=$t` + stands + `
 while [ ! -e "$d" ] && [ ! -L "$d" ]; do d=${d%/*}; done
 [ -d "$d" ] || exit ` + n(alsoExitLinked) + `; p=$(cd -P -- "$d" && pwd -P) || exit ` + n(alsoExitLinked) + `
 [ "$p" = "$d" ] || exit ` + n(alsoExitLinked) + `
-a=$t; while [ "$a" != "$h" ]; do if [ -e "$a/.git" ] || [ -L "$a/.git" ]; then exit ` + n(alsoExitCheckout) + `; fi; a=${a%/*}; done
+a=$d; while [ "$a" != "$h" ]; do if [ -e "$a/.git" ] || [ -L "$a/.git" ]; then exit ` + n(alsoExitCheckout) + `; fi; a=${a%/*}; done
 ` + rm + mk + `exit 0`
 }
 
 // runAlso runs [alsoCommand] in box, answering why it refused the place, ""
 // where it took it. Every exit but 0 is a refusal, never the launch's failure:
 // the place is the run's to break, the launch's own place stands.
-func runAlso(ctx context.Context, box sandbox.Sandbox, home, rel string, act alsoAct) (executorkeep.LeftOutReason, error) {
+func runAlso(ctx context.Context, box sandbox.Sandbox, home, rel string, act alsoAct,
+	harness string) (executorkeep.LeftOutReason, error) {
 	res, err := box.Exec(ctx, alsoCommand(home, rel, act), sandbox.ExecOptions{})
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("executor: checking where the seat's harness kept its memory: %w", err)
 	case res.ExitCode == 0:
+		logLinkReplaced(ctx, box, harness, strings.TrimSuffix(res.Stdout, "\x00"))
 		return "", nil
 	case res.ExitCode == alsoExitCheckout:
 		return executorkeep.LeftInCheckout, nil
@@ -242,7 +254,11 @@ func (r *Runner) placeAlso(ctx context.Context, box sandbox.Sandbox, paths Paths
 			why := row.alsoRefuses(paths, sc, s, p.places, loads)
 			if why == "" {
 				var err error
-				if why, err = runAlso(ctx, box, paths.Home, row.inHome(paths, s), alsoMake); err != nil {
+				act := alsoMake
+				if prior.also[sc.Dir] == s {
+					act = alsoRemake
+				}
+				if why, err = runAlso(ctx, box, paths.Home, row.inHome(paths, s), act, r.harness.Name()); err != nil {
 					return err
 				}
 			}
@@ -261,7 +277,7 @@ func (r *Runner) placeAlso(ctx context.Context, box sandbox.Sandbox, paths Paths
 		if was == p.also[dir] || was == p.places[dir] {
 			continue
 		}
-		if _, err := runAlso(ctx, box, paths.Home, row.inHome(paths, was), alsoEmpty); err != nil {
+		if _, err := runAlso(ctx, box, paths.Home, row.inHome(paths, was), alsoEmpty, r.harness.Name()); err != nil {
 			return err
 		}
 	}

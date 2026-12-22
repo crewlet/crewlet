@@ -1,15 +1,21 @@
 package executor
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -284,5 +290,65 @@ func TestEveryScopesLinkIsHeldToWhereItLeads(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A STATED PLACE THE RUN MADE A LINK IS THE LAUNCH'S AGAIN AT THE NEXT ONE:
+// where the box's last launch restored the seat's memory at the place its
+// harness said it keeps it, the run's link there is replaced by a directory of
+// its own and logged, what it led to untouched, wherever that is. A link no
+// launch of the box's restored to is a person's, and stands.
+//
+// NOT PARALLEL: it reads the process's log, which parallel cases write to.
+//
+// Mutations, each red: refuse the link; replace one the last launch did not
+// make; judge the place by where the link leads; log nothing.
+func TestAStatedPlaceTheRunMadeALinkIsRestoredAgain(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"})
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			r, plain, _ := memoryBox(t)
+			box := underShellBox{Sandbox: plain, argv: sh.argv}
+			home := PathsFor(box).Home
+			notes, target := filepath.Join(home, "notes"), filepath.Join(home, "dotfiles", "mem")
+			saidAt(t, box, "~/notes/")
+			launchClaudeMemory(t, r, box, mem)
+			moveBehindLink(t, notes, target)
+			put(t, home, "dotfiles/mem/.git/HEAD", "ref: refs/heads/main\n")
+			put(t, target, "a.md", "a, changed\n")
+			saidAt(t, box, "~/notes/")
+			logs.Reset()
+			launchClaudeMemory(t, r, box, mem)
+			if fi, err := os.Lstat(notes); err != nil || !fi.IsDir() || readBoxFile(notes, "a.md") != "a\n" {
+				t.Errorf("the next launch did not restore the seat's note in a directory of its own (%v)", err)
+			}
+			if refused := readLaunchRecord(t, box).AlsoRefused; len(refused) != 0 {
+				t.Errorf("the next launch refused the place: %v", refused)
+			}
+			if readBoxFile(target, "a.md") != "a, changed\n" {
+				t.Error("the next launch touched what the link led to")
+			}
+			var led []string
+			for line := range strings.Lines(logs.String()) {
+				var l struct{ Link, Target string }
+				if err := json.Unmarshal([]byte(line), &l); err != nil {
+					t.Fatal(err)
+				}
+				if l.Link != "" {
+					led = append(led, l.Link+" -> "+l.Target)
+				}
+			}
+			if len(led) != 1 || led[0] != notes+" -> "+target {
+				t.Errorf("the launch logged the links %q, want the one it replaced", led)
+			}
+			put(t, notes, "n.md", "new\n")
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			if got := takenPaths(take); err != nil || len(got) != 1 || got[0] != cm+"n.md" {
+				t.Errorf("the take after it carried %v (%v), want the run's new note", got, err)
+			}
+		})
 	}
 }

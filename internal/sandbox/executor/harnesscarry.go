@@ -1023,13 +1023,10 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		return setup, nil
 	}
 	for rec := range strings.SplitSeq(res.Stdout, "\x00") {
-		if at, ok := strings.CutPrefix(rec, "L"); ok {
-			dir, target, _ := strings.Cut(at, "\n")
-			log.InfoContext(ctx, "harness_memory_link_replaced", "harness", r.harness.Name(), "link", dir,
-				"target", redact.Secrets(target), "sandbox_id", box.ID(),
-				"detail", "a launch restores the seat's memory at a path of its own, never behind a link; "+
-					"what the link led to is untouched")
-		} else if stored, ok := strings.CutPrefix(rec, "U"); ok && !slices.Contains(setup.uncleared, stored) {
+		if logLinkReplaced(ctx, box, r.harness.Name(), rec) {
+			continue
+		}
+		if stored, ok := strings.CutPrefix(rec, "U"); ok && !slices.Contains(setup.uncleared, stored) {
 			setup.uncleared = append(setup.uncleared, stored)
 		}
 	}
@@ -1051,6 +1048,21 @@ func clearLinkNamed(dir, rm string) string {
 	q := shellword.Quote
 	return `{ to=; [ ! -L ` + q(dir) + ` ] || to=L$(readlink -- ` + q(dir) + ` 2>/dev/null); ` + rm +
 		` && { [ -z "$to" ] || printf 'L%s\n%s\0' ` + q(dir) + ` "${to#L}"; }; }`
+}
+
+// logLinkReplaced logs rec, one [clearLinkNamed] printed, and reports whether
+// it is one.
+func logLinkReplaced(ctx context.Context, box sandbox.Sandbox, harness, rec string) bool {
+	at, ok := strings.CutPrefix(rec, "L")
+	if !ok {
+		return false
+	}
+	dir, target, _ := strings.Cut(at, "\n")
+	log.InfoContext(ctx, "harness_memory_link_replaced", "harness", harness, "link", dir,
+		"target", redact.Secrets(target), "sandbox_id", box.ID(),
+		"detail", "a launch restores the seat's memory at a path of its own, never behind a link; "+
+			"what the link led to is untouched")
+	return true
 }
 
 // memoryCleared is what a launch's clear hands its restore: what it knows of
@@ -2321,7 +2333,7 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 			why = r.Why
 		}
 		if why == "" {
-			if why, err = runAlso(ctx, box, paths.Home, row.inHome(paths, rel), alsoCheck); err != nil {
+			if why, err = runAlso(ctx, box, paths.Home, row.inHome(paths, rel), alsoCheck, harness); err != nil {
 				return nil, err
 			}
 		}
