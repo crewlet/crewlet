@@ -37,6 +37,13 @@ import (
 // in under half a second when measured.
 const codexGuardAnswer = codexListenWait
 
+// codexGuardLimit is how long [codexGuardCommand] may take in all: both its
+// asks' wait, side by side, and the 45 seconds Codex may take to end once told
+// to (read, app-server-transport/src/transport/stdio.rs:168-182 at
+// rust-v0.171.0), with ten to spare, so a slow answer about a login's
+// organization never costs the guard the one it has.
+const codexGuardLimit = codexGuardAnswer + 45*time.Second + 10*time.Second
+
 // codexGuarded is what the launch's guard learned ([codexGuard]).
 type codexGuarded struct {
 	// docLimit is the project_doc_max_bytes Codex reads for the start
@@ -71,7 +78,7 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
 	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(codexGuardCommand(req, paths)),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardAnswer.Seconds() + 10})
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
@@ -179,7 +186,9 @@ func (p Paths) CodexGuardConfig() string { return p.WorkDir() + "/codex-guard-co
 // A LOGIN the run signs in with, no key standing over it ([codexMemoryStore]),
 // it asks beside that under the home itself, as the run's own server will
 // start: Codex fetches an organization's settings by that login, which is
-// never copied. A box with no codex prints [codexGuardNoCodex] alone.
+// never copied. NONE OF CREWLET'S SERVERS IS NAMED THERE: that home has no
+// entry of theirs, and Codex starts under no flag for a server without an
+// address. A box with no codex prints [codexGuardNoCodex] alone.
 func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -191,7 +200,11 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	line(`gl=; [ -n "${%s:-}" ] || [ ! -s %s ] || gl=1`, codexKeyEnv, q(paths.CodexHome()+"/auth.json"))
 	line(`[ -z "$gl" ] || { mkdir "$gt/login" && mkfifo "$gt/login/in" || exit 1; (`)
 	line(`gt=$gt/login`)
-	b.WriteString(codexConfigAsk("CODEX_HOME="+q(paths.CodexHome())+" ", req, codexGuardAnswer))
+	alone := req
+	alone.MCPServers = nil
+	b.WriteString(codexConfigAsk("CODEX_HOME="+q(paths.CodexHome())+" ", alone, codexGuardAnswer))
+	line(`gs=$?; [ "$gn" -ge %[1]d ] || grep -q -F '"id":%[2]s' "$gt/%[3]s" || printf '\n{"id":%[2]s,"error":{"message":"it ended with exit status %%s before it answered"}}\n' "$gs" >> "$gt/%[3]s"`,
+		codexAskTurns(codexGuardAnswer), codexConfigAskID, codexConfigFile)
 	line(`) & go=$!; }`)
 	b.WriteString(codexConfigAsk(`CODEX_HOME="$gt" `, req, codexGuardAnswer))
 	line(`[ -z "$gl" ] || { wait "$go"; cat "$gt/login/%s"; echo; echo %s; }`, codexConfigFile, q(codexOrganizationMark))
@@ -207,12 +220,17 @@ const codexConfigAskID = "2"
 // codexConfigFile is the file [codexConfigAsk] leaves its answer in.
 const codexConfigFile = "out"
 
+// codexAskTurns is how many times [codexConfigAsk] looks for its answer, a
+// tenth of a second apart, waiting at most wait.
+func codexAskTurns(wait time.Duration) int { return int(wait.Seconds()) * 10 }
+
 // codexConfigAsk is the shell asking Codex, as an app-server of its own over
 // stdio, for the configuration it settles on in the start directory and every
 // layer of it (`config/read` with its layers): under env (assignments, each
 // followed by a space) and req's `-c` posture, waiting at most wait. The
 // caller's $gt names a directory of its own that holds the fifo `in`, and gets
-// what the server said in [codexConfigFile].
+// what the server said in [codexConfigFile], $gn how many times it looked and
+// the server's exit status last.
 func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) string {
 	q := shellword.Quote
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"crewlet","version":"1"}}}`
@@ -228,7 +246,7 @@ func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) stri
 	line(`printf '%%s\n' %s %s "{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"config/read\",\"params\":{\"includeLayers\":true,\"cwd\":\"$gc\"}}" >&3`,
 		q(initialize), q(initialized), codexConfigAskID)
 	line(`gn=0; while [ "$gn" -lt %d ] && kill -0 "$gp" 2> /dev/null && ! grep -q -F '"id":%s' "$gt/%s"; do gn=$((gn + 1)); sleep 0.1; done`,
-		int(wait.Seconds())*10, codexConfigAskID, codexConfigFile)
+		codexAskTurns(wait), codexConfigAskID, codexConfigFile)
 	line(`exec 3>&-`)
 	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null`)
 	return b.String()

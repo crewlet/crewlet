@@ -12,6 +12,14 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// CodexStandInFlags is the shell of a stand-in Codex that ends as Codex 0.171.0
+// does (measured) on a `-c mcp_servers.<name>.` flag for a server its home's
+// config.toml gives neither a url nor a command.
+const CodexStandInFlags = `for a; do case "$a" in mcp_servers.*) n=${a#mcp_servers.}; n=${n%%.*}
+  awk -v n="[mcp_servers.$n]" '{ sub(/^[ \t]+/, "") } /^\[/ { gsub(/"/, ""); on = ($0 == n) } on && /^(url|command)[ \t]*=/ { ok = 1 } END { exit !ok }' "$CODEX_HOME/config.toml" ||
+    { echo "Error: invalid transport in mcp_servers.$n" >&2; exit 1; };; esac; done
+`
+
 // codexLoginBox is a box whose stand-in Codex answers `config/read` as Codex
 // 0.171.0 does (measured): under a home that holds a login with own, under any
 // other with guard. The file it returns lists each home of a login it was
@@ -49,8 +57,8 @@ func codexLoginBox(t *testing.T, login bool, guard, own string) (sandbox.Sandbox
 	}
 	writeHostProgram(t, paths.BinDir()+"/codex", []byte("#!/bin/sh\nrec="+shellword.Quote(record)+`
 [ "$1" = app-server ] || exit 0
-i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
-if [ -s "$CODEX_HOME/auth.json" ]; then printf '%s\n' "$CODEX_HOME" >> "$rec/logins"; cat "$rec/own"; else cat "$rec/guard"; fi
+`+CodexStandInFlags+`i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
+if [ -s "$CODEX_HOME/auth.json" ]; then printf '%s\n' "$CODEX_HOME" >> "$rec/logins"; ! grep -q '^exits 3' "$rec/own" || exit 3; cat "$rec/own"; else cat "$rec/guard"; fi
 `), 0o700)
 	return box, paths, filepath.Join(record, "logins")
 }
@@ -62,7 +70,8 @@ if [ -s "$CODEX_HOME/auth.json" ]; then printf '%s\n' "$CODEX_HOME" >> "$rec/log
 // own exclusions in the form that keeps them. A run signed in by a key, or in a
 // home with no login, has none to ask for.
 //
-// Mutations, each red: ask under the guard's home alone; refuse a run whose
+// Mutations, each red: ask under the guard's home alone; name Crewlet's server
+// to the ask under the box's own; call an end no answer in time; refuse a run whose
 // organization is not read; count one not read as read; ask whatever signs the
 // run in; put the login in the guard's home.
 func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
@@ -70,7 +79,7 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 	const refused = `{"id":2,"error":{"code":-32603,"message":"failed to read configuration layers: sign in again"}}`
 	for name, tc := range map[string]struct {
 		machine, organization, home string
-		login, key, unread          bool
+		login, key, unread, dies    bool
 		want                        string
 		git, corrected              bool
 	}{
@@ -81,6 +90,7 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 		"over a machine's":      {machine: `exclude = ["AWS_*"]`, organization: `filters = { "SEAT_*" = "exclude" }`, login: true, want: "AWS_KEY PATH", git: true},
 		"under a home's":        {organization: `exclude = ["AWS_*"]`, home: `exclude = ["SEAT_*"]`, login: true, want: "AWS_KEY PATH", git: true},
 		"one not read":          {organization: `include_only = ["PATH", "HOME"]`, login: true, unread: true, want: "PATH"},
+		"a Codex that ends":     {organization: `include_only = ["PATH", "HOME"]`, login: true, dies: true, want: "PATH"},
 		"a key over the login":  {login: true, key: true, want: "AWS_KEY CODEX_API_KEY PATH SEAT_TOKEN", git: true},
 		"a home with no login":  {want: "AWS_KEY PATH SEAT_TOKEN", git: true},
 		"a login that has none": {login: true, want: "AWS_KEY PATH SEAT_TOKEN", git: true},
@@ -89,8 +99,12 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 			t.Parallel()
 			machine, organization, home := codexPolicyText(tc.machine), codexPolicyText(tc.organization), codexPolicyText(tc.home)
 			own := codexAnswerOf(t, []string{machine, organization}, home, nil)
-			if tc.unread {
-				own = refused
+			said := ""
+			switch {
+			case tc.unread:
+				own, said = refused, "sign in again"
+			case tc.dies:
+				own, said = "exits 3", "it ended with exit status 3 before it answered"
 			}
 			box, paths, logins := codexLoginBox(t, tc.login, codexAnswerOf(t, []string{machine}, home, nil), own)
 			if err := os.WriteFile(paths.CodexLiveConfig(), []byte(home), 0o600); err != nil {
@@ -98,6 +112,7 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 			}
 			req, _ := codexGitRun(t, "https://git.example.com/box/git", "t")
 			maps.Copy(req.Env, map[string]string{"SEAT_TOKEN": "t", "AWS_KEY": "k"})
+			req.MCPServers = map[string]sandbox.MCPServer{"crewlet": {URL: "http://127.0.0.1:1/mcp", AlwaysLoaded: true}}
 			if tc.key {
 				req.Env[codexKeyEnv] = "k"
 			}
@@ -118,8 +133,8 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 			if got := read(logins); got != asked {
 				t.Errorf("Codex was asked in the homes of a login %q, want %q", got, asked)
 			}
-			if said := read(paths.CodexGuardSaid()); strings.Contains(said, "sign in again") != tc.unread {
-				t.Errorf("the run says %q of an organization not read: %t", said, tc.unread)
+			if got := read(paths.CodexGuardSaid()); !strings.Contains(got, said) || (got == "") != (said == "") {
+				t.Errorf("the run says %q, want %q", got, said)
 			}
 			config := read(paths.CodexConfig())
 			env := codexModelMerged(t, machine, organization, config).env(req.Env)

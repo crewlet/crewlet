@@ -182,13 +182,15 @@ func TestAPatternThatNamesTheRunsGitHoldsAndIsSaid(t *testing.T) {
 // engine's own stand in for. A policy that costs nothing warns of nothing.
 //
 // Mutations, each red: warn of no run without Gitlet; take a count the person
-// set for nothing lost; say nothing of the operator's; name a value.
+// set for nothing lost; say nothing of the operator's, or of entries all the
+// engine's own; name a value.
 func TestAPolicyThatCostsARunsGitSettingsIsWarnedOf(t *testing.T) {
 	out := &strings.Builder{}
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, out)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 	gitlet, paths := codexGitRun(t, "https://git.example.com/box/git", "t")
 	credited := sandbox.RunRequest{Attribution: &sandbox.CommitAttribution{}, Env: map[string]string{"PATH": "/bin"}}
+	alone := sandbox.RunRequest{Env: maps.Clone(gitlet.GitOwn), GitOwn: gitlet.GitOwn}
 	const hides, replaces = "executor_codex_shell_policy_hides_git", "executor_codex_shell_policy_replaces_git"
 	for name, tc := range map[string]struct {
 		req    sandbox.RunRequest
@@ -199,6 +201,7 @@ func TestAPolicyThatCostsARunsGitSettingsIsWarnedOf(t *testing.T) {
 		"nothing":               {gitlet, "", nil, []string{hides, replaces}},
 		"the count set":         {gitlet, "set = { GIT_CONFIG_COUNT = \"0\" }", []string{hides, "GIT_CONFIG_COUNT"}, []string{replaces}},
 		"the entries cut":       {gitlet, `exclude = ["*KEY*"]`, []string{replaces, "GIT_CONFIG_KEY_*"}, []string{hides, "GIT_CONFIG_PARAMETERS"}},
+		"cut, none but ours":    {alone, `exclude = ["*KEY*"]`, nil, []string{hides, replaces}},
 		"everything cut":        {gitlet, `inherit = "core"`, []string{replaces, "GIT_CONFIG_KEY_*", "GIT_CONFIG_PARAMETERS"}, []string{hides}},
 		"no Gitlet, the credit": {credited, `exclude = ["GIT_*"]`, []string{hides, "GIT_CONFIG_PARAMETERS"}, []string{replaces, "GIT_CONFIG_COUNT"}},
 		"no Gitlet, nothing":    {credited, `inherit = "core"`, nil, []string{hides, replaces}},
