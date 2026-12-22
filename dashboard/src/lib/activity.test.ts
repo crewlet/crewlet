@@ -110,6 +110,16 @@ describe("activityEntries", () => {
     expect(entries[6]).toMatchObject({ tool: "Grep", status: "unknown" });
   });
 
+  it("reads a call by its last result", () => {
+    // A command's harness may show it gone well before the run's record says it failed.
+    const entries = activityEntries(
+      "[tool 1] terminal: make test\n[ok 1]\nLooking at the log.\n[failed 1] exit code 2: one",
+      false,
+    );
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ status: "error", error: "exit code 2: one" });
+  });
+
   it("marks a call with no result running while the run is live", () => {
     expect(activityEntries(transcript, true).at(-1)).toMatchObject({ status: "running" });
   });
