@@ -549,18 +549,23 @@ type carryingHarness interface {
 // as [releaseOf] reads it; why it said none where the command failed; and an
 // error where the box could not be asked.
 func (r *Runner) boxRelease(ctx context.Context, box sandbox.Sandbox, carries carrier) (release, silent string, err error) {
+	return releaseIn(ctx, box, r.harness, carries)
+}
+
+// releaseIn is [Runner.boxRelease] of h, whose carrier is carries.
+func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carrier) (release, silent string, err error) {
 	paths := PathsFor(box)
-	version, err := releaseAsk(ctx, r.harness, paths, carries.VersionCommand())
+	version, err := releaseAsk(ctx, h, paths, carries.VersionCommand())
 	if err != nil {
 		return "", "", err
 	}
 	ask := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; ` + version
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(ask), sandbox.ExecOptions{TimeoutSec: harnessVersionWait.Seconds()})
 	if err != nil {
-		return "", "", fmt.Errorf("executor: asking the box's %s for its release: %w", r.harness.Name(), err)
+		return "", "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Sprintf("the box's %s did not say its release: `%s` exited %d: %s", r.harness.Name(),
+		return "", fmt.Sprintf("the box's %s did not say its release: `%s` exited %d: %s", h.Name(),
 			carries.VersionCommand(), res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit)), nil
 	}
 	return releaseOf(res.Stdout), "", nil

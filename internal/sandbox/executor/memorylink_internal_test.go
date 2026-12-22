@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // linkedStore is one directory a registered runner carries as the seat's
@@ -63,7 +65,7 @@ func linkedStores(t *testing.T) map[string]linkedStore {
 				continue // one path, never a directory: TestAFileScopeIsOneFileAtEverySite
 			}
 			s := linkedStore{runner: New(h), row: row, scope: sc}
-			s.stands = sc.Shared && !slices.ContainsFunc(sharedListScopes(paths, row),
+			s.stands = sc.Shared && !slices.ContainsFunc(sharedListScopes(paths, row, nil),
 				func(l memoryListScope) bool { return l.stored == sc.stored() })
 			for _, names := range [][2]string{{"deploy/SKILL.md", "deploy/notes.md"}, {"first.md", "second.md"}} {
 				a, b := path.Join(sc.stored(), names[0]), path.Join(sc.stored(), names[1])
@@ -192,7 +194,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 					open = closeDir(t, target)
 				}
 
-				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret})
+				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -245,7 +247,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 				if s.stands {
 					left[s.scope.stored()] = executorkeep.LeftPlaceUnusable
 				}
-				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 ||
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 ||
 					!maps.Equal(leftByPath(take), left) {
 					t.Errorf("a take after the next launch hands back %v and leaves out %v (%v), want nothing and %v",
 						keysOf(changesByPath(take)), take.LeftOut.Files, err, left)
@@ -304,7 +306,7 @@ func TestALinkMadeBeforeTheLaunchCostsNoFile(t *testing.T) {
 					if linked := fi.Mode()&os.ModeSymlink != 0; linked != s.scope.Shared {
 						t.Errorf("after launch %d the directory is %v, want a link still only for a shared scope", i, fi.Mode())
 					}
-					take, err := s.runner.TakeMemory(t.Context(), box, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -367,7 +369,7 @@ func TestTheBoundsHoldBehindAMemoryDirectorysLink(t *testing.T) {
 				if linked {
 					moveBehindLink(t, dir, filepath.Join(PathsFor(box).Home, "dotfiles", "mem"))
 				}
-				take, err := r.TakeMemory(t.Context(), box, []string{secret})
+				take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -416,7 +418,7 @@ func TestATakeNamesTheOtherKeysBehindALink(t *testing.T) {
 			parent := path.Dir(s.dir(t, box))
 			put(t, parent, "another-key/note.md", "another's\n")
 			moveBehindLink(t, parent, leadTarget(t, box, leadsHome))
-			take, err := s.runner.TakeMemory(t.Context(), box, nil)
+			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -490,7 +492,7 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 			put(t, theirs, theOwnFile, theOwnText)
 			link(t, theirs, newer)
 
-			take, err := r.TakeMemory(t.Context(), box, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -529,17 +531,16 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 	}
 }
 
-// WHAT HIDES OR DISPLACES A MEMORY DIRECTORY DELETES NOTHING IN IT: over every
-// store, where a file stands in its place, or a file, a link leading nowhere or
-// a closed directory where the one it lies in was, a take changes nothing and
-// names the scope unlisted. The box's next launch goes on, restoring the seat's
-// files or leaving the scope out; left out, its take leaves it out too, whatever
-// the run made there, and a new box has every file back. A directory above that
-// is plainly gone took the memory with it, and the take says so.
+// WHAT HIDES OR DISPLACES A MEMORY DIRECTORY DELETES NOTHING IN IT, over every
+// store: a take names the scope unlisted and changes nothing, but where a
+// directory above it is plainly gone, which took the memory with it. The next
+// launch restores the seat's files, and the setup's in a shared scope, or leaves
+// the scope out, as its take then does; a new box has every file back.
 //
 // Mutations, each red: end a scope hidden from above; end every scope of a root
 // so hidden; end one a file stands for; restore into a hidden scope; take a
-// scope its launch left out.
+// scope its launch left out; clear a file in a scope's place unlisted; put a
+// setup's file back into a hidden scope.
 func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 	t.Parallel()
 	const gone, aFile, fileItself = "gone above", "a file above", "a file in its place"
@@ -548,6 +549,13 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 			t.Run(name+"/"+lead, func(t *testing.T) {
 				t.Parallel()
 				box, mem := storesBox(t), s.memory()
+				setups, setup := s.scope.Shared && !s.stands, "setup.md"
+				if s.scope.Kind == executorkeep.FileSkill {
+					setup = "setup/SKILL.md"
+				}
+				if setups {
+					put(t, path.Join(s.row.Root(PathsFor(box)), s.scope.Dir), setup, "the setup's\n") // no launch has placed it
+				}
 				first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
 				dir := s.dir(t, box)
 				at, open := path.Dir(dir), func() {}
@@ -565,7 +573,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 				case aFile, fileItself:
 					put(t, path.Dir(at), path.Base(at), "not a directory\n")
 				}
-				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -584,8 +592,18 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 
 				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
 				restored := s.holds(dir, mem)
-				if lead == fileItself && restored == s.scope.Shared {
-					t.Errorf("the next launch restored the seat's files: %v, want it only where the scope is no shared one", restored)
+				hidden := executorkeep.LeftSetupUnknown
+				if lead == leadsNowhere {
+					hidden = executorkeep.LeftPlaceUnusable // the launch leaves it alone
+					if moved, goes := s.movedDir(t, box); goes {
+						restored = s.holds(moved, mem)
+					}
+				}
+				if lead == fileItself && restored == s.stands {
+					t.Errorf("the next launch restored the seat's files: %v, want it wherever a clear empties the scope", restored)
+				}
+				if setups && restored != (readBoxFile(dir, setup) == "the setup's\n") {
+					t.Errorf("the next launch restored the seat's files: %v, and not so the setup's", restored)
 				}
 				if !restored {
 					open()
@@ -596,10 +614,11 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 					}
 					put(t, dir, s.under(s.files[1]), "what this run made there\n")
 				}
-				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil {
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
 					t.Fatal(err)
 				}
-				if why := leftByPath(take)[s.scope.stored()]; len(take.Changes) != 0 || (why == "") != restored {
+				why = leftByPath(take)[s.scope.stored()]
+				if len(take.Changes) != 0 || (why == "") != restored || (setups && !restored && why != hidden) {
 					t.Errorf("the take after the next launch changes %v and names the scope %q, the launch having restored it: %v",
 						keysOf(changesByPath(take)), why, restored)
 				}
@@ -655,15 +674,15 @@ func (s linkedStore) below(paths Paths) (belowStore, *sandbox.HarnessMemory, boo
 }
 
 // A LINK BELOW A MEMORY DIRECTORY DELETES NOTHING BEHIND IT AND IS NEVER
-// ENTERED: over every store that carries directories, a take keeps what the seat
-// holds behind it as it was, a skill whole where any part of it is, and still
-// takes the rest: a file changed beside it, a directory deleted. A file made a
-// link is kept too. The next launch restores each in a place of its own and
-// writes nothing through the link.
+// ENTERED, over every store that carries directories: a take keeps what the seat
+// holds behind it, a skill whole where any part of it is, and takes the rest but
+// its removals, their text maybe behind the link. They land again the next turn,
+// the link replaced or, in a scope no clear empties, still standing.
 //
 // Mutations, each red: judge what is behind a link as deleted; keep every file
 // of the scope; take the rest of a skill half of which is; let a clear keep a
-// link as a file the harness seeded.
+// link as a file the harness seeded; name what is behind one unlisted, or a
+// link that hides nothing the launch restored.
 func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 	t.Parallel()
 	skills, notes := 0, 0
@@ -703,7 +722,7 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 						open = closeDir(t, target)
 					}
 
-					take, err := s.runner.TakeMemory(t.Context(), box, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -711,13 +730,13 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 					want, left := map[string]bool{scope + b.old: true}, map[string]executorkeep.LeftOutReason{}
 					switch {
 					case at == b.beside && skill:
-						want[scope+b.top], left[scope+path.Dir(at)] = false, executorkeep.LeftUnlisted
+						want[scope+b.top], left[scope+path.Dir(at)] = false, executorkeep.LeftUntaken
 					case at == b.beside:
 						want[scope+b.top], left[scope+at] = false, executorkeep.LeftBadPath
 					case skill:
-						want[scope+b.beside], left[scope+b.sub] = false, executorkeep.LeftUnlisted
+						want[scope+b.beside], left[scope+b.sub] = false, executorkeep.LeftUntaken
 					default:
-						want[scope+b.beside], left[scope+at] = false, executorkeep.LeftUnlisted
+						want[scope+b.beside], left[scope+at] = false, executorkeep.LeftUntaken
 						if at == b.deeper {
 							want[scope+b.top] = false
 						}
@@ -729,6 +748,9 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 					if !maps.Equal(got, want) || !maps.Equal(leftByPath(take), left) {
 						t.Errorf("the take changes %v (true for removed) and leaves out %v, want %v and %v", got,
 							leftByPath(take), want, left)
+					}
+					if !take.LeftOut.HoldRemovals() {
+						t.Error("the turn's removals land, though what it removed may lie behind the link alone")
 					}
 
 					launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
@@ -747,8 +769,19 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 							t.Errorf("the next launch left %s reading %q, want the seat's", f.Path, got)
 						}
 					}
-					if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 {
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
 						t.Errorf("a take after the next launch changes %v (%v), want nothing", keysOf(changesByPath(take)), err)
+					}
+					if err := os.RemoveAll(filepath.Join(dir, path.Dir(b.old))); err != nil {
+						t.Fatal(err)
+					}
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
+						t.Fatal(err)
+					}
+					if c, ok := changesByPath(take)[scope+b.old]; !ok || !c.Removed() || len(take.Changes) != 1 ||
+						take.LeftOut.HoldRemovals() {
+						t.Errorf("what the next turn removes is taken as %v and held: %v, want its removal alone, to land",
+							keysOf(changesByPath(take)), take.LeftOut.HoldRemovals())
 					}
 				})
 			}
@@ -803,7 +836,7 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 					t.Fatal(err)
 				}
 				put(t, dir, b.top, hermesSkill("deploy")+"the run's own\n")
-				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -823,34 +856,16 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 // THE BOX STOPS WRITING A SCOPE AT ITS BOUND, under every shell: a scope past
 // it leaves the listing no longer than its bound and is named unlisted, and one
 // listed before or after it is taken whole. Of the scope past it the files read
-// are taken where it is a directory, none where a link leads to it, nor of a
-// linked tree of more files than a take enters.
+// are taken where it is a directory, none where a link leads to it.
 //
 // Mutations, each red: drop the bound in the box; keep a linked scope's cut
-// part; enter a tree of any number of files.
+// part.
 func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 	t.Parallel()
-	many := t.TempDir()
-	for i := range memoryLinkedMaxFiles {
-		put(t, many, "note-"+strconv.Itoa(i)+".md", "n\n")
-	}
-	most := filepath.Join(t.TempDir(), "most")
-	link(t, many, most)
-	shells := boxShellsAndTools(t)
-	few := func(sh shellHere) bool {
-		return exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c",
-			memoryFew()+`few "$1"`, "_", most)...).Run() == nil
-	}
-	for _, sh := range shells {
-		if !few(sh) {
-			t.Errorf("%s: a linked tree of %d files is refused, want it entered", sh.name, memoryLinkedMaxFiles)
-		}
-	}
-	put(t, many, "one-more.md", "n\n")
 	notes, agents := cm+"a.md", claudeUserAgentStored+"/r/MEMORY.md"
-	for _, sh := range shells {
+	for _, sh := range boxShellsAndTools(t) {
 		for _, big := range []string{notes, agents} {
-			for _, tree := range []string{"a directory", "a link", "a link to many files"} {
+			for _, tree := range []string{"a directory", "a link"} {
 				t.Run(sh.name+"/"+big+"/"+tree, func(t *testing.T) {
 					t.Parallel()
 					r, plain, _ := memoryBox(t)
@@ -865,19 +880,11 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 						small = agents
 					}
 					put(t, dirs[small], strings.TrimPrefix(small, scopes[small]+"/"), "changed\n")
-					switch tree {
-					case "a link to many files":
-						if err := os.RemoveAll(dirs[big]); err != nil {
-							t.Fatal(err)
-						}
-						link(t, many, dirs[big])
-					default:
-						fillMemory(t, filepath.Join(dirs[big], "refs"), memoryListingMaxBytes>>20+2)
-						if tree == "a link" {
-							moveBehindLink(t, dirs[big], filepath.Join(paths.Home, "dotfiles", "mem"))
-						}
+					fillMemory(t, filepath.Join(dirs[big], "refs"), memoryListingMaxBytes>>20+2)
+					if tree == "a link" {
+						moveBehindLink(t, dirs[big], filepath.Join(paths.Home, "dotfiles", "mem"))
 					}
-					take, err := r.TakeMemory(t.Context(), box, nil)
+					take, err := r.TakeMemory(t.Context(), box, nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -898,10 +905,18 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 					if (inBig > 0) != (tree == "a directory") {
 						t.Errorf("the take hands back %d files of the scope past the bound", inBig)
 					}
-					if c := changes[small]; c.Captured == nil || *c.Captured != "changed\n" {
-						t.Errorf("the take hands back %v, want the other scope's change", keysOf(changes))
+					// The agents' files come first, and two of them are all a set holds:
+					// the note is past it, which a scope not listed whole never says.
+					left, over := leftByPath(take), executorkeep.LeftOutReason("")
+					if big == agents && tree == "a directory" {
+						over = executorkeep.LeftOverSet
 					}
-					if left := leftByPath(take); left[scopes[big]] != executorkeep.LeftUnlisted || left[scopes[small]] != "" {
+					c, taken := changes[small]
+					if taken != (over == "") || taken && (c.Captured == nil || *c.Captured != "changed\n") || left[small] != over {
+						t.Errorf("the take hands back %v and names the other scope's change %q, want it named %q", keysOf(changes),
+							left[small], over)
+					}
+					if left[scopes[big]] != executorkeep.LeftUnlisted || left[scopes[small]] != "" {
 						t.Errorf("the take leaves out %v, want the scope past the bound alone unlisted", left)
 					}
 				})
@@ -910,27 +925,458 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 	}
 }
 
-// A SETUP LISTED WHOLE IS READ BACK WHOLE: a clear's read of the setup's files
-// holds what a listing of every shared scope of a row may, its content under
-// names as long again, and a take's of linked trees ends inside its command's
-// time at the 5 ms a file's record costs.
+// A LISTING OF THE MOST FILES ENDS INSIDE ITS COMMAND'S TIME, read the slowest
+// way each was measured to be, and has room for every scope of a row.
 //
-// Mutation: give a row a third shared scope, or double the files' bound.
+// Mutation, red: double either files' bound.
 func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 	t.Parallel()
-	paths := Paths{Home: "/h"}
+	if d := memoryListingMaxFiles*860*time.Microsecond + memoryAloneMaxFiles*9*time.Millisecond; d >= sandbox.ControlTimeout {
+		t.Errorf("a listing of the most files takes %s, past its command's %s", d, sandbox.ControlTimeout)
+	}
 	for _, h := range Registered() {
 		row, on := memoryOf(h.Name())
 		if !on {
 			continue
 		}
-		if n := len(sharedListScopes(paths, row)); 2*n*memoryListingMaxBytes > memorySetupReadMaxBytes {
-			t.Errorf("%s has %d shared scopes, whose listing a clear's read of %d bytes does not hold", h.Name(), n,
-				memorySetupReadMaxBytes)
+		if n := len(row.Scopes); 2*n*memoryLaterMaxFiles > memoryListingMaxFiles {
+			t.Errorf("%s's %d scopes are left %d files each of a listing's %d, more than half", h.Name(), n,
+				memoryLaterMaxFiles, memoryListingMaxFiles)
 		}
-		if d := time.Duration(len(row.Scopes)*memoryLinkedMaxFiles) * 5 * time.Millisecond; d >= sandbox.ControlTimeout {
-			t.Errorf("%s's %d scopes, each a link, take %s to list, past the command's %s", h.Name(), len(row.Scopes), d,
-				sandbox.ControlTimeout)
+
+	}
+}
+
+// EACH SCOPE HAS ITS SHARE OF WHAT THE ENGINE READS of a listing: an equal one,
+// and what the shorter ones leave of theirs, whichever stand first.
+//
+// Mutations, each red: give the first scope all there is; leave what a shorter
+// one does not need unused.
+func TestEachScopeHasItsShareOfAListing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ lengths, want []int64 }{
+		{[]int64{10, 20, 30}, []int64{10, 20, 30}},
+		{[]int64{500, 20, 30}, []int64{50, 20, 30}},
+		{[]int64{20, 30, 500}, []int64{20, 30, 50}},
+		{[]int64{500, 0, 500, 30}, []int64{35, 0, 35, 30}},
+		{[]int64{100}, []int64{100}},
+		{nil, nil},
+	} {
+		parts := make([]listingPart, len(tc.lengths))
+		for i, n := range tc.lengths {
+			parts[i].length = n
+		}
+		shareListing(parts, 100)
+		var got []int64
+		for _, p := range parts {
+			got = append(got, p.share)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("parts of %v have shares %v of 100, want %v", tc.lengths, got, tc.want)
+		}
+	}
+}
+
+// THE ENGINE READS NO MORE THAN ITS BOUND OF A WHOLE LISTING, whatever its
+// scopes hold together, and one scope past its share costs no other: the rest
+// are read whole, that one alone has no end, with its first files where it is a
+// directory and none where a link leads to it; and scopes each near the bound
+// are read as long as they fit it together.
+//
+// Mutation, red: read each scope up to the bound.
+func TestTheEngineReadsItsBoundOfAWholeListing(t *testing.T) {
+	t.Parallel()
+	const mib = 1 << 20
+	dirs := []string{"a", "b", "c", "d"}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home }}
+	var scopes []memoryListScope
+	for _, dir := range dirs {
+		row.Scopes = append(row.Scopes, memoryScope{Dir: dir, Kind: executorkeep.FileMemory})
+		scopes = append(scopes, memoryListScope{dir: dir, stored: dir, enter: true, above: true})
+	}
+	for _, tc := range []struct {
+		what     string
+		holds    []int // the MiB files of each scope
+		linked   int   // the scope at a link, or -1
+		read     []int
+		unlisted []string
+	}{
+		{"one past its share", []int{1, 7, 1, 1}, -1, []int{1, 4, 1, 1}, []string{"b"}},
+		{"one past its share behind a link", []int{1, 7, 1, 1}, 1, []int{1, 0, 1, 1}, []string{"b"}},
+		{"the first past its share", []int{7, 1, 1, 1}, -1, []int{4, 1, 1, 1}, []string{"a"}},
+		{"two near the bound", []int{7, 7, 0, 0}, -1, []int{3, 3, 0, 0}, []string{"a", "b"}},
+		{"one that fits beside small ones", []int{6, 1, 0, 0}, -1, []int{6, 1, 0, 0}, nil},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			for i, n := range tc.holds {
+				put(t, filepath.Join(paths.Home, dirs[i]), "a-note.md", "n\n")
+				fillMemory(t, filepath.Join(paths.Home, dirs[i]), n)
+			}
+			if tc.linked >= 0 {
+				moveBehindLink(t, filepath.Join(paths.Home, dirs[tc.linked]), filepath.Join(paths.Home, "theirs"))
+			}
+			read, err := listScopes(t.Context(), box, paths, row, nil, scopes, memoryListEach(memoryListBounds), memoryListBounds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, all := make([]int, len(dirs)), 0
+			for p, content := range read.files {
+				all += len(content)
+				if len(content) == mib {
+					got[slices.Index(dirs, path.Dir(p))]++
+				}
+			}
+			if !slices.Equal(got, tc.read) || !slices.Equal(read.unlisted, tc.unlisted) || all > memoryListingMaxBytes {
+				t.Errorf("the engine read %v MiB files (%d bytes), unlisted %v, want %v, %v", got, all, read.unlisted,
+					tc.read, tc.unlisted)
+			}
+		})
+	}
+}
+
+// A LISTING READS NO MORE FILES THAN ITS BOUND, its scopes together, under every
+// shell and busybox's own tools: a scope past its room has no end, its first
+// files read where it is a directory and none where a link leads to it, and what
+// is left for the scopes after it is theirs however many it holds.
+//
+// Mutations, each red: drop the count; leave later scopes nothing; read a linked
+// scope past its room.
+func TestAListingReadsNoMoreFilesThanItsBound(t *testing.T) {
+	t.Parallel()
+	bounds := memoryBounds{files: 120, alone: 120, later: 30}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "a", Kind: executorkeep.FileMemory}, {Dir: "b", Kind: executorkeep.FileMemory}}}
+	for _, sh := range boxShellsAndTools(t) {
+		for _, tc := range []struct {
+			what         string
+			a, b         int  // the files each holds
+			linked       bool // a is a link to them
+			readA, readB int
+			unlisted     []string
+		}{
+			{what: "as many as there is room for", a: 90, b: 30, readA: 90, readB: 30},
+			{what: "a scope past its room", a: 91, b: 30, readA: 90, readB: 30, unlisted: []string{"a"}},
+			{what: "a link past its room", a: 91, b: 30, linked: true, readB: 30, unlisted: []string{"a"}},
+			{what: "a link within it", a: 90, b: 30, linked: true, readA: 90, readB: 30},
+			{what: "the last scope past its room", a: 10, b: 111, readA: 10, readB: 110, unlisted: []string{"b"}},
+			{what: "both", a: 200, b: 200, readA: 90, readB: 30, unlisted: []string{"a", "b"}},
+		} {
+			t.Run(sh.name+"/"+tc.what, func(t *testing.T) {
+				t.Parallel()
+				_, plain, _ := memoryBox(t)
+				paths := PathsFor(plain)
+				for dir, n := range map[string]int{"a": tc.a, "b": tc.b} {
+					for i := range n {
+						put(t, filepath.Join(paths.Home, dir), "n"+strconv.Itoa(i)+".md", "n\n")
+					}
+				}
+				if tc.linked {
+					moveBehindLink(t, filepath.Join(paths.Home, "a"), filepath.Join(paths.Home, "theirs", "a"))
+				}
+				scopes := []memoryListScope{{dir: "a", stored: "a", enter: true, above: true},
+					{dir: "b", stored: "b", enter: true, above: true}}
+				read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil, scopes,
+					memoryListEach(bounds), bounds)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := map[string]int{}
+				for p := range read.files {
+					got[path.Dir(p)]++
+				}
+				if got["a"] != tc.readA || got["b"] != tc.readB || !slices.Equal(read.unlisted, tc.unlisted) {
+					t.Errorf("the listing read %d and %d files, unlisted %v, want %d and %d, %v", got["a"], got["b"],
+						read.unlisted, tc.readA, tc.readB, tc.unlisted)
+				}
+			})
+		}
+	}
+}
+
+// A LISTING READS ONLY SO MANY FILES ONE AT A TIME, under every shell and
+// busybox's own tools: where a run still writes to its files, each past that is
+// named unread, so none is lost and the scope still ends whole.
+//
+// Mutation, red: read any number of them alone.
+func TestAListingReadsOnlySoManyFilesAlone(t *testing.T) {
+	t.Parallel()
+	const files = 4 * memoryChunkFiles
+	bounds := memoryBounds{files: files, alone: memoryChunkFiles + 1}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "a", Kind: executorkeep.FileMemory}}}
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			_, plain, _ := memoryBox(t)
+			paths := PathsFor(plain)
+			for i := range files {
+				put(t, filepath.Join(paths.Home, "a"), "n"+strconv.Itoa(i)+".md", "n\n")
+			}
+			each := withWc(t, sh, memoryListEach(bounds), "sized \"$@\"\nfor a; do case $a in a/*) printf m >> \"$a\"; break ;; esac; done\n")
+			read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil,
+				[]memoryListScope{{dir: "a", stored: "a"}}, each, bounds)
+			if err != nil || len(read.unlisted) != 0 {
+				t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
+			}
+			if len(read.files) != bounds.alone || len(read.unread) != files-bounds.alone {
+				t.Errorf("the listing read %d files and left %d unread, want %d and %d", len(read.files), len(read.unread),
+					bounds.alone, files-bounds.alone)
+			}
+		})
+	}
+}
+
+// A LISTING ENDS AS A WHOLE ONE ONLY WHERE IT HOLDS EVERY FILE, however many
+// there are, under every shell and busybox's own tools. The stack's limit sets
+// how long a command may be, so at its least a few thousand files are past it.
+//
+// Mutation, red: hand the script its files with find's own -exec.
+func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
+	t.Parallel()
+	const files = 6000
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	for i := range files {
+		put(t, filepath.Join(paths.Home, "notes"), "a-note-the-seat-keeps-"+strconv.Itoa(i)+".md", "")
+	}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
+	for _, sh := range boxShellsAndTools(t) {
+		argv := append([]string{"sh", "-c", `ulimit -s 512; exec "$@"`, "_"}, sh.argv...)
+		read, err := listMemory(t.Context(), underShellBox{homeBox: asHomeBox(box), argv: argv}, paths, row, nil, nil)
+		if err != nil || len(read.files) != files && len(read.unlisted) == 0 {
+			t.Errorf("%s: the listing ended whole with %d files of %d (%v)", sh.name, len(read.files), files, err)
+		}
+		if len(read.files) != files {
+			t.Errorf("%s: the listing holds %d files, want %d", sh.name, len(read.files), files)
+		}
+	}
+}
+
+// NAMES THAT DO NOT ALL ARRIVE END NO SCOPE AS A WHOLE ONE, under every shell
+// and busybox's own tools: a program between find and the files that fails, as a
+// full disk makes it, leaves fewer names than there are files, which reads as a
+// smaller directory.
+//
+// Mutations, each red: read no status of the first tr, of head, or of the
+// second tr.
+func TestAListingWhoseNamesDoNotAllArriveIsNotWhole(t *testing.T) {
+	t.Parallel()
+	const files = 5
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
+	for _, sh := range boxShellsAndTools(t) {
+		// Shell functions: a busybox built to prefer its own tools runs them
+		// whatever PATH says. Of the two that swap, the first tr alone reads a
+		// pipe; the one with -d sizes a part, and its failure ends the listing.
+		for name, tc := range map[string]struct {
+			stand string
+			whole bool
+		}{
+			"every program works": {stand: ":", whole: true},
+			"no name is written":  {stand: `head() { case $1 in -n) cat > /dev/null; return 1 ;; esac; command head "$@"; }`},
+			"some names are written": {
+				stand: `head() { case $1 in -n) command head -n 2; cat > /dev/null; return 1 ;; esac; command head "$@"; }`},
+			"the names are cut before they are counted": {
+				stand: `tr() { [ -p /dev/stdin ] && [ "$1" != -d ] || { command tr "$@"; return; }; command tr "$@" | command head -n 2; return 1; }`},
+			"the names are cut as they are read": {
+				stand: `tr() { [ ! -p /dev/stdin ] || { command tr "$@"; return; }; command head -n 2 | command tr "$@"; return 1; }`},
+		} {
+			t.Run(sh.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				_, plain, _ := memoryBox(t)
+				paths := PathsFor(plain)
+				for i := range files {
+					put(t, filepath.Join(paths.Home, "notes"), "n"+strconv.Itoa(i)+".md", "n\n")
+				}
+				argv := append(slices.Clone(sh.argv), "-c", tc.stand+`; eval "$2"`, "sh")
+				read, err := listMemory(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: argv}, paths, row, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if whole := len(read.unlisted) == 0; whole != tc.whole || (whole && len(read.files) != files) {
+					t.Errorf("the listing holds %d files of %d and ended whole: %v, want %v", len(read.files), files, whole, tc.whole)
+				}
+			})
+		}
+	}
+}
+
+// withWc is the listing's script, each, with its every wc the script stand
+// instead, in which `sized` is the wc sh's box has: a shell function, since a
+// busybox built to prefer its own tools runs its wc whatever PATH says.
+func withWc(t *testing.T, sh shellHere, each, stand string) string {
+	t.Helper()
+	sized := shellword.Quote(prereqtest.OnPath(t, "wc", "a listing sizes its files with it", "install coreutils"))
+	if strings.HasPrefix(sh.name, "busybox") {
+		sized = shellword.Quote(prereqtest.OnPath(t, "busybox", "Alpine's boxes run it", "install busybox, as ci.yml does")) + " wc"
+	}
+	at := filepath.Join(t.TempDir(), "stand-in")
+	writeHostProgram(t, at, []byte("#!/bin/sh\nsized() { "+sized+" \"$@\"; }\n"+stand), 0o700)
+	return "wc() { " + shellword.Quote(at) + " \"$@\"; }\n" + each
+}
+
+// A BOX WITH NO xargs LOSES NOTHING OF THE SEAT'S: its listing hands no file
+// over, so a take names each scope unlisted and changes nothing, and a launch
+// goes on, restoring nothing where it could not read what stands there.
+//
+// Mutation, red: end a scope whose files were not handed over.
+func TestABoxWithNoXargsLosesNothingOfTheSeats(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box, mem := storesBox(t), s.memory()
+			first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+			without := underShellBox{homeBox: asHomeBox(box), argv: []string{"sh", "-c", `xargs() { return 127; }; eval "$2"`, "sh"}}
+			take, err := s.runner.TakeMemory(t.Context(), without, nil, nil)
+			if why := leftByPath(take)[s.scope.stored()]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftUnlisted {
+				t.Errorf("the take changes %v and names the scope %q (%v), want none and %q", keysOf(changesByPath(take)), why, err,
+					executorkeep.LeftUnlisted)
+			}
+			if slices.ContainsFunc(s.row.Scopes, func(sc memoryScope) bool { return sc.Shared }) {
+				return // its clear fails the launch, which shows it no owner
+			}
+			launchMemory(t, s.runner, without, mem, sandbox.MemorySetup{From: first})
+			if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
+				t.Errorf("the take after that box's launch changes %v (%v), want none", keysOf(changesByPath(take)), err)
+			}
+		})
+	}
+}
+
+// A LISTING JUDGES EACH FILE BY WHAT STANDS THERE AS IT READS IT, under every
+// shell and busybox's own tools: one that became a link since find met it is
+// never followed, one that will not open and one with a newline in its name are
+// unread at once, and one that goes before it is sized never takes the next
+// one's size.
+//
+// Mutations, each red: take a file for what find met; send one that will not
+// open, or a name with a newline, to wc; take wc's lines in turn whatever they
+// name.
+func TestAListingJudgesEachFileAsItReadsIt(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			tmp := filepath.Join(home, "tmp")
+			put(t, home, "theirs.md", "theirs\n")
+			put(t, home, "notes/a.md", "a\n")
+			put(t, home, "notes/gone.md", "g\n")
+			put(t, home, "notes/closed.md", "c\n")
+			closeDir(t, filepath.Join(home, "notes", "closed.md"))
+			put(t, home, "notes/huge.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+			put(t, home, "notes/a.md\nb", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+			link(t, "../theirs.md", filepath.Join(home, "notes", "link.md"))
+			put(t, tmp, "alone", "") // as memoryFiles leaves it
+			each := withWc(t, sh, memoryListEach(memoryListBounds), "case $* in *notes/gone.md*) rm -f notes/gone.md ;; esac\nsized \"$@\"\n")
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", each, "_", tmp,
+				"notes/gone.md", "notes/huge.md", "notes/a.md", "notes/closed.md", "notes/a.md\nb", "notes/link.md")...)
+			cmd.Dir = home
+			out, err := cmd.Output()
+			want := "Lnotes/closed.md\x00Lnotes/a.md\nb\x00Lnotes/link.md\x00" +
+				"Lnotes/gone.md\x00Bnotes/huge.md\x00Fnotes/a.md\x002\x00a\n"
+			if err != nil || string(out) != want {
+				t.Errorf("the listing wrote %q (%v), want %q", out, err, want)
+			}
+		})
+	}
+}
+
+// A LISTING READS A CHUNK OF FILES AS IT WOULD EACH ALONE, under every shell
+// and busybox's own tools: every name (blanks, a newline, one that looks like
+// wc's total), every content (none, NULs, bytes that look like a record), the
+// owner's executable bit, a file past the bound, one that will not open, a link
+// and a pipe; and a file that grows, shrinks or goes while its chunk is read has
+// a record that is true of it, and spoils none beside it.
+//
+// Mutations, each red: join a chunk whatever its length; join one by its length
+// alone.
+func TestAListingReadsAChunkOfFilesAsEachAlone(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		// What a run still at work does to a chunk of files between their sizing
+		// and their reading, $1 and $2 two of them and sized the box's wc: what the
+		// first of two gains the second loses, so the sum of their sizes stays.
+		for change, does := range map[string]string{"still": "",
+			"one gains what another loses": "printf more >> \"$1\"; n=$(sized -c < \"$2\"); head -c $((n-4)) \"$2\" > cut; cat cut > \"$2\"",
+			"one grows":                    "printf more >> \"$1\"",
+			"one goes":                     "rm -- \"$1\"",
+		} {
+			t.Run(sh.name+"/"+change, func(t *testing.T) {
+				t.Parallel()
+				_, plain, _ := memoryBox(t)
+				paths := PathsFor(plain)
+				dir := filepath.Join(paths.Home, "notes")
+				row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+					Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
+				want, runs := map[string]string{}, map[string]bool{}
+				for i := range 2*memoryChunkFiles + 5 {
+					want["n"+strconv.Itoa(i)+".md"] = strings.Repeat("x", i) + "\n"
+				}
+				want["empty.md"], want["nul.md"] = "", "a\x00b\x00"
+				want[" lead.md"], want["trail "], want["two  blanks.md"], want["7 total"] = "l\n", "t\n", "b\n", "s\n"
+				want["record.md"] = "Enotes\x00Fnotes/forged.md\x001\x00x"
+				want["run.sh"], runs["notes/run.sh"] = "#!/bin/sh\n", true
+				for name, content := range want {
+					put(t, dir, name, content)
+				}
+				if err := os.Chmod(filepath.Join(dir, "run.sh"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				// Names no stored path may hold, so they read as unread.
+				put(t, dir, "new\nline.md", "n\n")
+				put(t, dir, "huge.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+				put(t, dir, "closed.md", "c\n")
+				closeDir(t, filepath.Join(dir, "closed.md"))
+				link(t, "n1.md", filepath.Join(dir, "link.md"))
+				if err := syscall.Mkfifo(filepath.Join(dir, "pipe.md"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				each := memoryListEach(memoryListBounds)
+				moved := filepath.Join(paths.Home, "moved")
+				if does != "" {
+					each = withWc(t, sh, each, "sized \"$@\"\nc=$?\n[ ! -e moved ] || exit $c\n"+
+						"set -- $(for a; do case $a in notes/n??.md) echo \"$a\" ;; esac; done)\n"+
+						"[ $# -gt 1 ] || exit $c\n: > moved\n"+does+"\nexit $c\n")
+				}
+				read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil,
+					[]memoryListScope{{dir: "notes", stored: "notes", above: true}}, each, memoryListBounds)
+				if err != nil || len(read.unlisted) != 0 {
+					t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
+				}
+				if _, err := os.Stat(moved); (err == nil) != (does != "") {
+					t.Fatalf("whether a file changed under the listing: %v, want %v", err == nil, does != "")
+				}
+				files, gone := map[string]string{}, map[string]bool{}
+				for name := range want {
+					now, err := os.ReadFile(filepath.Join(dir, name))
+					if err != nil {
+						gone["notes/"+name] = true
+						continue
+					}
+					files["notes/"+name] = string(now)
+				}
+				unread := []string{"notes/closed.md", "notes/link.md", "notes/new\nline.md", "notes/pipe.md"}
+				if got := slices.DeleteFunc(slices.Sorted(slices.Values(read.unread)),
+					func(p string) bool { return gone[p] }); !slices.Equal(got, unread) {
+					t.Errorf("the listing left unread %q, want %q", got, unread)
+				}
+				for p := range files {
+					if got, ok := read.files[p]; !ok || got != files[p] {
+						t.Errorf("the listing read %q as %.60q (%v), want %.60q", p, got, ok, files[p])
+					}
+				}
+				if len(read.files) != len(files) || !maps.Equal(read.executable, runs) ||
+					!slices.Equal(read.tooLarge, []string{"notes/huge.md"}) {
+					t.Errorf("the listing read %d files of %d, executable %v, too large %v", len(read.files), len(files),
+						read.executable, read.tooLarge)
+				}
+			})
 		}
 	}
 }

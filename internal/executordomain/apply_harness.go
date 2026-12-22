@@ -53,12 +53,13 @@ const (
 	// putHarnessFileStatement writes one file whole.
 	putHarnessFileStatement = `
 		INSERT INTO executor_harness_files (agent_handle, harness, path, kind, format, digest, size,
-			executable, unloaded, kept_bytes, content, object, object_hash, object_size, content_key,
+			executable, unloaded, binary, kept_bytes, content, object, object_hash, object_size, content_key,
 			written_by, written_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, path) DO UPDATE SET kind = excluded.kind,
 			format = excluded.format, digest = excluded.digest, size = excluded.size,
-			executable = excluded.executable, unloaded = excluded.unloaded, kept_bytes = excluded.kept_bytes,
+			executable = excluded.executable, unloaded = excluded.unloaded, binary = excluded.binary,
+			kept_bytes = excluded.kept_bytes,
 			content = excluded.content, object = excluded.object,
 			object_hash = excluded.object_hash, object_size = excluded.object_size,
 			content_key = excluded.content_key, written_by = excluded.written_by,
@@ -248,7 +249,8 @@ func (w *harnessApply) put(f HarnessPut) error {
 		object = f.Object
 	}
 	if err := w.exec(putHarnessFileStatement, w.p.Handle, w.p.Harness, f.Path, string(f.Kind), f.Format,
-		f.Digest, f.Size, flag(f.Executable), flag(f.Unloaded), f.keptBytes(), content, object, f.ObjectHash, f.ObjectSize, f.ContentKey,
+		f.Digest, f.Size, flag(f.Executable), flag(f.Unloaded), flag(f.Binary), f.keptBytes(), content, object,
+		f.ObjectHash, f.ObjectSize, f.ContentKey,
 		w.c.record.Actor, w.c.at(), w.c.packed); err != nil {
 		return err
 	}
@@ -387,15 +389,17 @@ func (f HarnessPut) wellFormed() (int, error) {
 		return 0, invalid("file %q names format %q", f.Path, f.Format)
 	case err != nil || len(digest) != 32 || hex.EncodeToString(digest) != f.Digest:
 		return 0, invalid("file %q's digest %q is no SHA-256 in lowercase hex", f.Path, f.Digest)
-	case f.Size < 0 || f.Size > executorkeep.HarnessFileMaxBytes:
-		return 0, invalid("file %q is %d bytes, past the %d a file holds", f.Path, f.Size,
-			executorkeep.HarnessFileMaxBytes)
+	case f.Size < 0 || f.Size > f.maxBytes():
+		return 0, invalid("file %q is %d bytes, past the %d a file of its kind holds", f.Path, f.Size,
+			f.maxBytes())
+	case f.Binary && (f.Inline() || f.Format != executorkeep.WholeFile.Name()):
+		return 0, invalid("file %q is a store, which a record names in its object and keeps whole", f.Path)
 	case f.Inline() && (int64(len(f.Content)) != f.Size || !utf8.ValidString(f.Content) ||
 		executorkeep.FileDigest(f.Content) != f.Digest || encodedLen(f.Content) > HarnessInlineMaxBytes):
 		return 0, invalid("file %q's inline content is not the %d bytes of text its digest names, within "+
 			"%d encoded", f.Path, f.Size, HarnessInlineMaxBytes)
 	case !f.Inline() && (f.Content != "" || !nameable(f.Object, f.ObjectHash) || f.ObjectSize <= 0 ||
-		f.ObjectSize > executorkeep.HarnessSealedMaxBytes || f.ContentKey == "" ||
+		f.ObjectSize > f.sealedMaxBytes() || f.ContentKey == "" ||
 		len(f.ContentKey) > ContentKeyMaxBytes):
 		return 0, invalid("file %q names an object no reader can open", f.Path)
 	case len(f.Entries) == 0:
@@ -420,7 +424,27 @@ func (f HarnessPut) wellFormed() (int, error) {
 			}
 		}
 	}
+	if f.Binary && keyed > 0 {
+		return 0, invalid("file %q is a store and names %d keyed entries: a store is kept whole", f.Path, keyed)
+	}
 	return keyed, nil
+}
+
+// maxBytes is the most a file of the put's kind holds: a store's bound
+// ([executorkeep.HarnessStoresMaxBytes]), or a text file's.
+func (f HarnessPut) maxBytes() int64 {
+	if f.Binary {
+		return executorkeep.HarnessStoresMaxBytes
+	}
+	return executorkeep.HarnessFileMaxBytes
+}
+
+// sealedMaxBytes is the largest object a file of the put's kind is kept as.
+func (f HarnessPut) sealedMaxBytes() int64 {
+	if f.Binary {
+		return executorkeep.HarnessStoreSealedMaxBytes
+	}
+	return executorkeep.HarnessSealedMaxBytes
 }
 
 // keptBytes is what the file costs its set's bound ([executorkeep.KeptBytes]).

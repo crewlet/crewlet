@@ -35,6 +35,10 @@ type ThreadTraits struct {
 	// summary ([MainThreadAsk.Summary]) at every box read, whether or not it
 	// counts the thread (Reads).
 	Summaries bool
+	// Memory says the runner carries its harness's own memory, taken at every
+	// box read that is its job's last ([MemoryTaker]): no reading of the
+	// thread, but stated here so the read's asker waits for it ([afterCollect]).
+	Memory bool
 }
 
 // ThreadTraitsOf is runner's [ThreadTraits], zero for a runner that states

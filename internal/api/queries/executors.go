@@ -764,7 +764,7 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// by why (executorkeep.LeftOutReason): an apply no data node took, a
 		// box whose restore record changed, a bound. Null where it left
 		// nothing out or no take was made.
-		"memory_left_out": run.MemoryLeftOut,
+		"memory_left_out": runMemoryLeftOut(run),
 		"started_at":      isoOrEmpty(run.CreatedAt),
 		"updated_at":      isoOrEmpty(run.UpdatedAt),
 		// NEVER A HELD CALL, which its approval answers alone.

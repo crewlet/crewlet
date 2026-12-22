@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 )
 
 // A REAL MCP server, run as a REAL child process, for the ENGINE's wiring.
@@ -101,7 +102,9 @@ func TestMain(m *testing.M) {
 	if path := os.Getenv(engine.ProbeStoreEnv); path != "" {
 		os.Exit(engine.RunStoreProbe(path))
 	}
-	os.Exit(m.Run())
+	// A launch of a real runner writes the note helper into its box, which a
+	// test binary finds only where helperbuild names it.
+	os.Exit(helperbuild.WithHelpers(m.Run))
 }
 
 // runToolServer speaks newline-delimited JSON-RPC until stdin closes, or

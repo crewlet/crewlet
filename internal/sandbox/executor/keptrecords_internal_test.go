@@ -28,6 +28,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryOwnerRead":      Paths.memoryOwnerRead,
 	"memorySetupCopy":      Paths.memorySetupCopy,
 	"memorySetupRead":      Paths.memorySetupRead,
+	"memoryStoreRead":      Paths.memoryStoreRead,
 	"memoryStated":         func(p Paths) string { return p.memoryStated("x") },
 	"claudeMemoryDir":      Paths.claudeMemoryDir,
 	"sessionReportStaging": Paths.sessionReportStaging,
@@ -470,7 +471,7 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 var keptReaders = map[string]string{
 	"memorySetup":        "setupRecordRefused",
 	"Runner.priorPlaces": "setupRecordRefused",
-	"Runner.TakeMemory":  "setupRecordRefused",
+	"Runner.takeRow":     "setupRecordRefused",
 	"judgeSetup":         "readSetupFiles",
 	"keepStated":         "setupRecordRefused",
 	"listScopes":         "memoryListCommand",

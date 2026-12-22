@@ -395,8 +395,8 @@ func codexRestore(paths Paths, thread string) string {
 		"tar -xzf " + q(paths.SessionCarried()) + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		"[ -f " + q(from) + " ]",
 		"[ ! -L " + q(from) + " ]",
-		"find -H " + q(paths.CodexSessions()) + " -type f \\( -name " + q("rollout-*-"+thread+".jsonl") +
-			" -o -name " + q("rollout-*-"+thread+".jsonl.zst") + " \\) -exec rm -f {} +",
+		shellword.OverFound("find -H "+q(paths.CodexSessions())+" -type f \\( -name "+q("rollout-*-"+thread+".jsonl")+
+			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "rm -f"),
 		"mv " + q(from) + " " + q(codexRestoredRollout(paths, thread)),
 	}, " && ")
 }

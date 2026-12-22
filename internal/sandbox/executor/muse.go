@@ -420,7 +420,7 @@ func museChildUsage(paths Paths) (before, after string) {
 	q := shellword.Quote
 	lines := q(paths.MuseChildLines())
 	before = unreadRecordShell + ": > " + lines + "\n" + museOwn(paths) + museWholeBefore(paths) +
-		`if [ -n "$mu" ] || { [ -n "$x" ] && [ -d "$x/subagent" ] && ! find "$x/subagent" -type f -name session.jsonl -exec wc -l {} + > ` +
+		`if [ -n "$mu" ] || { [ -n "$x" ] && [ -d "$x/subagent" ] && ! ` + shellword.OverFound(`find "$x/subagent" -type f -name session.jsonl -print0`, `wc -l`) + ` > ` +
 		lines + " 2> /dev/null; }; then rm -f " + lines + "; fi\n"
 	after = unreadRecordShell + lostRequestShell + museOwn(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
 		`if [ -n "$x" ] && crrecords "$x/subagent"; then if ! crplain ` + lines + `; then crunread; else ` +

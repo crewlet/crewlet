@@ -362,7 +362,8 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
 		Turn: &executorkeep.TurnProvenance{Turn: turn},
 		LeftOut: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md",
-			Why: executorkeep.LeftDelivered}}}})
+			Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
+			Size: 38 << 20}}}})
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
 	if err != nil {
 		t.Fatalf("list ana's harness memory: %v", err)
@@ -371,8 +372,10 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	for _, set := range got.(queries.HarnessMemoryAnswer).Harnesses {
 		left[set.Harness] = set.LeftOut
 	}
-	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
-	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !slices.Equal(l.Files, want) {
+	size := int64(38 << 20)
+	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered},
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size}}
+	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !reflect.DeepEqual(l.Files, want) {
 		t.Errorf("claude-code's set shows %+v left out, want %v by turn %s", l, want, turn)
 	}
 	if l, listed := left["codex"]; !listed || l != nil {
@@ -481,6 +484,37 @@ func TestAnObjectBackedFileOpensFromTheStore(t *testing.T) {
 	gone := harnessFile(t, h, "claude-code", "memory/long.md")
 	if len(gone.Parts) != 0 || gone.Unreadable == "" || gone.File.Path != "memory/long.md" {
 		t.Errorf("a file whose object does not open reads %+v, want the row and why it cannot be read", gone)
+	}
+}
+
+// A STORE IS LISTED AS ONE AND NEVER OPENED AS TEXT: its row says it is binary
+// beside its size, and its own read names the turn that wrote it in one part
+// of no text, reading no object, so nothing says it is unreadable.
+//
+// Mutations, each red: leave the mark off its row, or open it as a text file.
+func TestAStoreIsListedAsOneAndNeverReadAsText(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	turn := anyTurn()
+	content := "SQLite format 3\x00" + strings.Repeat("\x01", 200)
+	object, err := h.store.PutHarnessStore(t.Context(), "ana", "codex", "state.sqlite", strings.NewReader(content),
+		int64(len(content)), executorkeep.FileDigest(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := inline("state.sqlite", executorkeep.WholeFile.Name(), content, wholeBy(turn.Turn))
+	put.Binary, put.Content, put.Object, put.ObjectHash = true, "", object.Object.Key.String(), string(object.Object.Hash)
+	put.ObjectSize, put.ContentKey = object.Object.Size, object.ContentKey
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: turn, Handle: "ana", Harness: "codex",
+		Put: []executordomain.HarnessPut{put}})
+
+	file := harnessFile(t, h, "codex", "state.sqlite")
+	if !file.File.Binary || file.File.Size != int64(len(content)) {
+		t.Errorf("the store's row is %+v, want it binary at %d bytes", file.File, len(content))
+	}
+	if len(file.Parts) != 1 || file.Parts[0].Text != "" || file.Parts[0].Turn != turn.Turn ||
+		file.Unreadable != "" || file.Whole != "" || file.Cut {
+		t.Errorf("the store reads %+v, want one part of no text naming its turn", file)
 	}
 }
 
@@ -682,6 +716,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		reflect.TypeFor[queries.HarnessTurnRead](), reflect.TypeFor[queries.HarnessAuthor](),
 		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
 		reflect.TypeFor[queries.HarnessMemoryLeftOut](), reflect.TypeFor[queries.HarnessLeftOutFile](),
+		reflect.TypeFor[queries.RunMemoryLeftOut](),
 	} {
 		for i := range typ.NumField() {
 			field := typ.Field(i)
@@ -727,6 +762,8 @@ func newContractHarness() *contractHarness {
 	skill.Kind = executorkeep.FileSkill
 	usage := file("skills/.usage.json", executorkeep.HermesSkillUsage.Name(), "{}", true, byTurn)
 	usage.Kind = executorkeep.FileSkill
+	store := file("state.sqlite", whole, "", false, byTurn)
+	store.Binary = true
 	return &contractHarness{files: map[string]executordomain.HarnessFile{
 		"skills/.usage.json":     usage,
 		"CLAUDE.md":              file("CLAUDE.md", whole, "answer in English", true, byTurn),
@@ -734,6 +771,7 @@ func newContractHarness() *contractHarness {
 		"lines.md":               file("lines.md", "line_list", "one\ntwo", true, byTurn),
 		"sealed.md":              file("sealed.md", whole, "", false, executordomain.HarnessEntry{}),
 		"skills/deploy/SKILL.md": skill,
+		"state.sqlite":           store,
 	}}
 }
 
@@ -742,7 +780,8 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code",
 		LeftOut: &executordomain.HarnessLeftOut{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
-				Why: executorkeep.LeftDelivered}}, More: 1}}}
+				Why: executorkeep.LeftDelivered}, {Path: "state.sqlite", Why: executorkeep.LeftStoreRefused,
+				Size: 1 << 20}}, More: 1}}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}

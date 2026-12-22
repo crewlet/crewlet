@@ -2435,10 +2435,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// run's own stream, as its harness keeps it): a report it never made would
 	// otherwise resume the run with an answer it already had ([Result.HoldSaid]).
 	if asker, ok := runner.(HoldAsker); ok && run.heldAnswerSaid() {
-		tries, err := asker.HoldTries(ctx, box, handle)
-		if err != nil {
+		tries, triesErr := asker.HoldTries(ctx, box, handle)
+		if triesErr != nil {
 			return Result{}, false, fmt.Errorf("sandbox: reading which notes run %s's agent was given: %w",
-				run.TurnID, err)
+				run.TurnID, triesErr)
 		}
 		result.HoldSaid = max(result.HoldSaid, tries.Given)
 	}
@@ -2495,16 +2495,22 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)
 	result.ResumedCount, result.CountAnchor, result.NextRequest = reading.Count, reading.Anchor, reading.Next
-	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
+	if err = c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
 	}
+	// ITS HARNESS'S OWN MEMORY, before its session, which it never costs
+	// ([Coordinator.memoryContext]): applied once the job is over, named left
+	// out where a stop or a cap did not end it (harnessmemory.go). A store that
+	// does not answer what it is taken by hands the read back first.
+	memory, err := c.dueMemory(ctx, run, box, runner, nil)
+	if err != nil {
+		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
+	}
+	c.takeMemory(ctx, memory, box, at.final)
 	// ITS NEWEST SUMMARY, which the take keeps beside the session (summary.go).
 	at.summary = c.foundSummary(ctx, run, runner, asked, reading.Summary)
 	spooled, kept := c.takeCapture(ctx, run, box, runner, at)
 	result.Kept = kept
-	// AND ITS HARNESS'S OWN MEMORY: applied once the job is over, named left
-	// out where a stop or a cap did not end it (harnessmemory.go).
-	c.keepMemory(ctx, run, box, runner, at.final)
 	c.keepLater(ctx, spooled)
 	// HOW THE JOB'S HARNESS ENDED, drawn by the line the take was: carried back
 	// with the result, and recorded by a collection's read whether or not the
@@ -5068,7 +5074,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 			}
 			run = collected
 		}
-		if run.Ending.Reclaim && !reclaimed && c.capturesLoss(run) {
+		if run.Ending.Reclaim && !reclaimed && (c.capturesLoss(run) || c.memoryGone(run)) {
 			// THE SESSION FIRST, as a stop's: a lost job may still be working, and
 			// nothing it does after this acts as the seat (it kept acting through
 			// its take when the reclaim was first to close it).

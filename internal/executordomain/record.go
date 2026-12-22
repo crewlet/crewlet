@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = deliveredAlsoVersion
+const RecordVersion = harnessBinaryVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -109,12 +109,13 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files is stamped at: the op's own ([harnessVersion]) or, where it writes an
-// executable or an unloaded file, that field's ([harnessExecutableVersion],
-// [harnessUnloadedVersion]). Exported for the
-// gate that writes any of them only once every node applying the log reads
-// them all (statelog.Readers), so a rolling upgrade defers none of a seat's
-// records behind one.
-const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion)
+// executable, an unloaded or a binary file or sizes one left out, that field's
+// ([harnessExecutableVersion], [harnessUnloadedVersion],
+// [harnessBinaryVersion]). Exported for the gate that writes any of them only
+// once every node applying the log reads them all (statelog.Readers), so a
+// rolling upgrade defers none of a seat's records behind one.
+const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
+	harnessBinaryVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -176,6 +177,15 @@ const harnessUnloadedVersion = 23
 // retains it: applied without them, its row would say the turn owed its head
 // writer alone, and the next turn would be told so.
 const deliveredAlsoVersion = 24
+
+// harnessBinaryVersion stamps a record writing a harness file that is a store
+// ([HarnessPut.Binary]), or naming a left-out file with its size, a text file's
+// included ([executorkeep.LeftOut.Size]), which the apply keeps on their rows.
+// An older build retains it: applied without it, its row would hold a store as
+// text, which its restore would refuse as not the content the row names and its
+// view would hand a model, or a left-out file unsized. Gated as
+// [HarnessRecordVersion] is.
+const harnessBinaryVersion = 25
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -276,6 +286,10 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "executable"}},
 	{Name: "HarnessFiles.Put.Unloaded", Since: harnessUnloadedVersion,
 		Path: []string{"mutation", "put", "unloaded"}},
+	{Name: "HarnessFiles.Put.Binary", Since: harnessBinaryVersion,
+		Path: []string{"mutation", "put", "binary"}},
+	{Name: "HarnessFiles.LeftOut.Files.Size", Since: harnessBinaryVersion,
+		Path: []string{"mutation", "left_out", "files", "size"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},

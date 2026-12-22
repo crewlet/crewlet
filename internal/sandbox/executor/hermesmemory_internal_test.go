@@ -89,7 +89,7 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 	} {
 		put(t, home, rel, content)
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestHermesNamesASkillAsItsFrontmatterDoes(t *testing.T) {
 //
 // Mutations, each red: drop Installs from Hermes's row (the installed skill is
 // taken, and the stored file under it restored); name a removed delivered
-// skill by nothing.
+// skill by nothing; keep the digest of one past what a take reads.
 func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 	t.Parallel()
 	skill := sandbox.Skill{Name: "deploy", Description: "how to deploy", Body: "Run make deploy.\n"}
@@ -189,19 +189,43 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		for p, content := range installed { // the script's copy
 			put(t, home, p, content)
 		}
-		take, err := r.TakeMemory(ctx, box, nil)
+		take, err := r.TakeMemory(ctx, box, nil, nil)
 		if err != nil || len(take.Changes) != 0 || !take.LeftOut.Empty() {
 			t.Fatalf("an untouched installed skill is taken as %v, left out %v (%v)",
 				keysOf(changesByPath(take)), take.LeftOut, err)
 		}
 		put(t, home, dir+"/SKILL.md", "rewritten by the run\n")
 		put(t, home, dir+"/notes.md", "added by the run\n")
-		take, err = r.TakeMemory(ctx, box, nil)
+		take, err = r.TakeMemory(ctx, box, nil, nil)
 		left := leftByPath(take)
 		if err != nil || len(take.Changes) != 0 || left[dir+"/SKILL.md"] != executorkeep.LeftDelivered ||
 			left[dir+"/notes.md"] != executorkeep.LeftDelivered {
 			t.Errorf("the run's edits to an installed skill are taken as %v, left out %v (%v): want both "+
 				"named delivered", keysOf(changesByPath(take)), left, err)
+		}
+	})
+	t.Run("past what a take reads", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		r, box, home := hermesMemoryBox(t)
+		paths := PathsFor(box)
+		large := sandbox.Skill{Name: "large", Description: "a long one",
+			Body: strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1)}
+		req := sandbox.RunRequest{Skills: []sandbox.Skill{large}, Memory: &sandbox.HarnessMemory{}}
+		files, err := hermesInstalls(req)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("hermesInstalls = %v, %v", keysOf(files), err)
+		}
+		if _, err = r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
+			t.Fatal(err)
+		}
+		for p, content := range files { // the script's copy
+			put(t, home, p, content)
+		}
+		take, err := r.TakeMemory(ctx, box, nil, nil)
+		if err != nil || len(take.Changes) != 0 || !take.LeftOut.Empty() {
+			t.Errorf("an untouched installed skill past a file's bound is taken as %v, left out %v (%v): want neither",
+				keysOf(changesByPath(take)), take.LeftOut, err)
 		}
 	})
 	t.Run("named like one", func(t *testing.T) {
@@ -218,7 +242,7 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 			t.Fatal(err)
 		}
 		put(t, home, "skills/mine/SKILL.md", hermesSkill(skill.Listed())) // the run removed the installed one
-		take, err := r.TakeMemory(ctx, box, nil)
+		take, err := r.TakeMemory(ctx, box, nil, nil)
 		if why := leftByPath(take)["skills/mine/SKILL.md"]; err != nil || len(take.Changes) != 0 ||
 			why != executorkeep.LeftDelivered {
 			t.Errorf("a seat skill named %s is taken as %v, left out as %q (%v): want it named delivered",
@@ -258,7 +282,7 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, home, "skills/mine/SKILL.md", hermesSkill("mine")+"learned more\n") // the run's
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +340,7 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 	if _, err = r.restoreMemory(ctx, box, paths, next, setup); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.TakeMemory(ctx, box, nil); err != nil {
+	if take, err = r.TakeMemory(ctx, box, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for p := range changesByPath(take) {
@@ -358,7 +382,7 @@ func TestASetupsExecutableFileIsKeptOnABoxsFirstLaunch(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(home, "skills/from-setup/scripts/run.sh")); err != nil || fi.Mode()&0o111 == 0 {
 		t.Errorf("the setup's script lost its mode at the first launch (%v, %v)", fi, err)
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil || leftByPath(take)[hermesSkillsDir] != "" {
 		t.Errorf("a first launch over a setup's executable file names its skills %q (%v), want nothing",
 			leftByPath(take)[hermesSkillsDir], err)
@@ -405,7 +429,7 @@ func TestASetupFileAJobChangedIsPutBackFromTheSetupsCopy(t *testing.T) {
 	if err := os.Remove(filepath.Join(home, "skills/from-setup/ref.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +448,7 @@ func TestASetupFileAJobChangedIsPutBackFromTheSetupsCopy(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(home, "skills/from-setup/scripts/run.sh")); err != nil || fi.Mode()&0o111 == 0 {
 		t.Errorf("the setup's script was put back without its mode (%v, %v)", fi, err)
 	}
-	if take, err = r.TakeMemory(ctx, box, nil); err != nil || leftByPath(take)[hermesSkillsDir] != "" {
+	if take, err = r.TakeMemory(ctx, box, nil, nil); err != nil || leftByPath(take)[hermesSkillsDir] != "" {
 		t.Errorf("a box whose setup was put back names its skills %q (%v)", leftByPath(take)[hermesSkillsDir], err)
 	}
 	// THE COPY REWRITTEN TOO vouches for nothing.
@@ -437,7 +461,7 @@ func TestASetupFileAJobChangedIsPutBackFromTheSetupsCopy(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(home, "skills/from-setup/SKILL.md")); err == nil {
 		t.Error("a setup file whose copy the box rewrote is still in the box after the clear")
 	}
-	if take, err = r.TakeMemory(ctx, box, nil); err != nil || len(take.Changes) != 0 ||
+	if take, err = r.TakeMemory(ctx, box, nil, nil); err != nil || len(take.Changes) != 0 ||
 		leftByPath(take)[hermesSkillsDir] != executorkeep.LeftSetupUnknown {
 		t.Errorf("a box whose setup is lost carried %v and named its skills %q (%v), want nothing and %q",
 			keysOf(changesByPath(take)), leftByPath(take)[hermesSkillsDir], err, executorkeep.LeftSetupUnknown)
@@ -501,7 +525,7 @@ func TestASetupsTreeIsPutBackWhateverAJobPutInItsPlace(t *testing.T) {
 			if got := treeOf(t, aside); !maps.Equal(got, before) {
 				t.Errorf("the clear changed what the job moved aside: %v, want %v", got, before)
 			}
-			if take, err := r.TakeMemory(t.Context(), box, nil); err != nil || !take.LeftOut.Empty() || len(take.Changes) != 0 {
+			if take, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil || !take.LeftOut.Empty() || len(take.Changes) != 0 {
 				t.Errorf("a take after the put-back = %+v (%v), want nothing", take, err)
 			}
 		})
@@ -542,7 +566,7 @@ func TestASetupFileStillInPlaceOutlivesItsCopy(t *testing.T) {
 			if got := treeOf(t, filepath.Join(home, "skills/from-setup")); !maps.Equal(got, want) {
 				t.Errorf("after the next clear the setup's skill is %v, want %v", got, want)
 			}
-			if take, err := r.TakeMemory(t.Context(), box, nil); err != nil || leftByPath(take)[hermesSkillsDir] != "" {
+			if take, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil || leftByPath(take)[hermesSkillsDir] != "" {
 				t.Errorf("the next take names the skills %q (%v), want nothing lost", leftByPath(take)[hermesSkillsDir], err)
 			}
 		})
@@ -573,7 +597,7 @@ func TestASetupScriptWhoseCopyLostItsBitIsNotPutBack(t *testing.T) {
 	if _, err := os.Lstat(script); err == nil {
 		t.Error("the setup's script is in the box without its executable bit")
 	}
-	if take, err := r.TakeMemory(t.Context(), box, nil); err != nil ||
+	if take, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil ||
 		leftByPath(take)[hermesSkillsDir] != executorkeep.LeftSetupUnknown {
 		t.Errorf("the take left out %+v (%v), want the skills named %q", take.LeftOut, err, executorkeep.LeftSetupUnknown)
 	}
@@ -653,7 +677,7 @@ func TestALargeSetupHidesNothingTheRunDid(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(home, "skills/stored")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	got := changesByPath(take)
 	if err != nil || len(got) != 2 || got["skills/new/SKILL.md"].Digest == "" || got["skills/stored/SKILL.md"].Digest != "" ||
 		!take.LeftOut.Empty() {
@@ -685,7 +709,7 @@ func TestAMemoryDirectoryPastAListingIsNamed(t *testing.T) {
 			os.Remove(filepath.Join(home, "memories/MEMORY.md"))); err != nil {
 			t.Fatal(err)
 		}
-		take, err := r.TakeMemory(t.Context(), box, nil)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -719,7 +743,7 @@ func TestAMemoryDirectoryPastAListingIsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 		put(t, home, "skills/new/SKILL.md", hermesSkill("new"))
-		take, err := r.TakeMemory(t.Context(), box, nil)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
 		if err != nil || len(take.Changes) != 0 || leftByPath(take)[hermesSkillsDir] != executorkeep.LeftUnlisted ||
 			len(take.LeftOut.Files) != 1 {
 			t.Errorf("the take handed back %v and left out %+v (%v), want nothing and the directory named once",
@@ -783,7 +807,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 				t.Errorf("launch %d: %s holds %q (%v), want %q", turn, rel, got, err, want)
 			}
 		}
-		got, err := r.TakeMemory(ctx, box, nil)
+		got, err := r.TakeMemory(ctx, box, nil, nil)
 		if err != nil || leftByPath(got)[hermesSkillsDir] != "" || len(got.Changes) != 0 {
 			t.Errorf("launch %d's take carried %v and named its skills %q (%v), want nothing and nothing",
 				turn, keysOf(changesByPath(got)), leftByPath(got)[hermesSkillsDir], err)
@@ -915,7 +939,7 @@ func TestAFailedReadKeepsTheSetupListingForTheJobsAfter(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(home, "memories/MEMORY.md")); string(raw) != "an earlier job's" {
 		t.Errorf("an unread launch emptied the seat's memory to %q", raw)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || len(take.Changes) != 0 || take.Launch != "" {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || len(take.Changes) != 0 || take.Launch != "" {
 		t.Errorf("an unread launch's take carried %v of record %q (%v), want nothing", keysOf(changesByPath(take)),
 			take.Launch, err)
 	}
@@ -926,7 +950,7 @@ func TestAFailedReadKeepsTheSetupListingForTheJobsAfter(t *testing.T) {
 	if _, err = r.restoreMemory(ctx, box, paths, next, setup); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil || leftByPath(take)[hermesSkillsDir] != "" {
 		t.Errorf("the next job names its skills %q (%v), want them judged by the listing", leftByPath(take)[hermesSkillsDir],
 			err)
@@ -1004,7 +1028,7 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 	}
 	put(t, home, "memories/MEMORY.md", "deploys on Thursday\n§\nstaging is eu-west-1")
 	put(t, home, "skills/new/SKILL.md", hermesSkill("new"))
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1014,6 +1038,37 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 	}
 	if why := leftByPath(take)[hermesSkillsDir]; why != executorkeep.LeftSetupUnknown {
 		t.Errorf("the skills scope is left out as %q, want %q", why, executorkeep.LeftSetupUnknown)
+	}
+}
+
+// A LINK THE BOX'S SETUP LEFT IN A SKILL'S PLACE STANDS AT EVERY LAUNCH, and
+// what it leads to with it: no digest is kept of a link, so the setup is not
+// known, the scope is left alone, and no clear takes the link for a run's.
+//
+// Mutation, red: list a setup without the link it holds.
+func TestALinkTheSetupLeftInASkillsPlaceStands(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	theirs := filepath.Join(PathsFor(box).Home, "dotfiles", "linked")
+	put(t, theirs, "SKILL.md", hermesSkill("linked"))
+	put(t, home, "skills/placed/SKILL.md", hermesSkill("placed"))
+	link(t, theirs, filepath.Join(home, "skills", "linked"))
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")}}}
+	src := sandbox.MemorySetup{Made: true}
+	for _, launch := range []string{"first", "next"} {
+		src = sandbox.MemorySetup{From: launchMemory(t, r, box, mem, src)}
+		if to, err := os.Readlink(filepath.Join(home, "skills", "linked")); err != nil || to != theirs {
+			t.Errorf("after the %s launch the setup's link leads to %q (%v), want %q", launch, to, err, theirs)
+		}
+		if readBoxFile(theirs, "SKILL.md") != hermesSkill("linked") || readBoxFile(home, "skills/placed/SKILL.md") != hermesSkill("placed") {
+			t.Errorf("the %s launch changed what the setup left", launch)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		if why := leftByPath(take)[hermesSkillsDir]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftSetupUnknown {
+			t.Errorf("the take after the %s launch changes %v and names the scope %q (%v), want none and %q", launch,
+				keysOf(changesByPath(take)), why, err, executorkeep.LeftSetupUnknown)
+		}
 	}
 }
 
@@ -1046,7 +1101,7 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 	if err = box.WriteFile(ctx, paths.memoryLaunchRecord(), []byte(forged)); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil || take.Launch == launch || take.Launch == "" {
 		t.Errorf("a take of the rewritten record hands back digest %q (%v), the launch's being %q: want another",
 			take.Launch, err, launch)
@@ -1114,7 +1169,7 @@ func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 		}
 	}
 	restored("the first launch")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

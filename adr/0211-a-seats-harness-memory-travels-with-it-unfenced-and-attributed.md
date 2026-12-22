@@ -26,7 +26,7 @@
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
   - `internal/engine.TestATurnPastThePayloadBoundIsAppliedInOneRequest`
   - `internal/engine.TestInlineFilesPastTheRequestBudgetAreSealed`
-  - `internal/engine.TestAnApplyAnOlderNodeRefusesIsNamedUnapplied`
+  - `internal/engine.TestAnApplyNobodyTookIsNamedUnapplied`
   - `internal/agent/prompts.TestEveryPromptsOutlineTilesItsText`
   - `internal/sandbox.TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain`
   - `internal/agent/builtin.TestAnAnswerNamesWhoWroteWhatItFenced`
@@ -71,6 +71,30 @@
   - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
   - `internal/sandbox/executor.TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory`
   - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
+  - `internal/sandbox/executor.TestADeclaredStoreTravelsWithItsSeatsMemory`
+  - `internal/sandbox/executor.TestAStoreATakeCannotKeepIsNamedWithItsSize`
+  - `internal/sandbox/executor.TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding`
+  - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
+  - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
+  - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
+  - `internal/executordomain.TestATakesOperationIsWhatNamesIt`
+  - `internal/engine.TestEveryReadOfABoxAppliesUnderOneOperation`
+  - `internal/sandbox.TestAReadLeavesTheRunSayingWhatCameOfItsMemory`
+  - `internal/sandbox.TestAStoreSilentToATakeHandsTheReadBackFirst`
+  - `internal/sandbox.TestAReadMadeAgainTakesNoMemoryTheFirstApplied`
+  - `internal/sandbox.TestEveryReadOfABoxHandsOnTheSameTake`
+  - `internal/sandbox.TestAnUntakenReadLosesToATakenOne`
+  - `internal/sandbox.TestAnUntakenReadLearnsOfAFinalTakeTheRowNeverHeardOf`
+  - `internal/sandbox.TestEveryEndOfAnUnreadJobNamesItsMemoryUntaken`
+  - `internal/sandbox.TestALaunchLostBeforeItsJobStartedSaysNothingOfItsMemory`
+  - `internal/engine.TestATakeThatIsNotFinalYieldsToTheFinalOne`
+  - `internal/executordomain.TestAnApplyYieldsToTheOperationItNamesOnceThatLanded`
+  - `internal/executordomain.TestATakeThatLandedSinceThePlanIsYieldedToInTheDecision`
+  - `internal/executordomain.TestWhatATurnReadIsNeverUnsaid`
+  - `internal/sandbox.TestAJobsWebUseIsKeptForTheTurnsLaterJobs`
+  - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
+  - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
+  - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -249,3 +273,137 @@ can fill any file in the home; a racer inside the box between the check and
 the write, which is that box's own compromise. Grok Build, the other runner
 that may share a home, loads no instructions below its start directory
 (2.0.15, measured), so a place below it adds nothing it loads.
+
+## Amendment: a harness's database is carried whole, rebuilt
+
+A harness that keeps what it learns in a SQLite database has no text to merge
+by entry, and leaving the database behind loses that memory at every box. So
+a store its runner's row declares is carried whole. The take never copies the
+file: it rebuilds it row by row with the job's values scrubbed out, as a
+session's store is, so neither a freed page nor a write-ahead log carries one
+out of the box.
+
+What this decision refused of an archive holds of any file kept whole, a
+store, a text file with no entries or one its format can't split: of two turns
+that ran at once and both changed it, one's change is lost. A change is held to
+the copy its launch restored. Where that was changed or deleted since, what was
+applied first stands and the later run names its own as left out
+(`changed_meanwhile`): the first run is over by then, so letting the last one
+stand would lose a change no run names. A delete stands too, a person's or
+another run's: writing the file back would undo it unsaid. A copy evicted from a
+full set reads as deleted, since the set keeps no row saying why a file went; no
+store is ever evicted. A file merged by entry keeps the entry's rule.
+
+The loss reaches past the one file where a turn's files hang together, so
+those are judged together:
+
+- **What the turn removed waits for what it changed.** A turn that moves a
+  note's text into another file and deletes the note would lose the text where
+  the other file is left out, so then every file and entry it removed stands as
+  stored and is named (`removal_held`). It does for each reason that leaves out
+  a file the turn changed (too large, no room, not text, changed meanwhile and
+  their like), never for one naming a place or what every take of a box leaves
+  out, or a seat with one could delete nothing. The cost is a note standing
+  twice, or an entry beside its reworded self, until a later turn removes it,
+  against text no copy holds. Files the turn edited still land.
+
+  A file its runner's row declares its harness's own state (Qwen Code's dream
+  state, Hermes's curator records) holds nothing when it is not kept
+  (`state_file`): its facts are no note's text. The row declares each, since
+  neither a file's format nor its harness never loading it says so: an archived
+  skill is text its harness never loads.
+
+  A skill of Hermes's own the turn edited holds too, named by its directory
+  (`delivered`): its agent edits a bundled or fetched skill in place, and no
+  take carries one. It is told by the hash Hermes keeps of what it wrote, and
+  only where that hash answers for another skill of the box, or a release that
+  hashed otherwise would hold every removal for good. A file its launch left or
+  restored there is told by the copy the launch knew instead, and named itself
+  where it differs. So one Hermes updates after the launch is named too, and
+  holds that one turn's removals: the next launch knows the new copy. One the
+  launch restored is not named for that: Hermes writes over no skill it did not
+  write itself (tools/skills_sync.py at v0.23.3, read).
+
+  A seat's skill under the name of one the launch left is not kept either
+  (`delivered`), and one restored so holds nothing until a run changes it.
+
+  These ways to lose text stay, each named by the take but the last four:
+
+  - Text cut from a note the turn kept, pasted into a file left out: the cut is
+    an edit like any other, and holding edits would throw good ones away.
+  - Text moved into a database the take refuses to rebuild (`store_refused`):
+    one refused at every take would let no note be deleted.
+  - Text moved into a file no take carries (`never_carried`): under a skill's
+    `.git`, or at a memory place the harness states, one the home would load.
+  - Text moved into a place left out whole (another working directory's memory,
+    a checkout, a shared directory whose setup is unknown), or into a file of a
+    directory not read whole (`unlisted`): one past where the listing stopped,
+    any behind a link past its share, or any where a file, a dangling link or
+    a directory the box cannot enter hides it.
+  - Text moved into a file its row declares state.
+  - Text moved into a file outside every skill that no take carries, as a
+    note's lock file (`memories/MEMORY.md.lock`).
+  - Text added to a file the launch left that was already past 1 MiB, or that
+    the launch could not read: it has no digest to tell the change by.
+  - Text added to a category's `DESCRIPTION.md` Hermes wrote after the launch:
+    it keeps no hash of one.
+  - Text added to a skill of Hermes's own it keeps no hash of, in a box that
+    cannot hash one, or where no skill of the box answers its kept hash, as
+    where the one skill fetched is the one edited. Where none answers, the log
+    says so with Hermes's release (`hermes_skill_hash_unmatched`).
+- **An index's line stands with its file.** A file whose change was left out
+  keeps the line it was stored with, never the turn's.
+- **A skill is one entry.** Where another change met any file of it, one the
+  turn left alone included, all of it stands as stored: one run's `SKILL.md`
+  beside another's script is a skill neither wrote.
+
+No other merge is the engine's to make. Merging rows needs the meaning of a
+schema its vendor changes at any release, and a wrong merge is a database the
+harness refuses to open, which loses all of it. A store neither run changed is
+never written. A store is declared by path, never told by its
+bytes, so a harness's new database is not carried before it is measured.
+
+## Amendment: a job's memory is taken once, under one operation
+
+A box can be read more than once: a read whose reply is lost, or whose node
+stops between the apply and the run's record, is made again. Under a fresh
+operation each time, the second apply would write again over what a person or
+another turn did since the first. So every read of one box derives one
+operation id, from the seat, the harness, the turn, the job's launch and what
+the read found the job in, minted at the launch's start, or past the operation
+ledger's horizon at an instant recorded before anything is taken.
+
+**No content is in the id.** A digest of what was taken would let whoever holds
+the log confirm a guessed secret offline, and two reads of one box can scrub it
+differently and are one take all the same.
+
+**What the read found is in it** (`executorkeep.TakeState`): the job over, still
+running, its box's record another launch's, or nothing taken. Only the first
+changes files, so a read that could keep nothing never spends the operation a
+later good one needs.
+
+**The run's record marks the job taken** (`memory_taken`) in the write that
+says what was left out, once an apply is on the log or there was nothing to
+apply. A later read then takes nothing, and one that took nothing cannot write
+over what the first said.
+
+**A read that could keep nothing yields to the final one on the log.** The mark
+is written after the apply, so a node that stops between the two, or a host
+slower than its asker, leaves a row that never heard of a take that landed. An
+apply that is not the final one names the final one's operation, and its
+decision publishes nothing where the ledger holds it. The other way round
+rights itself: the final take, landing last, replaces what the set names. A
+final take that found nothing changed puts nothing on the log, so what an
+untaken read named beside it stays on the set until the seat's next apply.
+
+**Every end of a job its run's record says started is read for its memory, or
+names it untaken**: a collection, a stop, a loss carried on and a loss that ends
+its run. A launch abandoned because its start could not be recorded is only
+logged, and a removed seat's runs say nothing, since its files go with it.
+
+**What a turn read is never unsaid.** The run's record keeps that a job of the
+turn read the web or an outside author, whether or not that job changed a file,
+and an apply that knows less than the set's own row leaves its marks set.
+
+What it costs: a later read that would have found more adds nothing, and what a
+process the run left behind writes after the job's last read is not kept.

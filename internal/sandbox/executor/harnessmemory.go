@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -162,6 +163,21 @@ type memoryStore struct {
 	// loaded file first ([executorkeep.FileChange], [executorkeep.LeftEvicted]).
 	Unloaded []string
 
+	// StateFiles are paths under the box's home, matched as Unloaded's are, of
+	// the harness's own state (when a dream last ran): facts, NO NOTE'S TEXT,
+	// so nothing a run removed waits for one that was not kept
+	// ([executorkeep.LeftStateFile]). Apart from Unloaded, which holds text
+	// too: an archived skill, an observation.
+	StateFiles []string
+
+	// Stores are the SQLite files a scope holds that are carried, each a glob
+	// over a stored path as Never's are over the home's, ending in an
+	// extension [storeExt] knows: DECLARED, never told by a file's bytes, so a
+	// harness's new database is not carried before it is measured. Each is
+	// rebuilt and scrubbed by the take and kept whole
+	// ([executorkeep.FileChange]'s Binary).
+	Stores []string
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
@@ -207,6 +223,11 @@ type memoryStore struct {
 	// a box of these facts: a launch then places it there whatever a run of an
 	// earlier launch, on another release, showed ([Runner.placeAlso]).
 	Ruled func(f memoryFacts) bool
+
+	// Move, where set, is where the launch has the harness keep scopes whose
+	// own directory lies outside the box's home; nil for a harness no switch we
+	// know of moves ([memoryMove]).
+	Move *memoryMove
 
 	// Announces, where set, is the stored Dir of the scope whose directory
 	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
@@ -300,9 +321,16 @@ type memoryStore struct {
 // memoryOthers names, of the files a take or a clear lists under the row's
 // root (read), those a scope holds that are not the seat's though no launch
 // left them: what the harness put there itself, which a take passes over and
-// a clear keeps.
+// a clear keeps. A take asks edited which of them the run changed.
 type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
-	seeded map[string]bool, err error)
+	seeded map[string]bool, edited memoryEdited, err error)
+
+// memoryEdited names, sorted, each skill directory, or file in none, of the
+// harness's own that the run changed and no file theirs reports changed says so
+// of: a note's text may have been moved there, so a take leaves it out by name
+// ([executorkeep.LeftDelivered]). theirs reports whether the launch or the
+// box's setup left a file, and whether the run changed it since.
+type memoryEdited func(ctx context.Context, theirs func(p string) (left, changed bool)) ([]string, error)
 
 // memoryScope is one carried directory of a runner's memory, or one file.
 type memoryScope struct {
@@ -310,6 +338,10 @@ type memoryScope struct {
 	// and where a box holds it unless the scope is placed.
 	Dir  string
 	Kind executorkeep.FileKind
+
+	// At is where a box holds the scope in Dir's place, the row's memory moved
+	// ([memoryStore.moved]); empty but there.
+	At string
 
 	// File is a scope that is the one file at Dir, never a directory: a
 	// harness's state kept beside its directories, where a directory scope
@@ -349,11 +381,13 @@ type memoryScope struct {
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
 // row's root, or why a launch neither restores nor takes it; Abs is the
-// directory as its harness names it, absolute, where known.
+// directory as its harness names it, absolute, where known, and Chosen whether
+// a setting of the person's or the box's named it, not the harness's default.
 type memoryPlace struct {
-	Dir  string
-	Left executorkeep.LeftOutReason
-	Abs  string
+	Dir    string
+	Left   executorkeep.LeftOutReason
+	Abs    string
+	Chosen bool
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
@@ -365,16 +399,22 @@ func byRealpath(key func(realpath string) (string, bool)) func(memoryFacts) (str
 	return func(f memoryFacts) (string, bool) { return key(f.Realpath) }
 }
 
+// at is the directory under Root a box holds s in, or a keyed s's keys.
+func (s memoryScope) at() string { return cmp.Or(s.At, s.Dir) }
+
 // placed reports whether a launch finds s's directory in each box.
 func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
 
 // place is where s lies in a box whose launch read facts.
 func (s memoryScope) place(f memoryFacts) memoryPlace {
+	if s.Key == nil && s.At != "" {
+		return memoryPlace{Dir: s.At, Abs: path.Join(f.Paths.Home, s.At)}
+	}
 	if s.Key == nil {
 		return s.Place(f)
 	}
 	if k, ok := s.Key(f); ok {
-		return memoryPlace{Dir: path.Join(s.Dir, k)}
+		return memoryPlace{Dir: path.Join(s.at(), k)}
 	}
 	return memoryPlace{Left: executorkeep.LeftUnkeyed}
 }
@@ -386,7 +426,7 @@ func (s memoryScope) refuses(dir string) executorkeep.LeftOutReason {
 	case dir == "" || !executorkeep.ValidHarnessPath(dir):
 		return executorkeep.LeftBadPath
 	case s.Key != nil:
-		if k := path.Base(dir); path.Dir(dir) != s.Dir || k == "." || k == ".." {
+		if k := path.Base(dir); path.Dir(dir) != s.at() || k == "." || k == ".." {
 			return executorkeep.LeftBadPath
 		}
 	case s.Refuses != nil:
@@ -416,7 +456,7 @@ func (s memoryScope) holds(rel string) bool {
 // Dir, and false for a placed scope places names no directory for.
 func (s memoryScope) inBox(places map[string]string) (string, bool) {
 	if !s.placed() {
-		return s.Dir, true
+		return s.at(), true
 	}
 	d, ok := places[s.Dir]
 	return d, ok && d != ""
@@ -426,7 +466,7 @@ func (s memoryScope) inBox(places map[string]string) (string, bool) {
 // directory named by its stored one.
 func (row memoryStore) toStored(rel string, places map[string]string) string {
 	for _, s := range row.Scopes {
-		if box, ok := s.inBox(places); ok && s.placed() && within(rel, box) {
+		if box, ok := s.inBox(places); ok && box != s.stored() && within(rel, box) {
 			return s.stored() + strings.TrimPrefix(rel, box)
 		}
 	}
@@ -437,7 +477,7 @@ func (row memoryStore) toStored(rel string, places map[string]string) string {
 // a placed scope places names no directory for.
 func (row memoryStore) toBox(rel string, places map[string]string) (string, bool) {
 	for _, s := range row.Scopes {
-		if s.placed() && within(rel, s.stored()) {
+		if (s.placed() || s.At != "") && within(rel, s.stored()) {
 			box, ok := s.inBox(places)
 			return box + strings.TrimPrefix(rel, s.stored()), ok
 		}
@@ -562,7 +602,9 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
-		Announces:   claudeAutoMemoryStored,
+		Move: &memoryMove{Name: claudeMemoryOverride, Value: claudeMovedMemory,
+			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
+		Announces: claudeAutoMemoryStored,
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -711,7 +753,9 @@ var harnessMemory = map[string]memoryStore{
 		Carried: hermesCuratorCarried(),
 		// Hermes lists no skill under .archive/ (agent/skill_utils.py:28-29 at v0.23.3).
 		Unloaded: []string{".hermes/" + hermesSkillsDir + "/.archive"},
-		Others:   hermesOthers, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
+		StateFiles: []string{".hermes/" + hermesSkillsDir + "/.curator_state",
+			".hermes/" + hermesSkillsDir + "/.curator_suppressed", ".hermes/" + hermesSkillsDir + "/.usage.json"},
+		Others: hermesOthers, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
 		Unswitched: "0.23.3's two stores and its curator are on by its own default (memory_tool.py:306-309, " +
 			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
 			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +
@@ -789,7 +833,10 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
 		Stated:      qwenStatedProjects,
 		StatedScope: qwenProjects,
-		Ruled:       qwenKeyRuled,
+		Move: &memoryMove{Name: qwenMemoryBase, Value: qwenMovedMemory,
+			Scopes: map[string]string{qwenMemoryDir + "/memories": qwenMovedMemory + "/memories",
+				qwenProjects: qwenMovedMemory + "/projects", qwenUserMeta: qwenMovedMemory + "/user-memory-meta.json"}},
+		Ruled: qwenKeyRuled,
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/meta.json":        executorkeep.QwenMemoryMeta.Name(),
@@ -815,8 +862,11 @@ var harnessMemory = map[string]memoryStore{
 		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
 		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
 		// dream, so the next reads what changed since (read, scheduleDream,
-		// prepareDreamBaseline).
+		// prepareDreamBaseline). Of two dreams at once the first applied's stands
+		// beside the later's meta.json, and the next reads some notes again.
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
+			qwenUserMeta},
+		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
 			qwenUserMeta},
 		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
@@ -1099,4 +1149,9 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 		}
 	}
 	return memoryScope{}, false
+}
+
+// scopeOfHome is [memoryStore.scopeOf] of rel, a path under the box's home.
+func (row memoryStore) scopeOfHome(paths Paths, rel string) (memoryScope, bool) {
+	return row.scopeOf(paths, strings.TrimPrefix(path.Join(paths.Home, rel), row.Root(paths)+"/"))
 }

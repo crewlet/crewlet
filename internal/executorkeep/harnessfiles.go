@@ -62,6 +62,36 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	return "", false
 }
 
+// SkillFilesBeside is each file of given, what a turn's box was given by path
+// and digest, in a skill changes changes and that changes does not name: with
+// changes, all the turn knew of those skills, so an apply judges each whole. Nil
+// where changes changes no file of a skill's, and else never nil, though none is
+// beside them: an apply reads nil as a build that does not say.
+func SkillFilesBeside(given map[string]string, changes []FileChange) map[string]string {
+	changed := map[string]bool{}
+	for _, c := range changes {
+		changed[c.Path] = true
+	}
+	holds := func(p string) bool { _, ok := given[p]; return ok || changed[p] }
+	var out map[string]string
+	skills := map[string]bool{}
+	for _, c := range changes {
+		if c.Kind != FileSkill {
+			continue
+		}
+		out = map[string]string{}
+		if dir, ok := SkillDir(c.Path, holds); ok {
+			skills[dir] = true
+		}
+	}
+	for p, digest := range given {
+		if dir, ok := SkillDir(p, holds); ok && skills[dir] && !changed[p] {
+			out[p] = digest
+		}
+	}
+	return out
+}
+
 // THE BOUNDS ON A SEAT'S HARNESS FILES, declared here because the sandbox
 // captures to them and the log's writer leaves out what is past them (package
 // doc, "A seat's harness files"). P2's measured loaders re-check each figure.
@@ -138,6 +168,22 @@ const (
 // [HarnessFileMaxBytes] sealed under a keyring key of the longest id a sealed
 // stream can name.
 var HarnessSealedMaxBytes = secrets.SealedStreamSize(HarnessFileMaxBytes,
+	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
+
+// HarnessStoresMaxBytes bounds the stores a set keeps, together, each as big
+// as its file ([FileChange]'s Binary): 128 MiB, what the collector's grace
+// leaves beside the text a write uploads (executordomain's
+// HarnessWriteSealedMaxBytes, about 150 MiB at the store's pacing floor),
+// rounded down to a power of two, as a capture uploads each store once and
+// every plan reuses it. It holds Codex's memories_v2_1.sqlite at its
+// 4,096-row clamp (about 38 MB) and its state_5 at about 1.75 KB a thread.
+// The take holds the copies in one take's room, so a set at it is kept where
+// it packs past 1.36 times.
+const HarnessStoresMaxBytes = 128 << 20
+
+// HarnessStoreSealedMaxBytes is the largest object a store is kept as:
+// [HarnessStoresMaxBytes] sealed under the longest key id.
+var HarnessStoreSealedMaxBytes = secrets.SealedStreamSize(HarnessStoresMaxBytes,
 	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
 
 // ValidHarness reports whether name is a harness's name as a seat's files are
@@ -219,6 +265,13 @@ type FileChange struct {
 	Captured   *string
 	Object     *SealedObject
 	Unloaded   bool
+	// Binary is a store its harness's row declares, a SQLite file kept whole:
+	// never inline, merged or handed to a model, always in its Object, sealed
+	// by the node that took it ([HarnessStoresMaxBytes]).
+	Binary bool `json:",omitempty"`
+	// StateFile is a file its harness's row declares its own state, holding
+	// facts and no note's text: one not kept is [LeftStateFile].
+	StateFile bool `json:",omitempty"`
 }
 
 // Removed reports a change that removed its file.
@@ -359,7 +412,9 @@ const (
 	// LeftDelivered is a file the harness wrote at a path its launch
 	// delivered (a tool skill, a setup file, a file the engine keeps in
 	// the home), or under a delivered skill's name: a seat may not shadow
-	// what a person wrote around the gate that keeps it theirs.
+	// what a person wrote around the gate that keeps it theirs. So is a
+	// skill of the harness's own the run changed, named by its directory, or
+	// by the file where the launch left or restored that.
 	LeftDelivered LeftOutReason = "delivered"
 
 	// LeftUnbased is a file of a box whose record of what its launch gave it
@@ -399,6 +454,7 @@ const (
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
+	// One a run made a link into a checkout, or around one, is not taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
 
 	// LeftNeverCarried is a path inside an entry the take carries (a skill's
@@ -412,12 +468,13 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
-	// LeftUnlisted is a memory directory, or a skill in one, a listing of the
-	// box did not read whole: it holds more than a listing reads, the box
-	// cannot enter it, a link or a file stands where it was, or one of those
-	// hides it from above. At a launch it is neither restored nor taken. At a
-	// take the files the listing did reach are taken, none of a skill or of a
-	// directory past the bound behind a link, and no file is read as deleted.
+	// LeftUnlisted is a memory directory a listing of the box did not read
+	// whole: it holds more than its share of what a listing reads, the box
+	// cannot enter it or did not hand over each of its files, a link or a file
+	// stands where it was, or one of those hides it from above. At a launch it
+	// is neither restored nor taken. At a take the files the listing did reach
+	// are taken, none of a directory past its share behind a link, and no file
+	// is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside
@@ -426,11 +483,11 @@ const (
 	// not name. It is neither restored nor taken, and the stored copy stands.
 	LeftOutsideHome LeftOutReason = "outside_home"
 
-	// LeftHoldsHarnessFiles is a memory directory a person's setting put at
-	// or around the harness's other files (the home, its configuration
-	// directory, its sessions, credentials or settings, or another scope the
-	// seat carries): carrying it would carry them, so it is neither restored
-	// nor taken.
+	// LeftHoldsHarnessFiles is a memory directory a person's setting, or a
+	// link a run left in its place, put at or around the harness's other files
+	// (the home, its configuration directory, its sessions, credentials or
+	// settings, or another scope the seat carries): carrying it would carry
+	// them, so it is neither restored nor taken.
 	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
 
 	// LeftPlaceUnchecked is a memory directory its harness did not say where
@@ -439,6 +496,7 @@ const (
 	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
 
 	// LeftPlaceUnusable is a memory directory a launch could not use: one
+	// standing in a directory that really lies outside the box's home, one
 	// reached through a link or below a file, or one it could not empty or
 	// make. Where it is the place the box's harness last said it kept
 	// the memory, the memory is restored where the launch places it alone;
@@ -456,13 +514,108 @@ const (
 	// cannot be told from the box's own by when they changed, so none is
 	// taken.
 	LeftPlaceUntimed LeftOutReason = "place_untimed"
+
+	// LeftStoreRefused is a store its harness's row declares that the take's
+	// rebuild refused (one the driver cannot read, a virtual table, a value
+	// the scrub cannot fit) or that has no room to rebuild or keep: no
+	// unscrubbed byte of it is kept, and the stored copy stands.
+	LeftStoreRefused LeftOutReason = "store_refused"
+
+	// LeftNotRestored is a store the launch could not write into the box as
+	// its object holds it: the harness ran without it, so what the box holds
+	// there is not the seat's to take, and the stored copy stands.
+	LeftNotRestored LeftOutReason = "not_restored"
+
+	// LeftChangedMeanwhile is a file kept whole, a store or a text file, that
+	// the turn changed or removed and another turn or a person had changed or
+	// deleted since its box was given it: what was applied first stands, a
+	// delete too, and this change is named ([ChangedMeanwhile]).
+	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
+
+	// LeftRemovalHeld is a file the turn removed, or one it took entries out
+	// of, while a file it changed was not kept: what it took out may stand in
+	// that change alone, so the stored copy keeps it ([LeftOutReason.HoldsRemovals]).
+	LeftRemovalHeld LeftOutReason = "removal_held"
+
+	// LeftStateFile is a file of its harness's own state (when a dream last
+	// ran), no note's text in it ([FileChange]'s StateFile), whose change was
+	// not kept, whatever for: the stored copy stands, and nothing the turn
+	// removed waits for it.
+	LeftStateFile LeftOutReason = "state_file"
+
+	// LeftUntaken is a memory directory no read took anything of: the take
+	// failed or ran out of its time, what to scrub it of was not known, or the
+	// box or its record of its launch was gone. So is what the seat held at a
+	// link the run made below a memory directory, or the skill it lies in, which
+	// no take follows. What the run changed there is not known, and the stored
+	// copy stands.
+	LeftUntaken LeftOutReason = "untaken"
 )
+
+// leftOutHolds answers, for each reason, whether a file left out for it is one
+// the turn changed whose new content is kept nowhere: the turn may have moved
+// another file's text into it, so what the turn removed stands as stored. A
+// reason naming a place, or what a take of the same box names each time, holds
+// nothing: a seat with one would never delete a note.
+var leftOutHolds = map[LeftOutReason]bool{
+	LeftTooLarge:         true,
+	LeftNotText:          true,
+	LeftBadPath:          true,
+	LeftOverSet:          true,
+	LeftNoRoom:           true,
+	LeftDelivered:        true,
+	LeftHeldBySeat:       true,
+	LeftChangedMeanwhile: true,
+
+	// Of these no change of the take lands, a removal included.
+	LeftUnbased:        true,
+	LeftUnapplied:      true,
+	LeftReadersUnknown: true,
+	LeftStillRunning:   true,
+	LeftUntaken:        true, // not read: a file it changed may lie there
+
+	LeftEvicted:           false, // the writer's own, for the set's room
+	LeftRemovalHeld:       false, // what holding leaves
+	LeftStateFile:         false, // no note's text could have moved into it
+	LeftNeverCarried:      false, // in the box at every take
+	LeftStoreRefused:      false, // refused at every take, and never restored
+	LeftNotRestored:       false, // the stored copy, which the run never saw
+	LeftUnkeyed:           false,
+	LeftOtherKey:          false,
+	LeftInCheckout:        false,
+	LeftSetupUnknown:      false,
+	LeftUnlisted:          false,
+	LeftOutsideHome:       false,
+	LeftHoldsHarnessFiles: false,
+	LeftPlaceUnchecked:    false,
+	LeftPlaceUnusable:     false,
+	LeftPlaceUntimed:      false,
+}
+
+// LeftFor is why c, not kept for why, is named: a state file for being one,
+// whatever for, since nothing the turn removed waits for it.
+func (c FileChange) LeftFor(why LeftOutReason) LeftOutReason {
+	if c.StateFile {
+		return LeftStateFile
+	}
+	return why
+}
+
+// HoldsRemovals reports whether a turn that left a file out for r keeps, as
+// stored, every file and entry it removed. A newer build's reason does: a
+// removal held is said and made again, and lost text is neither.
+func (r LeftOutReason) HoldsRemovals() bool {
+	holds, known := leftOutHolds[r]
+	return holds || !known
+}
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
-	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed}
+	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
+	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
+	LeftUntaken}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -472,6 +625,15 @@ func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) 
 type LeftOut struct {
 	Path string        `json:"path" untrusted:"name"`
 	Why  LeftOutReason `json:"why"`
+
+	// Size is how big what was not kept is, by why: a store's own bytes in its
+	// box with its write-ahead log's ([LeftStoreRefused], [LeftStillRunning]);
+	// its stored copy's ([LeftNotRestored]); its rebuilt copy's for every other
+	// reason. Two size more than a store: [LeftChangedMeanwhile] a text file
+	// too, the turn's copy, or for a removal the copy that stands; and
+	// [LeftOtherKey] its directory, the space all in it takes on the box's
+	// disk. 0 is one not sized, or a file the run emptied.
+	Size int64 `json:"size,omitempty"`
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
@@ -483,15 +645,28 @@ type LeftOuts struct {
 	More  int       `json:"more"`
 }
 
-// Add names one more file left out, or counts it past the bound; a path
-// that is no path is named by as much of it as is one.
-func (l *LeftOuts) Add(p string, why LeftOutReason) {
+// Add names one more file left out, or counts it past the bound, where the
+// first whose reason holds the turn's removals is named in another's place, so
+// a reader of the named ones alone knows they are held. A path that is no path
+// is named by as much of it as is one.
+func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why: why}) }
+
+// AddSized names p left out for why, of size bytes, 0 for not sized ([LeftOut.Size]).
+func (l *LeftOuts) AddSized(p string, why LeftOutReason, size int64) {
+	l.add(LeftOut{Path: p, Why: why, Size: size})
+}
+
+func (l *LeftOuts) add(f LeftOut) {
+	f.Path = textcut.Bytes(strings.ToValidUTF8(f.Path, "�"), HarnessPathMaxBytes)
 	if len(l.Files) >= LeftOutNamedMax {
 		l.More++
+		if f.Why.HoldsRemovals() && !l.HoldRemovals() {
+			l.Files = slices.Clone(l.Files) // a copy of l shares the array
+			l.Files[len(l.Files)-1] = f
+		}
 		return
 	}
-	shown := textcut.Bytes(strings.ToValidUTF8(p, "�"), HarnessPathMaxBytes)
-	l.Files = append(l.Files, LeftOut{Path: shown, Why: why})
+	l.Files = append(l.Files, f)
 }
 
 // Count counts n more files left out unnamed, which a reason's own bound
@@ -501,11 +676,17 @@ func (l *LeftOuts) Count(n int) { l.More += n }
 // Join names every file other names, after l's, as [LeftOuts.Add] would.
 func (l *LeftOuts) Join(other LeftOuts) {
 	for _, f := range other.Files {
-		l.Add(f.Path, f.Why)
+		l.add(f)
 	}
 	if other.More > 0 {
 		l.More += other.More
 	}
+}
+
+// HoldRemovals reports whether any file named holds the turn's removals
+// ([LeftOutReason.HoldsRemovals]).
+func (l LeftOuts) HoldRemovals() bool {
+	return slices.ContainsFunc(l.Files, func(f LeftOut) bool { return f.Why.HoldsRemovals() })
 }
 
 // Empty reports an apply that left nothing out.
@@ -517,12 +698,40 @@ func (l LeftOuts) Within() bool {
 		return false
 	}
 	for _, f := range l.Files {
-		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" {
+		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" || f.Size < 0 {
 			return false
 		}
 	}
 	return true
 }
+
+// TakeState is what a take of a seat's harness memory found its job in: part
+// of the take's operation id (executordomain.HarnessApplyOpID), so a read that
+// could keep no file never spends the id of a later one that can.
+type TakeState string
+
+const (
+	// TakeFinal is a take of a job that is over, from a box holding the record
+	// its launch wrote: the only one that changes files.
+	TakeFinal TakeState = "final"
+
+	// TakeStillRunning is a take whose harness outlived its stop
+	// ([LeftStillRunning]).
+	TakeStillRunning TakeState = "still_running"
+
+	// TakeUnbased is a take whose box holds another record than its launch
+	// wrote ([LeftUnbased]), whether or not its job is over.
+	TakeUnbased TakeState = "unbased"
+
+	// TakeUntaken is a take that read nothing ([LeftUntaken]).
+	TakeUntaken TakeState = "untaken"
+)
+
+// TakeStates are the four.
+var TakeStates = []TakeState{TakeFinal, TakeStillRunning, TakeUnbased, TakeUntaken}
+
+// Valid is whether s is one of this build's states.
+func (s TakeState) Valid() bool { return slices.Contains(TakeStates, s) }
 
 // KeptBytes is what a file costs its set's bound ([HarnessSetMaxBytes]): its
 // content as a record encodes it where kept inline (escaping grows text up to

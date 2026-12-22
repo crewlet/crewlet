@@ -1171,10 +1171,11 @@ const (
 // link or contents hold one of secrets (each at least eight bytes; a value of
 // several lines by each line of eight or more) removed, each said relative to
 // the home ("(a name in it)" where its name holds one), and the bytes of the
-// regular files that stay. The values ride a quoted here-document into the
-// box's state directory, never its home, and are removed after. The scan is
-// hygiene, not a boundary: the box's own code wrote the home and may hide a
-// value in any encoding it likes.
+// regular files that stay. It covers every file of the home whatever their
+// number, and fails where it cannot ([shellword.OverFound]). The values ride a
+// quoted here-document into the box's state directory, never its home, and are
+// removed after. The scan is hygiene, not a boundary: the box's own code wrote
+// the home and may hide a value in any encoding it likes.
 func kubeKeepScan(secrets []string) (string, error) {
 	var patterns []string
 	for _, s := range secrets {
@@ -1203,26 +1204,26 @@ func kubeKeepScan(secrets []string) (string, error) {
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
 		// contents. grep's status 2 (unreadable) removes too.
-		b.WriteString(`find "$H" -depth ! -path "$H" -exec sh -c '
+		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '
 P=$1; H=$2; shift 2
+gone() { rm -rf "$1" && printf "removed %s\n" "$2" || exit 1; }
 for f; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
   if printf "%s\n" "$n" | grep -qF -f "$P"; then
-    rm -rf "$f" && printf "removed %s\n" "${r:+$r/}(a name in it)"; continue
+    gone "$f" "${r:+$r/}(a name in it)"; continue
   fi
   if [ -L "$f" ]; then
-    ls -ld "$f" | grep -qF -f "$P" && rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; continue
+    if ls -ld "$f" | grep -qF -f "$P"; then gone "$f" "${f#"$H"/}"; fi; continue
   fi
   [ -f "$f" ] || continue
   grep -qF -f "$P" "$f" 2> /dev/null; s=$?
-  if [ "$s" -ne 1 ]; then rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; fi
-done' sh "$P" "$H" {} + || exit 1
-`)
+  if [ "$s" -ne 1 ]; then gone "$f" "${f#"$H"/}"; fi
+done' sh "$P" "$H"`) + " || exit 1\n")
 	}
 	// POSIX ls -n's fifth field is a file's size: no du or stat in the image.
-	b.WriteString(`find "$H" -type f -exec ls -ln {} + | awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'
-`)
+	b.WriteString(shellword.OverFoundInto(`find "$H" -type f -print0`, `ls -ln`,
+		`awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'`) + " || exit 1\n")
 	return b.String(), nil
 }
 

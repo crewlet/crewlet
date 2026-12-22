@@ -15,6 +15,9 @@
 //     CLI's refusal, on the engine host (its profile's `deny_reasons`) and in a
 //     box (internal/sandbox/executor).
 //
+// [OverFound] is the one way such a command runs a program over the files a
+// find names, whatever their number.
+//
 // The suite's stand-ins and scripts quote through it too, so a test writes a
 // word as the engine does.
 //

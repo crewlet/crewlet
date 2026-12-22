@@ -417,7 +417,7 @@ func qwenUnkeyedLaunch(t *testing.T, box sandbox.Sandbox, paths Paths) ([]os.Dir
 	}
 	projects, _ := os.ReadDir(filepath.Join(paths.Home, qwenProjects))
 	user, err := os.ReadFile(filepath.Join(paths.QwenMemoryDir(), "memories", "MEMORY.md"))
-	take, takeErr := r.TakeMemory(ctx, box, nil)
+	take, takeErr := r.TakeMemory(ctx, box, nil, nil)
 	if takeErr != nil {
 		t.Fatal(takeErr)
 	}
@@ -567,7 +567,7 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 					}
 				}
 				put(t, paths.Home, qwenProjects+"/"+key+"/memory/"+run.note, run.note+" on "+run.release+"\n")
-				take, err := r.TakeMemory(ctx, box, nil)
+				take, err := r.TakeMemory(ctx, box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -622,7 +622,7 @@ func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req s
 // Mutations, each red: drop the row's Stated; restore a keyed scope at both
 // places; refuse two one rule singles out, or take one of two rules both name;
 // judge the stated place under the home; name the launch's own as another key;
-// count the restore as the run's write; pass a linked place over in silence.
+// count the restore as the run's write; pass over a linked place; count a stray.
 func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -637,6 +637,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 		held bool
 		// linked is a row whose run left that directory a link: refused as a place.
 		linked bool
+		// stray is a row whose second directory is a link no rule names.
+		stray bool
 	}{
 		{name: "unreadable version", printed: "qwen code",
 			dirs: func(_, h string) []string { return []string{h} }},
@@ -652,6 +654,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			dirs: func(string, string) []string { return []string{"-elsewhere"} }},
 		{name: "two, one by a measured rule", printed: "qwen code",
 			dirs: func(s, _ string) []string { return []string{s, "-elsewhere"} }},
+		{name: "one, beside a stray link", printed: qwenKeyUnread, stray: true,
+			dirs: func(string, string) []string { return []string{"-elsewhere", "-a-stray"} }},
 		{name: "two, neither by a measured rule", printed: qwenKeyUnread, ambiguous: true,
 			dirs: func(string, string) []string { return []string{"-elsewhere", "-yet-elsewhere"} }},
 		{name: "two, each by a measured rule", printed: "qwen code", ambiguous: true,
@@ -683,7 +687,10 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			if tc.linked {
 				moveBehindLink(t, filepath.Join(paths.Home, qwenProjects, dirs[0]), target)
 			}
-			take, err := r.TakeMemory(ctx, box, nil)
+			if tc.stray {
+				moveBehindLink(t, filepath.Join(paths.Home, qwenProjects, dirs[1]), target)
+			}
+			take, err := r.TakeMemory(ctx, box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -717,6 +724,11 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 					t.Errorf("the take changes %v and leaves out %v: want nothing taken, %v left out", keysOf(changes),
 						left, want)
 				}
+				for _, f := range take.LeftOut.Files {
+					if (f.Size > 0) != (f.Why == executorkeep.LeftOtherKey) {
+						t.Errorf("%s (%s) is sized %d: want another key's directory sized, and it alone", f.Path, f.Why, f.Size)
+					}
+				}
 				return
 			}
 			c := changes[stored+"first.md"]
@@ -748,7 +760,7 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 				}
 			}
 			put(t, paths.Home, qwenProjects+"/"+dirs[0]+"/memory/second.md", "and then\n")
-			if take, err = r.TakeMemory(ctx, box, nil); err != nil {
+			if take, err = r.TakeMemory(ctx, box, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if changes = changesByPath(take); len(changes) != 1 || changes[stored+"second.md"].Captured == nil ||
@@ -845,7 +857,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			"  \"lastExtractionAt\": \"2026-12-21T09:00:00.000Z\"\n}\n")
 		put(t, paths.Home, qwenProjects+"/"+dir+"/dream-baseline.json", "{}")
 		put(t, paths.Home, qwenProjects+"/"+dir+"/undeclared.json", "{}")
-		take, err := r.TakeMemory(ctx, box, nil)
+		take, err := r.TakeMemory(ctx, box, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -855,7 +867,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			changed = []string{token + "/dream-baseline.json", token + "/memory/first.md", token + "/meta.json"}
 			left = map[string]executorkeep.LeftOutReason{token + "/undeclared.json": executorkeep.LeftNeverCarried}
 			if rec.Places[qwenProjects] != "" { // else the launch restored nothing the run could change
-				left[token+"/meta.json"] = executorkeep.LeftHeldBySeat
+				left[token+"/meta.json"] = executorkeep.LeftStateFile // held by the seat, and no note's text
 			}
 			kept = filepath.Join(paths.Home, qwenProjects, dir)
 		}
@@ -952,7 +964,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 		if tc.untimed {
 			in = stateless
 		}
-		take, err := r.TakeMemory(ctx, in, nil)
+		take, err := r.TakeMemory(ctx, in, nil, nil)
 		must(err)
 		var want []string
 		switch {
@@ -1004,7 +1016,7 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 		{Path: token + "/memory/deploys.md", Content: "Fridays\n"}}}}
 	takes := func(name string, want map[string]executorkeep.LeftOutReason) {
 		t.Helper()
-		take, err := r.TakeMemory(t.Context(), box, nil)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1105,7 +1117,7 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 	put(t, paths.Home, qwenSkillsDir+"/crewlet-probe/SKILL.md", "no frontmatter\n")
 	put(t, paths.Home, qwenSkillsDir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
 	put(t, paths.QwenSkills(), "crewlet-probe/SKILL.md", "---\nname: crewlet-probe\ndescription: the run's\n---\nx\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1177,7 +1189,7 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 	put(t, paths.Home, rel+"/extract-cursor.json", `{"sessionId":"s","offset":9}`)
 	put(t, paths.Home, rel+"/consolidation.lock", "4242\n")
 	put(t, paths.Home, qwenMemoryDir+"/user-memory-consolidation.lock", "4242\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -1189,9 +1201,9 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 		switch {
 		case !ok || c.Captured == nil || *c.Captured != want[0]:
 			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want[0])
-		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || c.Format != want[1]:
-			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its keyed base, unloaded, %s",
-				p, c.Base, c.Unloaded, c.Format, want[1])
+		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || !c.StateFile || c.Format != want[1]:
+			t.Errorf("%s comes back with base %v, unloaded %v, state %v, format %q: want its keyed base, unloaded, "+
+				"state, %s", p, c.Base, c.Unloaded, c.StateFile, c.Format, want[1])
 		}
 	}
 	if len(changes) != 3 {

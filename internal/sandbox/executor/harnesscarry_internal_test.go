@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -107,7 +108,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if raw, _ := os.ReadFile(filepath.Join(dir, "build.md")); string(raw) != "make build\n" {
 		t.Errorf("build.md restored as %q", raw)
 	}
-	untouched, err := r.TakeMemory(ctx, box, nil)
+	untouched, err := r.TakeMemory(ctx, box, nil, nil)
 	switch {
 	case err != nil:
 		t.Fatalf("TakeMemory: %v", err)
@@ -126,7 +127,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if err = os.Symlink("/etc/passwd", filepath.Join(dir, "link.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(ctx, box, []string{secret})
+	take, err := r.TakeMemory(ctx, box, []string{secret}, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -188,11 +189,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
 		t.Errorf("the restore wrote over a file the launch delivered: %q", raw)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || !take.Empty() {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || !take.Empty() {
 		t.Fatalf("a take of an untouched box with a delivered file = %+v, %v", take, err)
 	}
 	put(t, dir, "delivered.md", "rewritten by the run\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +216,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
 		t.Errorf("a launch carrying no memory emptied the scope: %v", err)
 	}
-	if take, err := r2.TakeMemory(ctx, box2, nil); err != nil || take.Launch != "" || !take.Empty() {
+	if take, err := r2.TakeMemory(ctx, box2, nil, nil); err != nil || take.Launch != "" || !take.Empty() {
 		t.Errorf("a take after a launch carrying no memory = %+v, %v", take, err)
 	}
 }
@@ -241,13 +242,13 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || take.Web {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || take.Web {
 		t.Fatalf("a run that called no web tool is flagged web: %+v, %v", take, err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"tool_use","id":"t1","name":"WebFetch","input":{}}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || !take.Web {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || !take.Web {
 		t.Fatalf("a run that called WebFetch is not flagged web: %+v, %v", take, err)
 	}
 }
@@ -294,7 +295,7 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil)
+	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -368,7 +369,7 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 			}
 			taken := func(box sandbox.Sandbox) map[string]executorkeep.FileChange {
 				t.Helper()
-				take, err := r.TakeMemory(t.Context(), box, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -410,6 +411,14 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 				t.Errorf("a take of an untouched box hands back %v", keysOf(got))
 			}
 			mode(root, script, 0o600)
+			// THE SKILL'S OTHER FILE IS NAMED BESIDE THE ONE CHANGED, by the digest
+			// its launch restored, so the apply judges the skill whole. Mutation:
+			// name none.
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			if want := map[string]string{page: executorkeep.FileDigest(mem.Files[0].Content)}; err != nil ||
+				!maps.Equal(take.Beside, want) {
+				t.Errorf("the take names %v beside the script (%v), want %v", take.Beside, err, want)
+			}
 			mode(root, page, 0o700)
 			got = taken(box)
 			if c := got[script]; c.Captured == nil || c.Executable || c.Base == nil || !c.Base.Executable {
@@ -447,7 +456,7 @@ func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("the files read %v, want %v", got, want)
 	}
-	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Qodd\x00" + record("F", "after.md", "a")))
+	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Zodd\x00" + record("F", "after.md", "a")))
 	if rec, err := nextListingRecord(r); err != nil || rec.kind != 'F' || !rec.executable || rec.content != "echo\n" {
 		t.Errorf("an X record read as %+v (%v), want an executable file", rec, err)
 	}
@@ -640,7 +649,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 				}
 				lockedDir(t, paths.Home, rel+"/locked")
 			}
-			take, err := r.TakeMemory(ctx, box, nil)
+			take, err := r.TakeMemory(ctx, box, nil, nil)
 			switch {
 			case err != nil:
 				t.Errorf("the take failed: %v", err)
@@ -664,7 +673,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 			if readBoxFile(dir, "a.md") != "a\n" {
 				t.Errorf("the launch did not restore the seat's memory")
 			}
-			if _, err := r.TakeMemory(ctx, box, nil); err != nil {
+			if _, err := r.TakeMemory(ctx, box, nil, nil); err != nil {
 				t.Errorf("the take after the launch failed: %v", err)
 			}
 		})
@@ -690,7 +699,7 @@ func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
 	}
 	lockedDir(t, paths.Home, rel+"/locked")
 	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}
@@ -775,7 +784,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 		string(got) != "A-RUNS-DIRECTORY\n" {
 		t.Errorf("the directory at the file scope's path holds %q (%v): the clear emptied it", got, err)
 	}
-	take, err := r.TakeMemory(ctx, dirBox, nil)
+	take, err := r.TakeMemory(ctx, dirBox, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,11 +822,143 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if err = os.Symlink(target, at); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.TakeMemory(ctx, linkBox, nil); err != nil {
+	if take, err = r.TakeMemory(ctx, linkBox, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
+	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftStateFile || len(take.Changes) != 0 {
 		t.Errorf("a take of a link the run left at the file scope names it %q and changes %v, want %q and none",
+			why, keysOf(changesByPath(take)), executorkeep.LeftStateFile)
+	}
+
+	// The same link where the row declares no state file: named for being one.
+	_, plainBox, _ := memoryBox(t)
+	plainPaths := PathsFor(plainBox)
+	if _, err = r.restoreRow(ctx, plainBox, plainPaths, sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}},
+		noSetup, row); err != nil {
+		t.Fatal(err)
+	}
+	put(t, plainPaths.Home, "target.json", "THE-TARGET\n")
+	at = filepath.Join(plainPaths.Home, "state/link.json")
+	if err = os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(filepath.Join(plainPaths.Home, "target.json"), at); err != nil {
+		t.Fatal(err)
+	}
+	if take, err = r.takeRow(ctx, plainBox, nil, nil, row); err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)["state/link.json"]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
+		t.Errorf("a take of a link at a file scope of no state file names it %q and changes %v, want %q and none",
 			why, keysOf(changesByPath(take)), executorkeep.LeftBadPath)
+	}
+}
+
+// A TAKE CARRIES NO MORE THAN A SET MAY HOLD, WHAT ITS HARNESS LOADS FIRST: in
+// path order alone an archived note would take the room of the index the
+// harness reads. What is past the text's bytes or the files is named over_set
+// and carried nowhere; a store's bytes count against its own bound alone, and a
+// removal, which frees room, against none.
+//
+// Mutations, each red: rank by path alone; count a store's bytes with the
+// text's; count a removal; name what is beside the changes before the bound;
+// leave the bound out of the take.
+func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
+	t.Parallel()
+	of := func(p string, size int64, with func(*executorkeep.FileChange)) executorkeep.FileChange {
+		c := executorkeep.FileChange{Path: p, Digest: "d-" + p, Size: size}
+		if with != nil {
+			with(&c)
+		}
+		return c
+	}
+	unloaded := func(c *executorkeep.FileChange) { c.Unloaded = true }
+	store := func(c *executorkeep.FileChange) { c.Binary = true }
+	half := int64(executorkeep.HarnessSetMaxBytes / 2)
+	got := boundTake(sandbox.MemoryTake{
+		Changes: []executorkeep.FileChange{of("a-archived.md", half, unloaded), of("b.md", half, nil),
+			of("c.md", half, nil), of("d.sqlite", 3*half, store), {Path: "e-gone.md"}},
+		Stores: map[string]*sandbox.HarnessStore{"d.sqlite": {Size: 3 * half}}}, nil)
+	if paths := slices.Sorted(maps.Keys(changesByPath(got))); !slices.Equal(paths, []string{"b.md", "c.md",
+		"d.sqlite", "e-gone.md"}) || got.Stores["d.sqlite"] == nil {
+		t.Errorf("the take carries %v with stores %v, want every loaded file, the store and the removal", paths,
+			got.Stores)
+	}
+	if left := leftByPath(got); len(left) != 1 || left["a-archived.md"] != executorkeep.LeftOverSet {
+		t.Errorf("the take leaves %v out, want the archived note alone over the set's bound", left)
+	}
+
+	var many sandbox.MemoryTake
+	for i := range executorkeep.HarnessSetMaxFiles + 1 {
+		many.Changes = append(many.Changes, of(fmt.Sprintf("%04d.md", i), 1, nil), executorkeep.FileChange{
+			Path: fmt.Sprintf("gone-%04d.md", i)})
+	}
+	last := fmt.Sprintf("%04d.md", executorkeep.HarnessSetMaxFiles)
+	if got = boundTake(many, nil); len(got.Changes) != 2*executorkeep.HarnessSetMaxFiles+1 ||
+		!maps.Equal(leftByPath(got), map[string]executorkeep.LeftOutReason{last: executorkeep.LeftOverSet}) {
+		t.Errorf("a take of one file too many carries %d changes and leaves %v out, want %s alone", len(got.Changes),
+			got.LeftOut.Files, last)
+	}
+
+	skill := func(c *executorkeep.FileChange) { c.Kind = executorkeep.FileSkill }
+	got = boundTake(sandbox.MemoryTake{Changes: []executorkeep.FileChange{of("skills/a/SKILL.md", half, skill),
+		of("skills/a/b.md", half, skill), of("skills/a/c.md", half, skill)}},
+		map[string]string{"skills/a/SKILL.md": "given-page", "skills/a/c.md": "given-c"})
+	if !maps.Equal(got.Beside, map[string]string{"skills/a/c.md": "given-c"}) {
+		t.Errorf("beside the skill's changes the take names %v, want the copy given of the file past the bound",
+			got.Beside)
+	}
+
+	r, box, dir := memoryBox(t)
+	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	for _, name := range []string{"a.md", "b.md", "c.md"} {
+		put(t, dir, name, strings.Repeat("x", int(half)))
+	}
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := leftByPath(take); len(take.Changes) != 2 || left[cm+"c.md"] != executorkeep.LeftOverSet {
+		t.Errorf("a take of three files of half the set each carries %d and leaves %v out, want c.md over the set",
+			len(take.Changes), left)
+	}
+}
+
+// A RUNNER NAMES WHERE ITS HARNESS KEEPS THE SEAT'S MEMORY AS THE SET DOES: a
+// directory filed under a box's key by its token, never a key, since no box
+// need be read to name it; and nothing for a harness that carries none.
+//
+// Mutation: name a keyed scope by its bare directory, or answer a harness
+// whose memory is off.
+func TestAMemorysPlacesAreTheSetsOwn(t *testing.T) {
+	t.Parallel()
+	keyed := false
+	for _, h := range Registered() {
+		name := h.Name()
+		row, places := harnessMemory[name], (&Runner{harness: h}).MemoryPlaces()
+		if row.State != memoryOn {
+			if places != nil {
+				t.Errorf("%s carries no memory and names %v", name, places)
+			}
+			continue
+		}
+		if len(places) != len(row.Scopes) || len(places) == 0 {
+			t.Errorf("%s names %d places of its %d scopes", name, len(places), len(row.Scopes))
+			continue
+		}
+		for i, s := range row.Scopes {
+			if s.Key != nil {
+				keyed = true
+				if !strings.HasSuffix(places[i], "/"+memoryKeyToken) {
+					t.Errorf("%s names its keyed directory %q, want its token's", name, places[i])
+				}
+			}
+			if !executorkeep.ValidHarnessPath(places[i]) {
+				t.Errorf("%s names %q, which no set could hold", name, places[i])
+			}
+		}
+	}
+	if !keyed {
+		t.Error("no harness's memory is keyed any more: this holds nothing of the token")
 	}
 }
