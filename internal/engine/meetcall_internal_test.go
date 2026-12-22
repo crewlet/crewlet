@@ -45,8 +45,14 @@ func newMeetRig(t *testing.T) *meetRig {
 // answers for the engine booted.
 func newMeetRigAt(t *testing.T, depth func(*Engine) int) *meetRig {
 	t.Helper()
+	return newMeetRigOf(t, meetCompanyDoc, depth)
+}
+
+// newMeetRigOf is [newMeetRigAt] of the company doc, which has lead, swe and qa.
+func newMeetRigOf(t *testing.T, doc string, depth func(*Engine) int) *meetRig {
+	t.Helper()
 	r := newDrainRig(t)
-	r.doc = meetCompanyDoc
+	r.doc = doc
 	// Every run reads notes, so a run on the work is one a meet joins.
 	r.runner.TakesNotes = true
 	e := r.start(t)

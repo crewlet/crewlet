@@ -28,6 +28,10 @@
   - `internal/engine.TestWhatRunsApartIsWeighedApart`
   - `internal/engine.TestANodePutsNewWorkToItsSeatAndAPublishedCompanyEndsTheWait`
   - `internal/agent/prompts.TestAnIntakeReasonsFromWhatEachWayCostsNeverFromARule`
+  - `internal/engine.TestACalledSeatThatDecidesWhatItTakesOnJoinsOrSaysWhyNot`
+  - `internal/engine.TestCalledSeatsDecideAtOnce`
+  - `internal/engine.TestASeatThatSaidItJoinsIsNotAskedAgain`
+  - `internal/engine.TestAClaimOutlivesTheCallersLongestWait`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -67,7 +71,7 @@ A run launched beside the seat's other runs is told of them and may message one 
 
 ## Amendment: a meet's claim
 
-A meet's call is answered at once for each seat it calls, and starts nothing when a seat it needs cannot join (crewlet/crewlet#2823). So the node holding a called seat decides its room and **claims the slot in the same step, under the coordinator's lock**: a fourth road into the reservation, taken before any run's write. The claim counts as a reserved slot and keeps its conversation busy, so no other launch takes the room the caller was told of, and it holds no inbox, as no reservation does. Once every needed seat is claimed the caller starts each on the seat's control topic, never its inbox, which the cap, a pause or a park holds, and the start binds the claim to the turn it runs, whose launch takes it over as its slot. A claim no start binds lapses after thirty seconds (`sandbox.MeetClaimLife`), its slot and conversation readmitted; one bound and never launched is given back by the start that bound it. A seat let go takes its claims with it, and its next holder records a seat claimed under an older lease and never started as lost before its control topic opens, so a start still on its way starts nothing.
+A meet's call is answered at once for each seat it calls, and starts nothing when a seat it needs cannot join (crewlet/crewlet#2823). So the node holding a called seat decides its room and **claims the slot in the same step, under the coordinator's lock**: a fourth road into the reservation, taken before any run's write. The claim counts as a reserved slot and keeps its conversation busy, so no other launch takes the room the caller was told of, and it holds no inbox, as no reservation does. Once every needed seat is claimed the caller starts each on the seat's control topic, never its inbox, which the cap, a pause or a park holds, and the start binds the claim to the turn it runs, whose launch takes it over as its slot. A claim no start binds lapses at `sandbox.MeetClaimLife`, its slot and conversation readmitted; one bound and never launched is given back by the start that bound it. A seat let go takes its claims with it, and its next holder records a seat claimed under an older lease and never started as lost before its control topic opens, so a start still on its way starts nothing.
 
 **Why not the obvious ways.** A check read from the store on the caller's node lags the writes still out and sees neither park, so a seat free in the answer could be full a moment later. A start on the inbox waits behind the cap, a hold or a deferral at its head, which is the wait the meet exists to remove.
 
@@ -80,3 +84,15 @@ A meet's call is answered at once for each seat it calls, and starts nothing whe
 **The question holds every running task's words, whoever they are from.** One requester's words never reach another's run (ADR-0109). These reach one call that starts nothing and holds no tool but its answer, one of three words; its reason goes to the node's log alone, so none of them reaches another requester.
 
 **Why not the obvious ways.** A threshold (stop at 80% of a window) takes one share for every kind of work, though it is plenty for an answer and too little for a migration. Asking the running run puts another requester's words in its session and waits for its next step, which a long command holds for an hour. Letting the turn start and decide for itself spends the launch the decision was to save. A timer on the waiting work starts it at a moment when nothing changed; a run stopping is the moment something did.
+
+## Amendment: a called seat can decide whether it joins a meet
+
+**With `sandbox.concurrency: auto`, a meet's call is put to a working seat as new work is**, by the node holding it: the same three answers, from who calls and whether they lead the seat, whom their run works for and on what, whether they need the seat, and the meet's one line. `now` claims the slot. The others decline the seat for a reason of its own (`finishing_work`, `saving_usage`), which the caller is told in the engine's words. This supersedes "a claim for a meet still goes by the count alone" above.
+
+**A call is not kept.** Work a seat puts off is weighed again later; a call is answered while its caller waits, and what the caller still needs then reaches the seat in writing, as new work. A call kept for later would be the waiting meet the claim exists to avoid.
+
+**The seat is asked last, before its slot is claimed, and for thirty seconds.** A slot claimed first would be held through the decision for a seat that may stay out. The caller's run sits through the wait, so every called seat is asked at once, and one that has not decided in time joins, as `fixed` does. The call tells the holder how long it waits, so a caller that waits for no decision has each seat go by its room. A claim outlives the longest wait twice over.
+
+**A seat that joined is not asked again.** Its start, and a later message no run of it was there to take, go by its room alone: its caller was told it joins.
+
+**Why not the obvious ways.** Showing the caller the seat's load to decide by hands it another requester's words, and has it weigh work it does not know. Starting the seat's turn and letting it leave spends the launch the decision was to save, on a meet the others already count it in.

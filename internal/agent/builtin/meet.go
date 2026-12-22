@@ -60,7 +60,7 @@ func MeetToolNames() []string { return append([]string{CallMeetTool}, InMeetTool
 // job its bridge named; a [*MeetRefused] is the engine's refusal, any other
 // error a node that could not decide.
 type MeetDesk interface {
-	// Call calls a meet: every colleague answered at once. A meet that started
+	// Call calls a meet: every colleague answered by its return. A meet that started
 	// is [MeetCalled.Meet]; uuid.Nil is a call some needed seat could not
 	// join, which started nothing and kept nothing.
 	Call(ctx context.Context, turn *turnctx.Turn, job string, call MeetCall) (MeetCalled, error)
@@ -403,7 +403,7 @@ func meetDescriptionBound() string { return statelog.Spoken(waitCallBound) }
 
 // ---- call_meet --------------------------------------------------------- //
 
-// callMeet is `call_meet`: colleagues called, each answered at once.
+// callMeet is `call_meet`: colleagues called, each answered in the call.
 type callMeet struct{ desk MeetDesk }
 
 var (
@@ -419,7 +419,7 @@ func (t *callMeet) Description() string { return t.DescriptionAmong(nil) }
 func (t *callMeet) DescriptionAmong(offered []string) string {
 	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending "+
 		"your turn. Name up to %d by exact handle%s, or runs of your own seat by turn id%s; say what it "+
-		"is for, and send your first message. Crewlet answers at once whether each joined; if one you "+
+		"is for, and send your first message. The call answers whether each joined; if one you "+
 		"need cannot, nothing starts, and the answer says what to do instead. People are not called: ask "+
 		"them on the work. Then talk with `%s`, naming a run `seat/turn id`.", meet.MaxColleagues,
 		ifOffered(offered, LookupColleagueTool, " (from `"+LookupColleagueTool+"`)"),

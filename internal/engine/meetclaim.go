@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,8 +43,9 @@ const meetClaimWireVersion = 1
 // SECONDS. An answer is one listing of each seat's runs from the coordination
 // store and a check under the sandbox coordinator's lock, milliseconds on a
 // healthy node; five seconds is that at a store's slowest plus a garbage
-// collector's pause. Every holder is asked at once, so it is the call's whole
-// wait, well inside [sandbox.MeetClaimLife], which a claim outlives it by.
+// collector's pause. A holder with a seat that decides for itself is given
+// [meetDecideBudget] more. Every holder is asked at once, so the longer of the
+// two is the call's whole wait, which [sandbox.MeetClaimLife] outlives.
 const meetClaimAskBudget = 5 * time.Second
 
 // meetClaimClockAllowance is how far the caller's and a holder's clocks may
@@ -73,9 +75,20 @@ type meetClaimAsk struct {
 	// fleet's store for the work, the depth and the pins it judges by, so no
 	// requester's data rides the wire.
 	CallerTurn string `json:"caller_turn,omitempty"`
-	// Summary is the meet's title, which the room decision is given.
+	// Summary is the meet's title, which a seat deciding whether it joins
+	// weighs.
 	Summary string   `json:"summary,omitempty" untrusted:"name"`
 	Seats   []string `json:"seats,omitempty"`
+	// Needed is the seats the caller meets nobody without, and DecideSeconds
+	// how long it waits past the ask's own budget for a seat to decide whether
+	// it joins; zero asks none, and each goes by its room.
+	Needed        []string `json:"needed,omitempty"`
+	DecideSeconds int      `json:"decide_seconds,omitempty"`
+}
+
+// budget is how long the caller waits for q's answer.
+func (q meetClaimAsk) budget() time.Duration {
+	return meetClaimAskBudget + time.Duration(q.DecideSeconds)*time.Second
 }
 
 // Binding is the request's id and deadline (internal/signedask).
@@ -157,9 +170,8 @@ var errMeetClaimNotAddressed = errors.New("engine: the meet claim is addressed t
 // claim holds the seat's cap under the coordinator's lock whatever it says.
 type meetRoom func(ctx context.Context, handle string, call meet.Call) (meet.Reason, error)
 
-// seatRoom is the engine's room decision: the seat's count against its cap.
-// The call's summary is not read yet; a seat that decides for itself whether
-// to take a call reads it here (#2896).
+// seatRoom is the engine's room decision: the seat's count against its cap. A
+// call adds the seat's own word to it ([Engine.callHolder]).
 func (e *Engine) seatRoom(_ context.Context, handle string, _ meet.Call) (meet.Reason, error) {
 	rt := e.sandbox.Load()
 	if rt == nil {
@@ -184,7 +196,7 @@ func (e *Engine) meetHolder() meetHolder { return meetHolder{e: e, room: e.seatR
 // existing run on the work joins; else a seat that may start a turn has a slot
 // claimed for it; else it is declined, and why. The pause, the company's hold
 // and the posture come first, which end any turn of the seat, a joined run's
-// included.
+// included. Every seat at once, since one may take a while to decide.
 func (h meetHolder) decide(ctx context.Context, id uuid.UUID, caller sandbox.PendingRun, summary string,
 	seats []string) []meetSeatAnswer {
 
@@ -195,10 +207,12 @@ func (h meetHolder) decide(ctx context.Context, id uuid.UUID, caller sandbox.Pen
 		on = (&runsDesk{engine: h.e}).workOf(ctx, caller)
 	}
 	conditions := h.e.conditionsFor(nil)
-	out := make([]meetSeatAnswer, 0, len(seats))
-	for _, seat := range seats {
-		out = append(out, h.seat(ctx, rt, id, call, caller, on, conditions(seat), seat))
+	out := make([]meetSeatAnswer, len(seats))
+	var wg sync.WaitGroup
+	for i, seat := range seats {
+		wg.Go(func() { out[i] = h.seat(ctx, rt, id, call, caller, on, conditions(seat), seat) })
 	}
+	wg.Wait()
 	return out
 }
 
@@ -348,7 +362,7 @@ func (e *Engine) decideMeetClaim(ctx context.Context, q meetClaimAsk) ([]meetSea
 	if err != nil {
 		return nil, err
 	}
-	return e.meetHolder().decide(ctx, q.Meet, caller, q.Summary, q.Seats), nil
+	return e.callHolder(caller, q).decide(ctx, q.Meet, caller, q.Summary, q.Seats), nil
 }
 
 // callerRun is the calling run's row, read from the fleet's store.
@@ -383,8 +397,11 @@ func (e *Engine) releaseMeetClaims(ids []uuid.UUID) int {
 }
 
 // armMeetClaims makes this node an answerer of the calls to the seats it holds.
-// EVERY NODE SERVES, and only the addressed incarnation answers. Armed after
-// the node, whose incarnation a seat's lease names.
+// EVERY NODE SERVES, and only the addressed incarnation answers. An answer that
+// waits for a seat to decide holds its slot up to [meetDecideBudget], on this
+// registration of its own: it takes that many calls at once, to seats one node
+// holds, before another waits. Armed after the node, whose incarnation a seat's
+// lease names.
 func (e *Engine) armMeetClaims(ctx context.Context) error {
 	if e.meetClaims == nil || e.backends == nil || e.backends.Queue == nil || e.node == nil {
 		return nil

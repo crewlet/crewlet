@@ -86,15 +86,16 @@ func TestAMeetClaimReplayedAfterItsHolderRestartsClaimsNothing(t *testing.T) {
 	}
 }
 
-// A CLAIM OUTLIVES THE CALLER'S WAIT FOR IT: every holder is asked at once and
-// answered within the Ask's budget, and the meet's record and starts are
-// written after, so a claim that lapsed inside the Ask would free a slot the
-// caller was told of.
-func TestAClaimOutlivesTheCallersWaitForIt(t *testing.T) {
+// A CLAIM OUTLIVES THE CALLER'S LONGEST WAIT: every holder is asked at once and
+// answered within the ask's budget, a seat that decides for itself at the other
+// one included, and the meet's record and starts are written after, so a claim
+// that lapsed inside the ask would free a slot the caller was told of.
+func TestAClaimOutlivesTheCallersLongestWait(t *testing.T) {
 	t.Parallel()
-	if sandbox.MeetClaimLife <= 2*meetClaimAskBudget {
-		t.Errorf("a claim lives %s and the caller waits %s for it, then writes and starts: the claim must "+
-			"outlive the wait several times over", sandbox.MeetClaimLife, meetClaimAskBudget)
+	longest := meetClaimAsk{DecideSeconds: int(meetDecideBudget.Seconds())}.budget()
+	if longest != meetClaimAskBudget+meetDecideBudget || sandbox.MeetClaimLife <= 2*longest {
+		t.Errorf("a claim lives %s and the caller waits up to %s, then writes and starts: the claim must "+
+			"outlive the wait twice over", sandbox.MeetClaimLife, longest)
 	}
 }
 

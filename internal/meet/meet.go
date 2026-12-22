@@ -273,6 +273,11 @@ const (
 	// ReasonConversationHeld: a person holds the conversation its turn would
 	// continue, so none starts in it (not unavailable: the hold was read).
 	ReasonConversationHeld Reason = "conversation_held"
+	// ReasonFinishingWork and ReasonSavingUsage: it decides for itself what it
+	// takes on while it works (`sandbox.concurrency: auto`), and finishes what
+	// it is working on first, or keeps what is left of its usage for that.
+	ReasonFinishingWork Reason = "finishing_work"
+	ReasonSavingUsage   Reason = "saving_usage"
 )
 
 // Why a seat left a meet.
@@ -291,7 +296,8 @@ const (
 // is held to.
 var Reasons = []Reason{ReasonPaused, ReasonCompanyHeld, ReasonNoTurnEngine, ReasonOutOfBudget,
 	ReasonModelsAtLimit, ReasonAtCapacity, ReasonBusyOnWork, ReasonDepth, ReasonNotReachable,
-	ReasonUnavailable, ReasonNoNode, ReasonConversationHeld, ReasonEnded, ReasonLost, ReasonStopped, ReasonLeft}
+	ReasonUnavailable, ReasonNoNode, ReasonConversationHeld, ReasonFinishingWork, ReasonSavingUsage,
+	ReasonEnded, ReasonLost, ReasonStopped, ReasonLeft}
 
 // Valid reports a reason this build knows.
 func (r Reason) Valid() bool { return slices.Contains(Reasons, r) }

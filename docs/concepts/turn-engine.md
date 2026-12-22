@@ -314,7 +314,7 @@ roles:
 
 Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_triage`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
 
-`triage` is the one-call pass that decides a wake reaching a seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)): it only names what the wake is, and the engine decides what follows. On a seat set to `sandbox.concurrency: auto` the same chain answers whether new work starts beside its running runs or waits ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
+`triage` is the one-call pass that decides a wake reaching a seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)): it only names what the wake is, and the engine decides what follows. On a seat set to `sandbox.concurrency: auto` the same chain answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
 
 ---
 

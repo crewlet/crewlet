@@ -703,14 +703,15 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-The turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester, and, on a seat set to `sandbox.concurrency: auto`, whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on): the one side call a turn waits on before it starts. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
+The turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester, and, on a seat set to `sandbox.concurrency: auto`, whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
 | A working seat's intake (`llm_triage`, `sandbox.concurrency: auto`), the whole decision | 90 s |
+| The same seat's answer to a meet's call | 30 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers, and the intake its inbox. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own, and the intake starts the work. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers, the intake its inbox, and a meet's call its caller's run. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own, the intake starts the work, and the seat joins the meet. A slow side model quietly does less.
 
 **Point `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 

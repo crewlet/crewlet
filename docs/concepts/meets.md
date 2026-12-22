@@ -10,13 +10,15 @@ A written round between two agents ends the writer's turn, wakes the other, runs
 
 An agent's executor run calls a meet with `call_meet`: the colleagues (up to seven, by handle, each needed unless it says otherwise), the summary (one line, at most 200 characters: what the meet is for), and its first message, which asks each colleague for an answer unless it says otherwise. Whom it works for, the work it is about and the call's depth are its turn's, never the call's.
 
-**The engine answers at once, for each colleague:**
+**The call answers for each colleague:**
 
 - a run of theirs is already on that work (its conversation, its work item, or a record it wrote): it joins in that run, and reads the message as a note at its next step;
 - otherwise their seat has room for one more run: a run starts for the meet, continuing the session the seat has for that work, or a new one where the work is new to it;
-- otherwise they cannot join, and the answer says why: paused, the company on hold, out of budget, their models at a limit, every run on other work, the chain of calls at its depth limit, a person holding the conversation its turn would continue, or a seat the caller may not call.
+- otherwise they cannot join, and the answer says why: paused, the company on hold, out of budget, their models at a limit, every run on other work, the chain of calls at its depth limit, a person holding the conversation its turn would continue, their own choice to finish what they are working on or to keep what is left of their usage for it, or a seat the caller may not call.
 
-**If everyone needed can join, the meet has started when the call returns.** Nobody confirms or accepts. **If someone needed cannot, nothing starts and the engine keeps nothing**: no waiting meet, no queued message, no timer. The answer names every seat's answer and the caller's two ways on:
+**A colleague set to `sandbox.concurrency: auto` decides that itself** while another of its runs works, before a run starts for the meet: it weighs who calls, the summary and its own work, and joins or stays out ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)). The call waits up to thirty seconds for it, and with no decision by then the colleague joins.
+
+**If everyone needed can join, the meet has started when the call returns.** Nobody confirms or accepts it after that. **If someone needed cannot, nothing starts and the engine keeps nothing**: no waiting meet, no queued message, no timer. The answer names every seat's answer and the caller's two ways on:
 
 - meet those who can, then post the outcome where the work lives for whoever missed it, with what is still needed from them;
 - write the question where it would be written without a meet (the work item, the change, the page, or chat where it belongs to none).

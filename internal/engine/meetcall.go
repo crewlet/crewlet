@@ -278,10 +278,11 @@ func (e *Engine) meetHolders(ctx context.Context, seats []string,
 	return out
 }
 
-// askMeetHolders asks every holder at once for its seats, and records each
-// seat's answer and the node it is claimed on. A holder that says nothing
-// within [meetClaimAskBudget], or leaves a seat out, answers it `unavailable`.
-func (e *Engine) askMeetHolders(ctx context.Context, id uuid.UUID, caller sandbox.PendingRun, summary string,
+// askMeetHolders puts q, the call caller's run makes, to every holder at once for
+// its seats, and records each seat's answer and the node it is claimed on. A
+// holder that says nothing within [meetClaimAsk.budget], or leaves a seat out,
+// answers it `unavailable`.
+func (e *Engine) askMeetHolders(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk,
 	asked []meetAsked, answers map[string]meetSeatAnswer, nodes map[string]string) {
 
 	var (
@@ -290,7 +291,7 @@ func (e *Engine) askMeetHolders(ctx context.Context, id uuid.UUID, caller sandbo
 	)
 	for _, a := range asked {
 		wg.Go(func() {
-			got, node := e.askMeetHolder(ctx, id, caller, summary, a)
+			got, node := e.askMeetHolder(ctx, caller, q, a)
 			mu.Lock()
 			defer mu.Unlock()
 			for _, seat := range a.seats {
@@ -305,27 +306,32 @@ func (e *Engine) askMeetHolders(ctx context.Context, id uuid.UUID, caller sandbo
 	wg.Wait()
 }
 
-// askMeetHolder is one holder's answers by seat, and its node: this process's
-// own decided here, another's over the claim channel.
-func (e *Engine) askMeetHolder(ctx context.Context, id uuid.UUID, caller sandbox.PendingRun, summary string,
+// askMeetHolder is one holder's answers to q by seat, and its node: this
+// process's own decided here, another's over the claim channel. A reason a newer
+// holder gives that this build does not know is read as `unavailable`, since the
+// record takes no other.
+func (e *Engine) askMeetHolder(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk,
 	a meetAsked) (map[string]meetSeatAnswer, string) {
 
+	q.Owner, q.Seats, q.DecideSeconds = a.owner, a.seats, int(e.meetDecideFor(a.seats).Seconds())
 	out := map[string]meetSeatAnswer{}
 	if a.owner == "" {
-		for _, answer := range e.meetHolder().decide(ctx, id, caller, summary, a.seats) {
+		for _, answer := range e.callHolder(caller, q).decide(ctx, q.Meet, caller, q.Summary, a.seats) {
 			out[answer.Seat] = answer
 		}
 		return out, e.id
 	}
 	node := incarnation.Node(a.owner)
-	reply, err := e.askMeetClaim(ctx, meetClaimAsk{Owner: a.owner, Meet: id, CallerTurn: caller.TurnID,
-		Summary: summary, Seats: a.seats})
+	reply, err := e.askMeetClaim(ctx, q)
 	if err != nil {
 		log.WarnContext(ctx, "meet_holder_unanswered", "node", node, "seats", strings.Join(a.seats, ","),
 			"error", err.Error(), "detail", "its seats are answered unavailable")
 		return out, node
 	}
 	for _, answer := range reply.Seats {
+		if answer.State == meet.StateDeclined && !answer.Reason.Valid() {
+			answer.Reason = meet.ReasonUnavailable
+		}
 		if slices.Contains(a.seats, answer.Seat) {
 			out[answer.Seat] = answer
 		}
@@ -336,12 +342,12 @@ func (e *Engine) askMeetHolder(ctx context.Context, id uuid.UUID, caller sandbox
 // askMeetClaim seals q to its holder and reads the holder's answer.
 func (e *Engine) askMeetClaim(ctx context.Context, q meetClaimAsk) (meetClaimReply, error) {
 	q.Version, q.ID = meetClaimWireVersion, signedask.NewID()
-	q.Deadline = e.meetClaims.now().Add(meetClaimAskBudget)
+	q.Deadline = e.meetClaims.now().Add(q.budget())
 	sealed, err := e.meetClaims.wire.SealRequest(q)
 	if err != nil {
 		return meetClaimReply{}, fmt.Errorf("engine: the meet claim could not be sealed: %w", err)
 	}
-	askCtx, cancel := context.WithTimeout(ctx, meetClaimAskBudget)
+	askCtx, cancel := context.WithTimeout(ctx, q.budget())
 	defer cancel()
 	bodies, err := e.backends.Queue.Ask(askCtx, topics.HeldMeet, sealed, 1)
 	if err != nil {
@@ -353,7 +359,7 @@ func (e *Engine) askMeetClaim(ctx context.Context, q meetClaimAsk) (meetClaimRep
 			return reply, nil
 		}
 	}
-	return meetClaimReply{}, fmt.Errorf("engine: the holder said nothing within %s", meetClaimAskBudget)
+	return meetClaimReply{}, fmt.Errorf("engine: the holder said nothing within %s", q.budget())
 }
 
 // releaseMeet gives back every claim answers hold, each on the node it was
@@ -401,6 +407,17 @@ func meetProceeds(invites []meetInvite, answers map[string]meetSeatAnswer) bool 
 	return anyone
 }
 
+// neededOf is the seats of invites the meet does not start without.
+func neededOf(invites []meetInvite) []string {
+	var out []string
+	for _, in := range invites {
+		if in.Run == "" && in.Needed {
+			out = append(out, in.Seat)
+		}
+	}
+	return out
+}
+
 // inOrder is answers in the order invites asked them.
 func inOrder(invites []meetInvite, answers map[string]meetSeatAnswer) []meetSeatAnswer {
 	out := make([]meetSeatAnswer, 0, len(invites))
@@ -411,7 +428,7 @@ func inOrder(invites []meetInvite, answers map[string]meetSeatAnswer) []meetSeat
 }
 
 // callMeet is a meet's call from the calling run in.Turn: every seat and run
-// answered at once, and the meet started only where no needed one was
+// answered before it returns, and the meet started only where no needed one was
 // declined and somebody can join. Nothing of a call that does not go on is
 // written, and every claim it took is given back. A run it may not name is
 // refused ([errMeetRunRefused]) before anybody is asked.
@@ -450,7 +467,8 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	}
 	asked := e.meetHolders(ctx, rest, answers)
 	nodes := map[string]string{}
-	e.askMeetHolders(ctx, id, caller, title, asked, answers, nodes)
+	e.askMeetHolders(ctx, caller, meetClaimAsk{Meet: id, CallerTurn: caller.TurnID, Summary: title,
+		Needed: neededOf(invites)}, asked, answers, nodes)
 	if !meetProceeds(invites, answers) {
 		e.releaseMeet(ctx, id, answers, asked)
 		return meetCalled{Seats: inOrder(invites, answers)}, nil

@@ -84,16 +84,21 @@ func toldOf(r *routerRig, ev *events.Event) string {
 	return r.e.waitsTold.told["swe\x00"+ev.ID.String()]
 }
 
-// THE INTAKE'S DECISIONS ARE CLOSED, EACH NAMED IN ITS PROMPT AND COUNTED APART.
+// THE INTAKE'S DECISIONS ARE CLOSED, EACH NAMED IN BOTH ITS PROMPTS AND COUNTED
+// APART, and each but `now` declines a meet's call for a reason the record knows.
 //
-// Mutation: add a decision the prompt does not describe, or count two under one
-// rule, and this goes red.
+// Mutation: add a decision a prompt does not describe, count two under one rule,
+// or join a meet on a decision to stay out, and this goes red.
 func TestTheIntakesDecisionsAreClosedAndItsPromptNamesEach(t *testing.T) {
 	t.Parallel()
 	rules := map[routeRule]bool{ruleIntakeFailed: true, ruleIntakeDue: true, ruleIntakeSpent: true}
 	for _, d := range intakeDecisions {
-		if !d.Valid() || !strings.Contains(prompts.IntakeSystem, "- "+string(d)+":") {
-			t.Errorf("the intake's prompt does not describe %q", d)
+		if named := "- " + string(d) + ":"; !d.Valid() || !strings.Contains(prompts.IntakeSystem, named) ||
+			!strings.Contains(prompts.MeetIntakeSystem, named) {
+			t.Errorf("one of the intake's prompts does not describe %q", d)
+		}
+		if why := d.declines(); (d == intakeNow) != (why == "") || why != "" && !why.Valid() {
+			t.Errorf("a called seat that decides %q is declined for %q", d, why)
 		}
 		if rule := d.rule(); !rule.Valid() || rules[rule] {
 			t.Errorf("decision %q is counted as %q, not a rule of its own", d, rule)
@@ -437,7 +442,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 			Sender: who, Body: "please look", Addressed: true,
 			Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: who}}, events.TraceContext{})
 	}
-	in := r.e.intakeOf(ctx, "swe", []*events.Event{from("boss"), from("ceo"),
+	in := r.e.workIntake(ctx, "swe", []*events.Event{from("boss"), from("ceo"),
 		events.New(types.TaskAssigned{Description: "post the standup", Schedule: "standup"}, events.TraceContext{})}, runs, 3)
 	if len(in.New) != 3 || in.New[0].Message == nil || in.New[1].Message == nil {
 		t.Fatalf("the intake was handed %+v, want two messages and a task", in.New)
@@ -464,7 +469,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	for i := range burst {
 		burst[i] = from("ceo")
 	}
-	if in := r.e.intakeOf(ctx, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
+	if in := r.e.workIntake(ctx, "swe", burst, runs, 3); len(in.New) != maxIntakeWork || in.Earlier != 3 {
 		t.Errorf("a burst is shown as %d messages with %d before them, want the newest %d and 3", len(in.New),
 			in.Earlier, maxIntakeWork)
 	}

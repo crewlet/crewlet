@@ -8,7 +8,7 @@ import (
 // maxIntakeAsks is the most decisions one seat is asked for between two changes
 // of the runs it is working on: sixteen different pieces of work it put off in
 // one stretch say what the seventeenth would be told, so the rest wait unasked
-// until one of the runs stops working.
+// until one of the runs stops working, and a meet's call is declined.
 const maxIntakeAsks = 16
 
 // intakeMemo is what each seat's deliveries wait by its own choice on this node
@@ -67,17 +67,7 @@ const (
 func (m *intakeMemo) next(handle string, ids []string, partition string, working []string) intakeStep {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.seats == nil {
-		m.seats = map[string]*seatIntake{}
-	}
-	s := m.seats[handle]
-	if s == nil {
-		s = &seatIntake{waits: map[string]intakeWait{}}
-		m.seats[handle] = s
-	}
-	if !slices.Equal(s.working, working) {
-		s.working, s.asked = working, 0
-	}
+	s := m.besideLocked(handle, working)
 	known, unchanged, place := 0, 0, s.kept
 	for _, id := range ids {
 		w, waits := s.waits[id]
@@ -106,6 +96,36 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 	}
 	s.asked++
 	return intakeAsk
+}
+
+// asks counts one decision handle's seat is asked for of a meet's call beside
+// working, sorted; false where it was asked [maxIntakeAsks] beside them already.
+func (m *intakeMemo) asks(handle string, working []string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.besideLocked(handle, working)
+	if s.asked >= maxIntakeAsks {
+		return false
+	}
+	s.asked++
+	return true
+}
+
+// besideLocked is handle's seat working on working, sorted: a change of its runs
+// starts the count of what it was asked over. Under mu.
+func (m *intakeMemo) besideLocked(handle string, working []string) *seatIntake {
+	if m.seats == nil {
+		m.seats = map[string]*seatIntake{}
+	}
+	s := m.seats[handle]
+	if s == nil {
+		s = &seatIntake{waits: map[string]intakeWait{}}
+		m.seats[handle] = s
+	}
+	if !slices.Equal(s.working, working) {
+		s.working, s.asked = working, 0
+	}
+	return s
 }
 
 // waitsBefore reports whether a message of partition other than ids, kept

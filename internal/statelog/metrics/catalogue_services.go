@@ -239,7 +239,8 @@ func serviceInstruments() []Instrument {
 				"`not_in_meet`, `left`, `closed`, `not_closed`, `answered`, " +
 				"`budget`, `everyone_waits`, `meets_full`, `caller_done`, " +
 				"`invalid`). `not_started` climbing is seats " +
-				"calling colleagues who are busy or paused; `refused_budget` meets " +
+				"calling colleagues who are busy, paused or choosing to stay out; " +
+				"`refused_budget` meets " +
 				"talking past their 16 messages. The `seat_meet_*` lines name the meet.",
 		},
 
