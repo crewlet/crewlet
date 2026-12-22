@@ -110,6 +110,19 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 				}
 			},
 		},
+		"an index removed, then written by runs given it": {
+			stored: func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange {
+				return []executorkeep.FileChange{index(nil, given), memory("a.md", nil, some("a"))}
+			},
+			since: func(*testing.T, *executordomain.Writer) {},
+			waiting: func(*testing.T, *executordomain.SessionStore) [][]executorkeep.FileChange {
+				return [][]executorkeep.FileChange{
+					{index(given, nil)},
+					{index(given, some(line("a", "second")+line("b", "given")+line("c", "given")))},
+					{index(given, some(line("a", "given")+line("b", "third")+line("c", "given")))},
+				}
+			},
+		},
 		"at the bounds": {
 			stored: func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange {
 				files := []executorkeep.FileChange{index(nil, given), memory("a.md", nil, some("a"))}
