@@ -826,6 +826,10 @@ func identity(call BridgeCall) ElidedCall {
 	}
 	if call.Failed {
 		e.Failed = 1
+	} else {
+		// TO THE MILLISECOND, rounded down, and only of a call that succeeded:
+		// the tally's room, and an answer is never judged later than it was.
+		e.Written = call.Written().UTC().Truncate(time.Millisecond)
 	}
 	return e
 }
@@ -845,6 +849,11 @@ type ElidedCall struct {
 	Digest string `json:"digest,omitempty"`
 	Calls  int    `json:"calls"`
 	Failed int    `json:"failed,omitempty"`
+
+	// Written is when the model wrote the last of them that succeeded
+	// ([BridgeCall.Written]), zero where that is not known: what says whether an
+	// answer among them came after a message was read. Additive on the wire.
+	Written time.Time `json:"written,omitzero"`
 
 	// Extra is every key of the identity this build does not know — see
 	// wirekeys.go.
@@ -873,10 +882,10 @@ func fold(ids []ElidedCall, e ElidedCall) []ElidedCall {
 	// joins one that weighs no more than it did.
 	for _, step := range []func(ElidedCall) (ElidedCall, bool){
 		func(e ElidedCall) (ElidedCall, bool) {
-			return ElidedCall{Name: e.Name, Calls: e.Calls, Failed: e.Failed}, e.Digest != ""
+			return ElidedCall{Name: e.Name, Calls: e.Calls, Failed: e.Failed, Written: e.Written}, e.Digest != ""
 		},
 		func(e ElidedCall) (ElidedCall, bool) {
-			return ElidedCall{Calls: e.Calls, Failed: e.Failed}, e.Name != ""
+			return ElidedCall{Calls: e.Calls, Failed: e.Failed, Written: e.Written}, e.Name != ""
 		},
 	} {
 		if weight() <= bound {
@@ -922,6 +931,9 @@ func tally(ids []ElidedCall, e ElidedCall) []ElidedCall {
 		if ids[i].Name == e.Name && ids[i].Digest == e.Digest {
 			ids[i].Calls += e.Calls
 			ids[i].Failed += e.Failed
+			if e.Written.After(ids[i].Written) {
+				ids[i].Written = e.Written
+			}
 			return ids
 		}
 	}

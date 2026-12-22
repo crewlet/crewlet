@@ -2597,11 +2597,17 @@ func (c *Coordinator) settleVerdict(ctx context.Context, run PendingRun, receipt
 	row, cancel := c.rowContext(ctx, c.verdictWait)
 	defer cancel()
 	settle := HookSettle{Launch: run.LaunchID, Held: receipts.Held, Restarted: receipts.Restarted,
-		Absent: receipts.Absent}
+		Absent: receipts.Absent, Seen: receipts.Seen}
 	for {
-		answered, err := c.pending.SettleHook(row, run.TurnID, settle)
+		var err error
+		if len(receipts.CallsSince) > 0 {
+			settle.Seen, err = c.seenByCalls(row, run, receipts)
+		}
 		if err == nil {
-			return answered, nil
+			var answered []RunNote
+			if answered, err = c.pending.SettleHook(row, run.TurnID, settle); err == nil {
+				return answered, nil
+			}
 		}
 		retry := time.NewTimer(c.verdictRetry)
 		select {
@@ -2611,6 +2617,28 @@ func (c *Coordinator) settleVerdict(ctx context.Context, run PendingRun, receipt
 		case <-retry.C:
 		}
 	}
+}
+
+// seenByCalls is receipts' instants with one for each take whose session shows
+// only how many calls followed it ([TakeReceipts.CallsSince]), read off run's
+// bridged log, which holds every one of them by now: a call is logged before its
+// answer reaches the session.
+func (c *Coordinator) seenByCalls(ctx context.Context, run PendingRun, receipts TakeReceipts) (map[string]time.Time,
+	error) {
+	calls, err := c.pending.BridgeLog(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	seen := maps.Clone(receipts.Seen)
+	if seen == nil {
+		seen = map[string]time.Time{}
+	}
+	for take, since := range receipts.CallsSince {
+		if at := calls.beforeLast(since); !at.IsZero() {
+			seen[take] = at
+		}
+	}
+	return seen, nil
 }
 
 // withAnswered is notes with each note a verdict answered in its place, by id.

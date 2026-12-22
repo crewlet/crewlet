@@ -155,14 +155,14 @@ func TestAGrokTakeIsHeldOnceAModelAnsweredAfterItsHook(t *testing.T) {
 	}
 	for _, take := range []string{grokNotesTake, "11111111-0000-4000-8000-00000000c0a3",
 		"11111111-0000-4000-8000-00000000c0a2"} {
-		if !held[claudeTakeToken(take)] {
+		if !tokensOf(held)[claudeTakeToken(take)] {
 			t.Errorf("take %s is not held, though a model answered after its hook", take)
 		}
 	}
 	lines := bytes.SplitAfter(record, []byte("\n"))
 	cut := bytes.Join(lines[:len(lines)-2], nil) // the Stop answer, no model's after it
 	held, err = grokHeld(t.Context(), bytes.NewReader(cut), nil)
-	if err != nil || held[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
+	if err != nil || tokensOf(held)[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")] {
 		t.Errorf("the Stop's take is held (%v) with no model's answer after it", err)
 	}
 	said := `{"assistant":{"content":[{"text":{"text":"` + claudeTakeToken("0f0e0d0c-0000-4000-8000-000000000009") + `"}}]}}` + "\n" +

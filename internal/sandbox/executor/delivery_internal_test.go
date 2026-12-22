@@ -58,15 +58,15 @@ func (unconfirmedPoll) pluginConfirms() bool { return false }
 type recordedPoll struct{ unconfirmedPoll }
 
 func (recordedPoll) notesHeld(ctx context.Context, box sandbox.Sandbox, _ Session, takes []ServedTake,
-	_ *summaryRead) ([]string, error) {
+	_ *summaryRead) ([]heldNote, error) {
 	lines, err := recordLines(ctx, box)
 	if err != nil {
 		return nil, err
 	}
-	var held []string
+	var held []heldNote
 	for _, take := range takes {
 		if slices.Contains(lines, take.InboxID) {
-			held = append(held, take.InboxID)
+			held = append(held, heldNote{inbox: take.InboxID})
 		}
 	}
 	return held, nil
@@ -78,7 +78,7 @@ func (recordedPoll) notesHeld(ctx context.Context, box sandbox.Sandbox, _ Sessio
 type textPoll struct{ unconfirmedPoll }
 
 func (textPoll) notesHeld(ctx context.Context, box sandbox.Sandbox, _ Session, takes []ServedTake,
-	_ *summaryRead) ([]string, error) {
+	_ *summaryRead) ([]heldNote, error) {
 	lines, err := recordLines(ctx, box)
 	if err != nil {
 		return nil, err
@@ -87,10 +87,10 @@ func (textPoll) notesHeld(ctx context.Context, box sandbox.Sandbox, _ Session, t
 	for _, line := range lines {
 		digests = append(digests, ItemDigest(line))
 	}
-	var held []string
+	var held []heldNote
 	for _, take := range takes {
 		if slices.Contains(digests, take.Digest) {
-			held = append(held, take.InboxID)
+			held = append(held, heldNote{inbox: take.InboxID})
 		}
 	}
 	return held, nil
@@ -101,6 +101,27 @@ func (textPoll) notesHeld(ctx context.Context, box sandbox.Sandbox, _ Session, t
 func (recordedPoll) recordSummary(sandbox.MainThreadAsk) bool { return false }
 
 func (textPoll) recordSummary(sandbox.MainThreadAsk) bool { return false }
+
+// inboxesOf is the inbox ids of held, in order.
+func inboxesOf(held []heldNote) []string {
+	var out []string
+	for _, n := range held {
+		out = append(out, n.inbox)
+	}
+	return out
+}
+
+// inboxesRead is a notes walk's answer as its inbox ids.
+func inboxesRead(held []heldNote, err error) ([]string, error) { return inboxesOf(held), err }
+
+// tokensOf is the take tokens a reading shows held, whatever it says of each.
+func tokensOf[V any](held map[string]V) map[string]bool {
+	out := map[string]bool{}
+	for token := range held {
+		out[token] = true
+	}
+	return out
+}
 
 // recordFile is where a test poll's record lies in a box.
 const recordFile = "/notes.record"
@@ -179,11 +200,11 @@ func TestATakeIsConfirmedByItsItemsDigestOffARecordOfText(t *testing.T) {
 type servedOrder struct{ handed *[]ServedTake }
 
 func (s servedOrder) notesHeld(_ context.Context, _ sandbox.Sandbox, _ Session, takes []ServedTake,
-	_ *summaryRead) ([]string, error) {
+	_ *summaryRead) ([]heldNote, error) {
 	*s.handed = takes
-	held := make([]string, 0, len(takes))
+	held := make([]heldNote, 0, len(takes))
 	for _, take := range takes {
-		held = append(held, take.InboxID)
+		held = append(held, heldNote{inbox: take.InboxID})
 	}
 	return held, nil
 }

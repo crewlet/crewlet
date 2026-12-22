@@ -3,6 +3,7 @@ package ledger
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // Elided is calls a record did not keep, by identity: how many of a run's calls
@@ -22,6 +23,10 @@ type Elided struct {
 	Calls      int    `json:"calls"`
 	Failed     int    `json:"failed,omitempty"`
 	Unfinished int    `json:"unfinished,omitempty"`
+
+	// Written is when the model wrote the last of them that succeeded
+	// ([Call.WrittenAt]), zero where that is not known.
+	Written time.Time `json:"written,omitzero"`
 }
 
 // Called is what a delivery check reads of calls a record did not keep: one
@@ -36,7 +41,7 @@ type Elided struct {
 // A count with no name is no call of any tool, and is left out: what it means
 // for a delivery is the reader's to decide (an incomplete record).
 func Called(elided []Elided) []Call {
-	succeeded := map[string]bool{}
+	succeeded, written := map[string]bool{}, map[string]time.Time{}
 	var names []string
 	for _, e := range elided {
 		if e.Name == "" || e.Calls <= 0 {
@@ -46,10 +51,13 @@ func Called(elided []Elided) []Call {
 			names = append(names, e.Name)
 		}
 		succeeded[e.Name] = succeeded[e.Name] || e.Calls > e.Failed
+		if e.Written.After(written[e.Name]) {
+			written[e.Name] = e.Written
+		}
 	}
 	out := make([]Call, 0, len(names))
 	for _, name := range names {
-		out = append(out, Call{Name: name, Failed: !succeeded[name]})
+		out = append(out, Call{Name: name, Failed: !succeeded[name], WrittenAt: written[name]})
 	}
 	return out
 }

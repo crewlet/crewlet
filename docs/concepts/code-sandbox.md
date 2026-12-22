@@ -3489,11 +3489,16 @@ being let go: answered twice at worst, never not at all.
 once as its writer's own turn: every one it read when it is lost, stopped or
 abandoned, and, when its turn completed, each owed an answer that was not
 delivered. A message is answered by a delivery on the backend its writer waits on,
-made in a later round than the one that read it, or in that round by a call that
-started after the read; one answer there counts for everybody waiting there. The
-times are those of the nodes that served the run, so one that changed nodes
-between the read and an answer within their clocks' difference may be judged
-either way. Not a message it handed back already, nor a meet's. A person who
+made in a later round than the one that read it, or in that round by a call the
+model wrote with the message in front of it: one of the first reply after the
+request that carried the message, or of a later reply. A call a person approved
+counts by when it was held, not when it ran. One answer there counts for everybody
+waiting there. When that request went out is the harness's own record's to say;
+where it does not say, no call of that round counts, so the message runs twice at
+worst and is never lost. A subagent still running in the background as the message
+is read is not told apart: a call it makes afterwards counts. The times are those
+of the box and of the nodes that served the run, so an answer within their clocks'
+difference may be judged either way. Not a message it handed back already, nor a meet's. A person who
 stops a run, or the turn it came back to, ends with it their own messages that a
 step of it read: they start no turn, not even one an earlier run handed them back
 to, their receipt says `stopped` and `agent_turn_joined` records them `stopped`.
@@ -3516,15 +3521,18 @@ copies in one write that closes them to any later drop, whatever the marks
 answered. A copy it took is published as a message of its own and its delivery
 runs nothing; a copy a drop took back first is not, and the delivery runs. The
 copy lasts as long as the record, however long the run is parked, where a ledger
-mark lasts seven days. A message whose copy does not open as this run's, or that
+mark lasts seven days. While it is not known whether the ending took a copy or the
+drop's mark stands, the delivery goes back to the inbox and is judged again. A message whose copy does not open as this run's, or that
 was dropped with none, has no turn left to run it, which is said
 (`steer_wake_not_given_back`) and never reported handed back. An ending that
 cannot give a message back is not finished: it is retried, its error saying what
 it waits for. For a key this node does not hold it waits fifteen minutes from
 when it was decided, saying which at the first try (`run_ending_key_unknown`),
 since the seat's whole inbox waits behind it, the messages that do open
-included; then it gives those back and ends without the other, whose receipt
-keeps saying the run took it in.
+included; then it gives those back, marks the other handed back too, and ends. If
+the other's delivery is still on the inbox it runs, whether or not the run
+answered it (`steer_wake_given_back_unread`); if it was dropped, nothing runs it,
+and its receipt keeps saying the run took it in.
 
 During a rolling upgrade a node of an older build that brings the turn back
 records neither who stopped it there nor which messages it answered, so the
@@ -4959,11 +4967,12 @@ What an operator should recognize:
 - **`sandbox_run_written_keys_unkept`** (a log line, at warning, with `turn_id` and `error`): the store could not keep on the run's record the keys of what a late call wrote, so another seat's run on that work is not shown this run, nor this run it, until the run's next recorded call keeps them. Look at the coordination store's health (the `error` says what failed).
 - **`steer_wake_key_unknown`** (a log line, at warning, with `wake_id` and `held_keys`) and **`steer_wake_unverified`** (at error): a [wake](#notes-to-a-running-run) on a run's record is sealed under a key this node does not hold, so it waits for a node that holds it, or does not verify, so it is never handed to a model nor recorded worked and its delivery runs as a turn of its own. The remedies are a note's (`steer_note_key_unknown`).
 - **`steer_wake_unclaimed`** (a log line, at warning, with `wake_id`): the run read a wake, and the completion ledger did not record its delivery worked, so that delivery runs as a turn of its own unless the turn's ending records it. Look at the coordination store's health.
-- **`joined_drop_not_recorded`** (a log line, at warning, with `trigger`): a run read a message, and the completion ledger did not record its delivery dropped, so it also runs as a turn of its own. Look at the coordination store's health.
+- **`joined_drop_not_recorded`** (a log line, at warning, with `trigger`): a run read a message, and the completion ledger did not record its delivery dropped, so the delivery goes back to the inbox and is asked about again. Look at the coordination store's health.
 - **`joined_drop_not_kept`** (a log line, at warning, with `trigger` and `turn_id`): a run read a message, and no copy of its delivery could be kept beside the run's record, so the delivery was not dropped and also runs as a turn of its own. Look at the coordination store's health.
 - **`joined_drop_copy_left`** (a log line, at warning, with `trigger` and `turn_id`): a delivery ran after all, and the copy kept of it could not be removed, so the message runs again if its run ends without answering it. Look at the coordination store's health.
 - **`run_ending_key_unknown`** (a log line, at warning, once a message, with `turn_id`, `agent`, `wake_id`, `key`, `held_keys` and `until`): a run ended and a message it read is sealed under a key this node does not hold, so the ending is retried until `until`, fifteen minutes from its decision, and the seat's other messages wait behind it. Add `key` to `secrets.keys`; past `until` the run ends without the message (`steer_wake_not_given_back`).
 - **`steer_wake_not_given_back`** (a log line, at error, with `turn_id`, `wake_id` and `why`): a run ended without answering a message, and no turn is left to run it: its delivery was dropped and there is no copy of it that opens, the run's record names no seat, or it is sealed under a key this node still did not hold fifteen minutes after the ending was decided (`run_ending_key_unknown`). Ask its writer to send it again. For a missing key, put the key back in `secrets.keys`; a copy that does not verify was not written by this company's engine.
+- **`steer_wake_given_back_unread`** (a log line, at warning, with `turn_id` and `wake_id`): a run ended and a message it read is sealed under a key this node still did not hold fifteen minutes after the ending was decided. Its delivery, if the inbox still holds it, runs as a turn of its own, a second time where the run had answered it. Put the key back in `secrets.keys` for the next ones.
 - **`delivery_marks_unreadable`** (a log line, at warning, with `deliveries`): the completion ledger could not be read for whether a run handed deliveries back or runs them from a copy, so each runs, a second time at worst, or for every run that read a message before, so its turn may be told of fewer. Look at the coordination store's health.
 - **`steer_wake_takeover_unrecorded`** (a log line, at warning, with `turn_id`): the run answered messages another run may have handed back, and the completion ledger did not record them so; each that was also runs as its writer's own turn. Look at the coordination store's health.
 - **`steer_wake_end_unrecorded`** (a log line, with `wake_id` where one wake's): no `agent_turn_joined` record says what became of a wake (read, or left to a turn of its own when its job ended); the wake's delivery is worked or left exactly as it would be. Look at the queue's health.

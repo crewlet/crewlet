@@ -228,13 +228,11 @@ type RoundAnswers struct {
 	Answers []GivenAnswer
 }
 
-// GivenAnswer is an answer a round delivered, and when the last call that did
-// started ([ledger.Call.StartedAt]): the zero time where no record says, as of
-// one the round's record did not keep, or one whose words are older than its
-// run ([ledger.Call.Withheld], held for a person's approval).
+// GivenAnswer is an answer a round delivered, and when the model wrote the last
+// call that did ([ledger.Call.WrittenAt]), the zero time where no record says.
 type GivenAnswer struct {
 	Reply     Reply
-	StartedAt time.Time
+	WrittenAt time.Time
 }
 
 // AnswersOf is which answers reply owes each of a turn's rounds delivered: its
@@ -268,8 +266,8 @@ func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswe
 		}
 		given := GivenAnswer{Reply: one}
 		for _, c := range calls {
-			if !c.Withheld && c.StartedAt.After(given.StartedAt) && deliveredOn([]ledger.Call{c}, s, one) {
-				given.StartedAt = c.StartedAt
+			if c.WrittenAt.After(given.WrittenAt) && deliveredOn([]ledger.Call{c}, s, one) {
+				given.WrittenAt = c.WrittenAt
 			}
 		}
 		out = append(out, given)

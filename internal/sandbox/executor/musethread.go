@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -97,9 +98,11 @@ func (Muse) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	var receipts sandbox.TakeReceipts
 	for _, asked := range ask.Takes {
+		seen, isHeld := held[claudeTakeToken(asked.Take)]
 		switch {
-		case held[claudeTakeToken(asked.Take)]:
+		case isHeld:
 			receipts.Held = append(receipts.Held, asked.Take)
+			receipts.Saw(asked.Take, seen)
 		case ask.Ended:
 			receipts.Absent = append(receipts.Absent, asked.Take)
 		}
@@ -150,16 +153,16 @@ type museAnswered struct {
 	finish bool
 }
 
-// museHeld is the take tokens of asked r, a session's record, shows held, of
-// the plugin package whose digest is digest ([museInstalledDigest]), as the
-// receipt above says, reading its newest summary into summary where it is not
-// nil ([museNoteLine.summarised]). A line it cannot read with a later line
-// after it is a [museUnreadLine], and nothing is held. A token not asked is
-// not kept: a hook run's stderr can name any number.
+// museHeld is the take tokens of asked r, a session's record, shows held, each
+// with when it was seen ([musePending]), of the plugin package whose digest is
+// digest ([museInstalledDigest]), as the receipt above says, reading its newest
+// summary into summary where it is not nil ([museNoteLine.summarised]). A line it
+// cannot read with a later line after it is a [museUnreadLine], and nothing is
+// held. A token not asked is not kept: a hook run's stderr can name any number.
 func museHeld(ctx context.Context, r io.Reader, digest string, asked map[string]bool,
-	summary *summaryRead) (map[string]bool, error) {
-	m := museReceipts{digest: digest, held: map[string]bool{}, awaiting: map[recordWord]museAnswered{},
-		pending: map[string]bool{}, answers: map[string]int{}}
+	summary *summaryRead) (map[string]time.Time, error) {
+	m := museReceipts{digest: digest, held: map[string]time.Time{}, awaiting: map[recordWord]museAnswered{},
+		pending: map[string]musePending{}, answers: map[string]int{}}
 	var unread *museUnreadLine
 	var w lineWalk
 	w.setupNotes(bufio.NewReaderSize(r, lineChunkBytes), maxLineBytes)
@@ -202,12 +205,22 @@ func museHeld(ctx context.Context, r io.Reader, digest string, asked map[string]
 // call's hooks' answers, the call the record is at and the finish's blocks.
 type museReceipts struct {
 	digest   string
-	held     map[string]bool
+	held     map[string]time.Time        // token → [musePending]'s seen
 	awaiting map[recordWord]museAnswered // block id → the run it answers for
-	pending  map[string]bool             // token → taken at the finish
-	answers  map[string]int              // call → its hooks' answers so far
+	pending  map[string]musePending
+	answers  map[string]int // call → its hooks' answers so far
 	call     recordWord
 	stops    int
+}
+
+// musePending is a take whose block is committed and whose request no reply has
+// answered: whether it was taken at the finish, and when the response after its
+// block opened (`model_response_created`), past every call of the batch before
+// it and before any call that read it; zero where none did, as where the block
+// of a batch's first call lands with its reply still under way.
+type musePending struct {
+	finish bool
+	seen   time.Time
 }
 
 // take reads l, a line read whole, and is why it is no line Muse Code writes,
@@ -250,15 +263,24 @@ func (m *museReceipts) take(l *museNoteLine) string {
 		if a, ok := m.awaiting[b.id]; ok && b.source == "runtime_hook" {
 			delete(m.awaiting, b.id)
 			for _, token := range a.tokens {
-				m.pending[token] = a.finish
+				m.pending[token] = musePending{finish: a.finish}
 			}
 		}
 	case kind == "context_compaction_installed":
 		clear(m.pending)
 		clear(m.awaiting)
+	case kind == "model_response_created":
+		for token, p := range m.pending {
+			if p.seen.IsZero() && l.at > 0 {
+				p.seen = time.UnixMicro(l.at).UTC()
+				m.pending[token] = p
+			}
+		}
 	case kind == "model_completed":
-		for token := range m.pending {
-			m.held[token] = true
+		for token, p := range m.pending {
+			if _, already := m.held[token]; !already {
+				m.held[token] = p.seen
+			}
 		}
 		clear(m.pending)
 		m.stops = 0
@@ -271,8 +293,8 @@ func (m *museReceipts) take(l *museNoteLine) string {
 // block, which the new session never commits; a committed PostToolUse block
 // stays in its history (measured on 1.4.25).
 func (m *museReceipts) restart() {
-	for token, finish := range m.pending {
-		if finish {
+	for token, p := range m.pending {
+		if p.finish {
 			delete(m.pending, token)
 		}
 	}
@@ -289,6 +311,7 @@ type museNoteLine struct {
 	payloadType, recordKind string
 	call                    recordWord
 	whole                   bool
+	at                      int64 // recorded_at, in microseconds
 	// event says the payload holds one, eventKind its kind, and kindOK
 	// whether it decodes as an object of a kind.
 	event, kindOK bool
@@ -319,7 +342,7 @@ type museBlockRead struct {
 
 // read reads one line's members.
 func (l *museNoteLine) read(w *lineWalk) error {
-	l.payloadType, l.whole = "", true
+	l.payloadType, l.whole, l.at = "", true, 0
 	l.payloadStart()
 	return w.members(func(name string, k jsonscan.Kind) error {
 		var ok bool
@@ -327,6 +350,10 @@ func (l *museNoteLine) read(w *lineWalk) error {
 		switch name {
 		case "payload_type":
 			l.payloadType, ok, err = w.wordField(k)
+		case "recorded_at":
+			// NOT HELD TO ITS KIND: it dates a take and decides none.
+			l.at, _, err = w.intField(k)
+			return err
 		case "payload":
 			l.payloadStart()
 			ok, err = w.objectField(k, func(name string, k jsonscan.Kind) error {

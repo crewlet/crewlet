@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -738,6 +739,12 @@ type BridgeCall struct {
 	// every bridge call. Additive on the wire.
 	HeldID string `json:"held_id,omitempty"`
 
+	// WrittenAt is when the model wrote an Approved call: when the call it was
+	// made for was held ([HeldCall.HeldAt]), long before a person let it be made.
+	// Zero on every other call, written as it started ([BridgeCall.Written]).
+	// Additive on the wire.
+	WrittenAt time.Time `json:"written_at,omitzero"`
+
 	// Committed is the kinds of change the call committed to its turn
 	// (types.CommittedChange), which the run's collection settles the turn's
 	// outcome by. The bridge's to give on every call it records as the tool
@@ -918,6 +925,16 @@ func (c BridgeCall) Ends() bool { return EndsRun(c.Name) || c.Held }
 // an over-count no operation id reads, since no builtin is held and only a
 // builtin derives one.
 func (c BridgeCall) Withheld() bool { return c.Held || c.Approved }
+
+// Written is when the model wrote the call: an approved one's own instant
+// ([BridgeCall.WrittenAt]), else its start. Zero where neither is known, an
+// approved call's start among them, which says when a person let it be made.
+func (c BridgeCall) Written() time.Time {
+	if c.Approved {
+		return c.WrittenAt
+	}
+	return c.StartedAt
+}
 
 // MaxCodeHolds bounds [PendingRun.CodeHolds]: internal/agent/turnctx's
 // MaxHolds, so a turn's whole set always fits its row. This package imports
@@ -2064,6 +2081,30 @@ func (l BridgeLog) LastSeq() int {
 		last = max(last, call.Seq)
 	}
 	return last
+}
+
+// beforeLast is the instant just before the last n of the round's calls started,
+// by their places, those in flight included: what n calls of one conversation all
+// started after. Calls it does not count (a subagent's, one the session's record
+// does not show yet) only make it later. Zero where the log holds fewer, or lacks
+// one among them ([BridgeLog.Elided], a withdrawn call's place).
+func (l BridgeLog) beforeLast(n int) time.Time {
+	calls := slices.DeleteFunc(slices.Concat(l.Calls, l.InFlight), func(c BridgeCall) bool { return c.Seq == 0 })
+	if n <= 0 || len(calls) < n {
+		return time.Time{}
+	}
+	slices.SortFunc(calls, func(a, b BridgeCall) int { return cmp.Compare(a.Seq, b.Seq) })
+	last := calls[len(calls)-n:]
+	first := last[0].StartedAt
+	for i, c := range last {
+		if c.StartedAt.IsZero() || c.Seq != last[0].Seq+i {
+			return time.Time{}
+		}
+		if c.StartedAt.Before(first) {
+			first = c.StartedAt
+		}
+	}
+	return first.Add(-time.Nanosecond)
 }
 
 // Appends is how many calls the round's log has taken: listed plus counted

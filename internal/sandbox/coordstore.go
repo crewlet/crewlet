@@ -1595,17 +1595,19 @@ func (s *CoordStore) RecordHeldResult(ctx context.Context, turnID, launch string
 
 // approvedCall is the call a person approved as its round's log keeps it
 // ([HeldCall.Call]): the held call's tool and id, stamped with its result's
-// instant, marked approved, with no arguments, digest or output (they ride the
-// row sealed, [BridgeCall.Withheld]); every other field held to a call's share
-// ([keptCall]). No place and no mark: the log gives both ([BridgeLog.withApproved]);
-// never late nor Abandoned (only the bridge marks that), and no harness
-// [BridgeCall.CallID] (the box's session holds the HELD call under its own id).
+// instant and the held call's own ([BridgeCall.WrittenAt]), marked approved, with
+// no arguments, digest or output (they ride the row sealed,
+// [BridgeCall.Withheld]); every other field held to a call's share ([keptCall]).
+// No place and no mark: the log gives both ([BridgeLog.withApproved]); never late
+// nor Abandoned (only the bridge marks that), and no harness [BridgeCall.CallID]
+// (the box's session holds the HELD call under its own id).
 // No [BridgeCall.OutputBytes]: a size beside no output reads as an output cut
 // to nothing. Nor a runner or wait bound ([keptCall]). Every field is one this
 // writer keeps or drops, never left to a caller (the engine's resume hands only
 // name, failure, answerer and refusal, internal/engine's heldCommit.Record).
 func approvedCall(made BridgeCall, held HeldCall) BridgeCall {
 	made.Name, made.Approved, made.At, made.HeldID = held.Tool, true, held.MadeAt, held.ID
+	made.WrittenAt = held.HeldAt
 	made.Args, made.Output, made.OutputBytes, made.Digest, made.ArgsUnparsed = "", "", 0, "", false
 	made.Held, made.Seq, made.Appended, made.Late, made.Abandoned, made.CallID = false, 0, 0, false, false, ""
 	return keptCall(made, MaxBridgeArgsBytes)

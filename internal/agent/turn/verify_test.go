@@ -1077,36 +1077,38 @@ func TestAMeetsAnswerIsAMeetToolsCallNeverADelivery(t *testing.T) {
 // anywhere is given by any delivery, and rounds folded into a span stand at their
 // first.
 //
-// Each is given when the last call that gave it started, and at no time where that
-// is not known: a call the record left out, or one written before a person
-// approved it.
+// Each is given when the model wrote the last call that gave it, a call the record
+// left out by its tool's last, and at no time where that is not known.
 //
 // Mutations: read the last round alone, place a span at its last round, take a
-// failed or another surface's call for the answer's, or a held one's start, and a
-// row below reads otherwise.
+// failed or another surface's call for the answer's, or a call's start for when it
+// was written, and a row below reads otherwise.
 func TestEachRoundsAnswersAreKeptByRound(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{Catalogue: []string{"slack_post", "jira_comment"},
 		Deliveries: map[string]string{"slack_post": "slack", "jira_comment": "jira"}}
 	owes := turn.ToolReply("slack").With(turn.ToolReply("jira"))
 	minute := func(n int) time.Time { return time.Date(2026, 12, 22, 9, n, 0, 0, time.UTC) }
-	call := func(name string, at time.Time) ledger.Call { return ledger.Call{Name: name, StartedAt: at} }
-	failed, held := call("jira_comment", minute(9)), call("jira_comment", minute(9))
-	failed.Failed, held.Withheld = true, true
+	call := func(name string, at time.Time) ledger.Call { return ledger.Call{Name: name, WrittenAt: at} }
+	failed, approved := call("jira_comment", minute(9)), call("jira_comment", minute(3))
+	failed.Failed, approved.Withheld, approved.StartedAt = true, true, minute(9)
 	given := func(surface string, at time.Time) turn.GivenAnswer {
-		return turn.GivenAnswer{Reply: turn.ToolReply(surface), StartedAt: at}
+		return turn.GivenAnswer{Reply: turn.ToolReply(surface), WrittenAt: at}
 	}
 	got := turn.AnswersOf([]ledger.Iteration{
 		{Iteration: 1, Through: 2, Calls: []ledger.Call{call("slack_post", minute(2)), call("slack_post", minute(1))}},
 		{Iteration: 3, Calls: []ledger.Call{failed}},
-		{Iteration: 4, Calls: []ledger.Call{held}},
-		{Iteration: 5, Elided: []ledger.Elided{{Name: "slack_post", Calls: 1}}},
-	}, 6, turn.Work{Calls: []ledger.Call{call("jira_comment", minute(5)), call("slack_post", minute(6)), failed}}, s, owes)
+		{Iteration: 4, Calls: []ledger.Call{approved}},
+		{Iteration: 5, Elided: []ledger.Elided{{Name: "slack_post", Digest: "a", Calls: 2, Written: minute(4)},
+			{Name: "slack_post", Digest: "b", Calls: 1}}},
+		{Iteration: 6, Elided: []ledger.Elided{{Name: "slack_post", Calls: 1}}},
+	}, 7, turn.Work{Calls: []ledger.Call{call("jira_comment", minute(5)), call("slack_post", minute(6)), failed}}, s, owes)
 	want := []turn.RoundAnswers{
 		{Round: 1, Answers: []turn.GivenAnswer{given("slack", minute(2)), given("", minute(2))}},
-		{Round: 4, Answers: []turn.GivenAnswer{given("jira", time.Time{}), given("", time.Time{})}},
-		{Round: 5, Answers: []turn.GivenAnswer{given("slack", time.Time{}), given("", time.Time{})}},
-		{Round: 6, Answers: []turn.GivenAnswer{given("slack", minute(6)), given("jira", minute(5)), given("", minute(6))}}}
+		{Round: 4, Answers: []turn.GivenAnswer{given("jira", minute(3)), given("", minute(3))}},
+		{Round: 5, Answers: []turn.GivenAnswer{given("slack", minute(4)), given("", minute(4))}},
+		{Round: 6, Answers: []turn.GivenAnswer{given("slack", time.Time{}), given("", time.Time{})}},
+		{Round: 7, Answers: []turn.GivenAnswer{given("slack", minute(6)), given("jira", minute(5)), given("", minute(6))}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the rounds answered %+v, want %+v", got, want)
 	}

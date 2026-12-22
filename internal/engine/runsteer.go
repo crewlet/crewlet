@@ -2352,7 +2352,7 @@ func (i *runInbox) Folded(ctx context.Context, ids []string) {
 // waits for a key this node lacks, [runSteers.waitsForItsKey]) is turned away
 // to ask again, never answered done. The package doc's "An OpenCode
 // confirmation is recorded once, and reported" says why.
-func (i *runInbox) Read(ctx context.Context, ids []string) error {
+func (i *runInbox) Read(ctx context.Context, ids []string, seen map[string]time.Time) error {
 	launch, watch := i.bound()
 	switch {
 	case launch == "":
@@ -2384,7 +2384,7 @@ func (i *runInbox) Read(ctx context.Context, ids []string) error {
 			}
 		}
 	}
-	taken, err := i.confirm(ctx, launch, candidates)
+	taken, err := i.confirm(ctx, launch, candidates, seen)
 	if err != nil || len(taken) == len(ids) {
 		return err
 	}
@@ -2479,8 +2479,8 @@ func waitsUntaken(run sandbox.PendingRun, candidates []openedNote) bool {
 // recorded leaves the notes waiting and answers the take's error, so the plugin
 // confirms again; so does one the store does not answer, and that confirmation
 // finds what the take recorded ([runInbox.confirmedBefore]).
-func (i *runInbox) confirm(ctx context.Context, launch string, candidates []openedNote) ([]sandbox.RunNote,
-	error) {
+func (i *runInbox) confirm(ctx context.Context, launch string, candidates []openedNote,
+	seen map[string]time.Time) ([]sandbox.RunNote, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -2493,7 +2493,7 @@ func (i *runInbox) confirm(ctx context.Context, launch string, candidates []open
 	// ITS HARNESS'S OWN WORD THAT IT DELIVERED THEM, so a late call among them
 	// is told as one the job's session holds ([sandbox.NoteTake.Confirms]).
 	taken, err := i.steers.store.TakeNotes(ctx, i.ident.turn.TurnID, sandbox.NoteTake{
-		IDs: ids, Launch: launch, Statuses: steerTakeStatuses, Read: read, Confirms: true,
+		IDs: ids, Launch: launch, Statuses: steerTakeStatuses, Read: read, Confirms: true, Seen: seen,
 	})
 	if err != nil {
 		settled, settleErr := i.steers.settleOnce(context.WithoutCancel(ctx), i.ident.turn.TurnID,

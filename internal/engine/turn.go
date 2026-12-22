@@ -618,7 +618,16 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		return result
 	}
 
-	surviving, skipped, earlier := d.dropWorkedTelling(ctx, handle, screening.Events)
+	surviving, skipped, earlier, undecided := d.dropWorkedTelling(ctx, handle, screening.Events)
+	if undecided {
+		// ITS PLACE KEPT until the ending says which runs, soon: the run is over
+		// but for that write.
+		if d.NoteDeferred != nil {
+			d.NoteDeferred(handle)
+		}
+		return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether a run's ending publishes "+
+			"a message it read in its delivery's place is not decided yet", handle))
+	}
 	// WHAT THE LEDGER DROPPED, on the record.
 	//
 	// [types.TurnTriggerSkipped] was registered, categorised, documented as
@@ -1488,14 +1497,16 @@ func infrastructureFailure(err error) bool {
 // reports the events covered ONLY by the second key, so the skip record says a
 // later turn answered them in their thread.
 func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause) {
-	out, skipped, _ := d.dropWorkedTelling(ctx, handle, evs)
+	out, skipped, _, _ := d.dropWorkedTelling(ctx, handle, evs)
 	return out, skipped
 }
 
 // dropWorkedTelling is [Dispatcher.dropWorked], and the runs that read each event
-// it keeps and ended without answering it ([givenBackBy]), for the turn it runs.
+// it keeps and ended without answering it ([givenBackBy]), for the turn it runs;
+// and whether one it keeps is UNDECIDED ([deliveryUndecided]), so that none may
+// run yet.
 func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
-	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID][]steer.EarlierRun) {
+	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID][]steer.EarlierRun, bool) {
 
 	var worked map[string]bool
 	if d.Completions != nil {
@@ -1510,7 +1521,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		}
 	}
 	if len(worked) == 0 && d.SeenThrough == nil {
-		return evs, nil, nil
+		return evs, nil, nil, false
 	}
 	// WHY EACH WOULD BE DROPPED, before the marks that may keep it: a dispatch
 	// that drops nothing reads no mark.
@@ -1538,7 +1549,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		}
 	}
 	if len(drops) == 0 && len(given) == 0 {
-		return evs, nil, nil
+		return evs, nil, nil, false
 	}
 	marked, err := d.markedOf(ctx, handle, drops, given)
 	if err != nil {
@@ -1548,14 +1559,24 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			"given_back", len(given), "error", err,
 			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst, "+
 				"and none is told of a run that read it before")
-		return evs, nil, nil
+		return evs, nil, nil, false
 	}
 	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
 	out := make([]*events.Event, 0, len(evs))
 	skipped, earlier := map[uuid.UUID]skipCause{}, map[uuid.UUID][]steer.EarlierRun{}
+	undecided := false
 	for _, ev := range evs {
 		cause, dropped := drops[ev.ID]
 		id := ev.ID.String()
+		handedBack := dropped && wasHandedBack(marked, id)
+		fate := deliveryDropped
+		switch {
+		case handedBack && !isMarked(handedBackWorkedKey(id)):
+			fate = d.runsFromCopy(ctx, handle, id, marked)
+		case dropped && !handedBack && isMarked(joinedKey(id)):
+			fate = d.dropJoined(ctx, handle, ev, marked)
+		}
+		undecided = undecided || fate == deliveryUndecided
 		switch {
 		case !dropped:
 			out = append(out, ev)
@@ -1564,13 +1585,12 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		// drop it, the delivery is its own turn's until that turn records it.
 		// BUT ONE WHOSE COPY THE RUN'S ENDING TOOK, kept by a drop that never
 		// marked: the ending publishes it, in the delivery's place.
-		case wasHandedBack(marked, id) && !isMarked(handedBackWorkedKey(id)) &&
-			!d.runsFromCopy(ctx, handle, id, marked):
+		case handedBack && fate != deliveryDropped:
 			out = append(out, ev)
 			earlier[ev.ID] = d.givenBackBy(ctx, handle, id, marked)
-		case wasHandedBack(marked, id):
+		case handedBack:
 			skipped[ev.ID] = skipWorked
-		case isMarked(joinedKey(id)) && !d.dropJoined(ctx, handle, ev, marked):
+		case isMarked(joinedKey(id)) && fate != deliveryDropped:
 			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
 			out = append(out, ev)
 		case isMarked(joinedKey(id)):
@@ -1583,83 +1603,111 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			skipped[ev.ID] = cause
 		}
 	}
-	return out, skipped, earlier
+	return out, skipped, earlier, undecided
 }
 
+// deliveryFate is what a dispatch makes of a delivery a run read.
+type deliveryFate uint8
+
+const (
+	// deliveryRuns starts the message's own turn from its delivery.
+	deliveryRuns deliveryFate = iota
+	// deliveryDropped leaves the message to the run that read it, or to the copy
+	// that run's ending publishes.
+	deliveryDropped
+	// deliveryUndecided is one nobody can say yet: the ending took the copy and has
+	// not said it is published, or the drop's own mark may have landed. The delivery
+	// goes back and is asked again.
+	deliveryUndecided
+)
+
 // dropJoined records that trigger's delivery, joined to a run, is dropped, and
-// reports whether it may be: false where that run's hand-back was recorded first
+// says whether it is: it runs where that run's hand-back was recorded first
 // ([handedBackKey]). The run may still be working (the inbox flows below the
 // seat's cap), and a hand-back after the drop would start no turn, so it is
-// refused by this mark ([runSteers.deliveryGone]). A mark the ledger did not
-// take, or does not show, drops nothing: the message runs twice at worst.
+// refused by this mark ([runSteers.deliveryGone]). A mark the ledger may have
+// taken and does not show decides nothing, the copy left for the next try.
 //
 // A COPY FIRST ([droppedCopies]), then the mark, so a run that ends without
-// answering finds the copy of every delivery marked dropped. One that could not
-// be kept drops nothing either. A delivery not marked is dropped all the same
-// where the run's ending took that copy first ([Dispatcher.runsFromCopy]).
+// answering finds the copy of every delivery marked dropped, one an earlier try
+// marked among them. One that could not be kept runs. A delivery not marked is
+// dropped all the same where the run's ending took that copy first
+// ([Dispatcher.runsFromCopy]).
 func (d *Dispatcher) dropJoined(ctx context.Context, handle string, ev *events.Event,
-	marked map[string]string) bool {
+	marked map[string]string) deliveryFate {
 
 	trigger := ev.ID.String()
-	key := handedBackKey(trigger)
-	if marked[key] == droppedAsJoined {
-		return true
-	}
 	if d.Dropped != nil {
 		run := marked[joinedKey(trigger)]
 		if err := d.Dropped.keepCopy(ctx, run, ev); err != nil {
 			log.WarnContext(ctx, "joined_drop_not_kept", "seat", handle, "trigger", trigger, "turn_id", run,
 				"error", err, "detail", "a message a running run read also runs as a turn of its own, since no "+
 					"copy of it could be kept for that run's ending")
-			return false
+			return deliveryRuns
 		}
 	}
-	return d.markDropped(ctx, handle, trigger) || d.runsFromCopy(ctx, handle, trigger, marked)
+	if marked[handedBackKey(trigger)] == droppedAsJoined {
+		return deliveryDropped
+	}
+	stands, err := d.markDropped(ctx, handle, trigger)
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
+			"detail", "whether the ledger recorded the delivery of a message a running run read as dropped is "+
+				"not known, so the delivery goes back and is asked again")
+		return deliveryUndecided
+	case stands:
+		return deliveryDropped
+	}
+	return d.runsFromCopy(ctx, handle, trigger, marked)
 }
 
 // markDropped records trigger's delivery dropped as joined ([handedBackKey]), and
-// reports whether that mark is the one that stands.
-func (d *Dispatcher) markDropped(ctx context.Context, handle, trigger string) bool {
+// reports whether that mark is the one that stands. An error is a mark whose state
+// is not known: it may have landed.
+func (d *Dispatcher) markDropped(ctx context.Context, handle, trigger string) (bool, error) {
 	key := handedBackKey(trigger)
 	if err := d.Completions.Record(ctx, handle, key, droppedAsJoined, d.now()); err != nil {
-		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
-			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
-				"not record its delivery dropped")
-		return false
+		return false, err
 	}
 	by, err := d.Completions.WorkedBy(ctx, handle, []string{key})
 	if err != nil {
-		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
-			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
-				"not be read to show its delivery dropped")
-		return false
+		return false, err
 	}
-	return by[key] == droppedAsJoined
+	return by[key] == droppedAsJoined, nil
 }
 
 // runsFromCopy takes back the copy kept of trigger's delivery, which its own turn
-// is about to run, and reports whether the run that read it publishes the copy
-// instead: its ending took it first, or took it and is over, which the ledger then
-// says ([handedBackWorkedKey]). Asked of a delivery handed back too, whose copy a
-// drop that never marked may have left. Where neither answers, both may run.
-func (d *Dispatcher) runsFromCopy(ctx context.Context, handle, trigger string, marked map[string]string) bool {
+// is about to run, and says whether the run that read it publishes the copy
+// instead, which the ledger shows once it does ([handedBackWorkedKey]), the run
+// over or not. A COPY ITS ENDING TOOK AND HAS NOT MARKED SO IS UNDECIDED: the
+// ending may yet publish it, or give it up, and then its record goes and the
+// delivery runs. Asked of a delivery handed back too, whose copy a drop that never
+// marked may have left. Where the store or the ledger does not answer of a copy
+// not known taken, both may run.
+func (d *Dispatcher) runsFromCopy(ctx context.Context, handle, trigger string,
+	marked map[string]string) deliveryFate {
+
 	run, joined := marked[joinedKey(trigger)]
 	if d.Dropped == nil || !joined {
-		return false
+		return deliveryRuns
 	}
-	if d.Dropped.forgetCopy(ctx, run, trigger) {
-		return true
-	}
+	taken := d.Dropped.forgetCopy(ctx, run, trigger)
 	key := handedBackWorkedKey(trigger)
 	by, err := d.Completions.WorkedBy(ctx, handle, []string{key})
-	if err != nil {
+	if err != nil && !taken {
 		log.WarnContext(ctx, "delivery_marks_unreadable", "seat", handle, "deliveries", 1, "error", err,
 			"detail", "whether the run that read the message runs it from a copy is not known, so it runs, a "+
 				"second time at worst")
-		return false
+		return deliveryRuns
 	}
-	_, worked := by[key]
-	return worked
+	switch _, worked := by[key]; {
+	case worked:
+		return deliveryDropped
+	case taken:
+		return deliveryUndecided
+	}
+	return deliveryRuns
 }
 
 // givenBackBy is [givenBackBy] of trigger, from the first run's mark in marked.

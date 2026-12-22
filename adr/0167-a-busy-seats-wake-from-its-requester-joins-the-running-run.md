@@ -55,6 +55,20 @@
   - `internal/engine.TestAnEndingThatCannotGiveAMessageBackFails`
   - `internal/engine.TestAJoinedDeliveryWithNoCopyKeptIsNotDropped`
   - `internal/sandbox.TestACopyOfADroppedDeliveryLastsAsLongAsItsRun`
+  - `internal/engine.TestADropAcrossItsRunsEndingRunsTheMessageOnce`
+  - `internal/engine.TestANodeThatDiesBeforeItsDropsMarkRunsTheMessageOnce`
+  - `internal/engine.TestAStopEndsAMessageAnotherRunHandedBack`
+  - `internal/engine.TestAnEndingWaitsForAMessagesKeyAndNotForEver`
+  - `internal/engine.TestAMessageWhoseKeyComesBackIsGivenBack`
+  - `internal/engine.TestACopyTakenAndNotPublishedYetHoldsItsDelivery`
+  - `internal/engine.TestADropWhoseMarkMayStandKeepsItsCopy`
+  - `internal/engine.TestTwoRunsThatEndAcrossEachOtherAreBothTold`
+  - `internal/engine.TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage`
+  - `internal/sandbox.TestANoteIsSeenWhenItsRecordSaysAndNeverBeforeItsServe`
+  - `internal/sandbox.TestATakeIsSeenJustBeforeTheCallsMadeSinceIt`
+  - `internal/sandbox/executor.TestARecordDatesANoteBetweenItsStepAndTheReplyThatReadIt`
+  - `internal/sandbox/executor.TestANoteItsRecordDoesNotDateIsHeldAtNoTime`
+  - `internal/api/mcpbridge.TestAReadsElapsedTimesDateItsNotesByTheNodesClock`
 - **Cost-when-tried:** before this record every wake reaching a seat whose executor run held it waited for the run to end, the requester's own follow-up ("use staging, not production") included, so a run of an hour worked the whole hour on what the follow-up corrected and a second turn then started over the result.
 - **Tag-status:** unreleased
 
@@ -104,13 +118,13 @@ Below the seat's cap its inbox flows (ADR-0169), so a wake reaches the dispatche
 
 **The claim at the read is undone by an ending that did not answer.** A run lost, stopped or abandoned gives back every message its steps read, and a completed one each whose owed answer was not delivered, by the hand-back's own mark: the message runs once as its writer's own turn, or is read by another run it joins, told of the first and the last run that read it and how each ended. A stopper's own messages end with the stop, on the run or in its turn's frame, since given back they would restart the work just stopped; one an earlier run had handed back is recorded worked, and the ending fails until it is.
 
-**Which messages were answered is judged one by one** (`turn.AnswersOf`), and written on the record with the turn's end: a delivery on the backend the writer waits on counts in a later round than the read's, or in the read's own round where its call STARTED after the read. A round is a whole job, so counting all of it would lose a message that arrived after the answer; the last round alone would give back what a sent-back round answered; and the call's end would count a post begun before the read. The turn's own `Delivered` is no answer to a message, since it says nothing of when.
+**Which messages were answered is judged one by one** (`turn.AnswersOf`), and written on the record with the turn's end: a delivery on the backend the writer waits on counts in a later round than the read's, or in the read's own round where the model wrote its call with the message in front of it: in the first reply after the request that carried the message, or a later one (`sandbox.NoteRead.Seen`, never before the serve). A call a person approved is judged by when it was held. A round is a whole job, so counting all of it would lose a message that arrived after the answer; the last round alone would give back what a sent-back round answered; and the read's confirmation is no such instant, since calls of the step in flight as the message is served, written before it, still start after it, and it comes after the first reply's. **The instant is the session record's that confirms the message**, and where that says none no call of the round counts: twice at worst, never lost. Known gap: a subagent still running in the background as the message is read is not told apart, so a call it makes afterwards counts though it never saw the message. The turn's own `Delivered` is no answer to a message, since it says nothing of when.
 
 **A drop as joined keeps a copy first, beside the run's record** (`coord.RunDropped`), because a parked run lets the inbox go and a drop there is otherwise the last anybody has of the message. Not in the completion ledger: nothing bounds a park, and a ledger entry lasts seven days. Not on the record itself, whose bytes are budgeted. The copy is sealed in a domain of its own to the turn and the message, since an ending publishes it as somebody's words.
 
-**The copies' part decides whether the copy runs or the delivery.** The drop writes its copy and then its mark. The ending writes its marks, then takes the copies in one compare-and-swap that closes the part, whatever the marks answered. A copy taken is published and its delivery recorded worked; a drop whose mark lost takes its copy back, and drops the delivery only where it is too late to. Marks alone, in either order, run a message twice or never.
+**The copies' part decides whether the copy runs or the delivery.** The drop writes its copy and then its mark. The ending writes its marks, then takes the copies in one compare-and-swap that closes the part, whatever the marks answered. A copy taken is published and its delivery recorded worked; a drop whose mark lost takes its copy back, and drops the delivery only where it is too late to. A copy taken and not yet recorded worked, or a mark whose state the ledger does not answer, is undecided: the delivery goes back and is asked again, since the ending may yet publish the copy or give it up. Marks alone, in either order, run a message twice or never.
 
-**An ending waits fifteen minutes for a key its node does not hold**, a missing key being no forgery. Nothing else bounds an ending's retries, and the seat's whole inbox waits behind one: long enough for a rolling restart or the seat's move to reach a node with the key, and past it one message is lost rather than the seat deaf.
+**An ending waits fifteen minutes for a key its node does not hold**, a missing key being no forgery. Nothing else bounds an ending's retries, and the seat's whole inbox waits behind one: long enough for a rolling restart or the seat's move to reach a node with the key, and past it one message is given up rather than the seat left deaf: marked handed back, so a delivery the inbox still holds runs, and lost only where it was dropped.
 
 **A given-back thread message joins no other run; a direct conversation's can.** The run's read recorded the thread message under its chat key, which is create-only, so a second run's claim would be refused and the message would run beside it.
 

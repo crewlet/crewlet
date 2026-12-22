@@ -54,6 +54,7 @@ func bridgedCalls(logged []sandbox.BridgeCall) []runner.BridgedCall {
 				ArgsUnread: unread,
 				Late:       call.Late,
 				StartedAt:  call.StartedAt,
+				WrittenAt:  call.Written(),
 			},
 			Seq:         call.Seq,
 			Appended:    call.Appended,
@@ -108,7 +109,8 @@ func identitiesOf(ids []sandbox.ElidedCall) []ledger.Elided {
 	}
 	out := make([]ledger.Elided, 0, len(ids))
 	for _, e := range ids {
-		out = append(out, ledger.Elided{Name: e.Name, Digest: e.Digest, Calls: e.Calls, Failed: e.Failed})
+		out = append(out, ledger.Elided{Name: e.Name, Digest: e.Digest, Calls: e.Calls, Failed: e.Failed,
+			Written: e.Written})
 	}
 	return out
 }

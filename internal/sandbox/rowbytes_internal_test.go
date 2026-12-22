@@ -409,23 +409,26 @@ func TestTheApprovedCallStatesNoSizeOfTheOutputItDrops(t *testing.T) {
 // middle is a tally of identities held to [MaxElidedIdentityBytes]: while they
 // fit, every identity is exact; past it identities fold into their tool's
 // count and then into one count with no tool — so the tally always fits, and
-// always accounts for every call dropped, with its failures.
+// always accounts for every call dropped, with its failures, and holds when the
+// last that succeeded was written ([ElidedCall.Written]).
 //
 // Mutation: drop an identity rather than fold it, and the count falls short of
 // the calls; skip the second step, and a tally of many tools overruns its
-// share.
+// share; keep a failure's instant, or a fold's first alone.
 func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	t.Parallel()
 	var ids []ElidedCall
 	calls, failed := 0, 0
-	for i := range 4000 {
+	began := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	for i := range 4001 {
 		call := BridgeCall{
 			// SIXTY TOOLS, then ever more of them, each called with
 			// arguments of its own: exact first, by tool past the share,
 			// unnamed past that.
 			Name:   fmt.Sprintf("tool_%04d_%s", i%(60+i/10), strings.Repeat("x", 200)),
 			Digest: fmt.Sprintf("%064x", i),
-			Failed: i%7 == 0,
+			// THE LAST ONE FAILED.
+			Failed: i%7 == 0 || i == 4000, StartedAt: began.Add(time.Duration(i) * time.Second),
 		}
 		ids = fold(ids, identity(call))
 		calls++
@@ -437,6 +440,12 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 		}
 	}
 	gotCalls, gotFailed, unnamed := 0, 0, false
+	newest := slices.MaxFunc(ids, func(a, b ElidedCall) int {
+		return a.Written.Compare(b.Written) //fixedwait:stated instants the case set
+	}).Written
+	if want := began.Add(3999 * time.Second); !newest.Equal(want) {
+		t.Errorf("the tally's last answer was written at %s, want %s, the last call that succeeded", newest, want)
+	}
 	for _, e := range ids {
 		gotCalls += e.Calls
 		gotFailed += e.Failed
@@ -652,7 +661,7 @@ func worstRow(t *testing.T) PendingRun {
 	read := func() *NoteRead {
 		return &NoteRead{At: worstAt, Order: math.MaxInt, Phase: "execute", Iteration: math.MaxInt, Round: 99,
 			Boundary: "tool_batch", Launch: uuid.NewString(), Take: uuid.NewString(), Unanswered: true,
-			Restarted: true}
+			Restarted: true, Seen: worstAt}
 	}
 	serves := func() []HookServed {
 		out := make([]HookServed, MaxNoteServes)
@@ -1601,8 +1610,9 @@ var zeroInTheWorstLog = func() map[string]string {
 		"them folds to its entry with no name, which sorts first (fold): the elision TestTheWholeLogFitsItsBudget " +
 		"reads as unknown, with the tally's bound held by the fold and counted at its share in rowbytes.go"
 	zero := map[string]string{
-		"Calls[0].Held":     withheld,
-		"Calls[0].Approved": withheld,
+		"Calls[0].Held":      withheld,
+		"Calls[0].Approved":  withheld,
+		"Calls[0].WrittenAt": withheld,
 		"Calls[0].ArgsUnparsed": "the worst call carries its arguments, and a call whose arguments did not " +
 			"parse carries none (BridgeCall.ArgsUnparsed), so it weighs less (worstCall)",
 		"Calls[0].Runner":       finished,
@@ -1615,7 +1625,7 @@ var zeroInTheWorstLog = func() map[string]string {
 	// set ([worstEntry]).
 	for _, field := range []string{"Args", "ArgsBytes", "ArgsUnparsed", "Output", "OutputBytes", "Failed",
 		"Appended", "Late", "Abandoned", "DurationMS", "Origin", "Server", "Source", "Refusal", "Held", "Approved",
-		"HeldID", "Committed"} {
+		"HeldID", "WrittenAt", "Committed"} {
 		zero["InFlight[0]."+field] = "an entry keeps its call's identity alone (keptEntry), and its one update " +
 			"brings the rest"
 	}

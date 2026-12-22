@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
@@ -554,24 +555,26 @@ func TestAStateIsRefusedOnlyForItsOwnContext(t *testing.T) {
 
 // A STATE WHOSE CLOSED ROUNDS' TALLIES OUTGROW ITS SHARE FOLDS THEM BY TOOL. A
 // round's tally — the calls its record dropped — is bounded on its run's row,
-// a turn's rounds are not, and a turn
-// of many long rounds carries more identities than the state has room for, past
-// everything else it can give up. Folded by tool, each keeps every call and
+// a turn's rounds are not, and a turn of many long rounds carries more identities
+// than the state has room for, past everything else it can give up. Folded by tool, each keeps every call and
 // every failure under its tool's name — which a delivery check reads, and a
 // resumed call log counts as calls whose arguments are not known, an
 // over-count — rather than the park being refused.
 //
 // Mutation: refuse the state past its payloads, and a turn of many long rounds
 // can no longer park at all; fold a tally into one count with no tool, and a
-// reply among its calls is no longer a delivery.
+// reply among its calls is no longer a delivery; drop when its last was written
+// ([ledger.Elided.Written]), and one no longer answers its round's message.
 func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing.T) {
 	t.Parallel()
 	state := worst()
+	began := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
 	tally := func(round int) []ledger.Elided {
 		out := make([]ledger.Elided, 0, 1000)
 		for k := range 1000 {
 			out = append(out, ledger.Elided{Name: fmt.Sprintf("tool_%d", k%5), Digest: fmt.Sprintf("%064x", round*1000+k),
-				Calls: 2, Failed: k % 2})
+				Calls: 2, Failed: k % 2,
+				Written: began.Add(time.Duration(k) * time.Second)})
 		}
 		return out
 	}
@@ -598,6 +601,13 @@ func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing
 		for _, e := range it.Elided {
 			if e.Name == "" || e.Digest != "" {
 				t.Fatalf("round %d keeps %+v, want each tool's calls under its name, no digest", it.Iteration, e)
+			}
+			var k int
+			if _, err := fmt.Sscanf(e.Name, "tool_%d", &k); err != nil {
+				t.Fatal(err)
+			}
+			if want := began.Add(time.Duration(995+k) * time.Second); !e.Written.Equal(want) {
+				t.Errorf("round %d has %s's last call written at %s, want %s", it.Iteration, e.Name, e.Written, want)
 			}
 			calls += e.Calls
 			failed += e.Failed

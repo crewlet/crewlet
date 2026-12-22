@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -175,9 +176,40 @@ func ItemDigest(text string) string {
 // item's rendered text ([ItemDigest]).
 type ServedTake struct{ InboxID, Digest string }
 
+// heldNote is a note a session record shows reached the model: the inbox id it
+// was admitted under, and seen, when the request that first carried it went out
+// by the record's own times ([sandbox.NoteRead.Seen]): past the start of every
+// call of the step before it, and before any call that read it. Zero where the
+// record does not say.
+type heldNote struct {
+	inbox string
+	seen  time.Time
+}
+
+// heldOf is the notes of takes held names, in serve order and once each.
+func heldOf(takes []ServedTake, held map[string]time.Time) []heldNote {
+	var out []heldNote
+	for _, take := range takes {
+		if seen, ok := held[take.InboxID]; ok {
+			out = append(out, heldNote{take.InboxID, seen})
+			delete(held, take.InboxID)
+		}
+	}
+	return out
+}
+
+// recordInstant is a record's RFC 3339 time, zero where it is none.
+func recordInstant(stamp string) time.Time {
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
 // recordConfirmer is an [inboxDelivery] whose session record shows the notes
 // its plugin admitted, each by its inbox id or by its rendered text:
-// notesHeld is the inbox ids of takes, in their order, whose item the record
+// notesHeld is the notes of takes, in their order, whose item the record
 // holds whole, reading the newest summary into summary in the same walk where
 // it is not nil, and recordSummary whether a read asking both takes and
 // summary has that walk read it (its summary read off this record, no other
@@ -186,7 +218,7 @@ type ServedTake struct{ InboxID, Digest string }
 // own. An error is a record that could not be read, which decides nothing.
 type recordConfirmer interface {
 	notesHeld(ctx context.Context, box sandbox.Sandbox, session Session, takes []ServedTake,
-		summary *summaryRead) ([]string, error)
+		summary *summaryRead) ([]heldNote, error)
 	recordSummary(ask sandbox.MainThreadAsk) bool
 }
 
@@ -217,9 +249,12 @@ func recordReceipts(ctx context.Context, h recordConfirmer, box sandbox.Sandbox,
 	}
 	var out sandbox.TakeReceipts
 	for _, id := range ids {
-		if slices.Contains(held, id) {
-			out.Held = append(out.Held, id)
+		i := slices.IndexFunc(held, func(n heldNote) bool { return n.inbox == id })
+		if i < 0 {
+			continue
 		}
+		out.Held = append(out.Held, id)
+		out.Saw(id, held[i].seen)
 	}
 	if len(out.Held) == 0 {
 		out.Why = "the session record holds none of the notes asked"

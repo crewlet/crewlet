@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -90,9 +93,16 @@ func (Grok) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	var receipts sandbox.TakeReceipts
 	for _, asked := range ask.Takes {
+		calls, isHeld := held[claudeTakeToken(asked.Take)]
 		switch {
-		case held[claudeTakeToken(asked.Take)]:
+		case isHeld:
 			receipts.Held = append(receipts.Held, asked.Take)
+			if calls > 0 {
+				if receipts.CallsSince == nil {
+					receipts.CallsSince = map[string]int{}
+				}
+				receipts.CallsSince[asked.Take] = calls
+			}
 		case ask.Ended:
 			receipts.Absent = append(receipts.Absent, asked.Take)
 		}
@@ -120,6 +130,14 @@ type grokRecordLine struct {
 // grokMessage is a message's content, its parts.
 type grokMessage struct {
 	Content []grokPart `json:"content"`
+	// ToolCallID is the call a tool's message answers.
+	ToolCallID string `json:"toolCallId"`
+}
+
+// failed reports whether a tool's message is Grok Build's own failure of its
+// call ([grokFailedCall]).
+func (m *grokMessage) failed() bool {
+	return slices.ContainsFunc(m.Content, func(p grokPart) bool { return strings.HasPrefix(p.words(), grokFailedCall) })
 }
 
 // grokPart is one part of a message's content: its text, or a call.
@@ -150,14 +168,33 @@ const grokSummaryOpen = "[Previous conversation summary]: "
 // person's hook wrote it.
 const grokFeedbackOpen = "Stop hook feedback:"
 
+// grokBridged reports whether name is a tool of the run's bridge as Grok Build
+// names it ([grokServerName]): `crewlet_<nonce>__<tool>`. The nonce holds no
+// `_`, so another server of the seat's whose name opens so is not taken for it.
+func grokBridged(name string) bool {
+	server, tool, ok := strings.Cut(name, "__")
+	nonce, named := strings.CutPrefix(server, config.ToolServerName+"_")
+	return ok && named && tool != "" && nonce != "" && !strings.Contains(nonce, "_")
+}
+
+// grokFailedCall opens the result Grok Build records of a call it failed itself
+// (`Error: MCP error -32001: Request timed out`, notes.record.jsonl): one that
+// may never have reached its server.
+const grokFailedCall = "Error: "
+
 // grokHeld is the take tokens r, a session's record, shows held, as the receipt
-// above says, reading its newest compaction summary into summary where it is
-// not nil, against its claim on the box read's budget. A line it cannot read (no
-// message, or past [maxLineBytes] with a later line after it) makes the
+// above says, each with how many calls the replies after it made that certainly
+// reached the run's bridge, the record holding no time
+// ([sandbox.TakeReceipts.CallsSince]): a call answered, and not by an error of
+// Grok Build's own. It reads its newest compaction summary into summary where
+// that is not nil, against its claim on the box read's budget. A line it cannot
+// read (no message, or past [maxLineBytes] with a later line after it) makes the
 // reading fail, since it may be the one that held or dropped a take, or the
 // newest summary; one past the bound last held none, as no answer follows it.
-func grokHeld(ctx context.Context, r io.Reader, summary *summaryRead) (map[string]bool, error) {
-	held, pending := map[string]bool{}, map[string]bool{}
+func grokHeld(ctx context.Context, r io.Reader, summary *summaryRead) (map[string]int, error) {
+	held, pending := map[string]int{}, map[string]bool{}
+	// asked is the takes held as each bridged call still unanswered was made.
+	asked := map[string][]string{}
 	var unread error
 	n := 0
 	err := readLines(bufio.NewReaderSize(r, lineChunkBytes), maxLineBytes, func(line []byte) error {
@@ -189,9 +226,23 @@ func grokHeld(ctx context.Context, r io.Reader, summary *summaryRead) (map[strin
 			}
 		case l.Assistant != nil:
 			for token := range pending {
-				held[token] = true
+				if _, already := held[token]; !already {
+					held[token] = 0
+				}
 			}
 			clear(pending)
+			for _, p := range l.Assistant.Content {
+				if p.ToolCall != nil && grokBridged(p.ToolCall.Name) {
+					asked[p.ToolCall.ID] = slices.Collect(maps.Keys(held))
+				}
+			}
+		case l.Tool != nil:
+			if since, ok := asked[l.Tool.ToolCallID]; ok && !l.Tool.failed() {
+				for _, token := range since {
+					held[token]++
+				}
+			}
+			delete(asked, l.Tool.ToolCallID)
 		}
 		return nil
 	}, func(size int64) error {

@@ -55,7 +55,7 @@ func openCodeTrailingNoteHeld(t *testing.T) bool {
 	read.reply(http.StatusNoContent, "")
 	pr.event("a", "session.execution.succeeded", steerSession, nil)
 	route.letGo(held, "the session's execution succeeded")
-	return read.body == `{"ids":["note-1"]}`
+	return confirms(read.body, "note-1")
 }
 
 // nodeForNotes is the node the notes plugin is driven under, found through
@@ -64,6 +64,22 @@ func nodeForNotes(t *testing.T) string {
 	t.Helper()
 	return prereqtest.OnPath(t, "node", "the OpenCode notes plugin's probe runs the plugin under it",
 		"install any current node, as ci.yml does (CONTRIBUTING.md, \"A skip is not a pass\")")
+}
+
+// confirms reports whether body is a read naming ids alone and saying how long
+// ago each was seen.
+func confirms(body string, ids ...string) bool {
+	var read struct {
+		IDs  []string         `json:"ids"`
+		Seen map[string]int64 `json:"seen_ago_ms"`
+	}
+	if json.Unmarshal([]byte(body), &read) != nil || !slices.Equal(read.IDs, ids) || len(read.Seen) != len(ids) {
+		return false
+	}
+	return !slices.ContainsFunc(ids, func(id string) bool {
+		ago, said := read.Seen[id]
+		return !said || ago < 0 || ago > time.Hour.Milliseconds()
+	})
 }
 
 // notesCall is one request the plugin made of the notes route, held until the
@@ -503,7 +519,7 @@ func pluginAdmitsNotesAtTheRunsNextStep(t *testing.T) {
 		route.none(300*time.Millisecond, "no model request of the plugin's session carried the note")
 		pr.sees("a", steerSession, userText("msg_brief", "Fix the flake."), plainNote(first))
 		read := route.next("POST read", "confirm the note its session's model is sent")
-		if read.body != `{"ids":["note-1"]}` {
+		if !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want the note's id", read.body)
 		}
 		read.reply(http.StatusNoContent, "")
@@ -751,7 +767,7 @@ func (i *routeInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, 
 	return out, make(chan struct{})
 }
 
-func (i *routeInbox) Read(_ context.Context, ids []string) error {
+func (i *routeInbox) Read(_ context.Context, ids []string, _ map[string]time.Time) error {
 	i.reads <- ids
 	return nil
 }

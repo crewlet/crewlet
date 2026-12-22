@@ -257,7 +257,7 @@ func TestACollectionReadsReceiptsOnlyWhereItsJobHasServedNotes(t *testing.T) {
 		capturePoint{cutOff: true}, Result{}, false)
 	asked := thread.asks()
 	if len(asked) != 2 || asked[1].Count || asked[1].Served != nil ||
-		!slices.Equal(asked[1].Takes, []AskedTake{{Take: "take-n1", Boundary: finish}}) {
+		!slices.Equal(asked[1].Takes, []AskedTake{{Take: "take-n1", Boundary: finish, At: rig.now}}) {
 		t.Errorf("a stop with a served note asked %+v, want its take, no count and no served order", asked)
 	}
 	if _, err := rig.pending.SettleHook(t.Context(), "t1", HookSettle{Launch: launched.LaunchID,
@@ -268,7 +268,8 @@ func TestACollectionReadsReceiptsOnlyWhereItsJobHasServedNotes(t *testing.T) {
 	rig.coordinator.readMainThread(t.Context(), rig.get("t1"), nil, rig.runner, BoxReadStop,
 		capturePoint{cutOff: true}, Result{}, false)
 	asked = thread.asks()
-	n1, n2 := AskedTake{Take: "take-n1", Boundary: finish, Read: true}, AskedTake{Take: "take-n2", Boundary: finish}
+	n1 := AskedTake{Take: "take-n1", Boundary: finish, At: rig.now, Read: true}
+	n2 := AskedTake{Take: "take-n2", Boundary: finish, At: rig.now}
 	if len(asked) != 3 || !slices.Equal(asked[2].Takes, []AskedTake{n2}) ||
 		!slices.Equal(asked[2].Served, []AskedTake{n1, n2}) {
 		t.Errorf("a stop after a read note asked %+v, want n2 asked and both serves in order", asked)
@@ -916,8 +917,8 @@ func TestAPollServeASessionRecordHoldsIsConfirmedThroughTheReceipts(t *testing.T
 			}
 			asked := thread.asks()
 			if len(asked) != 1 || asked[0].Count || !slices.Equal(asked[0].Takes,
-				[]AskedTake{{Take: "msg_n1", Boundary: types.SteerBoundaryStep, Digest: "digest-n1"}}) {
-				t.Errorf("the record was asked %+v, want the poll's inbox id and digest alone and no count", asked)
+				[]AskedTake{{Take: "msg_n1", Boundary: types.SteerBoundaryStep, Digest: "digest-n1", At: rig.now}}) {
+				t.Errorf("the record was asked %+v, want the poll's inbox id, digest and instant alone and no count", asked)
 			}
 			if got := spy.ids(); !slices.Equal(got, tc.published) {
 				t.Errorf("published %v, want %v", got, tc.published)
