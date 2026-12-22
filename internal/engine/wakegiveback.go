@@ -324,9 +324,10 @@ func (s *runSteers) unanswered(run sandbox.PendingRun, end executorkeep.Ending) 
 
 // givesBack reports whether run's ending will give a message back, off the end
 // its turn's frame owed on the row
-// ([sandbox.CoordinatorOptions.GivesBack]); false while the row owes none.
+// ([sandbox.CoordinatorOptions.GivesBack]); false while the row owes none, and on
+// an engine that hands its runs nothing.
 func (s *runSteers) givesBack(run sandbox.PendingRun) bool {
-	if s.completions == nil || len(run.OwedEnd) == 0 {
+	if s == nil || s.completions == nil || len(run.OwedEnd) == 0 {
 		return false
 	}
 	back, _ := s.unanswered(run, owedEnding(run))
