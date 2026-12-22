@@ -215,6 +215,53 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 	}
 }
 
+// A HERMES HOME THE BOX CANNOT FOLLOW JUST NOW COSTS IT NOTHING IT KEEPS, as
+// where the disk it lies on is not mounted: the launch is refused naming the
+// link before the box's own home, a gateway's file there or the index of its
+// sessions is touched, and the next one, the link's target back, finds the
+// session it kept.
+//
+// Mutation: take a link that cannot be followed for a home in the box, whose
+// own home goes before the refusal.
+func TestABoxsOwnHermesHomeOutlivesALinkThatLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "the person's\n"})
+			settled(t, sh.argv, paths)
+			kept := map[string]string{paths.HermesStateDB(): "the box's store", paths.HermesGatewayPID(): "{}",
+				paths.HermesSessions(): "a session\n", paths.HermesSearchedHeld(): "what it holds\n"}
+			for at, body := range kept {
+				putAt(t, at, body)
+			}
+			keeps := func(when string) {
+				t.Helper()
+				for at, body := range kept {
+					if got := readAt(at); got != body {
+						t.Errorf("%s %s reads %q, want %q", when, at, got, body)
+					}
+				}
+			}
+			if err := os.Rename(person, person+".away"); err != nil {
+				t.Fatal(err)
+			}
+			if _, said, err := settleHermesHome(t, sh.argv, paths); err == nil ||
+				!strings.Contains(said, paths.HermesHome()+" is a link this box cannot follow, so the run does not start") {
+				t.Errorf("the launch answered %v, saying %q; want it refused naming the link", err, said)
+			}
+			keeps("after the refusal")
+			if err := os.Rename(person+".away", person); err != nil {
+				t.Fatal(err)
+			}
+			if home, _ := settled(t, sh.argv, paths); home != paths.HermesRunHome() {
+				t.Errorf("the next run runs in %q, want the box's own home", home)
+			}
+			keeps("with the link's target back")
+		})
+	}
+}
+
 // HERMES'S OWN PROGRAMS ARE LINKED WHERE THE LINKED HOME HOLDS THEM, so a run's
 // start prepares none again, and not where it holds none, with what a memory
 // provider, a local model and the like keep there alike; its `installs` not
