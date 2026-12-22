@@ -15,9 +15,17 @@ const (
 )
 
 // openCodeDataWas is the variable that holds, for a run with data of its own, the
-// XDG_DATA_HOME its box had, empty for none: opencode_toolenv.js gives it back
-// to the commands the model runs.
-const openCodeDataWas = "CREWLET_XDG_DATA_HOME"
+// XDG_DATA_HOME its box had, empty for none, and openCodeDBWas the OPENCODE_DB a run
+// does not get. opencode_toolenv.js gives the commands the model runs each back
+// ([openCodeRestores]).
+const (
+	openCodeDataWas = "CREWLET_XDG_DATA_HOME"
+	openCodeDBWas   = "CREWLET_OPENCODE_DB"
+)
+
+// openCodeRestores is each variable a run may move, by the one that holds its old
+// value.
+var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPENCODE_DB": openCodeDBWas}
 
 // openCodeOwnData is the shell a script with the run's environment starts with before
 // it runs OpenCode (one without: [openCodeRunData]). A DATABASE NOT KNOWN TO LIE IN
@@ -39,7 +47,7 @@ case $crol in /*) crof=$crol ;; *) crof=${crof%/*}/$crol ;; esac; done; crinhome
 croleft=; if crinhome "` + openCodeDataDir + `" && crocin "` + openCodeDataDir + `/opencode.db"; then crodb=$crof
 else export ` + openCodeDataWas + `="${XDG_DATA_HOME-}" XDG_DATA_HOME=` + shellword.Quote(paths.OpenCodeData()) + `; crodb="` + openCodeDataDir + `/opencode.db"; fi
 case ${OPENCODE_DB-} in '' | :memory:) cronamed= ;; /*) cronamed=$OPENCODE_DB ;; *) cronamed="` + openCodeDataDir + `/$OPENCODE_DB" ;; esac
-if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; unset OPENCODE_DB; fi; fi
+if [ -n "$cronamed" ]; then if crocin "$cronamed"; then crodb=$crof; else croleft=$OPENCODE_DB; export ` + openCodeDBWas + `="$OPENCODE_DB"; unset OPENCODE_DB; fi; fi
 `
 }
 

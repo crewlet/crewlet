@@ -20,8 +20,10 @@ import (
 // openCodeInItsData is [fakeOpenCode] keeping its sessions and logins in the
 // directory its database lies in, as XDG_DATA_HOME, OPENCODE_DB and the
 // database's own link move it; asked its release, it answers and keeps nothing.
+// Its server says in the home what it holds for the commands it runs.
 var openCodeInItsData = strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`,
 	`[ "$1" != --version ] || { echo "opencode v2.3.2"; exit 0; }
+[ "$1" != serve ] || printf '%s|%s' "${CREWLET_XDG_DATA_HOME-kept}" "${CREWLET_OPENCODE_DB-kept}" > "$HOME/moved"
 db=${OPENCODE_DB:-opencode.db}; case $db in /*) ;; *) db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/$db";; esac
 mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db")")`, 1)
 
@@ -39,7 +41,7 @@ mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db"
 // too; have the clear remove it; leave it out of a pack, or of the read of the
 // box's point; judge the directory and not the database; leave OPENCODE_DB set; look
 // for the database at its default place alone, or by the link that names it; have a
-// save judge again, or the run record nothing.
+// save judge again, or the run record nothing; drop OPENCODE_DB with no word of it.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
@@ -134,6 +136,18 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			}
 			if after := filesBelow(t, theirs); !maps.Equal(after, before) {
 				t.Errorf("the person's directory holds %v, want it as it stood, %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+			dataWas, dbWas := "kept", "kept"
+			if c.own {
+				if dataWas = env["XDG_DATA_HOME"]; dataWas == "" {
+					dataWas = b.Home() + "/.local/share" // the box's own
+				}
+			}
+			if c.db != "" && c.at == "" {
+				dbWas = env["OPENCODE_DB"]
+			}
+			if got, was := boxFile(t, b, b.Home()+"/moved"), dataWas+"|"+dbWas; got != was {
+				t.Errorf("the server holds %q for the commands, want what the box had where the run moved it, %q", got, was)
 			}
 			// The file whose size bounds what an export of it takes.
 			if got := strings.Split(boxFile(t, b, p.OpenCodeDatabase()), "\n"); len(got) != 4 || got[2] != filepath.Join(kept, "opencode.db") {

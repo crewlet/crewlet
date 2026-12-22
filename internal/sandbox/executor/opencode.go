@@ -1557,7 +1557,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	cfg["plugins"] = append(plugins, map[string]any{
 		"package": paths.OpenCodeToolEnvPlugin(),
-		"options": map[string]any{"names": openCodeHarnessEnv, "restores": map[string]string{"XDG_DATA_HOME": openCodeDataWas}},
+		"options": map[string]any{"names": openCodeHarnessEnv, "restores": openCodeRestores},
 	})
 	for _, v := range values.files {
 		if err := box.WriteFile(ctx, v.path, []byte(v.value)); err != nil {
