@@ -1115,7 +1115,7 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	grace := int(times.stop / (100 * time.Millisecond))
 	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
 bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; bcur=$bt bs= bn=0; { ( trap 'trap "" TERM HUP; echo 143 >&8; exit 143' TERM HUP; "$@" < /dev/null 8>&- 9>&- & echo $! >&9; wait $!; bc=$?; trap '' TERM HUP; echo "$bc" >&8 ) & } 8> "$bf.done" 9> "$bf.pid"; bs=$!; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
-unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; [ -e "$bf.pid" ] || { rm -f "$bf.done"; bcur=; return 0; }; until [ -s "$bf.pid" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || [ -z "$bs" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
+unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; [ -e "$bf.pid" ] || { rm -f "$bf.done"; bcur=; return 0; }; until [ -s "$bf.pid" ] || [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || [ -z "$bs" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
 `, shellword.Quote(paths.OpenCodeCall("")), times.clock, grace)
 }
 
@@ -1131,10 +1131,13 @@ func openCodeEndCalls(times openCodeTimes) map[string]time.Duration {
 }
 
 // openCodeEndPath is the most an OpenCode run's script spends after an end
-// request reaches it while its harness runs: every call on the way at its
+// request reaches it while its harness runs: every call no request ends at its
 // bound ([openCodeEndCalls]) plus a grace, and a grace each for the harness,
-// the login loop, the export a killed loop leaves and the server. The engine
-// waits [sandbox.JobEndWait] for an ended job before it kills it and packs its
+// the login loop, the export a killed loop leaves and the server. The watcher's
+// call ([openCodeOver]) may take one more as it is ended with the watcher: the
+// sum holds it already, since inbox and cancel are given a grace each and never
+// both spend it (a listing that ran out cancels nothing). The engine waits
+// [sandbox.JobEndWait] for an ended job before it kills it and packs its
 // session on demand, so the path is held under it
 // (TestAnEndedRunsPathFitsTheEnginesWait, which also holds openCodeEndCalls to
 // the rendered script's calls).

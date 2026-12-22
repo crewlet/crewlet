@@ -529,6 +529,27 @@ func startPieces(t *testing.T, sh boxShell, body string) *scriptJob {
 	return j
 }
 
+// cut is a case's change to a piece of a run's script, old to new: how a case
+// signals a shell at an instant no signal from outside can be timed into.
+type cut struct{ old, new string }
+
+// ownPid is the pid of the shell that expands it, a subshell's own where `$$`
+// is the script's.
+const ownPid = `$(exec sh -c 'echo $PPID')`
+
+// cutInto makes cuts to piece, failing the case where one's old text is not
+// there exactly once: a cut that missed would leave the case testing nothing.
+func cutInto(t *testing.T, piece string, cuts ...cut) string {
+	t.Helper()
+	for _, c := range cuts {
+		if n := strings.Count(piece, c.old); n != 1 {
+			t.Fatalf("the piece holds %q %d times, want once:\n%s", c.old, n, piece)
+		}
+		piece = strings.Replace(piece, c.old, c.new, 1)
+	}
+	return piece
+}
+
 // signalScript sends sig to the script ALONE, by the pid it published as its
 // end protocol's ([executor.Paths.JobScript]), as the engine's end request
 // reaches it: the case fails where the script published none, or a pid that is
@@ -1769,16 +1790,9 @@ func TestAnExporterStoppedAsItStartsGoesAtOnce(t *testing.T) {
 // hour's sleep is still running after the exporter has gone.
 func TestAStopAsTheExporterStartsItsSleepLeavesNoSleep(t *testing.T) {
 	t.Parallel()
-	exporter := executor.OpenCodeExporter(time.Hour, "sync")
-	for _, cut := range []struct{ old, new string }{
-		{"( ", `( me=$(exec sh -c 'echo $PPID'); `},
-		{"sleep 3600 & ", `sleep 3600 & [ -z "$me" ] || { kill -TERM "$me"; me=; }; `},
-	} {
-		if n := strings.Count(exporter, cut.old); n != 1 {
-			t.Fatalf("the exporter holds %q %d times, want once:\n%s", cut.old, n, exporter)
-		}
-		exporter = strings.Replace(exporter, cut.old, cut.new, 1)
-	}
+	exporter := cutInto(t, executor.OpenCodeExporter(time.Hour, "sync"),
+		cut{"( ", "( me=" + ownPid + "; "},
+		cut{"sleep 3600 & ", `sleep 3600 & [ -z "$me" ] || { kill -TERM "$me"; me=; }; `})
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		j := startPieces(t, sh, "keep() { :; }\nunbound() { :; }\n"+exporter+" &\nwait $!\n")
 		run := j.waitWithin(promptEnd, "an exporter that stopped itself did not go")
@@ -1891,8 +1905,6 @@ func TestAnExportTheStopOutlastsLeavesNoCopy(t *testing.T) {
 // comes back after its removal.
 func TestAKilledExporterLeavesNothing(t *testing.T) {
 	t.Parallel()
-	const self = `$(exec sh -c 'echo $PPID')`
-	type cut struct{ old, new string }
 	atTrap := cut{"trap 'if ", `trap 'kill -STOP "$me"; if `}
 	for _, point := range []struct {
 		name, export      string
@@ -1903,7 +1915,7 @@ func TestAKilledExporterLeavesNothing(t *testing.T) {
 		{name: "in unbound", export: `trap '' TERM; : > ready; exec sleep 3600`,
 			bounded: []cut{{`kill "$bp" 2> /dev/null; bi=0;`, `kill "$bp" 2> /dev/null; [ -z "$me" ] || kill -STOP "$me"; bi=0;`}}},
 		{name: "before the status is written", export: `:`, exporter: []cut{atTrap},
-			bounded: []cut{{`wait $!; bc=$?;`, `wait $!; bc=$?; [ -z "$me" ] || { me=` + self +
+			bounded: []cut{{`wait $!; bc=$?;`, `wait $!; bc=$?; [ -z "$me" ] || { me=` + ownPid +
 				`; echo "$me" > stopped; : > ready; kill -STOP "$me"; };`}}},
 	} {
 		t.Run(point.name, func(t *testing.T) {
@@ -1911,19 +1923,10 @@ func TestAKilledExporterLeavesNothing(t *testing.T) {
 			paths := executor.Paths{Home: "."}
 			times := executor.OpenCodeTimes{Stop: 300 * time.Millisecond}
 			copied := paths.WorkDir() + "/login.sync"
-			made := func(piece string, cuts ...cut) string {
-				for _, c := range cuts {
-					if n := strings.Count(piece, c.old); n != 1 {
-						t.Fatalf("the piece holds %q %d times, want once:\n%s", c.old, n, piece)
-					}
-					piece = strings.Replace(piece, c.old, c.new, 1)
-				}
-				return piece
-			}
-			exporter := made(executor.OpenCodeExporter(10*time.Millisecond, copied),
-				append([]cut{{"( z=", "( me=" + self + "; z="}}, point.exporter...)...)
+			exporter := cutInto(t, executor.OpenCodeExporter(10*time.Millisecond, copied),
+				append([]cut{{"( z=", "( me=" + ownPid + "; z="}}, point.exporter...)...)
 			body := "mkdir -p " + paths.WorkDir() + "\nme= endasked= url= xout=" + copied + "\n" +
-				executor.OpenCodeStops(times.Stop) + made(executor.OpenCodeBounded(paths, times), point.bounded...) +
+				executor.OpenCodeStops(times.Stop) + cutInto(t, executor.OpenCodeBounded(paths, times), point.bounded...) +
 				"export_login() { echo '" + refreshedLogin + "'; " + point.export + "; }\n" +
 				`keep() { bounded "$1" 60 - export_login > "$2"; }` + "\n" +
 				exporter + " &\nxpid=$!\nuntil [ -e ready ]; do sleep 0.1; done\nunsync\n"
@@ -1951,6 +1954,52 @@ func TestAKilledExporterLeavesNothing(t *testing.T) {
 				}
 				for _, e := range entries {
 					t.Errorf("a killed exporter left %s beside the box's login", e.Name())
+				}
+			})
+		})
+	}
+}
+
+// A STOP AS A CALL STARTS ENDS IT, and at once: right after the fork, before the
+// script holds the pid of the call's subshell, and where that subshell, signalled
+// too, said the call was over before it started one, so no pid will come. The
+// script signals itself at each point, since no signal can be timed into them.
+// The stop wait is a minute, so one waited out cannot pass for a prompt end.
+//
+// Mutations: record the call after its fork, and both leave its files, the first
+// the call too; wait for its pid whatever its status says, and the second waits
+// out the minute.
+func TestAStopAsACallStartsEndsIt(t *testing.T) {
+	t.Parallel()
+	const forked = "& } 8>"
+	for _, point := range []struct {
+		name string
+		cuts []cut
+	}{
+		{"right after the fork", []cut{{forked, "& kill -TERM $$; sleep 0; } 8>"}}},
+		{"over before it started", []cut{
+			{`TERM HUP; "$@"`, `TERM HUP; kill -TERM ` + ownPid + `; sleep 0; "$@"`},
+			{forked, `& until [ -s "$bf.done" ]; do sleep 0.1; done; kill -TERM $$; sleep 0; } 8>`}}},
+	} {
+		t.Run(point.name, func(t *testing.T) {
+			t.Parallel()
+			paths := executor.Paths{Home: "."}
+			body := "mkdir -p " + paths.WorkDir() + "\nendasked=\n" +
+				cutInto(t, executor.OpenCodeBounded(paths, executor.OpenCodeTimes{Stop: stretchedStop}), point.cuts...) +
+				"trap 'unbound; exit 0' TERM\nexec > /dev/null 2>&1\nbounded call 60 - sleep 3600\nexit 1\n"
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				j := startPieces(t, sh, body)
+				run := j.waitWithin(promptEnd, "a stop as a call started was waited out")
+				if run.code != 0 {
+					t.Fatalf("exit %d, want the stop's 0:\n%s", run.code, run.stderr)
+				}
+				j.assertGroupGone()
+				entries, err := os.ReadDir(filepath.Join(j.dir, paths.WorkDir()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range entries {
+					t.Errorf("the stopped call left %s", e.Name())
 				}
 			})
 		})
