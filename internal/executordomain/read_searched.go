@@ -13,14 +13,17 @@ import (
 
 // searchedStatement is the conversations, other than one, of a seat's ended
 // rows that one harness kept after an instant and that still name a session, a
-// row at a time, the newest end first: every row of a conversation is read, and the caller
-// keeps its first. The rows naming a session are bounded by the seat's session
-// budget, so what the read keeps is too; it walks the seat's ended rows in the
-// order the budget's release walks them ([endedIdx]).
+// row at a time, the newest end first: every row of a conversation is read, and
+// the caller keeps its first. KEPT is the later of the capture and the end: a
+// session is captured while its turn still runs, and until the turn ends no
+// read hands it, so one dated by its capture alone could pass a reader by. The
+// rows naming a session are bounded by the seat's session budget, so what the
+// read keeps is too; it walks the seat's ended rows in the order the budget's
+// release walks them ([endedIdx]).
 const searchedStatement = `SELECT conversation_key
 	FROM executor_sessions INDEXED BY ` + endedIdx + `
 	WHERE agent_handle = ? AND end_seq IS NOT NULL AND harness = ?
-	  AND object IS NOT NULL AND conversation_key <> ? AND captured_at > ?
+	  AND object IS NOT NULL AND conversation_key <> ? AND max(captured_at, ended_at) > ?
 	ORDER BY end_seq DESC`
 
 // SearchedHeads is [Reader.Searched]'s answer: the heads a launch hands its
@@ -36,8 +39,9 @@ type SearchedHeads struct {
 // SearchedRead is the level a launch reads the seat's other sessions at:
 // `consistent_prefix`, this node's copy as it stands. A session another node
 // kept a moment ago and this copy has not applied is searched by the next
-// launch; no barrier is paid for it, and the read is no linearizable one
-// [LinearizableReadsPerSeatDay] counts.
+// launch, which asks past the newest one this read handed and never past the
+// launch's own instant; no barrier is paid for it, and the read is no
+// linearizable one [LinearizableReadsPerSeatDay] counts.
 func SearchedRead() statelog.Freshness {
 	return statelog.Freshness{Level: statelog.ReadConsistentPrefix}
 }
@@ -47,10 +51,10 @@ func SearchedRead() statelog.Freshness {
 // "A harness searches the seat's other sessions"): the HEAD ([headOf]) of each
 // of the seat's other conversations where harness kept it, whoever its turns
 // worked for, kept after after (zero: whenever it was kept), never
-// conversationKey's own nor a turn twice, the newest end first, at most [executorkeep.SearchedMaxSessions], each with its media as
-// every read of a row carries them (no summary is loaded). The heads past the
-// bound are named cut, up to as many again, and the conversations past those
-// counted unread.
+// conversationKey's own nor a turn twice, the newest end first, at most
+// [executorkeep.SearchedMaxSessions], each with its media as every read of a
+// row carries them (no summary is loaded). The heads past the bound are named
+// cut, up to as many again, and the conversations past those counted unread.
 func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness string,
 	after time.Time, fresh statelog.Freshness) (SearchedHeads, error) {
 
@@ -86,7 +90,7 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 			// that read the conversation earlier was.
 			if head == nil || head.Harness != harness || !head.HasObject() ||
 				head.ConversationKey == conversationKey || seen[head.Turn] ||
-				(!after.IsZero() && !head.CapturedAt.After(after)) {
+				(!after.IsZero() && !head.CapturedAt.After(after) && !head.EndedAt.After(after)) {
 				continue
 			}
 			seen[head.Turn] = true

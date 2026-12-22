@@ -71,7 +71,8 @@ type SearchedLeftOut struct {
 // why, and how many conversations past those the read's bound left unread.
 // Unsearched is why it handed none at all, where nothing was searched: the
 // company keeps no session, the harness searches none now (Qwen Code's dream
-// not due), there are fewer than it searches, or the log could not be read.
+// not due, or none having followed the last ones handed), fewer can be handed
+// than it searches, or the log could not be read.
 type SessionsSearched struct {
 	Handed  int               `json:"handed"`
 	LeftOut []SearchedLeftOut `json:"left_out,omitempty"`

@@ -117,7 +117,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(chatSessionGate(session, paths, qwenGate(paths, fresh)))
 	// AND THE SEAT'S EARLIER SESSIONS, for its dream, after the gate, which
 	// would take one for the box's own copy ([qwenSearched]).
-	b.WriteString(qwenSearched(paths, req.Searched))
+	b.WriteString(qwenSearched(paths, session, req.Memory, req.Searched))
 	// WHERE THE RUN BEGINS IN ITS SESSION, its lines and their digest
 	// ([chatRunStartFrom]), which its notes are confirmed past too: a continued
 	// session holds an earlier job's records of notes, which a note of the
@@ -136,7 +136,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(qwenPointer(paths) + "\n")
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
 	line(`kill "$qwp" 2> /dev/null`)
-	line(qwenLocate(paths))
+	line(qwenOwn(paths))
 	b.WriteString(qwenLost())
 	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
@@ -151,7 +151,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 func qwenPointer(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
-	return `( while kill -0 $$ 2> /dev/null; do ` + qwenLocate(paths) +
+	return `( while kill -0 $$ 2> /dev/null; do ` + qwenOwn(paths) +
 		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > ` + pointer + `.next && mv -f ` +
 		pointer + `.next ` + pointer + `; exit 0; fi; sleep 0.1; done ) & qwp=$!`
 }

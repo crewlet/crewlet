@@ -665,7 +665,7 @@ const (
 // QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
 // read it with the session's chat file.
 func QwenRecallParts(p Paths) (start, read string) {
-	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
+	return qwenRecallStart(p), qwenOwn(p) + "\n" + qwenLost() + qwenRecallRead()
 }
 
 // ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
@@ -734,7 +734,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		tracesBefore, traces := museTraces(p)
 		return s + childrenBefore + tracesBefore, traces + children
 	case QwenCodeName:
-		return s + qwenLocate(p) + "\n" + chatRunStartFrom() + "\n", qwenLocate(p) + "\n" + qwenLost()
+		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n", qwenOwn(p) + "\n" + qwenLost()
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""

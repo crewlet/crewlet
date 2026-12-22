@@ -1,5 +1,7 @@
 package executor
 
+import "github.com/crewlet/crewlet/internal/sandbox"
+
 // QwenDir is where Qwen Code keeps its settings and sessions: the box home's
 // `.qwen`, which only QWEN_HOME moves, and the wrapper unsets it
 // ([QwenCode.Output]).
@@ -74,10 +76,10 @@ func (p Paths) QwenHomeInstructions() string { return p.WorkDir() + "/qwen-home-
 // the home's, or the next run's gate where the run was killed first.
 func (p Paths) QwenCheckoutSkills() string { return p.WorkDir() + "/qwen-checkout-skills" }
 
-// QwenPlaced names, `<key>/<id>` a line, the chats a run placed for its dream
-// ([qwenSearched]), which its end and the next run's clear remove
-// ([qwenUnplace]).
-func (p Paths) QwenPlaced() string { return p.WorkDir() + "/qwen-placed" }
+// QwenPlaced is the box's [sandbox.PlacedRecord], naming the chats a run placed
+// for its dream ([qwenSearched]), which its end and the next run's clear remove
+// ([qwenUnplace]), and its host where a direct box goes first.
+func (p Paths) QwenPlaced() string { return p.Home + "/" + sandbox.PlacedRecord }
 
 // QwenContextHomes lists the home's own context files Qwen Code reads, a path
 // a line, as the run's helper resolves context.fileName before the checkout

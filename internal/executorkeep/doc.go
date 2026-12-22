@@ -188,7 +188,7 @@
 // another. A company that keeps no session hands none. A searched session is
 // read, never resumed, so it binds to no entry.
 //
-// QWEN CODE'S DREAM is handed only what was kept since the seat's last one, and
+// QWEN CODE'S DREAM is handed only what no dream of the seat's was yet, and
 // nothing where it cannot start; its files leave the box with the run
 // (internal/sandbox/executor's qwendream.go). What follows on a store is
 // Hermes's.

@@ -81,6 +81,7 @@
 // The gate keeps the note out of both; a cron turn starts unasked, so one that
 // crosses the note is named (Host.crossings).
 import { spawn } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -1735,41 +1736,40 @@ function restore() {
   }
 }
 
-// dreamedSession is a session id whose chat file the dream reads:
-// SESSION_FILE_PATTERN, read in 0.31.0's bundle.
-const dreamedSession = /^[0-9a-fA-F-]{32,36}$/
-
 // place files the seat's earlier sessions where this directory's dream searches
 // them (qwendream.go's qwenSearched): `place <config> <record> <from> <id>:<ms>...`,
-// each session's archive unpacked in <from>/<id>, its chat moved under this
-// directory's key with ms as its file time, which the dream picks by. Each is
-// named in <record> before it is there, so what a killed run left is known. One
-// the key holds already stands as it is, and one whose name the dream would not
-// read is not filed. Prints `<id>:<why> ` for each not filed.
+// each session's archive unpacked in <from>/<id>, its chat filed under this
+// directory's key with ms as its file time, which the dream picks by. UNDER A
+// NAME OF ITS OWN, a uuid as the dream wants one: the store may be a link other
+// boxes write through, and a copy under the session's id could be taken for the
+// session itself there, or removed as a stale copy of it. Each is named in
+// <record>, with its digest, before it is there, so what a killed run left is
+// known. A session the key holds itself is not filed beside it. Prints
+// `<id>:<why> ` for each not filed.
 function place() {
   const [record, from, ...sessions] = process.argv.slice(4)
   const { qwenHome } = JSON.parse(fs.readFileSync(configPath, "utf8"))
   for (const word of sessions) {
     const at = word.lastIndexOf(":")
     const id = word.slice(0, at)
+    const dated = Number(word.slice(at + 1)) / 1000
     let why = "not_taken"
     try {
-      if (!dreamedSession.test(id)) throw new Error("the dream reads no session of such an id")
-      const target = chatPath(qwenHome, id)
-      if (fs.lstatSync(target, { throwIfNoEntry: false })) why = "in_store"
+      if (fs.lstatSync(chatPath(qwenHome, id), { throwIfNoEntry: false })) why = "in_store"
       else {
         const projects = path.join(from, id, "projects")
         const chat = fs.readdirSync(projects).map((key) => path.join(projects, key, "chats", id + ".jsonl"))
           .find((file) => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
         if (!chat) throw new Error("its archive holds no chat file of it")
+        const body = fs.readFileSync(chat)
+        const target = chatPath(qwenHome, crypto.randomUUID())
         fs.mkdirSync(path.dirname(target), { recursive: true })
-        fs.appendFileSync(record, path.basename(path.dirname(path.dirname(target))) + "/" + id + "\n")
-        // By way of a name the dream does not count: the home may be on another
-        // filesystem, where a move is a copy.
+        fs.appendFileSync(record, crypto.createHash("sha256").update(body).digest("hex") + " .qwen/" +
+          path.relative(qwenHome, target) + "\n")
+        // By way of a name the dream does not count, whole and dated.
         const placing = target + ".placing"
-        fs.copyFileSync(chat, placing)
-        fs.chmodSync(placing, 0o600)
-        fs.utimesSync(placing, Number(word.slice(at + 1)) / 1000, Number(word.slice(at + 1)) / 1000)
+        fs.writeFileSync(placing, body, { mode: 0o600 })
+        fs.utimesSync(placing, dated, dated)
         fs.renameSync(placing, target)
         fs.rmSync(path.join(from, id), { recursive: true, force: true })
         why = ""

@@ -101,14 +101,17 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 			redact.Secrets(err.Error()))
 		return set
 	}
-	// JUDGED HERE TOO: a data node of an older build answers whenever kept.
+	// JUDGED HERE TOO: a data node of an older build answers whenever kept, and
+	// then what it cut, each ended before those, is no session asked for.
 	rows := slices.DeleteFunc(slices.Clone(read.Rows), func(row executorkeep.TurnRow) bool {
-		return row.Object.Key.IsZero() || row.SessionID == continuing ||
-			(!search.After.IsZero() && !row.CapturedAt.After(search.After))
+		if !search.After.IsZero() && !keptAt(row).After(search.After) {
+			read.Cut, read.CutUnread = nil, 0
+			return true
+		}
+		return row.Object.Key.IsZero() || row.SessionID == continuing
 	})
-	if len(rows) < search.Fewest {
-		set.record.Unsearched = fmt.Sprintf("%s searches the seat's earlier sessions once there are %d, and "+
-			"there are %d", runner.Name(), search.Fewest, len(rows))
+	if n := searchable(searcher, rows); n < search.Fewest {
+		set.record.Unsearched = tooFew(runner, search, n)
 		return set
 	}
 	for _, turn := range read.Cut {
@@ -120,11 +123,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	left := int64(executorkeep.SearchedPlainMaxBytes)
 	for _, row := range rows {
 		out := executorkeep.SearchedLeftOut{Turn: row.Turn, Session: row.SessionID}
-		plain := row.PlainBytes
-		if plain <= 0 {
-			plain = executorkeep.SessionPlainMaxBytes
-		}
-		archive := ArchiveOf(row)
+		plain, archive := plainOf(row), ArchiveOf(row)
 		switch {
 		case plain > left:
 			out.Why = executorkeep.SearchedPastBudget
@@ -150,12 +149,59 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 			set.leaveOut(out)
 			continue
 		}
-		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn, Kept: row.CapturedAt,
+		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn, Kept: keptAt(row),
 			Open: func(ctx context.Context) (io.ReadCloser, error) { return fetched.open(ctx, c.restore) }})
 		left -= plain
 	}
+	// JUDGED AGAIN on what was read: handed fewer, the harness searches none.
+	if n := len(set.sessions); n < search.Fewest {
+		set.sessions = nil
+		set.record.Unsearched = tooFew(runner, search, n)
+	}
 	set.record.Handed = len(set.sessions)
 	return set
+}
+
+// keptAt is when row's session was kept for a search: the later of its capture
+// and its turn's end (executordomain's Reader.Searched).
+func keptAt(row executorkeep.TurnRow) time.Time {
+	if row.EndedAt.After(row.CapturedAt) {
+		return row.EndedAt
+	}
+	return row.CapturedAt
+}
+
+// plainOf is what row's session takes of [executorkeep.SearchedPlainMaxBytes]:
+// one stating no size counts at its bound.
+func plainOf(row executorkeep.TurnRow) int64 {
+	if row.PlainBytes <= 0 {
+		return executorkeep.SessionPlainMaxBytes
+	}
+	return row.PlainBytes
+}
+
+// searchable is how many of rows a launch hands if each is read: those
+// searcher takes that fit [executorkeep.SearchedPlainMaxBytes], counted before
+// any is, so a harness that would search none of them costs no read.
+func searchable(searcher SessionSearcher, rows []executorkeep.TurnRow) (n int) {
+	left := int64(executorkeep.SearchedPlainMaxBytes)
+	for _, row := range rows {
+		if plain := plainOf(row); plain <= left && searcher.TakesSearched(ArchiveOf(row)) {
+			left -= plain
+			n++
+		}
+	}
+	return n
+}
+
+// tooFew is why a launch hands none of n sessions, below search's fewest.
+func tooFew(runner Runner, search SessionSearch, n int) string {
+	since := ""
+	if !search.After.IsZero() {
+		since = " kept since " + search.After.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("%s searches the seat's earlier sessions once %d%s can be handed to it, and %d can",
+		runner.Name(), search.Fewest, since, n)
 }
 
 // leaveOut names one session the launch left out.

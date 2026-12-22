@@ -128,9 +128,12 @@ func TestAHarnessSearchesTheSeatsOtherSessions(t *testing.T) {
 
 // A HARNESS THAT SEARCHES ONLY WHAT IS NEW IS HANDED ONLY THAT: a read after an
 // instant answers, names cut and counts the conversations kept after it alone,
-// one kept at that instant left out.
+// one kept at that instant left out. A session is kept once its turn has ended:
+// one captured by that instant and ended after it is answered, since no read
+// before its end handed it to anybody.
 //
-// Mutation: drop the statement's instant (the counts move), or the head's.
+// Mutation: drop the statement's instant (the counts move), or the head's; date
+// either by the capture alone.
 func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -141,7 +144,17 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 	if len(heads.Sessions) != 3 {
 		t.Fatalf("the seat has %d sessions, want 3", len(heads.Sessions))
 	}
-	after := heads.Sessions[0].CapturedAt
+	last := heads.Sessions[0]
+	if !last.EndedAt.After(last.CapturedAt) {
+		t.Fatalf("the log ends a turn at %v, its session captured at %v: want it later", last.EndedAt, last.CapturedAt)
+	}
+	ended, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", last.CapturedAt,
+		executordomain.SearchedRead())
+	if err != nil || len(ended.Sessions) != 1 || ended.Sessions[0].Turn != last.Turn {
+		t.Errorf("after the capture of a session whose turn ended since, the read answers %+v (%v), want that session",
+			ended.Sessions, err)
+	}
+	after := last.EndedAt
 	var kept []string
 	for i := range 2*executorkeep.SearchedMaxSessions + 1 {
 		kept = append([]string{n.ranOn("ana", "chat:new-"+strconv.Itoa(i), "qwen-code", false)}, kept...)
@@ -158,7 +171,7 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 		t.Errorf("after %v the read answers %v, cuts %v and %d more; want the newer %v, newest first, and 1",
 			after, turns, got.Cut, got.CutUnread, kept)
 	}
-	late := got.Sessions[0].CapturedAt
+	late := got.Sessions[0].EndedAt
 	if got, err = n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", late,
 		executordomain.SearchedRead()); err != nil || len(got.Sessions) != 0 || got.CutUnread != 0 {
 		t.Errorf("after the newest session the read answers %+v (%v), want none", got, err)

@@ -136,11 +136,12 @@ type SessionSearcher interface {
 // SessionSearch is which of the seat's other sessions one run searches
 // ([SessionSearcher]): the zero value, every one.
 type SessionSearch struct {
-	// After is the instant a session must have been kept after, zero for any.
+	// After is the instant a session must have been kept after ([keptAt]), zero
+	// for any.
 	After time.Time
 
-	// Fewest is how many there must be for the harness to search at all: with
-	// fewer the run is handed none.
+	// Fewest is how many the run must be handed for the harness to search at
+	// all: where fewer can be, it is handed none.
 	Fewest int
 
 	// None is why this run searches none, "" where it does: a launch then

@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -73,14 +74,14 @@ func (QwenCode) continuesInPlace(box string) (bool, string) {
 // working says so.
 func (QwenCode) Pack(paths Paths, session, staged, dest string, working bool) string {
 	return chatOnDemand(paths, session, packAt{staged: staged, dest: dest, working: working},
-		paths.QwenDir(), qwenLocate(paths), QwenCode{})
+		paths.QwenDir(), qwenPacked(paths), QwenCode{})
 }
 
 // PackSave packs a save of rec's session beside a harness that may still be
 // working ([saver]). The record refuses no Qwen Code save, so it never errs.
 func (QwenCode) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
 	return chatOnDemand(paths, rec.id, packAt{staged: staged, dest: dest, working: true},
-		paths.QwenDir(), qwenLocate(paths), QwenCode{}), nil
+		paths.QwenDir(), qwenPacked(paths), QwenCode{}), nil
 }
 
 // startsByLines says a Qwen Code run records where it began in its chat file as
@@ -110,15 +111,26 @@ func qwenChatMember(name string) bool {
 
 // qwenLocate is shell that sets cf to the chat file of the session "$s" names,
 // and cm to its member's name in an archive, "" for none: the file under any
-// key, since a pack made outside the run's script knows no working directory,
-// and a session's id is a uuid no other session takes. Of several the newest:
-// where `~/.qwen` is a link boxes share, another's run may have placed this
-// session for its dream, under its own key, at the time it was kept
-// ([qwenSearched]).
+// key, a session's id being a uuid no other session takes, nor any chat placed
+// for a dream, which has a name of its own ([qwenSearched]).
 func qwenLocate(paths Paths) string {
 	dir := shellword.Quote(paths.QwenDir())
-	return `cf= cm=; for f in ` + dir + `/projects/*/chats/"$s".jsonl; do if [ -s "$f" ] && [ ! -L "$f" ] && ` +
-		`{ [ -z "$cf" ] || [ "$f" -nt "$cf" ]; }; then cf=$f cm=${f#` + dir + `/}; fi; done`
+	return `cf= cm=; for f in ` + dir + `/projects/*/chats/"$s".jsonl; do if [ -s "$f" ] && [ ! -L "$f" ]; ` +
+		`then cf=$f cm=${f#` + dir + `/}; fi; done`
+}
+
+// qwenOwn is [qwenLocate] from the run's working directory: the file under that
+// directory's own key ([qwenHeld]) first, and under any only where it has none,
+// since `~/.qwen` may be a link other boxes write through too.
+func qwenOwn(paths Paths) string {
+	return qwenHeld(paths) + `; if [ -n "$cf" ]; then cm=${cf#` + shellword.Quote(paths.QwenDir()) + `/}; else ` +
+		qwenLocate(paths) + `; fi`
+}
+
+// qwenPacked is [qwenOwn] for a pack the engine makes outside the run's script,
+// which starts in the box's workspace ([sandbox.WorkspaceSubdir]).
+func qwenPacked(paths Paths) string {
+	return `cd -P -- ` + shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir)) + ` 2> /dev/null; ` + qwenOwn(paths)
 }
 
 // qwenHeld is shell that sets cf to the box's copy of the session "$s" names
