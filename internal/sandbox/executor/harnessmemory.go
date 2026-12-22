@@ -188,10 +188,16 @@ type memoryStore struct {
 	// home it ran with as `~/`, "" where it kept none, and what the run's
 	// record of it was ([statedRead]); for a harness that says nothing, where
 	// the run evidently kept it ([qwenStatedProjects]). It is handed its own
-	// row. A take holds the launch's place to it.
-	Stated func(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (dir string,
-		read statedRead, err error)
+	// row and, by a take alone, now, a read of the box's facts as they are at
+	// the run's end. A take holds the launch's place to it.
+	Stated func(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+		now func() (memoryFacts, error)) (dir string, read statedRead, err error)
 	StatedScope string
+
+	// Ruled, where set, reports whether a measured rule places StatedScope in
+	// a box of these facts: a launch then places it there whatever a run of an
+	// earlier launch, on another release, showed ([Runner.placeAlso]).
+	Ruled func(f memoryFacts) bool
 
 	// Announces, where set, is the stored Dir of the scope whose directory
 	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
@@ -749,6 +755,7 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
 		Stated:      qwenStatedProjects,
 		StatedScope: qwenProjects,
+		Ruled:       qwenKeyRuled,
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
 		// Its extractor's own state beside each project's notes, and the dream's

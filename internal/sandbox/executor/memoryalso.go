@@ -166,7 +166,7 @@ func (r *Runner) lastStated(ctx context.Context, box sandbox.Sandbox, paths Path
 	if !on || row.Stated == nil {
 		return "", nil
 	}
-	stated, read, err := row.Stated(ctx, box, paths, row)
+	stated, read, err := row.Stated(ctx, box, paths, row, nil)
 	if err != nil {
 		return "", err
 	}
@@ -220,15 +220,16 @@ func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, 
 // there INSTEAD, its key predicted or none: its harness keeps one directory
 // per start directory, so two restored copies would leave the take unable to
 // tell which the run wrote, and the box's own word outranks a rule read off
-// its packages. It empties a place the box's last launch restored to that this
-// one does not, as it empties a moved directory.
+// its packages, unless a measured one placed it ([memoryStore.Ruled]). It
+// empties a place the box's last launch restored to that this one does not, as
+// it empties a moved directory.
 func (r *Runner) placeAlso(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	stated string, prior priorMemory, p *memoryPlacing) error {
 	loads := allHomeLoads(paths)
 	p.also, p.alsoRefused = map[string]string{}, map[string]alsoRefused{}
 	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == row.StatedScope })
 	s, named := statedPlace(stated, p.home, paths.Home, row.Root(paths))
-	if at >= 0 && named {
+	if at >= 0 && named && !p.ruled {
 		sc := row.Scopes[at]
 		if c, placed := p.places[sc.Dir]; s != c && (placed || sc.Key != nil) {
 			why := row.alsoRefuses(paths, sc, s, p.places, loads)

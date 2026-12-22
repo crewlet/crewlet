@@ -91,6 +91,11 @@ type memoryLaunch struct {
 	Dirs   map[string]string                     `json:"dirs,omitempty"`
 	Home   string                                `json:"home,omitempty"`
 
+	// Release is the harness's bare release as the launch read it to place the
+	// row's scopes ([memoryFacts.Release]), empty where it read none; a record
+	// without it, an earlier build's, reads as one whose launch read none.
+	Release string `json:"release,omitempty"`
+
 	// Also is each placed scope's stated place the launch restored it to as
 	// well, by its Dir ([Runner.placeAlso]); AlsoFiles each stored file it
 	// restored there, which alone a take there judges removals among; and
@@ -1030,7 +1035,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	}
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
-		Home: placing.home, Setup: setup.Files, SetupLost: slices.Sorted(maps.Keys(setup.Lost)),
+		Home: placing.home, Release: placing.release, Setup: setup.Files, SetupLost: slices.Sorted(maps.Keys(setup.Lost)),
 		Unlisted: delivered.unlisted, Uncleared: setup.uncleared}
 	if len(placing.also) > 0 {
 		rec.Also, rec.AlsoFiles = placing.also, map[string][]string{}
@@ -1174,29 +1179,42 @@ type memoryPlacing struct {
 	dirs   map[string]string
 	home   string
 
+	// release is [memoryLaunch.Release], and ruled whether a measured rule
+	// placed the row's stated scope ([memoryStore.Ruled]).
+	release string
+	ruled   bool
+
 	// also and alsoRefused are [memoryLaunch.Also] and AlsoRefused.
 	also        map[string]string
 	alsoRefused map[string]alsoRefused
 }
 
+// memoryFacts reads what row places its scopes by in box ([readMemoryFacts]),
+// under the switches the harness's launch sets for a request naming nothing,
+// as a read of its release does ([releaseAsk]): no pin a request moves places
+// memory.
+func (r *Runner) memoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	req sandbox.RunRequest) (memoryFacts, error) {
+	switches, err := unrequestedSwitches(ctx, r.harness, paths)
+	if err != nil {
+		return memoryFacts{}, err
+	}
+	return readMemoryFacts(ctx, box, paths, row, req, switches)
+}
+
 // placeMemory places row's placed scopes in box from what the launch reads of
-// it ([readMemoryFacts]), under the switches the harness's launch sets for a
-// request naming nothing, as a read of its release does ([releaseAsk]): no
-// pin a request moves places memory. A row with no placed scope reads nothing.
+// it ([Runner.memoryFacts]). A row with no placed scope reads nothing.
 func (r *Runner) placeMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	req sandbox.RunRequest) (memoryPlacing, error) {
 	if !slices.ContainsFunc(row.Scopes, memoryScope.placed) {
 		return memoryPlacing{}, nil
 	}
-	switches, err := unrequestedSwitches(ctx, r.harness, paths)
+	facts, err := r.memoryFacts(ctx, box, paths, row, req)
 	if err != nil {
 		return memoryPlacing{}, err
 	}
-	facts, err := readMemoryFacts(ctx, box, paths, row, req, switches)
-	if err != nil {
-		return memoryPlacing{}, err
-	}
-	p := memoryPlacing{dirs: map[string]string{}, home: cmp.Or(facts.Env["HOME"], paths.Home)}
+	p := memoryPlacing{dirs: map[string]string{}, home: cmp.Or(facts.Env["HOME"], paths.Home),
+		release: facts.Release, ruled: row.Ruled != nil && row.Ruled(facts)}
 	for _, s := range row.Scopes {
 		if s.Place != nil {
 			if abs := s.Place(facts).Abs; abs != "" {
@@ -1336,7 +1354,8 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
-	atAlso, err := row.heldToStated(ctx, box, paths, r.harness.Name(), rec, places, left, also, &take)
+	now := func() (memoryFacts, error) { return r.memoryFacts(ctx, box, paths, row, sandbox.RunRequest{}) }
+	atAlso, err := row.heldToStated(ctx, box, paths, r.harness.Name(), rec, places, left, also, now, &take)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
@@ -1547,7 +1566,7 @@ type statedAt struct {
 // reads, it is taken where the launch placed it, [executorkeep.LeftPlaceUnchecked].
 func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness string,
 	rec memoryLaunch, places map[string]string, left map[string]executorkeep.LeftOutReason,
-	also map[string]string, take *sandbox.MemoryTake) (map[string]statedAt, error) {
+	also map[string]string, now func() (memoryFacts, error), take *sandbox.MemoryTake) (map[string]statedAt, error) {
 	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == row.StatedScope })
 	if row.Stated == nil || at < 0 {
 		return nil, nil
@@ -1556,7 +1575,7 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 		return nil, nil // another harness's record, or a forged one: no place of this one's
 	}
 	sc := row.Scopes[at]
-	stated, read, err := row.Stated(ctx, box, paths, row)
+	stated, read, err := row.Stated(ctx, box, paths, row, now)
 	if err == nil {
 		_, err = keepStated(ctx, box, paths, harness, stated, read)
 	}

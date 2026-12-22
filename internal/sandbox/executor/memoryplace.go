@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -73,6 +74,10 @@ type memorySettingsFile struct {
 // for the rest).
 const memoryFactsWait = harnessVersionWait + 10*time.Second
 
+// errFactsUnread is a box that answered a read of its facts with a failure, or
+// not in time, rather than one that could not be asked.
+var errFactsUnread = errors.New("the box answered no facts")
+
 // readMemoryFacts reads what row places its scopes by, in box: under the
 // run's own environment where the row reads more than the realpath (req's,
 // the box's login shell, then switches, the harness's launch's own
@@ -91,7 +96,7 @@ func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(cmd),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: memoryFactsWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		err = fmt.Errorf("%w: exit %d: %s", errFactsUnread, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		return memoryFacts{}, fmt.Errorf("executor: reading where the harness keeps its memory: %w", err)

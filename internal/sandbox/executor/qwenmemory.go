@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -103,8 +104,8 @@ func qwenKeyClass(r rune) string {
 // measured for (none printed, a pre-release of one before [qwenKeyNewestRead],
 // one older than this build runs), a path that is not absolute UTF-8 or holds
 // a character of no class [qwenKeyClass] names, and a box that runs with
-// memory off. Where this is not the directory the run wrote, the take finds
-// that one ([qwenStatedProjects]).
+// memory off. Where this may not be the directory the run wrote, the take
+// looks for that one ([qwenStatedProjects]).
 func qwenProjectKey(f memoryFacts) (string, bool) {
 	sanitized, ok := qwenSanitized(f.Realpath)
 	_, read := releaseNumbers(f.Release)
@@ -120,6 +121,17 @@ func qwenProjectKey(f memoryFacts) (string, bool) {
 		return qwenHashedKey(sanitized, f.Realpath), true
 	}
 	return sanitized, true
+}
+
+// qwenKeyRuled reports whether [qwenProjectKey] names the directory of a box
+// of these facts by the rule of a release whose bundle was read, so the box's
+// Qwen keeps its notes there and nowhere else. The fixtures alone guard that
+// ([TestQwensProjectKeyIsTheMeasuredOne]): were such a rule wrong, no take
+// would find the notes, each naming their directory `other_key`.
+func qwenKeyRuled(f memoryFacts) bool {
+	_, read := releaseNumbers(f.Release)
+	_, keyed := qwenProjectKey(f)
+	return read && keyed && releaseAtLeast(qwenKeyNewestRead, f.Release)
 }
 
 // qwenHashedKey is the key from 0.29.4: sanitized, which holds one ASCII byte
@@ -158,15 +170,15 @@ const qwenProjects = "projects"
 // qwenStatedProjects is where the box's Qwen kept its project notes in the
 // run of the box's last launch ([memoryStore.Stated]): the directory under
 // projects/ that launch did not place them in, where the run left the
-// launch's own place alone ([memoryStore.wroteWherePlaced]), as it does under
-// a key the launch did not know (an unread or unmeasured release, one updated
-// under the run). A run that wrote at the launch's place kept them there
-// (silent), and any other directory is a Qwen started elsewhere in the box,
-// the model's own `qwen -p` in a checkout. The launch empties projects/ first;
-// one that could not says nothing of what it finds. Of several, the one named
-// by a measured rule for the box's workspace, where exactly one is, else unread.
-func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (string, statedRead,
-	error) {
+// launch's own place alone ([memoryStore.wroteWherePlaced]) and its Qwen may
+// key otherwise ([qwenRekeyed]). Any other is a Qwen started elsewhere in the
+// box, the model's own `qwen -p` in a checkout, which a take names
+// `other_key`. The launch empties projects/ first; one that could not empty it
+// says nothing of what it finds. Of several, or where Qwen was updated to a
+// release whose rule was read, the one a measured rule names for the box's
+// workspace, where exactly one is, else unread, or silent after such an update.
+func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	now func() (memoryFacts, error)) (string, statedRead, error) {
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
 	switch {
 	case err != nil && setupRecordRefused(err):
@@ -214,13 +226,51 @@ for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; 
 			return "", statedSilent, err
 		}
 	}
-	if len(made) > 1 {
+	rekeyed, ruled, err := qwenRekeyed(rec.Release, realpath, own, now)
+	if err != nil || !rekeyed {
+		return "", statedSilent, err
+	}
+	if len(made) > 1 || ruled {
 		made = slices.DeleteFunc(made, func(d string) bool { return !qwenMeasuredKey(realpath, d) })
 	}
-	if len(made) != 1 {
-		return "", statedUnread, nil
+	switch {
+	case len(made) == 1:
+		return path.Join(paths.QwenMemoryDir(), qwenProjects, made[0]), statedSaid, nil
+	case ruled:
+		return "", statedSilent, nil
 	}
-	return path.Join(paths.QwenMemoryDir(), qwenProjects, made[0]), statedSaid, nil
+	return "", statedUnread, nil
+}
+
+// qwenRekeyed reports whether a run may have kept its notes elsewhere than at
+// own, where its launch, reading release, placed them (stored under
+// projects/, "" for nowhere): always where no measured rule placed them there
+// ([qwenKeyRuled]), else only where Qwen was updated under the run, its release
+// at the take (now) another. ruled is an update to a release whose rule was
+// read, so the notes are where a measured rule names. A take whose Qwen says no
+// release shows no update, so it adopts nothing; nor does a launch (now nil),
+// which cannot tell an update under the run from one since, and keys by the
+// release it reads itself.
+//
+// THE COST: a clock stepped back between the launch's restore and its record
+// makes the restore read as the run's write ([memoryStore.wroteWherePlaced]),
+// which refuses a true adoption for that run, its directory named.
+func qwenRekeyed(release, realpath, own string, now func() (memoryFacts, error)) (rekeyed, ruled bool, err error) {
+	launch := memoryFacts{Realpath: realpath, Release: release}
+	if key, _ := qwenProjectKey(launch); !qwenKeyRuled(launch) || own != path.Join(qwenProjects, key) {
+		return true, false, nil
+	}
+	if now == nil {
+		return false, false, nil
+	}
+	f, err := now()
+	switch {
+	case errors.Is(err, errFactsUnread), err == nil && f.Release == "" && f.Prerelease == "":
+		return false, false, nil
+	case err != nil:
+		return false, false, err
+	}
+	return f.Release != release, qwenKeyRuled(f), nil
 }
 
 // qwenMeasuredKey reports whether dir is realpath's key by a measured rule.

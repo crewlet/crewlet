@@ -219,11 +219,19 @@ at the place instead of where it predicted, two copies leaving the take unable
 to tell which the run wrote. Its harness says nothing, so what the run wrote
 does: where it wrote in the launch's own directory, its notes are there, and
 any other is a harness started elsewhere in the box, never taken
-(`other_key`). Only where it left that one alone is the place a directory
-under the scope the launch did not make, the scope having been emptied; of
-several, the one a measured rule names for the box, else none. A write there
-is a status changed after the second of the launch's record, or anything not
-as the launch restored it: the restore itself mostly lies in that second.
+(`other_key`). Where it left that one alone, a directory under the scope the
+launch did not make, the scope having been emptied, is the place only where
+the harness may have keyed otherwise than the launch: no measured rule placed
+the launch's, or the harness was updated under the run, its release at the take
+another. Under one measured release it is a harness started elsewhere, as it is
+where the take reads no release. Of several, the one a measured rule names for
+the box, else none; after an update to a measured release, that one alone. A
+launch on a measured release places by its rule, whatever an earlier run
+showed. A write is a status changed after the second of the launch's record,
+or anything not as the launch restored it: the restore itself mostly lies in
+that second. A clock stepped back between the two reads as a write, so that
+run's own directory is named and not taken. Each directory not taken is named,
+the scope left out or not.
 A note the launch left out of its restore that the run writes again can
 overwrite the seat's, as two boxes adding one path can; a place on a mount
 whose times come from another clock may be judged wrongly; a file the box's
