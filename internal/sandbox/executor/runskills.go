@@ -16,8 +16,8 @@ import (
 // A RUN'S SKILLS IN A DIRECTORY OF THE HOME'S (Codex, Grok Build, Muse Code)
 // are each held as any home file a run writes is ([holdHomeAt]), since two
 // boxes' homes may lead to one directory: a launch removes only the skills its
-// own box wrote, and one that another live run uses stays until the last of
-// its holders ends. A list of names alone would not do: a run that found its
+// own box wrote and those dead runs left ([dropDeadSkills]), and one that
+// another live run uses stays until the last of its holders ends. A list of names alone would not do: a run that found its
 // text standing would lose it to the next launch of the box that wrote it.
 
 // runSkill is one of a run's skills as it is written: its listed name and its
@@ -70,9 +70,15 @@ const (
 // there. ALL ARE JUDGED BEFORE ANY IS WRITTEN: one another live run uses for
 // another text refuses the launch, no skill of it written and none held; one
 // it uses for the same text is joined, not written. The home's own at a name
-// is kept and put back ([releaseRunSkills]).
+// is kept and put back ([releaseRunSkills]). What dead runs of other boxes left
+// in dir goes first, whatever the run is handed ([dropDeadSkills]).
 func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skills []runSkill, dir string,
 	held func(name string) string) (err error) {
+	res, err := box.Exec(ctx, dropDeadSkills(dir), sandbox.ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("executor: looking over %s for the skills of dead runs: %w", dir, err)
+	}
+	logHoldSaid(ctx, "skills", dir, res.Stderr) // which refuses the run nothing
 	if len(skills) == 0 {
 		return nil
 	}
@@ -90,7 +96,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 				"giving up the skills of a run that did not start"))
 		}
 	}()
-	res, err := sourced(ctx, box, paths, holdRunSkills(skills, dir, held, paths))
+	res, err = sourced(ctx, box, paths, holdRunSkills(skills, dir, held, paths))
 	if err != nil {
 		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, err)
 	}
@@ -212,4 +218,15 @@ func releaseRunSkills(dir string, held func(string) string, box string) string {
 			`case "$sks " in *" $skn "*) continue;; esac; sks="$sks $skn"; skh=$skp$skn skl=DIR/$skn/SKILL.md; ` +
 			`BACK || { skr=1; continue; }; GONE; done; ` +
 			`[ "$skr" = 0 ] )`)
+}
+
+// dropDeadSkills is the shell looking over the `crewlet:` skills in dir for
+// ones no live run holds any more, giving back what stood there
+// ([dropDeadHold]): their boxes may never launch again, and every harness that
+// reads dir lists them until then. A skill with no hold beside it stays, and a
+// failure is said alone.
+func dropDeadSkills(dir string) string {
+	return strings.NewReplacer("DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
+		"GONE", skillDirGone()).Replace(
+		`for skd in ANY*; do [ -d "$skd" ] || continue; skl=$skd/SKILL.md; DROP || continue; GONE; done; exit 0`)
 }

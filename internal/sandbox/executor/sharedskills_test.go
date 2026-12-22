@@ -354,3 +354,45 @@ func TestADeadRunsSkillIsNeverKeptAsThePersonsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A DEAD RUN'S SKILL GOES AT THE NEXT LAUNCH OF ANY BOX THAT READS IT: a box
+// whose run was cut never launches again, so its skill stays in the shared
+// directory, listed to every run and to the person; once its lease has lapsed,
+// another box's launch, handed no skill of its own, puts the directory back as
+// it was.
+//
+// Mutation: look for dead runs' skills only at a launch handed some.
+func TestADeadBoxesSkillGoesAtAnyLaunch(t *testing.T) {
+	t.Parallel()
+	for _, h := range skillSharers() {
+		t.Run(h.name, func(t *testing.T) {
+			t.Parallel()
+			shared := t.TempDir()
+			plantFile(t, filepath.Join(shared, "crewlet:review", "SKILL.md"), "a person's own\n")
+			before := treeOf(t, shared)
+			runners, boxes := h.sharing(t, shared)
+			plantFile(t, filepath.Join(boxes[0].Home(), ".cut"), "")
+			dead, err := startSkills(t, runners[0], boxes[0], deploySkill, reviewSkill)
+			if err != nil {
+				t.Fatalf("the dead run's launch: %v", err)
+			}
+			awaitOver(t, runners[0], boxes[0], dead, time.Minute, "the cut run is stuck")
+			boxes[0].Close(context.WithoutCancel(t.Context()))
+			entries, err := filepath.Glob(filepath.Join(shared, "*", "SKILL.md.crewlet-shared.d", "*"))
+			if err != nil || len(entries) != 2 {
+				t.Fatalf("the dead run left the entries %q (%v), want one a skill", entries, err)
+			}
+			lapsed := time.Now().Add(-time.Hour)
+			for _, e := range entries {
+				if err = os.Chtimes(e, lapsed, lapsed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plantFile(t, filepath.Join(boxes[1].Home(), ".go"), "")
+			if err = launched(t, runners[1], boxes[1]); err != nil {
+				t.Fatalf("the launch beside the dead run's skills: %v", err)
+			}
+			asItWas(t, "past the launch", shared, before)
+		})
+	}
+}

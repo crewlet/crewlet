@@ -3093,7 +3093,7 @@ The bridge records each reported load as the run's own `load_tool_skill` call of
 
 ### Skills in a directory of the home's
 
-Codex, Grok Build and Muse Code read a run's skills from the home's own skills directory, which a person may keep through a link, so two boxes may write into one. **A launch removes only the skills its own box wrote**: it holds each `crewlet:<name>/SKILL.md` as it does any [home file it writes](#a-home-file-runs-hold), its record in `<home>/.crewlet` made before the text, and gives it up as the run ends, or at the box's next launch for a run killed first. A `crewlet:` skill the box has no record of stays: another box may have written it for a run still using it.
+Codex, Grok Build and Muse Code read a run's skills from the home's own skills directory, which a person may keep through a link, so two boxes may write into one. **A launch removes only the skills its own box wrote, and those dead runs left**: it holds each `crewlet:<name>/SKILL.md` as it does any [home file it writes](#a-home-file-runs-hold), its record in `<home>/.crewlet` made before the text, and gives it up as the run ends, or at the box's next launch for a run killed first. That box may never launch again, so each launch of the three first looks over the directory, whether or not it brings skills: a `crewlet:` skill whose every hold went untouched for three minutes goes, what the person had there back in its place. One a live run holds stays, as does one with no hold beside it, and a hold another launch is working on is left for the next look.
 
 What a launch does with a name that already stands there, all of its skills judged before any is written:
 
@@ -3103,7 +3103,7 @@ What a launch does with a name that already stands there, all of its skills judg
 | another text, held by another live run | is refused before its harness starts, with nothing of it written, naming the file; launch it again once that run has ended, or three minutes after it was killed |
 | anything no live run holds | keeps what the person had there (their text, or none), writes its own, and puts theirs back at the end; a dead run's text is taken out first and never kept as theirs |
 
-So where homes share the directory, a run launched after a skill's text was edited is refused until the runs using the earlier text have ended. A killed run counts as ended once its hold went untouched for three minutes, its box kept or not; a live one whose machine slept that long may lose its skill to such a launch. A skill's directory goes with its text only where a run made it and nothing else is in it.
+So where homes share the directory, a run launched after a skill's text was edited is refused until the runs using the earlier text have ended. A killed run counts as ended once those three minutes have passed, its box kept or not; a live one whose machine slept that long may lose its skill to such a launch. A skill's directory goes with its text only where a run made it and nothing else is in it.
 
 A skill's text is the harness's own skill: Claude Code reads it as a template, in which a line's `` !`command` `` runs as the skill loads and `$ARGUMENTS` is a placeholder, and OpenCode hands it to its model as written.
 ## Notes to a running run

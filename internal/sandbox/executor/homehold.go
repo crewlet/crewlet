@@ -115,9 +115,26 @@ func heldLock(failed string) string {
 	// take, so never a livelock, and a waiter whose file went fails its link or
 	// rename and waits on. A directory at the lock or a claim, which a link or
 	// rename would go into, is neither taken nor broken.
-	return heldPut + fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; hlc=0 hlb=0 hls= hlh= hle=; `+
+	said := func(what string) string { return `{ echo "crewlet: ` + failed + `: ` + what + `" >&2; exit 1; }` }
+	return heldLockFrom(`hlc=0 hlb=0 hls=`, said("$k.lockn.$hln could not be written"), said("$k.lock stayed taken"))
+}
+
+// heldLockNow is [heldLock] for a look that waits on nobody: it exits, saying
+// nothing, where the lock stands taken or can't be written, but breaks one as
+// old as a lease ([heldLapseSeconds]), whose holder was killed.
+func heldLockNow() string {
+	return heldLockFrom(fmt.Sprintf(`hlc=%d hlb=0 hls=; if [ -e "$k.lock" ]; then %s; hrw=$(date +%%s); case $hra in ''|*[!0-9]*) ;; `+
+		`*) %s; if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d; fi;; esac; fi`,
+		heldLockGiveUp, heldTime(`"$k.lock"`), heldAge, heldLapseSeconds, heldLockBreak), "exit 0", "exit 0")
+}
+
+// heldLockFrom is [heldLock] beginning with its counts as start sets them, and
+// running unwritten where a take's token is not written, taken where it gives
+// up.
+func heldLockFrom(start, unwritten, taken string) string {
+	return heldPut + fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; %[7]s; hlh= hle=; `+
 		`until [ -n "$hlh" ] || hlput "$k.lock" "$hln"; do `+
-		`[ -z "$hlu" ] || [ -e "$k.lock" ] || { echo "crewlet: %[4]s: $k.lockn.$hln could not be written" >&2; exit 1; }; `+
+		`[ -z "$hlu" ] || [ -e "$k.lock" ] || %[4]s; `+
 		`hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hlr=:$hlr; if [ "$hlr" != "$hls" ]; then hls=$hlr hlb=0; `+
 		`elif [ "$hlb" -ge %[1]d ]; then hlr=${hls#:}; case $hlr in ''|*[!0-9A-Za-z_-]*) hlr=-;; esac; hlw=$k.lock.$hlr hlt=; while :; do `+
 		`if hlput "$hlw" "$hln $(date +%%s)"; then hlt=$hlw; break; fi; `+
@@ -128,10 +145,10 @@ func heldLock(failed string) string {
 		`if [ -n "$hlt" ]; then hlz=$(cat "$k.lock" 2> /dev/null) || hlz=; [ -f "$k.lock" ] && [ ":$hlz" = "$hls" ] && `+
 		`printf '%%s' "$hln" > "$k.lockn.$hln" && mv -f "$k.lockn.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.lockn.$hln"; fi; `+
 		`hls= hlb=0; continue; fi; `+
-		`[ "$hlc" -lt %[2]d ] || { echo "crewlet: %[4]s: $k.lock stayed taken" >&2; exit 1; }; `+
+		`[ "$hlc" -lt %[2]d ] || %[8]s; `+
 		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?* "$k.lockn".?*; `+
 		`trap '[ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"' EXIT; trap 'exit 1' HUP INT TERM`,
-		heldLockBreak, heldLockGiveUp, heldLockPoll, failed, heldAge, heldLockBreak/10)
+		heldLockBreak, heldLockGiveUp, heldLockPoll, unwritten, heldAge, heldLockBreak/10, start, taken)
 }
 
 // heldPut is the shell function `hlput FILE TEXT` making FILE, the lock or a
@@ -249,6 +266,12 @@ func sharedRestore(l, kept string) string {
 	return `{ hback "$t" "$k" "$k` + heldNone + `" ` + l + ` || { [ "$?" = ` + heldKeeps + ` ] || exit 1; ` + kept + `; }; }`
 }
 
+// heldDeadMark is the shell leaving an entry long dead in the shared hold "$k"
+// names while the person's own goes back in the place of the last dead
+// holder's ([heldReap] removed theirs): a hold with a copy and no entry is taken
+// for one killed before its run wrote, and what stands there for the person's.
+const heldDeadMark = `: > "$k.d/$hln" && touch -t 200001010000 "$k.d/$hln" || exit 1; `
+
 // holdHomeAt is the shell holding the home file the shell word live names at
 // held before a run writes in its place, a subshell failing where it cannot.
 // Where held is held already (an earlier run's script ended before it put the
@@ -294,13 +317,13 @@ func holdHomeWith(live, held, box string, terms holdTerms) string {
 			`if [ -z "$t" ] || [ ! -w "$(dirname "$t")" ] || ! { printf '' > "$k.lockn.$o"; } 2> /dev/null; then ` +
 			`ALONE; fi; rm -f "$k.lockn.$o"; LOCK; ` +
 			`printf '%s' "$t" > "$hTARGETREC" && printf '%s' "$o" > "$hTOKEN" || exit 1; REAP; JUDGE` +
-			`if [ -z "$b" ]; then OURS; if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; ` +
+			`if [ -z "$b" ]; then OURS; if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then ` + heldDeadMark + `RESTORE; ` +
 			`else for f in "$k" "$kNONE"; do GONE; done; fi; fi; ` +
 			`{ [ -e "$k" ] || [ -e "$kNONE" ] || { OURS; if [ -e "$t" ]; then hcopy "$t" "$k.lockn.$o" && ` +
 			`{ ln "$k.lockn.$o" "$k" 2> /dev/null || { OURS; [ -e "$k" ] || mv -f "$k.lockn.$o" "$k"; }; }; ` +
 			`hlx=$?; rm -f "$k.lockn.$o"; [ "$hlx" = 0 ]; ` +
 			`else ( set -C; : > "$kNONE" ) 2> /dev/null || { OURS; [ -e "$kNONE" ] || ` +
-			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && ENTRY > "$k.d/$o" && ` +
+			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && ENTRY > "$k.d/$o" && rm -f "$k.d/$hln" && ` +
 			`if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi )`)
 }
 
@@ -505,6 +528,22 @@ func sharedRelease(restore bool, reap string) string {
 			`if [ -z "$mo" ]; then LAPSED; else ` + lost + `REAP; if [ -z "$b" ]; then OURS; ` + back +
 			`for f in "$k" "$kNONE"; do GONE; done; fi; rm -f "$k.d/$o"; ` +
 			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; elif [ -n "$o" ]; then LAPSED; fi; for f in ` + gone + `; do GONE; done )`)
+}
+
+// dropDeadHold is the shell giving the file the shell word live names back
+// from a shared hold whose every lease has lapsed ([heldLeaseReap]), as the
+// next hold of it would ([holdHomeWith]), and removing the hold's records. It
+// waits for no lock ([heldLockNow]). One a live run is in is left as it is, and
+// so is one whose person's own could not go back, for the next look or hold.
+func dropDeadHold(live string) string {
+	return strings.NewReplacer("RESTORE", sharedRestore(`"$l"`, "exit 0"),
+		"KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLockNow(),
+		"OURS", heldOurs("$l was not put back"), "REAP", heldLeaseReap(), "STANDS", sharedStands(`"$t"`), "NONE", heldNone,
+		"SHARED", heldShared, "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live).Replace(
+		`( ` + heldMode + heldBack + `l=LIVE; TARGET; [ -n "$t" ] && STANDS || exit 0; k=$tSHARED o=; LOCK; REAP; ` +
+			`[ -z "$b" ] || exit 0; OURS; ` +
+			`if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then ` + heldDeadMark + `RESTORE; rm -f "$k.d/$hln"; fi; ` +
+			`for f in "$k" "$kNONE"; do GONE; done; rmdir "$k.d" 2> /dev/null || : )`)
 }
 
 // homeLeftMark begins the line a put-back under the clear prints for what of
