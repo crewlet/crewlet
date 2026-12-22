@@ -1,10 +1,11 @@
 // Package sandbox is the executor runtime: every agent seat's executor is its
 // harness's own run, in a box in one of the catalogue's cells. See
-// docs/concepts/code-sandbox.md; kubernetes: ADR-0192, ADR-0194, ADR-0197.
+// docs/concepts/code-sandbox.md; kubernetes: ADR-0192, ADR-0194, ADR-0197;
+// a harness's passes: ADR-2865.
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
 // resumes it with the run's report, on any node, across restarts. No goroutine
-// waits on a job: none survives a restart, and a harness outlives a deploy.
+// waits on a job (a relaunch does, on its passes), which outlives a deploy.
 //
 // A run that asks a person something parks, and the seat goes free. The answer
 // is matched by the CONVERSATION it was asked in ([ConversationRef.Answers]),
@@ -18,9 +19,8 @@
 // on the row, and a take under an older lease or none is refused
 // ([PendingStore.ClaimForResume]). A reply's delivery is recorded worked as the
 // reply leaves the run ([CoordinatorOptions.Spent]). The answer is sealed
-// (ADR-0031). A reply too large to be the answer is the question's refusal
-// (ADR-0114). A tool call that needs approval parks its run as an ask does
-// (ADR-0077, heldcall.go).
+// (ADR-0031). A reply too large is the question's refusal (ADR-0114). A tool
+// call that needs approval parks its run as an ask does (ADR-0077, heldcall.go).
 //
 // A run's subjects are named by its row's seat ID (ADR-0013); the handle is
 // this node's bookkeeping key, never an address. A box is touched only on its
@@ -53,7 +53,7 @@
 // wherever its job ended. The TAKE (scrub, seal, spool) runs on the read's
 // frame within [SessionTakeBudget]; the KEEP (upload, record) runs off it
 // within [SessionKeepBudget], so no waiter holds for an upload. Each capture's
-// place is reserved on the run's row before a byte is spooled
+// place is reserved on the row before a byte is spooled
 // ([PendingStore.StampCapture]) with its save point and note cursor, and its
 // outcome stamped: landed, refused, or unresolved (asked again).
 //

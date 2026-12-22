@@ -189,7 +189,7 @@ func TestAnUnsealedNoteOnARowReachesNoModel(t *testing.T) {
 	// MARKED READ BY A WRITER THAT TOOK THE STORE'S WORD, it is still no
 	// segment's carry, beside the sealed note read with it.
 	if _, err := store.TakeNotes(t.Context(), "run-1", sandbox.NoteTake{IDs: []string{"planted", "n-good"},
-		Launch: launch, Statuses: steerTakeStatuses,
+		Launch: launch, Statuses: sandbox.ItemStatuses,
 		Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch", Launch: launch}}); err != nil {
 		t.Fatal(err)
 	}
@@ -842,7 +842,7 @@ func TestAResumedTurnCarriesItsNotesInTheOrderRead(t *testing.T) {
 			id    string
 		}{{ahead, "use-postgres"}, {behind, "use-sqlite"}} {
 			taken, err := read.store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{read.id},
-				Launch: launch, Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute",
+				Launch: launch, Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute",
 					Iteration: 1, Round: 1, Boundary: string(types.SteerBoundaryToolBatch), Launch: launch}})
 			if err != nil || len(taken) != 1 {
 				t.Fatalf("the take of %s = %v, %v", read.id, taken, err)

@@ -213,7 +213,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		// job's does ([Coordinator.completeAdmitted]).
 		run.Collected = true
 		run.RoundSteps = run.withSteps(result)
-		run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
+		run.Charge = c.charge(ctx, run, result)
 		run.Launch = c.publishCollected(ctx, run, result)
 		if run.asked() {
 			// IT ASKED BEFORE IT WENT: the question was written and its harness
@@ -381,6 +381,7 @@ func (c *Coordinator) loseWithHost(ctx context.Context, run PendingRun, cause er
 		return run, nil
 	}
 	run.Lost = &loss
+	run.losePasses(loss.Cause)
 	log.WarnContext(ctx, "sandbox_collect_lost_with_host", "turn_id", run.TurnID,
 		"agent", run.AgentHandle, "launch_id", run.LaunchID, "node", run.LaunchNode,
 		"unsettled_for_s", verdict.unsettledFor.Seconds(), "error", cause.Error(),

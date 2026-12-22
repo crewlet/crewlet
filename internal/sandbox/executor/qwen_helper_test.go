@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,6 +135,16 @@ type qwenHelperRun struct {
 	cwd    string
 }
 
+// finishing and passesEnded are where the helper says that only its passes run,
+// and how each ended.
+func (r *qwenHelperRun) finishing() string {
+	return filepath.Join(filepath.Dir(r.home), "finishing.json")
+}
+
+func (r *qwenHelperRun) passesEnded() string {
+	return filepath.Join(filepath.Dir(r.home), "passes-ended.json")
+}
+
 // qwenDescendantsWait is how long Wait waits, once the helper exited, for its
 // descendants (the stand-in Qwen Code, the hold client) to let go of the
 // stderr it copies: a liveness bound, never a decision. The helper waits
@@ -211,7 +224,8 @@ func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[stri
 	}
 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
 		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
-		"memoryAnswerMs": 0}
+		"memoryAnswerMs": 0, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
+		"finishing": run.finishing(), "passesEnded": run.passesEnded()}
 	for k, v := range config {
 		full[k] = v
 	}
@@ -1104,13 +1118,13 @@ func TestAQwenRunWaitsOutItsMemoryAgentsWithinItsBound(t *testing.T) {
 		chainMs int
 		sent    int // the steps the stand-in sent before its stdin closed
 	}{
-		"a dream and a skill review of two rounds": {steps: []qwenMemoryStep{{300, "d1", dream, "started"},
-			{50, "r1", review, "started"}, {300, "d1", dream, "ended"}, {400, "r1", review, "ended"},
-			{30, "r2", review, "started"}, {400, "r2", review, "ended"}}, chainMs: 60_000, sent: 6},
-		"a dream past the bound": {steps: []qwenMemoryStep{{100, "d1", dream, "started"}, {8000, "d1", dream, "ended"}},
+		"a dream and a skill review of two rounds": {steps: []qwenMemoryStep{{Ms: 300, ID: "d1", Agent: dream, Phase: "started"},
+			{Ms: 50, ID: "r1", Agent: review, Phase: "started"}, {Ms: 300, ID: "d1", Agent: dream, Phase: "ended"}, {Ms: 400, ID: "r1", Agent: review, Phase: "ended"},
+			{Ms: 30, ID: "r2", Agent: review, Phase: "started"}, {Ms: 400, ID: "r2", Agent: review, Phase: "ended"}}, chainMs: 60_000, sent: 6},
+		"a dream past the bound": {steps: []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: dream, Phase: "started"}, {Ms: 8000, ID: "d1", Agent: dream, Phase: "ended"}},
 			chainMs: 1500, sent: 1},
-		"a request of another agent's": {steps: []qwenMemoryStep{{100, "g1", "general-purpose-1", "started"},
-			{8000, "g1", "general-purpose-1", "ended"}}, chainMs: 60_000, sent: 1},
+		"a request of another agent's": {steps: []qwenMemoryStep{{Ms: 100, ID: "g1", Agent: "general-purpose-1", Phase: "started"},
+			{Ms: 8000, ID: "g1", Agent: "general-purpose-1", Phase: "ended"}}, chainMs: 60_000, sent: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1164,7 +1178,7 @@ func TestAQwenRunsMemoryWaitIsBoundByQwensOwnLimit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			steps := []qwenMemoryStep{{100, "d1", dream, "started"}, {tc.dreamMs, "d1", dream, "ended"}}
+			steps := []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: dream, Phase: "started"}, {Ms: tc.dreamMs, ID: "d1", Agent: dream, Phase: "ended"}}
 			sent := qwenMemorySent(t, steps, tc.files, map[string]any{"memoryChainMs": tc.chainMs,
 				"memoryAnswerMs": tc.answerMs}, "HOME=<dir>/home", "QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json",
 				"QWEN_CODE_SYSTEM_DEFAULTS_PATH=<dir>/defaults.json")
@@ -1182,6 +1196,133 @@ type qwenMemoryStep struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
 	Phase string `json:"phase"`
+
+	// Outcome is an end's, `success` for "".
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// passes is what the helper left of its passes: the finishing marker and the
+// record of their ends, each nil where it wrote none.
+func (r *qwenHelperRun) passes(t *testing.T) (finishing, ended map[string]any) {
+	t.Helper()
+	read := func(path string) map[string]any {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decodeLine(t, raw)
+	}
+	return read(r.finishing()), read(r.passesEnded())
+}
+
+// A QWEN RUN'S ANSWER WAITS FOR NO PASS, AND EACH PASS'S END IS SAID. The first
+// request of memory's own agents writes the finishing marker, with the answer's
+// exit status and the passes seen; a run with none writes neither file and is not
+// held for one. AN AGENT WHOSE REQUEST FAILED IS GIVEN THE LONGER TIME, since
+// Qwen Code may send it again: it is not cut before it does, and one that sends
+// none is not told as done, whatever another agent did meanwhile.
+//
+// Mutations, each red: give a failed request the answered one's time; one time
+// for every agent together; hold a run with no pass for the passes' time; leave
+// out a second kind of pass; call one still out at the bound done.
+func TestAQwenRunSaysOnlyItsPassesRunAndHowEachEnded(t *testing.T) {
+	t.Parallel()
+	const review, dream = "managed-skill-extractor-1", "managed-auto-memory-dreamer-1"
+	both := []any{"memory", "skill_review"}
+	for name, tc := range map[string]struct {
+		steps  []qwenMemoryStep
+		config map[string]any
+		sent   int
+		passes []any
+		ended  map[string]string
+	}{
+		"two passes, both done": {steps: []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: dream, Phase: "started"},
+			{Ms: 50, ID: "r1", Agent: review, Phase: "started"}, {Ms: 200, ID: "r1", Agent: review, Phase: "ended"},
+			{Ms: 200, ID: "d1", Agent: dream, Phase: "ended"}}, sent: 4, passes: both,
+			ended: map[string]string{"memory": "done", "skill_review": "done"}},
+		"a refused request sent again": {steps: []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: dream, Phase: "started"},
+			{Ms: 50, ID: "d1", Agent: dream, Phase: "ended", Outcome: "error"},
+			{Ms: 2500, ID: "d2", Agent: dream, Phase: "started"}, {Ms: 200, ID: "d2", Agent: dream, Phase: "ended"}},
+			config: map[string]any{"passRetryMs": 30_000}, sent: 4, passes: []any{"memory"},
+			ended: map[string]string{"memory": "done"}},
+		"one refused and silent, the other done": {steps: []qwenMemoryStep{
+			{Ms: 100, ID: "d1", Agent: dream, Phase: "started"},
+			{Ms: 50, ID: "d1", Agent: dream, Phase: "ended", Outcome: "error"},
+			{Ms: 50, ID: "r1", Agent: review, Phase: "started"}, {Ms: 50, ID: "r1", Agent: review, Phase: "ended"}},
+			config: map[string]any{"passRetryMs": 60_000, "memoryChainMs": 3000}, sent: 4, passes: both,
+			ended: map[string]string{"memory": "cut", "skill_review": "done"}},
+		"one still out at its bound": {steps: []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: dream, Phase: "started"}},
+			config: map[string]any{"memoryChainMs": 1500}, sent: 1, passes: []any{"memory"},
+			ended: map[string]string{"memory": "cut"}},
+		"none": {steps: []qwenMemoryStep{}, config: map[string]any{"passIdleMs": 60_000, "passRetryMs": 60_000, "memoryChainMs": 30_000}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, sent := qwenMemoryRun(t, tc.steps, nil, tc.config)
+			if sent != tc.sent {
+				t.Errorf("Qwen Code's stdin closed once it had sent %d of the steps, want %d", sent, tc.sent)
+			}
+			finishing, ended := run.passes(t)
+			if tc.passes == nil {
+				if finishing != nil || ended != nil {
+					t.Errorf("a run with no pass left %v and %v, want neither", finishing, ended)
+				}
+				if said := run.stderr.String(); strings.Contains(said, "memory agents were still at work") {
+					t.Error("a run with no pass was held to the passes' bound")
+				}
+				return
+			}
+			bound, _ := finishing["bound_s"].(float64)
+			if finishing["v"] != 1.0 || finishing["code"] != 0.0 || !reflect.DeepEqual(finishing["passes"], tc.passes) ||
+				bound < 1 || bound > 62 {
+				t.Errorf("the finishing marker is %v, want exit status 0 of %v within the bound", finishing, tc.passes)
+			}
+			got := map[string]string{}
+			for _, one := range ended["passes"].([]any) {
+				end := one.(map[string]any)
+				got[end["pass"].(string)] = end["outcome"].(string)
+			}
+			if !reflect.DeepEqual(got, tc.ended) {
+				t.Errorf("the passes ended %v, want %v", got, tc.ended)
+			}
+		})
+	}
+}
+
+// A STOP OF A QWEN RUN IN ITS PASSES TAKES NOTHING FROM ITS ANSWER: the helper
+// exits with the status its marker stated, the pass said cut, and Qwen Code's
+// stdin is closed.
+//
+// Mutation: exit as a stopped run whatever the marker said, and the answer the
+// engine read turns into a stop.
+func TestAStoppedQwenRunInItsPassesKeepsItsAnswersStatus(t *testing.T) {
+	t.Parallel()
+	steps := []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: "managed-auto-memory-dreamer-1", Phase: "started"}}
+	run := startQwenHelper(t, newQwenBridge(t).steer(), "acp-note.jsonl", nil,
+		"QWEN_FAKE_MEMORY="+string(mustJSON(t, steps)))
+	scanner := bufio.NewScanner(run.stdout)
+	scanner.Buffer(nil, 1<<20)
+	for scanner.Scan() {
+		if decodeLine(t, scanner.Bytes())["type"] != "crewlet_qwen_end" {
+			continue
+		}
+		waitForFile(t, run.finishing(), "the finishing marker")
+		if err := run.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = run.cmd.Wait()
+	if code := run.cmd.ProcessState.ExitCode(); code != 0 {
+		t.Errorf("the helper exited %d, want the 0 its marker stated", code)
+	}
+	_, ended := run.passes(t)
+	want := []any{map[string]any{"pass": "memory", "outcome": "cut"}}
+	if !reflect.DeepEqual(ended["passes"], want) {
+		t.Errorf("the passes ended %v, want %v", ended["passes"], want)
+	}
 }
 
 // qwenMemorySent runs the helper over a turn past which memory's own agents
@@ -1190,6 +1331,14 @@ type qwenMemoryStep struct {
 // or a stand-in that sent a step after its stdin closed.
 func qwenMemorySent(t *testing.T, steps []qwenMemoryStep, files map[string]string, config map[string]any,
 	env ...string) int {
+	t.Helper()
+	_, sent := qwenMemoryRun(t, steps, files, config, env...)
+	return sent
+}
+
+// qwenMemoryRun is [qwenMemorySent] with the run.
+func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string, config map[string]any,
+	env ...string) (*qwenHelperRun, int) {
 	t.Helper()
 	run := startQwenHelperAmong(t, "new", nil, files, newQwenBridge(t).steer(), "acp-note.jsonl", config,
 		append(env, "QWEN_FAKE_MEMORY="+string(mustJSON(t, steps)))...)
@@ -1211,7 +1360,7 @@ func qwenMemorySent(t *testing.T, steps []qwenMemoryStep, files map[string]strin
 	if !closed {
 		t.Errorf("Qwen Code's stdin never closed")
 	}
-	return sent
+	return run, sent
 }
 
 // A QWEN RUN HANDS QWEN CODE CREWLET'S DEFAULTS UNDER THE BOX'S OWN. 0.28.4

@@ -206,6 +206,8 @@ var executorEvents = map[string]struct{}{
 	"executor_finished": {},
 	"executor_failed":   {},
 	"executor_stopped":  {},
+
+	"executor_passes_over": {},
 }
 
 // agentLive is the incrementally-maintained state of one seat.
@@ -708,6 +710,11 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// that one day did.
 	if spendTypes[env.Type] {
 		change.Tokens = s.foldSpend(*env, payload)
+	}
+	// A FINISHING RUN'S LAUNCH RECORD goes out as its passes are collected, so
+	// the run leaves the set then too, its passes' end missed or not (ADR-2865).
+	if env.Type == launchType && s.leaveFinishing(str(payload, "turn_id"), str(payload, "launch_id")) {
+		change.Executors = true
 	}
 
 	// A seat-level event names its seat by agent id. One that names none is

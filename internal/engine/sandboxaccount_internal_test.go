@@ -53,7 +53,7 @@ func TestACollectedRunIsRecordedEvenPastTheCap(t *testing.T) {
 		t.Fatalf("setup charge = (%+v, %v)", got, err)
 	}
 
-	_, over, err := accountant(fleet, orgCaps, seatCaps).Charge(ctx, "a-1", "lead", 50, nil)
+	_, over, err := accountant(fleet, orgCaps, seatCaps).Charge(ctx, "a-1", "lead", 50, nil, false)
 	if err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestACollectedRunInsideTheCapIsNotOver(t *testing.T) {
 			if _, err := fleet.PostCharge(ctx, scope, tc.prior, windowsAt(collectedAt, time.UTC)); err != nil {
 				t.Fatalf("setup: %v", err)
 			}
-			_, over, err := accountant(fleet, tc.org, tc.seat).Charge(ctx, "a-1", "lead", tc.tokens, nil)
+			_, over, err := accountant(fleet, tc.org, tc.seat).Charge(ctx, "a-1", "lead", tc.tokens, nil, false)
 			if err != nil {
 				t.Fatalf("Charge: %v", err)
 			}
@@ -137,7 +137,7 @@ func TestACollectedRunIsCountedInTheCompanysCollectionDay(t *testing.T) {
 		basis:   func(string) budgetBasis { return budgetBasis{zone: la} },
 		clock:   fleetOn(func() time.Time { return collected }),
 	}
-	if _, _, err := a.Charge(t.Context(), "a-1", "lead", 70, nil); err != nil {
+	if _, _, err := a.Charge(t.Context(), "a-1", "lead", 70, nil, false); err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
 	u, err := fleet.Used(t.Context(), coord.OrgScope, windowsAt(collected, la))
@@ -163,7 +163,7 @@ func TestTheEnginesAccountantCountsOnTheEnginesClock(t *testing.T) {
 	if !ok {
 		t.Fatal("the Lead has no agent id")
 	}
-	if _, _, err := e.sandboxAccountant().Charge(t.Context(), id.String(), "lead", 70, nil); err != nil {
+	if _, _, err := e.sandboxAccountant().Charge(t.Context(), id.String(), "lead", 70, nil, false); err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
 	windows := windowsAt(collectedAt, time.UTC)
@@ -194,7 +194,7 @@ func TestARunTheCompanyAlreadyHoldsIsChargedToTheSeatAlone(t *testing.T) {
 	}
 
 	_, over, err := accountant(fleet, coord.Caps{period.Day: 1000}, coord.Caps{period.Day: 100}).
-		Charge(ctx, "a-1", "lead", 50, budgetWindows(windows))
+		Charge(ctx, "a-1", "lead", 50, budgetWindows(windows), true)
 	if err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestASeatRetryCountsInTheWindowsTheCompanyWasChargedIn(t *testing.T) {
 		basis:   func(string) budgetBasis { return budgetBasis{zone: time.UTC} },
 		clock:   fleetOn(func() time.Time { return retried }),
 	}
-	in, _, err := a.Charge(ctx, "a-1", "lead", 50, budgetWindows(yesterday))
+	in, _, err := a.Charge(ctx, "a-1", "lead", 50, budgetWindows(yesterday), true)
 	if err != nil {
 		t.Fatalf("Charge: %v", err)
 	}
@@ -253,6 +253,43 @@ func TestASeatRetryCountsInTheWindowsTheCompanyWasChargedIn(t *testing.T) {
 		}
 		if day, week := u.In(period.Day).Used, u.In(period.Week).Used; day != 10 || week != 60 {
 			t.Errorf("%s's day/week = %d/%d, want 10/60: yesterday's run in the week, never today", s, day, week)
+		}
+	}
+}
+
+// A LATER SHARE OF A LAUNCH COUNTS WHERE ITS FIRST CHARGE DID, on both counters:
+// its passes' spend collected past midnight is yesterday's run, never today's.
+//
+// Mutation: charge a share handed windows in the windows of now.
+func TestALaunchsLaterShareCountsInItsFirstChargesWindows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fleet := coordmem.NewFleet()
+	charged := time.Date(2026, time.March, 14, 23, 59, 59, 0, time.UTC)
+	later := time.Date(2026, time.March, 15, 0, 3, 0, 0, time.UTC)
+	yesterday, today := windowsAt(charged, time.UTC), windowsAt(later, time.UTC)
+	scope := coord.AgentScope("a-1")
+	a := sandboxAccountant{
+		budgets: fleet,
+		basis:   func(string) budgetBasis { return budgetBasis{zone: time.UTC} },
+		clock:   fleetOn(func() time.Time { return later }),
+	}
+	in, _, err := a.Charge(ctx, "a-1", "lead", 30, budgetWindows(yesterday), false)
+	if err != nil || len(in) != len(period.Periods) || in[0].Label != "2026-03-14" {
+		t.Fatalf("Charge = %+v, %v; want yesterday's windows it was handed", in, err)
+	}
+	for _, s := range []string{scope, coord.OrgScope} {
+		then, err := fleet.Used(ctx, s, yesterday)
+		if err != nil {
+			t.Fatalf("Used(%s): %v", s, err)
+		}
+		now, err := fleet.Used(ctx, s, today)
+		if err != nil {
+			t.Fatalf("Used(%s): %v", s, err)
+		}
+		if then.In(period.Day).Used != 30 || now.In(period.Day).Used != 0 {
+			t.Errorf("%s holds %d yesterday and %d today, want the share's 30 yesterday alone", s,
+				then.In(period.Day).Used, now.In(period.Day).Used)
 		}
 	}
 }
