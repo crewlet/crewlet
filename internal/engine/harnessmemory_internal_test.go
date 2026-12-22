@@ -402,11 +402,11 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 		log := &harnessLog{}
 		w := writesOver(log, &harnessSeals{}, true)
 		w.objects = func() (harnessObjects, error) { return nil, errors.New("no object store") }
-		left, err := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
+		left, taken := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
 			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref})
-		if err != nil || len(log.turns) != 1 || !slices.Equal(left.Files,
+		if !taken || len(log.turns) != 1 || !slices.Equal(left.Files,
 			[]executorkeep.LeftOut{{Path: page, Why: executorkeep.LeftNoRoom}}) {
-			t.Fatalf("%s: the apply came to %+v, %v with %d turns", name, left, err, len(log.turns))
+			t.Fatalf("%s: the apply came to %+v, taken %v, with %d turns", name, left, taken, len(log.turns))
 		}
 		if got := log.turns[0].Beside; !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 			t.Errorf("%s: the request names %v beside its changes, want %v", name, got, c.want)
@@ -532,12 +532,12 @@ func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
 	const at = "projects/p/dream-baseline.json"
 	big := strings.Repeat("s", executordomain.HarnessInlineMaxBytes+1)
 	log := &harnessLog{}
-	left, err := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
+	left, taken := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
 		t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code", Changes: []executorkeep.FileChange{{
 			Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,
 			Digest: executorkeep.FileDigest(big), Size: int64(len(big)), Captured: &big}}})
-	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; err != nil ||
+	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; !taken ||
 		!slices.Equal(left.Files, want) || left.HoldRemovals() {
-		t.Errorf("the apply left out %+v (%v), want %+v", left.Files, err, want)
+		t.Errorf("the apply left out %+v (taken: %v), want %+v", left.Files, taken, want)
 	}
 }
