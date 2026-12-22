@@ -31,6 +31,8 @@ func TestAFloorThatLicensesPastItselfIsRefused(t *testing.T) {
 			row: coord.TrimFloor{Domain: "tracker", TrimTo: 901, Floor: 900}, refused: true},
 		"records removed of a stream it names": {
 			row: coord.TrimFloor{Domain: "usage", TrimTo: 900, Floor: 900, Removed: 900, RemovedFrom: time.Unix(1, 0)}},
+		"a stream nothing was removed of": {
+			row: coord.TrimFloor{Domain: "usage", BlockedBy: "backup_floor", Floor: 900, RemovedFrom: time.Unix(1, 0)}},
 		"records removed of no stream": {
 			row: coord.TrimFloor{Domain: "usage", TrimTo: 900, Floor: 900, Removed: 900}, refused: true},
 	} {

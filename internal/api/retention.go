@@ -455,6 +455,12 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.Splitting != "" {
 		answer["splitting"] = view.Splitting
 	}
+	if view.Lacking != "" {
+		answer["lacking"] = view.Lacking
+	}
+	if view.OwnCopy {
+		answer["own_copy"] = true
+	}
 	writeJSON(w, http.StatusOK, answer)
 }
 

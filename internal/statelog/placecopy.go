@@ -47,7 +47,9 @@ func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition) (*Plac
 	}
 	if first > 1 && start <= first {
 		return nil, fmt.Errorf("%w: the log was restored after the copy was made and starts at %d, "+
-			"so records written since may have been removed below it", ErrCopyUnusable, first)
+			"so records written since may have been removed below it. Re-anchor it on the snapshot's "+
+			"donor (`crewlet retention reanchor`), and the one it takes next is one to adopt",
+			ErrCopyUnusable, first)
 	}
 	if at.Generation >= MaxGeneration {
 		return nil, fmt.Errorf("%w: it is at generation %d, the last a position can carry",

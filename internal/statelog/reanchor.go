@@ -48,8 +48,9 @@ type ReanchorGuard struct {
 	// verb on the wrong estate, the one mistake that cannot be undone.
 	Confirm string
 
-	// Force overrides the "only the most caught-up node may reanchor"
-	// rule, and its message must name exactly what may be lost.
+	// Force overrides the "only the most caught-up node may reanchor" rule, and
+	// goes on without records that are gone ([ReanchorInputs.Lacking]); its message
+	// must name exactly what may be lost.
 	Force bool
 
 	// Discard accepts that a RESTORED log's records these rows do not hold
@@ -212,6 +213,33 @@ type ReanchorInputs struct {
 	// decides whether the two fleet guards apply ([PermitReanchor]).
 	// [Reanchor] takes it from the domain, never its caller.
 	ClaimsIdentity bool
+
+	// Lacks is, on a domain that claims no identity, that the trim or the log's age
+	// removed records of this stream these rows never held, and LacksUnread that nobody
+	// could say ([ReanchorInputs.Lacking]). LacksSince is the broker's instant past which
+	// records may be missing: the newest one the rows consumed, or the stream's creation.
+	Lacks, LacksUnread bool
+	LacksSince         time.Time
+}
+
+// Lacking is the refusal of a reanchor that would go on without records only a peer's
+// rows still hold, which the operator accepts with [ReanchorGuard.Force]; nil where
+// nothing is missing.
+func (in ReanchorInputs) Lacking() error {
+	switch {
+	case in.ClaimsIdentity || !in.Lacks && !in.LacksUnread:
+		return nil
+	case in.LacksUnread:
+		return refuseReanchor("%s no longer holds its first records, and whether any this node's rows "+
+			"lack are among them isn't known: what the trim removed couldn't be read, or no trim has "+
+			"said yet. Re-run in a minute, or with the force flag if going on without them is accepted",
+			in.Stream)
+	}
+	return refuseReanchor("%s starts at %d now, and records written to it since %s are gone from below "+
+		"that. This node's rows never had them: they're in other nodes' rows alone. This node "+
+		"adopts a peer's snapshot by itself, which brings them. If no node has one to give, re-run with "+
+		"the force flag, which goes on without them", in.Stream, in.FirstSeq,
+		in.LacksSince.UTC().Format(time.RFC3339Nano))
 }
 
 // ReanchoredElsewhere is one other log a peer already re-anchored.
@@ -520,6 +548,9 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 			"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
 	}
 	if refusal := in.Splitting(); refusal != nil {
+		return ReanchorPlan{}, refusal
+	}
+	if refusal := in.Lacking(); refusal != nil && !guard.Force {
 		return ReanchorPlan{}, refusal
 	}
 	if in.ClaimsIdentity && !guard.Force {

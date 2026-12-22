@@ -266,14 +266,24 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	if !in.ClaimsIdentity {
 		// NO FLEET GUARD APPLIES, and no generation is anybody's but this
 		// node's own: every node re-anchors its own copy of such a log.
-		if which, _, _ := in.Case(); which != statelog.ReanchorRestored {
-			return in, nil
-		}
-		in.Start, err = statelog.StartAfter(ctx, running.log, checkpoint.At.Seq, checkpoint.NewestAt)
-		if err != nil {
-			return statelog.ReanchorInputs{}, reanchorUnread(err, "the first record of %s "+
-				"written after the restore couldn't be read, and this node's rows go on "+
-				"from there. Check the broker and re-run", stream)
+		s := e.core.Load().log
+		which, _, _ := in.Case()
+		switch {
+		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
+			name := running.domain.Name()
+			removed, stated, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt)
+			in.LacksUnread = stats.FirstSeq > 1 && (floorErr != nil || !stated)
+			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, removed, stated, time.Now())
+			in.LacksSince = stats.CreatedAt
+		case which == statelog.ReanchorRestored:
+			from, fromErr := s.restoredFrom(ctx, running, checkpoint, stats.CreatedAt)
+			if from.start == 0 {
+				return statelog.ReanchorInputs{}, reanchorUnread(fromErr, "the first record of %s "+
+					"written after the restore couldn't be read, and this node's rows go on "+
+					"from there. Check the broker and re-run", stream)
+			}
+			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
+			in.Lacks, in.LacksUnread = from.lacks && from.stated, fromErr != nil || from.lacks && !from.stated
 		}
 		return in, nil
 	}
@@ -525,6 +535,16 @@ type ReanchorView struct {
 	// ([statelog.ReanchorInputs.Elsewhere]). Empty when none did, and nothing the
 	// operator passes waives it.
 	Splitting string
+
+	// Lacking says that records of the log are gone which this node's rows never
+	// held, so that a peer's snapshot is what repairs it, in the transition's own
+	// words ([statelog.ReanchorInputs.Lacking]). Empty when none are.
+	// [ReanchorRequest.Force] goes on without them.
+	Lacking string
+
+	// OwnCopy is whether each data node follows this log from its own rows
+	// ([statelog.Domain.ClaimsIdentity] is false).
+	OwnCopy bool
 }
 
 // ReanchorStatus is what an operator reads before running a reanchor: the LIVE
@@ -549,12 +569,15 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 		return ReanchorView{}, fmt.Errorf("engine: read what a reanchor of %s would "+
 			"be decided from: %w", stream, err)
 	}
-	view := ReanchorView{CreatedAt: in.StreamCreatedAt, Generation: in.Generation}
+	view := ReanchorView{CreatedAt: in.StreamCreatedAt, Generation: in.Generation, OwnCopy: !in.ClaimsIdentity}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
 		view.Refusal = toldOrError(err)
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Discarding = in.Unheld, toldOrError(discarding)
+	}
+	if lacking := in.Lacking(); lacking != nil {
+		view.Lacking = toldOrError(lacking)
 	}
 	if in.ClaimsIdentity {
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {

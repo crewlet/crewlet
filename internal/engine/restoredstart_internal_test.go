@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -149,7 +154,12 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 			if err != nil {
 				t.Fatalf("read %s's floor: %v", name, err)
 			}
+			stats, err := b.Domain(name).log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
 			row.Domain, row.Floor, row.At = name, max(row.Floor, d.since[name]+1), time.Now().UTC()
+			row.RemovedFrom = stats.CreatedAt.UTC()
 			if err := b.fleet.PutFloor(t.Context(), row); err != nil {
 				t.Fatalf("leave the tail's floor on %s: %v", name, err)
 			}
@@ -375,4 +385,140 @@ func TestANodeThatWasAwayFindsARestoredLogWithNothingAtItsCheckpoint(t *testing.
 			}
 		}
 	})
+}
+
+// reanchorForced re-anchors running on e, whose rows lack records that are gone from the
+// log: refused, naming them, until the operator accepts it.
+func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
+	t.Helper()
+	first, _, err := running.log.Bounds(t.Context())
+	if err != nil {
+		t.Fatalf("read the log's ends: %v", err)
+	}
+	view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+	if err != nil || !strings.Contains(view.Lacking, fmt.Sprintf("starts at %d now", first)) {
+		t.Fatalf("ReanchorStatus = %+v, %v, want what this node's rows lack", view, err)
+	}
+	ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
+	if _, err := e.Reanchor(t.Context(), ask); !errors.Is(err, statelog.ErrReanchorRefused) {
+		t.Fatalf("a reanchor over records that are gone answered %v, want a refusal", err)
+	}
+	ask.Force = true
+	if _, err := e.Reanchor(t.Context(), ask); err != nil {
+		t.Fatalf("the reanchor the operator accepted: %v", err)
+	}
+}
+
+// ROWS THAT LACK WHAT A TRIM REMOVED OF A RESTORED LOG SAY SO. A node away while a log
+// was restored, written and trimmed again finds nothing of it at its checkpoint, and
+// what its reanchor would follow the log from is what the trim left: it asks a peer for a
+// snapshot instead, and a reanchor goes on without the records only on the operator's word.
+//
+// Mutations: the start alone decides, and the reanchor serves a hole nobody hears of; the
+// heartbeat asks nothing, and the node waits for an operator with a donor beside it; any
+// raised start counts, and [TestANodeThatWasAwayFindsARestoredLogWithNothingAtItsCheckpoint]
+// is refused over records that were only replaced.
+func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
+	t.Parallel()
+	vectors := search.Domain{}.Name()
+	d := stageRestoredOwnLogs(t, true, true, false)
+	a, back := bootNode(t, &d.a, d.cfg)
+	s := a.core.Load().log
+	running := s.Domain(vectors)
+	asked := make(chan struct{}, 1)
+	s.rejoinMu.Lock()
+	s.rejoin = func(context.Context) error {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	s.rejoinMu.Unlock()
+	beat := func() bool {
+		s.publishPositions(t.Context())
+		return running.lacksSince.Load()
+	}
+	waitUntil(t, 10*time.Second, "node A to find its vectors on another history", func() bool {
+		beat()
+		return running.runner.StreamIdentity() != nil
+	})
+	if beat() {
+		t.Fatal("a node whose log still holds every record since the restore says it lacks some")
+	}
+
+	// THE TRIM, its row before its purge, past the first two records since.
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, _, err := back.Fleet.Floor(t.Context(), vectors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := d.since[vectors] + 2
+	row.Floor, row.Removed, row.RemovedFrom = max(row.Floor, to), to, stats.CreatedAt.UTC()
+	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+		t.Fatalf("publish the trim's row: %v", err)
+	}
+	if err := running.log.Purge(t.Context(), to); err != nil {
+		t.Fatalf("trim the vectors: %v", err)
+	}
+	waitUntil(t, 10*time.Second, "node A to say what its rows lack", beat)
+	select {
+	case <-asked:
+	case <-time.After(20 * time.Second): //fixedwait:liveness
+		t.Fatal("node A lacks records only a peer holds, and asked for no snapshot")
+	}
+	need, err := s.replayable(t.Context(), s.openLogs())
+	if err != nil || !slices.Contains(need.behind, vectors) {
+		t.Fatalf("the join it asks for finds %v behind (%v), want %s among them", need.behind, err, vectors)
+	}
+	quietHeartbeat(s)
+	reanchorForced(t, a, running)
+}
+
+// WHAT A TRIM REMOVED IS KNOWN OR IT IS NOT: a row that names no stream says nothing of
+// it, and answers the floor, below which every record may be gone. A log whose row nobody
+// can read answers nothing at all.
+//
+// Mutation: a row that names no stream reads as nothing removed, and a copy with a hole
+// passes.
+func TestAFloorThatNamesNoStreamDoesNotSayNothingWasRemoved(t *testing.T) {
+	t.Parallel()
+	days, made := usage.Domain{}, time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		row    *coord.TrimFloor
+		below  uint64
+		stated bool
+	}{
+		"no tick has run":              {stated: true},
+		"it removed some":              {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, below: 40, stated: true},
+		"it removed none":              {row: &coord.TrimFloor{Floor: 90, RemovedFrom: made}, stated: true},
+		"it removed another stream's":  {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made.Add(-time.Hour)}, stated: true},
+		"it does not say of which log": {row: &coord.TrimFloor{Floor: 90}, below: 90},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet := coordmem.NewFleet()
+			if tc.row != nil {
+				tc.row.Domain, tc.row.At = days.Name(), made
+				if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+					t.Fatalf("publish the row: %v", err)
+				}
+			}
+			read := (&stateLog{fleet: fleet}).readFloors(t.Context())
+			below, stated, err := read.removed(days.Name(), made)
+			if err != nil || below != tc.below || stated != tc.stated {
+				t.Errorf("removed below %d, stated %v (%v), want %d, %v", below, stated, err, tc.below, tc.stated)
+			}
+			if reach, err := read.reach(days, 0, made); err != nil || reach != tc.below {
+				t.Errorf("a copy is held to %d (%v), want %d", reach, err, tc.below)
+			}
+		})
+	}
+	unread := (&stateLog{fleet: &oneFloorUnread{fleetRegister: coordmem.NewFleet(), domain: days.Name()}}).readFloors(t.Context())
+	if _, err := unread.reach(days, 0, made); !errors.Is(err, coord.ErrFloorUnreadable) {
+		t.Errorf("a copy was weighed against a row nobody could read (%v)", err)
+	}
 }
