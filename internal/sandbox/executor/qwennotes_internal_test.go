@@ -53,9 +53,8 @@ func TestTheNotesQwenCodeStillRewritesAreItsOwnWord(t *testing.T) {
 // day the project's own says; and with structured recall on none is handed while
 // one of the notes its dream covers waits to be rewritten: the project's and the
 // ones local memory left, or with local memory on those alone. An index, a note
-// kept from rewriting, the person's own notes, team memory's and the recall
-// switched off hold nothing back. How many wait is said first, whatever else holds
-// the dream: a number that stays is a note never rewritten.
+// kept from rewriting, the person's notes, team memory's and the recall off hold
+// nothing back. How many wait is said first: one that stays is never rewritten.
 //
 // Mutations, each red: read the project's state with local memory on; ask the
 // notes whatever the recall is; leave local memory's notes out, or the project's
