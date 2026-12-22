@@ -11,13 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// A node's status record is filed as ROWS, each a key of its own in the node
-// status bucket (ADR-0175, "The node status bucket declares its classes"): the
-// node's own row (its epoch, instant, runner cells, infra summary, runs waiting for
-// an operator and backup schedule), one per configured MCP server, one per model
-// entry, one of its growth signals, and one of what its machine is doing. One
-// record per node had no bound but the configuration's size, and every reader of
-// one part read them all.
+// A node's status record is filed as ROWS of the node status bucket (ADR-0175, "The
+// node status bucket declares its classes"): the node's own (its epoch, instant,
+// runner cells, infra summary, runs waiting for an operator and backup schedule),
+// one per configured MCP server, one per model entry, one of its growth signals, and
+// one of what its machine is doing. One record per node had no bound but the
+// configuration's size, and every reader of one part read them all.
 //
 // EVERY ROW CARRIES ITS EPOCH, and a reader counts a node's rows only at the
 // epoch of its own row ([AssembleNodeStatusRecords]) and of its live presence

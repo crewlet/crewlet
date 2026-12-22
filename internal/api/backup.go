@@ -64,18 +64,15 @@ type takenBackup struct {
 // serveBackup answers POST /backup.
 //
 // `?dir=` is the destination ON THE ENGINE'S HOST, not the caller's. Left out, the
-// backup goes beside the node's scheduled ones, where Tier A chose, and in time as
-// those do. A node that runs no schedule refuses that: a default of this route's
-// own would put a company's entire durable state somewhere nobody chose. So is an
-// EMPTY one, which is no choice either: it is what a script sends whose variable
-// is unset, and its backup would be gone within days from a disk it never meant.
+// backup goes beside the node's scheduled ones, and in time as those do; a node that
+// runs no schedule refuses that, since a default of this route's own would put a
+// company's whole state somewhere nobody chose. An EMPTY one is refused too: it is
+// what a script sends whose variable is unset.
 //
-// SYNCHRONOUS, however long the copy takes: a job outliving its request needs
-// somewhere durable to record what it did, and the only place is the very store
-// being copied. Being cut off is safe: the store copy renames into place only
-// after it verifies, and a backup is only one once its manifest is written, so
-// a client that gives up or a drain that ends the process leaves an unfinished
-// directory, never a false one.
+// SYNCHRONOUS, however long the copy takes: the only durable place a job could
+// record itself is the very store being copied. Being cut off is safe: a backup is
+// one only once its manifest is written, so what is left is an unfinished directory,
+// never a false one.
 func (a *App) serveBackup(w http.ResponseWriter, r *http.Request) {
 	if _, ok := auth.Caller(w, r); !ok {
 		return
