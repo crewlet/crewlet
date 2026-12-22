@@ -299,15 +299,14 @@ func (row memoryStore) homeRel(paths Paths, rel string) string {
 	return strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")
 }
 
-// memoryListingMaxBytes bounds what a listing writes, and is read, of each
-// scope, so a setup listed whole is listed whole again by the clears and takes
-// after it, and no scope takes another's room. It holds the most a seat may
+// memoryListingMaxBytes bounds what a listing writes of each scope, and what the
+// engine reads of them all: its share of each ([shareListing]), so it holds no
+// more of a box's memory than this at once. It holds the most a seat may
 // keep (2 MiB), a file past that so its overflow is seen, and the largest set a
 // harness syncs in beside it (Hermes 0.23.3's own skills, 2,941,156 bytes), and
-// leaves 2 MiB for a box's setup; a clear's names alone fill it at 100,000 paths
-// of 80 bytes. Past it, a clear fails the launch, since what it did not list it
-// cannot show to be owned, and a restore and a take name each scope they did not
-// reach the end of ([executorkeep.LeftUnlisted]).
+// leaves 2 MiB for a box's setup. Past it, a clear fails the launch, since what
+// it did not list it cannot show to be owned, and a restore and a take name each
+// scope they did not reach the end of ([executorkeep.LeftUnlisted]).
 const memoryListingMaxBytes = 8 << 20
 
 // memoryListingMaxFiles bounds the files one listing reads, every scope of it
@@ -327,7 +326,9 @@ const memoryAloneMaxFiles = 4096
 // memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
 // scope after it, however many files it holds itself: sixteen times what a seat
 // may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
-// never keeps the memory in another from being taken.
+// never keeps the memory in another from being taken. A fixed room, not the
+// equal shares bytes have ([shareListing]): how many files each scope holds is
+// not known before find has named them, which is what this bounds.
 const memoryLaterMaxFiles = 4096
 
 // memoryBounds is how many files a listing reads: together, alone, and left to
@@ -413,25 +414,28 @@ type memoryListScope struct {
 const memoryReached = `reached() { a=$1; while [ ! -e "$a" ] && [ ! -L "$a" ]; do case $a in */*) a=${a%/*} ;; *) a=. ;; esac; done; ` +
 	`[ -d "$a" ] && [ -x "$a" ]; }; `
 
-// memoryPart is the shell of one part of a listing: cut is the pipe holding it
-// to [memoryListingMaxBytes], in the file part beside out, and the function
-// `part` appends it to out under its length, so a cut part ends where it says
-// and hides none after it. Of a scope at a link, its argument, a part that
-// reached the bound is dropped: what a person's tree happened to list first is
-// not the seat's memory.
-func memoryPart(out, part string) (cut, shell string) {
-	q := shellword.Quote
-	return ` | head -c ` + strconv.Itoa(memoryListingMaxBytes) + ` > ` + q(part) + `; `,
-		`part() { n=$(wc -c < ` + q(part) + ` | tr -d ' ') || exit 1; if [ -L "$1" ] && ! ` +
-			sizeWithin("n", memoryListingMaxBytes-1) + `; then return; fi; printf 'P%s\0' "$n" >> ` + q(out) +
-			` && cat -- ` + q(part) + ` >> ` + q(out) + ` || exit 1; }; `
+// memoryPart is the shell of a listing's parts, each of its files a word: cut is
+// the pipe holding one to [memoryListingMaxBytes], in part; the function `part`
+// keeps it, its length in lens and its bytes in body, and `parts` writes the
+// listing at out, a `P` and its length for each part, `T`, then their bytes, so
+// a reader knows what each needs before it reads the first ([shareListing]). A
+// part of a scope at a link, `part`'s argument, is a `Q`, and one that reached
+// the bound is dropped: what a person's tree happened to list first is not the
+// seat's memory.
+func memoryPart(out, part, lens, body string) (cut, shell string) {
+	return ` | head -c ` + strconv.Itoa(memoryListingMaxBytes) + ` > ` + part + `; `,
+		`part() { k=P; n=$(wc -c < ` + part + ` | tr -d ' ') || exit 1; if [ -L "$1" ]; then k=Q; ` +
+			sizeWithin("n", memoryListingMaxBytes-1) + ` || return 0; fi; printf "$k"'%s\0' "$n" >> ` + lens +
+			` && cat -- ` + part + ` >> ` + body + ` || exit 1; }
+parts() { { cat -- ` + lens + ` && printf 'T\0' && cat -- ` + body + `; } > ` + out + ` || exit 1; }
+`
 }
 
 // memoryListCommand writes into out a record of every file in scopes under
 // root, each as [memoryListEach] names it: only the scopes, since a root may
-// be the whole home. It writes parts ([memoryPart]): first one for each keyed
+// be the whole home. It writes parts ([memoryPart]): one for each keyed
 // scope, an `S` and its path for each entry beside its key directory, ended by
-// `D` and the scope's stored path; then one for each scope, ended by `E` and its
+// `D` and the scope's stored path; one for each scope, ended by `E` and its
 // stored path. A part cut short, or that find could not walk whole, has no end,
 // so a reader knows which it has whole. A scope in a checkout is `C` and its
 // stored path alone. Paths are NUL-ended; a missing scope is an empty one, and
@@ -452,11 +456,12 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 			reached = `reached ` + q(root) + ` || exit 0; `
 		}
 	}
-	bounded, part := memoryPart(out, piece)
+	lens, body := q(path.Join(tmp, "lengths")), q(path.Join(tmp, "parts"))
+	bounded, part := memoryPart(q(out), q(piece), lens, body)
 	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + part + `each=` + q(each) + `; ` +
-		clearLaunchFiles(within, out, piece, tmp) + `; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` || exit 1
+		clearLaunchFiles(within, out, piece, tmp) + `; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` && : > ` + lens + ` && : > ` + body + ` || exit 1
 ` + memoryFiles(tmp, bounds) + `cd -- ` +
-		q(root) + ` 2>/dev/null || { ` + reached + `printf '%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
+		q(root) + ` 2>/dev/null || { ` + reached + `printf '%s\0'` + ends + ` > ` + q(piece) + `; part ""; parts; exit; }`
 	find := func(s memoryListScope) string {
 		if s.enter {
 			return `-H `
@@ -502,11 +507,11 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		list = `{ ` + list + ` && printf 'E%s\0' ` + q(s.stored) + `; }` + bounded + `part ` + q(s.dir)
 		if s.checkout != "" {
-			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` >> ` + q(out) + `; else ` + list + `; fi`
+			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` > ` + q(piece) + `; part ""; else ` + list + `; fi`
 		}
 		cmd += "; " + list
 	}
-	return cmd + `; rm -rf -- ` + q(piece) + ` ` + q(tmp)
+	return cmd + `; parts; rm -rf -- ` + q(piece) + ` ` + q(tmp)
 }
 
 // memoryListTmp is the directory the listing out is written with ([memoryListEach]).
@@ -692,8 +697,8 @@ func listTaken(ctx context.Context, box sandbox.Sandbox, paths Paths, row memory
 	return listScopes(ctx, box, paths, row, places, scopes, memoryListEach(memoryListBounds), memoryListBounds)
 }
 
-// listScopes lists scopes of row in box with each ([memoryListCommand]),
-// reading at most [memoryListingMaxBytes] of the listing.
+// listScopes lists scopes of row in box with each ([memoryListCommand]), held to
+// bounds, reading at most [memoryListingMaxBytes] of the listing.
 func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, places map[string]string,
 	scopes []memoryListScope, each string, bounds memoryBounds) (memoryRead, error) {
 	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.WorkDir(), paths.memoryListing(), scopes, each, bounds),
@@ -768,8 +773,8 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 // listingRecord is one record of a [memoryListEach] or [memoryNameEach]
 // listing: its kind ('F' for a file read, its bytes in content, an `X`
 // record's executable bit in executable; 'B', 'L', 'C', 'D', 'E' or 'S' for a
-// path alone; 'P' for a part of the length its name says, [memoryPart]) and its
-// path as the box wrote it.
+// path alone; 'P', 'Q' and 'T' for its parts, [memoryPart]) and its path as the
+// box wrote it.
 type listingRecord struct {
 	kind       byte
 	executable bool
@@ -781,11 +786,21 @@ type listingRecord struct {
 // reader knows, past which no record can be trusted to start where it seems.
 var errListingCut = errors.New("executor: the listing is cut short or holds a record of no known kind")
 
-// listingReader reads the records of a [memoryListCommand] listing, its parts'
-// among them ([memoryPart]).
+// listingReader reads the records of a [memoryListCommand] listing: of each
+// part ([memoryPart]) its share of [memoryListingMaxBytes], and no part of a
+// scope at a link that is longer than its own.
 type listingReader struct {
 	whole, part *bufio.Reader
+	parts       []listingPart // nil until the lengths are read
 	left        *io.LimitedReader
+	past        int64 // what is not read of the part left reads
+}
+
+// listingPart is a part's length, the bytes of it read, and whether its scope
+// is at a link.
+type listingPart struct {
+	length, share int64
+	linked        bool
 }
 
 func newListingReader(r io.Reader) *listingReader {
@@ -794,25 +809,79 @@ func newListingReader(r io.Reader) *listingReader {
 }
 
 // next is the next record, io.EOF at the listing's end: a part cut short ends
-// at its own, and the next is read from where it says it ends.
+// at its own, and the next is read from where its length says it ends.
 func (l *listingReader) next() (listingRecord, error) {
-	for {
-		if rec, err := nextListingRecord(l.part); err == nil && rec.kind != 'P' {
-			return rec, nil
-		}
-		if _, err := io.Copy(io.Discard, l.left); err != nil {
+	if l.parts == nil {
+		if err := l.lengths(); err != nil {
 			return listingRecord{}, err
 		}
+		l.left.R = l.whole
+	}
+	for {
+		if rec, err := nextListingRecord(l.part); err == nil && !strings.ContainsRune("PQT", rune(rec.kind)) {
+			return rec, nil
+		}
+		if _, err := io.CopyN(io.Discard, l.whole, l.left.N+l.past); err != nil {
+			return listingRecord{}, err
+		}
+		l.left.N, l.past = 0, 0
+		if len(l.parts) == 0 {
+			return listingRecord{}, io.EOF
+		}
+		p := l.parts[0]
+		l.parts = l.parts[1:]
+		if p.linked && p.share < p.length {
+			p.share = 0
+		}
+		l.left.N, l.past = p.share, p.length-p.share
+		l.part.Reset(l.left)
+	}
+}
+
+// lengths reads the lengths a listing starts with, and gives each part its share.
+func (l *listingReader) lengths() error {
+	parts := []listingPart{}
+	for {
 		rec, err := nextListingRecord(l.whole)
-		if err != nil || rec.kind != 'P' {
-			return rec, err
+		if err != nil {
+			return err
+		}
+		if rec.kind == 'T' {
+			break
 		}
 		n, err := strconv.ParseInt(rec.name, 10, 64)
-		if err != nil || n < 0 || n > memoryListingMaxBytes {
-			return listingRecord{}, errListingCut
+		if err != nil || n < 0 || n > memoryListingMaxBytes || (rec.kind != 'P' && rec.kind != 'Q') {
+			return errListingCut
 		}
-		l.left.R, l.left.N = l.whole, n
-		l.part.Reset(l.left)
+		parts = append(parts, listingPart{length: n, linked: rec.kind == 'Q'})
+	}
+	shareListing(parts, memoryListingMaxBytes)
+	l.parts = parts
+	return nil
+}
+
+// shareListing gives each of parts its share of total bytes, in the row's own
+// order: an equal one each, and what a shorter part leaves of its own to those
+// that are longer. So one scope of any size never costs another its whole read
+// but where both are past an equal share.
+func shareListing(parts []listingPart, total int64) {
+	open := make([]*listingPart, len(parts))
+	for i := range parts {
+		open[i] = &parts[i]
+	}
+	for len(open) > 0 {
+		each, longer := total/int64(len(open)), []*listingPart(nil)
+		for _, p := range open {
+			if p.share = min(p.length, each); p.length > each {
+				longer = append(longer, p)
+			} else {
+				total -= p.length
+			}
+		}
+		if len(longer) == len(open) {
+			return
+		}
+		open = longer
 	}
 }
 
@@ -833,7 +902,7 @@ func nextListingRecord(r *bufio.Reader) (listingRecord, error) {
 	}
 	rec := listingRecord{kind: kind, name: strings.TrimSuffix(name, "\x00")}
 	switch kind {
-	case 'B', 'L', 'C', 'D', 'E', 'P', 'S':
+	case 'B', 'L', 'C', 'D', 'E', 'P', 'Q', 'S', 'T':
 		return rec, nil
 	case 'F', 'X':
 		rec.kind, rec.executable = 'F', kind == 'X'
@@ -1242,10 +1311,9 @@ func judgeSetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 }
 
 // memorySetupReadMaxBytes bounds a clear's read of the setup's files, in the
-// box or its copy: what a listing holds of the two shared scopes a row has at
-// most, each one's content under names as long again. A read cut short vouches
-// for no file it did not reach.
-const memorySetupReadMaxBytes = 2 * 2 * memoryListingMaxBytes
+// box or its copy: what a listing holds, its content under names as long again.
+// A read cut short vouches for no file it did not reach.
+const memorySetupReadMaxBytes = 2 * memoryListingMaxBytes
 
 // readSetupFiles is each of files, paths under dir, that is a regular file
 // within the per-file bound ([memoryListEach]), as a setup's listing keeps

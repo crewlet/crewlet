@@ -893,16 +893,12 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 	}
 }
 
-// A SETUP LISTED WHOLE IS READ BACK WHOLE: a clear's read of the setup's files
-// holds what a listing of every shared scope of a row may, its content under
-// names as long again; and a listing of the most files, the slowest way each
-// was measured to be read, ends inside its command's time and has room for
-// every scope of a row.
+// A LISTING OF THE MOST FILES ENDS INSIDE ITS COMMAND'S TIME, read the slowest
+// way each was measured to be, and has room for every scope of a row.
 //
-// Mutation: give a row a third shared scope, or double either files' bound.
+// Mutation, red: double either files' bound.
 func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 	t.Parallel()
-	paths := Paths{Home: "/h"}
 	if d := memoryListingMaxFiles*860*time.Microsecond + memoryAloneMaxFiles*9*time.Millisecond; d >= sandbox.ControlTimeout {
 		t.Errorf("a listing of the most files takes %s, past its command's %s", d, sandbox.ControlTimeout)
 	}
@@ -911,15 +907,101 @@ func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
 		if !on {
 			continue
 		}
-		if n := len(sharedListScopes(paths, row)); 2*n*memoryListingMaxBytes > memorySetupReadMaxBytes {
-			t.Errorf("%s has %d shared scopes, whose listing a clear's read of %d bytes does not hold", h.Name(), n,
-				memorySetupReadMaxBytes)
-		}
 		if n := len(row.Scopes); 2*n*memoryLaterMaxFiles > memoryListingMaxFiles {
 			t.Errorf("%s's %d scopes are left %d files each of a listing's %d, more than half", h.Name(), n,
 				memoryLaterMaxFiles, memoryListingMaxFiles)
 		}
 
+	}
+}
+
+// EACH SCOPE HAS ITS SHARE OF WHAT THE ENGINE READS of a listing: an equal one,
+// and what the shorter ones leave of theirs, whichever stand first.
+//
+// Mutations, each red: give the first scope all there is; leave what a shorter
+// one does not need unused.
+func TestEachScopeHasItsShareOfAListing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ lengths, want []int64 }{
+		{[]int64{10, 20, 30}, []int64{10, 20, 30}},
+		{[]int64{500, 20, 30}, []int64{50, 20, 30}},
+		{[]int64{20, 30, 500}, []int64{20, 30, 50}},
+		{[]int64{500, 0, 500, 30}, []int64{35, 0, 35, 30}},
+		{[]int64{100}, []int64{100}},
+		{nil, nil},
+	} {
+		parts := make([]listingPart, len(tc.lengths))
+		for i, n := range tc.lengths {
+			parts[i].length = n
+		}
+		shareListing(parts, 100)
+		var got []int64
+		for _, p := range parts {
+			got = append(got, p.share)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("parts of %v have shares %v of 100, want %v", tc.lengths, got, tc.want)
+		}
+	}
+}
+
+// THE ENGINE READS NO MORE THAN ITS BOUND OF A WHOLE LISTING, whatever its
+// scopes hold together, and one scope past its share costs no other: the rest
+// are read whole, that one alone has no end, with its first files where it is a
+// directory and none where a link leads to it; and scopes each near the bound
+// are read as long as they fit it together.
+//
+// Mutation, red: read each scope up to the bound.
+func TestTheEngineReadsItsBoundOfAWholeListing(t *testing.T) {
+	t.Parallel()
+	const mib = 1 << 20
+	dirs := []string{"a", "b", "c", "d"}
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home }}
+	var scopes []memoryListScope
+	for _, dir := range dirs {
+		row.Scopes = append(row.Scopes, memoryScope{Dir: dir, Kind: executorkeep.FileMemory})
+		scopes = append(scopes, memoryListScope{dir: dir, stored: dir, enter: true, above: true})
+	}
+	for _, tc := range []struct {
+		what     string
+		holds    []int // the MiB files of each scope
+		linked   int   // the scope at a link, or -1
+		read     []int
+		unlisted []string
+	}{
+		{"one past its share", []int{1, 7, 1, 1}, -1, []int{1, 4, 1, 1}, []string{"b"}},
+		{"one past its share behind a link", []int{1, 7, 1, 1}, 1, []int{1, 0, 1, 1}, []string{"b"}},
+		{"the first past its share", []int{7, 1, 1, 1}, -1, []int{4, 1, 1, 1}, []string{"a"}},
+		{"two near the bound", []int{7, 7, 0, 0}, -1, []int{3, 3, 0, 0}, []string{"a", "b"}},
+		{"one that fits beside small ones", []int{6, 1, 0, 0}, -1, []int{6, 1, 0, 0}, nil},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			for i, n := range tc.holds {
+				put(t, filepath.Join(paths.Home, dirs[i]), "a-note.md", "n\n")
+				fillMemory(t, filepath.Join(paths.Home, dirs[i]), n)
+			}
+			if tc.linked >= 0 {
+				moveBehindLink(t, filepath.Join(paths.Home, dirs[tc.linked]), filepath.Join(paths.Home, "theirs"))
+			}
+			read, err := listScopes(t.Context(), box, paths, row, nil, scopes, memoryListEach(memoryListBounds), memoryListBounds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, all := make([]int, len(dirs)), 0
+			for p, content := range read.files {
+				all += len(content)
+				if len(content) == mib {
+					got[slices.Index(dirs, path.Dir(p))]++
+				}
+			}
+			if !slices.Equal(got, tc.read) || !slices.Equal(read.unlisted, tc.unlisted) || all > memoryListingMaxBytes {
+				t.Errorf("the engine read %v MiB files (%d bytes), unlisted %v, want %v, %v", got, all, read.unlisted,
+					tc.read, tc.unlisted)
+			}
+		})
 	}
 }
 
