@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // THE MERGE RULE (package doc, "A seat's harness files"): a turn's diff
@@ -71,6 +72,28 @@ type Resolver interface {
 type BaseValuer interface {
 	Format
 	BaseValues() []string
+}
+
+// LastLineOpen is a format whose last entry may end without the newline it gets
+// once another is written after it (Join): the harness then changed nothing of
+// it, so an entry is compared without its last newline ([sameText]).
+type LastLineOpen interface {
+	Format
+	LastLineMayBeOpen()
+}
+
+// sameText reports whether text is an entry digest is of in f. EITHER SPELLING
+// MATCHES, not a digest of one: a base states each entry's digest as its launch
+// read it, the newline included.
+func sameText(f Format, text, digest string) bool {
+	if FileDigest(text) == digest {
+		return true
+	}
+	if _, open := f.(LastLineOpen); !open {
+		return false
+	}
+	bare := strings.TrimSuffix(text, "\n")
+	return FileDigest(bare) == digest || FileDigest(bare+"\n") == digest
 }
 
 // BaseValueMaxBytes bounds an entry's text a base keeps: the one kept is a
@@ -299,7 +322,7 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	wrote := map[string]bool{}
 	for _, e := range c {
 		prior, had := before[e.Key]
-		if (had && prior == FileDigest(e.Text)) || overtook[e.Key] || stands(e, false) {
+		if (had && sameText(f, e.Text, prior)) || overtook[e.Key] || stands(e, false) {
 			continue
 		}
 		wrote[e.Key] = true
@@ -323,7 +346,7 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	}
 	m := finish(f, stored, out, func(e Entry) bool {
 		prior, ok := was[e.Key]
-		return wrote[e.Key] && (!ok || prior != e.Text)
+		return wrote[e.Key] && (!ok || !sameText(f, e.Text, FileDigest(prior)))
 	})
 	m.Overtaken = len(overtook) > 0
 	for key := range overtook {

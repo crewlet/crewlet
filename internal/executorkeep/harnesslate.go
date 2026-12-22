@@ -1,6 +1,9 @@
 package executorkeep
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // THE LATE RULE (ADR-0211): a capture that waited is applied after its turn
 // ended, so whatever another turn or a person did to an entry since the turn's
@@ -36,7 +39,7 @@ func overtaken(f Format, base *FileBase, stored, captured []Entry) map[string]bo
 	for _, e := range given {
 		was[e.Key] = e.Digest
 	}
-	kept, left := digestsByKey(stored), digestsByKey(captured)
+	kept, left := digestsByKey(f, stored, was), digestsByKey(f, captured, was)
 	_, byText := f.(TextKeyed)
 	out := map[string]bool{}
 	judge := func(key string) {
@@ -125,11 +128,22 @@ func lateGaps(base []EntryDigest, captured []Entry) []lateGap {
 	return gaps
 }
 
-// digestsByKey is each entry's text's [FileDigest] by its key.
-func digestsByKey(entries []Entry) map[string]string {
+// digestsByKey is each entry's text's [FileDigest] by its key: the base's own,
+// was, for one that says what the base did ([sameText]), and else of the text
+// without its last newline where f may leave that off, so two copies compare.
+func digestsByKey(f Format, entries []Entry, was map[string]string) map[string]string {
+	_, open := f.(LastLineOpen)
 	out := make(map[string]string, len(entries))
 	for _, e := range entries {
-		out[e.Key] = FileDigest(e.Text)
+		given, had := was[e.Key]
+		switch {
+		case had && sameText(f, e.Text, given):
+			out[e.Key] = given
+		case open:
+			out[e.Key] = FileDigest(strings.TrimSuffix(e.Text, "\n"))
+		default:
+			out[e.Key] = FileDigest(e.Text)
+		}
 	}
 	return out
 }

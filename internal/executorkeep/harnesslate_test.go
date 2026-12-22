@@ -120,6 +120,49 @@ func TestALateRewriteOfAnEntryKeyedByItsTextIsKnownByItsPlace(t *testing.T) {
 	}
 }
 
+// A LAST LINE GAINS NO CHANGE FROM THE NEWLINE A LINE BELOW IT NEEDS: a turn that
+// only appended below one wrote its own line alone, so the last line stays gone
+// where a person deleted it since, and a late turn meets nobody there. A base
+// digested with the newline or without matches either copy, and a line whose
+// words the turn changed is still its change.
+//
+// Mutations, each red: compare the texts as they stand; match one spelling of the
+// base alone; compare no last line.
+func TestALineAppendedBelowAnOpenLastLineChangesOnlyItself(t *testing.T) {
+	t.Parallel()
+	const a, b, bOpen, c = "- [a](a.md) — a\n", "- [b](b.md) — b\n", "- [b](b.md) — b", "- [c](c.md) — c\n"
+	for _, f := range []Format{ClaudeMemoryIndex, MuseMemoryIndex, QwenMemoryIndex} {
+		for name, given := range map[string]string{"open": a + bOpen, "closed": a + b} {
+			base, deleted := BaseOf(f, given), a
+			for _, turn := range []struct {
+				left, want string
+				entries    []MergedEntry
+			}{
+				{a + b + c, a + c, []MergedEntry{{Key: "a.md"}, {Key: "c.md", Wrote: true}}},
+				{a + bOpen, a, []MergedEntry{{Key: "a.md"}}},
+			} {
+				for _, late := range []bool{true, false} {
+					m, err := MergeStanding(f, &deleted, &base, &turn.left, nil, late)
+					if err != nil || shown(m) != turn.want || m.Overtaken || !slices.Equal(m.Entries, turn.entries) {
+						t.Errorf("%s, the base's last line %s, late %v: %q merged as %q, %+v, overtaken %v, %v; want %q "+
+							"and nothing overtaken", f.Name(), name, late, turn.left, shown(m), m.Entries, m.Overtaken, err,
+							turn.want)
+					}
+				}
+			}
+			changed := a + "- [b](b.md) — mine"
+			if m, err := MergeStanding(f, &given, &base, &changed, nil, false); err != nil || shown(m) != changed {
+				t.Errorf("%s, the base's last line %s: a line the turn reworded merged as %q, %v; want %q", f.Name(), name,
+					shown(m), err, changed)
+			}
+		}
+	}
+	base, kept, left := BaseOf(WholeFile, "a"), "a", "a\n"
+	if m, err := MergeOn(WholeFile, &kept, &base, &left); err != nil || shown(m) != left {
+		t.Errorf("a whole file given a last newline merged as %q, %v; want the turn's bytes", shown(m), err)
+	}
+}
+
 // A FORMAT THAT DECIDES EACH ENTRY ITSELF DECIDES A LATE ONE TOO: Qwen's
 // metadata is facts written in groups, so a late turn's newer dream stands whole
 // though stored no longer holds the members, each named as that turn's, exactly
