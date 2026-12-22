@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -340,4 +341,19 @@ type SealedSpool struct {
 	Key        objstore.Key
 	ContentKey string
 	Size       int64
+}
+
+// SearchedEnds is when one of the seat's other sessions must have ended for a
+// harness to be handed it: at After or later, and at Before or earlier, each
+// zero for no bound. A harness that learns from sessions once they have been
+// idle for a while is handed none too fresh for it, which on a busy seat would
+// be every one [SearchedMaxSessions] leaves room for.
+type SearchedEnds struct {
+	After  time.Time `json:"after,omitzero"`
+	Before time.Time `json:"before,omitzero"`
+}
+
+// Holds reports whether a session that ended at at is one.
+func (e SearchedEnds) Holds(at time.Time) bool {
+	return (e.After.IsZero() || !at.Before(e.After)) && (e.Before.IsZero() || !at.After(e.Before))
 }

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
@@ -120,12 +121,18 @@ type freshStarter interface{ StartsFresh() bool }
 // launch hands it the seat's other sessions ([RunRequest.Searched]). Optional,
 // and EXPORTED so a runner asserts it implements it: a renamed method would
 // hand no runner any.
-type SessionSearcher interface{ SearchesSessions() bool }
+type SessionSearcher interface {
+	SearchesSessions() bool
 
-// searchesSessions reports whether runner's harness searches its store.
-func searchesSessions(runner Runner) bool {
-	searcher, ok := runner.(SessionSearcher)
-	return ok && searcher.SearchesSessions()
+	// SearchedEnds is when a session must have ended for a launch at now to
+	// hand it, the zero for any.
+	SearchedEnds(now time.Time) executorkeep.SearchedEnds
+
+	// LearnedSessions is, for a harness with a use for each session once, when
+	// each session mem says it has used already had ended then, of those that
+	// ended at since or later, mem read in room; nil for any other harness.
+	LearnedSessions(ctx context.Context, mem *HarnessMemory, room MemoryRoom, since time.Time) (map[string]time.Time,
+		error)
 }
 
 // launchRouter is a [Runner] whose harness was measured to send a resumed

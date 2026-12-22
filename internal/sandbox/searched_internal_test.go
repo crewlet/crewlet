@@ -16,17 +16,20 @@ import (
 
 // searchedLog is the executor log as a search reads it, its archives streamed
 // from the store: every row of the harness but the launching conversation's,
-// in the order it holds them, and cut, the turns a bound left out.
+// in the order it holds them, where it ended within what the launch asks, and
+// cut, the turns a bound left out.
 type searchedLog struct {
 	*keptRestore
 	order []string
 	cut   []string
 }
 
-func (l *searchedLog) Searched(_ context.Context, _, conversationKey, harness string) (SearchedRows, error) {
+func (l *searchedLog) Searched(_ context.Context, _, conversationKey, harness string,
+	ended executorkeep.SearchedEnds) (SearchedRows, error) {
 	out := SearchedRows{Cut: l.cut, CutUnread: 2}
 	for _, turn := range l.order {
-		if row := l.rows[turn]; row.Harness == harness && row.ConversationKey != conversationKey {
+		if row := l.rows[turn]; row.Harness == harness && row.ConversationKey != conversationKey &&
+			ended.Holds(row.EndedAt) {
 			out.Rows = append(out.Rows, row)
 		}
 	}
@@ -54,10 +57,21 @@ func (w waitedRestore) Open(ctx context.Context, row executorkeep.TurnRow) (io.R
 type searchingRunner struct {
 	Runner
 	searches bool
+	idle     time.Duration
+	learned  map[string]time.Time
 }
 
 func (searchingRunner) Name() string             { return "hermes" }
 func (r searchingRunner) SearchesSessions() bool { return r.searches }
+
+func (r searchingRunner) SearchedEnds(now time.Time) executorkeep.SearchedEnds {
+	return executorkeep.SearchedEnds{Before: now.Add(-r.idle)}
+}
+
+func (r searchingRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom,
+	time.Time) (map[string]time.Time, error) {
+	return r.learned, nil
+}
 
 func (searchingRunner) CheckInPlace(context.Context, Sandbox) (CarryCheck, error) {
 	return CarryCheck{}, nil
@@ -154,7 +168,7 @@ func handedOf(t *testing.T, set searchedSet) []string {
 func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 	t.Parallel()
 	log := searchedWorld(t)
-	c := &Coordinator{searches: log, restore: log.keptRestore}
+	c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore}
 
 	set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "s-continued")
 	if want := []string{"s-newest", "s-elsewhere", "s-older"}; !slices.Equal(handedOf(t, set), want) {
@@ -182,6 +196,44 @@ func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 	}
 }
 
+// A HARNESS WITH A USE ONLY FOR SESSIONS IDLE FOR A WHILE IS HANDED NONE
+// FRESHER, by the launch's own clock, and each it is handed says when it ended:
+// one too fresh is not named left out, since a later launch hands it.
+//
+// Mutation: ask the log for any session, or hand one without its end.
+func TestAHarnessIsHandedNoSessionTooFreshForIt(t *testing.T) {
+	t.Parallel()
+	log := searchedWorld(t)
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	for turn, idle := range map[string]time.Duration{"newest": time.Hour, "elsewhere": 6 * time.Hour, "older": 9 * time.Hour} {
+		row := log.rows[turn]
+		row.EndedAt = at.Add(-idle)
+		log.rows[turn] = row
+	}
+	log.order, log.cut = []string{"newest", "elsewhere", "older"}, nil
+	c := &Coordinator{now: func() time.Time { return at }, searches: log, restore: log.keptRestore}
+	set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true, idle: 6 * time.Hour}, "")
+	if got, want := handedOf(t, set), []string{"s-elsewhere", "s-older"}; !slices.Equal(got, want) {
+		t.Fatalf("the run is handed %v, want those idle for six hours %v", got, want)
+	}
+	if ended := set.sessions[1].Ended; !ended.Equal(at.Add(-9 * time.Hour)) {
+		t.Errorf("a session is said to have ended at %v, want its turn's end", ended)
+	}
+	if len(set.record.LeftOut) != 0 {
+		t.Errorf("the launch names %+v left out, want none", set.record.LeftOut)
+	}
+
+	// AND NONE IT HAS USED ALREADY, but one that went on since.
+	// Mutation: hand a used one again, or keep back one that went on.
+	used := searchingRunner{searches: true, idle: 6 * time.Hour, learned: map[string]time.Time{
+		"s-elsewhere": at.Add(-7 * time.Hour), "s-older": at.Add(-9 * time.Hour)}}
+	set = c.searchedSessions(t.Context(), searchedRequest, used, "")
+	if got, want := handedOf(t, set), []string{"s-elsewhere"}; !slices.Equal(got, want) || len(set.record.LeftOut) != 0 {
+		t.Errorf("the run is handed %v, %+v left out; want the one that went on since it was used, %v, and none named",
+			got, set.record.LeftOut, want)
+	}
+}
+
 // A COMPANY THAT KEEPS NO SESSION HANDS A SEARCHING HARNESS NONE, and says
 // so: the keep switch binds a searched session as it binds a continued one,
 // read or not. So does a node built with nothing to restore from.
@@ -192,8 +244,8 @@ func TestACompanyThatKeepsNoSessionHandsASearchingHarnessNone(t *testing.T) {
 	t.Parallel()
 	log := searchedWorld(t)
 	for name, c := range map[string]*Coordinator{
-		"keeps none":         {searches: log, restore: log.keptRestore, keep: keepsNone{}},
-		"nothing to restore": {searches: log},
+		"keeps none":         {now: time.Now, searches: log, restore: log.keptRestore, keep: keepsNone{}},
+		"nothing to restore": {now: time.Now, searches: log},
 	} {
 		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "")
 		if len(set.sessions) != 0 || set.record == nil || set.record.Handed != 0 ||
@@ -216,7 +268,7 @@ func TestALaunchWaitsOnItsSearchedSessionsReadsBoundedly(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		log := searchedWorld(t)
-		c := &Coordinator{searches: log, restore: waitedRestore{keptRestore: log.keptRestore, slow: "elsewhere"}}
+		c := &Coordinator{now: time.Now, searches: log, restore: waitedRestore{keptRestore: log.keptRestore, slow: "elsewhere"}}
 		began := time.Now()
 		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "s-continued")
 		if waited := time.Since(began); waited != searchedReadWait {
@@ -263,7 +315,8 @@ type decidedSearches struct {
 	readsAfter []int
 }
 
-func (d *decidedSearches) Searched(context.Context, string, string, string) (SearchedRows, error) {
+func (d *decidedSearches) Searched(context.Context, string, string, string,
+	executorkeep.SearchedEnds) (SearchedRows, error) {
 	d.readsAfter = append(d.readsAfter, len(*d.decided))
 	return SearchedRows{}, nil
 }

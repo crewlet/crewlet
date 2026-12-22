@@ -52,7 +52,14 @@ func (n *writeNode) ran(handle, conversation, harness string, absorbs, running b
 // conversation: the turns it hands, in its order, and what it cut.
 func (n *writeNode) searched(handle, conversation, harness string) ([]string, executordomain.SearchedHeads) {
 	n.t.Helper()
-	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, executordomain.SearchedRead())
+	return n.searchedWithin(handle, conversation, harness, executorkeep.SearchedEnds{})
+}
+
+// searchedWithin is [writeNode.searched] of the sessions ended holds.
+func (n *writeNode) searchedWithin(handle, conversation, harness string,
+	ended executorkeep.SearchedEnds) ([]string, executordomain.SearchedHeads) {
+	n.t.Helper()
+	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, ended, executordomain.SearchedRead())
 	if err != nil {
 		n.t.Fatalf("searched: %v", err)
 	}
@@ -107,6 +114,25 @@ func TestAHarnessSearchesTheSeatsOtherSessions(t *testing.T) {
 		t.Errorf("a read within its bound cut %v and %d more", heads.Cut, heads.CutUnread)
 	}
 
+	// A HARNESS WITH A USE ONLY FOR SESSIONS THAT ENDED WITHIN A WINDOW is
+	// handed those alone, each bound the window's own, however many newer ones
+	// there are: past the read's bound of them, the older are still handed.
+	// Mutation: apply either bound to nothing, or after the read's own.
+	if len(got) != 3 {
+		t.FailNow()
+	}
+	middle := heads.Sessions[1].EndedAt
+	idle := executorkeep.SearchedEnds{Before: middle}
+	if got, _ = n.searchedWithin("ana", "chat:launching", "hermes", idle); !slices.Equal(got, []string{twice, long}) {
+		t.Errorf("of the sessions that ended by the second's end, the launch is handed %v, want %v", got,
+			[]string{twice, long})
+	}
+	recent := executorkeep.SearchedEnds{After: middle}
+	if got, _ = n.searchedWithin("ana", "chat:launching", "hermes", recent); !slices.Equal(got, []string{newest, twice}) {
+		t.Errorf("of the sessions that ended from the second's end on, the launch is handed %v, want %v", got,
+			[]string{newest, twice})
+	}
+
 	var more []string
 	for i := range 2 * executorkeep.SearchedMaxSessions {
 		more = append([]string{n.ranOn("ana", "chat:more-"+strconv.Itoa(i), "hermes", false)}, more...)
@@ -114,6 +140,11 @@ func TestAHarnessSearchesTheSeatsOtherSessions(t *testing.T) {
 	got, heads = n.searched("ana", "chat:launching", "hermes")
 	if want := more[:executorkeep.SearchedMaxSessions]; !slices.Equal(got, want) {
 		t.Errorf("the launch searches %v, want the %d newest %v", got, executorkeep.SearchedMaxSessions, want)
+	}
+	idled, idleHeads := n.searchedWithin("ana", "chat:launching", "hermes", idle)
+	if !slices.Equal(idled, []string{twice, long}) || len(idleHeads.Cut) != 0 || idleHeads.CutUnread != 0 {
+		t.Errorf("with %d newer sessions than it has a use for, a harness is handed %v, cut %v and %d more, want %v",
+			len(more), idled, idleHeads.Cut, idleHeads.CutUnread, []string{twice, long})
 	}
 	if want := more[executorkeep.SearchedMaxSessions:]; !slices.Equal(heads.Cut, want) {
 		t.Errorf("the read names %v cut, want the next %d %v", heads.Cut, executorkeep.SearchedMaxSessions, want)

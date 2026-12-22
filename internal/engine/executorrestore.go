@@ -64,12 +64,12 @@ var _ sandbox.SessionSearches = executorRestore{}
 // is handed through the estate router's reads, at
 // [executordomain.SearchedRead]'s level, each the sandbox's view of its row,
 // with the heads the read's bound cut.
-func (r executorRestore) Searched(ctx context.Context, handle, conversationKey,
-	harness string) (sandbox.SearchedRows, error) {
+func (r executorRestore) Searched(ctx context.Context, handle, conversationKey, harness string,
+	ended executorkeep.SearchedEnds) (sandbox.SearchedRows, error) {
 	if r.engine.router == nil {
 		return sandbox.SearchedRows{}, errors.New("this node has no estate router to read the executor log through")
 	}
-	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness,
+	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness, ended,
 		executordomain.SearchedRead())
 	if err != nil {
 		return sandbox.SearchedRows{}, err

@@ -34,7 +34,7 @@ type ExecutorReader interface {
 	Head(ctx context.Context, handle, conversationKey string,
 		fresh statelog.Freshness) (executordomain.Head, error)
 	Searched(ctx context.Context, handle, conversationKey, harness string,
-		fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+		ended executorkeep.SearchedEnds, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
 	Sessions(ctx context.Context, handle, cursor string, limit int,
@@ -153,6 +153,7 @@ type executorSearchedArgs struct {
 	Handle          string
 	ConversationKey string
 	Harness         string
+	Ended           executorkeep.SearchedEnds
 	Fresh           statelog.Freshness
 }
 
@@ -168,7 +169,7 @@ var opExecutorSearched = define("executor.searched", opRead, executorDomain, fal
 		if err != nil {
 			return executordomain.SearchedHeads{}, err
 		}
-		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Fresh)
+		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Ended, a.Fresh)
 	}).cappedAt(executorkeep.SearchedMaxSessions, executordomain.SessionRowMaxBytes)
 
 type executorSessionArgs struct {
@@ -722,9 +723,9 @@ func (x ExecutorReads) Head(ctx context.Context, handle, conversationKey string,
 // Searched answers the seat's other sessions a harness searching its own
 // store is handed beside conversationKey's, at the level fresh asks for.
 func (x ExecutorReads) Searched(ctx context.Context, handle, conversationKey, harness string,
-	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	ended executorkeep.SearchedEnds, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	return call(ctx, x.r, opExecutorSearched, nil, executorSearchedArgs{Handle: handle,
-		ConversationKey: conversationKey, Harness: harness, Fresh: fresh})
+		ConversationKey: conversationKey, Harness: harness, Ended: ended, Fresh: fresh})
 }
 
 // Session answers one turn's row, at the level fresh asks for, and where it

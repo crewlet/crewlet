@@ -2,7 +2,9 @@ package executor
 
 import (
 	"context"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -263,6 +265,36 @@ type sessionSearcher interface{ searchesSessions() bool }
 func (r *Runner) SearchesSessions() bool {
 	s, ok := r.harness.(sessionSearcher)
 	return ok && s.searchesSessions()
+}
+
+// endedSessionSearcher is a [sessionSearcher] with a use only for sessions
+// that ended within a window. Optional: any other is handed the newest.
+type endedSessionSearcher interface {
+	searchedEnds(now time.Time) executorkeep.SearchedEnds
+}
+
+// SearchedEnds implements [sandbox.SessionSearcher].
+func (r *Runner) SearchedEnds(now time.Time) executorkeep.SearchedEnds {
+	if s, ok := r.harness.(endedSessionSearcher); ok {
+		return s.searchedEnds(now)
+	}
+	return executorkeep.SearchedEnds{}
+}
+
+// sessionLearner is a [sessionSearcher] with a use for each session once, which
+// its own memory records. Optional: any other is handed each at every launch.
+type sessionLearner interface {
+	learnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+		since time.Time) (map[string]time.Time, error)
+}
+
+// LearnedSessions implements [sandbox.SessionSearcher].
+func (r *Runner) LearnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+	since time.Time) (map[string]time.Time, error) {
+	if s, ok := r.harness.(sessionLearner); ok {
+		return s.learnedSessions(ctx, mem, room, since)
+	}
+	return nil, nil
 }
 
 var _ sandbox.SessionSearcher = (*Runner)(nil)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // searchedStatement is the conversations, other than one, of a seat's ended
@@ -15,7 +16,7 @@ import (
 // keeps its first. The rows naming a session are bounded by the seat's session
 // budget, so what the read keeps is too; it walks the seat's ended rows in the
 // order the budget's release walks them ([endedIdx]).
-const searchedStatement = `SELECT conversation_key
+const searchedStatement = `SELECT conversation_key, ended_at
 	FROM executor_sessions INDEXED BY ` + endedIdx + `
 	WHERE agent_handle = ? AND end_seq IS NOT NULL AND harness = ?
 	  AND object IS NOT NULL AND conversation_key <> ?
@@ -48,9 +49,10 @@ func SearchedRead() statelog.Freshness {
 // first, at most [executorkeep.SearchedMaxSessions], each with its media as
 // every read of a row carries them (no summary is loaded). The heads past the
 // bound are named cut, up to as many again, and the conversations past those
-// counted unread.
+// counted unread. A conversation whose newest such row ended outside ended is
+// none of these: its harness has no use for it yet, or any more.
 func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness string,
-	fresh statelog.Freshness) (SearchedHeads, error) {
+	ended executorkeep.SearchedEnds, fresh statelog.Freshness) (SearchedHeads, error) {
 
 	if conversationKey == "" {
 		return SearchedHeads{}, invalid("a turn with no conversation continues no session beside which to search")
@@ -64,7 +66,7 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 	var out SearchedHeads
 	_, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = SearchedHeads{}
-		keys, keysErr := searchedConversations(ctx, tx, handle, conversationKey, harness)
+		keys, keysErr := searchedConversations(ctx, tx, handle, conversationKey, harness, ended)
 		if keysErr != nil {
 			return keysErr
 		}
@@ -101,9 +103,9 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 }
 
 // searchedConversations is [searchedStatement]'s conversations, each once, in
-// the order their newest row ended.
+// the order their newest row ended, those ended holds.
 func searchedConversations(ctx context.Context, tx *sql.Tx, handle, conversationKey,
-	harness string) ([]string, error) {
+	harness string, ended executorkeep.SearchedEnds) ([]string, error) {
 
 	rows, err := tx.QueryContext(ctx, searchedStatement, handle, harness, conversationKey)
 	if err != nil {
@@ -113,13 +115,16 @@ func searchedConversations(ctx context.Context, tx *sql.Tx, handle, conversation
 	seen := map[string]bool{}
 	for rows.Next() {
 		var key string
-		if err = rows.Scan(&key); err != nil {
+		var at sql.NullInt64
+		if err = rows.Scan(&key, &at); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		if !seen[key] {
 			seen[key] = true
-			keys = append(keys, key)
+			if ended.Holds(store.DecodeTime(at.Int64)) {
+				keys = append(keys, key)
+			}
 		}
 	}
 	return keys, errors.Join(rows.Err(), rows.Close())

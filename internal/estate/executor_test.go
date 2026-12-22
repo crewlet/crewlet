@@ -230,9 +230,16 @@ func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 		Siblings: []executordomain.Session{ended}, SiblingsOmitted: 1, Position: atLog(9)}, nil
 }
 
+// searchedWithin is the window every case asks for past sessions within.
+var searchedWithin = executorkeep.SearchedEnds{After: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+	Before: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
+
 func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
-	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	ended executorkeep.SearchedEnds, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	l.asked("searched", fresh)
+	if ended != searchedWithin {
+		return executordomain.SearchedHeads{}, fmt.Errorf("asked within %+v", ended)
+	}
 	s := sessionOf(handle, endedTurn, conversationKey+"/other")
 	s.Harness = harness
 	return executordomain.SearchedHeads{Sessions: []executordomain.Session{s}, Cut: []string{liveTurn},
@@ -648,14 +655,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
 
-	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", executordomain.SearchedRead())
+	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
+		executordomain.SearchedRead())
 	if err != nil || len(searched.Sessions) != 1 || searched.Sessions[0].Harness != "hermes" ||
 		searched.Sessions[0].ConversationKey != conversation+"/other" ||
 		!slices.Equal(searched.Cut, []string{liveTurn}) || searched.CutUnread != 3 {
 		t.Fatalf("searched = (%+v, %v)", searched, err)
 	}
 	whole(t, "a searched session", searched.Sessions[0])
-	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", executordomain.SearchedRead())
+	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
+		executordomain.SearchedRead())
 	sameHere(t, "searched", searched, hereSearched, err)
 
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}

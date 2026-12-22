@@ -1061,6 +1061,13 @@ type FakeRunner struct {
 	// launch.
 	Searches bool
 
+	// SearchesWithin is how long ago a session must have ended for that
+	// harness to have a use for it, at least; zero is any.
+	SearchesWithin time.Duration
+
+	// Learned is what [FakeRunner.LearnedSessions] answers.
+	Learned map[string]time.Time
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -2495,6 +2502,24 @@ func (r *FakeRunner) SearchesSessions() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Searches
+}
+
+// SearchedEnds implements [SessionSearcher].
+func (r *FakeRunner) SearchedEnds(now time.Time) executorkeep.SearchedEnds {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.SearchesWithin == 0 {
+		return executorkeep.SearchedEnds{}
+	}
+	return executorkeep.SearchedEnds{Before: now.Add(-r.SearchesWithin)}
+}
+
+// LearnedSessions implements [SessionSearcher].
+func (r *FakeRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom, time.Time) (map[string]time.Time,
+	error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Learned, nil
 }
 
 var _ SessionSearcher = (*FakeRunner)(nil)

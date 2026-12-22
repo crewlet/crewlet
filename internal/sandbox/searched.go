@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -19,10 +20,11 @@ import (
 // own store is handed beside the one a launch of conversationKey continues:
 // the heads of its other conversations harness kept
 // (executordomain.Reader.Searched, through the estate router's reads, at
-// executordomain.SearchedRead's level), newest end first, each the sandbox's
-// view of its row, with the turns its bound cut.
+// executordomain.SearchedRead's level), those that ended within ended, newest
+// end first, each the sandbox's view of its row, with the turns its bound cut.
 type SessionSearches interface {
-	Searched(ctx context.Context, handle, conversationKey, harness string) (SearchedRows, error)
+	Searched(ctx context.Context, handle, conversationKey, harness string,
+		ended executorkeep.SearchedEnds) (SearchedRows, error)
 }
 
 // SearchedRows is [SessionSearches]' answer: the rows, the turns of the heads
@@ -35,11 +37,12 @@ type SearchedRows struct {
 
 // SearchedSession is one of the seat's other sessions a launch hands its run
 // ([RunRequest.Searched]): its archive as its row names it, the turn that kept
-// it, and Open, which streams it held to the read the launch made of it whole,
+// it, when that turn ended, and Open, which streams it held to the read the launch made of it whole,
 // called once, as the runner writes it into the box; the runner closes it.
 type SearchedSession struct {
 	Archive SessionArchive
 	Turn    string
+	Ended   time.Time
 	Open    func(ctx context.Context) (io.ReadCloser, error)
 }
 
@@ -75,7 +78,8 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	continuing string) searchedSet {
 
 	var set searchedSet
-	if c.searches == nil || !searchesSessions(runner) || req.Turn.ConversationKey == "" {
+	searcher, searches := runner.(SessionSearcher)
+	if c.searches == nil || !searches || !searcher.SearchesSessions() || req.Turn.ConversationKey == "" {
 		return set
 	}
 	set.record = &executorkeep.SessionsSearched{}
@@ -87,7 +91,8 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.record.Unsearched = why
 		return set
 	}
-	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name())
+	ended := searcher.SearchedEnds(c.now())
+	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), ended)
 	if err != nil {
 		set.record.Unsearched = unkeptReason("the executor log could not be read: " +
 			redact.Secrets(err.Error()))
@@ -99,9 +104,22 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	set.record.CutUnread = read.CutUnread
 	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
 	defer stop()
+	// ONE ITS HARNESS HAS USED AS IT ENDED is not handed again, nor named: the
+	// harness would skip it, and the launch would wait on its read. Where that
+	// cannot be told each is handed.
+	room := memorySpool{c: c}
+	learned, err := searcher.LearnedSessions(waiting, req.Memory, room.spool, ended.After)
+	room.release() // before the reads below ask for room of their own
+	if err != nil {
+		log.InfoContext(ctx, "executor_learned_sessions_unread", "turn_id", req.Turn.TurnID,
+			"agent", req.Turn.AgentHandle, "error", redact.Secrets(err.Error()))
+	}
 	left := int64(executorkeep.SearchedPlainMaxBytes)
 	for _, row := range read.Rows {
 		if row.Object.Key.IsZero() || row.SessionID == continuing {
+			continue
+		}
+		if at, used := learned[row.SessionID]; used && !row.EndedAt.Truncate(time.Second).After(at) {
 			continue
 		}
 		out := executorkeep.SearchedLeftOut{Turn: row.Turn, Session: row.SessionID}
@@ -135,7 +153,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 			set.leaveOut(out)
 			continue
 		}
-		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn,
+		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn, Ended: row.EndedAt,
 			Open: func(ctx context.Context) (io.ReadCloser, error) { return fetched.open(ctx, c.restore) }})
 		left -= plain
 	}
