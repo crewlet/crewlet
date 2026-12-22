@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"database/sql"
 	"encoding/json"
 	"maps"
 	"os"
@@ -12,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "turso.tech/database/tursogo"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // agySaveFixtures are the note helper's fold fixtures (its testdata's gen.py
@@ -50,15 +49,15 @@ func agySaveBox(t *testing.T, name string, helper bool) Paths {
 	return p
 }
 
-// agySaveRows are table t's rows of store, read by the Turso driver from a
+// agySaveRows are table t's rows of saved, read by the Turso driver from a
 // file of their own, as [id, v] in id order, as want.json holds them.
-func agySaveRows(t *testing.T, store []byte) [][]any {
+func agySaveRows(t *testing.T, saved []byte) [][]any {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "saved.db")
-	if err := os.WriteFile(path, store, 0o600); err != nil {
+	if err := os.WriteFile(path, saved, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("turso", path)
+	db, err := store.OpenForeign(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

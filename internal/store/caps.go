@@ -351,10 +351,11 @@ func record(caps *Capabilities, capability gatedCapability, got gateOutcome) boo
 // 3.4 ms per call, only on a probe that hit the gate, once per process
 // ([driverMeasurement]).
 func (p *prober) behindGate(feature string, stmts []string) (bool, error) {
-	db, err := sql.Open(driverName, ":memory:?experimental="+feature)
+	drv, err := registeredDriver(feature)
 	if err != nil {
 		return false, p.heard(err)
 	}
+	db := sql.OpenDB(&connector{drv: drv, path: memoryPath})
 	defer func() { _ = db.Close() }()
 	for _, stmt := range stmts {
 		if _, err := db.ExecContext(p.ctx, stmt); err != nil {
