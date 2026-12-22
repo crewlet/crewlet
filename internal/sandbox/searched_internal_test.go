@@ -65,12 +65,16 @@ type searchingRunner struct {
 	idle     time.Duration        // how long ago a session was kept at least, zero for any
 	learned  map[string]time.Time // what [searchingRunner.LearnedSessions] answers
 	asked    *string              // the session the launch said the run continues
+	env      *map[string]string   // the box's environment the launch said it has
 }
 
 func (searchingRunner) Name() string { return "hermes" }
-func (r searchingRunner) SessionSearch(_ *HarnessMemory, continuing string, now time.Time) (SessionSearch, bool) {
+func (r searchingRunner) SessionSearch(_ *HarnessMemory, env map[string]string, continuing string, now time.Time) (SessionSearch, bool) {
 	if r.asked != nil {
 		*r.asked = continuing
+	}
+	if r.env != nil {
+		*r.env = env
 	}
 	if r.idle != 0 {
 		r.search.Kept.Before = now.Add(-r.idle)
@@ -250,10 +254,10 @@ func TestAHarnessIsHandedNoSessionTooFreshForIt(t *testing.T) {
 // when, no archive streamed, counting only those the launch could hand; and a
 // harness that searches none now has its reason said and the log left unread.
 //
-// Mutation: ask the log from the zero instant, trust its answer or its cut, drop
-// Kept or date it by the capture alone, count the continued session or one of a
-// release no box takes among the fewest, read the log before None, or leave the
-// harness untold which session the run continues, and a check goes red.
+// Mutations, each red: ask the log from the zero instant, trust its answer or
+// its cut, drop Kept or date it by the capture alone, count the continued session
+// or one of a release no box takes, read the log before None, or leave the
+// harness untold the box's environment or which session the run continues.
 func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	t.Parallel()
 	log := searchedWorld(t)
@@ -264,9 +268,12 @@ func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	older.EndedAt = after.Add(time.Minute)
 	log.rows["older"] = older
 	var asked string
+	var env map[string]string
+	req := searchedRequest
+	req.Spec.Env = map[string]string{"HARNESS_SWITCH": "1"}
 	run := func(search SessionSearch) searchedSet {
-		return c.searchedSessions(t.Context(), searchedRequest,
-			searchingRunner{searches: true, search: search, asked: &asked}, nil, "s-continued")
+		return c.searchedSessions(t.Context(), req,
+			searchingRunner{searches: true, search: search, asked: &asked, env: &env}, nil, "s-continued")
 	}
 	// Kept after it: newest, elsewhere and older; floor, which no box takes;
 	// and continued, which the run goes on in.
@@ -274,6 +281,9 @@ func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	set := run(SessionSearch{Kept: newer, Fewest: 3})
 	if asked != "s-continued" {
 		t.Errorf("the harness was asked what a run continuing %q searches, want s-continued", asked)
+	}
+	if env["HARNESS_SWITCH"] != "1" {
+		t.Errorf("the harness was asked under the environment %v, want the box's own", env)
 	}
 	if got := handedOf(t, set); !slices.Equal(got, []string{"s-newest", "s-elsewhere", "s-older"}) {
 		t.Errorf("the run is handed %v, want those kept after %v", got, after)

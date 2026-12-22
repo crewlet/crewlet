@@ -318,12 +318,13 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	// after. A file already there is left, and a link that cannot be made is
 	// passed over.
 	line(`  pf=$rf; %s`, codexMemberOf())
-	line(`  if [ -n "$pm" ]; then pm=%s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && mv -f "$rf" "$pm" && { ln -s "$pm" "$rf" || :; rf=$pm; }; } 2> /dev/null; fi; fi`, q(paths.CodexSessions()))
+	line(`  if [ -n "$pm" ]; then pm=%s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && mv -f "$rf" "$pm" && { to=%s && ln -s "$to" "$rf" || :; rf=$pm; }; } 2> /dev/null; fi; fi`,
+		q(paths.CodexSessions()), codexReal("pm"))
 	// SO DOES EACH PATH A LAUNCH HAD CODEX READ THE THREAD AT for the seat's
 	// memory ([codexRememberedPlaced]), which its database names for good: linked
 	// to the file itself, whatever place it was linked to before.
-	line(`  [ -z "$rf" ] || cat %[1]s/%[2]s 2> /dev/null | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :; fi;; esac; done`,
-		q(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead)
+	line(`  [ -z "$rf" ] || ! to=%[4]s || cat %[1]s/%[2]s 2> /dev/null | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && ln -sf "$to" "$pm"; } 2> /dev/null || :; fi;; esac; done`,
+		q(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead, codexReal("rf"))
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
 	// first turn recorded, whatever config.toml or thread/resume now says
@@ -410,20 +411,32 @@ func codexRestore(paths Paths, thread string) string {
 		`[ -n "$pm" ]`,
 		"pf=" + q(paths.CodexSessions()) + `/"$pm"`,
 		`mkdir -p "${pf%/*}"`,
+		"to=" + codexReal("pf"),
 		shellword.OverFound("find -H "+q(paths.CodexSessions())+" \\( -type f -o -type l \\) \\( -name "+q("rollout-*-"+thread+".jsonl")+
-			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "sh -c "+q(codexReplaced)+` _ "$pf"`),
+			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "sh -c "+q(codexReplaced)+` _ "$to"`),
 		"mv " + in + `/"$pm" "$pf"`,
 	}, " && ")
 }
 
-// codexReplaced removes each rollout after its first argument, the path one is
-// restored to, and leaves a link to it there, under the plain name where the
-// rollout was compressed. THE BOX'S CODEX OPENS THE PATH ITS OWN DATABASE NAMES,
-// and refuses a paginated thread whose file is gone from it rather than look
-// for another: the path Codex gave the file or, where Codex first saw it in a
-// directory of the person's own, that one, which no name tells. Codex opens a
-// link its database names, and its list and compression pass links over
-// (measured on 0.171.0 and 0.179.0), as every reader here does (`-type f`), so
-// the thread stays one file. An earlier link is made anew, so none is left
-// stale; one that cannot be made is passed over, as the copy is gone by then.
-const codexReplaced = `to=$1; shift; for f; do at=${f%.zst}; rm -f "$f" || exit 1; [ "$at" = "$to" ] || ln -sf "$to" "$at" 2> /dev/null || :; done`
+// codexReal is the shell word for the path of the file $name holds, every link
+// to its directory followed: what a link to a rollout is written with. Written
+// through the box's own home, one in a `.codex` linked out of it would lead
+// nowhere once that home is gone, in a directory that stays. Assigned, it fails
+// where the directory cannot be entered.
+func codexReal(name string) string {
+	return `$(cd -P "${` + name + `%/*}" && pwd -P)/${` + name + `##*/}`
+}
+
+// codexReplaced removes each rollout after its first argument, the real path
+// one is restored to ([codexReal]), and leaves a link to it there, under the
+// plain name where the rollout was compressed. THE BOX'S CODEX OPENS THE PATH
+// ITS OWN DATABASE NAMES, and refuses a paginated thread whose file is gone from
+// it rather than look for another: the path Codex gave the file or, where Codex
+// first saw it in a directory of the person's own, that one, which no name
+// tells. Codex opens a link its database names, and its list and compression
+// pass links over (measured on 0.171.0 and 0.179.0), as every reader here does
+// (`-type f`), so the thread stays one file. An earlier link is made anew, so
+// none is left stale; one that cannot be made is passed over, as the copy is
+// gone by then.
+var codexReplaced = `to=$1; shift; for f; do at=${f%.zst}; rm -f "$f" || exit 1; [ "` + codexReal("at") +
+	`" = "$to" ] || ln -sf "$to" "$at" 2> /dev/null || :; done`

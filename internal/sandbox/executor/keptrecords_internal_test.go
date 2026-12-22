@@ -33,6 +33,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memorySetupRead":        Paths.memorySetupRead,
 	"memoryStoreRead":        Paths.memoryStoreRead,
 	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
+	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
 	"claudeMemoryDir":        Paths.claudeMemoryDir,
 	"sessionReportStaging":   Paths.sessionReportStaging,
 }
@@ -472,17 +473,18 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // the clear of what stood there ([clearLaunchFiles], [memoryListCommand],
 // [readSetupFiles]). A held copy is read by its hold alone ([holdHomeBytes]).
 var keptReaders = map[string]string{
-	"memorySetup":        "setupRecordRefused",
-	"Runner.priorPlaces": "setupRecordRefused",
-	"Runner.takeRow":     "setupRecordRefused",
-	"codexThreadsChosen": "readCodexAnswered",
-	"codexThreadsKept":   "readCodexAnswered",
-	"judgeSetup":         "readSetupFiles",
-	"keepStated":         "setupRecordRefused",
-	"listScopes":         "memoryListCommand",
-	"qwenStatedProjects": "setupRecordRefused",
-	"readIfAny":          "clearLaunchFiles",
-	"readSetupFiles":     "clearLaunchFiles",
+	"memorySetup":           "setupRecordRefused",
+	"Runner.checkoutScopes": "setupRecordRefused",
+	"Runner.priorPlaces":    "setupRecordRefused",
+	"Runner.takeRow":        "setupRecordRefused",
+	"codexThreadsChosen":    "readCodexAnswered",
+	"codexThreadsKept":      "readCodexAnswered",
+	"judgeSetup":            "readSetupFiles",
+	"keepStated":            "setupRecordRefused",
+	"listScopes":            "memoryListCommand",
+	"qwenStatedProjects":    "setupRecordRefused",
+	"readIfAny":             "clearLaunchFiles",
+	"readSetupFiles":        "clearLaunchFiles",
 }
 
 // EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a

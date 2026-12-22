@@ -5024,6 +5024,8 @@ is refused before the round trip; the engine's refusal of a directory (occupied,
 or one its host cannot create or write) is said on the field.
 - A backup already running on that node (`409 backup_running`) is said as that,
   not as a failed copy.
+- A disk with no room for it (`507 backup_no_room`) is said with the engine's
+  hint, which names how much the backup needs and how much is free.
 - A refusal the fleet's own state causes shows the engine's own hint: an object
   store that did not answer (`503 objects_unreachable`), a newer build's record
   on a log the backup replays (`409 record_unreadable`), a record signed under a

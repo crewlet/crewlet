@@ -1038,13 +1038,13 @@ func claudeFailure(said string) string {
 	code, command := strings.CutPrefix(head, "Exit code ")
 	n, err := strconv.Atoi(code)
 	if !command || err != nil {
-		return withoutMiddle(said, claudeLeftOut)
+		return withoutMiddle(said, claudeLeftOut())
 	}
-	m := claudeLeftOut.FindStringSubmatchIndex(printed)
+	m := claudeLeftOut().FindStringSubmatchIndex(printed)
 	if m != nil && printed[m[2]:m[3]] == strconv.Itoa(len(head)+1+claudeKeeps-claudeShows) {
 		printed = cutShort(printed[:m[0]])
 	}
-	return firstNonBlank(exitFailure(n, withoutMiddle(printed, claudeLeftOut)), said)
+	return firstNonBlank(exitFailure(n, withoutMiddle(printed, claudeLeftOut())), said)
 }
 
 // claudeLeftOut is Claude Code's line for the middle of a failure longer than
@@ -1052,7 +1052,9 @@ func claudeFailure(said string) string {
 // IT SHOWS OF A COMMAND'S MAY NOT BE THE LAST PRINTED, and no word says so: it keeps
 // an output's first claudeKeeps characters alone, so a result of all of those was
 // cut (measured on 2.1.330).
-var claudeLeftOut = regexp.MustCompile(`\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n`)
+var claudeLeftOut = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n`)
+})
 
 const claudeKeeps, claudeShows = 30_000, 10_000
 
