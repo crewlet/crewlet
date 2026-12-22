@@ -104,12 +104,22 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if organization != nil {
 		managed := codexConfigAnswer(*organization)
 		if unread = managed.Result == nil; unread {
+			// NO LOGIN IS NAMED: whether the home has one is Codex's to say, and
+			// this ask failed.
 			why := managed.silence()
 			if managed.Error != nil {
 				why = codexSaid(managed.Error.Message, "")
 			}
-			out.said = fmt.Sprintf("crewlet: the settings an organization manages for the box's Codex login could not "+
-				"be read (%s), so the run starts without knowing them", why)
+			if managed.Error != nil && read.Result == nil && len(servers) > 0 {
+				// A TOKEN IN THE RUN'S ENVIRONMENT signs the guard's own ask in
+				// too, which then ends saying nothing (measured on 0.171.0 and
+				// 0.179.0): the reason is the other ask's.
+				return codexGuarded{}, fmt.Errorf("executor: the box's Codex loads no configuration, so the launch "+
+					"cannot tell whether a repository changes Crewlet's own server: %s", why)
+			}
+			out.said = fmt.Sprintf("crewlet: which settings an organization manages for this run's Codex could not "+
+				"be read (%s), so the launch goes on without knowing them; Codex starts no session while it cannot "+
+				"load them itself", why)
 		}
 		read = read.withOrganization(managed)
 	}
@@ -125,11 +135,12 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 
 // codexSaid is Codex's own words for refusing config, the guard's copy, on one
 // line and WITHOUT THE VALUE IT QUOTES, one of the wrong kind that may be a
-// credential. A place in the copy, whose lines are not the person's, reads as
+// credential, an address or an access token of its own. A place in the copy, whose lines are not the person's, reads as
 // the home's file and the table there.
 func codexSaid(message, config string) string {
 	said := strings.Join(strings.Fields(message), " ")
 	said = codexQuoted.ReplaceAllString(said, "${1}…")
+	said = codexPrivate.ReplaceAllString(said, "…")
 	said = codexGuardHome.ReplaceAllStringFunc(said, func(at string) string {
 		const file = "~/.codex/config.toml"
 		n, _ := strconv.Atoi(codexGuardHome.FindStringSubmatch(at)[1])
@@ -144,10 +155,13 @@ func codexSaid(message, config string) string {
 	return firstLine(said, transcriptDetailLimit)
 }
 
-// codexQuoted is a value as a refusal quotes one (measured on 0.171.0), and
+// codexQuoted is a value as a refusal quotes one (measured on 0.171.0),
+// codexPrivate an address or one of Codex's access tokens (`at-`, read in its
+// login/src/auth/access_token.rs), which no redaction rule of ours knows, and
 // codexGuardHome a place in the file of the guard's own home.
 var (
 	codexQuoted    = regexp.MustCompile(`((?:unknown variant|integer|floating point|boolean|character) )` + "`[^`]*`" + `|"(?:[^"\\]|\\.)*"`)
+	codexPrivate   = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s)\]]+|\bat-[A-Za-z0-9_-]{16,}`)
 	codexGuardHome = regexp.MustCompile(`/[^\s` + "`" + `]*/tmp\.[[:alnum:]]+/config\.toml(?::(\d+)(?::\d+)?)?`)
 )
 
