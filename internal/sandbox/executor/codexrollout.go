@@ -51,14 +51,14 @@ var errCodexRolloutLine = errors.New("executor: codex rollout line past its boun
 func (p Paths) CodexHome() string { return p.Home + "/.codex" }
 
 // CodexSessions is the directory under [Paths.CodexHome] Codex keeps its
-// rollouts in, and the only one a resume searches.
+// rollouts in.
 func (p Paths) CodexSessions() string { return p.CodexHome() + "/sessions" }
 
 // codexRolloutPath is the shell that prints the path of thread's rollout in
 // the box, or nothing where the box holds none: the first file, in name order,
-// under [Paths.CodexSessions] named `rollout-*-<thread>.jsonl`, the name a
-// resume itself looks for. "" for a thread that is no session id
-// ([sandbox.ValidSessionID]), whose characters a pattern could misread.
+// under [Paths.CodexSessions] named `rollout-*-<thread>.jsonl`. "" for a thread
+// that is no session id ([sandbox.ValidSessionID]), whose characters a pattern
+// could misread.
 func codexRolloutPath(p Paths, threadID string) string {
 	if !sandbox.ValidSessionID(threadID) {
 		return ""
@@ -110,10 +110,10 @@ var codexMemberName = regexp.MustCompile(
 // thread it names.
 func codexIsMember(name string) bool { return codexMemberName.MatchString(name) }
 
-// codexMemberOf is the shell that sets pm to the archive member the rollout in
-// pf is packed as: the path under [Paths.CodexSessions] Codex made it at, read
-// off its name, wherever under it a person has since moved the file; "" where
-// Codex would not resume it by its name. The thread's id is in sid.
+// codexMemberOf is the shell that sets pm to the path under
+// [Paths.CodexSessions] Codex made the rollout in pf at, read off its name,
+// wherever under it a person has since moved the file: the archive member it is
+// packed as. "" for a name Codex gives no rollout. The thread's id is in sid.
 func codexMemberOf() string {
 	return `pm=${pf##*/}; case "$pm" in ` + codexRolloutHead + `"$sid".jsonl) pd=${pm#rollout-}; pd=${pd%%T*}; ` +
 		`pe=${pd#*-}; pm=${pd%%-*}/${pe%-*}/${pe#*-}/$pm;; *) pm=;; esac`
