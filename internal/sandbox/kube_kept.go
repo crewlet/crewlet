@@ -1076,10 +1076,12 @@ func kubeKeepScan(secrets []string) (script, values string) {
 	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(KubeBoxStateDir+"/keep-scan") + "\n")
 	if len(patterns) > 0 {
 		values = strings.Join(slices.Concat(patterns, cores), "\n") + "\n"
+		n := strconv.Itoa(len(patterns))
 		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\nLC_ALL=C; export LC_ALL\n" +
-			// The patterns, then as many cores, counted: a list cut short fails it.
-			`awk -v n=` + strconv.Itoa(len(patterns)) + ` -v p="$P" 'NR <= n { print > p; next } { print }
-END { exit (NR != 2 * n) }' > "$C" && [ -s "$P" ] || exit 1` + "\n" +
+			// The patterns, then as many cores, counted as they were written: a list
+			// cut short fails it.
+			`awk -v n=` + n + ` -v p="$P" 'NR <= n { print > p; next } { print }' > "$C" || exit 1
+[ "$(wc -l < "$P")" -eq ` + n + ` ] && [ "$(wc -l < "$C")" -eq ` + n + ` ] || exit 1` + "\n" +
 			// A pattern grep refuses would read as every file holding it; busybox's
 			// reads its patterns only once it has a line.
 			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")

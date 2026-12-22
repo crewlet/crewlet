@@ -196,13 +196,22 @@ func TestAPodsScanCallsAFileCleanOnlyWhereItReadItWhole(t *testing.T) {
 // A POD'S SCAN FAILS ON A LIST IT CANNOT GO BY, where its home holds nothing yet
 // to judge too: one with a pattern grep refuses, one cut short, and none.
 //
-// Mutations, each red: try the patterns on no line; count no lines.
+// Mutations, each red: try the patterns on no line; count neither list as written.
 func TestAPodsScanFailsOnAListItCannotGoBy(t *testing.T) {
 	t.Parallel()
 	for tools, search := range scanTools(t) {
 		for name, list := range map[string]string{"refused": "(\ncore\n", "cut short": "pattern\n", "none": ""} {
 			if out, err := podScan(t, search, t.TempDir(), []string{"plain-value-0123"}, list); err == nil {
 				t.Errorf("a list %s with %s: the scan passed and said %q", name, tools, out)
+			}
+		}
+		// Handed whole, and written short.
+		secrets := []string{"plain-value-0123", "other-value-4567"}
+		_, list := kubeKeepScan(secrets)
+		for which, short := range map[string]string{"patterns": `command awk "$@"; r=$?; command awk "NR == 1" "$P" > "$P-1"; mv "$P-1" "$P"; return "$r"`,
+			"cores": `command awk "$@" | command awk "NR == 1"`} {
+			if out, err := podScan(t, search, t.TempDir(), secrets, list, `awk() { case "$2" in n=*) `+short+` ;; *) command awk "$@" ;; esac; }`+"\n"); err == nil {
+				t.Errorf("%s written short with %s: the scan passed and said %q", which, tools, out)
 			}
 		}
 	}
