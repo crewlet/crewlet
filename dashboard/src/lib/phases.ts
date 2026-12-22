@@ -531,27 +531,29 @@ function droppedCalls(v: unknown): DroppedCalls[] {
     .filter((e) => e.calls > 0);
 }
 
-/** A review's marks as `step_marks` carries them; one with no step or no cause
- *  says nothing, so is none. */
+/** A review's mark as the wire carries it (`runstep.Mark`), or null for one with
+ *  no step or no cause, which says nothing. */
+export function stepMark(v: unknown): StepMark | null {
+  if (!v || typeof v !== "object") return null;
+  const m = v as Record<string, unknown>;
+  const step = (m.step ?? {}) as Record<string, unknown>;
+  const mark = {
+    tool: str(step.tool),
+    call: str(step.call),
+    made: num(step.made),
+    failed: num(step.failed),
+    worked: step.worked === true,
+    first: str(step.first),
+    last: str(step.last),
+    cause: str(m.cause),
+    why: str(m.why),
+  };
+  return mark.tool !== "" && mark.cause !== "" ? mark : null;
+}
+
+/** A review's marks as `step_marks` carries them. */
 function stepMarks(v: unknown): StepMark[] {
-  if (!Array.isArray(v)) return [];
-  return v
-    .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
-    .map((m) => {
-      const step = (m.step ?? {}) as Record<string, unknown>;
-      return {
-        tool: str(step.tool),
-        call: str(step.call),
-        made: num(step.made),
-        failed: num(step.failed),
-        worked: step.worked === true,
-        first: str(step.first),
-        last: str(step.last),
-        cause: str(m.cause),
-        why: str(m.why),
-      };
-    })
-    .filter((m) => m.tool !== "" && m.cause !== "");
+  return Array.isArray(v) ? v.flatMap((m) => stepMark(m) ?? []) : [];
 }
 
 function num(v: unknown): number {
