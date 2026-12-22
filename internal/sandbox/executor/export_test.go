@@ -128,13 +128,18 @@ type OpenCodeTimes struct {
 // for the cases about a wait running out, a sync coming round or a stop that
 // must not wait, at lengths a test can tell apart.
 func OpenCodeScriptTimed(req sandbox.RunRequest, session Session, paths Paths, times OpenCodeTimes) string {
+	return openCodeScript(req, session, paths, times.orRun())
+}
+
+// orRun is t with a run's own value for each it leaves unset.
+func (t OpenCodeTimes) orRun() openCodeTimes {
 	run := openCodeRunTimes()
-	return openCodeScript(req, session, paths, openCodeTimes{
-		listen: cmp.Or(times.Listen, run.listen), mcp: cmp.Or(times.MCP, run.mcp),
-		sync: cmp.Or(times.Sync, run.sync), stop: cmp.Or(times.Stop, run.stop),
-		call: cmp.Or(times.Call, run.call), sessionCall: cmp.Or(times.SessionCall, run.sessionCall),
-		clock: cmp.Or(times.Clock, run.clock),
-	})
+	return openCodeTimes{
+		listen: cmp.Or(t.Listen, run.listen), mcp: cmp.Or(t.MCP, run.mcp),
+		sync: cmp.Or(t.Sync, run.sync), stop: cmp.Or(t.Stop, run.stop),
+		call: cmp.Or(t.Call, run.call), sessionCall: cmp.Or(t.SessionCall, run.sessionCall),
+		clock: cmp.Or(t.Clock, run.clock),
+	}
 }
 
 // RecordStart is where the run a session record names began in its session,
@@ -233,6 +238,12 @@ func OpenCodeStops(stop time.Duration) string { return endFunction(stop) + openC
 // OpenCodeExporter is [OpenCodeStops]' other half.
 func OpenCodeExporter(sync time.Duration, file string) string {
 	return openCodeExporter(sync, file)
+}
+
+// OpenCodeBounded is a run's script's calls to its own server
+// ([openCodeBounded]) at times, for a case that runs an exporter's.
+func OpenCodeBounded(paths Paths, times OpenCodeTimes) string {
+	return openCodeBounded(paths, times.orRun())
 }
 
 // JSONStringify is how a run's script spells a server name it looks for in an
