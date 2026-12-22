@@ -10,11 +10,11 @@ import (
 	"testing"
 )
 
-// The ledger imports only the standard library and two leaves, as its package
+// The ledger imports only the standard library and three leaves, as its package
 // doc states: the turn loop, the runner and the parked state all hold ledger
-// values, so they drag in whatever it imports. internal/plainjson and
-// internal/textcut are admitted because each imports the standard library
-// alone (TestTextcutImportsOnlyTheStandardLibrary holds textcut to it). Any other engine
+// values, so they drag in whatever it imports. Each leaf's own suite holds it to
+// what admits it: internal/plainjson and internal/textcut to the standard library
+// alone, internal/incarnation to that and the uuid package. Any other engine
 // package ends the property yet still compiles, so only this notices. It reads
 // the package's own files, not its suite: that is what the build links.
 //
@@ -23,8 +23,9 @@ import (
 func TestTheLedgerImportsNothingButALeaf(t *testing.T) {
 	t.Parallel()
 	leaves := map[string]bool{
-		"github.com/crewlet/crewlet/internal/plainjson": false,
-		"github.com/crewlet/crewlet/internal/textcut":   false,
+		"github.com/crewlet/crewlet/internal/incarnation": false,
+		"github.com/crewlet/crewlet/internal/plainjson":   false,
+		"github.com/crewlet/crewlet/internal/textcut":     false,
 	}
 
 	pkg, err := build.ImportDir(".", 0)

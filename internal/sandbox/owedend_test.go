@@ -24,7 +24,7 @@ func TestAnOwedEndIsFittedToWhatTheExecutorLogHolds(t *testing.T) {
 	rig.launch("t1")
 	owed, err := rig.coordinator.OweEnd(t.Context(), "t1", executorkeep.Ending{
 		Outcome: executorkeep.OutcomeCompleted, CompletedWork: strings.Repeat("<", 240_000),
-		Failure: strings.Repeat("<", 40_000)})
+		Failure: strings.Repeat("<", 40_000)}, EndFacts{})
 	if err != nil || !owed {
 		t.Fatalf("OweEnd = %v, %v; want the end owed", owed, err)
 	}
@@ -47,7 +47,7 @@ func TestAnOwedEndIsFittedToWhatTheExecutorLogHolds(t *testing.T) {
 	// AND AN END THE LOG WOULD REFUSE IS NEVER OWED: it is refused here, before
 	// the row carries what no record of the log can.
 	if _, err := rig.coordinator.OweEnd(t.Context(), "t1", executorkeep.Ending{
-		Outcome: executorkeep.OutcomeStopped, StoppedBy: strings.Repeat("<", 1<<20)}); err == nil {
+		Outcome: executorkeep.OutcomeStopped, StoppedBy: strings.Repeat("<", 1<<20)}, EndFacts{}); err == nil {
 		t.Error("an end whose actor is a mebibyte was owed")
 	}
 }

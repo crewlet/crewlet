@@ -55,7 +55,7 @@ func (i *probeInbox) Wait(context.Context, int) ([]mcpbridge.SteerNote, <-chan s
 	return nil, make(chan struct{})
 }
 
-func (i *probeInbox) Read(context.Context, []string) error { return nil }
+func (i *probeInbox) Read(context.Context, []string, map[string]time.Time) error { return nil }
 
 func (i *probeInbox) Close() {}
 

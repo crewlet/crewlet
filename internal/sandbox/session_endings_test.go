@@ -69,7 +69,7 @@ func TestARelaunchAbandonedUnderItsFrameLeavesTheTurnsEndToIt(t *testing.T) {
 			current, found, err := rig.pending.Get(ctx, r.TurnID)
 			kept = err == nil && found && current.Ending != nil
 			owed, _ = rig.coordinator.OweEnd(ctx, r.TurnID, executorkeep.Ending{
-				Outcome: executorkeep.OutcomeFailed, Failure: "the resumed turn's relaunch failed"})
+				Outcome: executorkeep.OutcomeFailed, Failure: "the resumed turn's relaunch failed"}, EndFacts{})
 		}
 		rig.resumer.failWith(fmt.Errorf("%w (its relaunch failed): the harness would not start", ErrResumeAbandoned))
 		payload, ev := rig.completion("t1")
@@ -305,7 +305,7 @@ func TestAnEndANewerBuildOwedIsLeftForANodeThatReadsIt(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				rig, writes, _ := keepingRig(t)
 				rig.launchKept(t, "t1")
-				if _, wrote, err := rig.pending.OweEnd(t.Context(), "t1", []byte(owed)); err != nil || !wrote {
+				if _, wrote, err := rig.pending.OweEnd(t.Context(), "t1", []byte(owed), EndFacts{}); err != nil || !wrote {
 					t.Fatalf("OweEnd = %v, %v", wrote, err)
 				}
 				if _, err := rig.coordinator.publishEnd(t.Context(), rig.get("t1")); err == nil {
@@ -354,7 +354,7 @@ func owesItsEnd(t *testing.T, rig *coordRig, then func()) {
 	t.Helper()
 	rig.resumer.during = func(ctx context.Context, run PendingRun) {
 		if owed, err := rig.coordinator.OweEnd(ctx, run.TurnID, executorkeep.Ending{
-			Outcome: executorkeep.OutcomeCompleted, Decision: "done"}); err != nil || !owed {
+			Outcome: executorkeep.OutcomeCompleted, Decision: "done"}, EndFacts{}); err != nil || !owed {
 			t.Errorf("the resumed turn's OweEnd = %v, %v", owed, err)
 		}
 		if then != nil {

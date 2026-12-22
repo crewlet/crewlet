@@ -40,44 +40,51 @@ import (
 
 // steerJoinedNamespace derives the one id every agent_turn_joined record of a
 // wake is published under, from the turn and the wake, whatever its outcome
-// and whoever reports it, so a wake is reported once; but a hand-back, which
-// follows the wake's read, under [steerHandedBackNamespace].
+// and whoever reports it, so a wake is reported once; but what follows the
+// wake's read under one of its own ([steerHandedBackNamespace],
+// [steerStoppedNamespace]): the event stream stores the first of one id alone
+// within its window ([queue.EventRepeatWindow]).
 var steerJoinedNamespace = uuid.MustParse("6b1f3c2e-9a4d-5e7f-8c1b-2d3e4f5a6b7c")
 
 // steerHandedBackNamespace derives the id of a wake's handed_back record, from
 // the turn and the wake, so a hand-back is reported once beside its read.
 var steerHandedBackNamespace = uuid.MustParse("0c6d8e2a-4b1f-5a3c-9d7e-1f2a3b4c5d6e")
 
+// steerStoppedNamespace derives the id of a wake's stopped record, as
+// [steerHandedBackNamespace] a handed_back one's.
+var steerStoppedNamespace = uuid.MustParse("3f9a7c15-6e2d-5b84-a1c3-7d8e9f0a1b2c")
+
 // wakeSealBody is the body a wake's seal covers. A FIXED STRUCT AND NO
 // omitempty, so the bytes are a function of the values alone.
 type wakeSealBody struct {
-	TurnID       string           `json:"turn_id"`
-	Job          string           `json:"job"`
-	ID           string           `json:"id"`
-	Triggers     []string         `json:"triggers"`
-	Keys         []string         `json:"keys"`
-	By           string           `json:"by"`
-	ByKind       string           `json:"by_kind"`
-	WorkingFor   string           `json:"working_for"`
-	Conversation string           `json:"conversation"`
-	Partition    string           `json:"partition"`
-	Label        provenance.Label `json:"label"`
-	OwesAnswer   bool             `json:"owes_answer"`
-	At           time.Time        `json:"at"`
-	Owes         string           `json:"owes"`
-	Seen         string           `json:"seen"`
-	Text         string           `json:"text" untrusted:"fence"`
-	Cut          int              `json:"cut"`
-	Relation     steer.Relation   `json:"relation"`
-	OtherPin     bool             `json:"other_pin"`
-	Name         string           `json:"name" untrusted:"name"`
-	Platform     string           `json:"platform"`
-	Account      string           `json:"account" untrusted:"name"`
-	WritesFor    steer.Principal  `json:"writes_for"`
-	RunsFor      steer.Principal  `json:"runs_for"`
-	Message      string           `json:"message"`
-	Meet         string           `json:"meet"`
-	Seq          int              `json:"seq"`
+	TurnID       string             `json:"turn_id"`
+	Job          string             `json:"job"`
+	ID           string             `json:"id"`
+	Triggers     []string           `json:"triggers"`
+	Keys         []string           `json:"keys"`
+	By           string             `json:"by"`
+	ByKind       string             `json:"by_kind"`
+	WorkingFor   string             `json:"working_for"`
+	Conversation string             `json:"conversation"`
+	Partition    string             `json:"partition"`
+	Label        provenance.Label   `json:"label"`
+	OwesAnswer   bool               `json:"owes_answer"`
+	At           time.Time          `json:"at"`
+	Owes         string             `json:"owes"`
+	Seen         string             `json:"seen"`
+	Text         string             `json:"text" untrusted:"fence"`
+	Cut          int                `json:"cut"`
+	Relation     steer.Relation     `json:"relation"`
+	OtherPin     bool               `json:"other_pin"`
+	Name         string             `json:"name" untrusted:"name"`
+	Platform     string             `json:"platform"`
+	Account      string             `json:"account" untrusted:"name"`
+	WritesFor    steer.Principal    `json:"writes_for"`
+	RunsFor      steer.Principal    `json:"runs_for"`
+	Message      string             `json:"message"`
+	Earlier      []steer.EarlierRun `json:"earlier"`
+	Meet         string             `json:"meet"`
+	Seq          int                `json:"seq"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.
@@ -108,7 +115,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			Owes: w.Owes, Seen: w.Seen, Text: string(runes), Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			Message: w.Message, Meet: w.Meet, Seq: w.Seq,
+			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -163,7 +170,8 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		Message: body.Message, Meet: body.Meet, Seq: body.Seq, HandedBack: sealed.HandedBack != nil}, true
+		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq,
+		HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
 }
 
 // wakeUnverified says once that a wake on turnID's record does not open.
@@ -439,8 +447,7 @@ func (s *runSteers) joined(ctx context.Context, ident runIdentity, items []opene
 }
 
 // publishJoined publishes what became of wake w, handed to job, under the one
-// id its records take ([steerJoinedNamespace], [steerHandedBackNamespace]) and
-// at when.
+// id its records take ([steerJoinedNamespace] and those beside it) and at when.
 func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w steer.Wake, job string,
 	outcome types.JoinOutcome, at *steer.Reading, when time.Time) error {
 	if s.pub == nil {
@@ -448,8 +455,11 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 	}
 	ev := events.New(steer.Joined(ident.turn, w, job, outcome, at), ident.trace)
 	namespace := steerJoinedNamespace
-	if outcome == types.JoinHandedBack {
+	switch outcome {
+	case types.JoinHandedBack:
 		namespace = steerHandedBackNamespace
+	case types.JoinStopped:
+		namespace = steerStoppedNamespace
 	}
 	ev.ID = uuid.NewSHA1(namespace, []byte(ident.turn.TurnID+"/"+w.ID))
 	if !when.IsZero() {

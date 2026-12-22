@@ -93,14 +93,15 @@ func TestAnUnboundBridgeSessionFilesNothing(t *testing.T) {
 // ANSWERED AND WHAT IT WAS, in the log's own shape: the log is the only place
 // a collection, often another process, can read them, so a resumed executor's
 // record places its calls on a timeline in the run's order and names each
-// one's server. And the identity the bridge admitted it under, by which a later
+// one's server, and the clock it was timed on. And the identity the bridge admitted it under, by which a later
 // segment's call log counts it whatever the log keeps of its arguments.
 //
-// Mutation: drop any of the six from the append, and this goes red.
+// Mutation: drop any of the seven from the append, and this goes red.
 func TestABridgedCallsRowCarriesItsTimingAndWhoAnswered(t *testing.T) {
 	t.Parallel()
 	store := &appendingStore{}
 	l := newBridgeLedger(store)
+	l.clock = "node-a:boot-1"
 	l.bind(sandbox.OpenedJob{LaunchID: "launch-1"})
 	started := time.Date(2026, 10, 25, 9, 30, 0, 0, time.UTC)
 	if err := l.Record(t.Context(), "run-1", mcpbridge.Call{
@@ -115,7 +116,8 @@ func TestABridgedCallsRowCarriesItsTimingAndWhoAnswered(t *testing.T) {
 	}
 	got := store.appends[0].Call
 	want := sandbox.BridgeCall{Name: "list_issues", Args: `{"repo":"core"}`, Output: "[]",
-		Seq: 4, StartedAt: started, DurationMS: 1500, Origin: "mcp", Server: "github", Digest: "d1"}
+		Seq: 4, StartedAt: started, DurationMS: 1500, Origin: "mcp", Server: "github", Digest: "d1",
+		Clock: "node-a:boot-1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the row is %+v, want %+v", got, want)
 	}

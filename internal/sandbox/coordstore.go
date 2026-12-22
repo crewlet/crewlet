@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -47,6 +48,9 @@ type CoordStore struct {
 	// undecodable reports the records a listing skips; nil is the
 	// process's own ([undecodableRuns]).
 	undecodable *undecodableReport
+	// incarnation names this process's clock on what the store dates
+	// ([HookServed.Clock], [NoteRead.SeenClock]); "" names none.
+	incarnation string
 }
 
 // NewCoordStore wraps the fleet's run records, judging a held row on fleet.
@@ -75,6 +79,19 @@ func (s *CoordStore) RowReadCrossing() time.Duration { return s.runs.ValueReadCr
 func (s *CoordStore) WithClock(now func() time.Time) *CoordStore {
 	s.now = now
 	return s
+}
+
+// OnIncarnation names this process's clock by its incarnation, for a store that
+// serves notes or records them read: unnamed, no answer of a read's own round is
+// known to follow it (internal/engine's answeredSince).
+func (s *CoordStore) OnIncarnation(incarnation string) *CoordStore {
+	s.incarnation = incarnation
+	return s
+}
+
+// dated is at as this process's clock read it.
+func (s *CoordStore) dated(at time.Time) incarnation.Instant {
+	return incarnation.Instant{At: at, Clock: s.incarnation}
 }
 
 func (s *CoordStore) clock() time.Time {
@@ -165,7 +182,7 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	// ([PendingRun.WroteKeys]).
 	created.WroteKeys = nil
 	created.Steer = RunSteer{Seat: bytes.Clone(run.Steer.Seat)}
-	openNotes(&created.Steer, run, run.LaunchID, now)
+	openNotes(&created.Steer, run, run.LaunchID, s.dated(now))
 	// A TRIGGER'S WORDS, HELD TO THEIR SHARE OF THE ROW ([MaxRunTitleBytes]):
 	// the run's two names, which nothing else bounds below the broker's
 	// payload. Here because identity fields are never rewritten: a relaunch
@@ -384,7 +401,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		if !run.Continues {
 			existing.Steer.Tellings = nil
 		}
-		openNotes(&existing.Steer, run, run.LaunchID, s.clock())
+		openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
 		return true
 	})
 	switch {
@@ -935,7 +952,9 @@ func (s *CoordStore) RetireSessions(ctx context.Context, turnID string, loss exe
 // THROUGH THE WRITE EVERY STATE TAKES ([CoordStore.mutateAny]): a loss's or
 // stop's end is decided by that ending's own steps, on a row whose ending is
 // decided.
-func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	if len(bytes.TrimSpace(ending)) == 0 {
 		return PendingRun{}, false, fmt.Errorf("sandbox: run %s is owed an end with no ending", turnID)
 	}
@@ -947,7 +966,8 @@ func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawM
 		if len(run.OwedEnd) > 0 || run.EndRecorded {
 			return false
 		}
-		run.OwedEnd = bytes.Clone(ending)
+		run.OwedEnd, run.FrameStop = bytes.Clone(ending), facts.Stop
+		run.Steer.Notes = withAnsweredWakes(run.Steer.Notes, facts.Answered)
 		return true
 	})
 	if err != nil || won {
@@ -1597,17 +1617,19 @@ func (s *CoordStore) RecordHeldResult(ctx context.Context, turnID, launch string
 
 // approvedCall is the call a person approved as its round's log keeps it
 // ([HeldCall.Call]): the held call's tool and id, stamped with its result's
-// instant, marked approved, with no arguments, digest or output (they ride the
-// row sealed, [BridgeCall.Withheld]); every other field held to a call's share
-// ([keptCall]). No place and no mark: the log gives both ([BridgeLog.withApproved]);
-// never late nor Abandoned (only the bridge marks that), and no harness
-// [BridgeCall.CallID] (the box's session holds the HELD call under its own id).
+// instant and the held call's own ([BridgeCall.WrittenAt]), marked approved, with
+// no arguments, digest or output (they ride the row sealed,
+// [BridgeCall.Withheld]); every other field held to a call's share ([keptCall]).
+// No place and no mark: the log gives both ([BridgeLog.withApproved]); never late
+// nor Abandoned (only the bridge marks that), and no harness [BridgeCall.CallID]
+// (the box's session holds the HELD call under its own id).
 // No [BridgeCall.OutputBytes]: a size beside no output reads as an output cut
 // to nothing. Nor a runner or wait bound ([keptCall]). Every field is one this
 // writer keeps or drops, never left to a caller (the engine's resume hands only
 // name, failure, answerer and refusal, internal/engine's heldCommit.Record).
 func approvedCall(made BridgeCall, held HeldCall) BridgeCall {
 	made.Name, made.Approved, made.At, made.HeldID = held.Tool, true, held.MadeAt, held.ID
+	made.WrittenAt, made.Clock = held.HeldAt, held.HeldClock
 	made.Args, made.Output, made.OutputBytes, made.Digest, made.ArgsUnparsed = "", "", 0, "", false
 	made.Held, made.Seq, made.Appended, made.Late, made.Abandoned, made.CallID = false, 0, 0, false, false, ""
 	return keptCall(made, MaxBridgeArgsBytes)

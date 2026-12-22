@@ -204,11 +204,11 @@ func TestACollectionsReadOfACodexSessionIsItsWholeLineRead(t *testing.T) {
 		for _, from := range []int{0, 1} {
 			want, wantErr := codexNotesHeldWhole(strings.NewReader(record), takes, from)
 			got, err := codexNotesHeld(t.Context(), strings.NewReader(record), takes, from, nil)
-			if !slices.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+			if !slices.Equal(inboxesOf(got), want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 				t.Errorf("%s from %d: held %v (%v), want %v (%v)", name, from, got, err, want, wantErr)
 			}
 			got, err = codexNotesHeld(t.Context(), &exportPieces{r: strings.NewReader(record), n: 17}, takes, from, nil)
-			if !slices.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+			if !slices.Equal(inboxesOf(got), want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 				t.Errorf("%s from %d in pieces: held %v (%v), want %v (%v)", name, from, got, err, want, wantErr)
 			}
 		}

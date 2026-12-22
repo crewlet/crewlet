@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -77,6 +78,7 @@ func worstCall(t *testing.T, name string) BridgeCall {
 		StartedAt: worstAt, DurationMS: math.MaxInt64, Origin: "mcp:" + server, Server: server,
 		Source: "mcp:" + server, Refusal: string(mcp.RefusalReassignmentBudget), Digest: strings.Repeat("f", 64),
 		HeldID: uuid.NewString(), Committed: everyKind(), CallID: worstCallID,
+		Clock: strings.Repeat("n", maxIncarnationBytes),
 	}
 }
 
@@ -114,8 +116,8 @@ func everyKind() []string {
 func TestABridgedCallIsHeldToItsShare(t *testing.T) {
 	t.Parallel()
 	const (
-		others  = 800  // what rowbytes.go counts for a call's every other field
-		reserve = 1758 // what rowbytes.go leaves a later build in one call
+		others  = 900  // what rowbytes.go counts for a call's every other field
+		reserve = 1658 // what rowbytes.go leaves a later build in one call
 	)
 	if MaxBridgeCallNameBytes*6+2+MaxBridgeArgsBytes+MaxBridgeOutputBytes+others+reserve != MaxBridgeCallBytes {
 		t.Errorf("a call's name, arguments, output and other fields, with the room left for a later build, "+
@@ -202,7 +204,7 @@ func worstItemCall(t *testing.T) BridgeCall {
 // and the submission's arguments and its success's output ride the item.
 func TestAnItemsCallIsHeldToItsShare(t *testing.T) {
 	t.Parallel()
-	const reserve = 1758 // what rowbytes.go leaves a later build in one call
+	const reserve = 1658 // what rowbytes.go leaves a later build in one call
 	for name, tc := range map[string]struct {
 		call   BridgeCall
 		listed int
@@ -410,23 +412,27 @@ func TestTheApprovedCallStatesNoSizeOfTheOutputItDrops(t *testing.T) {
 // middle is a tally of identities held to [MaxElidedIdentityBytes]: while they
 // fit, every identity is exact; past it identities fold into their tool's
 // count and then into one count with no tool — so the tally always fits, and
-// always accounts for every call dropped, with its failures.
+// always accounts for every call dropped, with its failures, and holds when the
+// last that succeeded was written ([ElidedCall.Written]).
 //
 // Mutation: drop an identity rather than fold it, and the count falls short of
 // the calls; skip the second step, and a tally of many tools overruns its
-// share.
+// share; keep a failure's instant, or a fold's first alone.
 func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	t.Parallel()
 	var ids []ElidedCall
 	calls, failed := 0, 0
-	for i := range 4000 {
+	began := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	for i := range 4001 {
 		call := BridgeCall{
 			// SIXTY TOOLS, then ever more of them, each called with
 			// arguments of its own: exact first, by tool past the share,
 			// unnamed past that.
 			Name:   fmt.Sprintf("tool_%04d_%s", i%(60+i/10), strings.Repeat("x", 200)),
 			Digest: fmt.Sprintf("%064x", i),
-			Failed: i%7 == 0,
+			// THE LAST ONE FAILED.
+			Failed: i%7 == 0 || i == 4000, StartedAt: began.Add(time.Duration(i) * time.Second),
+			Clock: rigClock,
 		}
 		ids = fold(ids, identity(call))
 		calls++
@@ -438,6 +444,12 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 		}
 	}
 	gotCalls, gotFailed, unnamed := 0, 0, false
+	newest := slices.MaxFunc(ids, func(a, b ElidedCall) int {
+		return a.Written.Compare(b.Written) //fixedwait:stated instants the case set
+	}).WrittenAt()
+	if want := (incarnation.Instant{At: began.Add(3999 * time.Second), Clock: rigClock}); newest != want {
+		t.Errorf("the tally's last answer was written at %s, want %s, the last call that succeeded", newest, want)
+	}
 	for _, e := range ids {
 		gotCalls += e.Calls
 		gotFailed += e.Failed
@@ -653,13 +665,13 @@ func worstRow(t *testing.T) PendingRun {
 	read := func() *NoteRead {
 		return &NoteRead{At: worstAt, Order: math.MaxInt, Phase: "execute", Iteration: math.MaxInt, Round: 99,
 			Boundary: "tool_batch", Launch: uuid.NewString(), Take: uuid.NewString(), Unanswered: true,
-			Restarted: true}
+			Restarted: true, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
 	}
 	serves := func() []HookServed {
 		out := make([]HookServed, MaxNoteServes)
 		for i := range out {
 			out[i] = HookServed{Take: uuid.NewString(), Launch: uuid.NewString(), Boundary: "tool_batch",
-				Iteration: math.MaxInt, At: worstAt, Lost: ServeCancelled, Call: keptCallOf(&widestCall)}
+				Iteration: math.MaxInt, At: worstAt, Clock: plain(maxIncarnationBytes), Lost: ServeCancelled, Call: keptCallOf(&widestCall)}
 		}
 		return out
 	}
@@ -693,7 +705,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}}
+				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -1104,7 +1116,8 @@ func worstRow(t *testing.T) PendingRun {
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,
-		Launch: launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
+		FrameStop: &FrameStop{By: markup(128), ByKind: plain(32)},
+		Launch:    launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
 		TaskDescription: keptTitle(markup(1 << 20)), Label: keptTitle(markup(1 << 20)),
 		Reply: plain(64), PartitionKey: markup(512), ConversationKey: markup(512),
 		ReplyAlso: slices.Repeat([]string{plain(64)}, MaxOwedAnswers-1),
@@ -1366,6 +1379,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if meets := whole - encoded(t, withoutMeets); meets == 0 || meets > meetsRowBytes {
 		t.Errorf("the meets the run is in weigh %d, past their figure %d or none", meets, meetsRowBytes)
 	}
+	withoutFrameStop := run
+	withoutFrameStop.FrameStop = nil
+	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
+		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
+	}
 	withoutHold := run
 	withoutHold.Hold = nil
 	if held := whole - encoded(t, withoutHold); held == 0 || held > holdRowBytes {
@@ -1625,8 +1643,9 @@ var zeroInTheWorstLog = func() map[string]string {
 		"them folds to its entry with no name, which sorts first (fold): the elision TestTheWholeLogFitsItsBudget " +
 		"reads as unknown, with the tally's bound held by the fold and counted at its share in rowbytes.go"
 	zero := map[string]string{
-		"Calls[0].Held":     withheld,
-		"Calls[0].Approved": withheld,
+		"Calls[0].Held":      withheld,
+		"Calls[0].Approved":  withheld,
+		"Calls[0].WrittenAt": withheld,
 		"Calls[0].ArgsUnparsed": "the worst call carries its arguments, and a call whose arguments did not " +
 			"parse carries none (BridgeCall.ArgsUnparsed), so it weighs less (worstCall)",
 		"Calls[0].Runner":       finished,
@@ -1639,7 +1658,7 @@ var zeroInTheWorstLog = func() map[string]string {
 	// set ([worstEntry]).
 	for _, field := range []string{"Args", "ArgsBytes", "ArgsUnparsed", "Output", "OutputBytes", "Failed",
 		"Appended", "Late", "Abandoned", "DurationMS", "Origin", "Server", "Source", "Refusal", "Held", "Approved",
-		"HeldID", "Committed"} {
+		"HeldID", "WrittenAt", "Clock", "Committed"} {
 		zero["InFlight[0]."+field] = "an entry keeps its call's identity alone (keptEntry), and its one update " +
 			"brings the rest"
 	}

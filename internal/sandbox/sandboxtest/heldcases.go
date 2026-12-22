@@ -51,7 +51,8 @@ func heldSeal(t *testing.T) *sandbox.CallSeal {
 func heldAsk(t *testing.T, turnID, launch string) sandbox.Ask {
 	t.Helper()
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-000000000001", LaunchID: launch,
-		Server: "tracker", Tool: "tr_close_issue", Raw: "close_issue", Digest: "sha256:d1", HeldAt: base}
+		Server: "tracker", Tool: "tr_close_issue", Raw: "close_issue", Digest: "sha256:d1", HeldAt: base,
+		HeldClock: HoldingClock}
 	sealed, err := heldSeal(t).SealArguments(turnID, held, map[string]any{"id": "7"})
 	if err != nil {
 		t.Fatal(err)
@@ -236,12 +237,12 @@ func testAHeldCallIsMarkedOnlyByTheClaimOfItsAnswer(t *testing.T, s sandbox.Pend
 // held call's id), so a later round finds it and every reader of whether the
 // turn replied reads it; recorded nowhere, a sent reply read as unsent. ONCE,
 // though answered twice: the retry appends only a call the log lacks. WITH NO
-// HARNESS ID ([sandbox.BridgeCall.CallID]), whatever its resume handed: no
-// harness named a call made on the engine host.
+// HARNESS ID ([sandbox.BridgeCall.CallID]): none named a call made on the engine
+// host. WRITTEN WHEN IT WAS HELD ([sandbox.BridgeCall.Written]).
 //
 // Mutation: record the result alone in RecordHeldResult; append without the
 // held call's id (the second answer logs it twice); keep the id the resume
-// handed (approved-call-keeps-its-id).
+// handed (approved-call-keeps-its-id); leave its writing at none, or on no clock.
 func testTheCallAPersonApprovedIsACallOfItsRound(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	launch := heldParked(t, s, "t1")
@@ -278,10 +279,12 @@ func testTheCallAPersonApprovedIsACallOfItsRound(t *testing.T, s sandbox.Pending
 	got := approved(row)
 	if len(got) != 1 || !got[0].Approved || got[0].Args != "" || got[0].Output != "" ||
 		got[0].Origin != "mcp:tracker" || got[0].Server != "tracker" || got[0].At.IsZero() ||
-		got[0].Seq != row.Log.LastSeq() || got[0].HeldID != row.HeldCall.ID || got[0].CallID != "" {
+		got[0].Seq != row.Log.LastSeq() || got[0].HeldID != row.HeldCall.ID || got[0].CallID != "" ||
+		row.HeldCall.HeldAt.IsZero() || !got[0].Written().At.Equal(row.HeldCall.HeldAt) ||
+		got[0].Clock != HoldingClock {
 		t.Fatalf("the round's log holds %+v of the approved call, want it once, approved, last, named "+
 			"the held call's tool and id, answered by its server, its arguments and output left sealed, and "+
-			"with no id of a harness's", got)
+			"with no id of a harness's, written when it was held", got)
 	}
 	carried := run("t1")
 	carried.Continues = true

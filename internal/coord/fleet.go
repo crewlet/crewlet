@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -1262,14 +1263,19 @@ const (
 	// for a later brief to a session that may lack its own. Written by one
 	// compare-and-swap BEFORE the record's write; relaunches keep it.
 	RunLeads RunPart = "leads"
+	// RunDropped is a copy of each delivery the seat's inbox dropped because a
+	// step of the run had read it, sealed: what the run's ending publishes where
+	// the run ends without answering it. Whole events, which the record has no
+	// room for.
+	RunDropped RunPart = "drops"
 )
 
 // RunParts is every part a run's record can have beside it: what a delete of
 // the record removes, and what the sweep looks for.
-func RunParts() []RunPart { return []RunPart{RunLog, RunHanded, RunLeads} }
+func RunParts() []RunPart { return []RunPart{RunLog, RunHanded, RunLeads, RunDropped} }
 
 // Valid reports whether p is one of [RunParts].
-func (p RunPart) Valid() bool { return p == RunLog || p == RunHanded || p == RunLeads }
+func (p RunPart) Valid() bool { return slices.Contains(RunParts(), p) }
 
 // SecretRecord is one stored credential, as coordination holds it.
 //

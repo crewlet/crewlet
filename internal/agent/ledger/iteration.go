@@ -3,6 +3,9 @@ package ledger
 import (
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
 // Call is one tool invocation, as the ledger needs it.
@@ -91,6 +94,25 @@ type Call struct {
 	// (internal/agent/turn's Record). ADDITIVE ON THE WIRE, as ArgsUnread is:
 	// a build before it drops the key and reads the call unmarked.
 	Late bool `json:"Late,omitempty"`
+
+	// StartedAt is when the call was handed to the seat's surface, on the clock
+	// of the node that served it, zero where nothing measured it. ADDITIVE ON THE
+	// WIRE, as ArgsUnread is.
+	StartedAt time.Time `json:"StartedAt,omitzero"`
+
+	// WrittenAt is when the model wrote the call: as it started, but for one a
+	// person approved, written when it was held, and for one a record did not
+	// keep ([Called]), its tool's last. Zero where that is not known. What a
+	// round's answers are judged by (internal/agent/turn's AnswersOf).
+	// WrittenClock is the incarnation of the process whose clock read it
+	// ([Call.Written]). ADDITIVE ON THE WIRE, as ArgsUnread is.
+	WrittenAt    time.Time `json:"WrittenAt,omitzero"`
+	WrittenClock string    `json:"WrittenClock,omitempty"`
+}
+
+// Written is when the model wrote c, and on whose clock.
+func (c Call) Written() incarnation.Instant {
+	return incarnation.Instant{At: c.WrittenAt, Clock: c.WrittenClock}
 }
 
 // FormatOptions controls how a run of calls renders.

@@ -586,12 +586,10 @@ type BridgedCall struct {
 	// replaced, made it.
 	Abandoned bool
 
-	// StartedAt is when the call was handed to the seat's surface and Duration how
-	// long it took to answer, measured at the bridge since the call ran inside the
-	// harness's loop. Both zero on a call answered without running; zero means
-	// "not measured", never "instant".
-	StartedAt time.Time
-	Duration  time.Duration
+	// Duration is how long the call took to answer from its StartedAt, measured at
+	// the bridge since the call ran inside the harness's loop. Both zero on a call
+	// answered without running; zero means "not measured", never "instant".
+	Duration time.Duration
 
 	// Origin and Server are who answered the call — a builtin, or an MCP
 	// tool and the server it came from — and empty where no tool did.

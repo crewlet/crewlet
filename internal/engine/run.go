@@ -1859,7 +1859,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// an ingress-only node with no runtime still files a person's note on a
 	// run another node launched. Its claims judge a row's hold on the fleet's
 	// time, so it is built once the engine reads it.
-	e.runSteers = newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet, e.FleetTime), backends.Queue).
+	e.runSteers = newRunSteers(steerSeals, e.noteRuns(backends.Fleet), backends.Queue).
 		claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
 		seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet))
 	// The desk files on the same records: a turn's box, handed over in the
@@ -1868,6 +1868,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	steers.runs = e.runSteers
 	// A wake a run reads takes its message's queued line down (queued.go).
 	e.runSteers.telling(e.tookOver)
+	e.runSteers.weighedIn(&e.intakes)
 	// The settles those records take off the path that took end with the node:
 	// each asks its store until it answers, no longer than this node's
 	// teardown, which is when its store goes. Every take is asked once more as
@@ -2689,6 +2690,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.SeenThrough == nil {
 		d.SeenThrough = ledgerstore.NewSeenThrough(backends.Fleet)
+	}
+	if d.Dropped == nil && e.runSteers != nil {
+		d.Dropped = e.runSteers
 	}
 	return d
 }

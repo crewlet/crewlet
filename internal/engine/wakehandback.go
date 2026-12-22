@@ -253,8 +253,7 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 	if s.completions == nil || json.Unmarshal(run.OwedEnd, &end) != nil {
 		return
 	}
-	ident := identityOfRun(run)
-	var triggers, keys []string
+	var triggers []string
 	for _, n := range run.Steer.Notes {
 		if n.WakeEnd() != types.JoinDelivered {
 			continue
@@ -263,21 +262,31 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 			if w.HandedBack || !answeredBy(end, w) {
 				continue
 			}
-			for _, t := range w.Triggers {
-				triggers, keys = append(triggers, t), append(keys, handedBackKey(t))
-			}
+			triggers = append(triggers, w.Triggers...)
 		}
 	}
-	if len(keys) == 0 {
-		return
+	if err := s.settleHandedBack(ctx, identityOfRun(run), triggers); err != nil {
+		log.WarnContext(ctx, "steer_wake_takeover_unrecorded", "turn_id", run.TurnID, "error", err.Error(),
+			"detail", "the run answered messages another run may have handed back, and the ledger did not record "+
+				"them so: each that was also runs as its writer's own turn")
+	}
+}
+
+// settleHandedBack records [handedBackWorkedKey] by each of triggers a run handed
+// back, detail ident's turn, which settled it: no turn of its own runs it.
+func (s *runSteers) settleHandedBack(ctx context.Context, ident runIdentity, triggers []string) error {
+	if len(triggers) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(triggers))
+	for _, t := range triggers {
+		keys = append(keys, handedBackKey(t))
 	}
 	by, err := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
 	if err != nil {
-		log.WarnContext(ctx, "steer_wake_takeover_unrecorded", "turn_id", ident.turn.TurnID, "error", err.Error(),
-			"detail", "which of the messages the run answered another run had handed back could not be read: each "+
-				"that was also runs as its writer's own turn")
-		return
+		return fmt.Errorf("engine: reading which messages of turn %s a run handed back: %w", ident.turn.TurnID, err)
 	}
+	var failed error
 	at := s.now().UTC()
 	for _, t := range triggers {
 		if !wasHandedBack(by, t) {
@@ -285,19 +294,19 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 		}
 		if err := s.completions.Record(ctx, ident.turn.AgentHandle, handedBackWorkedKey(t),
 			ident.turn.TurnID, at); err != nil {
-			log.WarnContext(ctx, "steer_wake_takeover_unrecorded", "turn_id", ident.turn.TurnID, "trigger", t,
-				"error", err.Error(), "detail", "the run answered a message another run handed back, and the "+
-					"ledger did not record it: it also runs as its writer's own turn")
+			failed = errors.Join(failed, fmt.Errorf("engine: recording handed-back message %s settled by turn %s: %w",
+				t, ident.turn.TurnID, err))
 		}
 	}
+	return failed
 }
 
 // answeredBy reports whether a turn that ended as end answered w: IT COMPLETED,
-// and delivered every answer it owed, w's among them, where w is owed one. Never
-// a turn that ended any other way, its Delivered true or not: a lost or stopped
-// one's is judged by what its job was launched owing ([Engine.runDelivered]),
-// which no wake read since is in.
+// and delivered the answer w is owed, where it is owed one, as its end marked it
+// ([steer.Wake.Answered]). NEVER BY THE ENDING'S Delivered, which says the turn's
+// surface was answered and not whether before w was read or after. Nor a turn
+// that ended any other way, whatever it had answered.
 func answeredBy(end executorkeep.Ending, w steer.Wake) bool {
 	return end.Outcome == executorkeep.OutcomeCompleted &&
-		(end.Delivered || !turn.ParseReply(w.Owes).Awaited())
+		(w.Answered || !turn.ParseReply(w.Owes).Awaited())
 }
