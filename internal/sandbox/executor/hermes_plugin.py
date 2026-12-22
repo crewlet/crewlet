@@ -24,9 +24,9 @@ Loaded in the run's gateway, it does these things for the run its settings file 
   rewrites the same one (security guidance on a risky write), that clone's instructions are not handed during
   the run; the plugin never orders itself ahead of another, which would drop that plugin's words.
 
-What it reads of Hermes's own code beyond its hooks is listed in the carry script. CHECKOUT_INTERNALS is what
-its checkout_gate reads, checked at every launch: a release that moved a part hands no checkout and marks the
-hand off (nested-off). PLUGIN_INTERNALS is the rest, each with what the run loses, which the launch says.
+What it reads of Hermes's own code is listed in the carry script. CHECKOUT_INTERNALS is what its checkout_gate
+reads, checked at every launch: a release that moved a part hands no checkout and marks the hand off (nested-off).
+PLUGIN_INTERNALS is the rest, its hooks and gateway calls too, each with what the run loses, which the launch says.
 
 The routes carry the job's token, so each is read from its file at each use and never logged.
 """
