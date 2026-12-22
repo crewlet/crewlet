@@ -895,6 +895,9 @@ func Register(r *Registry, s Sources) {
 		// WHICH MEMBER OF EACH LLM FLEET TAKES WHOSE WORK, from the same
 		// records: everybody's, in two readings that carry the same words.
 		r.Register("llm_fleets", Everybody(), s.llmFleets)
+		// WHAT THE NODES LOGGED AT ERROR, by name, from the same records: an
+		// administrator's, whose the engine's own running is.
+		r.Register("engine_errors", Requires(iam.GrantAdmin), s.engineErrors)
 	}
 	if s.IssueReports != nil {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
