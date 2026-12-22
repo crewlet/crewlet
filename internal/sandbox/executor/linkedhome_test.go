@@ -322,10 +322,12 @@ case "$1" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) 
 --run-module) shift 4; case "$2" in
 	gate) echo '{}' > "$4"; echo 'crewlet-carry ok';;
 	overlay) mkdir -p "$4" && cp "$3" "$4/config.yaml" && echo 'crewlet-carry ok';;
+	plugon) echo 'crewlet-carry ok';;
+	connects) echo 'crewlet-carry none';;
 	dump) cp "$3" "$6" && echo 'crewlet-carry ok';;
 	esac; exit 0;;
 *) exit 0;; esac
-` + linkedStart + `cp "$c/record" "$HOME/.hermes/state.db"
+` + linkedStart + `cp "$c/record" "$HERMES_HOME/state.db"
 `}),
 		record: "hermes/0.23.3/session-compacted.jsonl", summary: "CONTEXT COMPACTION",
 		entries: []linkedEntry{
