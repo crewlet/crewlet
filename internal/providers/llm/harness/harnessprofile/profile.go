@@ -1176,7 +1176,10 @@ type Profile struct {
 	// account or endpoint a call reaches (cloud region and profile, project and
 	// location, gateway address). Folded into the entry's sign-in identity, so
 	// entries on one cloud switch but different regions or gateways are two
-	// sign-ins, and a limit one meets does not sit the other out.
+	// sign-ins, and a limit one meets does not sit the other out. A name ending
+	// in "*" stands for every variable that begins so, for a harness that reads
+	// one per model (VERTEX_REGION_CLAUDE_*): a list of those would be short by
+	// every model its vendor ships next.
 	IdentityEnv []string `yaml:"identity_env,omitempty"`
 
 	// TokenPrefix and APIKeyPrefix are how the vendor's headless token and
@@ -1209,8 +1212,9 @@ type Profile struct {
 	// the exit code.
 	StatusFields *StatusFields `yaml:"status_fields,omitempty"`
 
-	// ModelAliases are model names the harness resolves itself ([ModelAlias]).
-	ModelAliases []ModelAlias `yaml:"model_aliases,omitempty"`
+	// ModelRead asks the harness what its own names for a model run
+	// ([ModelRead]); nil where it has no such names, or cannot be asked.
+	ModelRead *ModelRead `yaml:"model_read,omitempty"`
 
 	// ModelsDocs is the vendor's own page listing the models the harness takes.
 	ModelsDocs string `yaml:"models_docs,omitempty"`
@@ -1848,6 +1852,7 @@ func (p *Profile) problems() []string {
 	}
 	p.validateLimitEvents(add)
 	p.validatePlanRead(add)
+	p.validateModelRead(add)
 	p.validateEventReports(add)
 	p.validateAPIKeyModelEnv(add)
 	p.validateSignInArgs(add)

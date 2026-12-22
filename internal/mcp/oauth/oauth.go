@@ -631,19 +631,9 @@ func refusal(status int, body []byte, sent ...string) error {
 	_ = json.Unmarshal(body[:min(len(body), maxAnswer)], &said)
 	return &Error{
 		Status:      status,
-		Code:        vendorWords(withheld(said.Error, sent)),
-		Description: vendorWords(withheld(said.ErrorDescription, sent)),
+		Code:        vendorWords(redact.Withhold(said.Error, "[withheld]", sent...)),
+		Description: vendorWords(redact.Withhold(said.ErrorDescription, "[withheld]", sent...)),
 	}
-}
-
-// withheld is s with every non-empty value of sent replaced.
-func withheld(s string, sent []string) string {
-	for _, v := range sent {
-		if v != "" {
-			s = strings.ReplaceAll(s, v, "[withheld]")
-		}
-	}
-	return s
 }
 
 // vendorWords is a string an authorization server sent, as anything here

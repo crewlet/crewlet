@@ -38,7 +38,7 @@ import type { ModelsData } from "../data.ts";
 import { JobGlyph } from "../JobGlyph.tsx";
 import { pickerOptions } from "../modelPicker.tsx";
 import { SeatMoveDialog, type SeatMoveAsk } from "../flows/SeatMove.tsx";
-import { ADVISOR_USE, ASSISTANT_USE, FAST_NOTE } from "../words.ts";
+import { ADVISOR_USE, ASSISTANT_USE, DEADLINE_NOTE } from "../words.ts";
 import { valueOf, wordOf as wordIn } from "./data.ts";
 
 /** One face size for every consumer: a helper's product mark and a seat's badge. */
@@ -168,12 +168,7 @@ export function WhoRunsTable({ data, fleets }: { data: ModelsData; fleets: Fleet
     return {
       all: of({ coding: true }),
       helper: of({ helper: true }),
-      ...Object.fromEntries(
-        SEAT_JOBS.map((job) => [
-          job,
-          of({ coding: job === "executor", fast: !!FAST_NOTE[CATEGORY_OF[job]] }),
-        ]),
-      ),
+      ...Object.fromEntries(SEAT_JOBS.map((job) => [job, of({ coding: job === "executor" })])),
     } as Record<SeatJob | "all" | "helper", SelectOption[]>;
   }, [data.models, data.executors, fleets.fleets]);
 
@@ -258,6 +253,7 @@ export function WhoRunsTable({ data, fleets }: { data: ModelsData; fleets: Fleet
           <OrgTableName
             icon={<JobGlyph job={CATEGORY_OF[j]} size="md" />}
             name={SEAT_JOB_WORDS[j].label}
+            caption={DEADLINE_NOTE[j]}
           />
         );
       if (key === "runs")

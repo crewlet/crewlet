@@ -231,9 +231,10 @@ type Sources struct {
 	Coord coord.Backend
 
 	// NodeStatuses is the fleet's node status records: each node's MCP,
-	// model and runner rows, counted against the lease table's presence
-	// ([coord.LiveNodeStatuses]). Nil, or a nil Coord, leaves the questions
-	// that draw those rows unregistered.
+	// model and runner rows and what its machine is doing, counted against the
+	// lease table's presence ([coord.LiveNodeStatuses]). Nil, or a nil Coord,
+	// leaves the questions that draw those rows unregistered, and `fleet`
+	// without the machines.
 	NodeStatuses NodeStatusReader
 
 	// Builtins is the engine's own tools as this node's revision offers its
@@ -687,8 +688,9 @@ type Sources struct {
 	// required Options.FleetTime; a zero Clock panics on its first judge.
 	FleetTime fleettime.Clock
 
-	// Catalogue is the model catalogue a model step suggests from. Nil
-	// leaves `llm_models` unregistered.
+	// Catalogue is the model catalogue a model step suggests from, beside the
+	// harness's own names ([Sources.Models]). Nil of either leaves
+	// `llm_models` unregistered.
 	Catalogue ModelCatalogue
 
 	// Artifacts is the artifacts' admission and reads, for the artifacts'
@@ -926,7 +928,7 @@ func Register(r *Registry, s Sources) {
 	if s.Instructions != nil {
 		r.Register("assistant_instructions", Everybody(), s.assistantInstructions)
 	}
-	if s.Catalogue != nil {
+	if s.Catalogue != nil && s.Models != nil {
 		r.Register("llm_models", Requires(iam.GrantAdmin), s.llmModels)
 	}
 	// ONE DEVICE SIGN-IN WHILE ITS RECORD LINGERS, the admin's, as starting

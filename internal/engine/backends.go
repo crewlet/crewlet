@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -601,7 +602,7 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 		// request sent behind the node's transfers waits for them, so they
 		// take the link's ONE window, the queue's, and are judged by the
 		// link's meter.
-		reservation, explicit := objectsReservation(ctx, b, out.Queue, volumeFree)
+		reservation, explicit := objectsReservation(ctx, b, out.Queue, machine.FreeBytes)
 		cfg := natsobj.Config{
 			Replicas: b.Stream.Replicas, Clustered: clusteredStream(b),
 			MaxBytes: reservation, Explicit: explicit,
@@ -668,7 +669,7 @@ type budgetReader interface {
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
-// ([volumeFree] in production), handed in as the logs' sizing is handed its
+// ([machine.FreeBytes] in production), handed in as the logs' sizing is handed its
 // figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,

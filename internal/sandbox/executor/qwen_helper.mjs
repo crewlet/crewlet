@@ -327,7 +327,10 @@ class Host {
   }
 
   async run(brief) {
-    const args = ["--acp", "--auth-type", this.config.authType, "--approval-mode", "yolo"]
+    // THE RUN'S MODEL BY FLAG: a home's own `model.name` outranks OPENAI_MODEL,
+    // and the paid sign-in reads that variable not at all (measured on 0.28.4).
+    const { authType, model } = this.config
+    const args = ["--acp", "--auth-type", authType, "--approval-mode", "yolo", ...(model ? ["--model", model] : [])]
     // ITS OWN PROCESS GROUP, so a signal meant for the job's processes
     // reaches the helper, which stops the turn with session/cancel, and never
     // Qwen Code itself; a helper killed outright closes Qwen Code's stdin,
@@ -365,7 +368,8 @@ class Host {
         // live view and spend.
         this.loading = true
         try {
-          await this.call("session/load", { sessionId: session, cwd: workingDir(), mcpServers: [] })
+          const loaded = await this.call("session/load", { sessionId: session, cwd: workingDir(), mcpServers: [] })
+          if (model) await this.onModel(session, loaded.result?.models)
         } finally {
           this.loading = false
         }
@@ -440,6 +444,25 @@ class Host {
     const gone = await this.close()
     if (!gone.ok) process.stderr.write("crewlet: Qwen Code did not exit once its turn was over; it was killed\n")
     return code
+  }
+
+  // onModel puts a session just loaded, of models as its answer names them, on
+  // the run's model. QWEN CODE LOADS A SESSION ON THE MODEL IT WAS LAST RUN ON,
+  // whatever `--model` says, wherever the box offers that one with a credential
+  // (measured on 0.28.4), so a seat whose model changed kept the old one in
+  // every conversation it went on with. The model is set by the id Qwen Code
+  // offers it under, or, offered under none, as the one its `--model` made. A
+  // refusal ends the run: it never goes on on a model its entry does not name.
+  async onModel(session, models) {
+    const { authType, model } = this.config
+    const its = (models?.availableModels ?? []).filter(({ _meta }) => _meta?.baseModelId === model && _meta.authType === authType)
+      .map(({ modelId }) => modelId)
+    if ([model, ...its].includes(models?.currentModelId)) return
+    const set = await this.call("session/set_config_option", { sessionId: session, configId: "model",
+      value: its[0] ?? `$runtime|${authType}|${model}` }, true)
+    if (set.error) {
+      throw new Error(`Qwen Code did not put the session it loaded on ${model}: ` + (set.error.data?.details ?? set.error.message))
+    }
   }
 
   // awaitServers waits for the run's MCP servers to connect, and is why the
@@ -997,12 +1020,14 @@ class Host {
   // from that request's end on, before it answers the prompt and before the wait
   // (read, 0.30.9's runManagedAutoMemoryBackgroundTasks), and what was done by then,
   // the agent's in a tool call or an earlier prompt's, counts against none of this
-  // one's. NOT AT A NOTICE'S OR A FIRE'S, which start no rewriting. An earlier
-  // prompt's still going then counts against this one's: with more than ten left the
-  // wait may end that many early, and the next run has them rewritten.
-  notesTurn() {
+  // one's: THE ORDER IS QWEN CODE'S, not this reader's, which on a busy box reads
+  // of the request with the first of its rewrites done. NOT AT A NOTICE'S OR A
+  // FIRE'S, which start no rewriting. An earlier prompt's still going then counts
+  // against this one's: with more than ten left the wait may end that many early,
+  // and the next run has them rewritten.
+  notesTurn(startedAt) {
     for (const scope of this.notes) {
-      scope.files = scope.files.filter((one) => !one.done())
+      scope.files = scope.files.filter((one) => !one.done() || changedAfter(one.file, startedAt))
       scope.left = Math.min(notesPerTurn, scope.files.length)
       scope.chars = Infinity
     }
@@ -1233,7 +1258,7 @@ class Host {
       this.hooked(update)
       this.told(update)
       this.memory(life)
-      if (clientRequest(update)) this.notesTurn()
+      if (clientRequest(update)) this.notesTurn(life.startedAt)
       const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
       this.updated(update, fired)
@@ -2221,11 +2246,11 @@ function memoryBoundMs(config, env) {
 }
 
 // notesWaiting is the notes config.rewriting names, each at its file in this box
-// with what tells it done and how long it was when last seen not to be, by the
-// scope Qwen Code rewrites them in, and none where the run's memory is off. A
-// stored path names the run's memory directory and the project's by names of their
-// own (harnessmemory.go, memoryKeyToken): the box names the first in its
-// environment, and the second is the one directory there.
+// with what tells it done and how long it was when last looked at, a rewrite
+// keeping its length, by the scope Qwen Code rewrites them in, and none where the
+// run's memory is off. A stored path names the run's memory directory and the
+// project's by names of their own (harnessmemory.go, memoryKeyToken): the box names
+// the first in its environment, and the second is the one directory there.
 function notesWaiting(config, env) {
   const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH
   if (system && readSettings(system)?.memory?.enableManagedAutoMemory === false) return []
@@ -2247,9 +2272,8 @@ function notesWaiting(config, env) {
       const was = noteText(file)
       const one = { file, chars: noteParts(was).chars, done: () => {
         const now = noteText(file)
-        if (noteDone(was, now)) return true
-        one.chars = noteParts(now).chars
-        return false
+        if (now !== null) one.chars = noteParts(now).chars
+        return noteDone(was, now)
       } }
       return one
     }) })).filter((scope) => scope.files.length > 0)
@@ -2269,6 +2293,17 @@ function noteDone(was, now) {
   if (now === null) return true
   const { front } = noteParts(now)
   return now !== was && noteFields.every((field) => new RegExp(`^${field}:`, "m").test(front))
+}
+
+// changedAfter reports whether file was last written past the millisecond at, by
+// the box's one clock, which stamps Qwen Code's requests too; no for one gone,
+// which no rewrite leaves.
+function changedAfter(file, at) {
+  try {
+    return Math.floor(fs.statSync(file).mtimeMs) > at
+  } catch {
+    return false
+  }
 }
 
 // noteText is the note at file, null for none.

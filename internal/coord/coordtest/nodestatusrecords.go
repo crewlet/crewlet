@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/machine"
 )
 
 // RunNodeStatusRecords is the contract suite every [coord.NodeStatusRecords]
@@ -76,6 +78,9 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 		if was.Growth != nil {
 			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusGrowth, Node: r.Node})
 		}
+		if was.Machine != nil {
+			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusMachine, Node: r.Node})
+		}
 		for _, key := range gone {
 			if kept[key] {
 				continue
@@ -89,7 +94,27 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 }
 
 // everyRow reads every class of the node status bucket.
-var everyRow = coord.NodeStatusRead{MCP: true, Models: true, Growth: true}
+var everyRow = coord.NodeStatusRead{MCP: true, Models: true, Growth: true, Machine: true}
+
+// partsOf is the classes r carries a row of beside its node's own.
+func partsOf(r coord.NodeStatusRecord) coord.NodeStatusRead {
+	return coord.NodeStatusRead{MCP: r.MCP != nil, Models: r.Models != nil, Growth: r.Growth != nil,
+		Machine: r.Machine != nil}
+}
+
+// everyKey is one key of node's of every class, the node's own LAST, as a
+// writer writes them.
+func everyKey(node string) []coord.NodeStatusRowKey {
+	var out []coord.NodeStatusRowKey
+	for _, class := range slices.Backward(coord.NodeStatusClasses) {
+		key := coord.NodeStatusRowKey{Class: class, Node: node}
+		if class.Named() {
+			key.Name = "github"
+		}
+		out = append(out, key)
+	}
+	return out
+}
 
 // recordHarness is a lease harness and the record store beside it.
 type recordHarness struct {
@@ -208,6 +233,11 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 		Infra:   coord.NodeInfra{Address: "10.0.0.4", ObjectsBackend: "nats"},
 		Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple", Vendor: "Apple",
 			OffsetSeconds: 300, Since: at}}},
+		HarnessReads: &coord.HarnessReads{Version: 1, Keys: []string{"k1", "k2"}},
+		Machine: &machine.Reading{At: at, CPU: &machine.CPU{Cores: 1.5, Limited: true, Used: &everyUsed},
+			Memory:  &machine.Memory{Total: 1<<53 + 1, Used: 1<<53 - 1, Available: 2},
+			Volumes: []machine.Volume{{Mount: "/data", Holds: []machine.Holding{machine.HoldsStore}, Total: 3, Free: 1}},
+			System:  machine.System{OS: "Debian", BootedAt: at.Add(-time.Hour)}},
 	}
 }
 
@@ -257,21 +287,9 @@ var nodeStatusRecordCases = []recordCase{
 		}
 		// A READER OF ONE PART READS THAT PART ALONE: the node's own row
 		// always, every other class only where asked for.
-		for read, check := range map[coord.NodeStatusRead]func(coord.NodeStatusRecord) bool{
-			{}: func(r coord.NodeStatusRecord) bool {
-				return r.MCP == nil && r.Models == nil && r.Growth == nil && r.Runners != nil
-			},
-			{MCP: true}: func(r coord.NodeStatusRecord) bool {
-				return len(r.MCP) == 1 && r.Models == nil && r.Growth == nil
-			},
-			{Models: true}: func(r coord.NodeStatusRecord) bool {
-				return r.MCP == nil && len(r.Models) == 1 && r.Growth == nil
-			},
-			{Growth: true}: func(r coord.NodeStatusRecord) bool {
-				return r.MCP == nil && r.Models == nil && r.Growth != nil
-			},
-		} {
-			if got := h.read(read); len(got) != 2 || !check(got[0]) {
+		for _, read := range []coord.NodeStatusRead{{}, {MCP: true}, {Models: true}, {Growth: true},
+			{Machine: true}} {
+			if got := h.read(read); len(got) != 2 || partsOf(got[0]) != read || got[0].Runners == nil {
 				h.t.Errorf("a listing reading %+v answered %+v", read, got)
 			}
 		}
@@ -279,8 +297,7 @@ var nodeStatusRecordCases = []recordCase{
 		// carries no rows, with the rows it dropped removed, leaves none of
 		// the earlier ones behind.
 		h.put(coord.NodeStatusRecord{Node: "n1", Epoch: 4, At: at.Add(time.Minute)})
-		if got := h.all(); len(got) != 2 || got[0].MCP != nil || got[0].Models != nil || got[0].Runners != nil ||
-			got[0].Growth != nil {
+		if got := h.all(); len(got) != 2 || partsOf(got[0]) != (coord.NodeStatusRead{}) || got[0].Runners != nil {
 			h.t.Fatalf("after a rewrite with no rows, read back %+v", got)
 		}
 	}},
@@ -332,16 +349,17 @@ var nodeStatusRecordCases = []recordCase{
 		// are no record at all.
 		at := time.Date(2026, 11, 15, 9, 30, 0, 0, time.UTC)
 		stale := h.rowsOf(everyPart("n1", 3, at))
-		for _, class := range []coord.NodeStatusClass{coord.NodeStatusMCP, coord.NodeStatusModel,
-			coord.NodeStatusGrowth} {
-			h.putRow(stale[class])
+		for class, row := range stale {
+			if class != coord.NodeStatusOwn {
+				h.putRow(row)
+			}
 		}
 		if got := h.all(); len(got) != 0 {
 			h.t.Fatalf("rows with no own row of their node read as %+v, want no record", got)
 		}
 		h.putRow(h.rowsOf(coord.NodeStatusRecord{Node: "n1", Epoch: 4, At: at})[coord.NodeStatusOwn])
 		got := h.all()
-		if len(got) != 1 || got[0].Epoch != 4 || got[0].MCP != nil || got[0].Models != nil || got[0].Growth != nil {
+		if len(got) != 1 || got[0].Epoch != 4 || partsOf(got[0]) != (coord.NodeStatusRead{}) {
 			h.t.Fatalf("epoch-3 rows beside an epoch-4 own row read as %+v, want the own row alone", got)
 		}
 		h.putRow(h.rowsOf(everyPart("n1", 4, at))[coord.NodeStatusMCP])
@@ -407,7 +425,8 @@ var nodeStatusRecordCases = []recordCase{
 		if err := h.r.RemoveNodeStatusRow(h.ctx, key, 4); err != nil {
 			h.t.Fatalf("RemoveNodeStatusRow: %v", err)
 		}
-		if got := h.all(); len(got) != 1 || got[0].MCP != nil || len(got[0].Models) != 1 || got[0].Growth == nil {
+		if got := h.all(); len(got) != 1 || got[0].MCP != nil || len(got[0].Models) != 1 || got[0].Growth == nil ||
+			got[0].Machine == nil {
 			h.t.Fatalf("after removing the MCP row, read back %+v", got)
 		}
 		if err := h.r.RemoveNodeStatusRow(h.ctx, key, 4); err != nil {
@@ -438,7 +457,7 @@ var nodeStatusRecordCases = []recordCase{
 		// NO ROW OF n1 IS LEFT, not merely its own: an own row written again
 		// at the same epoch finds nothing beside it.
 		h.putRow(h.rowsOf(coord.NodeStatusRecord{Node: "n1", Epoch: 1, At: at})[coord.NodeStatusOwn])
-		if got := h.all(); len(got) != 2 || got[0].MCP != nil || got[0].Models != nil || got[0].Growth != nil {
+		if got := h.all(); len(got) != 2 || partsOf(got[0]) != (coord.NodeStatusRead{}) {
 			h.t.Errorf("a removal left rows of n1 behind: %+v", got)
 		}
 		if err := h.r.DeleteNodeStatus(h.ctx, "n3", 1); err != nil {
@@ -465,7 +484,7 @@ var nodeStatusRecordCases = []recordCase{
 			h.t.Fatalf("DeleteNodeStatus through a later epoch: %v", err)
 		}
 		h.putRow(h.rowsOf(coord.NodeStatusRecord{Node: "n1", Epoch: 5, At: at})[coord.NodeStatusOwn])
-		if got := h.all(); len(got) != 1 || got[0].MCP != nil || got[0].Models != nil || got[0].Growth != nil {
+		if got := h.all(); len(got) != 1 || partsOf(got[0]) != (coord.NodeStatusRead{}) {
 			h.t.Errorf("a removal through epoch 7 left %+v, want every epoch-5 row gone", got)
 		}
 	}},
@@ -538,12 +557,7 @@ var nodeStatusRecordCases = []recordCase{
 		// at the bound it is written and read back. A twin left unbounded
 		// would certify a row the KV refuses.
 		bound := coord.MaxNodeStatusRowBytes
-		for _, key := range []coord.NodeStatusRowKey{
-			{Class: coord.NodeStatusOwn, Node: "n1"},
-			{Class: coord.NodeStatusMCP, Node: "n1", Name: "github"},
-			{Class: coord.NodeStatusModel, Node: "n1", Name: "default"},
-			{Class: coord.NodeStatusGrowth, Node: "n1"},
-		} {
+		for _, key := range everyKey("n1") {
 			err := h.r.PutNodeStatusRow(h.ctx, coord.NodeStatusRow{Key: key, Value: paddedRow(1, bound+1)})
 			switch {
 			case !errors.Is(err, coord.ErrValueTooLarge):
@@ -555,16 +569,11 @@ var nodeStatusRecordCases = []recordCase{
 		if got := h.all(); len(got) != 0 {
 			h.t.Fatalf("refused rows were filed: %+v", got)
 		}
-		for _, key := range []coord.NodeStatusRowKey{
-			{Class: coord.NodeStatusMCP, Node: "n1", Name: "github"},
-			{Class: coord.NodeStatusModel, Node: "n1", Name: "default"},
-			{Class: coord.NodeStatusGrowth, Node: "n1"},
-			{Class: coord.NodeStatusOwn, Node: "n1"},
-		} {
+		for _, key := range everyKey("n1") {
 			h.putRow(coord.NodeStatusRow{Key: key, Value: paddedRow(1, bound)})
 		}
 		got := h.all()
-		if len(got) != 1 || len(got[0].MCP) != 1 || len(got[0].Models) != 1 || got[0].Growth != nil {
+		if len(got) != 1 || partsOf(got[0]) != (coord.NodeStatusRead{MCP: true, Models: true}) {
 			h.t.Errorf("rows at their bound read back as %+v, want the node with its MCP and model rows", got)
 		}
 	}},

@@ -528,12 +528,15 @@ func TestARemoteRunsLinesNameNoneOfItsSecrets(t *testing.T) {
 	password := secretHex(t, "pw-")
 	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + password))
 	bearer := secretHex(t, "ghp_")
+	slashed := secretHex(t, "pw/") + "/end"
+	inJSON := strings.ReplaceAll(slashed, "/", `\/`)
 	for _, tc := range []struct {
 		name, value string
 		echoed      []string // what the remote echoes, each a secret
 	}{
 		{"bearer", "Bearer " + bearer, []string{"Bearer " + bearer, bearer}},
 		{"basic", "Basic " + basic, []string{"Basic " + basic, basic, "x-access-token:" + password, password}},
+		{"in a remote's JSON", "Bearer " + slashed, []string{inJSON, `{"sent":"` + inJSON}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -560,7 +563,7 @@ func TestARemoteRunsLinesNameNoneOfItsSecrets(t *testing.T) {
 				"stderr": res.Stderr, "stdout": string(res.Stdout), "the error": err.Error(),
 			} {
 				for _, s := range tc.echoed {
-					if strings.Contains(text, s) {
+					if strings.Contains(text, s) || strings.Contains(text, "/end") {
 						t.Errorf("%s names %q:\n%s", what, s, text)
 					}
 				}

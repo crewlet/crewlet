@@ -8,13 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/procgroup"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -162,7 +162,7 @@ func (p *Pool) run(ctx context.Context, c Cmd, prep prepared, lent *loan) (Resul
 	}
 	p.track(c.Class, +1)
 
-	var known *strings.Replacer
+	var known *redact.Known
 	if c.Remote != nil {
 		known = c.Remote.known()
 	}

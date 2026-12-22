@@ -132,7 +132,7 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 					}
 				}
 			}
-			route := profile.RouteEnv()
+			route := profile.RouteEnv(entry)
 			for _, v := range declared {
 				switch {
 				case !v.Role.Valid():
@@ -147,10 +147,10 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 }
 
 // A HERMES RUN'S ROUTE IS WHAT ITS RELEASE READS: the variables 0.23.3 names a
-// model call's route by, as its own interpreter read them (PROVIDER_REGISTRY's
-// base_url_env_var, those its code and its bundled SDKs read apart), kept here
-// as read and the runner's declaration held to them, so a name dropped from
-// both the declaration and identity_env is caught.
+// model call's route by (PROVIDER_REGISTRY's base_url_env_var, as its own
+// interpreter read them, and those its code and the SDKs it calls read apart),
+// kept here as read and the runner's declaration held to them, so a name
+// dropped from both the declaration and identity_env is caught.
 //
 // Mutation: drop a name from hermesRouting, and the test goes red.
 func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
@@ -160,7 +160,10 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 		"ALIBABA_CODING_PLAN_CN_BASE_URL", "ALIBABA_TOKEN_PLAN_BASE_URL", "ALIBABA_TOKEN_PLAN_CN_BASE_URL",
 		"ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
 		"ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
-		"ARCEE_BASE_URL", "AWS_BEDROCK_BASE_URL", "AZURE_FOUNDRY_BASE_URL", "AZURE_OPENAI_ENDPOINT",
+		"ARCEE_BASE_URL", "AWS_BEDROCK_BASE_URL", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL",
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_PROFILE", "AWS_REGION", "AZURE_FOUNDRY_BASE_URL",
+		"AZURE_OPENAI_ENDPOINT", "CUSTOM_BASE_URL", "GCLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT",
+		"HERMES_CODEX_BASE_URL", "HERMES_INFERENCE_PROVIDER", "VERTEX_PROJECT_ID", "VERTEX_REGION",
 		"BEDROCK_BASE_URL", "COMMANDCODE_ANTHROPIC_BASE_URL", "COMMANDCODE_BASE_URL", "DASHSCOPE_BASE_URL",
 		"DASHSCOPE_CN_BASE_URL", "DEEPINFRA_BASE_URL", "DEEPSEEK_BASE_URL", "GEMINI_BASE_URL", "GLM_BASE_URL",
 		"GMI_BASE_URL", "HERMES_PORTAL_BASE_URL", "HERMES_QWEN_BASE_URL", "HERMES_XAI_BASE_URL", "HF_BASE_URL",
@@ -197,14 +200,7 @@ func TestAClaudeCodeRunsRouteIsWhatItsReleaseNames(t *testing.T) {
 		"CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_SKIP_MANTLE_AUTH",
 		"CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_MANTLE",
-		"CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_3_5_HAIKU",
-		"VERTEX_REGION_CLAUDE_3_5_SONNET", "VERTEX_REGION_CLAUDE_3_7_SONNET", "VERTEX_REGION_CLAUDE_4_0_OPUS",
-		"VERTEX_REGION_CLAUDE_4_0_SONNET", "VERTEX_REGION_CLAUDE_4_1_OPUS", "VERTEX_REGION_CLAUDE_4_5_OPUS",
-		"VERTEX_REGION_CLAUDE_4_5_SONNET", "VERTEX_REGION_CLAUDE_4_6_OPUS", "VERTEX_REGION_CLAUDE_4_6_SONNET",
-		"VERTEX_REGION_CLAUDE_4_7_OPUS", "VERTEX_REGION_CLAUDE_4_8_OPUS", "VERTEX_REGION_CLAUDE_5_5_OPUS",
-		"VERTEX_REGION_CLAUDE_5_5_SONNET", "VERTEX_REGION_CLAUDE_5_OPUS", "VERTEX_REGION_CLAUDE_5_SONNET",
-		"VERTEX_REGION_CLAUDE_FABLE_5", "VERTEX_REGION_CLAUDE_FABLE_5_1", "VERTEX_REGION_CLAUDE_FABLE_5_2",
-		"VERTEX_REGION_CLAUDE_HAIKU_4_5", "VERTEX_REGION_CLAUDE_HAIKU_5_5",
+		"CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_*",
 	}
 	if got := slices.Sorted(slices.Values(routeNames(ClaudeCode{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {

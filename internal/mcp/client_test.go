@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -273,7 +275,9 @@ func TestPaginationEdgeCases(t *testing.T) {
 		match   string
 	}{
 		{name: "empty cursor ends the listing", pages: "empty-cursor"},
-		{name: "repeated cursor is refused", pages: "repeat", wantErr: ErrPagination, match: "repeated"},
+		{name: "repeated cursor is refused", pages: "repeat", wantErr: ErrPagination,
+			// The cursor is the server's to choose: here, a value it was handed.
+			match: `repeated tools/list cursor "[withheld]"`},
 		{name: "endless pages are refused", pages: "endless", wantErr: ErrPagination, match: "exceeded"},
 	}
 	// Real servers expose at most a few hundred tools and never split a
@@ -285,7 +289,8 @@ func TestPaginationEdgeCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := mustConnect(t, helperSpec(t, "paged", "serve", map[string]string{helperPagesEnv: tc.pages}))
+			c := mustConnect(t, helperSpec(t, "paged", "serve", map[string]string{helperPagesEnv: tc.pages,
+				"VENDOR_TOKEN": "the-same-cursor"}))
 			defs, err := c.listTools(t.Context())
 			if tc.wantErr == nil {
 				if err != nil {
@@ -371,10 +376,11 @@ func TestAStdioChildSeesNoneOfTheEnginesSecrets(t *testing.T) {
 	for k := range engineSecrets {
 		echoed = append(echoed, k)
 	}
+	// Too short to be withheld from what the child prints ([handed]).
 	spec := helperSpec(t, "envdump", "serve", map[string]string{
 		helperEchoEnv:                 strings.Join(echoed, ","),
-		"CREWLET_MCP_TEST_OVERRIDDEN": "server-value",
-		"CREWLET_MCP_TEST_DECLARED":   "declared",
+		"CREWLET_MCP_TEST_OVERRIDDEN": "server",
+		"CREWLET_MCP_TEST_DECLARED":   "given",
 	})
 	c := mustConnect(t, spec)
 	if _, err := c.listTools(t.Context()); err != nil {
@@ -396,11 +402,11 @@ func TestAStdioChildSeesNoneOfTheEnginesSecrets(t *testing.T) {
 				"the child's to read", k)
 		}
 	}
-	if env["CREWLET_MCP_TEST_OVERRIDDEN"] != "server-value" {
+	if env["CREWLET_MCP_TEST_OVERRIDDEN"] != "server" {
 		t.Errorf("the server's own declaration must win over anything inherited, got %q",
 			env["CREWLET_MCP_TEST_OVERRIDDEN"])
 	}
-	if env["CREWLET_MCP_TEST_DECLARED"] != "declared" {
+	if env["CREWLET_MCP_TEST_DECLARED"] != "given" {
 		t.Errorf("a declared variable did not reach the child: %v", env)
 	}
 	if env["PATH"] == "" {
@@ -420,7 +426,7 @@ func TestStartFailureSurfacesTheServersLastWords(t *testing.T) {
 	// nothing useful: it reports that nothing answered. The child's own words
 	// name the cause, and they exist only on a pipe nobody was going to read.
 	spec := helperSpec(t, "crasher", "serve", map[string]string{
-		helperStderrEnv: "Traceback (most recent call last):\n  File \"x.py\"\nKeyError: 'TOKEN'",
+		helperStderrEnv: stderrWords("Traceback (most recent call last):\n  File \"x.py\"\nKeyError: 'TOKEN'"),
 		helperExitEnv:   "1",
 	})
 	log, rec := recorder()
@@ -490,7 +496,7 @@ func TestStderrTailIsKeptAndBounded(t *testing.T) {
 		lines = append(lines, "line-"+strconv.Itoa(i))
 	}
 	c := mustConnect(t, helperSpec(t, "chatty", "serve", map[string]string{
-		helperStderrEnv: strings.Join(lines, "\n"),
+		helperStderrEnv: stderrWords(strings.Join(lines, "\n")),
 	}))
 	if _, err := c.listTools(t.Context()); err != nil {
 		t.Fatalf("listTools: %v", err)
@@ -521,7 +527,7 @@ func TestOverlongStderrLineIsTruncatedNotBuffered(t *testing.T) {
 	const written = 40 << 10
 	huge := strings.Repeat("x", written)
 	c := mustConnect(t, helperSpec(t, "shouty", "serve", map[string]string{
-		helperStderrEnv: huge,
+		helperStderrEnv: stderrWords(huge),
 	}))
 	if _, err := c.listTools(t.Context()); err != nil {
 		t.Fatalf("listTools: %v", err)
@@ -534,6 +540,47 @@ func TestOverlongStderrLineIsTruncatedNotBuffered(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, truncationMarker) {
 		t.Fatal("a truncated line must say so, or the reader believes the server stopped mid-word")
+	}
+}
+
+// WHAT A LOCAL SERVER PRINTS IS KEPT AND LOGGED WITHOUT THE VALUES IT WAS HANDED:
+// as they are, as an encoder writes them, a private key a line at a time, and one
+// the line's cut runs through, which leaves none of its opening.
+//
+// Mutations, each red: keep the line as it was read; read no further than the
+// cut; cut before the values are taken out; look for a key as a whole alone.
+func TestALocalServersWordsAreKeptWithoutTheValuesItWasHanded(t *testing.T) {
+	t.Parallel()
+	const token, line1, line2 = "tok/0123456789&abcdef", "keyline0001abcdefgh", "keyline0002abcdefgh"
+	key := "-----BEGIN " + "EC PRIVATE KEY-----\nkeyline0000abcdefgh\n" + line1 + "\n" + line2 + "\n-----END " + "EC PRIVATE KEY-----\n"
+	log, rec := recorder()
+	relay, err := newStderrRelay(Spec{Name: "local", Env: map[string]string{"TOKEN": token, "KEY": key, "MODE": "debug"}}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filler := strings.Repeat(".", maxStderrLine-len("tok/"))
+	for _, line := range []string{"debug: no such token " + token, `{"sent":"tok\/0123456789\u0026abcdef"}`,
+		"  " + line1, "  " + line2, filler + token + " and more", "ready"} {
+		if _, err := io.WriteString(relay.writer(), line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relay.closeWriter()
+	if !relay.drained(10 * time.Second) {
+		t.Fatal("the relay did not reach the end of what was written")
+	}
+	want := []string{"debug: no such token [withheld]", `{"sent":"[withheld]"}`, "  [withheld]", "  [withheld]",
+		filler + "[withheld]" + truncationMarker, "ready"}
+	if got := relay.lines(); !slices.Equal(got, want) {
+		t.Errorf("the tail holds %q, want %q", got, want)
+	}
+	var logged []string
+	for _, r := range rec.find("server_stderr") {
+		line, _ := r.Attrs["line"].(string)
+		logged = append(logged, line)
+	}
+	if !slices.Equal(logged, want) {
+		t.Errorf("the log holds %q, want %q", logged, want)
 	}
 }
 
@@ -584,7 +631,7 @@ func TestAnOverlongStderrLineIsCutOnACharacter(t *testing.T) {
 	t.Parallel()
 	for _, size := range []int{16, 100} { // 8192 is a multiple of 16 and not of 100
 		line := strings.Repeat("日", maxStderrLine) + "\n" // three bytes a rune: the cap lands inside one
-		got, truncated, err := readBoundedLine(bufio.NewReaderSize(strings.NewReader(line), size))
+		got, truncated, err := readBoundedLine(bufio.NewReaderSize(strings.NewReader(line), size), maxStderrLine)
 		if err != nil || !truncated {
 			t.Fatalf("reader of %d: truncated=%v err=%v", size, truncated, err)
 		}
@@ -592,7 +639,7 @@ func TestAnOverlongStderrLineIsCutOnACharacter(t *testing.T) {
 			t.Errorf("reader of %d: kept %d bytes, valid UTF-8 %v", size, len(got), utf8.ValidString(got))
 		}
 	}
-	got := boundedBody([]byte(strings.Repeat("日", maxLoggedErrorBody)))
+	got := boundedBody(strings.Repeat("日", maxLoggedErrorBody))
 	if !utf8.ValidString(got) || !strings.HasSuffix(got, truncationMarker) {
 		t.Errorf("a long error body was cut through a character: …%q", got[max(0, len(got)-40):])
 	}

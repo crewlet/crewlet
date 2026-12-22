@@ -329,6 +329,26 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	return nil
 }
 
+// ResumeAt implements [statelog.Fetcher]: the next fetch begins with the first record
+// after `after`. A consumer placed there and never pulled from since is there already,
+// as every open and every reset leaves one; any other is rebuilt ([DomainConsumer.Reset]),
+// because what it delivered and nobody consumed would come back behind newer records.
+func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
+	c.mu.Lock()
+	closed := c.closed
+	there := c.cons != nil && c.pull == nil &&
+		c.want.OptStartSeq == domainConsumerConfig(c.name, after).OptStartSeq
+	c.mu.Unlock()
+	switch {
+	case closed:
+		return fmt.Errorf("jetstream: %s's handle was closed; open the "+
+			"consumer again to read it: %w", c.name, errHandleClosed)
+	case there:
+		return nil
+	}
+	return c.Reset(ctx, after)
+}
+
 // consumerFor is the current broker-side consumer, created if a failed reset
 // left none: here because this is where the absence is found, and every
 // caller wants the last reset's position. Idempotent: a consumer the broker
@@ -729,9 +749,8 @@ func domainConsumerName(stream, nodeID string) string {
 // for what it receives, never for what it may"). It returns once a burst is
 // complete (the newest delivery reports nothing pending) or a bound is met,
 // not when the request ends, which one record does not do. What a call does
-// not return stays buffered for the next, as does everything when ctx ends:
-// returned beside the error, a stopping caller would drop records the broker
-// then holds in flight until the ack window.
+// not return stays buffered for the next. What the pull handed over is returned
+// also once ctx has ended: dropped, it stays in flight until the ack window.
 func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	wait time.Duration) ([]statelog.Message, error) {
 
@@ -746,12 +765,14 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	}
 	// Ensured before a request is sent, so a handle a failed reset cleared is
 	// rebuilt before a request names a consumer the broker does not hold.
-	if _, err = c.consumerFor(ctx); err != nil {
+	cons, err := c.consumerFor(ctx)
+	if err != nil {
 		return nil, err
 	}
+	p.countFrom(cons.CachedInfo())
 	msgs, err := p.fetch(ctx, maxMessages, max(maxBytes, 0), wait)
 	switch {
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil, err == nil && len(msgs) == 0:
 		return nil, ctx.Err()
 	case err != nil:
 		return nil, fmt.Errorf("jetstream: fetch from %s: %w", c.name, err)

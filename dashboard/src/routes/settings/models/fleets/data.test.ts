@@ -1,18 +1,18 @@
 /**
- * The fleet rules the page mirrors from the engine (a member's class and
- * harness, a fleet's name, its new key) and the `llm-fleets` writes: a create
- * is create-only, a change is made under the fleet's own tag, and a delete
- * moves every place that names the fleet.
+ * The fleet rules the page mirrors from the engine (a member's harness, a
+ * fleet's name, its new key) and the `llm-fleets` writes: a create is
+ * create-only, a change is made under the fleet's own tag, and a delete moves
+ * every place that names the fleet.
  */
 
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Fleet } from "~/protocol/fleets.ts";
 import type { ModelView } from "../data.ts";
 import {
-  classOf,
   createFleet,
   deleteFleet,
   keyFromName,
+  memberModels,
   misfitOf,
   nameProblem,
   onFleet,
@@ -76,7 +76,6 @@ const fleet = (key: string, name: string): Fleet => ({
   key,
   name,
   is_default: key === "default-fleet",
-  class: "",
   harness: "",
   strategy: "balanced",
   threshold_points: 5,
@@ -85,22 +84,14 @@ const fleet = (key: string, name: string): Fleet => ({
 });
 
 describe("the engine's rules, mirrored", () => {
-  test("a model's class is the Claude tier or GPT-5 Codex by its id, else the id itself", () => {
-    expect(classOf("claude-opus-4-5")).toBe("Claude Opus");
-    expect(classOf("sonnet")).toBe("Claude Sonnet");
-    expect(classOf("claude-haiku-5")).toBe("Claude Haiku");
-    expect(classOf("gpt-5-codex")).toBe("GPT-5 Codex");
-    expect(classOf("qwen3-coder")).toBe("qwen3-coder");
-  });
-
-  test("a member of another class, or of the same class on another harness, is refused in the engine's words", () => {
+  test("a fleet takes any model on its first member's harness, and none on another", () => {
     const first = model("claude-code", "opus");
-    expect(misfitOf(model("claude-code", "claude-opus-5"), first)).toBeNull();
-    expect(misfitOf(model("claude-code", "sonnet"), first)).toBe(
-      "Runs Claude Sonnet; this fleet runs Claude Opus.",
-    );
+    expect(misfitOf(model("codex", "gpt-6.1"), null)).toBeNull();
+    // WHICH MODELS A FLEET RUNS IS ITS AUTHOR'S CHOICE: no id is read for its family.
+    for (const id of ["claude-opus-5", "sonnet", "a-model-nobody-has-heard-of"])
+      expect(misfitOf(model("claude-code", id), first)).toBeNull();
     expect(misfitOf(model("opencode", "anthropic/claude-opus-5"), first)).toBe(
-      "Runs Claude Opus on opencode; this fleet runs Claude Opus on claude-code.",
+      "Runs on OpenCode; this fleet runs on Claude Code.",
     );
   });
 
@@ -113,12 +104,27 @@ describe("the engine's rules, mirrored", () => {
     expect(nameProblem("Claude Opus", "claude-opus", fleets)).toBeNull();
   });
 
-  test("a suggested name is the class, or the next number no other fleet is called", () => {
-    const fleets = [fleet("claude-opus", "Claude Opus"), fleet("claude-opus-2", "claude opus 2")];
-    expect(suggestedName("Claude Sonnet", null, fleets)).toBe("Claude Sonnet");
-    expect(suggestedName("Claude Opus", null, fleets)).toBe("Claude Opus 3");
+  test("a suggested name is the model's own, or the next number no other fleet is called", () => {
+    const fleets = [fleet("opus", "Claude Opus 5.5"), fleet("opus-2", "claude opus 5.5 (2)")];
+    expect(suggestedName("qwen3-coder", null, fleets)).toBe("qwen3-coder");
+    expect(suggestedName("Claude Opus 5.5", null, fleets)).toBe("Claude Opus 5.5 (3)");
     // A FLEET'S OWN NAME is no clash while it is edited.
-    expect(suggestedName("Claude Opus", "claude-opus", fleets)).toBe("Claude Opus");
+    expect(suggestedName("Claude Opus 5.5", "opus", fleets)).toBe("Claude Opus 5.5");
+    // A LONG MODEL ID is cut to what the engine takes, its number kept.
+    const long = "arn:aws:bedrock:us-east-1:1:application-inference-profile/x".padEnd(90, "x");
+    const cut = suggestedName(long, null, fleets);
+    expect(nameProblem(cut, null, fleets)).toBeNull();
+    expect(nameProblem(suggestedName(long, null, [fleet("a", cut)]), null, [])).toBeNull();
+    expect(suggestedName(long, null, [fleet("a", cut)])).toMatch(/ \(2\)$/);
+  });
+
+  test("a fleet's models are its members the page has an entry for, in the fleet's order", () => {
+    const models = [
+      { ...model("claude-code", "opus"), key: "a" },
+      { ...model("claude-code", "sonnet"), key: "b" },
+    ] as ModelView[];
+    const members = ["b", "gone", "a"].map((entry) => ({ entry })) as Fleet["members"];
+    expect(memberModels({ members }, models).map((m) => m.model)).toEqual(["sonnet", "opus"]);
   });
 
   test("a new key comes from the name, DNS-safe, and takes the next free suffix on a clash", () => {

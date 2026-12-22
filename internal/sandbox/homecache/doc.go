@@ -42,7 +42,8 @@
 //
 // After a build, every value the caller names as a credential ([Input.Secrets]:
 // what a launch of the seat would hand its box, at least eight bytes long) is
-// looked for in the tree's paths, link targets and file contents. The build
+// looked for in the tree's paths, link targets and file contents, as it is and as
+// any JSON encoder writes it, a private key by each line of its body too. The build
 // was handed none of them, so a hit is an engine bug or a credential that is
 // also ordinary text: the tree is discarded, and the key is cut at its first
 // step ([Cut.Secret], naming the path, never the value), so every step runs in
