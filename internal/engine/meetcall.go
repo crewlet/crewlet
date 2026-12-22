@@ -515,6 +515,7 @@ func (e *Engine) claimedCall(ctx context.Context, id uuid.UUID, in meetCalling) 
 		if c, err = e.standingCall(ctx, in, true); err != nil {
 			return standingCall{}, nil, err
 		}
+		claim.StaysOut = append(claim.StaysOut, e.neverAsked(c.asked, deciding)...)
 	}
 	nodes := map[string]string{}
 	for i, reply := range e.askMeetHolders(ctx, c.caller, claim, c.asked) {

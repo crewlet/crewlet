@@ -51,8 +51,21 @@ func (e *Engine) decidingSeats(asked []meetAsked) []meetAsked {
 	return out
 }
 
+// neverAsked is what stands for each seat of now that decides and was not among
+// asked: its holder was found, or it was set to decide, only since.
+func (e *Engine) neverAsked(now, asked []meetAsked) []meetStaysOut {
+	var out []meetStaysOut
+	for _, a := range e.decidingSeats(now) {
+		if !slices.ContainsFunc(asked, func(b meetAsked) bool { return slices.Equal(a.seats, b.seats) }) {
+			out = append(out, meetStaysOut{Seat: a.seats[0], Why: meet.ReasonUnavailable})
+		}
+	}
+	return out
+}
+
 // meetStaysOut is why one seat stays out of a call, as it stood when the seats that
-// decide were asked: Beside is the turns of the runs it worked on then.
+// decide were asked: Beside is the turns of the runs it decided beside, none where
+// it was not asked.
 type meetStaysOut struct {
 	Seat   string      `json:"seat"`
 	Why    meet.Reason `json:"why"`
@@ -80,10 +93,10 @@ func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q m
 }
 
 // staysOut is why handle's seat, of company, stays out of the call q is about, and
-// the turns it works on: "" where it joins, a seat with no run working and one that
-// decided nothing among them. A WORKING SEAT SOMETHING ELSE SETTLES IS NOT ASKED:
-// its cap or a pause keeps it out as its own word does, and its run on the work
-// joins.
+// the turns it decided beside: "" where it joins, a seat with no run working and one
+// that decided nothing among them. A WORKING SEAT SOMETHING ELSE ANSWERS FOR (its
+// cap, a pause, its run on the work) IS NOT ASKED, so nobody can tell whether it
+// joins where that no longer answers as the call is claimed.
 func (h meetHolder) staysOut(ctx context.Context, company *Company, handle string,
 	q meetClaimAsk) (why meet.Reason, beside []string) {
 
@@ -97,8 +110,8 @@ func (h meetHolder) staysOut(ctx context.Context, company *Company, handle strin
 	case len(working) == 0:
 		return "", nil
 	}
-	if answer, settled := h.standing(ctx, handle); settled {
-		return answer.Reason, working
+	if _, settled := h.standing(ctx, handle); settled {
+		return meet.ReasonUnavailable, nil
 	}
 	if !e.intakes.asks(handle, working) {
 		return meet.ReasonFinishingWork, working
@@ -113,10 +126,11 @@ func (h meetHolder) staysOut(ctx context.Context, company *Company, handle strin
 }
 
 // keptOut is why seat stays out of the call by what is said of it, "" where nothing
-// is, or where a revision has since left the seat no choice. IT STANDS WHILE ONE OF
-// THE RUNS IT WAS SAID BESIDE STILL WORKS: with none left the seat has nothing to
-// finish, and work it had put off would start now. So it does where its runs
-// cannot be read.
+// is, or where a revision has since left the seat no choice. WHAT IT DECIDED STANDS
+// WHILE ONE OF THE RUNS IT DECIDED BESIDE STILL WORKS: with none left it has nothing
+// to finish, and work it had put off would start now. One that was not asked stays
+// out while it works at all, or it would take the meet on with no say in it. So does
+// either where its runs cannot be read.
 func (h meetHolder) keptOut(ctx context.Context, seat string, said []meetStaysOut) meet.Reason {
 	i := slices.IndexFunc(said, func(s meetStaysOut) bool { return s.Seat == seat })
 	if i < 0 || !decidesIntake(h.e.Company(), seat) {
@@ -124,7 +138,7 @@ func (h meetHolder) keptOut(ctx context.Context, seat string, said []meetStaysOu
 	}
 	runs, err := h.e.workingRuns(ctx, seat)
 	if err == nil && !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-		return slices.Contains(said[i].Beside, run.TurnID)
+		return len(said[i].Beside) == 0 || slices.Contains(said[i].Beside, run.TurnID)
 	}) {
 		log.InfoContext(ctx, "meet_seat_free_since", "seat", seat, "meet", h.id.String(), "reason", string(said[i].Why),
 			"detail", "every run the seat stayed out for has stopped, so its room answers the call")

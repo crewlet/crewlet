@@ -85,8 +85,8 @@ type meetClaimAsk struct {
 	Summary       string   `json:"summary,omitempty" untrusted:"name"`
 	Needed        []string `json:"needed,omitempty"`
 
-	// StaysOut is what the seats asked that answered, on a claim: its holder judges
-	// each as it claims ([meetHolder.keptOut]).
+	// StaysOut is, on a claim, what stands of each seat that decides and stays out:
+	// its holder judges it as it claims ([meetHolder.keptOut]).
 	StaysOut []meetStaysOut `json:"stays_out,omitempty"`
 }
 
