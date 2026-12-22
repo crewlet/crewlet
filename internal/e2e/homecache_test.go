@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -38,14 +37,11 @@ func (c *cutsSeen) seen() []string {
 // cut, is not, for the caller to run.
 func TestAContainerBoxStartsFromItsSeatsCachedHome(t *testing.T) {
 	t.Parallel()
-	runtime := usableContainerRuntime(t)
-	if runtime == "" {
-		t.Skip("no usable container runtime; the cache's own suite covers it without one")
-	}
+	runtime := imagetest.Require(t)
 	cuts := &cutsSeen{}
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{
 		Placement: sandbox.Container, StateDir: t.TempDir(),
-		Image: imagetest.SandboxImage(), Runtime: filepath.Base(runtime), Homes: cuts,
+		Image: imagetest.SandboxImage(), Runtime: runtime, Homes: cuts,
 	})
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)

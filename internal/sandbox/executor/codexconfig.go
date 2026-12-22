@@ -207,13 +207,12 @@ func tomlTable(m map[string]string) string {
 // ([withNoteInstruction]), and a run that continues a session has them in its
 // renew config too ([Paths.CodexRenew]).
 func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
 	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE RUN WRITES ITS OWN, a home configuration that
-	// does not read and the guard's included: a refused launch puts the home's
-	// configuration back at once, leaving the box as it found it, less an
-	// earlier run's leftovers ([codexHomeConfig]), and keeping no other run's
-	// put-back waiting on it.
+	// does not read and the guard's included: the launch then puts the home's
+	// configuration back ([Runner.putBackUnstarted]), leaving the box as it
+	// found it, less an earlier run's leftovers ([codexHomeConfig]).
 	if n := len(paths.CodexSocket()); n > maxCodexSocketPath {
 		return "", fmt.Errorf("executor: a Codex run's socket, %s, is %d bytes, past the %d a unix socket's "+
 			"path holds; a local box's home is under providers.sandbox.local.state_dir, which needs a "+
@@ -233,13 +232,6 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err == nil {
-			return
-		}
-		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CodexLiveConfig(),
-			paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CodexLiveConfig()+" for a run that did not start"))
-	}()
 	// THE RUN'S SKILLS FIRST, so the home's switches are held to their files
 	// as Codex resolves a path ([codexSkillPathsSame]).
 	if err = writeCodexSkills(ctx, box, skills, paths); err != nil {

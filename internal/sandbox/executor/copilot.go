@@ -214,9 +214,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	// THE HOME'S OWN SETTINGS AND INSTRUCTIONS BACK however the script exits;
 	// a run killed first leaves them to the next run's clear ([homeKeeper]).
-	// AND WHAT THE RUN'S HANDING LEFT OUT SAID first ([checkoutHome.saySkipped]),
-	// once per run, whatever its attempts.
-	line(`cput() { %s; %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).saySkipped(), Copilot{}.homeRestore(paths))
+	// AND WHAT THE RUN'S HANDING LEFT OUT SAID ([checkoutHome.ended]), once per
+	// run, whatever its attempts.
+	line(`cput() { %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).ended(Copilot{}.homeRestore(paths)))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(copilotEndHarness(paths))
 	b.WriteString(copilotRelease)
@@ -740,7 +740,7 @@ func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEv
 // `--experimental` there itself, so the file is held and put back
 // ([Copilot.homeRestore]).
 func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
 	box = homeFiles(box)
 	helper, helperErr := noteHelperFor(ctx, box)
 	if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
@@ -748,21 +748,14 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	}
 	// HELD FIRST, so the guard asks about the person's own bytes however
 	// another run holding the file left it ([holdHomeAt]), and BEFORE ANY OTHER
-	// WRITE: a run refused, or failing before its script starts, puts it back
-	// at once, leaving the home as it found it and keeping no other run's
-	// put-back waiting on it. Copilot saves
+	// WRITE: the launch puts it back where the run is refused or does not
+	// start ([Runner.putBackUnstarted]). Copilot saves
 	// `--experimental` there itself, whole, through a link where it is one,
 	// its comments dropped (measured on 1.0.129).
-	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
+	err := holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings())
+	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err == nil {
-			return
-		}
-		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CopilotSettings(),
-			paths.CopilotHeldSettings(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
-	}()
 	// THE HELPER WHERE THE ENGINE HAS A BUILD FOR THE BOX: without one the run
 	// starts without its checkouts, as its script says. BEFORE THE GUARD, which
 	// asks about the repository the run starts in, as the helper names it.
@@ -821,7 +814,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		}
 	}
 	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
-	// through a link where it is one, which the put-back above restores.
+	// through a link where it is one, which the run's put-back restores.
 	if guarded.aside {
 		if err = box.WriteFile(ctx, paths.CopilotSettings(), nil); err != nil {
 			return "", fmt.Errorf("executor: holding Copilot's settings %s aside: %w", paths.CopilotSettings(), err)
@@ -986,13 +979,12 @@ var _ homeKeeper = Copilot{}
 
 // homeRestore puts the home's own settings.json back over the run's
 // ([putBackHome]) and its checkout home as it was ([checkoutHome.restore]:
-// copilot-instructions.md, the copied skills), and drops the skip log no
-// script printed ([checkoutHome.dropSkipped]), each whatever came of the
-// others ([everyStep]), run by the script as it exits, after it printed that
-// log, and by the clear before every run whichever harness it runs.
+// copilot-instructions.md, the copied skills), each whatever came of the other
+// ([everyStep]), run by the script as it exits and by the clear before every
+// run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
-	h := c.checkoutHome(p)
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings),
+		c.checkoutHome(p).restore())
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),

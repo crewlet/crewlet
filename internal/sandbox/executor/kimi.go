@@ -123,8 +123,21 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	// THE HOME'S OWN mcp.json AND AGENTS.md BACK, the checkouts' copies removed
+	// and what a firing left out said, however the script exits, a release it
+	// refuses included ([checkoutHome.ended]); a run killed outright leaves
+	// them to the next run's clear ([homeKeeper]).
+	home := Kimi{}.checkoutHome(paths)
+	line(`kput() { %s; }; trap kput EXIT`, home.ended(Kimi{}.homeRestore(paths)))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
+	// THE SERVER, ENDED WHERE IT OUTLIVED ITS DRIVER: one the end had to kill
+	// never got to stop it. Asked at once, so its pid is the driver's child's.
+	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
+		q(paths.KimiServerPid()))
+	// A TEARDOWN'S SIGNAL ends Kimi first, then puts the home back.
+	line(`kquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; kserver; kput; exit "$1"; }`)
+	line(`trap 'kquit 143' TERM; trap 'kquit 130' INT; trap 'kquit 129' HUP`)
 	b.WriteString(kimiRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs Kimi Code %%s, older than %s, the release Crewlet supports\n' "$n" >&2; exit 1; fi`,
 		floorArgs(kimiSupported()), kimiSupported())
@@ -136,24 +149,13 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	b.WriteString(kimiSessionGate(session, paths, req.FreshWiring != nil))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
 	b.WriteString(kimiLinesBefore(paths))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Kimi.checkoutHome]), and once
-	// Kimi has stopped, on a failure before and on a teardown's signal, what a
-	// firing left out said, then the home's own mcp.json and AGENTS.md back
-	// and the copies removed, each step whatever came of the other
-	// ([everyStep]); a run killed
-	// outright leaves the put-back to the next run's clear ([homeKeeper]).
-	home := Kimi{}.checkoutHome(paths)
-	line(`kput() { %s; %s; }`, home.saySkipped(), Kimi{}.homeRestore(paths))
-	line(`kquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; kserver; kput; exit "$1"; }`)
-	line(`trap kput EXIT; trap 'kquit 143' TERM; trap 'kquit 130' INT; trap 'kquit 129' HUP`)
-	// THE SERVER, ENDED WHERE IT OUTLIVED ITS DRIVER: one the end had to kill
-	// never got to stop it. Asked at once, so its pid is the driver's child's.
-	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
-		q(paths.KimiServerPid()))
+	// THE CHECKOUTS BELOW THE START DIRECTORY ([Kimi.checkoutHome]).
 	b.WriteString(home.gate())
 	watched, unwatched := threadsWatch()
 	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
+	b.WriteString(launchedStands(paths.KimiMCPConfig(), paths.KimiHomeMCPConfig(), paths))
+	line(`ownhome`)
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
@@ -476,7 +478,7 @@ func kimiProfileName() (string, error) {
 // and settings beside them ([sandbox.RunRequest.FreshWiring]). What an
 // earlier run wrote there the clear removes first ([Kimi.artifacts]).
 func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
 	box = homeFiles(box)
 	name, err := kimiProfileName()
 	if err != nil {
@@ -484,18 +486,12 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	// THE HOME'S OWN mcp.json HELD FIRST, before any other write, and the
 	// run's servers merged into the held bytes, the person's own however
-	// another run holding the file left it ([holdHomeAt]); a run failing
-	// before its script starts puts it back at once.
+	// another run holding the file left it ([holdHomeAt]); the launch puts it
+	// back where the run does not start ([Runner.putBackUnstarted]).
 	held, err := holdHomeBytes(ctx, box, paths.KimiMCPConfig(), paths.KimiHomeMCPConfig())
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, kimiPutBackMCP(paths),
-				"putting back "+paths.KimiMCPConfig()+" for a run that did not start"))
-		}
-	}()
 	home := string(held)
 	system := req.System
 	if req.Steer.Set() {
@@ -512,6 +508,9 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	if err = box.WriteFile(ctx, paths.KimiMCPConfig(), merged); err != nil {
 		return "", fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
+	}
+	if err = recordLaunched(ctx, box, paths, merged); err != nil {
+		return "", err
 	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's driver: %w", err)
@@ -808,9 +807,9 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 // home's own back ([kimiPutBackMCP]); its sessions and login are kept, and the
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
-	return []string{p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
-		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next",
-		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections()}
+	return append(launchedArtifacts(p), p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
+		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords()+".next",
+		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections())
 }
 
 // artifactDirs is the directory a Kimi run leaves in its box of its own: its

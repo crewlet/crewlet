@@ -93,6 +93,9 @@ func (h closedHome) run(t *testing.T, does string) (saw, exit, said string) {
 		t.Fatalf("the launch was refused: %v", err)
 	}
 	p := executor.PathsFor(h.box)
+	if saw := hostFile(t, at); strings.Contains(saw, startsOwn) {
+		t.Errorf("the home's file brought the harness the instructions of the checkout it starts in: %q", saw)
+	}
 	return hostFile(t, at), strings.TrimSpace(hostFile(t, p.ExitCode())), hostFile(t, p.Err())
 }
 
@@ -121,7 +124,16 @@ func (h closedHome) checkedOut(t *testing.T) {
 	}
 	plant(t, h.box, piCheckout(at, map[string]string{"AGENTS.md": "THE REPOSITORY'S\n",
 		"CLAUDE.md": "THE REPOSITORY'S\n", "QWEN.md": "THE REPOSITORY'S\n"}))
+	if h.name == executor.CopilotName {
+		// THE CHECKOUT COPILOT STARTS IN, by its name the first, whose
+		// instructions it reads itself.
+		plant(t, h.box, piCheckout("workspace/first", map[string]string{"AGENTS.md": startsOwn, "CLAUDE.md": startsOwn}))
+	}
 }
+
+// startsOwn is the instructions of the checkout a harness starts in, which the
+// home's file never brings it too.
+const startsOwn = "THE START'S OWN\n"
 
 // handed reports whether saw holds the checkout's instructions: their words, or
 // for Claude Code, which imports them, their path.

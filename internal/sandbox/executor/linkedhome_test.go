@@ -50,10 +50,15 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 //
 // in is the one of `container` and `kubernetes` whose case links it inside the
 // home, the other's out of it ([linkedEntry.inside]); `direct` links it both ways.
+// apart is own as a run leaves it in a box that is no person's, "" where every
+// box leaves it as it is. unwritten says the launch holds it and writes nothing
+// in it, so one closed to writes refuses no launch.
 type linkedEntry struct {
 	entry, file, own, lands string
+	apart                   string
 	in                      string
 	engine, stays           bool
+	unwritten               bool
 }
 
 // inside reports whether backend's case of e links it inside the home.
@@ -62,13 +67,17 @@ func (e linkedEntry) inside(backend string) bool { return e.in == backend }
 // linkedRunner is one runner's rows: its harness stood in, filing record (a
 // fixture under testdata) as the session a run of theirs works in, and what
 // the collection reads off that record: its newest summary, holding summary,
-// or the take of a note it holds, for a runner that reads no summary.
+// or the take of a note it holds, for a runner that reads no summary. starts
+// says its harness starts in the run's first checkout and reads that one's own
+// instructions and skills itself, so its case has one ahead of acme
+// ([linkedStartRepo]), which no home entry may bring it too.
 type linkedRunner struct {
 	runner  func() *executor.Runner
 	stand   func(t *testing.T, box sandbox.Sandbox)
 	record  string
 	summary string
 	take    sandbox.AskedTake
+	starts  bool
 	entries []linkedEntry
 }
 
@@ -103,6 +112,18 @@ var linkedRepo = map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/
 	".agents/skills/ship/SKILL.md": linkedRepoSkillFile, ".claude/skills/ship/SKILL.md": linkedRepoSkillFile}
 
 const linkedRepoSkillFile = "---\nname: ship\ndescription: How acme ships.\n---\n" + linkedRepoSkill + "\n"
+
+// linkedStartRepo is the repository a harness starts in ([linkedRunner]), by
+// its name before acme: the same files, its rule and skill its own.
+func linkedStartRepo() map[string]string {
+	files := map[string]string{}
+	for file, body := range linkedRepo {
+		files[file] = strings.ReplaceAll(body, "acme", linkedStartName)
+	}
+	return files
+}
+
+const linkedStartName = "abacus"
 
 // linkedRunners is every registered runner's rows, by its name.
 var linkedRunners = map[string]linkedRunner{
@@ -205,10 +226,15 @@ printf '{"experimental":true}' > "$COPILOT_HOME/settings.json"
 p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jsonl"
 `}),
 		record: "copilot/1.0.129/compacted-after-tools.events.jsonl", summary: "SUMMARY of the scripted steps",
+		starts: true,
 		entries: []linkedEntry{
 			{entry: ".copilot", file: "settings.json", own: `{"theme":"mine"}`, lands: "experimental", in: "container"},
-			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true, in: "container"},
-			{entry: ".copilot/config.json", own: `{"trustedFolders":["/"]}`, in: "kubernetes"},
+			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true, unwritten: true, in: "container"},
+			// THE FOLDERS TRUSTED are the person's answer in their own box alone
+			// ([copilottrust.Kept]), and the file's every other byte, a login in it,
+			// stays in each.
+			{entry: ".copilot/config.json", own: `{"trustedFolders":["/"],"theme":"mine"}`,
+				apart: `{"trustedFolders":[],"theme":"mine"}`, in: "kubernetes"},
 			{entry: ".copilot/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
 			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", lands: linkedRule, in: "container"},
 			{entry: ".copilot/session-state", file: "mine.txt", own: "Mine.\n", in: "container"},
@@ -333,11 +359,11 @@ tail -n +2 "$c/record" >> "$f"
 // linkedSystem is every case's standing instructions.
 const linkedSystem = "You are the seat."
 
-// linkedRequest is the run every case launches: standing instructions, the
-// engine's server and, for a runner that takes skills, a skill, each laid
+// linkedRequest is the run every case launches in cell: standing instructions,
+// the engine's server and, for a runner that takes skills, a skill, each laid
 // where the runner lays it.
-func linkedRequest(name string) sandbox.RunRequest {
-	req := sandbox.RunRequest{Brief: "work", System: linkedSystem, MCPServers: loadsBridge}
+func linkedRequest(name string, cell sandbox.Placement) sandbox.RunRequest {
+	req := sandbox.RunRequest{Brief: "work", System: linkedSystem, MCPServers: loadsBridge, Placement: cell}
 	for _, h := range executor.Registered() {
 		if s, ok := h.(interface{ HandsSkills() bool }); ok && h.Name() == name && s.HandsSkills() {
 			req.Skills, req.SkillLoads = loadsSkills, loadsSkillLoads
@@ -374,17 +400,22 @@ type linkedCase struct {
 	kept      []string // the home's entries before any case
 }
 
-// newLinkedCase installs name's runner in box, and the next one, another
-// harness: Grok Build, or Kimi Code after Grok's own.
-func newLinkedCase(t *testing.T, name string, box sandbox.Sandbox) linkedCase {
+// newLinkedCase installs name's runner in box, one of b's, and the next one,
+// another harness: Grok Build, or Kimi Code after Grok's own.
+func newLinkedCase(t *testing.T, name string, b homeBackend, box sandbox.Sandbox) linkedCase {
 	t.Helper()
 	home := box.Home()
-	c := linkedCase{linkedRunner: linkedRunners[name], box: box, req: linkedRequest(name)}
+	c := linkedCase{linkedRunner: linkedRunners[name], box: box, req: linkedRequest(name, sandbox.Placement(b.name))}
 	plantFile(t, filepath.Join(home, linkedDir, "record"), fixtureText(t, c.record))
 	// BELOW EITHER START DIRECTORY a runner has, the workspace or the home.
 	for _, start := range []string{"", sandbox.WorkspaceSubdir} {
 		for file, body := range linkedRepo {
 			plantFile(t, filepath.Join(home, start, "acme", file), body)
+		}
+		if c.starts {
+			for file, body := range linkedStartRepo() {
+				plantFile(t, filepath.Join(home, start, linkedStartName, file), body)
+			}
 		}
 	}
 	c.run, c.next = c.runner(), executor.NewGrok()
@@ -684,7 +715,7 @@ func linkedEntries(t *testing.T, runner string) {
 	for _, b := range backends {
 		t.Run(b.name, func(t *testing.T) {
 			t.Parallel()
-			c := newLinkedCase(t, runner, b.box(t))
+			c := newLinkedCase(t, runner, b, b.box(t))
 			groups := linkedTogether(c.entries)
 			for g, group := range groups {
 				names := make([]string, len(group))
@@ -749,7 +780,7 @@ func TestALinkedRecordIsReadAsItsBoxHoldsIt(t *testing.T) {
 			}
 			t.Run(name+"/"+b.name, func(t *testing.T) {
 				t.Parallel()
-				c := newLinkedCase(t, name, b.box(t))
+				c := newLinkedCase(t, name, b, b.box(t))
 				dir := shortDir(t)
 				here, inBox := dir+strings.TrimSuffix(hostSide, "/"), dir+strings.TrimSuffix(boxSide, "/")
 				if err := os.Symlink(here, inBox); err != nil { // one content until the run is over
@@ -811,7 +842,7 @@ func TestATakesSecondReadIsTheBoxsArchive(t *testing.T) {
 		t.Run(b.name, func(t *testing.T) {
 			t.Parallel()
 			box := b.box(t).(hostHomed)
-			c := newLinkedCase(t, executor.CodexName, box)
+			c := newLinkedCase(t, executor.CodexName, b, box)
 			c.link(t, nil, linkPlace{}.all)
 			res, err := c.run.Collect(t.Context(), box, c.ended(t, "the launch", c.run, c.req), queue.NewAnswerBudget(nil))
 			if err != nil {
@@ -898,12 +929,16 @@ func (c linkedCase) linkKept(t *testing.T, step string, l linkedAt) {
 }
 
 // ownKept holds l's link and the person's own bytes in its target to what they
-// were after step.
+// were after step, or, in a box that is no person's, to what l says it leaves.
 func (c linkedCase) ownKept(t *testing.T, step string, l linkedAt) {
 	t.Helper()
 	c.linkKept(t, step, l)
-	if got := hostFile(t, filepath.Join(l.target, l.file)); got != l.own {
-		t.Errorf("after %s the target of %s holds %q, want the person's own %q", step, l.entry, got, l.own)
+	want := l.own
+	if l.apart != "" && c.req.Placement != sandbox.Direct {
+		want = l.apart
+	}
+	if got := hostFile(t, filepath.Join(l.target, l.file)); got != want {
+		t.Errorf("after %s the target of %s holds %q, want %q of the person's own %q", step, l.entry, got, want, l.own)
 	}
 }
 
@@ -916,6 +951,12 @@ func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt, whole boo
 		seen := textUnder(t, filepath.Join(c.box.Home(), linkedDir, "seen", string(rune('0'+i))))
 		if !strings.Contains(seen, l.lands) {
 			t.Errorf("the harness started on %.2000q at %s, want the run's own %q there", seen, l.entry, l.lands)
+		}
+		for _, own := range []string{linkedRule, linkedRepoSkill} {
+			if of := strings.ReplaceAll(own, "acme", linkedStartName); c.starts && strings.Contains(seen, of) {
+				t.Errorf("%s brought the harness %q of the repository it starts in, which it reads itself:\n%.2000q",
+					l.entry, of, seen)
+			}
 		}
 		c.ownKept(t, "the first run", l)
 	}
@@ -934,7 +975,7 @@ func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt, whole boo
 		c.linkKept(t, "the killed run", l)
 	}
 	if whole {
-		c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work"})
+		c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work", Placement: c.req.Placement})
 	} else if _, err := c.next.ClearArtifacts(t.Context(), c.box); err != nil {
 		t.Fatalf("the next launch's clear, of another harness: %v", err)
 	}
@@ -950,7 +991,8 @@ func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt, whole boo
 // NOTHING HELD: for each entry a runner's launch holds or writes, on each
 // backend, linked into the engine's own directory or to what the person made
 // read-only, the launch is refused naming the entry, the link and its target
-// stay as they were, and the next launch, of another harness, starts.
+// stay as they were, and the next launch, of another harness, starts. One the
+// launch holds and writes nothing in runs over what is read-only.
 //
 // Mutation: hold the file before asking whether it can be written back, and
 // the held copy fails the next launch's clear.
@@ -965,7 +1007,7 @@ func TestAHomeEntryALaunchCannotWriteRefusesItByNameWithNothingHeld(t *testing.T
 		for _, b := range backends {
 			t.Run(name+"/"+b.name, func(t *testing.T) {
 				t.Parallel()
-				c := newLinkedCase(t, name, b.box(t))
+				c := newLinkedCase(t, name, b, b.box(t))
 				for _, e := range written {
 					entry := strings.ReplaceAll(e.entry, "/", "_")
 					t.Run(entry+" in the engine's directory", func(t *testing.T) {
@@ -984,6 +1026,11 @@ func TestAHomeEntryALaunchCannotWriteRefusesItByNameWithNothingHeld(t *testing.T
 					t.Run(entry+" read-only", func(t *testing.T) {
 						l := c.link(t, []linkedEntry{e}, linkPlace{c.dotfiles(t, false), false}.all)[0]
 						readOnly(t, l.target)
+						if e.unwritten {
+							c.ended(t, "the launch over a file closed to writes", c.run, c.req)
+							c.ownKept(t, "the run over a file closed to writes", l)
+							return
+						}
 						c.refused(t, l, sandbox.PathDenied)
 					})
 				}

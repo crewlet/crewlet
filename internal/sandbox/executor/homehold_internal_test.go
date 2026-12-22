@@ -2234,8 +2234,7 @@ func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testi
 				t.Fatal(err)
 			}
 			if tc.refused {
-				_, err := (Codex{}).WriteConfig(t.Context(), boxes[0], sandbox.RunRequest{Brief: "x"}, Session{ID: "s"},
-					paths[0])
+				_, err := NewCodex().Start(t.Context(), boxes[0], sandbox.RunRequest{Brief: "x"})
 				if err == nil || !strings.Contains(err.Error(), "does not read as TOML (line 1, at the key \"model\")") ||
 					strings.Contains(err.Error(), "placeholdervalue") {
 					t.Fatalf("a launch on a configuration that does not read was not refused for it: %v", err)

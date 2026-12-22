@@ -71,6 +71,30 @@ func TestABuildCopiesFromItsContextDirectory(t *testing.T) {
 	}
 }
 
+// told records how a case was ended.
+type told struct {
+	testing.TB
+	ended []string
+}
+
+func (t *told) Helper()      {}
+func (t *told) Fatal(...any) { t.ended = append(t.ended, "failed") }
+func (t *told) Skip(...any)  { t.ended = append(t.ended, "skipped") }
+
+// A CASE THAT FINDS NO RUNTIME FAILS WHERE THE MACHINE OWES IT ONE, and is
+// skipped elsewhere: skipped on CI, it would run nowhere and nothing would say so.
+//
+// Mutation: skip in both, and the first row fails.
+func TestAMissingRuntimeFailsWhereTheMachineOwesOne(t *testing.T) {
+	t.Parallel()
+	for owed, want := range map[bool]string{true: "failed", false: "skipped"} {
+		got := &told{TB: t}
+		if missing(got, owed); len(got.ended) == 0 || got.ended[0] != want {
+			t.Errorf("owed a runtime %v, the case was ended %q; want %s", owed, got.ended, want)
+		}
+	}
+}
+
 // AN IMAGE A REGISTRY SERVES IS PULLED UNTIL IT COMES, AND ONLY WHERE IT IS NOT
 // HELD: a pull that fails is tried again, a held image is not pulled at all, and
 // the last try's failure is said with what it printed.

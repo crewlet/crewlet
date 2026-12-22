@@ -7,7 +7,7 @@ func (p Paths) GrokHome() string { return p.Home + "/.grok" }
 
 // GrokConfig is the run's settings file, the box's own with the run's tables
 // laid in by every run ([grokMergeConfig]); GrokConfigFresh is a fresh
-// session's, wired to the job's other token, which the script moves over it
+// session's, wired to the job's other token, which the script lays over it
 // where it starts one.
 func (p Paths) GrokConfig() string { return p.GrokHome() + "/config.toml" }
 

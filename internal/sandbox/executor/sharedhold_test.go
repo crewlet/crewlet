@@ -1,6 +1,8 @@
 package executor_test
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,7 +39,8 @@ var sharedHolders = []sharedHolder{
 		"'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" + cutOnce + waitGo},
 		".grok/config.toml", "model = \"grok-4.6\"\n", executor.Paths.GrokConfigBox},
 	{"muse", executor.NewMuse, map[string]string{"muse": "#!/bin/sh\ncase \"$1\" in --version) echo " +
-		"'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac\n" + cutOnce + waitGo},
+		"'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; mcp) printf '\\n%s' \"$4\" >> " +
+		"\"$HOME/.config/muse/settings.json\"; exit 0;; *) exit 0;; esac\n" + cutOnce + waitGo},
 		".config/muse/settings.json", `{"schema_version":1}`, executor.Paths.MuseHeldSettings},
 }
 
@@ -88,7 +91,7 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 		} {
 			t.Run(r.name+", "+c.name, func(t *testing.T) {
 				t.Parallel()
-				target, runners, boxes := r.linked(t)
+				target, runners, boxes := r.watched().linked(t)
 				var handles [2]sandbox.RunHandle
 				home := func(i int, name string) string { return filepath.Join(boxes[i].Home(), name) }
 				for i := range boxes {
@@ -109,7 +112,13 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 						t.Fatalf("run 1 holds no copy to lose (%v), so this case shows nothing", err)
 					}
 				}
-				// THE RUNS' OWN SAVE, as a harness writes its settings as it works.
+				// THE RUNS' OWN SAVE, as a harness writes its settings as it works,
+				// so once each has started: its script writes them until then.
+				for i := range boxes {
+					if c.killed != i+1 {
+						waitForFile(t, home(i, ".up"), fmt.Sprintf("run %d's harness to start", i+1))
+					}
+				}
 				const runs = "the runs' own\n"
 				plantFile(t, target, runs)
 				order := []int{0, 1}
@@ -165,6 +174,32 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 	}
 }
 
+// heldUp is a stand-in's line that keeps a run's script from going on until
+// `$HOME/.start` stands, where `$HOME/.slow` names a file the script has made
+// by then, saying at `$HOME/.asked` that it waits.
+const heldUp = `if [ -e "$HOME/.slow" ] && [ -e "$(cat "$HOME/.slow")" ]; then : > "$HOME/.asked"; ` +
+	`while [ ! -e "$HOME/.start" ]; do sleep 0.05; done; fi; `
+
+// watched is r whose harness, as it starts, copies the held file as it reads
+// it to `$HOME/.saw` and says so at `$HOME/.up`, and whose stand-ins wait as
+// [heldUp] at each of stops, a stand-in's text it goes before.
+func (r sharedHolder) watched(stops ...string) sharedHolder {
+	standIns := map[string]string{}
+	for name, script := range r.standIns {
+		for _, stop := range stops {
+			script = strings.Replace(script, stop, stop+heldUp, 1)
+		}
+		standIns[name] = strings.Replace(script, waitGo,
+			`cp "$HOME/`+r.entry+`" "$HOME/.saw"; : > "$HOME/.up"`+"\n"+waitGo, 1)
+	}
+	r.standIns = standIns
+	return r
+}
+
+// secondBridge is loadsBridge for a second launch, told from it by its URL.
+var secondBridge = map[string]sandbox.MCPServer{
+	"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:9/mcp/second-placeholder", AlwaysLoaded: true}}
+
 // A SECOND RUN OVER ONE LINKED FILE STARTS FROM THE PERSON'S OWN: where a run
 // in another box holds the file and has written its own servers into it, a
 // run starting beside it writes its servers over the person's bytes as its
@@ -172,17 +207,20 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 // none of the first run's servers.
 //
 // Mutation: merge a run's servers into the live file rather than the held
-// bytes, and a case goes red.
+// bytes, or leave the script's look at the file out for a run whose launch
+// wrote nothing into it (Muse Code's), and a case goes red.
 func TestASecondRunOverOneLinkedFileStartsFromThePersonsOwn(t *testing.T) {
 	t.Parallel()
-	for _, r := range sharedHolders[:2] {
+	for _, r := range sharedHolders {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
-			target, runners, boxes := r.linked(t)
+			target, runners, boxes := r.watched().linked(t)
+			home := func(i int, name string) string { return filepath.Join(boxes[i].Home(), name) }
 			first, err := runners[0].Start(t.Context(), boxes[0], sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge})
 			if err != nil {
 				t.Fatalf("the first run's launch: %v", err)
 			}
+			waitForFile(t, home(0, ".up"), "the first run's harness to start")
 			if !strings.Contains(hostFile(t, target), codexBridgeURL) {
 				t.Fatalf("the first run wrote no server of its own into the file, so this case shows nothing:\n%s",
 					hostFile(t, target))
@@ -191,15 +229,159 @@ func TestASecondRunOverOneLinkedFileStartsFromThePersonsOwn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the second run's launch: %v", err)
 			}
-			if got := hostFile(t, target); strings.Contains(got, codexBridgeURL) {
-				t.Errorf("the second run's file carries the first run's server:\n%s", got)
+			waitForFile(t, home(1, ".up"), "the second run's harness to start")
+			if got := hostFile(t, home(1, ".saw")); strings.Contains(got, codexBridgeURL) {
+				t.Errorf("the second run's harness started on a file with the first run's server:\n%s", got)
 			}
 			for i, h := range []sandbox.RunHandle{first, second} {
-				plantFile(t, filepath.Join(boxes[i].Home(), ".go"), "")
+				plantFile(t, home(i, ".go"), "")
 				awaitOver(t, runners[i], boxes[i], h, time.Minute, "the released run is stuck")
 			}
 			if got := hostFile(t, target); got != r.own {
 				t.Errorf("once both runs ended the file holds %q, want the person's own %q", got, r.own)
+			}
+		})
+	}
+}
+
+// A HARNESS STARTS ON ITS OWN LAUNCH'S SETTINGS where a second launch over the
+// same linked file came before it started: for each runner whose launch writes
+// a home file held through the shared hold, wherever its script was by then.
+// Where its own cannot be written again the harness never starts, the run's
+// end naming the file. The file is the person's own once both have ended.
+//
+// Mutation: leave out either look a script takes at the file, or the end of
+// one that could not write it, and a case goes red.
+func TestAHarnessStartsOnItsOwnLaunchsSettings(t *testing.T) {
+	t.Parallel()
+	const version = "--version) "
+	// THE LAST THING A MUSE RUN'S SCRIPT DOES in the settings' directory before
+	// its harness starts, its servers added.
+	made := map[string]string{"mkdir": "#!/bin/sh\ncase \"$*\" in *.config/muse*) " + heldUp +
+		";; esac\nPATH=/usr/bin:/bin exec mkdir \"$@\"\n"}
+	for _, c := range []struct {
+		name, runner, stop string
+		beside             map[string]string
+		blocked            bool
+	}{
+		{name: "kimi, at its release check", runner: "kimi", stop: version},
+		{name: "grok, at its release check", runner: "grok", stop: version},
+		{name: "grok, past its first look", runner: "grok", stop: "inspect) "},
+		{name: "muse, at its release check", runner: "muse", stop: version},
+		{name: "muse, its servers added", runner: "muse", beside: made},
+		{name: "kimi, its own not written again", runner: "kimi", stop: version, blocked: true},
+		{name: "grok, its own not written again", runner: "grok", stop: version, blocked: true},
+		{name: "muse, its own not written again", runner: "muse", stop: version, blocked: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := sharedHolders[slices.IndexFunc(sharedHolders, func(r sharedHolder) bool { return r.name == c.runner })]
+			var stops []string
+			if c.stop != "" {
+				stops = append(stops, c.stop)
+			}
+			working := r.watched(stops...)
+			maps.Copy(working.standIns, c.beside)
+			target, runners, boxes := working.linked(t)
+			home := func(i int, name string) string { return filepath.Join(boxes[i].Home(), name) }
+			plantFile(t, home(0, ".slow"), executor.PathsFor(boxes[0]).JobScript())
+			first, err := runners[0].Start(t.Context(), boxes[0], sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge})
+			if err != nil {
+				t.Fatalf("the first run's launch: %v", err)
+			}
+			waitForFile(t, home(0, ".asked"), "the first run's script to wait before its harness")
+			second, err := runners[1].Start(t.Context(), boxes[1], sandbox.RunRequest{Brief: "work", MCPServers: secondBridge})
+			if err != nil {
+				t.Fatalf("the second run's launch: %v", err)
+			}
+			waitForFile(t, home(1, ".up"), "the second run's harness to start")
+			own, others := codexBridgeURL, secondBridge["crewlet"].URL
+			if got := hostFile(t, home(1, ".saw")); !strings.Contains(got, others) || strings.Contains(got, own) {
+				t.Errorf("the second run's harness started on\n%s\nwant the settings its own launch wrote", got)
+			}
+			if c.blocked {
+				if err = os.Remove(target); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Mkdir(target, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plantFile(t, home(0, ".start"), "")
+			if c.blocked {
+				awaitOver(t, runners[0], boxes[0], first, time.Minute, "the run whose file cannot be written is stuck")
+				if said := boxFile(t, boxes[0], executor.PathsFor(boxes[0]).Err()); !strings.Contains(said,
+					home(0, r.entry)+" is no longer as this run's launch wrote it") {
+					t.Errorf("the run ended without naming the file:\n%s", said)
+				}
+				if _, err := os.Stat(home(0, ".up")); !os.IsNotExist(err) {
+					t.Errorf("its harness started on a file that is not its launch's (%v)", err)
+				}
+			} else {
+				waitForFile(t, home(0, ".up"), "the first run's harness to start")
+				if got := hostFile(t, home(0, ".saw")); !strings.Contains(got, own) || strings.Contains(got, others) {
+					t.Errorf("the first run's harness started on\n%s\nwant the settings its own launch wrote", got)
+				}
+			}
+			for i, h := range []sandbox.RunHandle{first, second} {
+				plantFile(t, home(i, ".go"), "")
+				awaitOver(t, runners[i], boxes[i], h, time.Minute, "the released run is stuck")
+			}
+			if got := hostFile(t, target); got != r.own {
+				t.Errorf("once both runs ended the file holds %q, want the person's own %q", got, r.own)
+			}
+		})
+	}
+}
+
+// WHAT A RUN'S SCRIPT COPIES OF ITS SETTINGS IS THE BOX USER'S ALONE, AND GONE
+// FROM A KEPT BOX: the settings hold the bridge's token, so the record of what
+// the launch wrote, and the home's file written again from it after another
+// run's end removed it, are closed to every other user, and neither the record
+// nor the file outlasts the box's readying to be kept.
+//
+// Mutations, each red: make either copy under the box's umask; leave the
+// record out of the runner's artifacts.
+func TestWhatARunCopiesOfItsSettingsIsItsOwnersAloneAndGoneFromAKeptBox(t *testing.T) {
+	t.Parallel()
+	for _, r := range sharedHolders {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, r.runner(), r.watched("--version) ").standIns)
+			p := executor.PathsFor(box)
+			live, home := filepath.Join(box.Home(), r.entry), func(name string) string { return filepath.Join(box.Home(), name) }
+			if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			plantFile(t, home(".slow"), p.JobScript())
+			handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge})
+			if err != nil {
+				t.Fatalf("the launch: %v", err)
+			}
+			waitForFile(t, home(".asked"), "the run's script to wait before its harness")
+			copies := []string{p.LaunchedSettings()}
+			if err = os.Remove(live); err == nil { // Muse's launch writes none here: its harness makes the file
+				copies = append(copies, live)
+			} else if !os.IsNotExist(err) || r.name != "muse" {
+				t.Fatalf("the launch wrote no settings to remove: %v", err)
+			}
+			plantFile(t, home(".start"), "")
+			waitForFile(t, home(".up"), "the run's harness to start")
+			for _, at := range copies {
+				if fi, err := os.Stat(at); err != nil || fi.Mode().Perm() != 0o600 {
+					t.Errorf("as the harness starts %s is %v (%v), want a file of mode 0600", at, fi, err)
+				} else if got := hostFile(t, at); !strings.Contains(got, codexBridgeURL) {
+					t.Errorf("%s holds no server of the run's, so its mode shows nothing:\n%s", at, got)
+				}
+			}
+			plantFile(t, home(".go"), "")
+			awaitOver(t, runner, box, handle, time.Minute, "the released run is stuck")
+			if err = runner.ForgetSessions(t.Context(), box); err != nil {
+				t.Fatalf("readying the box to be kept: %v", err)
+			}
+			left, _ := filepath.Glob(p.LaunchedSettings() + "*")
+			if _, err := os.Lstat(live); len(left) != 0 || !os.IsNotExist(err) {
+				t.Errorf("the box is kept with %q and its settings file (%v), want neither", left, err)
 			}
 		})
 	}

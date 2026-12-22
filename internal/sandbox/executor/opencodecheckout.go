@@ -179,11 +179,10 @@ func openCodeCheckoutsGate(paths Paths) string {
 }
 
 // openCodeCheckoutsEnd is the shell the script's every end runs once
-// OpenCode's server has stopped: what a firing left out said, then the run
-// marked ended and its copies removed, as every checkouts runner ends, each
-// step whatever came of the other ([everyStep]); the clear before the next
-// run removes the rest ([OpenCode.artifactDirs]).
+// OpenCode's server has stopped: the run marked ended, its copies removed and
+// what a firing left out said ([checkoutHome.ended]); the clear before the
+// next run removes the rest ([OpenCode.artifactDirs]).
 func openCodeCheckoutsEnd(paths Paths) string {
 	h := OpenCode{}.checkoutHome(paths)
-	return everyStep(h.saySkipped(), h.restore())
+	return h.ended(h.restore())
 }

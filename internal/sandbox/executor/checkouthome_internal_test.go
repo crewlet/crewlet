@@ -345,7 +345,7 @@ func TestARunIsMarkedEndedOnlyOnceItsFiringsLetGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
-	cmd := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\n"+everyStep(h.restore(), h.saySkipped()))
+	cmd := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\n"+h.ended(h.restore()))
 	cmd.Stderr = &said
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -377,6 +377,41 @@ func TestARunIsMarkedEndedOnlyOnceItsFiringsLetGo(t *testing.T) {
 	}
 	if waited != nil || !strings.Contains(said.String(), "notehelper: LATE") {
 		t.Errorf("the end (%v) printed %q, want the line the running firing kept", waited, said.String())
+	}
+}
+
+// EVERY RUNNER'S SCRIPT SAYS WHAT ITS FIRINGS LEFT OUT LAST, once its restore
+// has waited for them ([checkoutHome.ended]): a log printed first misses the
+// line of a firing still running at the end, whichever harness runs it.
+//
+// Mutation: print a runner's log before its restore, and its case goes red.
+func TestEveryRunSaysWhatItsFiringsLeftOutOnceTheyEnded(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/home/user"}
+	const id, fresh = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b", "01a1ff62-fbda-7aa2-af57-6c0abeb8e50c"
+	for _, h := range Registered() {
+		// Antigravity CLI's firings keep no line for the run's end.
+		c, ok := h.(checkoutHolder)
+		if !ok || h.Name() == AntigravityCLIName {
+			continue
+		}
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			home := c.checkoutHome(p)
+			restore := home.restore()
+			if k, keeps := h.(homeKeeper); keeps {
+				restore = k.homeRestore(p)
+			}
+			said, last := home.saySkipped(), restore+"; } || r=1; { "+home.saySkipped()
+			req := sandbox.RunRequest{Brief: "x", Model: "m"}
+			for of, script := range map[string]string{"fresh": h.Script(req, h.Session(req), p, ""),
+				"continued": h.Script(req, Session{ID: id, Continues: true, Fresh: fresh}, p, "")} {
+				if n, after := strings.Count(script, said), strings.Count(script, last); n == 0 || n != after {
+					t.Errorf("the %s run's script says what its firings left out %d times, %d of them once they "+
+						"ended, want every one", of, n, after)
+				}
+			}
+		})
 	}
 }
 

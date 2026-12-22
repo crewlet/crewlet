@@ -24,7 +24,8 @@
 //
 // It needs a usable docker or podman. Where neither answers, [Require] skips
 // the case, and internal/skipgate declares each such skip as an environment
-// one: CI's runners have docker, so the cases run there.
+// one: CI's runners have docker, so the cases run there, and one that finds no
+// runtime on them fails.
 package imagetest
 
 import (
@@ -104,15 +105,27 @@ var runtimeName = sync.OnceValue(func() string {
 })
 
 // Require skips t where no container runtime answers, and answers the one that
-// does. A case that runs subtests calls it before them, so the skip is of the
-// case internal/skipgate declares, never of a subtest nothing declares.
+// does. On a GitHub runner it FAILS t instead: every one the suite runs on has
+// docker, and internal/skipgate lets an environment skip by without a word. A
+// case that runs subtests calls it before them, so the skip is of the case
+// internal/skipgate declares, never of a subtest nothing declares.
 func Require(t testing.TB) string {
 	t.Helper()
 	name := runtimeName()
 	if name == "" {
-		t.Skip("imagetest: needs a usable docker or podman")
+		missing(t, os.Getenv("GITHUB_ACTIONS") == "true")
 	}
 	return name
+}
+
+// missing ends t, which needs a runtime no command answered for: failed where
+// this machine owes it one, skipped elsewhere.
+func missing(t testing.TB, owed bool) {
+	t.Helper()
+	if owed {
+		t.Fatal("imagetest: needs a usable docker or podman, which every GitHub runner of the suite has")
+	}
+	t.Skip("imagetest: needs a usable docker or podman")
 }
 
 // SandboxImage is the image a case's container boxes run from, pinned as

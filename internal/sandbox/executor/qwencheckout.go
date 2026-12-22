@@ -47,12 +47,11 @@ func (QwenCode) checkoutHome(paths Paths) checkoutHome {
 var _ homeKeeper = QwenCode{}
 
 // homeRestore puts the home's own QWEN.md back and removes the checkouts'
-// copies ([checkoutHome.restore]), dropping a skip log no script printed, and
-// removes the debug log a run recorded ([qwenDebuggedGone]), run by the clear
-// before every run whichever harness it runs.
+// copies ([checkoutHome.restore]), and removes the debug log a run recorded
+// ([qwenDebuggedGone]), run by the clear before every run whichever harness it
+// runs.
 func (q QwenCode) homeRestore(p Paths) string {
-	h := q.checkoutHome(p)
-	return everyStep(h.restore(), h.dropSkipped(), qwenDebuggedGone(p))
+	return everyStep(q.checkoutHome(p).restore(), qwenDebuggedGone(p))
 }
 
 // writeQwenCheckouts writes what a Qwen Code run hands its checkouts with: the
@@ -92,14 +91,14 @@ func qwenCheckoutsEntry(paths Paths) map[string]any {
 // qwenCheckoutsGate is the part of a run's script that hands its checkouts'
 // instructions and skills before Qwen Code starts ([checkoutHome.gate], which
 // sets hk where the helper ran), the home's own put back however the script
-// ends, a teardown's signal included, after what the hook left out is said.
+// ends, a teardown's signal included, and what the hook left out said.
 // The run's helper first names the context files context.fileName settles
 // on, in the launch config and the home's list (qwen_helper.mjs `checkouts`),
 // its line where they are none going into the skip log
 // ([qwenBlankNamesSaid]).
 func qwenCheckoutsGate(paths Paths) string {
 	h := QwenCode{}.checkoutHome(paths)
-	return "qrestore() { " + h.saySkipped() + "; " + QwenCode{}.homeRestore(paths) + `; [ -z "${qd-}" ] || qrgone; }; trap qrestore EXIT` + "\n" +
+	return "qrestore() { " + h.ended(h.restore()) + `; [ -z "${qd-}" ] || qrgone; }; trap qrestore EXIT` + "\n" +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 143' TERM; trap 'end "$harness"; qrestore; trap - EXIT; exit 130' INT; ` +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 129' HUP` + "\n" +
 		"qn=$(" + h.listFrom + ") || exit 1\n" + h.gate() + qwenBlankNamesSaid(h)
