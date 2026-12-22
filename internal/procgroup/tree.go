@@ -104,10 +104,12 @@ type Word struct {
 // is found that was sent no SIGKILL yet, EndUntil goes on killing.
 //
 // WAIT ENDS IT ONLY BESIDE WHAT NO KILL CAN END, and the error names it: every
-// process left was sent SIGKILL and is still there, or refused it, and none was
-// found for wait that had not been. The first starts nothing more: a fork fails
-// in a process with a SIGKILL pending, which is why it is safe to leave. The
-// second is another user's, and may; staying would end it no sooner.
+// process left was sent SIGKILL and is still there, or refused it at each pass,
+// and none was found for wait that was not there before. The first starts
+// nothing more: a fork fails in a process with a SIGKILL pending, which is why
+// it is safe to leave. The second is another user's, and staying would end it no
+// sooner; it has a wait of its own first, since a child of sudo refuses until it
+// has become the user its command runs as.
 func EndUntil(ctx context.Context, list func() ([]Running, error), word Word, grace, wait time.Duration) error {
 	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, word: word}, grace, wait)
 }
@@ -170,8 +172,8 @@ type ending struct {
 	sent map[Running]bool
 	// killed is who was sent SIGKILL, nil, or refused it, with the refusal.
 	killed map[Running]error
-	// newest is when a process was last found that had not been sent SIGKILL and
-	// did not refuse it, one gone by the time it was sent included.
+	// newest is when a process was last found that no SIGKILL had been tried on,
+	// one gone by the time it was sent included, or took one it had refused.
 	newest time.Time
 	// left is whom the last listing named, and err why the last pass could not
 	// list or signal.
@@ -235,7 +237,7 @@ func (e *ending) tell(procs []Running, signals []os.Signal) bool {
 			e.sent[p] = true
 			err := e.send(p, sig)
 			refused := errors.Is(err, fs.ErrPermission)
-			if before, tried := e.killed[p]; !refused && (!tried || before != nil) {
+			if before, tried := e.killed[p]; !tried || before != nil && !refused {
 				e.newest = time.Now()
 			}
 			switch {

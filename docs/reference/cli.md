@@ -3351,7 +3351,7 @@ crewlet job-supervisor <grace> <command...>
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
 then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the
 command's own teardown at work. It exits once nothing is left, or once all that
-is left has been sent `SIGKILL` a whole grace ago or refuses it, which it says on
+is left was sent `SIGKILL`, or refused it, a whole grace ago, which it says on
 stderr. See
 [Local sandboxes](../concepts/code-sandbox.md#local-sandboxes).
 

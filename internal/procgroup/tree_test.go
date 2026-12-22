@@ -454,28 +454,30 @@ func TestAKillAsksTheFastListingFirst(t *testing.T) {
 }
 
 // WHAT NO KILL CAN END IS LEFT, AND NAMED, wait after the last process found
-// that had been sent none: one sent SIGKILL that the kernel does not take, and
-// one that refuses it, whatever it goes on starting. A chain beside the first
-// is no such process, so it is not left with it.
+// that was not there before: one sent SIGKILL that the kernel does not take, and
+// one that refuses it. A chain beside either is no such process, so it is not
+// left with it, whether its links are gone before their signal or refuse it.
 //
-// Mutation: count one gone before its signal as nothing new, and the chain is
-// left; hold a refusal for one still to be sent, and the second never ends.
+// Mutation: count one gone before its signal as nothing new, or one that
+// refuses it, and that chain is left; hold a refusal for one still to be sent,
+// and the second never ends.
 func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 	t.Parallel()
 	const wait = 2 * time.Second
 	stuck := Running{PID: 900, Start: "boot:9"}
 	refusal := fmt.Errorf("signalling: %w", syscall.EPERM)
 	for name, tc := range map[string]struct {
-		// refuses is stuck refusing the signal, and starts it starting a process
-		// that refuses it too, a new one to every listing.
-		refuses, starts bool
-		// chained is how long a chain runs beside stuck.
+		// refuses is stuck, and every link of a chain beside it, refusing the
+		// signal.
+		refuses bool
+		// chained is how long a chain runs beside stuck, a new link to every
+		// listing.
 		chained time.Duration
 	}{
-		"the kernel does not take it":              {},
-		"it refuses the signal":                    {refuses: true},
-		"it refuses, and starts another each time": {refuses: true, starts: true},
-		"a chain runs beside it for a while":       {chained: 5 * time.Second},
+		"the kernel does not take it":            {},
+		"it refuses the signal":                  {refuses: true},
+		"a chain runs beside it for a while":     {chained: 5 * time.Second},
+		"a chain that refuses it runs beside it": {refuses: true, chained: 5 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -484,14 +486,14 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 				err := end(t.Context(), ending{
 					list: func() ([]Running, error) {
 						listed := []Running{stuck}
-						if time.Since(c.began) < tc.chained {
+						switch chained := time.Since(c.began) < tc.chained; {
+						case chained && tc.refuses:
+							started++
+							listed = append(listed, Running{PID: started, Start: "boot:9"})
+						case chained:
 							return append(listed, c.listedLate()...), nil
 						}
 						time.Sleep(time.Millisecond)
-						if tc.starts {
-							started++
-							listed = append(listed, Running{PID: started, Start: "boot:9"})
-						}
 						return listed, nil
 					},
 					alive: func(r Running) (bool, error) { return r == stuck, nil },
