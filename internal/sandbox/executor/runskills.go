@@ -60,8 +60,8 @@ func (p Paths) HermesSkillHeld(name string) string { return p.WorkDir() + "/herm
 func (p Paths) MuseSkillHeld(name string) string { return p.WorkDir() + "/muse-skill-" + name }
 
 // RunSkillsStaged is the directory a launch writes its skills' texts in, a
-// file each under its listed name, to judge what stands in the home by before
-// it writes there ([writeRunSkills]).
+// file each under its listed name: what the home's is judged by, and what is
+// copied in its place ([holdRunSkills]).
 func (p Paths) RunSkillsStaged() string { return p.WorkDir() + "/run-skills" }
 
 // RunSkillsUnchanged lists, a listed name a line, the run's skills whose file
@@ -91,9 +91,9 @@ const skillNewGone = `sknew() { rm -f "$1/SKILL.md` + heldShared + skillMade + `
 
 // writeRunSkills writes each of skills as `<dir>/<name>/SKILL.md`, dir being a
 // skills directory of the home's and held where the run holds what stood
-// there. ALL ARE JUDGED BEFORE ANY IS WRITTEN: one another live run uses for
-// another text refuses the launch, no skill of it written and none held; one
-// it uses for the same text is joined, not written. The home's own at a name
+// there. EACH IS HELD AND WRITTEN IN ONE STEP ([holdRunSkills]): one another
+// live run uses for another text refuses the launch, every skill of it given up;
+// one it uses for the same text is joined, not written. The home's own at a name
 // is kept and put back ([releaseRunSkills]). What dead runs of other boxes left
 // in dir goes first, whatever the run is handed ([dropDeadSkills]).
 func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skills []runSkill, dir string,
@@ -129,20 +129,6 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 			strings.TrimPrefix(firstLine(res.Stderr, heldDetailLimit), "crewlet: "))
 	}
 	logHoldSaid(ctx, "skills", dir, res.Stderr)
-	stands := map[string]bool{}
-	for line := range strings.Lines(res.Stdout) {
-		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "="); ok {
-			stands[name] = true
-		}
-	}
-	for _, s := range skills {
-		if stands[s.name] {
-			continue
-		}
-		if err = box.WriteFile(ctx, dir+"/"+s.name+"/SKILL.md", s.file); err != nil {
-			return fmt.Errorf("executor: writing the run's skill %q: %w", s.name, err)
-		}
-	}
 	return nil
 }
 
@@ -175,9 +161,10 @@ func skillsWritable(ctx context.Context, box sandbox.Sandbox, skills []runSkill,
 	return nil
 }
 
-// holdRunSkills is the shell holding each of skills in dir, printing `=<name>`
-// for one that stands as the run would write it. An entry's fourth line is its
-// text's SHA-256, by which a launch is told from one that has not written yet.
+// holdRunSkills is the shell holding each of skills in dir and writing its staged
+// text there ([Paths.RunSkillsStaged]) under the hold's lock. An entry's fourth
+// line is its text's SHA-256: what an edit is told by ([skillWrote]), and a run
+// killed between its entry and its text.
 func holdRunSkills(skills []runSkill, dir string, held func(string) string, paths Paths) string {
 	q := shellword.Quote
 	words := make([]string, 0, 2*len(skills))
@@ -190,6 +177,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
 		alone: skillUnheld,
 		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,
+		text:  `"$sks/$skn"`,
 	})
 	return strings.NewReplacer("HOLD", hold, "WORDS", shellQuoteAll(words), "DIR", q(dir), "HELD", q(held("")),
 		"STAGED", q(paths.RunSkillsStaged()), "MADE", heldShared+skillMade, "INSIDE", heldShared+skillIn,
@@ -200,7 +188,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 			`: > "$skm/SKILL.mdINSIDE$ski" && { [ -d "$skd" ] || mv "$skm" "$skd"; }; ` +
 			`sknew "$skm"; sknew "$skd/${skm##*/}"; }; : > "$sklINSIDE$ski"; } 2> /dev/null; do ` +
 			`[ -n "$skt" ] || { UNHELD; }; skt=${skt#.}; done; HOLD; skr=$?; rm -f "$sklINSIDE$ski"; ` +
-			`if [ "$skr" != 0 ]; then GONE; exit "$skr"; fi; if hsame "$skl" "$sks/$skn"; then printf '=%s\n' "$skn"; fi; done )`)
+			`if [ "$skr" != 0 ]; then GONE; exit "$skr"; fi; done )`)
 }
 
 // sameFile is the shell function `hsame A B`, whether two files hold the same
@@ -229,24 +217,16 @@ func skillDirGone() string {
 		`rmdir "${skl%/*}" 2> /dev/null || { set -- "$skk"*; [ ! -e "$1" ] || : > "$skkMADE"; } 2> /dev/null || :; fi`)
 }
 
-// skillReadings is how many polls ([heldLockPoll]) a launch gives another
-// run's write of the same text to end: two seconds, for a small file on a
-// shared directory's network, within what a waiter gives the lock it holds
-// meanwhile ([heldLockBreak]).
-const skillReadings = 20
-
 // skillJudge is the shell a skill's hold runs under its lock where live holders
 // may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of
 // this box's own is an earlier run's, its records lost, and goes. Where another
 // remains, the launch joins only a text that is its own: every entry's, and the
-// file's too unless that is not written yet (absent, or the home's own as
-// held). A run writes its text past the lock, so a file caught half written is
-// read again, for [skillReadings] polls, before it refuses the launch.
-var skillJudge = `hjs() { [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k"; }; hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+// file's too unless that was never written (absent, or the home's own as held:
+// a run killed between its entry and its text, [heldWrite]).
+var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
 	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
 	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
-	`if [ -n "$hjo" ] && [ -z "$hjx" ]; then hjn=` + strings.Repeat(".", skillReadings) + `; ` +
-	`until hjs; do [ -n "$hjn" ] || { hjx=1; break; }; hjn=${hjn#.}; sleep ` + heldLockPoll + `; done; fi; ` +
+	`[ -z "$hjo" ] || [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k" || hjx=1; ` +
 	`if [ -n "$hjx" ]; then ` +
 	`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
 	`so this run was not started: launch it again once that run has ended, or ` + strconv.Itoa(heldLapseSeconds/60) +

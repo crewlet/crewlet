@@ -200,7 +200,7 @@ func heldReap() string {
 // ([skillJudge]), who can't wait for that. THE PRICE: a run whose machine slept
 // past the lease may lose its hold to another launch before its next touch. A
 // file that still reads as the launch wrote it was edited by nobody
-// ([skillWrote]): a launch writes past its hold, so one killed before its
+// ([skillWrote]): a launch writes it after its entry, so one killed before its
 // script first touches the entry leaves the file newer.
 func heldLeaseReap() string {
 	return skillWrote + heldReapBy("", `[ "$t" -nt "$f" ] && ! hwrote "$f"`)
@@ -327,8 +327,20 @@ func holdHomeAt(live, held, box string) string {
 // ([holdHomeWith]): reap, which drops the dead holders' entries under the lock
 // ([heldReap], [heldLeaseReap]); judge, run once they are gone, which may exit
 // without holding; alone, where the file's directory takes no shared hold;
-// entry, printing the holder's entry.
-type holdTerms struct{ reap, judge, alone, entry string }
+// entry, printing the holder's entry; and text, a shell word naming the run's own
+// text, written in the file's place as the hold's last step ([heldWrite]), "" where
+// the launch writes it past the hold.
+type holdTerms struct{ reap, judge, alone, entry, text string }
+
+// heldWrite is the shell writing the text the shell word text names at the shell
+// word at, unless it reads so already ([sameFile]): staged at the shell word stage
+// beside it, with the mode of the file it replaces, then moved into place whole, so
+// nobody reads half of it. still is what must hold right before the move.
+func heldWrite(text, at, stage, still string) string {
+	return strings.NewReplacer("TEXT", text, "AT", at, "STAGE", stage, "STILL", still).Replace(
+		`{ hsame AT TEXT || { rm -f STAGE; cp TEXT STAGE && { [ ! -e AT ] || { hmode AT; [ -z "$hmo" ] || chmod "$hmo" STAGE; }; } && ` +
+			`( STILL ) && mv -f STAGE AT; } || { rm -f STAGE; echo "crewlet: $l was not written" >&2; exit 1; }; }`)
+}
 
 // holdHomeWith is [holdHomeAt] under terms, held a shell word and the box named
 // by the terms' entry.
@@ -339,14 +351,25 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 	// then holding the breaker's run's. Where the link fails under a lock still
 	// the hold's, the copy stands (an NFS client's link sent twice), or the
 	// directory takes no hard link and it is renamed into place.
+	// THE RUN'S TEXT GOES IN UNDER THE SAME LOCK, still the hold's: written past it,
+	// it could land once another hold had dropped this one and given the person's own
+	// back, and stand as theirs. In a link leading nowhere's place there is no hold to
+	// lose. One an earlier run's hold still stands at is refused: its text is in the
+	// file, and what it holds is the person's.
+	aside, stands, write := "exit", "exit 0", ""
+	if terms.text != "" {
+		aside = `[ "$?" = 0 ] || exit 1; ` + heldWrite(terms.text, `"$l"`, `"$l`+heldShared+`.lockn.$$"`, ":") + `; exit 0`
+		stands = `{ echo "crewlet: $l was not held: what an earlier run of this box held of it is still at $h" >&2; exit 1; }`
+		write = ` && ` + heldWrite(terms.text, `"$t"`, `"$k.lockn.$o"`, heldOurs("$l was not written"))
+	}
 	return strings.NewReplacer("NONE", heldNone, "LINK", heldLink, "PART", heldPart, "SHARED", heldShared,
 		"TOKEN", heldToken, "TARGETREC", heldTarget, "LOCK", heldLock("$l was not held"), "REAP", terms.reap,
 		"OURS", heldOurs("$l was not held"), "JUDGE", terms.judge, "ALONE", terms.alone, "ENTRY", terms.entry,
 		"RESTORE", sharedRestore(`"$l"`, ":"), "KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`),
 		"GONE", removeAny(`"$f"`), "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live, "HELD", held).Replace(
-		`( ` + heldCopy + heldBack + `l=LIVE; h=HELD; [ ! -e "$h" ] && [ ! -e "$hNONE" ] && [ ! -L "$hLINK" ] || exit 0; ` +
+		`( ` + heldCopy + heldBack + `l=LIVE; h=HELD; [ ! -e "$h" ] && [ ! -e "$hNONE" ] && [ ! -L "$hLINK" ] || ` + stands + `; ` +
 			`mkdir -p "$(dirname "$h")" || exit 1; ` +
-			`if [ -L "$l" ] && [ ! -e "$l" ]; then mv -f "$l" "$hLINK"; exit; fi; TARGET; ` +
+			`if [ -L "$l" ] && [ ! -e "$l" ]; then mv -f "$l" "$hLINK"; ` + aside + `; fi; TARGET; ` +
 			`o=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$o" ] || exit 1; k=$tSHARED; ` +
 			`if [ -z "$t" ] || [ ! -w "$(dirname "$t")" ] || ! { printf '' > "$k.lockn.$o"; } 2> /dev/null; then ` +
 			`ALONE; fi; rm -f "$k.lockn.$o"; LOCK; ` +
@@ -358,7 +381,7 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`hlx=$?; rm -f "$k.lockn.$o"; [ "$hlx" = 0 ]; ` +
 			`else ( set -C; : > "$kNONE" ) 2> /dev/null || { OURS; [ -e "$kNONE" ] || ` +
 			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && ENTRY > "$k.d/$o" && rm -f "$k.d/$hln" && ` +
-			`if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi )`)
+			`if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi` + write + ` )`)
 }
 
 // HeldRefresh names the process keeping a run's shared holds live

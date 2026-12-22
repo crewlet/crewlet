@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // skillBoxes is two direct boxes whose homes lead Muse Code's skills directory
@@ -31,40 +30,45 @@ func skillBoxes(t *testing.T) (string, []sandbox.Sandbox, []Paths) {
 	return shared, boxes, paths
 }
 
-// holdSkill holds name in box for text, as a launch does before it writes any,
-// and answers whether it need not write it, or why it was refused.
-func holdSkill(t *testing.T, box sandbox.Sandbox, p Paths, name, text string) (stands bool, refused string) {
+// stagedHold is the shell holding name in box for text and writing it, its text
+// staged, as a launch does.
+func stagedHold(t *testing.T, box sandbox.Sandbox, p Paths, name, text string) string {
 	t.Helper()
-	skills := []runSkill{{name: name, file: []byte(text)}}
-	if err := box.WriteFile(t.Context(), p.RunSkillsStaged()+"/"+name, skills[0].file); err != nil {
+	if err := box.WriteFile(t.Context(), p.RunSkillsStaged()+"/"+name, []byte(text)); err != nil {
 		t.Fatal(err)
 	}
-	res, err := sourced(t.Context(), box, p, holdRunSkills(skills, p.MuseSkills(), p.MuseSkillHeld, p))
+	return holdRunSkills([]runSkill{{name: name, file: []byte(text)}}, p.MuseSkills(), p.MuseSkillHeld, p)
+}
+
+// holdSkill runs [stagedHold], and answers why it was refused, "" where it held.
+func holdSkill(t *testing.T, box sandbox.Sandbox, p Paths, name, text string) string {
+	t.Helper()
+	res, err := sourced(t.Context(), box, p, stagedHold(t, box, p, name, text))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.ExitCode != 0 {
-		return false, res.Stderr
+		return res.Stderr
 	}
-	return strings.TrimSpace(res.Stdout) == "="+name, ""
+	return ""
 }
 
 // A SKILL IS JUDGED BY EVERY RUN THAT USES IT, whatever stands in the file yet.
-// Beside a run that holds the name and has written nothing, a launch with
-// another text is refused and one with the same text is told to write it. Once
-// the file stands, one with the same text is told it need not; and where the
-// using run has changed the file since, one with the text it was written from
-// is refused, the file being another run's to keep.
+// Beside a run that holds the name and was killed before it wrote, a launch with
+// another text is refused and one with the same text writes it. Once the file
+// stands, one with the same text leaves it as it is; and where the using run has
+// changed the file since, one with the text it was written from is refused, the
+// file being another run's to keep.
 //
 // Mutations, each red: judge by the file alone; judge by the entries alone;
-// say no skill stands.
+// write whatever stands.
 func TestASkillIsJudgedByEveryRunThatUsesIt(t *testing.T) {
 	t.Parallel()
 	const name, text, other = "crewlet:deploy", "deploy\n", "release\n"
 	shared, boxes, paths := skillBoxes(t)
 	file := filepath.Join(shared, name, "SKILL.md")
-	if stands, refused := holdSkill(t, boxes[0], paths[0], name, text); stands || refused != "" {
-		t.Fatalf("the first hold answered %v, %q, want a skill to write", stands, refused)
+	if refused := holdSkill(t, boxes[0], paths[0], name, text); refused != "" || readAt(file) != text {
+		t.Fatalf("the first hold was refused %q, the file reading %q", refused, readAt(file))
 	}
 	give := func() {
 		t.Helper()
@@ -73,26 +77,42 @@ func TestASkillIsJudgedByEveryRunThatUsesIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, refused := holdSkill(t, boxes[1], paths[1], name, other); !strings.Contains(refused, "is in use by another run") {
+	unwritten := func() {
+		t.Helper()
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unwritten()
+	if refused := holdSkill(t, boxes[1], paths[1], name, other); !strings.Contains(refused, "is in use by another run") {
 		t.Errorf("another text beside a run that has not written yet was not refused: %q", refused)
 	}
 	give()
-	if stands, refused := holdSkill(t, boxes[1], paths[1], name, text); stands || refused != "" {
-		t.Errorf("the same text beside a run that has not written yet answered %v, %q, want it to write", stands, refused)
+	if refused := holdSkill(t, boxes[1], paths[1], name, text); refused != "" || readAt(file) != text {
+		t.Errorf("the same text beside a run that has not written yet: refused %q, the file reading %q, want it written",
+			refused, readAt(file))
 	}
 	give()
-	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+	aged(t, file, time.Hour)
+	before, err := os.Stat(file)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if stands, refused := holdSkill(t, boxes[1], paths[1], name, text); !stands || refused != "" {
-		t.Errorf("the same text, written, answered %v, %q, want it standing", stands, refused)
+	refused := holdSkill(t, boxes[1], paths[1], name, text)
+	after, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused != "" || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the same text, written, was refused %q or written again, want it joined", refused)
 	}
 	give()
-	if err := os.WriteFile(file, []byte("the run's own edit\n"), 0o600); err != nil {
+	if err = os.WriteFile(file, []byte("the run's own edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, refused := holdSkill(t, boxes[1], paths[1], name, text); !strings.Contains(refused, "is in use by another run") {
-		t.Errorf("a file its run changed was not kept from another launch: %q", refused)
+	if refused = holdSkill(t, boxes[1], paths[1], name, text); !strings.Contains(refused, "is in use by another run") ||
+		readAt(file) != "the run's own edit\n" {
+		t.Errorf("a file its run changed was not kept from another launch: %q, reading %q", refused, readAt(file))
 	}
 }
 
@@ -106,7 +126,7 @@ func TestABoxWhoseSkillRecordsAreLostTakesItsSkillOver(t *testing.T) {
 	t.Parallel()
 	const name = "crewlet:deploy"
 	shared, boxes, paths := skillBoxes(t)
-	if _, refused := holdSkill(t, boxes[0], paths[0], name, "deploy\n"); refused != "" {
+	if refused := holdSkill(t, boxes[0], paths[0], name, "deploy\n"); refused != "" {
 		t.Fatal(refused)
 	}
 	records, err := filepath.Glob(paths[0].MuseSkillHeld(name) + "*")
@@ -118,8 +138,9 @@ func TestABoxWhoseSkillRecordsAreLostTakesItsSkillOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if stands, refused := holdSkill(t, boxes[0], paths[0], name, "release\n"); stands || refused != "" {
-		t.Errorf("the box's next launch answered %v, %q, want the skill its to write", stands, refused)
+	if refused := holdSkill(t, boxes[0], paths[0], name, "release\n"); refused != "" ||
+		readAt(filepath.Join(shared, name, "SKILL.md")) != "release\n" {
+		t.Errorf("the box's next launch was refused %q, want its skill written", refused)
 	}
 	entries, err := filepath.Glob(filepath.Join(shared, name, "SKILL.md"+heldShared+".d", "*"))
 	if err != nil || len(entries) != 1 {
@@ -128,12 +149,12 @@ func TestABoxWhoseSkillRecordsAreLostTakesItsSkillOver(t *testing.T) {
 }
 
 // A REFUSED LAUNCH LEAVES NOTHING OF ITS SKILLS, judged at the function itself
-// so no later put-back hides it: refused at its last skill, it has written
-// none, holds none and leaves no directory it made. However long the paths it
-// names, it says to its end what to do.
+// so no later put-back hides it: refused at its last skill, it has none written,
+// holds none and leaves no directory it made. However long the paths it names, it
+// says to its end what to do.
 //
-// Mutation: drop the release from a refused write, write each skill as it is
-// judged, or cut what is said at a readable line's bound.
+// Mutation: drop the release from a refused write, or cut what is said at a
+// readable line's bound.
 func TestARefusedLaunchLeavesNothingOfItsSkills(t *testing.T) {
 	t.Parallel()
 	shared, boxes, paths := skillBoxes(t)
@@ -341,13 +362,10 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 			putAt(t, file, own)
 			writeMuseSkill(t, boxes[0], paths[0], name, "deploy\n")
 			lapse(t, file+heldShared+".d/*")
-			p, next := paths[1], []runSkill{{name, []byte("release\n")}}
+			p := paths[1]
 			script := dropDeadSkills(p.MuseSkills())
 			if by == "a launch" {
-				if err := boxes[1].WriteFile(t.Context(), p.RunSkillsStaged()+"/"+name, next[0].file); err != nil {
-					t.Fatal(err)
-				}
-				script = holdRunSkills(next, p.MuseSkills(), p.MuseSkillHeld, p)
+				script = stagedHold(t, boxes[1], p, name, "release\n")
 			}
 			res, err := sourced(t.Context(), boxes[1], p,
 				`cat() { case $1 in *`+heldShared+`) return 1;; esac; command cat "$@"; }; `+script)
@@ -403,9 +421,7 @@ func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
 				putAt(t, filepath.Join(shared, name)+tc.persons, "a person's own\n")
 			}
 			before := treeOf(t, shared)
-			skills := []runSkill{{name, []byte("deploy\n")}}
-			res, err := sourced(t.Context(), boxes[0], paths[0],
-				tc.cut+holdRunSkills(skills, paths[0].MuseSkills(), paths[0].MuseSkillHeld, paths[0]))
+			res, err := sourced(t.Context(), boxes[0], paths[0], tc.cut+stagedHold(t, boxes[0], paths[0], name, "deploy\n"))
 			cut := treeOf(t, shared)
 			if err != nil || res.ExitCode != 9 || maps.Equal(cut, before) {
 				t.Fatalf("the premise: the cut launch ended %d (%v, %q) and left %v", res.ExitCode, err, res.Stderr, cut)
@@ -433,46 +449,93 @@ func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
 	}
 }
 
-// A SKILL CAUGHT HALF WRITTEN BY A RUN WITH THE SAME TEXT REFUSES NOBODY: a run
-// writes its text past the hold's lock, so a launch beside it with the same text
-// may read part of it. It reads again and joins once the text is whole. A file
-// that stays another text than its runs' own is still refused, and not written.
+// A RUN'S SKILL IS WRITTEN ONLY WHILE ITS HOLD STANDS, UNDER EVERY SHELL A BOX MAY
+// RUN: a launch that stands still as it writes, past its lease and its lock's,
+// while another box's look gives back what stood there, writes nothing once it goes
+// on. What the person had, or that there was none, stands, with nothing of the
+// launch's beside it for good; and a text on its way in is never seen in the file.
 //
-// Mutations, each red: judge by the first reading; join whatever is read last.
-func TestASkillCaughtHalfWrittenIsReadAgain(t *testing.T) {
+// Mutations, each red: write it past the hold; move it into place unasked whose
+// lock it is; copy it straight into the file.
+func TestARunsSkillIsWrittenOnlyWhileItsHoldStands(t *testing.T) {
 	t.Parallel()
-	const name, text, half = "crewlet:deploy", "deploy\n", "dep"
-	for title, ends := range map[string]bool{"the write ends": true, "a run changed the file": false} {
-		t.Run(title, func(t *testing.T) {
-			t.Parallel()
-			shared, boxes, paths := skillBoxes(t)
-			file, p := filepath.Join(shared, name, "SKILL.md"), paths[1]
-			writeMuseSkill(t, boxes[0], paths[0], name, text)
-			putAt(t, file, half)
-			if err := boxes[1].WriteFile(t.Context(), p.RunSkillsStaged()+"/"+name, []byte(text)); err != nil {
-				t.Fatal(err)
+	const name, text = "crewlet:deploy", "deploy\n"
+	q := shellword.Quote
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for had, own := range map[string]string{"one there": "a person's own\n", "none there": ""} {
+			for when, stall := range map[string]string{"before it is copied in": `stood; command cp "$@"; `,
+				"once it is": `command cp "$@"; stood; `} {
+				t.Run(had+"/"+when, func(t *testing.T) {
+					t.Parallel()
+					shared, boxes, paths := skillBoxes(t)
+					file, seen := filepath.Join(shared, name, "SKILL.md"), filepath.Join(t.TempDir(), "seen")
+					if own != "" {
+						putAt(t, file, own)
+					}
+					before := treeOf(t, shared)
+					look := filepath.Join(t.TempDir(), "look")
+					putAt(t, look, dropDeadSkills(paths[1].MuseSkills()))
+					// WHERE THE TEXT IS COPIED IN, the launch stands still: its entry and its
+					// lock lapse, and the other box looks.
+					still := `stood() { cat ` + q(file) + ` > ` + q(seen) + ` 2> /dev/null; ` +
+						`touch -t 200001010000 ` + q(file+heldShared) + `.d/* ` + q(file+heldShared+".lock") + `; sh ` + q(look) + `; }; ` +
+						`cp() { case $1 in ` + q(paths[0].RunSkillsStaged()) + `/*) ` + stall + `;; *) command cp "$@";; esac; }; `
+					code, _, said := saidUnder(t, argv, "", still+stagedHold(t, boxes[0], paths[0], name, text))
+					if code == 0 || !strings.Contains(said, "SKILL.md was not written") {
+						t.Errorf("the launch ended %d saying %q, want it refused, naming the skill", code, said)
+					}
+					if got := readAt(seen); got != own {
+						t.Errorf("as the text came in the file read %q, want %q", got, own)
+					}
+					for what, script := range map[string]string{
+						"its launch gave it up": releaseRunSkills(paths[0].MuseSkills(), paths[0].MuseSkillHeld, paths[0]),
+						"the next look":         dropDeadSkills(paths[1].MuseSkills())} {
+						if code, _, said = saidUnder(t, argv, "", script); code != 0 {
+							t.Errorf("%s: exit %d: %s", what, code, said)
+						}
+					}
+					if got := treeOf(t, shared); !maps.Equal(got, before) {
+						t.Errorf("past it the directory holds %v, want what it held: %v", got, before)
+					}
+				})
 			}
-			// The pause between two readings is where the other run's write ends.
-			pause := `sleep() { :; }; `
-			if ends {
-				pause = `sleep() { cp ` + shellword.Quote(p.RunSkillsStaged()+"/"+name) + ` ` + shellword.Quote(file) + `; }; `
-			}
-			res, err := sourced(t.Context(), boxes[1], p,
-				pause+holdRunSkills([]runSkill{{name, []byte(text)}}, p.MuseSkills(), p.MuseSkillHeld, p))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ends {
-				if res.ExitCode != 0 || readAt(file) != text {
-					t.Errorf("the launch ended %d, saying %q, with %q in the file, want it to join the whole text",
-						res.ExitCode, res.Stderr, readAt(file))
-				}
-				return
-			}
-			if res.ExitCode == 0 || !strings.Contains(res.Stderr, "is in use by another run with another text") || readAt(file) != half {
-				t.Errorf("the launch ended %d, saying %q, with %q in the file, want it refused and the file left",
-					res.ExitCode, res.Stderr, readAt(file))
-			}
-		})
-	}
+		}
+	})
+}
+
+// A LAUNCH WRITES ITS SKILL IN A DEAD LINK'S PLACE, AND NEVER OVER A HOLD OF ITS OWN
+// BOX'S THAT STILL STANDS: a SKILL.md that is a link leading nowhere is set aside, the
+// run's text a file of its own there, and comes back as it was; and where an earlier
+// run's could not be given back, the launch is refused, saying where it is held.
+//
+// Mutations, each red: set the link aside and write nothing; write through it; start
+// beside the hold that stands.
+func TestALaunchWritesItsSkillInADeadLinksPlace(t *testing.T) {
+	t.Parallel()
+	const name = "crewlet:deploy"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		shared, boxes, paths := skillBoxes(t)
+		box, p, file := boxes[0], paths[0], filepath.Join(shared, name, "SKILL.md")
+		if err := os.Mkdir(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		nowhere := filepath.Join(t.TempDir(), "gone")
+		linkTo(t, nowhere, file)
+		if code, _, said := saidUnder(t, argv, "", stagedHold(t, box, p, name, "deploy\n")); code != 0 || said != "" {
+			t.Fatalf("the launch ended %d saying %q", code, said)
+		}
+		if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || readAt(file) != "deploy\n" || readAt(nowhere) != "" {
+			t.Errorf("the skill reads %q (%v) and where its link led %q, want the run's own text in a file there", readAt(file), err, readAt(nowhere))
+		}
+		code, _, said := saidUnder(t, argv, "", stagedHold(t, box, p, name, "release\n"))
+		if code == 0 || !strings.Contains(said, "is still at "+p.MuseSkillHeld(name)) || readAt(file) != "deploy\n" {
+			t.Errorf("beside its box's own hold a launch ended %d saying %q, the skill reading %q, want it refused", code, said, readAt(file))
+		}
+		if code, _, said = saidUnder(t, argv, "", releaseRunSkills(p.MuseSkills(), p.MuseSkillHeld, p)); code != 0 {
+			t.Errorf("giving the skill up: exit %d: %s", code, said)
+		}
+		if at, err := os.Readlink(file); err != nil || at != nowhere {
+			t.Errorf("past the run the link leads to %q (%v), want %q", at, err, nowhere)
+		}
+	})
 }
