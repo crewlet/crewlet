@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // homeLoads is what a runner's harness loads of a box's home as its own
@@ -99,7 +98,7 @@ func (Codex) homeLoads(paths Paths) homeLoads {
 }
 
 func (Copilot) homeLoads(paths Paths) homeLoads {
-	return loadsOf(paths, copilotCheckouts(sandbox.RunRequest{}, paths), paths.CopilotHome())
+	return loadsOf(paths, copilotCheckouts(nil), paths.CopilotHome())
 }
 
 func (Grok) homeLoads(paths Paths) homeLoads {

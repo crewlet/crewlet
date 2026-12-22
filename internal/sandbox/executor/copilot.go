@@ -771,7 +771,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", err
 		}
 	}
-	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(req, paths), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

@@ -22,9 +22,9 @@ import (
 // .claude/skills and .copilot/skills, the first holding a name winning it
 // (row c1). Its nested firings hand skills alone: Copilot loads a cloned
 // checkout's instructions itself. The checkout the run starts in is read by
-// Copilot itself, and handed only what it leaves out ([copilotRepoConfig]).
-func copilotCheckouts(req sandbox.RunRequest, paths Paths) checkoutSpec {
-	return checkoutSpec{RepoConfig: copilotRepoConfig(req, paths), Instructions: []checkoutSlot{{Names: []string{".github/copilot-instructions.md"}},
+// Copilot itself, and handed only what it leaves out (rc, [copilotRepoConfig]).
+func copilotCheckouts(rc *checkoutRepoConfig) checkoutSpec {
+	return checkoutSpec{RepoConfig: rc, Instructions: []checkoutSlot{{Names: []string{".github/copilot-instructions.md"}},
 		{Names: []string{"AGENTS.md"}}, {Names: []string{"CLAUDE.md"}}, {Names: []string{".claude/CLAUDE.md"}},
 		{Names: []string{"GEMINI.md"}},
 		{Tree: &checkoutTree{Tree: ".claude/rules", Suffix: ".md", Form: checkoutFormCopilot, Scoped: &checkoutScope{
