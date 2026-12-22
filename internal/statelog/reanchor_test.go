@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -554,7 +555,7 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 			if want := (statelog.ReanchorPlan{
 				Generation: tc.in.Generation + 1 + tc.skip, Case: tc.want,
 				Cursor: tc.cursor, From: tc.in.Generation,
-			}); plan != want {
+			}); !reflect.DeepEqual(plan, want) {
 				t.Fatalf("PermitReanchor = %+v, want %+v — the plan is the case the "+
 					"status names", plan, want)
 			}

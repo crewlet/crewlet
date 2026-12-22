@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The typed payloads, one per (subject kind, op) that writes rows. Each is
