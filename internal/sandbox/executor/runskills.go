@@ -173,7 +173,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 		words = append(words, s.name, hex.EncodeToString(sum[:]))
 	}
 	hold := holdHomeWith(`"$skl"`, `"$skh"`, holdTerms{
-		reap:  heldLeaseReap(),
+		reap:  heldLeaseReapKept(),
 		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
 		alone: skillUnheld,
 		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,

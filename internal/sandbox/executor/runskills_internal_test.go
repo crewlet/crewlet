@@ -503,6 +503,62 @@ func TestARunsSkillIsWrittenOnlyWhileItsHoldStands(t *testing.T) {
 	})
 }
 
+// A PUT-BACK THAT HAD TO WAIT TELLS NO EDIT NOBODY MADE, UNDER EVERY SHELL A BOX
+// MAY RUN: a dead run's skill was closed to writes, so a look says to make it
+// writable and leaves it. Once the person did, the next look gives their own back
+// and says nothing; where they edited it too, it says so. Of two dead runs the one
+// last seen alive decides, so what the first of them wrote is no edit.
+//
+// Mutations, each red: mark the hold a dead run's by an entry of the look's own; by
+// the dead run's, touched; by whichever dead run's comes first.
+func TestAPutBackThatWaitedTellsNoEditNobodyMade(t *testing.T) {
+	t.Parallel()
+	const name, own = "crewlet:deploy", "a person's own\n"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for title, tc := range map[string]struct {
+			edit string // what the person wrote as they made it writable
+			two  bool   // a second dead run, seen alive past the first's own write
+		}{"made writable": {}, "made writable and edited": {edit: "an edit\n"}, "written by one of two dead runs": {two: true}} {
+			t.Run(title, func(t *testing.T) {
+				t.Parallel()
+				shared, boxes, paths := skillBoxes(t)
+				file := filepath.Join(shared, name, "SKILL.md")
+				putAt(t, file, own)
+				writeMuseSkill(t, boxes[0], paths[0], name, "deploy\n")
+				if tc.two {
+					writeMuseSkill(t, boxes[1], paths[1], name, "deploy\n")
+					putAt(t, file, "the first run's own\n")
+					aged(t, file, 2*time.Hour)
+				}
+				lapse(t, file+heldShared+".d/*")
+				if entries, _ := filepath.Glob(file + heldShared + ".d/*"); tc.two {
+					aged(t, entries[0], 3*time.Hour)
+				}
+				look := dropDeadSkills(paths[1].MuseSkills())
+				if err := os.Chmod(file, 0o400); err != nil {
+					t.Fatal(err)
+				}
+				if code, _, said := saidUnder(t, argv, "", look); code != 0 || !strings.Contains(said, "is read-only") {
+					t.Fatalf("the premise: the look at a skill closed to writes ended %d saying %q", code, said)
+				}
+				if err := os.Chmod(file, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if tc.edit != "" {
+					putAt(t, file, tc.edit)
+				}
+				code, _, said := saidUnder(t, argv, "", look)
+				if code != 0 || strings.Contains(said, "changed after the run") != (tc.edit != "") || tc.edit == "" && said != "" {
+					t.Errorf("the next look ended %d saying %q, want an edit told: %v", code, said, tc.edit != "")
+				}
+				if left, _ := filepath.Glob(file + heldShared + "*"); readAt(file) != own || len(left) != 0 {
+					t.Errorf("past it the skill reads %q beside %q, want the person's own alone", readAt(file), left)
+				}
+			})
+		}
+	})
+}
+
 // A LAUNCH WRITES ITS SKILL IN A DEAD LINK'S PLACE, AND NEVER OVER A HOLD OF ITS OWN
 // BOX'S THAT STILL STANDS: a SKILL.md that is a link leading nowhere is set aside, the
 // run's text a file of its own there, and comes back as it was; and where an earlier
