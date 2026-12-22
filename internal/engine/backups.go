@@ -17,18 +17,22 @@ import (
 // asks for a backup share, so one runs at a time ([backup.ErrBackupRunning]).
 func (e *Engine) Backups() *backup.Service { return e.backups }
 
-// startBackups builds the service, and starts the schedule on a node that backs
-// itself up ([config.Bootstrap.BacksUp]) and may publish: a capacity window
-// measures the logs with nothing moving, and a backup pins and announces.
-func (e *Engine) startBackups(ctx context.Context) error {
+// buildBackups makes the service, in every mode: a backup appends to no log, so
+// somebody may ask a node in a maintenance mode for one.
+func (e *Engine) buildBackups() error {
 	opts, err := e.backupOptions()
 	if err != nil {
 		return err
 	}
-	if e.backups, err = backup.New(opts); err != nil {
-		return err
-	}
-	if !e.boot.BacksUp() || !e.mode.Publishes() {
+	e.backups, err = backup.New(opts)
+	return err
+}
+
+// startBackupSchedule starts the schedule of a node that backs itself up
+// ([config.Bootstrap.BacksUp]). Never in a maintenance mode, whose window ends
+// with a stop that would wait for a copy the store cannot cut.
+func (e *Engine) startBackupSchedule(ctx context.Context) error {
+	if !e.boot.BacksUp() {
 		return nil
 	}
 	set, err := e.backupSchedule(time.Now)

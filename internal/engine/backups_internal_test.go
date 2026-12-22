@@ -69,10 +69,11 @@ func TestANodeNobodyConfiguredBacksItselfUp(t *testing.T) {
 }
 
 // ONLY A NODE THAT SHOULD RUNS A SCHEDULE: not one told not to, and not one in a
-// capacity window, whose logs nothing may move. Each still answers whoever asks
-// it for a backup.
+// maintenance mode, whose window ends with a stop that would wait for its copy.
+// Each still answers whoever asks it for a backup.
 //
-// Mutation: start one whatever the node's mode or its settings say.
+// Mutations: start one whatever the node's settings say, or before a maintenance
+// mode's boot returns; build the service only after it.
 func TestANodeToldNotToRunsNoSchedule(t *testing.T) {
 	t.Parallel()
 	for name, boot := range map[string]func(*testing.T) *Engine{
@@ -82,7 +83,7 @@ func TestANodeToldNotToRunsNoSchedule(t *testing.T) {
 				b.Backup.Enabled = &off
 			})
 		},
-		"in a capacity window": func(t *testing.T) *Engine {
+		"in a maintenance mode": func(t *testing.T) *Engine {
 			e, _ := aNodeInMode(t, statelog.ModeMaintenance)
 			return e
 		},

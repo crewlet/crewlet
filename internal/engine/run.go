@@ -2439,6 +2439,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// (withheld.go), which an unread record would answer 503 for the whole
 	// window. Its first answer is awaited below, beside the pauses'.
 	holdRead := e.startCompanyHold(ctx)
+	// And the backup service, for whoever asks this node for one.
+	if err = e.buildBackups(); err != nil {
+		return nil, fmt.Errorf("engine: backups: %w", err)
+	}
 
 	// Everything below this line publishes, and a maintenance-mode node starts
 	// none of it (duties, scheduler, change feeds, notifications, retention).
@@ -2531,8 +2535,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// run on every node at once.
 	e.startCoreDuties(ctx)
 	// And its own backups, of all of the above.
-	if err := e.startBackups(ctx); err != nil {
-		return nil, fmt.Errorf("engine: backups: %w", err)
+	if err := e.startBackupSchedule(ctx); err != nil {
+		return nil, fmt.Errorf("engine: backup schedule: %w", err)
 	}
 	// And the native half's (the vector domain's one writer) where native halves
 	// exist; an unconfigured node has none, and the apply bringing its first
