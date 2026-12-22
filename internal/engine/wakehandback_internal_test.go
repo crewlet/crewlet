@@ -832,8 +832,8 @@ func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 // it, which another turn wrote. But for a conversation read past the message: a
 // claim moves that mark itself, and a message it absorbs asks nothing.
 //
-// Mutation: look at the keys of unjoined deliveries alone, and every case is
-// taken.
+// Mutation: look at the keys of unjoined deliveries alone, and every case but
+// one its own turn worked is taken: that one guards the rule.
 func TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack(t *testing.T) {
 	t.Parallel()
 	for name, drop := range unjoinedDrops {
