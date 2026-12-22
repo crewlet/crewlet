@@ -1750,7 +1750,7 @@ func TestAFirstHoldWhoseLockWasBrokenMakesNoSharedCopy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := execOK(t.Context(), pathBox{Sandbox: boxes[0], bin: bin},
+			err := execOK(t.Context(), pathBox{homeBox: asHomeBox(boxes[0]), bin: bin},
 				holdHomeShell(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box), "holding")
 			if err == nil || !strings.Contains(err.Error(), "the lock was broken from under the hold") {
 				t.Errorf("the hold whose lock was broken answered %v, want it stopped saying so", err)
@@ -1806,13 +1806,13 @@ func TestARunWhoseTokenWasLostReleasesItsBoxsEntryAlone(t *testing.T) {
 
 // pathBox is a box whose commands run with bin first on their PATH.
 type pathBox struct {
-	sandbox.Sandbox
+	homeBox
 
 	bin string
 }
 
 func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	return b.Sandbox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+`:"$PATH"; `+cmd, opts)
+	return b.homeBox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+`:"$PATH"; `+cmd, opts)
 }
 
 // A HOLD THAT HELD LOGS WHAT IT KEPT AS LIVE: an entry whose time no stat
@@ -1834,7 +1834,7 @@ func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := s.paths[0].CopilotSettings()
-	if err := holdHome(t.Context(), pathBox{Sandbox: s.boxes[0], bin: bin}, live, s.paths[0].CopilotHeldSettings()); err != nil {
+	if err := holdHome(t.Context(), pathBox{homeBox: asHomeBox(s.boxes[0]), bin: bin}, live, s.paths[0].CopilotHeldSettings()); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(logs.lines("executor_home_hold_said"), "")
@@ -1948,7 +1948,7 @@ func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
 		bin := stand(t, "cat", "[ ! -e "+q(p.JobRefused())+" ] || echo '1 4242' > "+q(p.JobScript())+"\nexec REAL \"$@\"")
 		var ended []int
 		if err := (&Runner{harness: Copilot{}}).endBegun(t.Context(),
-			publishingBox{pathBox{boxes[0], bin}, &ended}, p); err != nil {
+			publishingBox{pathBox{asHomeBox(boxes[0]), bin}, &ended}, p); err != nil {
 			t.Fatal(err)
 		}
 		if len(ended) != 1 || ended[0] != 4242 {
@@ -1961,7 +1961,7 @@ func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
 		p := paths[0]
 		putAt(t, p.WorkDir()+"/any", "")
 		bin := stand(t, "mv", "REAL \"$@\" && : > "+q(p.JobRefused()))
-		res, err := pathBox{boxes[0], bin}.Exec(t.Context(), "trap 'echo put-back' EXIT\n"+
+		res, err := pathBox{asHomeBox(boxes[0]), bin}.Exec(t.Context(), "trap 'echo put-back' EXIT\n"+
 			endPrologue(p, sandbox.JobStopGrace)+"echo harness\n", sandbox.ExecOptions{})
 		if err != nil {
 			t.Fatal(err)
