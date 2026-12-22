@@ -1321,14 +1321,10 @@ def connects():
     """The chat platforms and listeners the run's gateway would connect, by Hermes's own loader under the run's
     settings, or none. Each is given with the settings it comes from: a file and its key, or a variable by its name and
     where it is set, NEVER A VALUE, which may be a token."""
-    from pathlib import Path
-    from agent.secret_scope import load_env_file
     from gateway.config import Platform, load_gateway_config
     from hermes_cli.env_loader import load_hermes_dotenv
     os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     home_dir = os.environ["HERMES_HOME"]
-    layers, box_dir = box_layers()
-    env_files = [str(d / ".env") for d in (box_dir, Path(home_dir)) if d is not None]  # the one Hermes loads last first
     load_hermes_dotenv(hermes_home=home_dir, load_external_secrets=False)
     given = dict(os.environ)
 
@@ -1347,6 +1343,14 @@ def connects():
         half = len(names) // 2
         return needed(name, names[:half], gone) + needed(name, names[half:], gone)
 
+    left = sorted(on())
+    if not left:
+        return "none"
+    from pathlib import Path
+    from agent.secret_scope import load_env_file
+    layers, box_dir = box_layers()
+    env_files = [str(d / ".env") for d in (box_dir, Path(home_dir)) if d is not None]  # the one Hermes loads last first
+
     def settings(name):
         for file, doc in layers:
             for path in (("platforms", name), ("gateway", "platforms", name), ("gateway", name), (name,)):
@@ -1358,8 +1362,8 @@ def connects():
         for var in needed(name, sorted(set(given) - set(NOT_A_SWITCH)), set()):
             yield "%s in %s" % (var, next((f for f in env_files if var in load_env_file(Path(f))), "the run's environment"))
 
-    said = ["%s (%s)" % (name, ", ".join(settings(name)) or "by no file or variable") for name in sorted(on())]
-    return "connects " + ", ".join(said).replace("\n", " ") if said else "none"
+    said = ["%s (%s)" % (name, ", ".join(settings(name)) or "by no file or variable") for name in left]
+    return "connects " + ", ".join(said).replace("\n", " ")
 
 
 def overlay(staged_path, managed_dir, hosts):
