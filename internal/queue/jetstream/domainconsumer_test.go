@@ -1447,17 +1447,15 @@ func TestAPullEndedAsAFailureReportsIt(t *testing.T) {
 
 // A PULL THAT FAILS HANDS BACK WHAT IT HELD, never to the fetch after it.
 //
-// The applier reads a failed fetch as the point after which the log may be
-// another history (a broker restored under a running node ends its pulls) and
-// gives back every record from before it; one the pull's buffer kept across
-// the failure would reach it as though delivered after. Staged with a record
-// buffered for a request outliving its fetch, the consumer recreated from the
-// start: the fetch reports the failure, and the next that the new consumer
-// counts from its own start, where a kept record would have been its answer.
+// The applier reads a failed fetch as the point after which the log may be another
+// history (a broker restored under a running node ends its pulls); a record the pull's
+// buffer kept would reach it as though delivered after. Staged with one buffered for a
+// request outliving its fetch, the consumer recreated from the start: the next fetch
+// fails too, at the new consumer's own count, where a kept record would be its answer.
 //
-// Mutations: leave what the failed fetch held for the next, and that hands
-// over the record from before; record no failure from a refusing status, and
-// the pull is never told.
+// Mutations: leave what the failed fetch held for the next, and that hands over the
+// record from before; record no failure from a refusing status, and the pull is never
+// told.
 func TestAFailedPullHandsBackWhatItHeld(t *testing.T) {
 	t.Parallel()
 	const stream = "CREWLET_HANDBACK_LOG"
