@@ -14,6 +14,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
@@ -95,6 +96,13 @@ type puller struct {
 	// fetch will run again, and a record the inbox still hands over is
 	// handed back rather than buffered.
 	released bool
+	// counting is a domain consumer's pull, whose every delivery is checked against
+	// the consumer's own count: arrived is that count at the newest one, or at the
+	// open. A step past it is a delivery that never reached this client
+	// ([jsapi.ErrDeliveryLost]), as a reconnect loses what was on the wire, which the
+	// broker sends again only once its ack window ends, behind everything newer.
+	counting bool
+	arrived  uint64
 	// owner hands back the records of an attachment's pull (mailbox.go): those
 	// past room while lent, every one once given back. Nil for a domain
 	// consumer's, whose buffer is bounded by its own fetches.
@@ -149,6 +157,18 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 		return nil, fmt.Errorf("jetstream: subscribe the pulls on %s: %w", consumer, err)
 	}
 	return p, nil
+}
+
+// countFrom has every delivery checked against the consumer's own count, from what info
+// says it had delivered: read before the pull's first request, so no delivery races it.
+// Once: a pull already counting goes on from its newest delivery.
+func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.counting || info == nil || p.sent > 0 {
+		return
+	}
+	p.counting, p.arrived = true, info.Delivered.Consumer
 }
 
 // close ends the standing inbox. What it had buffered is dropped with it,
@@ -276,6 +296,13 @@ func (p *puller) deliver(msg *nats.Msg) {
 		p.behind, p.counted = 0, unreadable == nil
 		if p.counted {
 			p.behind = meta.NumPending
+			if n := meta.Sequence.Consumer; p.counting {
+				if n > p.arrived+1 && p.failure == nil {
+					p.failure = fmt.Errorf("%w: %s counted delivery %d after %d",
+						jsapi.ErrDeliveryLost, p.key.consumer, n, p.arrived)
+				}
+				p.arrived = n
+			}
 		}
 		if len(p.requests) > 0 {
 			// A record names no request, and the server fills the

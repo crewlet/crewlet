@@ -6,10 +6,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -1684,7 +1686,7 @@ func TestAReaderPutBackHandsOverInLogOrder(t *testing.T) {
 		t.Fatal("a consumer nobody read was rebuilt where it stood")
 	}
 
-	held := fetchAll(t, cons, 3)
+	held := fetchUnacked(t, cons, 3)
 	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	if got, fetchErr := cons.Fetch(short, 10, 0, 20*time.Second); len(got) != 0 {
@@ -1714,5 +1716,67 @@ func TestAReaderPutBackHandsOverInLogOrder(t *testing.T) {
 	cons.Close()
 	if err := cons.ResumeAt(t.Context(), 1); !errors.Is(err, errHandleClosed) {
 		t.Fatalf("a closed handle was placed (%v)", err)
+	}
+}
+
+// A DELIVERY THAT NEVER ARRIVED FAILS THE FETCH, with nothing newer handed over: the
+// broker sends it again only once its ack window ends, and by then the reader of a log
+// with gaps would have passed it. Put back at its checkpoint, the reader has them all.
+//
+// Mutations: no count, and the fetch answers 2 and 3; the count from the open left out,
+// and a first delivery lost on a consumer that had delivered before is not noticed.
+func TestADeliveryThatNeverArrivedFailsTheFetch(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]int{"a fresh consumer's first": 0, "a later one": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openDomain(t, "CREWLET_LOST_LOG", "crewlet.lost.log")
+			cons, err := q.DomainConsumer(t.Context(), "CREWLET_LOST_LOG", "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			appendN(t, log, "crewlet.lost.log.task", before)
+			fetchAll(t, cons, before)
+			short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			if got, fetchErr := cons.Fetch(short, 10, 0, 20*time.Second); len(got) != 0 {
+				t.Fatalf("a drained log answered %d record(s) (%v)", len(got), fetchErr)
+			}
+			p, err := cons.standing()
+			if err != nil {
+				t.Fatalf("the standing pull: %v", err)
+			}
+
+			// THE FIRST OF THREE IS LOST on the way: this pull never hears of it.
+			var lost atomic.Bool
+			heard := p.sub
+			if p.sub, err = q.nc.Subscribe(p.inbox+".*", func(m *nats.Msg) {
+				if lost.CompareAndSwap(false, true) {
+					return
+				}
+				p.deliver(m)
+			}); err != nil {
+				t.Fatalf("listen in the pull's place: %v", err)
+			}
+			if err := heard.Unsubscribe(); err != nil {
+				t.Fatalf("end the pull's own subscription: %v", err)
+			}
+			appendN(t, log, "crewlet.lost.log.task", 3)
+			waitUntil(t, "the two after it to reach the pull's buffer", func() bool {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return len(p.buffered) == 2
+			})
+			if got, fetchErr := cons.Fetch(t.Context(), 10, 0, 0); !errors.Is(fetchErr, jsapi.ErrDeliveryLost) {
+				t.Fatalf("the fetch after a lost delivery answered %v and %v", seqsOf(got), fetchErr)
+			}
+			if err := cons.ResumeAt(t.Context(), uint64(before)); err != nil {
+				t.Fatalf("ResumeAt: %v", err)
+			}
+			want := []uint64{uint64(before) + 1, uint64(before) + 2, uint64(before) + 3}
+			if got := seqsOf(fetchAll(t, cons, 3)); !slices.Equal(got, want) {
+				t.Fatalf("a reader put back at %d was handed %v, want %v", before, got, want)
+			}
+		})
 	}
 }

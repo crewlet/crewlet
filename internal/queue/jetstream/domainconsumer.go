@@ -766,9 +766,11 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	}
 	// Ensured before a request is sent, so a handle a failed reset cleared is
 	// rebuilt before a request names a consumer the broker does not hold.
-	if _, err = c.consumerFor(ctx); err != nil {
+	cons, err := c.consumerFor(ctx)
+	if err != nil {
 		return nil, err
 	}
+	p.countFrom(cons.CachedInfo())
 	msgs, err := p.fetch(ctx, maxMessages, max(maxBytes, 0), wait)
 	switch {
 	case ctx.Err() != nil:
