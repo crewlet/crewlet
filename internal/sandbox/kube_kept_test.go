@@ -485,10 +485,12 @@ func TestALaunchLeavesAHomeItsTurnsLaterLaunchHas(t *testing.T) {
 }
 
 // A KEPT HOME GOES TO THE NEWEST LEASE'S LAUNCH OF ITS TURN, whichever comes
-// last: a node cut off from the fleet passes its own fence after its seat went
-// on. Its launch gets no claim the newer one has, ends no pod of it, not even
-// one yet to own the claim, and holds the claim against it no longer than the
-// newer one's next write.
+// last, as the kept record would let either take it. The older lease's gets no
+// claim the newer one has, ends no pod of it, not even one yet to own the claim,
+// and holds the claim against it no longer than the newer one's next write. A
+// lease counted from one again (its coordination store lost) is an older one
+// here: told the home is taken, its launch starts in a new box
+// ([sandbox.Coordinator]), and the home goes with the pod that has it.
 //
 // Mutation: judge a taker by who owned the claim when it read it, or end every
 // other pod whatever its lease, and a case goes red.
@@ -591,6 +593,31 @@ func TestAKeptHomeGoesToTheNewestLeasesLaunch(t *testing.T) {
 		taken(t, err)
 		if p, there := f.cluster.Pod(newerPod); !there || p.DeletionTimestamp != nil {
 			t.Error("the stale launch ended the newer launch's pod")
+		}
+	})
+	t.Run("its leases are counted from one again", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		before, after := f.homes(t, "f1eet/node-1"), f.homes(t, "f1eet/node-2")
+		_, record := keepOne(t, f, before)
+		if _, err := before.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+			t.Fatal(err)
+		}
+		claim := f.cluster.Claims()[0]
+		has, _, err := before.TakeBox(t.Context(), record, under(9))
+		if err != nil {
+			t.Fatalf("the take before the count was lost: %v", err)
+		}
+		_, _, err = after.TakeBox(t.Context(), record, under(1))
+		taken(t, err)
+		if got := len(f.cluster.Claims()); got != 1 {
+			t.Errorf("%d claims stand after the refused take, want the home's alone", got)
+		}
+		if err := after.Kill(t.Context(), has.ID()); err != nil {
+			t.Fatalf("ending the pod that has the home: %v", err)
+		}
+		if _, ok := f.cluster.Claim(claim); ok {
+			t.Error("the home stands with no pod and no turn that can take it")
 		}
 	})
 }

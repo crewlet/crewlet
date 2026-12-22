@@ -262,17 +262,36 @@ printf '%s\n' ` + homeWritable + `
 
 // Writable refuses p, a home file, where a write through its links would be
 // refused: a loop, a link into the engine's own directory, or what
-// [homeWritableScript] finds. A launch asks it of a home file before it holds
-// it, so a file it could never put back is refused with nothing held.
+// [homeWritableScript] finds. A launch asks it of a home file it writes
+// before it holds it, so one it could not write is refused with nothing held.
 func (h *HomeFiles) Writable(ctx context.Context, p string) error {
+	refused, _, err := h.judged(ctx, p)
+	return errors.Join(err, refused)
+}
+
+// Holdable is [HomeFiles.Writable] for a launch that may write nothing to p:
+// one closed to writes, by its mode or its directory, is no reason, since it
+// can be held and, unchanged, needs no putting back.
+func (h *HomeFiles) Holdable(ctx context.Context, p string) error {
+	refused, closed, err := h.judged(ctx, p)
+	if closed {
+		return nil
+	}
+	return errors.Join(err, refused)
+}
+
+// judged asks the box about a write to p, a home file, through its links: why
+// it would be refused, nil for not at all, and whether for being closed to
+// writes; err where that could not be told.
+func (h *HomeFiles) judged(ctx context.Context, p string) (refused error, closed bool, err error) {
 	rel, ok := h.linkable(p)
 	if !ok {
-		return nil
+		return nil, false, nil
 	}
 	target, err := h.resolve(ctx, p, rel, &PathRefusedError{Path: p, Refusal: PathDenied,
 		err: fmt.Errorf("sandbox: box %s could not tell where %s leads", h.ID(), p)}, true)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	at := target.at
 	if !target.beyond {
@@ -282,21 +301,21 @@ func (h *HomeFiles) Writable(ctx context.Context, p string) error {
 	defer cancel()
 	res, err := h.Exec(ctx, homeWritableScript, ExecOptions{Env: map[string]string{homeAskedVar: at}})
 	if err != nil {
-		return fmt.Errorf("sandbox: box %s could not tell whether %s can be written: %w", h.ID(), p, err)
+		return nil, false, fmt.Errorf("sandbox: box %s could not tell whether %s can be written: %w", h.ID(), p, err)
 	}
 	said := lastLine(res.Stdout)
 	word, dir, _ := strings.Cut(said, " ")
 	switch {
 	case res.ExitCode == 0 && said == homeWritable:
-		return nil
+		return nil, false, nil
 	case word == homeNotRegular:
-		return &NotRegularFileError{Path: at, Kind: "no regular file", Write: true}
+		return &NotRegularFileError{Path: at, Kind: "no regular file", Write: true}, false, nil
 	case word == homeNoWrite:
-		return readOnlyRefused(h.ID(), at)
+		return readOnlyRefused(h.ID(), at), true, nil
 	case word == homeDirClosed && dir != "":
-		return beyondUnwritable(h.ID(), at, dir)
+		return beyondUnwritable(h.ID(), at, dir), true, nil
 	}
-	return fmt.Errorf("sandbox: box %s could not tell whether %s can be written (exit %d): %s", h.ID(), p,
+	return nil, false, fmt.Errorf("sandbox: box %s could not tell whether %s can be written (exit %d): %s", h.ID(), p,
 		res.ExitCode, strings.TrimSpace(res.Stderr))
 }
 

@@ -416,8 +416,9 @@ func (k *KubeBoxes) ownClaim(ctx context.Context, claim *corev1.PersistentVolume
 
 // homeTaker is the launch taking a kept home: its turn, "" for a new home's, and
 // the epoch of the lease it runs under, 0 for none. BY THE LEASE, not by who
-// came last: a node cut off from the fleet passes its own fence after its seat
-// went on, and its launch would end the pod of the one that has the turn now.
+// came last: the kept record lets its turn take it a second time, and a node's
+// fence knows its own leases alone, so nothing else would order two launches of
+// one turn. No caller makes two today.
 type homeTaker struct {
 	turn  string
 	epoch int64

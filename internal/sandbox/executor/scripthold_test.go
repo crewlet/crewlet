@@ -53,9 +53,9 @@ var scriptHolders = []scriptHolder{
 	}, false},
 }
 
-// unholdable is each way a home file is one no put-back could write: what
-// makes the file at live so, work being the engine's directory, and why its
-// refusal says so.
+// unholdable is each way a home file is one no run can hold: what makes the
+// file at live so, work being the engine's directory, and why its refusal says
+// so.
 var unholdable = map[string]struct {
 	stand func(t *testing.T, live, work string)
 	why   string
@@ -70,23 +70,6 @@ var unholdable = map[string]struct {
 	"a directory": {why: "no regular file", stand: func(t *testing.T, live, _ string) {
 		plantFile(t, live+"/kept", "")
 	}},
-	"a read-only file": {why: "read-only", stand: func(t *testing.T, live, _ string) {
-		target := filepath.Join(t.TempDir(), "dotfiles.md")
-		plantFile(t, target, "the person's")
-		if err := os.Chmod(target, 0o444); err != nil {
-			t.Fatal(err)
-		}
-		linkAt(t, target, live)
-	}},
-	"a directory closed to writes": {why: "make the directory writable", stand: func(t *testing.T, live, _ string) {
-		target := filepath.Join(t.TempDir(), "closed", "dotfiles.md")
-		plantFile(t, target, "the person's")
-		if err := os.Chmod(filepath.Dir(target), 0o500); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(target), 0o700) })
-		linkAt(t, target, live)
-	}},
 }
 
 // linkAt makes at a link to target, its directory with it.
@@ -100,23 +83,18 @@ func linkAt(t *testing.T, target, at string) {
 	}
 }
 
-// A HOME INSTRUCTION FILE THAT COULD NOT BE PUT BACK FAILS THE LAUNCH THAT WOULD
-// HOLD IT, naming the file and why, before its script holds it: held, its
-// put-back would fail every later launch's clear in the home. Nothing of the
-// person's changes and nothing is held, so another harness's next launch in
-// that home runs.
+// A HOME INSTRUCTION FILE NO RUN CAN HOLD FAILS THE LAUNCH THAT WOULD, naming
+// the file and why, before its script holds it. Nothing of the person's changes
+// and nothing is held, so another harness's next launch in that home runs.
 //
 // Mutation: start a run without the check, or ask it of a harness's first
 // candidate alone, and a case goes red.
-func TestAHomeInstructionFileThatCannotGoBackFailsItsLaunchAlone(t *testing.T) {
+func TestAHomeInstructionFileNoRunCanHoldFailsItsLaunchAlone(t *testing.T) {
 	t.Parallel()
 	for _, r := range scriptHolders {
 		for kind, c := range unholdable {
 			if kind == "links that never end" && r.second {
 				continue // PASSED OVER, as no harness reads one
-			}
-			if kind == "a directory closed to writes" && os.Geteuid() == 0 {
-				continue // NO DIRECTORY IS CLOSED TO ROOT
 			}
 			t.Run(r.name+", "+kind, func(t *testing.T) {
 				t.Parallel()
@@ -148,18 +126,18 @@ func TestAHomeInstructionFileThatCannotGoBackFailsItsLaunchAlone(t *testing.T) {
 }
 
 // A CLAUDE CODE TOO OLD TO BE HANDED ITS CHECKOUTS HOLDS NO HOME FILE, so a
-// CLAUDE.md no put-back could write is no reason to refuse its run.
+// CLAUDE.md none could hold is no reason to refuse its run.
 //
 // Mutation: refuse whatever the box's release, and this goes red.
 func TestARunWhoseReleaseHoldsNoHomeFileIsNotRefusedForOne(t *testing.T) {
 	t.Parallel()
 	runner, box := claudeAt("2.1.309")(t)
 	live := filepath.Join(box.Home(), ".claude/CLAUDE.md")
-	unholdable["a read-only file"].stand(t, live, "")
+	unholdable["a directory"].stand(t, live, "")
 	if err := launched(t, runner, box); err != nil {
 		t.Fatalf("the launch: %v", err)
 	}
-	if got := hostFile(t, live); got != "the person's" {
-		t.Errorf("after the run the home's CLAUDE.md holds %q, want the person's own", got)
+	if _, err := os.Stat(live + "/kept"); err != nil {
+		t.Errorf("after the run what stood at the home's CLAUDE.md is gone (%v)", err)
 	}
 }

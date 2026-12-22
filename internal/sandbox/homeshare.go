@@ -64,9 +64,19 @@ func ReadHomeFile(ctx context.Context, box Sandbox, p string) ([]byte, error) {
 
 // HomeWritable is [HomeFiles.Writable] of p through box's home files.
 func HomeWritable(ctx context.Context, box Sandbox, p string) error {
+	return judgedHome(box, func(h *HomeFiles) error { return h.Writable(ctx, p) })
+}
+
+// HomeHoldable is [HomeFiles.Holdable] of p through box's home files.
+func HomeHoldable(ctx context.Context, box Sandbox, p string) error {
+	return judgedHome(box, func(h *HomeFiles) error { return h.Holdable(ctx, p) })
+}
+
+// judgedHome is judge's answer of box's home files, or why none reaches them.
+func judgedHome(box Sandbox, judge func(*HomeFiles) error) error {
 	switch h := ThroughHomeFiles(box).(type) {
 	case *HomeFiles:
-		return h.Writable(ctx, p)
+		return judge(h)
 	case unreachedHome:
 		return h.err
 	}
