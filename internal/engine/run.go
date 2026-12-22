@@ -2712,11 +2712,11 @@ func (e *Engine) Start(ctx context.Context) error {
 		<-cutDone
 	}
 	if unrecorded && ctx.Err() != nil {
-		// A stop, not a failure: it ended the wait for the store, and a node
-		// that never started has claimed nothing to give back.
 		log.InfoContext(ctx, "engine_start_stopped", "node", e.selfNode(), "error", err.Error(),
 			"detail", "stopped while recording this node's capture stamp version, before it "+
 				"claimed presence")
+		//nolint:nilerr // A stop, not a failure: it ended the wait for the store, and
+		// a node that never started has claimed nothing to give back.
 		return nil
 	}
 	if err != nil {
