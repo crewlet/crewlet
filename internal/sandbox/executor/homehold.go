@@ -334,22 +334,33 @@ func holdHomeShell(live, held, box string) string {
 		"; else printf n; fi"
 }
 
-// holdHome runs [holdHomeShell] in box, logging what a hold that held said
-// ([logHoldSaid]).
+// holdHome is [holdHomeBytes] for a file the launch leaves as it is and only
+// its harness may write: one closed to writes is held, and refused only where
+// it could never be held ([sandbox.HomeFiles.Holdable]).
 func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	_, err := holdHomeBytes(ctx, box, live, held)
+	if err := sandbox.HomeHoldable(ctx, box, live); err != nil {
+		return fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
+	}
+	_, err := holdJudged(ctx, box, live, held)
 	return err
 }
 
-// holdHomeBytes is [holdHome], answering the home's own bytes as held, nil
-// where it had none: read from the hold's own answer, never from the held
-// copy, a record a run could have left lost. A file whose write through its
-// links would be refused is refused first ([sandbox.HomeFiles.Writable]),
-// nothing held: the launch writes the run's own there next.
+// holdHomeBytes holds live and answers the home's own bytes as held, nil where
+// it had none ([holdJudged]). A file whose write through its links would be
+// refused is refused first ([sandbox.HomeFiles.Writable]), nothing held: the
+// launch writes the run's own there next.
 func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
 	if err := sandbox.HomeWritable(ctx, box, live); err != nil {
 		return nil, fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
 	}
+	return holdJudged(ctx, box, live, held)
+}
+
+// holdJudged runs [holdHomeShell] in box for a file judged already, answering
+// the home's own bytes, nil where it had none, from the hold's own answer,
+// never from the held copy, a record a run could have left lost; what a hold
+// that held said is logged ([logHoldSaid]).
+func holdJudged(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
 	res, err := box.Exec(ctx, holdHomeShell(live, held, box.ID()), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))

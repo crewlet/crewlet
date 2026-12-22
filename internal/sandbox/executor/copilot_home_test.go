@@ -489,3 +489,67 @@ func TestACopilotRunRunsThePinnedPackageAlone(t *testing.T) {
 		}
 	})
 }
+
+// A COPILOT RUN STARTS OVER SETTINGS CLOSED TO WRITES, which no launch writes:
+// the file is held, left as the person has it and let go of, run after run,
+// through the link they keep. Only a file Copilot applies none of, which the
+// launch must empty for the run, fails it, naming the file, with nothing held.
+//
+// Mutation: hold the settings as a file the launch writes
+// ([holdHomeBytes]), and the first case goes red.
+func TestACopilotRunStartsOverSettingsClosedToWrites(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	for name, c := range map[string]struct {
+		own    string
+		starts bool
+	}{
+		"applied":            {own: "{\"theme\":\"dark\"}\n", starts: true},
+		"none of it applied": {own: "{\"model\":5}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// THE RECORDING STAND-IN'S ANSWERS, its harness only saying it started.
+			answers, _, _ := strings.Cut(copilotLoadsStandIn, `s="$HOME/seen"`)
+			if !c.starts {
+				answers = strings.Replace(answers, `[ -z "$4" ]`, "false", 1)
+			}
+			runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": answers + ": > \"$HOME/.up\"\n"})
+			p := executor.PathsFor(box)
+			target := filepath.Join(t.TempDir(), "settings.json")
+			plantFile(t, target, c.own)
+			if err := os.Chmod(target, 0o444); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(p.CopilotHome(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, p.CopilotSettings()); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 2 {
+				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge})
+				switch {
+				case c.starts && err != nil:
+					t.Fatalf("launch %d: %v", i+1, err)
+				case c.starts:
+					awaitOver(t, runner, box, handle, time.Minute, "the stand-in exits at once, so the run is stuck")
+				case err == nil || !strings.Contains(err.Error(), p.CopilotSettings()):
+					t.Fatalf("launch %d answered %v, want it failed naming %s", i+1, err, p.CopilotSettings())
+				}
+				if _, err := os.Stat(filepath.Join(box.Home(), ".up")); (err == nil) != c.starts {
+					t.Errorf("launch %d: the harness had started: %v, want %v", i+1, err == nil, c.starts)
+				}
+				info, err := os.Stat(target)
+				if err != nil || info.Mode().Perm() != 0o444 || hostFile(t, target) != c.own {
+					t.Errorf("launch %d left the file %q (%v, %v), want it as it was", i+1, hostFile(t, target), info, err)
+				}
+				if left, _ := filepath.Glob(p.CopilotHeldSettings() + "*"); len(left) != 0 {
+					t.Errorf("launch %d left %v held", i+1, left)
+				}
+			}
+		})
+	}
+}
