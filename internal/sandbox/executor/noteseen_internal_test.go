@@ -45,7 +45,7 @@ func TestARecordDatesANoteBetweenItsStepAndTheReplyThatReadIt(t *testing.T) {
 		step, seen, reply time.Time
 	}{
 		QwenCodeName: {func() (time.Time, error) {
-			return one(qwenNotesHeld(ctx, bytes.NewReader(qwenChatFile(t, "chat-note.jsonl")),
+			return one(qwenNotesHeld(ctx, bytes.NewReader(recordedQwenChat(t, "chat-note.jsonl")),
 				qwenTakes("MARK-R6-START drained note MARK-R6-END"), nil, 0, qwenTestBound, nil))
 		}, at("2026-11-22T16:44:06.493Z"), at("2026-11-22T16:44:09.583Z"), at("2026-11-22T16:44:09.664Z")},
 		CodexName: {func() (time.Time, error) {
@@ -89,8 +89,8 @@ func TestARecordDatesANoteBetweenItsStepAndTheReplyThatReadIt(t *testing.T) {
 	}
 }
 
-// qwenChatFile is a 0.28.4 chat file of testdata.
-func qwenChatFile(t *testing.T, name string) []byte {
+// recordedQwenChat is a 0.28.4 chat file of testdata.
+func recordedQwenChat(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", name))
 	if err != nil {
