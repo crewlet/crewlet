@@ -461,18 +461,44 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 	c.mu.Unlock()
 }
 
+// HandBack hands back on handle's inbox the mail set aside under key though no
+// run's leaving freed it, for a caller that ended the wait itself
+// (internal/engine's intake), and answers how many. It lifts the hold
+// [Coordinator.HoldForAside] took as a run's leaving does: a list emptied any
+// other way would keep the inbox held until no run of the seat holds.
+func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, error) {
+	if c.hold == nil {
+		return 0, nil
+	}
+	n, err := c.hold.Readmit(ctx, handle, key, "")
+	if n > 0 {
+		c.mu.Lock()
+		delete(c.asideFull, handle)
+		c.mu.Unlock()
+		c.reconcileHold(ctx, handle)
+	}
+	return n, err
+}
+
 // HoldForAside holds handle's inbox for a delivery that would wait aside
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
 // the mail behind it waits on the broker in order, as at the cap, until a
 // readmit hands some back or no run of the seat holds
 // ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile.
-func (c *Coordinator) HoldForAside(ctx context.Context, handle string) {
+//
+// full says whether the inbox still keeps no more, asked under the lock a
+// readmit lets the hold go under: a run leaving between the caller's own look
+// and this one hands everything back, and a hold taken after it has nothing
+// left to end it. False is an inbox with room again, not held.
+func (c *Coordinator) HoldForAside(ctx context.Context, handle string, full func() bool) bool {
 	c.mu.Lock()
-	if c.runs[handle].holding > 0 {
+	still := full()
+	if still && c.runs[handle].holding > 0 {
 		c.asideFull[handle] = true
 	}
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
+	return still
 }
 
 // HeldBeside is how many of handle's runs other than turn's hold the seat or

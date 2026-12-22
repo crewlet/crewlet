@@ -53,7 +53,10 @@ func newBesideDispatcher(conds inbox.Conditions,
 		SetAside: func(_ context.Context, _ string, _ besideAnswer, evs []*events.Event) {
 			b.aside = append(b.aside, evs)
 		},
-		HoldAside:    func(context.Context, string) { b.holds++ },
+		HoldAside: func(_ context.Context, _ string, full func() bool) bool {
+			b.holds++
+			return full()
+		},
 		HoldSandbox:  func(context.Context, string) { b.sandboxHolds++ },
 		NoteDeferred: func(string) {},
 		Now:          time.Now,
@@ -86,13 +89,15 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 		return besideAnswer{Key: "chat:C1", Run: "run-1", Rule: ruleConversation}, nil
 	}
 	for name, tc := range map[string]struct {
-		conds   inbox.Conditions
-		beside  func(context.Context, []*events.Event) (besideAnswer, error)
-		room    int
-		outcome queue.Outcome
-		ran     int
-		aside   int
-		holds   int
+		conds  inbox.Conditions
+		beside func(context.Context, []*events.Event) (besideAnswer, error)
+		// room is how many more the inbox keeps aside, and again how many by the
+		// time it would be held for being full.
+		room, again int
+		outcome     queue.Outcome
+		ran         int
+		aside       int
+		holds       int
 	}{
 		"waiting on a run, it is set aside": {conds: free, beside: waits, room: queue.MaxAside,
 			outcome: queue.OutcomeAside, aside: 1},
@@ -106,11 +111,13 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 			outcome: queue.OutcomeDefer},
 		"past what the inbox keeps aside, the inbox is held": {conds: free, beside: waits, room: 0,
 			outcome: queue.OutcomeDefer, holds: 1},
+		"with room again by the time it would be held, it is set aside": {conds: free, beside: waits, room: 0,
+			again: 1, outcome: queue.OutcomeAside, aside: 1, holds: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := newBesideDispatcher(tc.conds, tc.beside)
-			ctx := queue.WithAsideRoom(t.Context(), tc.room)
+			ctx := queue.WithAsideRoom(t.Context(), func() int { return max(tc.room, tc.again*b.holds) })
 			got := b.Dispatch(ctx, "swe", []*events.Event{personsMessage("chat:C1")})
 			if got.Outcome != tc.outcome || b.ran != tc.ran || len(b.aside) != tc.aside || b.holds != tc.holds {
 				t.Fatalf("outcome %v, %d turns, %d aside, %d holds; want %v, %d, %d, %d",
@@ -155,6 +162,35 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 	})
 }
 
+// attachedHold is the engine's inbox hold taken for the attachment the inbox has,
+// in place of the one a seat's recovery tells its coordinator: no case here
+// recovers its seat, and a hold for no attachment is refused.
+type attachedHold struct{ seatHold }
+
+func (h attachedHold) attachment(ctx context.Context, handle string) (queue.Attachment, error) {
+	subject, group, err := h.inboxOf(handle)
+	if err != nil {
+		return 0, err
+	}
+	return h.engine.backends.Queue.Attachment(ctx, subject, group)
+}
+
+func (h attachedHold) Hold(ctx context.Context, handle string, _ queue.Attachment) error {
+	at, err := h.attachment(ctx, handle)
+	if err != nil {
+		return err
+	}
+	return h.seatHold.Hold(ctx, handle, at)
+}
+
+func (h attachedHold) Release(ctx context.Context, handle string, _ queue.Attachment) error {
+	at, err := h.attachment(ctx, handle)
+	if err != nil {
+		return err
+	}
+	return h.seatHold.Release(ctx, handle, at)
+}
+
 // besideRig is [newRouterRig]'s engine with a coordinator counting run-1 on
 // swe's seat, capped at two, whose inbox hold and readmits are the engine's own.
 func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
@@ -177,7 +213,7 @@ func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator)
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Pushes: noPushes{}, Audience: noAudience{}, Queue: r.q, Pending: r.store,
-		Manager: manager, Resume: &resumeSpy{}, Hold: seatHold{engine: r.e},
+		Manager: manager, Resume: &resumeSpy{}, Hold: attachedHold{seatHold{engine: r.e}},
 		SeatCap: func(string) int { return limit },
 	})
 	if err != nil {

@@ -26,8 +26,8 @@ import (
 // function of the handle (ADR-0013). Each names the attachment the hold is for:
 // Hold refuses an ended one with [queue.ErrAttachmentGone], and Release under
 // one lifts nothing. Readmit hands back the inbox's mail set aside under key,
-// freed by turn's run leaving [Holding], and answers how many
-// ([Coordinator.readmitFreed]).
+// freed by turn's run leaving [Holding] ([Coordinator.readmitFreed]), turn empty
+// where no run's leaving did ([Coordinator.HandBack]), and answers how many.
 type SeatHold interface {
 	Hold(ctx context.Context, handle string, inbox queue.Attachment) error
 	Release(ctx context.Context, handle string, inbox queue.Attachment) error

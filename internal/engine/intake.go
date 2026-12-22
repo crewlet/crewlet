@@ -393,11 +393,11 @@ func (e *Engine) noteIntake(ctx context.Context, handle string, ids, working []s
 // handBackIntakes hands back the mail that waits by the choice of handle's
 // seat, to be weighed again.
 func (e *Engine) handBackIntakes(ctx context.Context, handle, why string) {
-	subject, group, err := (seatHold{engine: e}).inboxOf(handle)
-	n := 0
-	if err == nil {
-		n, err = e.backends.Queue.Readmit(ctx, subject, group, sandbox.AnyRunKey)
+	rt := e.sandbox.Load()
+	if rt == nil {
+		return
 	}
+	n, err := rt.coordinator.HandBack(ctx, handle, sandbox.AnyRunKey)
 	if err != nil {
 		log.WarnContext(ctx, "seat_intake_hand_back_failed", "seat", handle, "error", err.Error(),
 			"detail", "it goes on waiting until one of the seat's runs stops working")

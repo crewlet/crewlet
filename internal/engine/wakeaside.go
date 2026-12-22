@@ -74,10 +74,11 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events.Event, at besideAnswer,
 	reason string) queue.Result {
 
-	if room, known := queue.AsideRoom(ctx); known && room < len(evs) {
-		if d.HoldAside != nil {
-			d.HoldAside(ctx, handle)
-		}
+	full := func() bool {
+		room, known := queue.AsideRoom(ctx)
+		return known && room < len(evs)
+	}
+	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
 		if d.NoteDeferred != nil {
 			d.NoteDeferred(handle)
 		}

@@ -127,10 +127,11 @@ type Dispatcher struct {
 	// store that could not say, which defers it rather than run beside a run
 	// that may be doing its work. SetAside is told one set aside, and
 	// HoldAside asks the coordinator to hold the inbox for one that would pass
-	// what the inbox keeps aside ([queue.AsideRoom]). Nil starts every one.
+	// what the inbox keeps aside ([queue.AsideRoom]), unless full says there is
+	// room again, which it answers false to. Nil starts every one.
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
-	HoldAside func(ctx context.Context, handle string)
+	HoldAside func(ctx context.Context, handle string, full func() bool) bool
 
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, the zero answer, or
