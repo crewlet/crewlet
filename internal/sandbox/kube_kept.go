@@ -92,18 +92,22 @@ const kubeClaimProvisionWait = 3 * time.Minute
 // selection: a twelfth of the wait.
 const kubeHomeLook = 15 * time.Second
 
-// kubeClaimOrphanAge is how long the sweep sees a claim unchanged with no
-// owner and no waiting record before deleting it: a live node leaves one so
-// for at most a take's write asked again for its wait ([KubeHomes.TakeRecords]),
-// its landing unanswered, its sibling's note, and the wait within which its pod
-// owns it ([KubeBoxes.asking]), 17 min in all, or a keep's disown,
-// then its pod's read and delete, its end's count ([kubeCountBudget]), a taken
-// home's note ([kubeTookBudget]) and the record's read and five reads and
-// writes (13 calls): at [kubeCallBudget] a call and DefaultRetry's 50 ms of
-// backoff, 7 min 27 s; a create's writes are fewer. The sweep passes every
-// [KubeMeterInterval], 80 times in the age, on the duty node's clock, so a new
-// duty node starts it over: later, which errs toward keeping.
-const kubeClaimOrphanAge = 20 * time.Minute
+// kubeClaimOrphanAge is how long the sweep sees a claim unchanged with no owner
+// and no waiting record before deleting it: 21 minutes, THE LONGEST A LIVE LAUNCH
+// LEAVES ONE SO, added up here so that a wait changed moves it, and one pass of
+// the sweep more. A keep leaves one so for less (its thirteen calls, its count
+// and its note). On the duty node's clock, so a new duty node starts it over:
+// later, which errs toward keeping.
+const kubeClaimOrphanAge = kubeClaimTakeWait + // a take's write, landed at once and asked again to its bound
+	kubeCallBudget + // the read of whose the claim is, then
+	kubeCallBudget + // the record's note that the home was taken
+	kubeClaimTakeWait + // the wait for a pod to own the claim ([KubeBoxes.asking])
+	kubeCountBudget + // that start's undo: its pod counted,
+	kubeUndoWait + // the claim looked at for that pod's hold on it,
+	kubeCallBudget + // and the pod deleted
+	kubeCallBudget + // the give-back ([KubeHomes.GiveBack]): the record's note, then
+	kubeUndoWait + // the claim's write
+	KubeMeterInterval
 
 // kubeKeepScanTimeout bounds a keep's scan of a home: the largest turn-end home
 // measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
