@@ -10,6 +10,14 @@
 // start lists the checkout it starts in only where the seat trusts it now, and
 // beside it, on a direct box alone, the person's own entries.
 //
+// A FILE NOT KNOWN TO BE THE BOX'S OWN IS EDITED, NEVER SET ([Decide], [Edit]):
+// a box's home may link its config.json, or the directory it stands in, to one
+// a person's Copilot and other boxes read too. There an entry outside the
+// workspace is somebody else's answer and stays as written, one at or below it
+// is the engine's as anywhere, and the one entry a start adds its run's end takes
+// out. An entry that stays may trust what the seat does not, so the run then
+// starts elsewhere, or not at all ([Decision]).
+//
 // EVERY OTHER BYTE IS KEPT, since the file holds the login too: Copilot's
 // leading `//` lines, and keys nothing here knows. A file Copilot could not
 // read whole is refused, never replaced.
@@ -42,10 +50,68 @@ const MaxBytes = 1 << 20
 // checkouts sit in; Start, the checkout it starts in, "" for none; Trusted,
 // whether the seat trusts Start's config as it stands; and Person, whether the
 // file is a person's own, a direct box's, so that what it lists outside the
-// workspace is their answer; in any other box it is an earlier run's.
+// workspace is their answer; in any other box it is an earlier run's. Shared is
+// a file not known to lie in the box's own home, whose entries outside the
+// workspace are somebody else's in every box.
 type Run struct {
-	Workspace, Start string
-	Trusted, Person  bool
+	Workspace, Start        string
+	Trusted, Person, Shared bool
+}
+
+// Decision is what a start makes of the listed folders ([Decide]): Folders, those
+// it leaves; Dropped, those it takes out; and, of a [Run.Shared] file alone, each
+// "" for none, Added, the one it puts in, which its run's end takes out; Untrusted,
+// an entry left that trusts Start where the seat does not, so the run starts in
+// the workspace; and Above, one that trusts the workspace itself in a box that is
+// no person's, so nothing there may hold what Copilot loads by it ([Refusal]).
+type Decision struct {
+	Folders, Dropped        []string
+	Added, Untrusted, Above string
+}
+
+// Decide is what r's start makes of listed: [Kept] of a file that is the box's
+// own. Of any other, an entry at or below the workspace goes, but one naming a
+// trusted Start, and every other stays, one that is no absolute path too, which
+// Copilot trusts nothing by (measured on 1.0.129). ON A DIRECT BOX AN ENTRY ABOVE
+// THE START IS THE PERSON'S ANSWER for it, so only one naming the folder a
+// linked start leads to, or one below that, counts as Untrusted there.
+func Decide(listed []string, r Run) Decision {
+	if !r.Shared {
+		return Decision{Folders: Kept(listed, r)}
+	}
+	var d Decision
+	for _, e := range listed {
+		names := r.Start != "" && r.Trusted && within(e, r.Start) && Trusts([]string{e}, r.Start)
+		if filepath.IsAbs(e) && within(e, r.Workspace) && !names {
+			d.Dropped = append(d.Dropped, e)
+			continue
+		}
+		d.Folders = append(d.Folders, e)
+		if !filepath.IsAbs(e) {
+			continue
+		}
+		if d.Above == "" && !r.Person && Trusts([]string{e}, r.Workspace) {
+			d.Above = e
+		}
+		if d.Untrusted == "" && r.Start != "" && !r.Trusted &&
+			(r.Person && within(e, r.Start) || !r.Person && Trusts([]string{e}, r.Start)) {
+			d.Untrusted = e
+		}
+	}
+	if r.Start != "" && r.Trusted && !Trusts(d.Folders, r.Start) {
+		d.Added = resolved(r.Start)
+		d.Folders = append(d.Folders, d.Added)
+	}
+	return d
+}
+
+// Refusal is why a run does not start whose config.json, at file, holds entry,
+// a [Decision.Above], while its workspace holds the config roots held, which
+// Copilot loads by it alone and no seat trusted.
+func Refusal(file, entry, workspace string, held []string) error {
+	return fmt.Errorf("%s trusts the folder %s, so Copilot would load the config that %s itself holds (%s), which no "+
+		"seat trusted: take that folder out of %s there, or remove that config from the workspace, and launch again",
+		file, entry, workspace, strings.Join(held, ", "), Key)
 }
 
 // Kept is listed as r's start leaves it: the person's entries that are not the
@@ -295,6 +361,102 @@ func Set(raw []byte, folders []string) ([]byte, bool, error) {
 		}
 	}
 	return append(out, body[at:]...), changed, nil
+}
+
+// Edit is raw with every entry drop names taken out and add ("" for none) put at
+// the end of the last list, every other byte as it stands, the order, spelling
+// and layout of the entries left among them; false where nothing changes. What
+// it added it takes out again byte for byte, but for a key that was not there.
+func Edit(raw []byte, drop []string, add string) ([]byte, bool, error) {
+	header := commentLines(raw)
+	body := raw[len(header):]
+	lists, err := listsOf(body)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(lists) == 0 {
+		if add == "" {
+			return raw, false, nil
+		}
+		return Set(raw, []string{add})
+	}
+	out, at := slices.Clone(header), 0
+	for i, l := range lists {
+		here := ""
+		if i == len(lists)-1 {
+			here = add
+		}
+		var value []byte
+		if value, err = edited(body[l.start:l.end], l.folders, drop, here); err != nil {
+			return nil, false, err
+		}
+		out = append(append(out, body[at:l.start]...), value...)
+		at = l.end
+	}
+	out = append(out, body[at:]...)
+	return out, !bytes.Equal(out, raw), nil
+}
+
+// edited is value, a list of folders as written, without the entries drop names
+// and with add after the last, set apart as the last is from the one before.
+func edited(value []byte, folders, drop []string, add string) ([]byte, error) {
+	for i := len(folders) - 1; i >= 0; i-- {
+		if !slices.Contains(drop, folders[i]) {
+			continue
+		}
+		at, err := spans(value)
+		if err != nil {
+			return nil, err
+		}
+		from, to := at[i][0], at[i][1]
+		switch {
+		case i+1 < len(at):
+			to = at[i+1][0]
+		case i > 0:
+			from = at[i-1][1]
+		}
+		value = slices.Concat(value[:from], value[to:])
+	}
+	if add == "" {
+		return value, nil
+	}
+	entry, err := json.Marshal(add)
+	if err != nil {
+		return nil, err
+	}
+	open := bytes.IndexByte(value, '[')
+	if open < 0 { // null
+		return slices.Concat([]byte("["), entry, []byte("]")), nil
+	}
+	at, err := spans(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(at) == 0 {
+		return slices.Concat(value[:open+1], entry, value[open+1:]), nil
+	}
+	last := at[len(at)-1]
+	before := value[:last[0]]
+	gap := before[len(bytes.TrimRight(before, " \t\r\n")):]
+	return slices.Concat(value[:last[1]], []byte(","), gap, entry, value[last[1]:]), nil
+}
+
+// spans is where each entry of value, a JSON list, starts and ends in it.
+func spans(value []byte) ([][2]int, error) {
+	dec := json.NewDecoder(bytes.NewReader(value))
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	var at [][2]int
+	for dec.More() {
+		var entry json.RawMessage
+		if err := dec.Decode(&entry); err != nil {
+			return nil, err
+		}
+		end := int(dec.InputOffset())
+		at = append(at, [2]int{end - len(entry), end})
+	}
+	return at, nil
 }
 
 // commentLines is raw's leading lines that open with `//`, each whole. A LONE

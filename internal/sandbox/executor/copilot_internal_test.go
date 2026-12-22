@@ -1398,12 +1398,13 @@ func (b noHelperBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOpti
 // each naming the file (and the key). A BOX WITH NO NOTE HELPER starts in no
 // checkout, so its engine leaves Copilot trusting no folder there, whatever a
 // link in one may lead to in the box, and on a direct box the person's alone,
-// through a link into the file it leads to.
+// through a link into the file it leads to. IN A FILE KEPT OUTSIDE THE HOME it takes
+// out the workspace's entries alone, and refuses one that trusts config the
+// workspace holds, but on a direct box.
 //
-// Mutations, each red: replace an unreadable file; judge another box's entries
-// by this host's files; leave the entries where no
-// helper sets them; put a file in a link's place; create a file through a link
-// leading nowhere.
+// Mutations, each red: replace an unreadable file; judge another box's entries by
+// this host's files; leave them there; put a file in a link's place; create one
+// through one leading nowhere; set a file outside the home; read its links on this host alone.
 func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 	if copilottrust.MaxBytes != hostbox.MaxCredentialBytes {
 		t.Errorf("a config.json is read to %d bytes, want a login file's bound, %d", copilottrust.MaxBytes, hostbox.MaxCredentialBytes)
@@ -1486,6 +1487,84 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 		}
 		if left, _ := filepath.Glob(path.Dir(target) + "/.crewlet-home-*"); len(left) > 0 {
 			t.Errorf("the write left its stage %v beside the file", left)
+		}
+	})
+	t.Run("no helper, a config kept outside the home", func(t *testing.T) {
+		box, paths, _ := linked(t, "")
+		if err := os.Remove(paths.CopilotConfig()); err != nil {
+			t.Fatal(err)
+		}
+		away := t.TempDir()
+		target := away + "/config.json"
+		if err := os.Symlink(target, paths.CopilotConfig()); err != nil {
+			t.Fatal(err)
+		}
+		work := sandbox.Workspace(paths.Home)
+		if err := os.MkdirAll(work+"/app", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(work+"/app", away+"/to-app"); err != nil {
+			t.Fatal(err)
+		}
+		const others = `{"a":1,"trustedFolders":["/srv/mine", "rel"`
+		plain, above := others+`]}`, others+`, "`+paths.Home+`"]}`
+		for _, tc := range []struct{ name, content, want, held string }{
+			{"entries of the workspace", others + `, "` + work + `/gone", "` + away + `/to-app"]}`, plain, ".mcp.json"},
+			{"none of the workspace", plain, plain, ".mcp.json"},
+			{"one above a workspace holding no config", above, above, ".github/workflows/ci.yml"},
+			{"one above a workspace holding config", above, above, ".github/hooks/h.json"},
+		} {
+			at := work + "/" + tc.held
+			if err := os.MkdirAll(path.Dir(at), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(at, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, placement := range []sandbox.Placement{sandbox.Container, sandbox.Direct} {
+				if err := os.WriteFile(target, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				before, err := os.Stat(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = write(t, noHelperBox{asHomeBox(box)}, paths, placement)
+				refused := placement == sandbox.Container && strings.Contains(tc.held, "hooks")
+				switch {
+				case !refused && err != nil:
+					t.Errorf("%s, in a %s box: %v", tc.name, placement, err)
+				case refused && (err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
+					!strings.Contains(err.Error(), "the folder "+paths.Home+",") || !strings.Contains(err.Error(), ".github/hooks")):
+					t.Errorf("%s, in a %s box: %v, want a refusal naming the file, the folder and the config", tc.name, placement, err)
+				}
+				if raw, _ := os.ReadFile(target); string(raw) != tc.want {
+					t.Errorf("%s, in a %s box: the linked file = %s, want %s", tc.name, placement, raw, tc.want)
+				}
+				if now, err := os.Stat(target); tc.content == tc.want && (err != nil || !now.ModTime().Equal(before.ModTime())) {
+					t.Errorf("%s, in a %s box: the linked file was written though nothing changes (%v)", tc.name, placement, err)
+				}
+			}
+			if err := os.Remove(at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// One the box may not write refuses the run where an entry has to go, and
+		// only there.
+		for content, refused := range map[string]bool{others + `, "` + work + `/app"]}`: true, plain: false} {
+			if err := os.Remove(target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte(content), 0o400); err != nil {
+				t.Fatal(err)
+			}
+			err := write(t, noHelperBox{asHomeBox(box)}, paths, sandbox.Container)
+			if (err != nil) != refused || refused && !strings.Contains(err.Error(), paths.CopilotConfig()) {
+				t.Errorf("a read-only file holding %s: %v, want it refused by name: %v", content, err, refused)
+			}
+			if raw, _ := os.ReadFile(target); string(raw) != content {
+				t.Errorf("a read-only file holding %s now holds %s", content, raw)
+			}
 		}
 	})
 	t.Run("a link leading nowhere", func(t *testing.T) {

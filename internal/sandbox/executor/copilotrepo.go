@@ -4,8 +4,11 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -47,7 +50,8 @@ const copilotRepoListMax = 4 << 10
 // in the folders Copilot trusts as each run starts (ADR-0215, [copilottrust.Kept]).
 func copilotRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 	rc := &checkoutRepoConfig{Harness: repoconfig.Copilot, RuleMax: copilotRepoListMax,
-		Trusts: &checkoutRepoTrusts{File: paths.CopilotConfig(), Person: req.Placement == sandbox.Direct}}
+		Trusts: &checkoutRepoTrusts{File: paths.CopilotConfig(), Person: req.Placement == sandbox.Direct,
+			Home: paths.Home, Added: paths.CopilotTrustAdded()}}
 	return rc.read(req.RepoConfig)
 }
 
@@ -72,6 +76,87 @@ func copilotConfigAstray(ctx context.Context, box sandbox.Sandbox, file string) 
 	if strings.TrimSpace(res.Stdout) == "astray" {
 		return fmt.Errorf("executor: %s is kept through a link that leads to no file: make the file it names, "+
 			"or remove the link, and launch again", file)
+	}
+	return nil
+}
+
+// copilotUntrust is the shell taking the folder a run's start added to a
+// config.json not the box's own out again, by its record ([Paths.CopilotTrustAdded]).
+// A CLEAR THAT CANNOT GOES ON, whatever harness it is for, the record kept: a file
+// a person broke is Copilot's alone, and its next start here takes the folder out
+// first, or refuses. One that a failed clear left without a helper waits for that
+// start too.
+func copilotUntrust(p Paths) string {
+	q := shellword.Quote
+	record, helper := q(p.CopilotTrustAdded()), q(p.CopilotNoteHelper())
+	return fmt.Sprintf(`if %[1]s; then %[2]s; elif [ -f %[3]s ] && [ -f %[4]s ]; then `+
+		`{ chmod 700 %[4]s && %[4]s -adapter copilot-untrust -config %[3]s < /dev/null; } || { [ -n "${chl-}" ] && `+
+		`echo "crewlet: "%[5]s" still trusts the folder a run added: the next GitHub Copilot run in this box takes it out" >&2; }; fi`,
+		lostFile(record), homeLost(record, sandbox.HomeLeftSettings, q(p.CopilotConfig())), record, helper, q(p.CopilotConfig()))
+}
+
+// copilotTrustUnhelped sets the folders Copilot trusts at a start no note helper
+// sets them for, from login, the file as just read, and listed, its folders: the
+// run starts in the workspace and trusts none. A file of the box's own keeps a
+// person's entries alone, whose links are read here, on a direct box, whose files
+// this process sees. IN ANY OTHER FILE only an entry at or below the workspace
+// goes, and the box's shell reads the links; one above it is refused as the note
+// helper refuses it ([copilottrust.Refusal]).
+func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths, login []byte, listed []string,
+	person bool) error {
+	work, file := sandbox.Workspace(paths.Home), paths.CopilotConfig()
+	q := shellword.Quote
+	var b strings.Builder
+	b.WriteString(homeInsideShell(paths.Home) + homeFileShell + "crocin " + q(file) + " && exit 0; printf 'shared\\0'\n" +
+		`crreal() { crr=$(cd -P -- "$1" 2> /dev/null && pwd -P && echo .) && crr=${crr%?.} || crr=$1; crr=${crr%/}; }` +
+		"\ncrreal " + q(work) + "; crw=$crr\n")
+	for i, e := range listed {
+		if path.IsAbs(e) {
+			fmt.Fprintf(&b, "crreal %s; case $crr/ in \"$crw\"/*) printf 'below%d\\0' ;; *) case $crw/ in \"$crr\"/*) printf 'above%d\\0' ;; esac ;; esac\n",
+				q(e), i, i)
+		}
+	}
+	for i, root := range repoconfig.Roots(repoconfig.Copilot) {
+		fmt.Fprintf(&b, "[ -z \"$(find %s ! -type d 2> /dev/null | head -n 1)\" ] || printf 'held%d\\0'\n", q(work+"/"+root), i)
+	}
+	res, err := box.Exec(ctx, b.String()+"exit 0", sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return fmt.Errorf("executor: reading which folders of %s lie in the workspace: %w", file, err)
+	}
+	said := strings.Split(res.Stdout, "\x00")
+	var config []byte
+	changed := false
+	if !slices.Contains(said, "shared") {
+		config, changed, err = copilottrust.Set(login, copilottrust.Kept(listed, copilottrust.Run{Workspace: work, Person: person}))
+	} else {
+		var drop, held []string
+		above := ""
+		for i, e := range listed {
+			switch {
+			case slices.Contains(said, fmt.Sprintf("below%d", i)), path.IsAbs(e) && strings.HasPrefix(path.Clean(e)+"/", work+"/"):
+				drop = append(drop, e)
+			case above == "" && slices.Contains(said, fmt.Sprintf("above%d", i)):
+				above = e
+			}
+		}
+		for i, root := range repoconfig.Roots(repoconfig.Copilot) {
+			if slices.Contains(said, fmt.Sprintf("held%d", i)) {
+				held = append(held, root)
+			}
+		}
+		if above != "" && len(held) > 0 && !person {
+			return fmt.Errorf("executor: %w", copilottrust.Refusal(file, above, work, held))
+		}
+		config, changed, err = copilottrust.Edit(login, drop, "")
+	}
+	if err == nil && changed {
+		err = box.WriteFile(ctx, file, config)
+	}
+	if err != nil {
+		return fmt.Errorf("executor: setting the folders Copilot trusts: %w", err)
 	}
 	return nil
 }

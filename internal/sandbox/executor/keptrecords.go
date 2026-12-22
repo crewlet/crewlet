@@ -31,7 +31,7 @@ func keptRecords(p Paths) []keptRecord {
 		// What a run added to the home, taken out by name ([homeKeeper]).
 		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
-		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.HermesInstalledSkills(),
+		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.HermesInstalledSkills(), p.CopilotTrustAdded(),
 		// The sessions the box holds, the database its last OpenCode run used,
 		// the login a harness keeps in a database of its own
 		// ([CredentialDocument]), and where each harness last kept its memory
