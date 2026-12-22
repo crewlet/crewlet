@@ -604,7 +604,7 @@ func TestAStoreOfSmallPagesPastItsRoomIsRefusedNamingIt(t *testing.T) {
 		}
 	}
 	err = rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
-	if says := fmt.Sprintf("the session store pages.db is not kept: %d bytes with its log, its copy", n); err == nil ||
+	if says := fmt.Sprintf("the store pages.db is not kept: %d bytes with its log, its copy", n); err == nil ||
 		!strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "its rebuild holds for them") {
 		t.Errorf("a store of %d bytes of 4 KiB rows at 512-byte pages rebuilt with %v, want refused past its "+
 			"room saying %q", n, err, says)
@@ -616,7 +616,7 @@ func TestAStoreOfSmallPagesPastItsRoomIsRefusedNamingIt(t *testing.T) {
 // a table named as the driver's own, the driver's sequence of a table with no
 // AUTOINCREMENT (the word only in a string and a comment), two values the
 // scrub made one in a unique column (under UNIQUE and under REPLACE), a log
-// without its store, a rollback journal, a store twice, no spool room, no
+// without its store, a hot rollback journal, a store twice, no spool room, no
 // rebuild room, and a take ended mid-rebuild; each a refusal saying why, its
 // files removed and both rooms given back.
 //
@@ -648,8 +648,8 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 			storeFixture(t, "collide-replace.store"))}, says: "collide"},
 		"a log without its store": {members: []tarMember{storeFile("x.db-wal", "frames")},
 			says: "write-ahead log without the store"},
-		"a rollback journal": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db-journal", "pages")},
-			says: "rollback journal"},
+		"a rollback journal": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db-journal",
+			hotJournalFile)}, says: "rollback journal"},
 		"a store twice": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db", agy)}, says: "twice"},
 		"no rebuild room": {members: []tarMember{storeFile("x.db", agy)}, rebuild: 1,
 			says: "rebuild: the test's room is full"},
@@ -669,6 +669,59 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 			!errors.Is(err, errRoomFull) || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: the scrub ended %v, want a refusal saying %q", name, err, c.says)
 		}
+	}
+}
+
+// hotJournalFile is a rollback journal whose header counts one page, as a write
+// that did not end leaves it; endedJournalFile the same one once its write has
+// ended under journal_mode=PERSIST, which zeroes the header and leaves the
+// pages.
+var (
+	hotJournalFile   = sqliteJournalMagic + "\x00\x00\x00\x01" + strings.Repeat("p", 512)
+	endedJournalFile = strings.Repeat("\x00", 28) + hotJournalFile[28:]
+)
+
+// ONLY A HOT JOURNAL REFUSES ITS STORE, by SQLite's own header: its magic and a
+// page count that is not zero, "until the end of the file" among them. A header
+// PERSIST zeroed, a count of zero, a file cut short of a header and one of
+// other bytes hold no page to play back. Mutations, each red: call every
+// journal hot; ignore the count; ignore the magic; read the count
+// little-endian.
+func TestOnlyAHotJournalRefusesItsStore(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		journal string
+		hot     bool
+	}{
+		"one page":                {hotJournalFile, true},
+		"pages to the file's end": {sqliteJournalMagic + "\xff\xff\xff\xff", true},
+		"ended under PERSIST":     {endedJournalFile, false},
+		"no page yet":             {sqliteJournalMagic + "\x00\x00\x00\x00" + strings.Repeat("p", 512), false},
+		"cut short":               {hotJournalFile[:10], false},
+		"empty":                   {"", false},
+		"other bytes":             {strings.Repeat("p", 512), false},
+	} {
+		if hot, err := hotJournal(strings.NewReader(c.journal)); err != nil || hot != c.hot {
+			t.Errorf("%s: a journal reads as hot %v (%v), want %v", name, hot, err, c.hot)
+		}
+	}
+	if _, err := hotJournal(failingReader{errRoomFull}); !errors.Is(err, errRoomFull) {
+		t.Errorf("a journal that could not be read answers %v, want the read's failure", err)
+	}
+}
+
+// A SESSION'S STORE IS KEPT WITHOUT A JOURNAL WHOSE WRITE ENDED: the archive
+// holds the store rebuilt and no journal. Mutation: refuse every journal, or
+// let one through.
+func TestASessionsStoreIsKeptWithoutItsEndedJournal(t *testing.T) {
+	t.Parallel()
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("x.db", storeFixture(t, "agy-1.5.30.store")),
+		storeFile("x.db-journal", endedJournalFile)}, []string{storeValue}, &storeRoom{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, held := kept["x.db"]; !held || len(kept) != 1 {
+		t.Errorf("the archive keeps %d members, the store among them %v; want the store alone", len(kept), held)
 	}
 }
 

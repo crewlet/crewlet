@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // HERMES'S SKILLS DIRECTORY HAS THREE OWNERS BESIDE THE SEAT: the skills
@@ -49,16 +50,18 @@ func hermesCuratorCarried() []string {
 // delivered skill's name is the take's to refuse ([memoryStore.shadowing]).
 // The curator's files are the seat's, an archived built-in too
 // ([hermesCuratorFiles]).
-func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool, error) {
-	theirs := map[string]bool{}
+func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool,
+	memoryEdited, error) {
+	theirs := map[string]hermesWrote{} // by name
 	root := paths.HermesHome()
 	manifest, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".bundled_manifest"))
 	if err != nil {
-		return nil, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
+		return nil, nil, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
 	}
 	for _, line := range strings.Split(strings.TrimPrefix(string(manifest), "\uFEFF"), "\n") {
-		if name, _, _ := strings.Cut(executorkeep.HermesStrip(line), ":"); executorkeep.HermesStrip(name) != "" {
-			theirs[executorkeep.HermesStrip(name)] = true
+		name, hash, _ := strings.Cut(executorkeep.HermesStrip(line), ":")
+		if name = executorkeep.HermesStrip(name); name != "" {
+			theirs[name] = hermesWrote{bundled: executorkeep.HermesStrip(hash)}
 		}
 	}
 	listed := read.listed()
@@ -72,18 +75,22 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 	}
 	lock, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".hub", "lock.json"))
 	if err != nil {
-		return nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
+		return nil, nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
 	}
 	var hub struct {
 		Installed map[string]struct {
 			InstallPath string `json:"install_path"`
+			ContentHash string `json:"content_hash"`
 		} `json:"installed"`
 	}
 	if json.Unmarshal(lock, &hub) == nil {
 		for name, e := range hub.Installed {
-			theirs[name] = true
+			under := []string{name}
 			if dir := path.Join(hermesSkillsDir, e.InstallPath); e.InstallPath != "" && names[dir] != "" {
-				theirs[names[dir]] = true
+				under = append(under, names[dir])
+			}
+			for _, n := range under {
+				theirs[n] = hermesWrote{bundled: theirs[n].bundled, hub: e.ContentHash}
 			}
 		}
 	}
@@ -93,11 +100,157 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 			slices.ContainsFunc(hermesCuratorFiles, func(f string) bool { return within(p, f) }) {
 			continue
 		}
-		if dir, ok := hermesSkillOf(p, names); !ok || theirs[names[dir]] {
+		dir, ok := hermesSkillOf(p, names)
+		if _, its := theirs[names[dir]]; !ok || its {
 			seeded[p] = true
 		}
 	}
-	return seeded, nil
+	return seeded, func(ctx context.Context, launched func(string) (bool, bool)) ([]string, error) {
+		return hermesEdited(ctx, box, path.Join(root, hermesSkillsDir), seeded, names, theirs, launched)
+	}, nil
+}
+
+// hermesWrote is the hash Hermes keeps of a skill as it wrote it, bundled in
+// its manifest and hub in its lock file, empty where it keeps none.
+type hermesWrote struct{ bundled, hub string }
+
+// hermesEdited implements [memoryEdited] for Hermes's own skills, which its
+// agent edits in place as it does the seat's (tools/skill_manager_tool.py at
+// v0.23.3, read). A skill holding a file the launch did not leave is one
+// Hermes synced or installed since, or one the run added to: it is told by the
+// hash Hermes keeps of it, and only by a rule of hashing shown to hold, one
+// that answers what Hermes kept of another skill in the box: under a later
+// release's rule every skill would read as changed, and hold the seat's
+// removals for good. Where none answers, the log names the release. In no
+// skill, Hermes writes a category's DESCRIPTION.md alone.
+func hermesEdited(ctx context.Context, box sandbox.Sandbox, skills string, seeded map[string]bool,
+	names map[string]string, theirs map[string]hermesWrote, launched func(string) (bool, bool)) ([]string, error) {
+	var out []string
+	skillDirs, added, said := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for p := range seeded {
+		dir, in := hermesSkillOf(p, names)
+		if in {
+			skillDirs[dir] = true
+		}
+		left, changed := launched(p)
+		switch {
+		case !in && !left && path.Base(p) != "DESCRIPTION.md":
+			out = append(out, p)
+		case in && changed:
+			said[dir] = true // the take names the file
+		case in && !left:
+			added[dir] = true
+		}
+	}
+	for _, kind := range []struct {
+		sum  hermesSum
+		kept func(hermesWrote) string
+	}{{hermesBundledSum, func(w hermesWrote) string { return w.bundled }},
+		{hermesHubSum, func(w hermesWrote) string { return w.hub }}} {
+		var dirs []string
+		untold := false // a skill no file of which says whether the run changed it
+		for dir := range skillDirs {
+			if kind.kept(theirs[names[dir]]) != "" {
+				dirs, untold = append(dirs, dir), untold || added[dir] && !said[dir]
+			}
+		}
+		if !untold {
+			continue
+		}
+		slices.Sort(dirs)
+		sums, err := hermesSums(ctx, box, skills, kind.sum, dirs)
+		if err != nil {
+			return nil, err
+		}
+		var differ []string
+		holds := false
+		for i, dir := range dirs {
+			switch {
+			case sums[i] == "": // not hashed
+			case kind.sum.answers(sums[i], kind.kept(theirs[names[dir]])):
+				holds, said[dir] = true, true
+			case added[dir] && !said[dir]:
+				differ = append(differ, dir)
+			}
+		}
+		if !holds {
+			release, silent, err := releaseIn(ctx, box, Hermes{}, Hermes{})
+			if err != nil {
+				silent = err.Error()
+			}
+			log.WarnContext(ctx, "hermes_skill_hash_unmatched", "release", release, "release_unread", silent,
+				"hash", kind.sum.tool, "skills", len(dirs), "detail", "no skill of Hermes's own hashes to what Hermes "+
+					"kept of it, so text this run moved into one is not told")
+			continue
+		}
+		out = append(out, differ...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// hermesSum is one of Hermes's two hashes of a skill's directory: over each
+// file, its path in the directory, then end, then its bytes. A bundled one's is
+// MD5, the files in order of their paths' names (tools/skills_sync.py, dir_hash);
+// a hub's the first 16 digits of SHA-256, in order of the paths
+// (tools/skills_guard.py, _content_digest; both at v0.23.3, read).
+type hermesSum struct{ tool, end, order string }
+
+var (
+	hermesBundledSum = hermesSum{tool: "md5", order: `tr / '\001' | sort | tr '\001' /`}
+	hermesHubSum     = hermesSum{tool: "sha256", end: `\000`, order: "sort"}
+)
+
+// answers reports whether kept is Hermes's hash of the directory sum is of.
+func (h hermesSum) answers(sum, kept string) bool {
+	if short, ok := strings.CutPrefix(kept, "sha256:"); ok && h == hermesHubSum {
+		return len(short) >= 16 && strings.HasPrefix(sum, short)
+	}
+	return sum == kept
+}
+
+// hermesSumsAtOnce is how many directories one command hashes, each path at its
+// longest well within [memoryCommandBytes].
+const hermesSumsAtOnce = 128
+
+// hermesSumsCommand prints h of each of dirs, a line each, empty for one the
+// box cannot hash. Python's caches stay out, as Hermes leaves them out: a
+// script of the skill that ran wrote them.
+func hermesSumsCommand(h hermesSum, dirs []string) string {
+	cmd := `export LC_ALL=C; for d in`
+	for _, d := range dirs {
+		cmd += " " + shellword.Quote(d)
+	}
+	return cmd + `; do ( cd -- "$d" 2> /dev/null || exit 0; ` +
+		`find . -type d \( -name __pycache__ -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache \) -prune ` +
+		`-o \( -type f -o -type l \) -print 2> /dev/null | sed 's|^\./||' | ` + h.order + ` | ` +
+		`while IFS= read -r f; do [ -f "$f" ] || continue; ` +
+		`case $f in *.py[co]) if [ -f "${f%.*}.py" ]; then continue; fi ;; esac; ` +
+		`printf '%s` + h.end + `' "$f"; cat -- "$f" 2> /dev/null; done | ` +
+		`if command -v ` + h.tool + `sum > /dev/null 2>&1; then ` + h.tool + `sum; ` +
+		`elif command -v openssl > /dev/null 2>&1; then openssl ` + h.tool + ` -r; else cat > /dev/null; fi ) | ` +
+		`{ s=; read -r s _; echo "$s"; }; done`
+}
+
+// hermesSums is h of each of dirs, under root, empty for one not hashed.
+func hermesSums(ctx context.Context, box sandbox.Sandbox, root string, h hermesSum, dirs []string) ([]string, error) {
+	sums := make([]string, 0, len(dirs))
+	for some := range slices.Chunk(dirs, hermesSumsAtOnce) {
+		at := make([]string, len(some))
+		for i, d := range some {
+			at[i] = path.Join(root, strings.TrimPrefix(d, hermesSkillsDir+"/"))
+		}
+		res, err := box.Exec(ctx, hermesSumsCommand(h, at), sandbox.ExecOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("executor: hashing Hermes's own skills: %w", err)
+		}
+		said := strings.Split(strings.TrimSuffix(res.Stdout, "\n"), "\n")
+		if res.ExitCode != 0 || len(said) != len(some) {
+			said = make([]string, len(some))
+		}
+		sums = append(sums, said...)
+	}
+	return sums, nil
 }
 
 // hermesSkillOf is the deepest skill directory of names holding p, and false

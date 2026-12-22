@@ -226,10 +226,9 @@
 //
 // # Launching a run
 //
-// The row is written and the box attached BEFORE the job starts: a crash then
-// leaves a box its row or its own record names, never an unnamed one. A launch
-// failing once its row may be written ends that job ([UnopenedLaunchError]): a
-// row left launching is polled and claimed by nothing.
+// The row is written and the box attached BEFORE the job starts, so no crash
+// leaves a box unnamed. A launch failing once its row may be written ends that
+// job ([UnopenedLaunchError]): a row left launching is claimed by nothing.
 //
 // # The seat is held from the row, not from the announcement
 //
@@ -255,9 +254,9 @@
 //
 // # A node's collections
 //
-// A read of a run's box made on this node holds one of its turns for the read
-// alone ([Coordinator.collectionSlot]), since the gate does not admit them all:
-// a completion ended at its deadline and an ending start no turn.
+// A read of a box on this node holds one of its turns for itself
+// ([Coordinator.collectionSlot]): the gate admits no completion ended at its
+// deadline and no ending.
 //
 // # Box host failures
 //
@@ -267,8 +266,9 @@
 //
 // # Box read budget
 //
-// [BoxReadBudget] allows for all the read may do on the host: a slow host must
-// not be taken for a stopped one.
+// [BoxReadBudget] allows for all the read may do: a slow host is not a stopped
+// one. The harness's memory is taken BEFORE the session, whose slow take left it
+// no time, and never from the session's ([Coordinator.memoryContext]).
 //
 // # Collection failures
 //
