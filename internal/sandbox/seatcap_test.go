@@ -239,13 +239,13 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	}
 }
 
-// A FULL LIST HOLDS THE INBOX ONLY WHILE IT IS FULL, HOWEVER IT EMPTIES. One with
-// room again as it would be held is left open, and the seat handing back what
-// waits by its own choice ([Coordinator.HandBack]) lifts the hold as a run's
-// leaving does; one that hands nothing back leaves it.
+// A FULL LIST HOLDS THE INBOX ONLY WHILE IT IS FULL. One with room again as it would
+// be held is left open, and a seat handing back what waits by its choice
+// ([Coordinator.HandBack]) lifts the hold, whether or not the list held any of it:
+// what found the list full may have waited by that choice.
 //
-// Mutation: hold without asking whether the list is still full, or hand back and
-// leave the hold, and the inbox stays held with nothing aside to lift it.
+// Mutation: hold without asking whether the list is still full, or lift the hold
+// only for what was handed back, and the inbox stays held for mail free to start.
 func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -264,11 +264,17 @@ func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
 	if !c.HoldForAside(ctx, "swe", func() bool { return true }) || !holds.holding("swe") {
 		t.Fatal("an inbox whose list is full was left open")
 	}
-	if n, err := c.HandBack(ctx, "swe", "chat:none"); n != 0 || err != nil || !holds.holding("swe") {
-		t.Fatalf("handing back nothing = %d, %v and lifted the hold of a full list", n, err)
-	}
 	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 2 || err != nil || holds.holding("swe") {
 		t.Fatalf("handing back what the seat put off = %d, %v, held %v; want both and an open inbox", n, err,
+			holds.holding("swe"))
+	}
+
+	holds.setAside("swe", "a", 2)
+	if !c.HoldForAside(ctx, "swe", func() bool { return true }) || !holds.holding("swe") {
+		t.Fatal("an inbox full of what waits on a run was left open")
+	}
+	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 0 || err != nil || holds.holding("swe") {
+		t.Fatalf("ending the seat's choice = %d, %v, held %v; want nothing handed back and an open inbox", n, err,
 			holds.holding("swe"))
 	}
 }
