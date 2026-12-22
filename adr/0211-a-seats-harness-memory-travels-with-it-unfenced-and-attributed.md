@@ -444,27 +444,29 @@ process the run left behind writes after the job's last read is not kept.
 
 A capture no data node could take when its job ended may be applied later, for
 up to the operation ledger's horizon. Its turn is over by then, which changes
-what may be written for it, so the request says when it was taken
-(`HarnessTurn.TakenAt`).
+what may be written for it, so the request says when it was filed to wait
+(`HarnessTurn.FiledAt`).
 
-- **It lands as if it had landed when it was taken.** What another turn or a
+- **It lands as if it had landed when it was filed.** What another turn or a
   person did to an entry after that stands, whether the turn rewrote or removed
   it, and its file is named `changed_meanwhile`. What was done before, or by a
-  capture taken before it, is judged in order, so of two that waited the later has
+  capture filed before it, is judged in order, so of two that waited the later has
   the last word, as it would have had. What only the turn changed lands, what it
   added included. It holds of every format merged by entry, not a list of them. A
   format that decides each entry itself (Qwen Code's memory metadata) decides
   these too, and of a file kept whole the first change applied stands, late or
   not.
-- **The set's rows say what each was last changed as of**: a late record's take
-  (`as_of`), any other's own broker instant, never lowered, and one instant a set
+- **The set's rows say what each was last changed as of**: a late record's
+  filing (`as_of`), any other's own broker instant, never lowered, and one instant a set
   for the files it lost. An entry is as of the turn that wrote it, and as of its
   file where it is gone or names none. So where somebody else touched the file
-  after the take, an entry that a capture ahead removed stands removed and is
-  named. A take's instant is its node's clock's: what was done within that
-  clock's error of a take may be judged on its other side.
+  after the filing, an entry that a capture ahead removed stands removed and is
+  named. The filing is timed by the broker, as every record it is judged against
+  is, never by the clock of the node that took the capture. The queue and the log
+  are two streams, whose leaders may be two members of a cluster: what was done
+  within the difference of their clocks may be judged on its other side.
 - **A file a newer index line names stands.** A late turn that removed a file
-  whose line another turn wrote after the take never saw that line, so the file
+  whose line another turn wrote after the filing never saw that line, so the file
   stays with it and is named `changed_meanwhile`.
 - **An entry with no name but its text is known by its place.** Hermes Agent's
   memories have no key a rewrite keeps, so a rewrite is one entry gone and
@@ -473,7 +475,7 @@ what may be written for it, so the request says when it was taken
   be that one reworded, so where nothing tells which is whose, all between them
   stands as stored, and all the file where the turn moved entries. It does not
   catch a turn that removes an entry and appends its rewording at the end. Such a
-  file is judged whole: in order unless it was changed after the take. An entry
+  file is judged whole: in order unless it was changed after the filing. An entry
   the turn only removed, reworded since, stands and its file is named.
 - **Text lost so holds the turn's removals**, as every change not kept does: the
   turn may have moved a note's text into the entry that did not land.

@@ -18,12 +18,12 @@ import (
 // late is ht as a capture that waited is applied, taken before anything the set
 // holds was changed.
 func late(ht executordomain.HarnessTurn) executordomain.HarnessTurn {
-	return takenAt(ht, time.Unix(1, 0).UTC())
+	return filedAt(ht, time.Unix(1, 0).UTC())
 }
 
-// takenAt is ht as a capture that waited since it was taken at.
-func takenAt(ht executordomain.HarnessTurn, at time.Time) executordomain.HarnessTurn {
-	ht.TakenAt = at
+// filedAt is ht as a capture that waited, filed at.
+func filedAt(ht executordomain.HarnessTurn, at time.Time) executordomain.HarnessTurn {
+	ht.FiledAt = at
 	return ht
 }
 

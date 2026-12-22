@@ -6,14 +6,14 @@ import (
 )
 
 // THE LATE RULE (ADR-0211): a capture that waited lands as if it had landed when
-// it was taken. What another turn or a person did to an entry after that stands,
+// it was filed to wait. What another turn or a person did to an entry after that stands,
 // since it was done to a set that held none of the capture; what was done before,
-// or by a capture taken before it, is judged in order. One rule an entry,
+// or by a capture filed before it, is judged in order. One rule an entry,
 // [ChangedMeanwhile] as a file kept whole has it; a format keyed by its text
 // needs its entries' places too ([TextKeyed]).
 
 // Since reports whether what is stored of the entry key names, its absence
-// included, was done after a late turn's capture was taken. NOT ASKED OF A
+// included, was done after a late turn's capture was filed. NOT ASKED OF A
 // [TextKeyed] FORMAT, whose rewritten entry has another key: there the caller
 // answers for the file, by merging it in order or not.
 type Since func(key string) bool

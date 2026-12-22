@@ -129,15 +129,15 @@ func TestTwoRunsFromOneBaseLandAlikeHoweverTheyWaited(t *testing.T) {
 					second := turnOf(newTurnID(), change(f.path, f.format, c.base, c.second))
 					taken := takenNow(t, n)
 					if firstWaits {
-						first = takenAt(first, taken)
+						first = filedAt(first, taken)
 					}
 					applyTurn(t, w, first)
 					switch {
 					case firstWaits && secondWaits:
 						// TAKEN BEFORE THE FIRST LANDED, which its rows may not hide.
-						second = takenAt(second, taken.Add(time.Microsecond))
+						second = filedAt(second, taken.Add(time.Microsecond))
 					case secondWaits:
-						second = takenAt(second, takenNow(t, n))
+						second = filedAt(second, takenNow(t, n))
 					}
 					if res := applyTurn(t, w, second); !res.LeftOut.Empty() {
 						t.Errorf("first waits %v, second waits %v: the second left out %+v; want nothing", firstWaits,
@@ -160,6 +160,85 @@ func TestTwoRunsFromOneBaseLandAlikeHoweverTheyWaited(t *testing.T) {
 	}
 }
 
+// SOMEBODY ELSE'S CHANGE COUNTS ONLY WHERE IT CAME AFTER THE FILING: of two
+// captures from one base that both waited, one filed after a third writer's change
+// has the last word on the entry all three rewrote, as in order, and one filed
+// before it leaves that change standing, named. What the capture added lands
+// either way.
+//
+// Mutations, each red: hold a late turn to every change since its base; hold it to
+// none.
+func TestAThirdWritersChangeCountsOnlyAfterTheFiling(t *testing.T) {
+	t.Parallel()
+	for _, f := range []struct {
+		path   string
+		format executorkeep.Format
+		of     said
+		added  string
+	}{
+		{"MEMORY.md", executorkeep.ClaudeMemoryIndex, saidLines, "- [c](c.md) — added\n"},
+		{"memories/MEMORY.md", executorkeep.HermesMemoryEntries, saidMemories, "\n§\nc is added"},
+	} {
+		for name, between := range map[string]bool{"between the filings": true, "after both": false} {
+			t.Run(f.format.Name()+", "+name, func(t *testing.T) {
+				t.Parallel()
+				n := newWriteNode(t, openExecutorLog(t), "node-a")
+				objects, _ := sessionStore(t, "k1")
+				w := harnessWriter(t, n, objects)
+				base := f.of("given", "given")
+				run := func(captured *string) executordomain.HarnessTurn {
+					return turnOf(newTurnID(), change(f.path, f.format, base, captured))
+				}
+				applyTurn(t, w, turnOf(newTurnID(), change(f.path, f.format, nil, base)))
+				first := filedAt(run(f.of("first", "given")), takenNow(t, n))
+				second := run(some(*f.of("second", "given") + f.added))
+				if !between {
+					second = filedAt(second, first.FiledAt.Add(time.Microsecond))
+				}
+				applyTurn(t, w, run(f.of("third", "given")))
+				if between {
+					second = filedAt(second, takenNow(t, n))
+				}
+				if res := applyTurn(t, w, first); len(res.LeftOut.Files) != 1 {
+					t.Errorf("the first, filed before the change, left out %+v; want its file", res.LeftOut)
+				}
+				res := applyTurn(t, w, second)
+				got := contentOf(t, n, f.path)
+				if strings.Contains(got, "second") != between || strings.Contains(got, "first") ||
+					!strings.Contains(got, "added") || !between && !strings.Contains(got, "third") {
+					t.Errorf("the file holds %q; want the second's word %t, never the first's, and what it added", got, between)
+				}
+				if res.LeftOut.Empty() != between {
+					t.Errorf("the second left out %+v; want its file named %t", res.LeftOut, !between)
+				}
+			})
+		}
+	}
+}
+
+// WHAT A CAPTURE AHEAD REMOVED STAYS REMOVED WHERE SOMEBODY ELSE CHANGED THE FILE
+// AFTER BOTH WERE FILED: a set keeps no instant an entry it lost went at, so the
+// later capture's rewrite of it is left out and named, where in order it would
+// have landed (ADR-0211). Mutation: write an entry the file no longer holds.
+func TestAnEntryACaptureAheadRemovedStaysOutOfAFileChangedSince(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	base := saidLines("given", "given")
+	run := func(captured *string) executordomain.HarnessTurn {
+		return turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, base, captured))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, base)))
+	filed := takenNow(t, n)
+	applyTurn(t, w, run(saidLines("given", "newer")))
+	applyTurn(t, w, filedAt(run(saidLines("", "given")), filed))
+	res := applyTurn(t, w, filedAt(run(saidLines("second", "given")), filed.Add(time.Microsecond)))
+	if got, want := contentOf(t, n, "MEMORY.md"), *saidLines("", "newer"); got != want || len(res.LeftOut.Files) != 1 {
+		t.Errorf("the index holds %q, %+v left out; want %q and the index named", got, res.LeftOut, want)
+	}
+}
+
 // AN ENTRY IS AS OF THE TURN THAT WROTE IT, NOT OF ITS FILE: where a newer run
 // changed another line after two captures were taken, the later capture still has
 // the last word on the line both rewrote, and the newer run's line stands.
@@ -178,12 +257,12 @@ func TestALineACaptureAheadWroteIsJudgedByItsOwnTurn(t *testing.T) {
 	applyTurn(t, w, turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, base)))
 	taken := takenNow(t, n)
 	applyTurn(t, w, line(saidLines("given", "newer")))
-	applyTurn(t, w, takenAt(line(saidLines("first", "given")), taken))
-	res := applyTurn(t, w, takenAt(line(saidLines("second", "given")), taken.Add(time.Microsecond)))
+	applyTurn(t, w, filedAt(line(saidLines("first", "given")), taken))
+	res := applyTurn(t, w, filedAt(line(saidLines("second", "given")), taken.Add(time.Microsecond)))
 	if got, want := contentOf(t, n, "MEMORY.md"), *saidLines("second", "newer"); got != want || !res.LeftOut.Empty() {
 		t.Errorf("the index holds %q, %+v left out; want %q and nothing", got, res.LeftOut, want)
 	}
-	res = applyTurn(t, w, takenAt(line(saidLines("given", "older")), taken))
+	res = applyTurn(t, w, filedAt(line(saidLines("given", "older")), taken))
 	if got, want := contentOf(t, n, "MEMORY.md"), *saidLines("second", "newer"); got != want || len(res.LeftOut.Files) != 1 {
 		t.Errorf("after a capture that rewrote the newer run's line the index holds %q, %+v left out; want %q and the "+
 			"index named", got, res.LeftOut, want)
@@ -237,9 +316,9 @@ func TestAPersonsDeleteStandsOnlyAfterTheTake(t *testing.T) {
 					second = takenNow(t, n)
 				}
 				if c.ahead != base {
-					applyTurn(t, w, takenAt(line(c.ahead), first))
+					applyTurn(t, w, filedAt(line(c.ahead), first))
 				}
-				res := applyTurn(t, w, takenAt(line(saidLines("mine", "given")), second))
+				res := applyTurn(t, w, filedAt(line(saidLines("mine", "given")), second))
 				got := contentOf(t, n, "MEMORY.md")
 				if before {
 					if !strings.Contains(got, "mine") || !res.LeftOut.Empty() {
@@ -309,7 +388,7 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 			if c.mine != c.base {
 				mine.Files = append(mine.Files, index(c.base, c.mine))
 			}
-			res := applyTurn(t, w, takenAt(mine, taken))
+			res := applyTurn(t, w, filedAt(mine, taken))
 			_, kept := fileIn(harnessSet(t, n), path)
 			named := slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: path,
 				Why: executorkeep.LeftChangedMeanwhile, Size: int64(len("a note"))})
@@ -351,8 +430,8 @@ func TestARowsInstantIsNeverLoweredOnAnyNode(t *testing.T) {
 		}
 	}
 	alone := newTurnID()
-	applyTurn(t, w, takenAt(turnOf(twice, index(saidLines("given", "first")), memory("y.md", some("y"), nil)), taken))
-	applyTurn(t, w, takenAt(turnOf(alone, memory("z.md", nil, some("z"))), taken))
+	applyTurn(t, w, filedAt(turnOf(twice, index(saidLines("given", "first")), memory("y.md", some("y"), nil)), taken))
+	applyTurn(t, w, filedAt(turnOf(alone, memory("z.md", nil, some("z"))), taken))
 	after := asOfRows(t, n)
 	for _, row := range []string{"file MEMORY.md", "turn " + twice, "removal claude-code"} {
 		if got, was := after[row], inOrder[row]; got.says != was.says {

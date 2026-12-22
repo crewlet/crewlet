@@ -286,7 +286,7 @@ func (w *harnessApply) clearEntries(path string) error {
 
 // remove takes one file and its entries off the set, which keeps the instant the
 // file was last changed as of: a person may have deleted an entry of it after a
-// late record that empties it was taken.
+// late record that empties it was filed.
 func (w *harnessApply) remove(path string) error {
 	was, done, err := w.file(path)
 	if err != nil || done {

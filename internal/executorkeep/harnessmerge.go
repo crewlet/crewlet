@@ -297,8 +297,8 @@ type Stands func(e Entry, removed bool) bool
 // since.
 //
 // since is given for a capture that waited to be applied, where somebody changed
-// the file after it was taken: an entry changed, added or deleted since the base
-// ([ChangedMeanwhile]) stands so where since says that was after the take, and
+// the file after it was filed: an entry changed, added or deleted since the base
+// ([ChangedMeanwhile]) stands so where since says that was after the filing, and
 // the merge says it was [Merged.Overtaken]. What else the turn changed lands,
 // what it added included. Nil is a turn applied in order.
 func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands,

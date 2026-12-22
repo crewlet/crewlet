@@ -413,7 +413,7 @@ func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead)
 	}
 	writing, cancel := context.WithTimeout(ctx, harnessPendingWrite)
 	defer cancel()
-	res, err := p.writes.apply(writing, c, h.ID.TakenAt)
+	res, err := p.writes.apply(writing, c, entry.FiledAt)
 	switch {
 	case errors.Is(err, executordomain.ErrSeatRemoved):
 		warnDropped(ctx, h, err.Error())
@@ -590,7 +590,7 @@ func (p harnessPending) drop(ctx context.Context, h coord.HarnessPendingHead, c 
 			OpID: executordomain.HarnessApplyOpID(at, h.ID.Handle, h.ID.Harness, h.Turn, h.Launch,
 				executorkeep.TakeDropped)},
 			executordomain.HarnessTurn{Handle: h.ID.Handle, Harness: h.ID.Harness, Provenance: provenance,
-				LeftOut: left, Unless: h.ID.OpID, TakenAt: h.ID.TakenAt})
+				LeftOut: left, Unless: h.ID.OpID, FiledAt: h.FiledAt})
 	}
 	res, err := tell(provenance, left)
 	if c != nil && errors.Is(err, executordomain.ErrInvalid) {

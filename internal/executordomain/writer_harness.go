@@ -71,13 +71,14 @@ type HarnessTurn struct {
 	// none, and like Beside no record carries it.
 	Unless string
 
-	// TakenAt is when a capture that waited was taken, zero for one applied as it
-	// is taken. Late, it lands as if it had landed then: an entry another turn
-	// or a person changed or deleted after it stands as stored and its file is
-	// named, and one changed before it, or by a capture taken before it, is
-	// judged in order ([executorkeep.MergeStanding]). A late turn whose job
-	// started before its seat was last removed is refused ([ErrSeatRemoved]).
-	TakenAt time.Time
+	// FiledAt is when a capture that waited was filed to wait, BY THE BROKER'S
+	// CLOCK as every record it is judged against is, zero for one applied as it is
+	// taken. Late, it lands as if it had landed then: an entry another turn or a
+	// person changed or deleted after it stands as stored and its file is named,
+	// and one changed before it, or by a capture filed before it, is judged in
+	// order ([executorkeep.MergeStanding]). A late turn whose job started before
+	// its seat was last removed is refused ([ErrSeatRemoved]).
+	FiledAt time.Time
 }
 
 // HarnessResult is what a write of a seat's harness files answers: the
@@ -157,7 +158,7 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	}
 	turn := t.Provenance
 	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, harnessWrite{op: OpHarnessApply, turn: &turn,
-		unless: t.Unless, takenAt: t.TakenAt, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
+		unless: t.Unless, filedAt: t.FiledAt, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
 		sealed: capturedObjects(t)})
 	switch {
 	case errors.Is(err, errHarnessYields):
@@ -385,14 +386,14 @@ func (w *Writer) RemoveHarnessEntry(ctx context.Context, c Call,
 
 // harnessWrite is one write of a set: what it does and how it plans that from a
 // snapshot, and of an apply its turn, the operation it yields to
-// ([HarnessTurn.Unless]), when a late one was taken ([HarnessTurn.TakenAt]) and
+// ([HarnessTurn.Unless]), when a late one was filed ([HarnessTurn.FiledAt]) and
 // the objects its capture uploaded, by [uploadKey].
 type harnessWrite struct {
 	op      OpKind
 	plan    func(*harnessPlanner) error
 	turn    *executorkeep.TurnProvenance
 	unless  string
-	takenAt time.Time
+	filedAt time.Time
 	sealed  map[string]executorkeep.SealedObject
 }
 
@@ -431,7 +432,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return HarnessResult{}, err
 		}
-		if !write.takenAt.IsZero() && !jobSince(snap.removedAt, c.OpID, unless) {
+		if !write.filedAt.IsZero() && !jobSince(snap.removedAt, c.OpID, unless) {
 			return HarnessResult{}, fmt.Errorf("%w: %s's %s files, removed at %s", ErrSeatRemoved, handle, harness,
 				snap.removedAt.Format(time.RFC3339))
 		}
@@ -443,7 +444,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			turn = &said
 		}
 		planner, record, err := w.planHarness(ctx, c, harnessPlanner{ctx: ctx, objects: objects, formats: w.formats,
-			snap: snap, turn: turn, op: op, takenAt: write.takenAt}, write.plan, uploaded)
+			snap: snap, turn: turn, op: op, filedAt: write.filedAt}, write.plan, uploaded)
 		if err != nil {
 			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
@@ -836,7 +837,7 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 	uploaded map[string]executorkeep.SealedObject) (record HarnessFiles, crowded string, err error) {
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
-		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.takenAt,
+		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.filedAt,
 		SeenRemoval: p.snap.basis.removal}
 	putObject := func(i int) error {
 		put := &record.Put[i]
@@ -951,7 +952,7 @@ type harnessPlanner struct {
 	snap    harnessSnap
 	turn    *executorkeep.TurnProvenance
 	op      OpKind
-	takenAt time.Time // a late capture's ([HarnessTurn.TakenAt])
+	filedAt time.Time // a late capture's ([HarnessTurn.FiledAt])
 
 	// contents is each stored file's content read so far, by path.
 	contents map[string]string
@@ -1420,16 +1421,16 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 // take. An entry is as of the turn that wrote it, and as of the file where it
 // names none or is gone, which a row does not say of an entry.
 func (p *harnessPlanner) since(path string) executorkeep.Since {
-	if p.takenAt.IsZero() {
+	if p.filedAt.IsZero() {
 		return nil
 	}
-	taken, at := store.EncodeTime(p.takenAt), p.snap.basis.lost
+	filed, at := store.EncodeTime(p.filedAt), p.snap.basis.lost
 	f := p.stored(path)
 	if f != nil {
 		i := slices.IndexFunc(p.snap.basis.versions, func(v harnessFileVersion) bool { return v.path == path })
 		at = p.snap.basis.versions[i].asOf
 	}
-	if at < taken {
+	if at < filed {
 		return nil
 	}
 	turns := map[string]string{}
@@ -1440,7 +1441,7 @@ func (p *harnessPlanner) since(path string) executorkeep.Since {
 	}
 	return func(key string) bool {
 		wrote, known := p.snap.basis.turns[turns[key]]
-		return !known || wrote >= taken
+		return !known || wrote >= filed
 	}
 }
 

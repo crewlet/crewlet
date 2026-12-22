@@ -35,8 +35,8 @@ CREATE TABLE executor_harness_left_out (
 CREATE INDEX executor_harness_left_out_newest_idx ON executor_harness_left_out (agent_handle, harness, version); -- a set's takes, the newest first
 
 -- What a late apply is of. A capture that waited lands as if it had when it was
--- taken, so a set's rows say the instant each was last changed AS OF: a late
--- record's take (its `as_of`), any other record's own broker instant. A maximum
+-- filed, so a set's rows say the instant each was last changed AS OF: a late
+-- record's filing (its `as_of`), any other record's own broker instant. A maximum
 -- on a file, over the records that wrote it, and on a turn, over its records;
 -- never lowered. 0 is the row's own `written_at` or `at`, which is every in-order
 -- record's, so a row an older build wrote says the same.

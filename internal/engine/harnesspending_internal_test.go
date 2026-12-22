@@ -160,9 +160,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	}
 	for i, c := range []sandbox.MemoryCapture{first, second} {
 		turn := r.log.turns[i]
-		if at := waiting[i].ID.TakenAt; at.IsZero() || !turn.TakenAt.Equal(at) || len(turn.Files) != 1 || turn.Files[0].Captured == nil ||
+		if at := waiting[i].FiledAt; at.IsZero() || !turn.FiledAt.Equal(at) || len(turn.Files) != 1 || turn.Files[0].Captured == nil ||
 			*turn.Files[0].Captured != *c.Changes[0].Captured || turn.Provenance.Turn != c.Provenance.Turn {
-			t.Errorf("the drain applied %+v as taken %s, want the capture as it was taken, %s", turn, turn.TakenAt, at)
+			t.Errorf("the drain applied %+v as filed %s, want the capture as it was filed, %s", turn, turn.FiledAt, at)
 		}
 		if said := r.says(c.Provenance.Turn); len(said) != 0 {
 			t.Errorf("run %s still says %v was left out", c.Provenance.Turn, said)
@@ -1258,6 +1258,92 @@ func (s *movedPendings) HarnessPending(ctx context.Context, id coord.HarnessPend
 
 	s.move()
 	return s.HarnessPendings.HarnessPending(ctx, id)
+}
+
+// A LATE CAPTURE IS OF WHEN THE STORE FIRST HELD IT, whatever the clock of the node
+// that filed it said, a minute ahead or behind, and however often its record was
+// written since: that instant is judged against the broker's. So is a dropped
+// one's. Mutations, each red: hand on the queue's own instant, in an apply or in a
+// drop; take the last write's.
+func TestALateCaptureIsOfTheStoresInstant(t *testing.T) {
+	t.Parallel()
+	for name, off := range map[string]time.Duration{"ahead": time.Minute, "behind": -time.Minute} {
+		for end, late := range map[string]time.Duration{"applied": 0, "dropped": statelog.MintHorizon + time.Hour} {
+			t.Run(name+", "+end, func(t *testing.T) {
+				t.Parallel()
+				r := newPendingRig(t)
+				stored := r.now
+				r.fleet.Clock = func() time.Time { return stored }
+				r.now = stored.Add(off)
+				r.log.err = errNoNodeServes
+				r.take(r.run("t1"))
+				r.log.err, r.log.turns = nil, nil
+				filed := r.heads()[0]
+				if !filed.FiledAt.Equal(stored) || !filed.ID.TakenAt.Equal(r.now) {
+					t.Fatalf("the premise: filed at %s and queued at %s, want the store's %s and the node's %s",
+						filed.FiledAt, filed.ID.TakenAt, stored, r.now)
+				}
+				stored = stored.Add(time.Hour)
+				entry, _, err := r.fleet.HarnessPending(t.Context(), filed.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, held, err := r.fleet.UpdateHarnessPending(t.Context(), entry); err != nil || !held {
+					t.Fatalf("write it again = (%t, %v), want written", held, err)
+				}
+				r.now = r.now.Add(late)
+				if err := r.drains(); err != nil || len(r.log.turns) != 1 {
+					t.Fatalf("the drain answered %v and told the log %d turns, want one", err, len(r.log.turns))
+				}
+				if turn := r.log.turns[0]; !turn.FiledAt.Equal(filed.FiledAt) || (len(turn.Files) == 0) != (late > 0) {
+					t.Errorf("the log was told %+v filed at %s, want %s", turn, turn.FiledAt, filed.FiledAt)
+				}
+			})
+		}
+	}
+}
+
+// WHAT WAITED THROUGH AN UPGRADE IS APPLIED ONCE THE LAST OLDER NODE IS GONE,
+// UNASKED: while one reads below, no sweep tells the log anything; the first sweep
+// after it applies every capture in the order taken, with no launch or take of the
+// seat between. Mutations: keep the readers' first answer; apply the newest first.
+func TestWhatWaitedThroughAnUpgradeIsAppliedInOrderUnasked(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	older := true
+	r.writes.readers = func(context.Context) harnessReaders {
+		if older {
+			return harnessReaders{below: "node n2"}
+		}
+		return harnessReaders{reads: true}
+	}
+	turns := []string{"t1", "t2", "t3"}
+	for _, turn := range turns {
+		r.now = r.now.Add(time.Minute)
+		r.take(r.run(turn))
+	}
+	for range 2 {
+		r.now = r.now.Add(15 * time.Minute)
+		if gone, err := r.sweep(t.Context()); gone != 0 || err == nil || len(r.log.turns) != 0 {
+			t.Fatalf("beside an older node a sweep ended %d, %v and told the log %d turns, want none and why", gone, err,
+				len(r.log.turns))
+		}
+	}
+	older = false
+	gone, err := r.sweep(t.Context())
+	var landed []string
+	for _, turn := range r.log.turns {
+		landed = append(landed, turn.Provenance.Turn)
+	}
+	if gone != 3 || err != nil || !slices.Equal(landed, turns) || len(r.heads()) != 0 {
+		t.Errorf("the sweep after it ended %d, %v, applying %v and leaving %d; want all three in order", gone, err,
+			landed, len(r.heads()))
+	}
+	for _, turn := range turns {
+		if said := r.says(turn); len(said) != 0 {
+			t.Errorf("run %s says %v, want nothing left out", turn, said)
+		}
+	}
 }
 
 // THE ALARM READS THE FULLEST SEAT AND THE OLDEST, and nothing once the sample
