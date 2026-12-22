@@ -2352,18 +2352,24 @@ func TestAPeerConvergesOnARevisionItHasNeverSeen(t *testing.T) {
 
 // The nudge, end to end. A config change must land in milliseconds, not at
 // the next poll: only a node hearing the activation and ticking early makes
-// that true. The poll is set past any run, so converging at all proves the
-// nudge woke the loop, and a slow runner makes this case slower, never red.
+// that true. The poll is set past any run, so only a nudge can start a tick,
+// and a slow runner makes this case slower, never red.
+//
+// THE LOOP ASKING FOR ITS DELAY IS THE SIGNAL: once as it starts to wait, its
+// subscription made, and again after each tick. A loop no nudge wakes never
+// asks again, and the case hangs until the suite's timeout names it.
+//
+// Mutation: drop the loop's nudged case, or the send that fills it.
 func TestAnActivationNudgeWakesTheLoop(t *testing.T) {
 	t.Parallel()
-	attach := &attachSignal{attached: make(chan struct{})}
-	applies := make(chan applied, 8)
+	waiting := make(chan struct{}, 1+configplane.MaxApplyAttempts)
+	heard := &attachOutcome{}
 	p := newPlane(t, func(o *engine.ReconcilerOptions) {
-		attach.Nudger = o.Queue
-		o.Queue = attach
-		o.Delay = func() time.Duration { return neverPolls }
-		o.OnApply = func(epoch int64, status configplane.ApplyStatus) {
-			applies <- applied{epoch, status}
+		heard.Nudger = o.Queue
+		o.Queue = heard
+		o.Delay = func() time.Duration {
+			waiting <- struct{}{}
+			return neverPolls
 		}
 	})
 	if err := p.engine.Backends().Queue.Start(t.Context()); err != nil {
@@ -2377,24 +2383,26 @@ func TestAnActivationNudgeWakesTheLoop(t *testing.T) {
 
 	// Published once the subscription exists: a broadcast consumer starts
 	// at the next message, so an earlier publish would reach nobody.
-	<-attach.attached
-	if attach.err != nil {
-		t.Fatalf("the loop could not subscribe to activations: %v", attach.err)
+	<-waiting
+	if heard.err != nil {
+		t.Fatalf("the loop could not subscribe to activations: %v", heard.err)
 	}
 	epoch := p.activate(t.Context(), t, grownCompanyDoc)
 	ev := events.New(types.ConfigRevisionActivated{RevisionID: "any", RevisionSummary: "x"},
 		events.NewTrace())
-	if err := p.engine.Backends().Queue.Publish(ctx, topics.ConfigRevisionActivated, ev); err != nil {
-		t.Fatalf("publish the activation: %v", err)
-	}
-	// No timeout of its own: a nudge that never wakes the loop hangs here
-	// until the suite's deadline, which names this case.
-	if got := <-applies; got.epoch != epoch || !got.status.Converged() {
-		t.Fatalf("the nudged tick applied epoch %d with %q, want epoch %d converged",
-			got.epoch, got.status, epoch)
+	// NUDGED AGAIN WHERE A TICK DID NOT CONVERGE, as the next poll would
+	// retry it, for as many ticks as the loop attempts an apply.
+	for range configplane.MaxApplyAttempts {
+		if err := p.engine.Backends().Queue.Publish(ctx, topics.ConfigRevisionActivated, ev); err != nil {
+			t.Fatalf("publish the activation: %v", err)
+		}
+		<-waiting
+		if p.recon.Applied() == epoch {
+			break
+		}
 	}
 	if got := p.recon.Applied(); got != epoch {
-		t.Errorf("the node applied epoch %d, want %d", got, epoch)
+		t.Errorf("the nudged ticks left the node on epoch %d, want %d", got, epoch)
 	}
 
 	cancel()
@@ -2404,21 +2412,19 @@ func TestAnActivationNudgeWakesTheLoop(t *testing.T) {
 // neverPolls is a reconcile interval no test run reaches.
 const neverPolls = time.Duration(1<<63 - 1)
 
-// attachSignal reports when the loop's activation subscription is in place,
-// and how its attach went.
-type attachSignal struct {
+// attachOutcome keeps how the loop's activation subscription went, which the
+// loop itself only logs: a node that cannot hear nudges converges by its poll.
+type attachOutcome struct {
 	engine.Nudger
-	attached chan struct{}
-	err      error
+	err error
 }
 
-func (a *attachSignal) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+func (a *attachOutcome) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
 	opts ...queue.StreamOption,
 ) (queue.Unsubscribe, error) {
-	defer close(a.attached)
-	var unsubscribe queue.Unsubscribe
-	unsubscribe, a.err = a.Nudger.SubscribeStream(ctx, pattern, h, opts...)
-	return unsubscribe, a.err
+	unsubscribe, err := a.Nudger.SubscribeStream(ctx, pattern, h, opts...)
+	a.err = err
+	return unsubscribe, err
 }
 
 // --- the admission gate ---------------------------------------------------
