@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
@@ -340,6 +341,24 @@ func TestAFrameOpensOneVersionOfAPageForOneCredential(t *testing.T) {
 	if w := bare.do(person("bob"), "POST", at(page, "/tickets"), ``); w.Code != http.StatusConflict ||
 		errorOf(t, w) != "artifact_origin_unset" {
 		t.Errorf("a frame with no artifact origin: %d %s", w.Code, w.Body)
+	}
+}
+
+// A PAGE THIS ENGINE HOLDS NO RUNTIME FOR is refused its frame with a code of its
+// own and the origin's sentence, whole: the dashboard shows that detail, and the
+// page itself could say nothing.
+func TestAFrameWithoutItsRuntimeSaysWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	why := artifacts.RuntimeMissing(artifacts.RuntimeContract, false)
+	g.framer.refuse = fmt.Errorf("%w: %s", artifactserve.ErrRuntimeMissing, why)
+	w := g.do(person("bob"), "POST", at(page, "/tickets"), ``)
+	if w.Code != http.StatusConflict || errorOf(t, w) != "artifact_runtime_missing" {
+		t.Fatalf("a frame with no runtime: %d %s", w.Code, w.Body)
+	}
+	want := "The page can't be opened here: " + why + "."
+	if got := fields(t, w)["detail"]; got != want {
+		t.Errorf("the reader is told %q, want %q", got, want)
 	}
 }
 
@@ -951,6 +970,7 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{artifactupload.ErrMediaType, 415, "media_type_refused"},
 		{artifactupload.ErrCapabilityUnknown, 422, "capability_unknown"},
 		{artifactupload.ErrContractUnknown, 422, "contract_unknown"},
+		{artifactupload.ErrRuntimeMissing, 409, "artifact_runtime_missing"},
 		{artifactupload.ErrUploadNotFound, 404, "upload_not_found"},
 		{artifactupload.ErrUploadExpired, 410, "upload_expired"},
 		{artifactsdomain.ErrUploadStale, 409, "upload_expired"},

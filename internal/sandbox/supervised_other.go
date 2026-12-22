@@ -15,7 +15,7 @@ import (
 // ./internal/jobsupervisor): a direct box's job there is its process group, and
 // a process that left it is reached by nothing here.
 
-func supervised(argv []string) []string { return argv }
+func supervised(_ boxLayout, argv []string) []string { return argv }
 
 const supervisorStartWait = 0
 
@@ -36,3 +36,5 @@ func killBelowPID(context.Context, string, int, time.Duration) {}
 func signalBelow(boxLayout, string, syscall.Signal) {}
 
 func endMarked(context.Context, boxLayout, time.Duration) {}
+
+func logLeft(boxLayout) {}

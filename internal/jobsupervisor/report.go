@@ -113,7 +113,7 @@ func (r *Report) Close() {
 // a process of its own, since the one that matters changes who the caller's
 // orphans go to.
 func Probe(exe string, bound time.Duration) (gap string, err error) {
-	argv := Argv(exe, time.Second, []string{"/bin/sh", "-c", ":"})
+	argv := Argv(exe, time.Second, "", []string{"/bin/sh", "-c", ":"})
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:noctx // bounded by its report, and killed past it
 	procgroup.Set(cmd)
 	report, err := Listen(cmd)

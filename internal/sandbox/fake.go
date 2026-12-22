@@ -1057,14 +1057,11 @@ type FakeRunner struct {
 	// them before the first launch.
 	Refuses, RefusedSaid executorkeep.Loss
 
-	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
-	// fake stands in for searches its own store. Set it before the first
-	// launch.
+	// Searches is whether the harness this fake stands in for searches its own
+	// store, and Search which sessions there ([FakeRunner.SessionSearch]). Set
+	// them before the first launch.
 	Searches bool
-
-	// SearchesWithin is how long ago a session must have ended for that
-	// harness to have a use for it, at least; zero is any.
-	SearchesWithin time.Duration
+	Search   SessionSearch
 
 	// Learned is what [FakeRunner.LearnedSessions] answers.
 	Learned map[string]time.Time
@@ -2549,21 +2546,11 @@ func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 	return r.Refuses
 }
 
-// SearchesSessions implements [SessionSearcher].
-func (r *FakeRunner) SearchesSessions() bool {
+// SessionSearch implements [SessionSearcher].
+func (r *FakeRunner) SessionSearch(*HarnessMemory, string, time.Time) (SessionSearch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.Searches
-}
-
-// SearchedEnds implements [SessionSearcher].
-func (r *FakeRunner) SearchedEnds(now time.Time) executorkeep.SearchedEnds {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.SearchesWithin == 0 {
-		return executorkeep.SearchedEnds{}
-	}
-	return executorkeep.SearchedEnds{Before: now.Add(-r.SearchesWithin)}
+	return r.Search, r.Searches
 }
 
 // LearnedSessions implements [SessionSearcher].
@@ -2573,6 +2560,9 @@ func (r *FakeRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom
 	defer r.mu.Unlock()
 	return r.Learned, nil
 }
+
+// TakesSearched implements [SessionSearcher]: any session of its harness.
+func (r *FakeRunner) TakesSearched(archive SessionArchive) bool { return archive.Harness == r.Name() }
 
 var _ SessionSearcher = (*FakeRunner)(nil)
 

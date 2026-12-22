@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -257,28 +256,31 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 
 // sessionSearcher is a harness that searches the sessions its own store holds
 // beside the one it runs in, which its script takes [sandbox.RunRequest.Searched]
-// into. Optional: a harness that is none is handed none.
-type sessionSearcher interface{ searchesSessions() bool }
+// into: which of them a run searches, and whether it reads one a release writer
+// wrote. Optional: a harness that is none is handed none.
+type sessionSearcher interface {
+	carrier
+	sessionSearch(memory *sandbox.HarnessMemory, continuing string, now time.Time) sandbox.SessionSearch
+	searchesWriter(writer string) bool
+}
 
-// SearchesSessions reports whether the runner's harness searches its store
-// ([sandbox.SessionSearcher]).
-func (r *Runner) SearchesSessions() bool {
+// SessionSearch is which sessions the runner's harness searches in a run
+// launched now ([sandbox.SessionSearcher]).
+func (r *Runner) SessionSearch(memory *sandbox.HarnessMemory, continuing string, now time.Time) (sandbox.SessionSearch, bool) {
 	s, ok := r.harness.(sessionSearcher)
-	return ok && s.searchesSessions()
-}
-
-// endedSessionSearcher is a [sessionSearcher] with a use only for sessions
-// that ended within a window. Optional: any other is handed the newest.
-type endedSessionSearcher interface {
-	searchedEnds(now time.Time) executorkeep.SearchedEnds
-}
-
-// SearchedEnds implements [sandbox.SessionSearcher].
-func (r *Runner) SearchedEnds(now time.Time) executorkeep.SearchedEnds {
-	if s, ok := r.harness.(endedSessionSearcher); ok {
-		return s.searchedEnds(now)
+	if !ok {
+		return sandbox.SessionSearch{}, false
 	}
-	return executorkeep.SearchedEnds{}
+	return s.sessionSearch(memory, continuing, now), true
+}
+
+// TakesSearched reports whether the runner's harness searches archive
+// ([sandbox.SessionSearcher]): its own, in the format it packs, of a writer it
+// reads.
+func (r *Runner) TakesSearched(archive sandbox.SessionArchive) bool {
+	s, ok := r.harness.(sessionSearcher)
+	return ok && archive.Harness == r.harness.Name() && archive.Format == s.ArchiveFormat() &&
+		s.searchesWriter(archive.Version)
 }
 
 // sessionLearner is a [sessionSearcher] with a use for each session once, which

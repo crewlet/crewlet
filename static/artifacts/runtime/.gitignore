@@ -1,0 +1,4 @@
+# Written by `make dashboard`: the directory below is build output no commit
+# carries. The others here are committed, since no build remakes them
+# (static/runtime_test.go).
+/1.0.0/

@@ -24,10 +24,10 @@ const (
 	codexLearnsWithin = 10 * 24 * time.Hour
 )
 
-// codexLearnsEnds is when a session must have ended for Codex to learn from it
-// at now.
-func codexLearnsEnds(now time.Time) executorkeep.SearchedEnds {
-	return executorkeep.SearchedEnds{After: now.Add(-codexLearnsWithin), Before: now.Add(-codexLearnsIdle)}
+// codexLearnsFrom is when a session must have been kept for Codex to learn from
+// it at now.
+func codexLearnsFrom(now time.Time) executorkeep.SearchedKept {
+	return executorkeep.SearchedKept{After: now.Add(-codexLearnsWithin), Before: now.Add(-codexLearnsIdle)}
 }
 
 // codexLearnedQuery is each thread Codex's memory database says it summarised,

@@ -912,6 +912,48 @@ func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
 	}
 }
 
+// A HOLD REFRESHER IS MARKED ONLY ONCE IT RUNS: the next job's clear knows it
+// by its own command line, which /proc and ps list from its exec on, so one
+// marked as it was forked could be passed over and left running. Its `sh` here
+// is slow to start, looking out for a mark for up to 2 s, then saying whether
+// one came: the script waits for it, so none does, and the mark then names it.
+// One whose `sh` never runs is no refresher: the script goes on, marking none.
+//
+// Mutations, each red: mark it as it is forked; mark one that never ran.
+func TestAHoldRefresherIsMarkedOnlyOnceItRuns(t *testing.T) {
+	t.Parallel()
+	boxes, paths := linkedBoxes(t, 2, filepath.Join(t.TempDir(), "settings.json"), false)
+	for _, p := range paths {
+		if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := shellword.Quote
+	bin := t.TempDir()
+	came, mark := q(bin+"/came"), q(paths[0].HeldRefresh())
+	writeHostProgram(t, bin+"/sh", []byte("#!/bin/sh\ni=0; until [ -s "+mark+" ] || [ \"$i\" -ge 20 ]; do sleep 0.1; "+
+		"i=$((i+1)); done\n{ [ ! -s "+mark+" ] || cat "+mark+"; echo .; } > "+came+"\nexec "+q(sh)+` "$@"`+"\n"), 0o700)
+	script := "PATH=" + q(bin) + `:"$PATH"; ` + heldRefresh(paths[0]) +
+		`until grep -q '\.' ` + came + ` 2> /dev/null; do sleep 0.1; done; [ "$(cat ` + came + `)" = . ] || ` +
+		`{ echo "marked before it ran: $(cat ` + came + `)" >&2; exit 1; }; ` +
+		`read -r rp rx < ` + mark + `; tr '\000' '\n' < "/proc/$rp/cmdline" | grep -qx "$rx" || ` +
+		`{ echo "the mark names no refresher: $rp $rx" >&2; exit 1; }`
+	if err := execOK(t.Context(), boxes[0], script, "running a run's script"); err != nil {
+		t.Error(err)
+	}
+	none := t.TempDir()
+	writeHostProgram(t, none+"/sh", []byte("#!/bin/sh\nexit 1\n"), 0o700)
+	if err := execOK(t.Context(), boxes[1], "PATH="+q(none)+`:"$PATH"; `+heldRefresh(paths[1])+
+		`[ ! -e `+q(paths[1].HeldRefresh())+` ] || { echo "a refresher that never ran is marked" >&2; exit 1; }`,
+		"running a script whose refresher never runs"); err != nil {
+		t.Error(err)
+	}
+}
+
 // A RUN WHOSE HOLD LAPSED BEFORE ITS SCRIPT IS REFUSED: where the entry its
 // records name is gone by the time its script starts (another hold dropped it
 // past the lease), the script stops before its harness, saying so and naming

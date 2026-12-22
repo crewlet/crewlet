@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"slices"
 	"strings"
@@ -27,6 +28,13 @@ import (
 // doc or a native sheet, which the dashboard renders itself and
 // which carry no author code, or one in the trash.
 var ErrNotServed = errors.New("artifactserve: this artifact is not opened in a frame")
+
+// ErrRuntimeMissing reports a version whose page runs on a page runtime this
+// engine's binary does not hold: an engine built without one, or a node older
+// than the one that published it ([artifacts.RuntimeMissing]). Refused as the
+// frame is minted, where the reader is shown why: the host tears down a page
+// that never says hello, so the page itself could say nothing.
+var ErrRuntimeMissing = errors.New("artifactserve: the page can't be opened here")
 
 // ErrNoDocument reports a frame whose document is not a page of the version:
 // a design's frame names no artboard, or names a path the version does not
@@ -95,20 +103,25 @@ type FrameRequest struct {
 
 // Frames mints frames.
 type Frames struct {
-	tickets *ticket.Codec
-	origins Origins
+	tickets  *ticket.Codec
+	origins  Origins
+	embedded fs.FS
 }
 
 // NewFrames builds the frame minter, on the ticket codec's clock: a frame's
 // expiry is the ticket's, so both read one fleet time ([ticket.Codec.Clock]).
-func NewFrames(tickets *ticket.Codec, origins Origins) (*Frames, error) {
+// embedded is the tree the origin serves the runtime from ([Deps.Embedded]).
+func NewFrames(tickets *ticket.Codec, origins Origins, embedded fs.FS) (*Frames, error) {
 	if tickets == nil {
 		return nil, errors.New("artifactserve: frames need the ticket codec")
 	}
 	if !origins.mode.Valid() {
 		return nil, errors.New("artifactserve: frames need the artifact origin")
 	}
-	return &Frames{tickets: tickets, origins: origins}, nil
+	if embedded == nil {
+		return nil, errors.New("artifactserve: frames need the embedded runtime tree")
+	}
+	return &Frames{tickets: tickets, origins: origins, embedded: embedded}, nil
 }
 
 // Clock is the fleet's time the frames' tickets are stamped on, which a caller
@@ -140,6 +153,9 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	case strings.TrimSpace(v.Entry) == "":
 		return artifacts.Frame{}, fmt.Errorf("%w: version %d names no entry", ErrNotServed,
 			v.Number)
+	case !holdsRuntime(f.embedded, v.Contract):
+		return artifacts.Frame{}, fmt.Errorf("%w: %s", ErrRuntimeMissing, artifacts.RuntimeMissing(
+			v.Contract, holdsRuntime(f.embedded, artifacts.RuntimeContract)))
 	}
 	doc, err := frameDocument(head.Kind, v, r.Document)
 	if err != nil {

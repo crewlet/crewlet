@@ -1459,7 +1459,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
-		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: sessionsRead(req, sessionsSearched),
 		HomeLeft:    handle.HomeLeft,
 		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —

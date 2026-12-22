@@ -230,15 +230,16 @@ func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 		Siblings: []executordomain.Session{ended}, SiblingsOmitted: 1, Position: atLog(9)}, nil
 }
 
-// searchedWithin is the window every case asks for past sessions within.
-var searchedWithin = executorkeep.SearchedEnds{After: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+// searchedWithin is the window every case asks for past sessions within, to the
+// nanosecond, so a wire that rounds it answers another question.
+var searchedWithin = executorkeep.SearchedKept{After: time.Date(2026, 12, 10, 7, 30, 0, 123456789, time.UTC),
 	Before: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
 
 func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
-	ended executorkeep.SearchedEnds, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	l.asked("searched", fresh)
-	if ended != searchedWithin {
-		return executordomain.SearchedHeads{}, fmt.Errorf("asked within %+v", ended)
+	if kept != searchedWithin {
+		return executordomain.SearchedHeads{}, fmt.Errorf("asked within %+v, want %+v", kept, searchedWithin)
 	}
 	s := sessionOf(handle, endedTurn, conversationKey+"/other")
 	s.Harness = harness

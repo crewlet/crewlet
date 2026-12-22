@@ -117,22 +117,42 @@ func notesOffWhy(runner Runner) string {
 type freshStarter interface{ StartsFresh() bool }
 
 // SessionSearcher is a [Runner] whose harness searches the sessions its own
-// store holds beside the one it runs in (Hermes Agent's session_search), so a
-// launch hands it the seat's other sessions ([RunRequest.Searched]). Optional,
-// and EXPORTED so a runner asserts it implements it: a renamed method would
-// hand no runner any.
+// store holds beside the one it runs in (Hermes Agent's session_search, Qwen
+// Code's dream), so a launch hands it the seat's other sessions
+// ([RunRequest.Searched]). Optional, and EXPORTED so a runner asserts it
+// implements it: a renamed method would hand no runner any.
 type SessionSearcher interface {
-	SearchesSessions() bool
+	// SessionSearch is which of them a run launched now with memory
+	// ([RunRequest.Memory]) searches, false where the harness searches none.
+	// continuing is the session the run goes on with, "" where it starts one.
+	SessionSearch(memory *HarnessMemory, continuing string, now time.Time) (SessionSearch, bool)
 
-	// SearchedEnds is when a session must have ended for a launch at now to
-	// hand it, the zero for any.
-	SearchedEnds(now time.Time) executorkeep.SearchedEnds
+	// TakesSearched reports whether the harness searches archive, by its
+	// harness, format and writer. The entry it ran under never binds it: a
+	// searched session is read, never resumed, so it sends no call on any route
+	// ([EntryContinues]).
+	TakesSearched(archive SessionArchive) bool
 
 	// LearnedSessions is, for a harness with a use for each session once, when
-	// each session mem says it has used already had ended then, of those that
-	// ended at since or later, mem read in room; nil for any other harness.
+	// each session mem says it has used already had been kept then, of those
+	// kept at since or later, mem read in room; nil for any other harness.
 	LearnedSessions(ctx context.Context, mem *HarnessMemory, room MemoryRoom, since time.Time) (map[string]time.Time,
 		error)
+}
+
+// SessionSearch is which of the seat's other sessions one run searches
+// ([SessionSearcher]): the zero value, every one.
+type SessionSearch struct {
+	// Kept is when a session must have been kept ([keptAt]), zero for any.
+	Kept executorkeep.SearchedKept
+
+	// Fewest is how many the run must be handed for the harness to search at
+	// all: where fewer can be, it is handed none.
+	Fewest int
+
+	// None is why this run searches none, "" where it does: a launch then
+	// reads nothing.
+	None string
 }
 
 // launchRouter is a [Runner] whose harness was measured to send a resumed

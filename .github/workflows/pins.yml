@@ -51,11 +51,9 @@ name: pins
 # `env:`, never spliced into a script.
 #
 # An issue rather than a pull request: a pull request opened with GITHUB_TOKEN
-# leaves its checks waiting for a click (CONTRIBUTING.md, "A dashboard bump
-# brings its own bundle"), and one whose checks run by themselves needs a
-# personal access token beside the two Dependabot's workflows already hold — a
-# new credential, which is not this file's to add. So this holds no secret and
-# writes nothing but issues.
+# leaves its checks waiting for someone to click "Approve workflows to run", and
+# checks that run by themselves need a new credential, which is not this file's
+# to add. So this holds no secret and writes nothing but issues.
 #
 # The keys that sign git's and Node's releases are checked in band, by those
 # legs' last step, whether or not a pin is behind: the git maintainer's

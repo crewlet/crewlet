@@ -14,9 +14,7 @@ type Report struct {
 	Page string
 	Mode artifacts.OriginMode
 
-	// Runtime says whether the page's runtime said hello to its host: false
-	// for a version that pins no contract, and for a page whose runtime
-	// never ran.
+	// Runtime says whether the page's runtime said hello to its host.
 	Runtime bool
 
 	Shots      []Shot

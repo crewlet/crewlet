@@ -42,3 +42,21 @@ func TestCodexsStoredMemorySaysWhichSessionsItLearnedFrom(t *testing.T) {
 		t.Errorf("a seat with no memory has Codex learned from %v (%v)", got, err)
 	}
 }
+
+// CODEX LEARNS FROM A SESSION IDLE FOR SIX HOURS AND AT MOST TEN DAYS OLD, so a
+// launch hands it none its start would pass over.
+//
+// Mutation: widen either bound.
+func TestCodexLearnsFromSessionsIdleForSixHoursToTenDays(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	for ago, want := range map[time.Duration]bool{
+		time.Hour: false, 6*time.Hour - time.Second: false, 6 * time.Hour: true,
+		10*24*time.Hour - time.Second: true, 10*24*time.Hour + time.Second: false,
+	} {
+		// CAPTURED LONG BEFORE: a session is dated by the end of its turn.
+		if got := codexLearnsFrom(now).Holds(now.Add(-ago-time.Hour), now.Add(-ago)); got != want {
+			t.Errorf("a session kept %v ago is one Codex learns from: %t, want %t", ago, got, want)
+		}
+	}
+}
