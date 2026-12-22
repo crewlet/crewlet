@@ -1878,6 +1878,46 @@ func TestAPutBackTheEngineRunsLogsWhatItSaid(t *testing.T) {
 	}
 }
 
+// A CLEAR TELLS AN EDIT IT TAKES BACK: a home file edited since a killed run's
+// last sign of life goes back to what the person had before that run, and the
+// log names the file, never a word of it. A file last changed while the run
+// lived is the run's, and goes back unsaid.
+//
+// Not parallel: it captures the process-wide logger.
+//
+// Mutation: put it back unsaid, or say it whatever its time, and this goes red.
+func TestAClearTellsAnEditItTakesBack(t *testing.T) {
+	var logs logBuffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	const person, edited = `{"theme":"dark"}`, `{"theme":"since"}`
+	for name, since := range map[string]time.Duration{"edited since": time.Hour, "changed by the run": -time.Hour} {
+		s := newSharedBoxes(t, 1, person)
+		s.hold(0)
+		putAt(t, s.target, edited)
+		last := time.Now().Add(-2 * time.Hour)
+		for at, when := range map[string]time.Time{s.entries()[0]: last, s.target: last.Add(since)} {
+			if err := os.Chtimes(at, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := len(logs.lines("executor_home_hold_said"))
+		if _, err := (&Runner{harness: Copilot{}}).ClearArtifacts(t.Context(), s.boxes[0]); err != nil {
+			t.Fatalf("%s: the clear: %v", name, err)
+		}
+		if got := readAt(s.target); got != person {
+			t.Errorf("%s: the clear left %q, want the person's own %q", name, got, person)
+		}
+		said := strings.Join(logs.lines("executor_home_hold_said")[before:], "")
+		if told := strings.Contains(said, s.paths[0].CopilotSettings()+" changed after the run"); told != (since > 0) {
+			t.Errorf("%s: the clear logged %q; want the edit told: %v", name, said, since > 0)
+		}
+		if strings.Contains(said, "theme") {
+			t.Errorf("%s: the log holds words of the file: %q", name, said)
+		}
+	}
+}
+
 // EVERY HARNESS THAT HANDS CHECKOUTS NAMES ITS BOX IN ITS HOLD: a shared
 // hold's entry is found again by its box's id ([sharedRelease]), and one with
 // none would be any box's.

@@ -649,7 +649,8 @@ func (r *Runner) clear(ctx context.Context, box sandbox.Sandbox, launch bool) ([
 		if k, ok := h.(homeKeeper); ok {
 			// A PUT-BACK THAT FAILS FAILS THE CLEAR: the home file would keep the
 			// killed run's settings, its bridge token among them, for this run.
-			kept, err := homeRestored(ctx, box, h.Name(), k.homeRestore(p))
+			// `che`: an edit made since that run is said gone ([heldEdited]).
+			kept, err := homeRestored(ctx, box, h.Name(), "che=1; "+k.homeRestore(p))
 			if err != nil {
 				return nil, err
 			}
