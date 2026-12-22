@@ -37,7 +37,8 @@ func (g *gapQueue) SubscribeStream(ctx context.Context, pattern string, h queue.
 // very state the gap left stale.
 //
 // Mutations: have the projector's Gap read nothing, and the seeds are read
-// once; have it skip FeedGap, and the second read finds the projection untold.
+// once; have it skip FeedGap, or call it after the seeds are asked for, and the
+// projection is found untold.
 func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
 	t.Parallel()
 	q := memory.New()
@@ -48,18 +49,21 @@ func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
 	gq := &gapQueue{EventQueue: q}
 
 	var reads atomic.Int64
-	var toldFirst atomic.Bool
 	live := &ingester{}
 	seeding := observe.NewSeeding(observe.BootSeed{
 		Name: "the history", NotSeeded: "history_not_seeded", Seeded: "history_seeded",
 		Attempt: func(context.Context) error {
-			if reads.Add(1) == 2 {
-				toldFirst.Store(live.gapsTold() == 1)
-			}
+			reads.Add(1)
 			return nil
 		},
 	})
-	p := observe.NewProjector(gq, live, seeding.Again)
+	// The order is judged where the gap asks for the seeds, within its own call,
+	// so it rests on nothing a read hands over after it is counted.
+	toldFirst := false
+	p := observe.NewProjector(gq, live, func() {
+		toldFirst = live.gapsTold() == 1
+		seeding.Again()
+	})
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -76,8 +80,8 @@ func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
 	}
 	gap(t.Context())
 	waitFor(t, "the seed read again after the gap", func() bool { return reads.Load() == 2 })
-	if !toldFirst.Load() {
-		t.Error("the seeds were read again before the projection was told of the gap")
+	if !toldFirst {
+		t.Error("the seeds were asked for again before the projection was told of the gap")
 	}
 }
 

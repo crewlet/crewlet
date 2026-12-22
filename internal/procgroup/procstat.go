@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// parseProcStat reads the four things this package takes from a Linux
+// parseProcStat reads the five things this package takes from a Linux
 // /proc/<pid>/stat line: whether the process has exited, its parent, which
-// process group it belongs to, and when it started.
+// process group it belongs to, when it started, and its program's name.
 //
 // Portable, so the parse runs on every platform the suite runs on.
 //
@@ -59,11 +59,14 @@ func parseProcStat(stat, boot string) (Process, error) {
 	case "Z":
 		exited = threads <= 1
 	}
+	_, program, _ := strings.Cut(stat[:strings.LastIndexByte(stat, ')')], "(")
 	return Process{
 		Start:  StartTime(boot + ":" + ticks),
 		Parent: parent,
 		Group:  group,
 		Zombie: exited,
+
+		Program: program,
 	}, nil
 }
 
@@ -168,6 +171,10 @@ type procTable struct {
 	// hz is how many clock ticks make a second, the unit a stat record's
 	// times are counted in.
 	hz func() (uint64, error)
+	// self is this process's pid, and children the pids the kernel lists as its
+	// children's, zombies and those whose record is hidden included.
+	self     int
+	children func() ([]int, error)
 }
 
 // record reads one process's raw stat record.

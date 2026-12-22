@@ -99,7 +99,7 @@ import { FinishStatus, type Finish } from "./FinishStatus.tsx";
 import {
   Review,
   defaultFleetOf,
-  fitsFleet,
+  joinsFleet,
   type ReviewCheck,
   type SaveStage,
 } from "./steps/Review.tsx";
@@ -329,7 +329,7 @@ export function ModelWizard({
   /** The draft whose credential is stored already, so a retried save does not store it twice. */
   const [storedFor, setStoredFor] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
-  /** Whether an added model joins the default fleet: null until the reader chooses, which reads as yes. */
+  /** Whether an added model joins the default fleet: null until the reader chooses (`joinsFleet`). */
   const [toDefault, setToDefault] = useState<boolean | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const inflight = useRef<AbortController | null>(null);
@@ -475,11 +475,11 @@ export function ModelWizard({
     return false;
   }
 
-  // AN ADDED MODEL JOINS THE DEFAULT FLEET where it fits it, unless the reader
-  // unticks it; a company's first model always does, and its seats and helpers run there.
+  // AN ADDED MODEL JOINS THE DEFAULT FLEET as the reader ticks it (`joinsFleet`);
+  // a company's first model always does, and its seats and helpers run there.
   const home = original ? null : defaultFleetOf(data);
   const first = !original && data.models.length === 0;
-  const joining = !!home && fitsFleet(home, draft) && (first || (toDefault ?? true));
+  const joining = !!home && joinsFleet(home, data.models, draft, first || toDefault);
   const join: DefaultFleetJoin | null = joining
     ? first
       ? { seats: data.seats.map((s) => s.handle), ...everythingHelpers(data, draft.harness) }
@@ -1013,7 +1013,7 @@ export function ModelWizard({
               check={check}
               saving={saving}
               testRow={testRow}
-              toDefault={toDefault}
+              joining={joining}
               first={first}
               onToDefault={changeJoin}
               onGo={(id) => go(id)}

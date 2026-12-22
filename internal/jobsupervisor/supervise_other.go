@@ -17,6 +17,6 @@ func reportWord(int) (string, error) {
 }
 
 // supervise has nothing to run on: no job starts under a supervisor here.
-func supervise(time.Duration, []string, io.Writer) error {
+func supervise(time.Duration, string, []string, io.Writer) error {
 	return errors.New("job-supervisor: this platform tells no process's job, so none runs under a supervisor")
 }

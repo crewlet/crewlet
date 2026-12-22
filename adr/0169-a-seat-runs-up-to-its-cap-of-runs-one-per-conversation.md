@@ -91,6 +91,10 @@ A meet's call is answered at once for each seat it calls, and starts nothing whe
 
 **Why not the obvious ways.** A check read from the store on the caller's node lags the writes still out and sees neither park, so a seat free in the answer could be full a moment later. A start on the inbox waits behind the cap, a hold or a deferral at its head, which is the wait the meet exists to remove.
 
+## Amendment: a finishing run holds no slot and keeps its keys
+
+A run whose turn ended while its harness runs its own passes after it waits in `finishing` ([ADR-2865](2865-a-runs-harness-finishes-its-own-passes-after-the-turn.md)): it holds no slot, and keeps its keys as a run parked on another does, so its conversation's mail waits aside until its passes end and its record goes.
+
 ## Amendment: a seat can decide what it takes on
 
 **`sandbox.concurrency: auto` has the seat decide what it takes on while it works.** Unset, and `fixed`, are as before: room below the cap is a start. With `auto`, a delivery about to start a turn while at least one of the seat's runs works is one closed question on the seat's `triage` chain: `now`, `finish_first` or `save_usage`. It is asked last, once nothing else keeps the turn from starting, and never of a meet's wake, whose caller was told the seat joins. The question holds the new work and who wants it, what each running run works on, for whom and since when, and what the engine last read of each capped window and each plan limit. It holds no threshold and no default: what is worth starting beside the rest is the judgment being asked for, and a number in the engine would make it instead. The cap stays the ceiling, and a claim for a meet still goes by the count alone.

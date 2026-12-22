@@ -88,7 +88,7 @@ func testALossIsRecordedOnlyOnTheJobItWasJudgedOn(t *testing.T, s sandbox.Pendin
 // waiter's to judge, and a verdict on another job, another node's box or none
 // named, or a claim under a lease since outranked is one about a claim no collection
 // holds, which would have a round carried on that nothing found lost. Recorded
-// once, it stands at its first instant and cause.
+// once, it stands at its first instant and cause, and ends the job's passes.
 func testAClaimsCollectionRecordsItsJobLostOnItsClaimAlone(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	first := run("t-claim-lost")
@@ -105,6 +105,7 @@ func testAClaimsCollectionRecordsItsJobLostOnItsClaimAlone(t *testing.T, s sandb
 	if marked, err := s.MarkClaimLost(ctx, "t-claim-lost", launch, lost, holder); err != nil || marked {
 		t.Fatalf("a verdict on a running job: marked=%v err=%v; want refused", marked, err)
 	}
+	mustFinishing(t, s, "t-claim-lost", launch)
 	mustClaim(t, s, "t-claim-lost")
 	for _, refused := range []struct {
 		name, launch, node string
@@ -135,6 +136,10 @@ func testAClaimsCollectionRecordsItsJobLostOnItsClaimAlone(t *testing.T, s sandb
 		got.Lost.Cause != sandbox.LossLaunchNodeStoreSilent || got.Lost.Node != "node-a" {
 		t.Fatalf("the row is %s and records %+v; want the claim kept with the verdict %+v on it",
 			got.Status, got.Lost, lost)
+	}
+	// ITS PASSES GO WITH IT, in the same write: nothing reads their box now.
+	if p := got.JobPasses(); p == nil || p.Over != sandbox.PassLost || !p.Collected {
+		t.Fatalf("the lost claim's passes read %+v, want them lost and collected", p)
 	}
 	// It STANDS: asked again, the row still carries the first.
 	again := sandbox.JobLoss{Cause: sandbox.LossBoxGone, Node: "node-a", At: at.Add(time.Minute)}

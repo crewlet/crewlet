@@ -85,6 +85,19 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 				"windows": map[string]any{"path": []any{"windows"}}})}},
 			want: "limit_reports[0].windows reads neither",
 		},
+		"a separator with no window to go on after": {
+			overrides: map[string]any{"limit_reports": []any{limitReport(map[string]any{
+				"window": map[string]any{"path": []any{"kind"}, "model_separator": "_"}})}},
+			want: "limit_reports[0].window.model_separator is set with no map",
+		},
+		"a wording that names models on a plan-wide window": {
+			overrides: map[string]any{"limit_windows": []any{map[string]any{"contains": "your {model} limit", "window": "weekly"}}},
+			want:      "limit_windows[0].contains",
+		},
+		"a wording that names models and nothing else": {
+			overrides: map[string]any{"limit_windows": []any{map[string]any{"contains": "{model} limit", "window": "model"}}},
+			want:      "limit_windows[0].contains",
+		},
 		"a window that is no window": {
 			overrides: map[string]any{"limit_windows": []any{map[string]any{"contains": "weekly limit", "window": "monthly"}}},
 			want:      "limit_windows[0].window",
@@ -149,7 +162,13 @@ func TestAMintingCommandNeedsItsTokenPrefix(t *testing.T) {
 }
 
 // THE SHIPPED PROFILE NAMES ITS WINDOWS IN THE ENGINE'S WORDS, and reads a
-// sentence's window the way the docs say.
+// sentence's window the way the docs say: the plan's own by their wording, a cap
+// a person set as unknown, which holds every model, and any other limit as one
+// of the models it names, whether or not this build has heard of them.
+//
+// Mutation: list the models instead of naming them {model}, and the made-up one
+// goes red; move the {model} wording first, or drop the caps, and a cap reads as
+// a model's.
 func TestASentencesWindowIsReadByItsWording(t *testing.T) {
 	t.Parallel()
 	p, err := Load("claude-code", nil)
@@ -157,13 +176,72 @@ func TestASentencesWindowIsReadByItsWording(t *testing.T) {
 		t.Fatal(err)
 	}
 	for said, want := range map[string]llm.LimitWindow{
-		"You've hit your weekly limit · resets Mon 9am":    llm.LimitWeekly,
-		"You've hit your 5-hour limit · resets 4:30pm":     llm.LimitSession,
-		"You've hit your Opus limit · resets Nov 3, 9am":   llm.LimitModel,
-		"You've hit your limit, whatever it is, try later": llm.LimitUnknown,
+		"You've hit your weekly limit · resets Mon 9am":                                  llm.LimitWeekly,
+		"You've hit your 5-hour limit · resets 4:30pm":                                   llm.LimitSession,
+		"You've hit your session limit · resets 3:45pm":                                  llm.LimitSession,
+		"You've hit your Opus limit · resets Nov 3, 9am":                                 llm.LimitModel,
+		"You've hit your Zephyr 7.2 limit · resets Nov 3, 9am":                           llm.LimitModel,
+		"You've hit your limit, whatever it is, try later":                               llm.LimitUnknown,
+		"You've hit your limit · resets Dec 25, 4:59pm (UTC)":                            llm.LimitUnknown,
+		"You've hit your limit · raise the limit in settings":                            llm.LimitUnknown,
+		"You've hit your monthly spend limit · raise it at https://example.com":          llm.LimitUnknown,
+		"You've hit your org's monthly spend limit · visit https://example.com":          llm.LimitUnknown,
+		"You've hit your individual usage limit · ask your admin for a higher limit":     llm.LimitUnknown,
+		"You've hit your team's shared budget · ask your admin to raise the limit":       llm.LimitUnknown,
+		"You've hit your monthly spend limit · your session limit resets 3:45pm":         llm.LimitSession,
+		"You've hit your allowance for the many things this plan has room for and limit": llm.LimitUnknown,
 	} {
 		if got := p.ReadsLimitWindow(said); got != want {
 			t.Errorf("ReadsLimitWindow(%q) = %q, want %q", said, got, want)
+		}
+	}
+}
+
+// A LIMIT NAMED AFTER A PLAN'S WINDOW IS THAT WINDOW, FOR THE MODELS IT NAMES:
+// Claude Code calls a week of some models alone `seven_day_<models>`, so the limit
+// of a model released after this build is read as well as Opus's. A name that goes
+// on after nothing the map holds is still unknown, and so is one that is no few
+// words, since a person and a model are shown it.
+//
+// Mutation: read the map alone, and every model's row goes red; take the first
+// window a name goes on after rather than the longest, and the last row does.
+func TestALimitNamedAfterAWindowIsOfTheModelsItNames(t *testing.T) {
+	t.Parallel()
+	p, err := Load("claude-code", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := p.LimitReports[0].Window
+	model := func(hours int, of string) WindowName {
+		return WindowName{Window: llm.LimitModel, Hours: hours, Model: of}
+	}
+	for name, want := range map[string]WindowName{
+		"five_hour":                            {Window: llm.LimitSession, Hours: 5},
+		"seven_day":                            {Window: llm.LimitWeekly, Hours: 168},
+		"seven_day_opus":                       model(168, "opus"),
+		"seven_day_zephyr":                     model(168, "zephyr"),
+		"seven_day_overage_included":           model(168, "overage included"),
+		"seven_day_zephyr_7_2":                 model(168, "zephyr 7 2"),
+		"five_hour_zephyr":                     model(5, "zephyr"),
+		"overage":                              {},
+		"ninety_day":                           {},
+		"ninety_day_opus":                      {},
+		"seven_days":                           {},
+		"seven_day_":                           {},
+		"seven_day__opus":                      {},
+		"seven_day_Read this":                  {},
+		"seven_day_" + strings.Repeat("a", 33): {},
+	} {
+		got, ok := window.Named(name)
+		if got != want || ok != (want != WindowName{}) {
+			t.Errorf("Named(%q) = %+v, %v, want %+v", name, got, ok, want)
+		}
+	}
+	nested := EventWindow{ModelSeparator: "_", Map: map[string]WindowName{
+		"seven": {Window: llm.LimitSession, Hours: 7}, "seven_day": {Window: llm.LimitWeekly, Hours: 168}}}
+	for range 20 {
+		if got, _ := nested.Named("seven_day_opus"); got != model(168, "opus") {
+			t.Fatalf("a name two windows open reads %+v, want the longest one's", got)
 		}
 	}
 }

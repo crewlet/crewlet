@@ -289,6 +289,18 @@ func TestEachRuntimeWriteEmitsOneAuditedEvent(t *testing.T) {
 		want: &want{eventType: "backup_requested", outcome: types.AuditFailed, failed: true,
 			fields: map[string]any{"dir": "/var/backups/four"}},
 	}, {
+		// A BACKUP WITH NO ROOM is a night with no backup, whether it was
+		// refused or stopped, so the history shows it failed.
+		name:  "a backup with no room for it",
+		taker: &fakeBackup{err: &backup.NoRoomError{Dir: "/var/backups/five", Needs: 2, Free: 1}},
+		run: func(t *testing.T, a *api.App) (int, string) {
+			status, _ := post(t, a, "/backup?dir=/var/backups/five", "founder-secret")
+			return status, ""
+		},
+		status: http.StatusInsufficientStorage,
+		want: &want{eventType: "backup_requested", outcome: types.AuditFailed, failed: true,
+			fields: map[string]any{"dir": "/var/backups/five"}},
+	}, {
 		// A DESTINATION REFUSAL IS BEFORE THE COPY: nothing was written, so
 		// it is not a failed backup in anybody's history.
 		name:  "a backup whose destination is refused",

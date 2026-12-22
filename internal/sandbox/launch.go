@@ -254,16 +254,22 @@ type LaunchRequest struct {
 	// ([RunRequest.Workflows]).
 	Workflows bool
 
-	// Memory is the seat's memory for its harness ([RunRequest.Memory]), and
-	// MemoryAuthors the senders that woke its turn, for that memory's
+	// Memory reads the seat's memory for its harness ([RunRequest.Memory]);
+	// nil, or answering nil, hands none. A READ, NOT A VALUE: the launch asks it
+	// once, its box ready and the passes of the turn's previous job collected
+	// ([Coordinator.awaitPasses]), so the job starts from what those saved, where
+	// a memory read as the request was built is the one before them.
+	Memory func(context.Context) *HarnessMemory
+
+	// MemoryAuthors are the senders that woke its turn, for that memory's
 	// provenance ([PendingRun.MemoryAuthors]).
-	Memory        *HarnessMemory
 	MemoryAuthors []provenance.Author
 
-	// RepoConfig is the seat's trust in repositories' own config for the
-	// harness the launch runs, nil where that harness loads none at a trusted
-	// digest ([RunRequest.RepoConfig]).
-	RepoConfig *RepoConfigTrusts
+	// RepoConfig reads the seat's trust in repositories' own config for the
+	// harness the launch runs ([RunRequest.RepoConfig]); nil, or answering nil,
+	// where that harness loads none at a trusted digest. Asked once, beside
+	// Memory and for its reason: the job starts with the trust as it is then.
+	RepoConfig func(context.Context) *RepoConfigTrusts
 
 	// GitHubMirrors is where the run's repositories are push mirrored on
 	// GitHub ([RunRequest.GitHubMirrors]).
@@ -891,6 +897,29 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
+// openLaunch writes a launch's row ([PendingStore.BeginLaunch]) with the seat's
+// slot reserved in the same step, or nothing is written: a seat at its cap, or
+// with the conversation worked by another of its runs, starts no run
+// (seatcap.go). A relaunch of a run still held takes none. HELD FROM ITS
+// ANSWER, before anything after it can fail or the turn can return (see
+// [Coordinator.Launch]); every later failure gives it back through
+// [Coordinator.abandon]. An open the store refused, or did not answer, counts
+// nothing: a row it wrote all the same is counted where a recount reads it.
+func (c *Coordinator) openLaunch(ctx context.Context, row PendingRun, from string, fence Fence) (PendingRun, error) {
+	write, err := c.reservingCount(PendingRun{TurnID: row.TurnID, AgentHandle: row.AgentHandle,
+		ConversationKey: row.ConversationKey}, from, StatusLaunching)
+	if err != nil {
+		return PendingRun{}, fmt.Errorf("sandbox: launching %s on %s: %w", row.TurnID, row.AgentHandle, err)
+	}
+	defer c.settleWrite(write)
+	opened, err := c.pending.BeginLaunch(ctx, row, fence)
+	c.mu.Lock()
+	moved := c.wroteCountLocked(write, err == nil)
+	c.mu.Unlock()
+	moved()
+	return opened, err
+}
+
 // Launch provisions a box, starts the harness detached, and persists the row
 // that outlives the turn, holding the seat from the moment that row is written.
 // The order is the contract: the row is created and the box attached before the
@@ -961,16 +990,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if c.framing(req.Turn.TurnID) {
 		from = StatusResumed
 	}
-	// AND THE SEAT'S SLOT RESERVED IN THE SAME STEP, or nothing is written: a
-	// seat at its cap, or with the conversation worked by another of its runs,
-	// starts no run (seatcap.go). A relaunch of a run still held takes none.
-	write, err := c.reservingCount(PendingRun{TurnID: req.Turn.TurnID, AgentHandle: req.Turn.AgentHandle,
-		ConversationKey: req.Turn.ConversationKey}, from, StatusLaunching)
-	if err != nil {
-		return LaunchResult{}, fmt.Errorf("sandbox: launching %s on %s: %w", req.Turn.TurnID, req.Turn.AgentHandle, err)
-	}
-	defer c.settleWrite(write)
-	opened, err := store.BeginLaunch(ctx, PendingRun{
+	// AND THE SEAT'S SLOT RESERVED IN THE SAME STEP ([Coordinator.openLaunch]).
+	row := PendingRun{
 		TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		WorkSince:   req.Turn.WorkSince,
 		AgentHandle: req.Turn.AgentHandle,
@@ -1044,16 +1065,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Repos: req.Spec.Repos, CodeFloor: req.CodeFloor, CodeCeiling: req.CodeCeiling,
 		CodeWorkingFor: req.CodeWorkingFor,
 		CreatedAt:      now(),
-	}, fence)
-	// HELD FROM HERE, before anything below can fail or the turn can
-	// return (see [Coordinator.Launch]). Every failure past this point
-	// gives it back through [Coordinator.abandon]. An open the store
-	// refused, or did not answer, counts nothing: a row it wrote all the
-	// same is counted where a recount reads it.
-	c.mu.Lock()
-	moved := c.wroteCountLocked(write, err == nil)
-	c.mu.Unlock()
-	moved()
+	}
+	opened, err := c.openLaunch(ctx, row, from, fence)
+	if errors.Is(err, ErrPassesRunning) {
+		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
+		// this job would take: its reservation settled, the frame waits for
+		// them and collects them, then opens again ([Coordinator.awaitPasses]).
+		if err = c.awaitPasses(ctx, m, req.Turn.TurnID); err == nil {
+			opened, err = c.openLaunch(ctx, row, from, fence)
+		}
+	}
 	if err != nil {
 		// A ROW THAT MAY NAME THE JOB WITH NO LOG OPENED TO IT is ended, that
 		// job alone ([UnopenedLaunchError]): left launching, nothing polls or
@@ -1332,10 +1353,19 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Decided(decided)
 	}
+	// THE SEAT'S MEMORY AND TRUSTS AS THEY ARE NOW ([LaunchRequest.Memory]).
+	var memory *HarnessMemory
+	if req.Memory != nil {
+		memory = req.Memory(ctx)
+	}
+	var trusts *RepoConfigTrusts
+	if req.RepoConfig != nil {
+		trusts = req.RepoConfig(ctx)
+	}
 	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
 	// SESSIONS, whichever session the run continues or starts (searched.go),
 	// listed after the decision is told, which never waits on the log's read.
-	searched := c.searchedSessions(ctx, req, runner, continued.session)
+	searched := c.searchedSessions(ctx, req, runner, memory, continued.session)
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
 	// is what the job is handed, and what its session's capture scrubs out
@@ -1359,6 +1389,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if continued.session != "" {
 		freshWiring = fresh
 	}
+	memoryRoom := memorySpool{c: c}
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, Workspace(box.Home()), browserOut),
 		Brief:        continued.brief,
@@ -1381,7 +1412,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Effort:    req.Effort,
 		WebDenied: req.WebDenied,
 		Workflows: req.Workflows,
-		Memory:    req.Memory,
+		Memory:    memory,
+		// WHERE A STORE OF THAT MEMORY IS READ FOR ITS HARNESS: taken only by a
+		// runner that asks, and given back below.
+		MemoryRoom: memoryRoom.spool,
 		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
 		// made for this job, or the record of the job it was made for.
 		MemorySetup: memorySetupOf(took, reused, opened.Prior),
@@ -1400,7 +1434,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
-		RepoConfig:    repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		RepoConfig:    repoConfigLaunch(trusts, req.Spec.Repos),
 		GitHubMirrors: req.GitHubMirrors,
 		Placement:     req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
@@ -1415,6 +1449,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Attribution: m.CommitAttribution(CommitAttribution{Run: req.Turn.TurnID,
 			Seat: req.Turn.AgentHandle, WorkItem: req.Turn.WorkItem}),
 	})
+	memoryRoom.release()
 	if err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: starting the harness: %w", err)
@@ -1439,7 +1474,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
-		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: sessionsRead(req, sessionsSearched),
 		HomeLeft:    handle.HomeLeft,
 		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —
@@ -1487,7 +1522,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		if c.takesMemory(req.Spec.Harness) {
 			// ITS JOB RAN UNTIL HERE, and no record says so for a read to be due
 			// ([Coordinator.dueMemory]).
-			log.InfoContext(ctx, "harness_memory_not_kept", "run", req.Turn.TurnID, "launch_id", opened.LaunchID,
+			log.InfoContext(ctx, "harness_memory_not_kept", "seat", req.Turn.AgentHandle, "run", req.Turn.TurnID,
+				"launch_id", opened.LaunchID,
 				"detail", "the start of the job could not be recorded, so its launch is abandoned; what it "+
 					"changed of its harness's memory until then is not kept")
 		}

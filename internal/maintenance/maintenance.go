@@ -58,6 +58,12 @@
 // forgotten the mailbox's grace later, so a seat restored inside it gets back
 // its mail, its rooms and its Home together.
 //
+// # A job that applies rather than deletes
+//
+// The harness memory no node could apply waits in the coordination store
+// (ADR-0211), and the engine hands this sweep its drain, under the duty: a seat
+// with no more work has nobody else to apply it.
+//
 // # Never a replicated row
 //
 // Every table swept here is the NODE's own, or a broker's. The replicated

@@ -187,7 +187,7 @@ func register() []registration {
 				}
 				fence := worklet.NewFence(s.estate().Reader(), s.nodeID)
 				name := worklet.Domain{}.Name()
-				fence.Floor = s.floorOf(name)
+				fence.Floor = s.floorOf(worklet.Domain{})
 				fence.Ends = s.logEndsOf(name, appendTo, runner)
 				fence.Committed = runner.Committed
 				return writeSeams{Rows: rows, Fence: fence,
@@ -292,7 +292,7 @@ func register() []registration {
 				}
 				fence := doclet.NewFence(s.estate().Reader(), s.nodeID)
 				name := doclet.Domain{}.Name()
-				fence.Floor = s.floorOf(name)
+				fence.Floor = s.floorOf(doclet.Domain{})
 				fence.Ends = s.logEndsOf(name, appendTo, runner)
 				fence.Committed = runner.Committed
 				return writeSeams{Rows: rows, Fence: fence,
@@ -360,7 +360,7 @@ func register() []registration {
 				}
 				fence := iamdomain.NewFence(s.estate().Reader(), s.nodeID)
 				name := iamdomain.Domain{}.Name()
-				fence.Floor = s.floorOf(name)
+				fence.Floor = s.floorOf(iamdomain.Domain{})
 				fence.Ends = s.logEndsOf(name, appendTo, runner)
 				fence.Committed = runner.Committed
 				return writeSeams{Rows: rows, Fence: fence,
@@ -484,7 +484,7 @@ func codeRegistrations() []registration {
 				}
 				fence := gitlet.NewFence(s.estate().Reader(), s.nodeID)
 				name := gitlet.Domain{}.Name()
-				fence.Floor = s.floorOf(name)
+				fence.Floor = s.floorOf(gitlet.Domain{})
 				fence.Ends = s.logEndsOf(name, appendTo, runner)
 				fence.Committed = runner.Committed
 				return writeSeams{Rows: rows, Fence: fence,

@@ -487,7 +487,7 @@ func TestAServeLostToACancelIsSaidWhereItIsLost(t *testing.T) {
 			fileSealed(t, runs, "run-lost-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 			calls[id] = hookCall()
 			if _, err := store.ServeHook(ctx, "run-lost-1", sandbox.HookServe{IDs: []string{id}, Launch: launch,
-				Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
+				Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
 					Boundary: string(types.SteerBoundaryFinish), Call: calls[id]}}); err != nil {
 				t.Fatal(err)
 			}

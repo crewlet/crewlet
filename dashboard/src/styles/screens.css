@@ -3569,6 +3569,17 @@ a.knowledge-reader-how:hover {
   padding-block: var(--spacing-2);
 }
 
+/* A GRID'S NOTE OF WHAT IT HID WIDENS NO COLUMN. The kit's foot spans every
+   track, so its words counted toward a column floored at its content (the node,
+   in Settings › Nodes): each column that gave way made the note longer, the
+   note widened the node, and one more column gave way for it, until the table
+   beside a peek was a stack of cards. With no width of its own the note wraps
+   in the grid's. What uilet needs is this line in the foot's own rule, after
+   which this one and its ALLOWED entry both go. */
+.crewlet-data-grid__foot-group {
+  contain: inline-size;
+}
+
 /* A CARD TITLE ELLIPSES RATHER THAN CLIPPING, which is the one thing uilet's
    own head cannot do for us. `.crewlet-card__title` is `white-space: nowrap`
    inside a `.crewlet-card__header-main` that hides its overflow, and it is

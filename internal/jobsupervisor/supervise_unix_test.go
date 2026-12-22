@@ -29,7 +29,7 @@ const within = 20 * time.Second
 // starts it, and closes over once the supervisor has exited.
 func start(t *testing.T, grace time.Duration, script string) (pid int, over <-chan struct{}) {
 	t.Helper()
-	argv := jobsupervisor.Argv(os.Args[0], grace, []string{"/bin/sh", "-c", script})
+	argv := jobsupervisor.Argv(os.Args[0], grace, "", []string{"/bin/sh", "-c", script})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 	cmd.Stderr = os.Stderr
 	procgroup.Detach(cmd)

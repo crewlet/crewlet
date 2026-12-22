@@ -455,7 +455,7 @@ func listToolsResult(params json.RawMessage, page *int) string {
 		// that never connects, arriving after connect has returned.
 		return ""
 	case "repeat":
-		return fmt.Sprintf(`{"tools":%s,"nextCursor":"SAME"}`, tools)
+		return fmt.Sprintf(`{"tools":%s,"nextCursor":"the-same-cursor"}`, tools)
 	case "endless":
 		return fmt.Sprintf(`{"tools":%s,"nextCursor":"page-%d"}`,
 			toolsJSON([3]string{fmt.Sprintf("t%d", *page), "generated", ""}), *page)

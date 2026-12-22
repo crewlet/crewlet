@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,8 @@ func newHTTPTransport(spec Spec, log *slog.Logger, d dialing) (sdk.Transport, *h
 		server:  spec.Name,
 		log:     log,
 		trace:   d.trace,
+		// Twice the longest a request may take, as its error is worded after it.
+		unsentFor: 2 * max(spec.startupTimeout(), spec.requestTimeout()),
 	}
 	// Connect runs under the startup budget; everything after it under the
 	// per-call one. See the deadline field.
@@ -206,6 +209,13 @@ type httpIdentity struct {
 	// the class of a session that ends for another reason now.
 	failed atomic.Pointer[answerFailure]
 
+	// tokens are the access tokens its requests carried ([BearerSource]), each by
+	// when it last was; one no request can still be out with is dropped at the
+	// next send, unsentFor after its last ([httpIdentity.carry]).
+	tokensMu  sync.Mutex
+	tokens    map[string]time.Time
+	unsentFor time.Duration
+
 	// deadline bounds ONE HTTP request. A caller's context bounds the
 	// JSON-RPC call, not the HTTP request under it, which the transport
 	// writes from the connection's own goroutine; so the call errors and
@@ -218,6 +228,29 @@ type httpIdentity struct {
 	// budget. So it follows the phase: startup budget during connect,
 	// per-call budget after.
 	deadline atomic.Int64 // time.Duration
+}
+
+// carry sets token on req and remembers it: a request sent before a renewal can
+// fail after it and quote the older token, which its vendor may still take. BY
+// TIME, not a count: a server that refuses every token gets a new one with each
+// request, any number while one is still out.
+func (h *httpIdentity) carry(req *http.Request, token string) {
+	req.Header.Set("Authorization", "Bearer "+token)
+	now := time.Now()
+	h.tokensMu.Lock()
+	defer h.tokensMu.Unlock()
+	maps.DeleteFunc(h.tokens, func(_ string, last time.Time) bool { return now.Sub(last) > h.unsentFor })
+	if h.tokens == nil {
+		h.tokens = map[string]time.Time{}
+	}
+	h.tokens[token] = now
+}
+
+// carried is the access tokens [httpIdentity.carry] remembers.
+func (h *httpIdentity) carried() []string {
+	h.tokensMu.Lock()
+	defer h.tokensMu.Unlock()
+	return slices.Collect(maps.Keys(h.tokens))
 }
 
 // setProtocolVersion records the negotiated version for subsequent requests.
@@ -386,7 +419,7 @@ func (h *httpIdentity) send(ctx context.Context, req *http.Request, configured b
 		h.failed.Store(&answerFailure{class: cmp.Or(ClassOf(err), FailNeedsSignIn)})
 		return nil, "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	h.carry(req, token)
 	resp, err := h.base.RoundTrip(req)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized ||
 		!bearerChallenge(resp.Header.Get("WWW-Authenticate")) {
@@ -399,7 +432,7 @@ func (h *httpIdentity) send(ctx context.Context, req *http.Request, configured b
 	if renewErr == nil && ok && renewed != token {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBufferedErrorBody))
 		_ = resp.Body.Close()
-		retry.Header.Set("Authorization", "Bearer "+renewed)
+		h.carry(retry, renewed)
 		resp, err = h.base.RoundTrip(retry)
 		return resp, renewed, err
 	}

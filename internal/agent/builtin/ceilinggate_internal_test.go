@@ -285,8 +285,8 @@ func tokenTurn(login string, apps ...iam.Grant) *turnctx.Turn {
 	return turn
 }
 
-// machine is a credential acting as no seat, as this node resolves it.
-func machine(login string, grants ...iam.Grant) iam.Principal {
+// machinePrincipal is a credential acting as no seat, as this node resolves it.
+func machinePrincipal(login string, grants ...iam.Grant) iam.Principal {
 	return iam.Principal{Kind: iam.KindMachine, Login: login, Stage: iam.StageActive, Grants: grants}
 }
 
@@ -304,8 +304,8 @@ func TestATokensWorkUsesTheAppsItHolds(t *testing.T) {
 	t.Parallel()
 	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	people := countedRequesters{asked: &atomic.Int64{}, of: map[string]iam.Principal{
-		"login:token:ci":  machine("token:ci", iam.GrantWorklet),
-		"login:token:ops": machine("token:ops", iam.GrantAdmin),
+		"login:token:ci":  machinePrincipal("token:ci", iam.GrantWorklet),
+		"login:token:ops": machinePrincipal("token:ops", iam.GrantAdmin),
 	}}
 	run := func(verb authz.Action, turn *turnctx.Turn) mcp.Result {
 		t.Helper()
@@ -379,8 +379,8 @@ func TestACredentialIsBoundByTheNarrowerOfItsWriteAndThisNode(t *testing.T) {
 	t.Parallel()
 	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	people := countedRequesters{asked: &atomic.Int64{}, of: map[string]iam.Principal{
-		"login:token:narrowed-here":  machine("token:narrowed-here", iam.GrantWorklet),
-		"login:token:narrowed-there": machine("token:narrowed-there", iam.GrantAdmin),
+		"login:token:narrowed-here":  machinePrincipal("token:narrowed-here", iam.GrantWorklet),
+		"login:token:narrowed-there": machinePrincipal("token:narrowed-there", iam.GrantAdmin),
 	}}
 	tool := gate(rowTool{name: string(authz.ActionPageList), authorize: authorize, ran: &atomic.Int64{}},
 		authorize, people)

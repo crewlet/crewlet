@@ -759,20 +759,6 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 	return store, nil
 }
 
-// full reports a publish the broker refused because the bucket's stream holds
-// its MaxBytes.
-//
-// BY THE SERVER'S OWN TEXT, [maxBytesExceeded]: a stream created to discard
-// nothing answers a message past its ceiling with its store's ErrMaxBytes,
-// carried back as the generic store failure (10077) every other store error
-// shares, so the code alone cannot tell a full bucket from a failing disk and
-// the description is the one part that does.
-func full(err error) bool { return strings.Contains(err.Error(), maxBytesExceeded) }
-
-// maxBytesExceeded is the pinned nats-server's ErrMaxBytes, verbatim
-// (server/store.go).
-const maxBytesExceeded = "maximum bytes exceeded"
-
 // FullRemedy is the room the bucket needs once it holds its whole reservation
 // ([objstore.Full.Remedy]): three gestures, each an operator's. A raised
 // store.objects.nats_max_bytes reaches the bucket at a data node's boot

@@ -296,6 +296,41 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 	}
 }
 
+// THE NOTE HELPER JOINS A CONTINUED CODEX THREAD BEFORE ITS TURN STARTS, since
+// Codex can leave that turn out of its list once the rollout became shorter: a
+// helper that joined later would hand it no note and count none of its rounds.
+// A run that starts a session of its own waits for no join, its thread being
+// known only once Codex has started it.
+//
+// Mutation: name the thread only from exec's first line, start exec without
+// waiting for the join, or wait for it on a session of the run's own, and this
+// goes red.
+func TestTheNoteHelperJoinsAContinuedCodexThreadBeforeItsTurn(t *testing.T) {
+	t.Parallel()
+	const thread = "019a1f00-0000-7000-8000-000000000004"
+	for name, held := range map[string]bool{"continued": true, "a session of its own": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			p := executor.PathsFor(box)
+			if held {
+				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
+					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
+					t.Fatalf("seed the session: %v", err)
+				}
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
+				Resume: thread, Limits: sandbox.Limits{MaxTurns: 50}})
+			if !res.Success || (res.FellBack == "") != held {
+				t.Fatalf("the run succeeded %v, falling back %q:\n%s", res.Success, res.FellBack, boxFile(t, box, p.Err()))
+			}
+			if joined := strings.Contains(recordedFile(t, record, "methods-before-exec"), "thread/turns/list"); joined != held {
+				t.Errorf("the helper had joined as exec started: %v, want %v", joined, held)
+			}
+		})
+	}
+}
+
 // A CONTINUED CODEX RUN IS HANDED ITS OWN STANDING INSTRUCTIONS AS CURRENT, not
 // the earlier launch's its session recorded: Codex resumes on the developer
 // message its rollout replays and sends nothing of the configuration again
@@ -546,7 +581,7 @@ func codexConfirmsATake(t *testing.T) {
 }
 
 // codexWakeRead is what a Codex session handed wake as a steered user message
-// reads back as: its archive, the rollout under the name it is restored by.
+// reads back as: its archive, the rollout under its path in sessions/.
 func codexWakeRead(t *testing.T, wake string) []executor.TranscriptEntry {
 	t.Helper()
 	const thread = "019a1f00-0000-7000-8000-0000000000aa"
@@ -560,7 +595,7 @@ func codexWakeRead(t *testing.T, wake string) []executor.TranscriptEntry {
 	var archive bytes.Buffer
 	zw := gzip.NewWriter(&archive)
 	tw := tar.NewWriter(zw)
-	if err := tw.WriteHeader(&tar.Header{Name: "rollout-2020-01-01T00-00-00-" + thread + ".jsonl", Mode: 0o600,
+	if err := tw.WriteHeader(&tar.Header{Name: "2026/11/22/rollout-2026-11-22T09-00-00-" + thread + ".jsonl", Mode: 0o600,
 		Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
 		t.Fatalf("tar: %v", err)
 	}

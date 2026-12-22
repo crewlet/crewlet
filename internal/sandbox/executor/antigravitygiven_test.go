@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -46,17 +45,7 @@ func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) 
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": agyGivenHarness})
 	home := box.Home()
-	for rel, body := range map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": "DIRC",
-		".git/refs/heads/main":  strings.Repeat("0", 40) + "\n",
-		".git/config":           "[remote \"origin\"]\n\turl = https://github.com/acme/web.git\n",
-		".agents/rules/kept.md": "---\ntrigger: always_on\n---\nThe web rule.\n"} {
-		plantFile(t, filepath.Join(home, "web", rel), body)
-	}
-	trusts := func(trusted ...sandbox.RepoConfigTrusted) *sandbox.RepoConfigLaunch {
-		return &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{
-			Harness: repoconfig.AntigravityCLI, Trusted: trusted}}
-	}
-	web := sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/web", Digest: agyDigest(t, home+"/web")}
+	trusts, web := agyTrusts, plantAgyWeb(t, home)
 	const first, second = "0b5e0000-0000-4000-8000-0000000000a1", "0b5e0000-0000-4000-8000-0000000000a2"
 	mint := func(id string) { plantFile(t, filepath.Join(home, "next-id"), id) }
 	roots := func() (added []string, resumed string) {
@@ -136,9 +125,10 @@ func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) 
 		t.Fatalf("the rootless run's conversation is %q, want %q", res.SessionID, third)
 	}
 	plantFile(t, filepath.Join(home, "dies"), "")
-	resume(third, trusts(web))
+	res = resume(third, trusts(web))
 	if added, resumed = roots(); resumed != third || !slices.Contains(added, "web") {
-		t.Fatalf("the resume that adds web resumed %q with roots %q", resumed, added)
+		t.Fatalf("the resume that adds web resumed %q with roots %q (refused %q, why %q), its script saying:\n%s",
+			resumed, added, res.FellBackRefusal, res.FellBack, boxFile(t, box, executor.PathsFor(box).Err()))
 	}
 	if err := os.Remove(filepath.Join(home, "dies")); err != nil {
 		t.Fatal(err)

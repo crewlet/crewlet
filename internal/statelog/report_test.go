@@ -577,7 +577,8 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 // A node is counted where some log's counted set holds it, each over that
 // log's own rows, tombstones and the live data nodes: one evicted past the
 // window on the only log its row names is counted nowhere; one evicted on one
-// log and reporting another is counted on the other. One set over every row
+// log and reporting another is counted on the other; and a log that carries no
+// evictions lets go of a node every other log has. One set over every row
 // would mark the first counted while no log's trim waits for it.
 func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 	t.Parallel()
@@ -585,9 +586,15 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 	tracker.Tombstones = []statelog.Tombstone{
 		{NodeID: "evicted", At: reportAt.Add(-time.Hour)},
 		{NodeID: "half", At: reportAt.Add(-time.Hour)},
+		{NodeID: "everywhere", At: reportAt.Add(-time.Hour)},
+		{NodeID: "vectors-only", At: reportAt.Add(-time.Hour)},
 	}
 	tracker.Clock = coord.LogAt(reportAt)
 	pages := healthyDomain("pages", true)
+	pages.Tombstones = []statelog.Tombstone{{NodeID: "everywhere", At: reportAt.Add(-time.Hour)}}
+	pages.Clock = coord.LogAt(reportAt)
+	vectors := healthyDomain("vectors", true)
+	vectors.CarriesNone = true
 	row := func(node string, positions map[string]coord.DomainPosition) coord.NodePositions {
 		return coord.NodePositions{NodeID: node, At: reportAt, Domains: positions}
 	}
@@ -595,8 +602,10 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 		NodeID:           "node-1",
 		At:               reportAt,
 		RegisterReadable: true,
-		Domains:          []statelog.DomainInputs{tracker, pages},
+		Domains:          []statelog.DomainInputs{tracker, pages, vectors},
 		Register: []coord.NodePositions{
+			row("everywhere", map[string]coord.DomainPosition{"tracker": {Seq: 2}, "vectors": {Seq: 2}}),
+			row("vectors-only", map[string]coord.DomainPosition{"vectors": {Seq: 2}}),
 			row("server", map[string]coord.DomainPosition{"tracker": {Seq: 9}, "pages": {Seq: 9}}),
 			row("evicted", map[string]coord.DomainPosition{"tracker": {Seq: 2}}),
 			row("half", map[string]coord.DomainPosition{"tracker": {Seq: 2}, "pages": {Seq: 2}}),
@@ -606,7 +615,7 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 	for _, n := range rep.Nodes {
 		marks[n.NodeID] = n.Counted
 	}
-	want := map[string]bool{"server": true, "evicted": false, "half": true}
+	want := map[string]bool{"server": true, "evicted": false, "half": true, "everywhere": false, "vectors-only": true}
 	if !maps.Equal(marks, want) {
 		t.Errorf("the node block marks counted %v, want %v", marks, want)
 	}
@@ -903,6 +912,9 @@ func TestTheAlarmsRaisedPerLogAreTheOnesTheTableFlags(t *testing.T) {
 	d.BackupAt, d.BackupAge = time.Time{}, nil
 	// ITS APPLIER AT A STOP somebody has to end.
 	d.Stopped = &statelog.Halt{Cause: statelog.StopHole, At: statelog.Position{Stream: d.Stream, Generation: 1, Seq: 9}}
+	// ENDING BELOW A PEER'S ROWS, past the grace.
+	d.Rewound = &statelog.Rewind{Self: "node-1", Node: "node-2", Last: 5, For: statelog.StallGrace + time.Second,
+		At: statelog.Position{Stream: d.Stream, Generation: 1, Seq: 9}}
 	// HOLDING A RECORD PAST THE GRACE, and unable to read its floor.
 	d.DeferredAge = statelog.DeferralGrace + time.Minute
 	d.FloorUnknownFor = statelog.FloorCacheStale + time.Second

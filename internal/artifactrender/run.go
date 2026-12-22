@@ -482,13 +482,11 @@ func (u *run) loadPage(ctx context.Context, theme Theme, width int) error {
 	if err := u.loaded(load); err != nil {
 		return err
 	}
-	if u.req.Version.Contract != "" {
-		select {
-		case <-u.helloCh():
-		case <-load.Done():
-			// The page loaded and its runtime never spoke: reported by
-			// Report.Runtime, and the shots go on.
-		}
+	select {
+	case <-u.helloCh():
+	case <-load.Done():
+		// The page loaded and its runtime never spoke: reported by
+		// Report.Runtime, and the shots go on.
 	}
 	u.quiet(ctx)
 	return nil

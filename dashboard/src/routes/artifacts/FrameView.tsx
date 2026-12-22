@@ -82,8 +82,8 @@ function mintRefusal(err: RestError, admin: boolean): string {
  * Whether asking again can open the page: a request nothing answered, an
  * answer something in front of the engine wrote, a budget spent for now, or
  * an engine that failed on its side. A version with no page, a trashed
- * artifact, a deployment with no artifact origin and a refused share answer
- * the same however often — where the ENGINE says so ([RestError.unanswered]):
+ * artifact, a deployment with no artifact origin, an engine without the page's
+ * runtime and a refused share answer the same however often — where the ENGINE says so ([RestError.unanswered]):
  * a gateway's body naming one of those codes, or its 4xx, says nothing of the
  * page, and asking again may open it.
  */
@@ -97,6 +97,7 @@ function mintRetryable(err: RestError): boolean {
 const SETTLED_REFUSALS = new Set([
   "artifact_origin_unset",
   "artifact_not_framed",
+  "artifact_runtime_missing",
   "artifact_trashed",
   "session_revoked",
 ]);

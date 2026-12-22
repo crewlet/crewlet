@@ -917,8 +917,8 @@
 //
 // # Where a run compacts is its harness's to say
 //
-// No run is pinned to a window; its harness is asked, in its box (ADR-2950;
-// claudepoint.go, codexpoint.go, opencodepoint.go).
+// No run is pinned to a window; its harness is asked, in its box (ADR-2950, the
+// `*point.go` files).
 //
 // # An OpenCode continuation's first request, judged in its box
 //
@@ -1393,6 +1393,16 @@ func (p Paths) SessionPackStaging(pack string) string {
 // removes one a read cut short left by the same pattern ([packStagingFiles]).
 func (p Paths) SessionPackHeld(pack string) string {
 	return p.SessionPackStaging(pack) + ".held"
+}
+
+// SessionPackScript is the script of the pack on demand named pack, which the box's
+// login shell sources ([Runner.packNow]); it removes itself first, and the clear
+// removes one a pack cut short left ([packStagingFiles]).
+func (p Paths) SessionPackScript(pack string) string { return p.SessionPackStaging(pack) + ".sh" }
+
+// SessionSaveScript is a save's, as [Paths.SessionPackScript] is a pack's ([saveFiles]).
+func (p Paths) SessionSaveScript(taker, pack string) string {
+	return p.SessionSaveStaging(taker, pack) + ".sh"
 }
 
 // packStagingFiles is the pattern every pack on demand's files match — its

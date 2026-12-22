@@ -86,9 +86,9 @@ ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
 packages. It then runs `make test-capture`: internal/flock's pin cases, a
-harness's output capture cases, internal/sockcount's suite and a session
-store's rebuild held to its limits, which rest on darwin calls no Linux job
-makes.
+harness's output capture cases, internal/sockcount's and internal/machine's
+suites and a session store's rebuild held to its limits, which rest on darwin
+calls no Linux job makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -263,13 +263,16 @@ make test        # the suite, minus the packages that run alone, on the node pin
 make test-solo   # ... and those, at -p 1, with a runner to themselves
 # then, for each of CROSS_TARGETS (linux and darwin x amd64/arm64):
 CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build ./...            # test-cross
-# and the dashboard, whose build writes one committed tree, the Makefile's
-# UI_OUT (static/artifacts), and two that are not (static/dashboard, static/protocol):
+# and the dashboard, whose build writes static/dashboard, static/protocol and
+# $runtime, the directory scripts/page-runtime.sh names, none of them committed,
+# and the kit in static/artifacts, which is:
 cd dashboard && npm run format:check                          # dashboard-lint
 cd dashboard && npm run build                                 # dashboard-check:
-git diff --exit-code -- $UI_OUT                               #   no tracked file moved,
-test -z "$(git ls-files --others -- $UI_OUT)"                 #   none is untracked,
-                                                              #   and no build is committed
+git diff --exit-code -- static/artifacts                      #   no tracked file moved,
+test -z "$(git ls-files --others -- static/artifacts ":!$runtime")"  #   none is untracked,
+                                                              #   no build is committed,
+scripts/check-kept-runtime.sh origin/main \
+  sh -c 'cd dashboard && npm ci && npm run build'             #   and a kept runtime is main's
 cd dashboard && npm run typecheck && npm test                 # dashboard-test
 cd dashboard && npm run test:layout                           #   and its layout suites
 ```
@@ -434,14 +437,27 @@ writes three trees:
 |---|---|---|
 | `static/dashboard` | the dashboard, embedded in the engine | no |
 | `static/protocol` | the wire protocol alone, which `internal/e2e` replays and no binary carries | no |
-| `static/artifacts` | the page runtime and the artifact kit, embedded | yes: a published page keeps its kit version, and a build writes only the newest |
+| `static/artifacts` | the page runtime (`runtime/<contract>/`) and the artifact kit (`kit/<version>/`), embedded | every kit and every older contract: a published page keeps the ones it was made with, and a build writes only the newest. Not the contract the source builds, which any change to what it bundles rewrites |
 
-The gate refuses a commit that carries either of the first two (each tracks only
-its `.gitignore`, which the build writes). Emitted names are content-hashed, so a
-branch that committed its build would merge without a conflict and leave `main`
-with chunks nothing loads. For `static/artifacts` (the Makefile's `UI_OUT`) it
-rebuilds and fails on any difference, since a drifted runtime embeds, serves and
-passes every Go test while running code nobody wrote.
+The gate refuses a commit that carries what the table says is not: each such
+directory is ignored by a tracked `.gitignore` the build writes, and
+`scripts/page-runtime.sh` reads the runtime's name from its own. The dashboard's
+emitted names are content-hashed, so a branch that committed its build would
+merge without a conflict and leave `main` with chunks nothing loads. For the rest
+of `static/artifacts` (the Makefile's `UI_OUT`) it rebuilds and fails on any
+difference, since a drifted kit embeds, serves and passes every Go test while
+running code nobody wrote.
+
+**Moving `RUNTIME_CONTRACT` commits the contract it leaves behind**, which no
+build writes again: `static/runtime_test.go` fails until its ledger names the new
+contract and the old one's directory is in the tree, and says how. Move
+`artifacts.RuntimeContract` with it. Take the old directory from a build of
+`main`, never of your branch, whose build may already hold the new behaviour
+under the old name: `scripts/check-kept-runtime.sh`, which the gate runs, builds
+`main` and compares. Once `main` holds a contract, the same script refuses any
+edit or removal of it: pages published on it keep running those bytes. Where
+`main` holds the wrong ones, revert the pull request that committed them and land
+it again.
 
 Judging that takes TWO questions, because `git diff` sees only paths the index
 already has, and a new kit version is a new directory that `git commit -a` never
@@ -455,19 +471,19 @@ track, `!!` for one `.gitignore` hides, which `git add -A` will not stage and th
 make dashboard && git add -A -- static/artifacts
 ```
 
-**And when two branches have both rebuilt it, REBUILD — never merge.** Git would
+**When two branches conflict there, REBUILD — never merge.** Git would
 three-way merge minified JavaScript and splice conflict markers into it.
 `.gitattributes` marks the tree `-merge`, so git leaves your side alone (the
 conflict still happens; only the damage stops), and `static/merge_test.go` holds
 that. The resolution is always the same command, merging or rebasing.
 
-**A branch from before `main` stopped committing the build** conflicts in
-`static/dashboard` and `static/protocol` when it merges or rebases onto `main`.
-Take `main`'s side of both, which also removes the old build from your disk:
+**A branch from before `main` stopped committing the build** conflicts in it when
+it merges or rebases onto `main`. Take `main`'s side, which also removes the old
+build from your disk:
 
 ```bash
-git rm -rfq -- static/dashboard static/protocol
-git checkout origin/main -- static/dashboard/.gitignore static/protocol/.gitignore
+git rm -rfq --ignore-unmatch -- static/dashboard static/protocol static/artifacts/runtime
+git checkout origin/main -- static/dashboard static/protocol static/artifacts/runtime
 ```
 
 The note helper (`internal/notehelper`), which runs inside a box, needs only Go,
@@ -600,7 +616,9 @@ The prerequisites that legitimately vary by machine:
   measured session and runs the session gate with them. A box runs both under
   Hermes's own interpreter; the suite runs them under the machine's `python3`,
   which stands in for it since both import nothing outside Python's standard
-  library. `make test` requires `python3`, which CI's runner image carries.
+  library. It also reads the manifests `scripts/check-signed.sh` is handed, which
+  `internal/publishgate` runs. `make test` requires `python3`, which CI's runner
+  image carries.
 
   `node` also runs the **box helper** the engine writes into a seat's box
   (`internal/browser/boxhelper`'s `js/` modules): its Go suite lays a box out
@@ -771,26 +789,20 @@ The prerequisites that legitimately vary by machine:
   `act` once the render has committed.
 
   **The built dashboard is not committed**: commit the source alone, and the make
-  targets, CI, the images and a release build it. Only a change to the page
-  runtime (`dashboard/src/runtime/`) or the artifact kit's version moves a
-  committed tree: run `make dashboard` and `git add -A -- static/artifacts`
-  with it. CI rebuilds that tree and fails on any difference, an untracked file
-  included (`make dashboard-check`).
-  A Dependabot bump is the one change that does not make you do it; see [A
-  dashboard bump brings its own bundle](#a-dashboard-bump-brings-its-own-bundle).
+  targets, CI, the images and a release build it, the page runtime
+  (`dashboard/src/runtime/`) with it. Only a new version of the artifact kit adds
+  to a committed tree (see [A design-system bump waits for a
+  person](#a-design-system-bump-waits-for-a-person)). CI rebuilds that tree and
+  fails on any difference, an untracked file included (`make dashboard-check`).
 
   **Which node.** CI installs `latest` (the newest entry in Node's release
   index, a prerelease such as a new major's alpha included, resolved by
   setup-node when the job runs) in the `build + vet` job, for the Playwright
   tree recipe's suite, the `dashboard gates` and `dashboard build` jobs and the
-  `dashboard unit` shards (one step, which the shards reuse), the race shards, the `end-to-end
-  gates` shards and
-  [`dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)'s
-  `build` job. The last must always answer this the same way as `dashboard
-  gates`, because it rebuilds the tree that job diffs. The two sets of Go
-  shards need not match: what they run under plain node is a committed file (a
-  plugin, the box helper's modules) or the protocol module `dashboard build`
-  made, never a build of their own.
+  `dashboard unit` shards (one step, which the shards reuse), the race shards and
+  the `end-to-end gates` shards. No suite makes a build of its own: what one runs
+  under node is a committed file (a plugin, the box helper's modules) or what
+  `dashboard build` made.
 
   **Nothing in this repository names the node you install**, by decision:
   nothing would maintain a pin. Dependabot moves the versions in
@@ -814,8 +826,7 @@ The prerequisites that legitimately vary by machine:
 
   The cost: a new Node major reaches CI with no commit behind it, so CI can go
   red on a day nobody changed anything. Then the fix is `lts/*` in `ci.yml`'s
-  `&setup-node` step, which every job that runs node aliases, and in
-  `dependabot-dashboard.yml`'s `build` job, in the same commit (the current LTS
+  `&setup-node` step, which every job that runs node aliases (the current LTS
   lags the newest major and is the same zero-maintenance trade), not a
   hand-maintained number.
 
@@ -1344,15 +1355,11 @@ on each pull request and decides whether it lands. Thirteen things to know:
   raises its members together under a title naming the group, so it costs a
   vaguer subject and puts one member's bad release in front of the rest. Pay
   that only where a split bump is genuinely broken, not for neatness.
-- **A dashboard bump that changes a committed tree needs it rebuilt, and
-  gets one.** That is the page runtime and the artifact kit (`static/artifacts`,
-  the Makefile's `UI_OUT`): they are committed, and the `dashboard gates` job
-  rebuilds and diffs them, but Dependabot edits only `package.json` and the
-  lockfile.
-  [`dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)
-  rebuilds and pushes it: see [A dashboard bump brings its own
-  bundle](#a-dashboard-bump-brings-its-own-bundle). Bumps that leave the output
-  unchanged (`@types/*`, `prettier`, a byte-identical build tool) get no commit.
+- **A design-system bump waits for a person.** It moves the artifact kit, whose
+  every version is committed, and Dependabot edits only `package.json` and the
+  lockfile: see [A design-system bump waits for a
+  person](#a-design-system-bump-waits-for-a-person). No other dashboard bump
+  changes a committed file.
 - **A Playwright MCP bump waits for a person.** The tree a seat's box installs
   (`internal/browser/boxhelper/tree/`) has an npm entry and no group; its pull
   request never merges itself, and stays red until `internal/browser`'s release
@@ -1483,6 +1490,11 @@ requires a review, and has been reported to leave it empty while a ruleset's
 requirement still blocks the merge (radius-project/radius#13111), so a skip on
 doubt could stall every bump with nothing red to show.
 
+**Anything pushed onto a queued bump's branch merges with it** once CI is green,
+because `main`'s ruleset has *dismiss stale approvals* and *require approval of
+the most recent push* both off. Turning the second on puts a person in front of
+that.
+
 Each entry in `.github/dependabot.yml` pins the commit prefix, the same on every
 surface: `build(deps)`, because a bump changes what the project builds against
 whichever file records it (an action bump is `build(deps)`, not `ci(deps)`).
@@ -1500,80 +1512,26 @@ the `paths-ignore`, the `if:`, the approval's condition and the merge command on
 any diff that touches
 [`.github/workflows/dependabot-merge.yml`](.github/workflows/dependabot-merge.yml).
 
-### A dashboard bump brings its own bundle
+### A design-system bump waits for a person
 
-[`.github/workflows/dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)
-runs when Dependabot opens or updates a pull request that touches `dashboard/`.
-It runs `make dashboard` and, if a tree commits carry differs, commits the
-result onto Dependabot's branch as `build(dashboard): rebuild the bundle for this
-dependency bump`, signed off. ci.yml then runs on the new head and the drift
-gate passes. A bump that leaves the output as it was pushes nothing.
+A `@crewlethq/*` bump moves `@crewlethq/artifact-kit`, whose release is a new
+directory of `static/artifacts/kit`. A published page keeps the kit it was made
+with and a build writes only the newest, so every version is committed, and
+Dependabot's pull request fails `dashboard gates` until the new one is. Land it
+from a branch of your own: Dependabot stops rebasing its branch once it holds a
+commit of yours, and [a conflict there](#a-conflicted-bump-is-asked-to-recreate)
+has the branch recreated without it.
 
-It reads the trees from the Makefile's `UI_OUT` (`static/artifacts`), not a list
-of its own. A Vite bump can rewrite the page runtime there. A design-system bump
-moves `@crewlethq/artifact-kit`, and the workflow commits the new kit version's
-directory; the bump
-then fails `static/kit_test.go` until a person appends that version to its
-ledger, so a kit version joins what published pages may pin in a commit somebody
-reviewed.
-
-It is two jobs because one runs somebody else's code. `npm ci` and the bundler
-execute whatever a dependency published this week, so that job holds no secret
-and a read-only token, and passes the next job only a directory of files. The
-second job holds the credential and runs only the runner's own tools and two of
-GitHub's own actions. It learns where it may write from its own checkout, never
-from the job that ran the bump's code: it reads `UI_OUT` as text (running even
-`make` there would run the checkout beside the token) and refuses any tree that
-is not a directory directly under `static/`. It checks the bundle's file *names*
-against an allowlist (every tree sits inside the Go module, and a stray
-`zz_test.go` would run under every `go test ./...`); refuses a file outside the
-trees; replaces each tree the rebuild changed; and pushes without `--force`, so a
-branch Dependabot moved since the run began is refused, not overwritten. A new
-kind of file in the bundle has to be added to the allowlist on purpose.
-
-The push uses a personal access token, not `GITHUB_TOKEN`: a push with the
-workflow's own token leaves the pull request's runs waiting for someone to click
-*Approve workflows to run*, and the auto-merge behind them waits too. Two things
-outside this repository's files must exist:
-
-- **A fine-grained personal access token**, preferably of an account made for the
-  purpose. Resource owner: the organisation. Repository access: this repository
-  only. One permission: **Contents, read and write**. Not Workflows (its absence
-  stops this credential rewriting a workflow file), not Pull requests, and not a
-  classic token, whose `repo` scope reaches every repository the account can.
-  The account needs Write access, and an owner must approve the token where the
-  organisation asks. Contents: write can create a tag, so keep `v*` behind a tag
-  ruleset the account is not on the bypass list of. A fine-grained token
-  expires, a year at most; calendar the date.
-- **That token as a Dependabot secret**, `DASHBOARD_BUNDLE_TOKEN`, under Settings
-  → Secrets and variables → **Dependabot**. Not an Actions secret: a run
-  Dependabot starts cannot see those, so it is empty there. The job fails naming
-  the secret when it is.
-
-The workflow decides nothing. [`dependabot-merge.yml`](.github/workflows/dependabot-merge.yml)
-approved Dependabot's commit, and `main`'s ruleset decides whether the bundle
-commit on top lands. With *dismiss stale approvals* and *require approval of the
-most recent push* both off, **as they are today**, a bump `dependabot-merge.yml`
-queued merges itself once CI is green, and so does *anything* pushed onto its
-open branch: a bundle, a commit from a person with write access, or from
-whoever holds this token. Turning on **Require approval of the most recent reviewable push** puts a
-person in front of that, at the price that a bump whose bundle was rebuilt then
-waits for one.
-
-**When one bump merges, others can conflict**: in the lockfile, or in
-`static/artifacts` where both rebuilt it. Dependabot rebases a conflicted bump
-itself (#167 conflicted when #168 merged and was rebased two minutes later), but
-only while every commit on the branch is its own or carries `[dependabot skip]`,
-GitHub's marker for "Dependabot may force-push over this commit", which is why
-the bundle commit carries it. Each rebase drops the bundle commit, and the
-workflow runs again and pushes a fresh one. Dependabot will not rebase a branch
-holding a commit without the marker, or a bump left open for 30 days; the next
-section asks again.
-
-Nothing checks any of this, and the workflow holds a credential that can write
-to a branch. Read the `if:` on both jobs, each job's `permissions:` and the
-token's scope on any diff that touches
-[`.github/workflows/dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml).
+1. Branch from Dependabot's branch, which holds the manifest's and the lock's
+   move.
+2. `make dashboard`, then `git add -A -- static/artifacts`: the build writes the
+   new version's directory beside the older ones, which it leaves alone.
+3. Append the version at the end of `shippedKits` in
+   [`static/kit_test.go`](static/kit_test.go), the record of what published pages
+   may pin.
+4. `make dashboard-test`, and fix what the release changed in the dashboard with
+   the bump. Dependabot closes its own pull request once `main` carries the
+   release.
 
 ### A Playwright MCP bump is read before it lands
 
@@ -1643,10 +1601,9 @@ requests it is named as needing a person instead. If Dependabot answers with
 The comment has to come from a user account: Dependabot ignores commands from
 `github-actions[bot]` and GitHub Apps
 ([dependabot-core#9147](https://github.com/dependabot/dependabot-core/issues/9147)).
-So it uses `DEPENDABOT_RECREATE_TOKEN`, deliberately not
-`DASHBOARD_BUNDLE_TOKEN`: one token that could both push to a branch and approve
-could land anything alone. Two things outside this repository's files must
-exist:
+So it uses `DEPENDABOT_RECREATE_TOKEN`, which cannot push: one token that could
+both push to a branch and approve could land anything alone. Two things outside
+this repository's files must exist:
 
 - **A fine-grained personal access token**: resource owner the organisation, this
   repository only, **Pull requests: read and write** and nothing else, owned by an
@@ -1702,8 +1659,7 @@ moves it.
   another key) fails the run and leaves the issue as it was.
 
 An issue, not a pull request: one opened with `GITHUB_TOKEN` leaves its checks
-waiting for a click (as under [A dashboard bump brings its own
-bundle](#a-dashboard-bump-brings-its-own-bundle)), and checks that run by
+waiting for someone to click *Approve workflows to run*, and checks that run by
 themselves need a new credential. The workflow holds `contents: read` and
 `issues: write` and no secret; the git pin is one leg of its matrix, each
 other pin another, under its own issue (see [The Chromium pin is checked every

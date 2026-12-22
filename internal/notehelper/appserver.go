@@ -61,8 +61,8 @@ func openAppServer(ctx context.Context, f flags, p pacing, ev events) (harness, 
 }
 
 // waitThread is the thread id in path, looked for until the file holds one:
-// the run's script writes it (by a rename) from `codex exec --json`'s
-// thread.started, after the helper has started.
+// the run's script writes it (by a rename) before it starts the helper where
+// it continues a thread, else from `codex exec --json`'s thread.started.
 func waitThread(ctx context.Context, path string, read func(string) ([]byte, error), p pacing) (string, error) {
 	var wait time.Duration
 	for {
@@ -296,7 +296,12 @@ func (a *appServer) read() {
 // [appServer.stop]. Measured on Codex 0.171.0.
 
 // listed takes the turn in flight from thread/turns/list's answer, newest
-// first: its first turn, while that one is in progress.
+// first: its first turn, while that one is in progress. CODEX LISTS A NEW TURN
+// ONLY ONCE THE ROLLOUT IS PAST WHERE IT LAST READ IT, a place its
+// thread_history database keeps, so a file that has become shorter (an earlier
+// save restored, standing instructions renewed to fewer words) lists none of
+// the run's turns, and one cut off under way again. So the helper joins a
+// continued thread before its turn starts (-joined), whose notice names it.
 func (a *appServer) listed(raw json.RawMessage) error {
 	var answer struct {
 		Data []struct {

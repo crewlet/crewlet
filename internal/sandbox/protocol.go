@@ -447,6 +447,18 @@ type RunHandle struct {
 	// holds the file it read ([Runner.Collect]); nil reads from the first
 	// byte. Never persisted, and never read again once handed over.
 	Reading LiveReading
+
+	// InPasses says the job entered its harness's passes after its turn
+	// ([PendingRun.JobPasses]), so its answer was whole before them: the run is
+	// judged as it stood then, by the exit status its marker states and the
+	// requests its stream shows, and nothing the passes met since (an end asked
+	// of them, their own requests) fails it.
+	InPasses bool
+
+	// Finishing says the job is still FINISHING ([JobFinishing]) and this read
+	// collects its answer alone: its harness runs on, and its script is yet to
+	// pack the session. Set beside InPasses, never persisted.
+	Finishing bool
 }
 
 // Result is one launch's outcome.
@@ -600,7 +612,8 @@ type Result struct {
 	// harness exits whatever its status (Captured), so a session it packed
 	// after a harness that was killed may end mid-record, its last call with
 	// no result, as one the engine packs of a job still working does
-	// ([SessionCapture.Interrupted]).
+	// ([SessionCapture.Interrupted]). Of a job asked to end its harness's passes
+	// ([RunHandle.InPasses]) it is judged on the status its turn ended with.
 	HarnessCutOff bool
 
 	// ScriptFinished says the job's wrapper recorded its exit status, which it
@@ -647,6 +660,11 @@ type Result struct {
 	// ([cutShort]), so the seat is told whatever the person was. Set by the
 	// collection, never by a runner.
 	Withdrawn string `json:"withdrawn,omitempty"`
+
+	// Passes is how the job's passes after its turn ended, as its box recorded
+	// them ([PassReport]), read by the collection at OVER; nil for a job that
+	// ran none or left none. Set by the runner.
+	Passes *PassReport `json:"passes,omitempty"`
 
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
@@ -1198,6 +1216,10 @@ const (
 	// still reads what the run spent and packs its session, work with a bound
 	// where the harness's has none ([JobEndWait]).
 	JobClosing JobState = "closing"
+	// JobFinishing is a job whose agent is done and whose harness runs only its
+	// own passes after the turn ([PassRunner], passes.go): its answer is
+	// collected now, and the job runs on to its passes' bound.
+	JobFinishing JobState = "finishing"
 	// JobEnded is a job that is over and was seen to end: it wrote its done
 	// marker, or its process went while an engine that had watched it run was
 	// still there.
@@ -1208,8 +1230,8 @@ const (
 	JobLost JobState = "lost"
 )
 
-// JobStates are the four.
-var JobStates = []JobState{JobRunning, JobClosing, JobEnded, JobLost}
+// JobStates are the five.
+var JobStates = []JobState{JobRunning, JobFinishing, JobClosing, JobEnded, JobLost}
 
 // Valid reports whether this build knows s.
 func (s JobState) Valid() bool { return slices.Contains(JobStates, s) }
@@ -1549,6 +1571,11 @@ type RunRequest struct {
 	// the box before the harness starts (harnessmemory.go), nil where the
 	// launch carries none: the runner then neither restores nor takes it.
 	Memory *HarnessMemory
+
+	// MemoryRoom is where the runner reads a store of Memory on this node, for
+	// a harness that must be told what it holds as its run starts; it is given
+	// back once the run has started. Nil is a launch with no room for it.
+	MemoryRoom MemoryRoom
 
 	// MemorySetup is where the runner's listing of what the box's setup left
 	// in the harness's shared memory comes from (harnesscarry.go).

@@ -445,6 +445,14 @@ the rows is deleted and created again at the checkpoint. Each rebuild is logged 
 
 A clean restart logs none of these.
 
+**The vector and usage logs have gaps**, since they keep one record a subject, so an
+applier cannot tell that one is still missing: a record delivered late, behind newer
+ones, would be taken for a copy and its row never written. So on these two the reader
+is also put back at the checkpoint, without a restart, each time the applier starts
+again or gives back what it held (`statelog_apply_unwound`). On every log a fetch fails
+where the reader counted a delivery that never arrived, as when the connection dropped
+under it. `statelog_apply_retrying` names it, and the fetch is retried.
+
 A node below the trim floor is not ahead of its rows either, although its reader
 reports records past the checkpoint as read: the broker moves a reader over the
 records the trim removed, to the first the log still holds. The node reads the
@@ -888,7 +896,9 @@ that node publishes every day its event log still holds again, under operation
 ids no copy from before the rise carries (the broker's duplicate window would
 otherwise collapse them onto the copy that was skipped), and logs
 `usage_republish_started`, then `usage_republish_settled`; see [Retention §
-Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log).
+Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log). A node that
+adopts a peer's snapshot does the same for its own days, which the donor's rows can
+lack where the log lost them.
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.
@@ -1053,10 +1063,11 @@ Every line the state log writes about its own work carries `component=statelog`,
 
 The snapshotter, the donor and the adopter write under the same component. The lines the engine writes *around* those loops — `statelog_stream_recreated` and `statelog_below_the_floor` among them — carry `component=engine`, because the component names the code that wrote a line.
 
-Four are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
+Five are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
 
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.
 - `statelog_behind_a_reanchor` (`WARN`): the join asks the fleet for a snapshot at the new generation, naming the domains and the generations.
+- `statelog_adoption_undecided` (`ERROR`): the join asks nobody, because the snapshot would replace rows that hold what another log lost and nobody gave up. It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`). Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
 - `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were, and once such beats have gone on for more than a minute `log_stopped` says that this node cannot find out.
 - `statelog_generations_unread` (`WARN`): a beat could not establish which generation the fleet is on (the positions register or the trim floors unread, or an eviction record unreadable). Such a beat judges neither that nor the truncation below and leaves both verdicts where they were: the peer whose rows hold what a log lost is usually the peer that then re-anchors past it, so judging the truncation alone would lift that fence on the very beat that could not yet say the passed verdict replaces it. On a log a peer re-anchored past this node such a beat asks for no snapshot either, so once they have gone on for more than a minute `log_stopped` says that this node cannot find out whether one is coming.
 
@@ -1067,7 +1078,7 @@ Two are about a broker restored from an older copy:
 
 Three are the same restore seen from a node whose rows are the copy's age:
 
-- `statelog_log_truncated` (`ERROR`): the heartbeat found a peer whose rows hold records the log lost — past its end, or reporting `log_diverged` — naming it (`peer`, `peer_seq`, `last_seq`, `peer_diverged`); from then the node's writes of that domain refuse `log_truncated` while its reads go on.
+- `statelog_log_truncated` (`ERROR`): the heartbeat found a peer whose rows hold records the log lost (past its end, reporting `log_diverged`, or at a checkpoint for which the log holds another record), naming it (`peer`, `peer_seq`, `last_seq`, `peer_diverged`); from then the node's writes of that domain refuse `log_truncated` while its reads go on. After a minute the node also raises the `log_truncated` [alarm](../reference/alarms.md).
 - `statelog_log_truncated_cleared` (`WARN`): that ending, once the peer has re-anchored, been rebuilt or been evicted.
 - `statelog_truncation_unread` (`WARN`): a beat could not establish it either way and leaves the verdict where it was, as does a `statelog_generations_unread` beat, which does not ask.
 

@@ -179,7 +179,7 @@ func (m MeetMove) apply(run *PendingRun) bool {
 
 // ErrWakeClosed is a wake a run's record takes no more of for the job it names:
 // the record is gone, its ending is decided, or it names another job or a
-// status whose harness takes no notes ([ItemStatuses]). The wake is left to a
+// status whose harness takes no notes ([PendingRun.TakesItems]). The wake is left to a
 // turn of its own.
 var ErrWakeClosed = errors.New("sandbox: the run takes no wake for that job now")
 
@@ -194,7 +194,7 @@ var ErrWakeTooLarge = errors.New("sandbox: a wake is sealed past what one wake i
 
 // FileWake files a wake for a run's job. See the contract on [PendingStore].
 //
-// ONE LIVE WRITE, pinned to the job and [ItemStatuses]: the wake joins the
+// ONE LIVE WRITE, pinned to the job and [PendingRun.TakesItems]: the wake joins the
 // job's newest wake item while that waits served to nobody ([joinable]), else
 // it opens one, within [MaxJobWakes] for the job and [MaxTurnWakes] for the
 // turn. NO FENCE, as a note's filing takes none ([CoordStore.FileNote]).
@@ -218,7 +218,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	)
 	_, won, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
 		item, closed, spent, full = RunNote{}, false, false, false
-		if run.LaunchID != filing.Launch || !slices.Contains(ItemStatuses, run.Status) {
+		if run.LaunchID != filing.Launch || !run.TakesItems() {
 			closed = true
 			return false
 		}
@@ -393,7 +393,7 @@ func (r PendingRun) HandBackRefused(launch string, ids []string) error {
 	if launch == "" || len(ids) == 0 {
 		return fmt.Errorf("sandbox: a hand-back on run %s names its job and a wake", r.TurnID)
 	}
-	if r.LaunchID != launch || !slices.Contains(ItemStatuses, r.Status) || r.Ending != nil {
+	if r.LaunchID != launch || !r.TakesItems() || r.Ending != nil {
 		return fmt.Errorf("sandbox: a hand-back on run %s's job %s: %w", r.TurnID, launch, ErrWakeClosed)
 	}
 	var refused map[string]HandBackWhy
@@ -411,7 +411,7 @@ func (r PendingRun) HandBackRefused(launch string, ids []string) error {
 // HandBackWakes marks every wake of ids handed back by the run's job launch.
 // See the contract on [PendingStore].
 //
-// ONE LIVE WRITE, all or nothing, pinned to the job and [ItemStatuses]: each id
+// ONE LIVE WRITE, all or nothing, pinned to the job and [PendingRun.TakesItems]: each id
 // names a wake of an item filed for that job and served to it, else nothing is
 // written and [*WakeRefused] names each. A wake already handed back is left as
 // it is. The answer is every item holding one of ids, as the record now holds
@@ -428,7 +428,7 @@ func (s *CoordStore) HandBackWakes(ctx context.Context, turnID, launch string, i
 	)
 	_, _, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
 		items, refused, closed = nil, nil, false
-		if run.LaunchID != launch || !slices.Contains(ItemStatuses, run.Status) {
+		if run.LaunchID != launch || !run.TakesItems() {
 			closed = true
 			return false
 		}

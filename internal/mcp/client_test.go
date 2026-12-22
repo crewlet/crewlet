@@ -275,7 +275,9 @@ func TestPaginationEdgeCases(t *testing.T) {
 		match   string
 	}{
 		{name: "empty cursor ends the listing", pages: "empty-cursor"},
-		{name: "repeated cursor is refused", pages: "repeat", wantErr: ErrPagination, match: "repeated"},
+		{name: "repeated cursor is refused", pages: "repeat", wantErr: ErrPagination,
+			// The cursor is the server's to choose: here, a value it was handed.
+			match: `repeated tools/list cursor "[withheld]"`},
 		{name: "endless pages are refused", pages: "endless", wantErr: ErrPagination, match: "exceeded"},
 	}
 	// Real servers expose at most a few hundred tools and never split a
@@ -287,7 +289,8 @@ func TestPaginationEdgeCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := mustConnect(t, helperSpec(t, "paged", "serve", map[string]string{helperPagesEnv: tc.pages}))
+			c := mustConnect(t, helperSpec(t, "paged", "serve", map[string]string{helperPagesEnv: tc.pages,
+				"VENDOR_TOKEN": "the-same-cursor"}))
 			defs, err := c.listTools(t.Context())
 			if tc.wantErr == nil {
 				if err != nil {

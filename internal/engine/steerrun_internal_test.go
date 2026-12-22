@@ -916,7 +916,7 @@ func TestARelaunchsBriefTellsANoteAHooksServePlacedAtThatPlace(t *testing.T) {
 	serve := func(take string, ids ...string) {
 		t.Helper()
 		if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: ids, Launch: launch,
-			Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: take,
+			Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: take,
 				Boundary: string(types.SteerBoundaryToolBatch), Iteration: 1}}); err != nil {
 			t.Fatal(err)
 		}
@@ -1113,7 +1113,7 @@ func lostTakes(t *testing.T, store sandbox.PendingStore, runs *runSteers, ids ..
 	for _, id := range ids {
 		fileSealed(t, runs, "run-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 		if _, err := store.TakeNotes(t.Context(), "run-1", sandbox.NoteTake{IDs: []string{id}, Launch: launch,
-			Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
+			Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
 				Boundary: string(types.SteerBoundaryRound), Take: "take-" + id}}); err != nil {
 			t.Fatal(err)
 		}
@@ -1184,7 +1184,7 @@ func servedHooks(t *testing.T, store sandbox.PendingStore, runs *runSteers, ids 
 		fileSealed(t, runs, "run-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 		call := servedCall(id)
 		if _, err := store.ServeHook(t.Context(), "run-1", sandbox.HookServe{IDs: []string{id}, Launch: launch,
-			Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
+			Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
 				Boundary: string(types.SteerBoundaryToolBatch), Call: &call}}); err != nil {
 			t.Fatal(err)
 		}
@@ -1441,7 +1441,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 			for _, id := range []string{"n-1", "n-2", "n-3"} {
 				fileSealed(t, runs, "run-1", steer.Note{ID: id, Text: "the note " + id, By: "founder"})
 				if _, err := store.ServeHook(t.Context(), "run-1", sandbox.HookServe{IDs: []string{id},
-					Launch: launch, Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
+					Launch: launch, Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-" + id,
 						Boundary: string(types.SteerBoundaryToolBatch)}}); err != nil {
 					t.Fatal(err)
 				}
@@ -1532,7 +1532,7 @@ func TestAPolledNoteIsServedOnItsRecordBeforeItIsAnswered(t *testing.T) {
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-2", Text: "and tag the release", By: "founder"})
 	// THE LATER NOTE SERVED ALREADY, by an earlier poll.
 	if served, err := store.ServeNotes(ctx, "run-1", sandbox.NoteServe{IDs: []string{"n-2"}, Launch: launch,
-		Statuses: steerTakeStatuses}); err != nil || len(served) != 1 {
+		Statuses: sandbox.ItemStatuses}); err != nil || len(served) != 1 {
 		t.Fatalf("serving n-2 = %+v, %v", served, err)
 	}
 
@@ -2183,7 +2183,7 @@ func TestAnEndingExpiresWaitingNotesOnceUnderStableIDs(t *testing.T) {
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-read", Text: "use staging", By: "founder"})
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-unread", Text: "and tag it", By: "founder"})
 	if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"n-read"}, Launch: launch,
-		Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
+		Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
 			Launch: launch}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2241,7 +2241,7 @@ func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 	take := func(id, name string) {
 		t.Helper()
 		if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{id}, Launch: launch,
-			Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
+			Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "review", Round: 1,
 				Boundary: string(types.SteerBoundaryRound), Take: name}}); err != nil {
 			t.Fatal(err)
 		}
@@ -2252,7 +2252,7 @@ func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: []string{"n-absent"}, Launch: launch,
-		Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "absent",
+		Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "absent",
 			Boundary: string(types.SteerBoundaryToolBatch), Iteration: 1}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2261,7 +2261,7 @@ func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.ServeNotes(ctx, "run-1", sandbox.NoteServe{IDs: []string{"n-handed"}, Launch: launch,
-		Statuses: steerTakeStatuses}); err != nil {
+		Statuses: sandbox.ItemStatuses}); err != nil {
 		t.Fatal(err)
 	}
 	run := mustRow(t, store, "run-1")
@@ -2340,7 +2340,7 @@ func TestAMarkedNoteIsDeliveredWhereALaterLaunchToldItAgain(t *testing.T) {
 			take := func(id, name string) {
 				t.Helper()
 				if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{id}, Launch: launch,
-					Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview),
+					Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview),
 						Iteration: 1, Round: 1, Boundary: string(types.SteerBoundaryRound), Take: name}}); err != nil {
 					t.Fatal(err)
 				}
@@ -2348,7 +2348,7 @@ func TestAMarkedNoteIsDeliveredWhereALaterLaunchToldItAgain(t *testing.T) {
 			placeOf := 1
 			if tc.hook {
 				if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: []string{"n-1"}, Launch: launch,
-					Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "lost",
+					Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "lost",
 						Boundary: string(types.SteerBoundaryToolBatch), Iteration: 1}}); err != nil {
 					t.Fatal(err)
 				}
@@ -2505,7 +2505,7 @@ func TestAMarkedNoteIsToldAgainByTheNextLaunchThroughTheRealTurn(t *testing.T) {
 	c.file(t, "run-1", "n-1", "use the staging database")
 	pending := c.e.sandbox.Load().pending
 	if _, err := pending.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"n-1"}, Launch: first,
-		Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview), Iteration: 1,
+		Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: string(types.PhaseReview), Iteration: 1,
 			Round: 1, Boundary: string(types.SteerBoundaryRound), Take: "lost"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -3131,7 +3131,7 @@ func TestAnEndingReportsAHookServedNoteAtItsServe(t *testing.T) {
 	serve := func(take string, call int, boundary types.SteerBoundary, iteration int, ids ...string) {
 		t.Helper()
 		if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: ids, Launch: launch,
-			Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: take, Boundary: string(boundary),
+			Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: take, Boundary: string(boundary),
 				Iteration: iteration, Call: &sandbox.NoteCall{Session: "mcp-session-1", ID: fmt.Sprint(call)}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -3196,7 +3196,7 @@ func TestAnEndingReportsAHookServedNoteAMarkedTakeReadAtItsServe(t *testing.T) {
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "deploy to prod", By: "founder"})
 	if _, err := store.ServeHook(ctx, "run-1", sandbox.HookServe{IDs: []string{"n-1"}, Launch: launch,
-		Statuses: steerTakeStatuses, Serve: sandbox.HookServed{Take: "take-1",
+		Statuses: sandbox.ItemStatuses, Serve: sandbox.HookServed{Take: "take-1",
 			Boundary: string(types.SteerBoundaryToolBatch), Iteration: 3}}); err != nil {
 		t.Fatal(err)
 	}

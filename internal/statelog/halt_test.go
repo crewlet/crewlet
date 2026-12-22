@@ -126,6 +126,23 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotUnasked()
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "`statelog_rejoin_deferred`"},
+		{statelog.StopUndecided, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
+				{Stream: "CREWLET_THIRD", To: 2}})
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which"},
+		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
+			h := newApplyHarness(t, probeDomain{})
+			h.rebuild(probeDomain{}, born)
+			if h.runner.ObserveStream(born.Add(time.Hour)) == nil {
+				t.Fatal("a stream created an hour later established no rebuild")
+			}
+			passByPeer(t, h)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}})
+			return h
+		}, "with the records 4 to 9 of CREWLET_OTHER, which"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -141,9 +158,18 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, halt.At.String()) {
 				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, halt.At, tc.says)
 			}
+			// A BROKER THAT LOST ONE LOG LOST THEM ALL, and a snapshot is adopted whole:
+			// the advice to re-anchor says to do every log on one node.
+			whole := tc.cause == statelog.StopRecreated || tc.cause == statelog.StopDiverged
+			if says := strings.Contains(fired[0].Detail, "choose ONE") &&
+				strings.Contains(fired[0].Detail, "Start every data node first") &&
+				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
+				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
+			}
 			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
-			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != (tc.cause == statelog.StopNoDonor) {
-				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good alone",
+			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
+				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided) {
+				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
 					tc.cause, fired[0].Detail)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
@@ -155,12 +181,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked:
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked,
+				statelog.StopUndecided, statelog.StopUndecidedRebuilt:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
 				statelog.RefuseBelowFloor} {
-				kind, named := h.runner.NamedBy(code)
+				kind, named := h.runner.NamedBy(statelog.Health{}, code)
 				if named != (code == explained) || (named && kind != statelog.KindLogStopped) {
 					t.Errorf("over %s a %s refusal is named by %q (%v)", tc.cause, code, kind, named)
 				}
@@ -189,7 +216,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopForged {
 		t.Fatalf("Halted = %+v (%v) in a second run that applied nothing, want the first one's", halt, stands)
 	}
-	if kind, named := h.runner.NamedBy(statelog.RefuseStalled); !named {
+	if kind, named := h.runner.NamedBy(statelog.Health{}, statelog.RefuseStalled); !named {
 		t.Errorf("a read refused meanwhile is named by %q (%v)", kind, named)
 	}
 	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
@@ -582,7 +609,7 @@ func noNodeRuns(context.Context, string) (bool, error)    { return false, nil }
 func namedByLogStopped(t *testing.T, h *applyHarness) {
 	t.Helper()
 	for _, code := range []statelog.ReadRefusal{statelog.RefuseWrongStream, statelog.RefuseStalled} {
-		kind, named := h.runner.NamedBy(code)
+		kind, named := h.runner.NamedBy(statelog.Health{}, code)
 		if named != (code == statelog.RefuseWrongStream) || (named && kind != statelog.KindLogStopped) {
 			t.Errorf("a %s refusal is named by %q (%v)", code, kind, named)
 		}

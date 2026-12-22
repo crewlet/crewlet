@@ -106,10 +106,11 @@ const kubeClaimOrphanAge = kubeStartBudget
 // measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
 // leaves a slower volume room. A home it runs out for is not kept. MEASURED with
 // 40 values on two cores: 200 MiB takes GNU's tools a second and busybox's five,
-// and 10,000 small files each under one, as with 12 private keys. Two kinds of file
-// take busybox's far longer: one holding a value's longest run of letters and
-// digits ([redact.Core]) that is an ordinary word, read by every pattern, 29 s for
-// 20 MiB; and one with a NUL at every other byte (UTF-16), 58 s for 200 MiB.
+// and 10,000 small files each under one, as with 12 private keys. Longer where a
+// value's longest run of letters and digits ([redact.Core]) is there, to be read
+// by every pattern: for 10,000 names with one in each batch and 12 keys, 10 s and
+// 20 to 30; for 20 MiB of a file holding one that is an ordinary word, busybox's
+// 29. And busybox's take 58 s for 200 MiB with a NUL at every other byte (UTF-16).
 const kubeKeepScanTimeout = 5 * time.Minute
 
 // kubeHomeWaits are a kept home's waits: a take's ([kubeClaimTakeWait]), a
@@ -1079,16 +1080,18 @@ func kubeKeepScan(secrets []string) (script, values string) {
 		n := strconv.Itoa(len(patterns))
 		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\nLC_ALL=C; export LC_ALL\n" +
 			// The patterns, then as many cores, counted as they were written: a list
-			// cut short fails it.
+			// cut short fails it. The counts are compared as text, which no shell's
+			// integers can wrap.
 			`awk -v n=` + n + ` -v p="$P" 'NR <= n { print > p; next } { print }' > "$C" || exit 1
-[ "$(wc -l < "$P")" -eq ` + n + ` ] && [ "$(wc -l < "$C")" -eq ` + n + ` ] || exit 1` + "\n" +
+[ "$(wc -l < "$P" | tr -d ' ')" = ` + n + ` ] && [ "$(wc -l < "$C" | tr -d ' ')" = ` + n + ` ] || exit 1` + "\n" +
 			// A pattern grep refuses would read as every file holding it; busybox's
 			// reads its patterns only once it has a line.
 			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")
 		// Names first, deepest first, so a directory's own name is judged after
 		// what it holds, and links by their target: one the scan cannot read
 		// fails it, and it says where. A batch's names at once for the cores, and
-		// each alone only where one is there, as the contents are below.
+		// each alone unless every name was handed over and none holds one, as the
+		// contents are below.
 		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '`+kubeScanGone+`
 P=$1; C=$2; H=$3; shift 3
 holds() {
@@ -1096,11 +1099,12 @@ holds() {
   if [ "$s" -eq 0 ]; then printf "%s\n" "$1" | grep -qE -f "$P"; s=$?; fi
   return "$s"
 }
-for f; do printf "%s\n" "${f##*/}"; done 2> /dev/null | grep -qF -f "$C"; any=$?
+any=$({ { for f; do printf "%s\n" "${f##*/}" || exit 1; done; printf "%s " "$?" >&3; } |
+  grep -qF -f "$C"; printf "%s " "$?" >&3; } 3>&1 2> /dev/null)
 for f; do
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
   if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
-  s=1; if [ "$any" -ne 1 ]; then holds "$n"; s=$?; fi
+  s=1; if [ "$any" != "0 1 " ]; then holds "$n"; s=$?; fi
   case $s in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
   [ -L "$f" ] || continue
   l=$(readlink "$f" 2> /dev/null) || fail "a link in $d could not be read"

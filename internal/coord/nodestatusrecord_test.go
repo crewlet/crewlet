@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 )
 
 // recorded writes r through its rows and reads it back under its node, as a
@@ -36,14 +38,14 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), and "growth".
+// their key files it), "growth" and "machine".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	var out map[string]any
+	out := map[string]any{}
 	var mcp, models []any
 	for _, row := range rows {
 		var obj map[string]any
@@ -52,7 +54,7 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		}
 		switch row.Key.Class {
 		case coord.NodeStatusOwn:
-			out = obj
+			maps.Copy(out, obj)
 		case coord.NodeStatusMCP:
 			obj["server"] = row.Key.Name
 			mcp = append(mcp, obj)
@@ -62,6 +64,8 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		case coord.NodeStatusGrowth:
 			delete(obj, "epoch")
 			out["growth"] = obj
+		case coord.NodeStatusMachine:
+			out["machine"] = obj["machine"]
 		}
 	}
 	if mcp != nil {
@@ -110,6 +114,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			if body, ok := value.(map[string]any); ok {
 				row(coord.NodeStatusGrowth, "", body)
 			}
+		case "machine":
+			row(coord.NodeStatusMachine, "", map[string]any{"machine": value})
 		default:
 			own[key] = value
 		}
@@ -366,7 +372,7 @@ func modelRecord() coord.NodeStatusRecord {
 			Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			SittingOut: &coord.ModelSitOut{
 				Until: at.Add(time.Hour), ResetsAt: at.Add(3 * time.Hour), Since: at, Left: 59 * time.Minute,
-				Window: "session", Said: "You've hit your session limit · resets 4:30pm (America/Vancouver)",
+				Window: "model", Of: "opus", Said: "You've hit your Opus limit · resets 4:30pm (America/Vancouver)",
 			},
 			LastAnswer: at.Add(-time.Minute), AnsweredAgo: time.Minute + 7*time.Millisecond,
 			Parked: []coord.ParkedSeat{
@@ -656,6 +662,62 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 	}})
 	if got.Growth != nil {
 		t.Errorf("rows naming nothing read as %+v, want no signal", got.Growth)
+	}
+}
+
+// A NODE SAYS WHAT ITS MACHINE IS DOING, which no other node can read: a
+// reading travels whole, a figure it could not measure absent rather than a
+// zero that reads as nothing used, with its volumes and names bounded on the
+// wire. A row this build cannot read, or one that holds none, is a node not
+// saying.
+//
+// Mutation: write an absent figure as zero, or carry every volume, and a case
+// goes red.
+func TestAStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, Machine: &machine.Reading{At: at,
+		CPU:    &machine.CPU{Cores: 8, Used: new(0.0), LoadAverage: &[3]float64{0.5, 1, 2}},
+		Memory: &machine.Memory{Total: 1<<62 + 1, Used: 1, Available: 1 << 62, SwapTotal: new(int64(0))},
+		Volumes: []machine.Volume{{Mount: "/", Holds: []machine.Holding{machine.HoldsStore, machine.HoldsTemp},
+			Total: 100, Used: 60, Free: 35, Read: new(int64(0))}, {Mount: "/backups", Holds: []machine.Holding{"new"}}},
+		Pressure: &machine.Pressure{IO: new(0.25)},
+		System:   machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at.Add(-time.Hour)},
+	}}
+	if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+		t.Errorf("read back %+v, want %+v", got.Machine, want.Machine)
+	}
+	wire := wireOf(t, want)["machine"].(map[string]any)
+	if v, sent := wire["network"]; sent {
+		t.Errorf("a network not measured was written as %v", v)
+	}
+	if cpu := wire["cpu"].(map[string]any); cpu["used"] == nil || cpu["iowait"] != nil || cpu["steal"] != nil {
+		t.Errorf("the processors were written as %v, want their use, zero as it is, and no iowait or steal", cpu)
+	}
+
+	long := strings.Repeat("m", 4*coord.MaxMachineNameBytes)
+	many := coord.NodeStatusRecord{Node: "n1", Epoch: 2, Machine: &machine.Reading{System: machine.System{OS: long,
+		Kernel: long}}}
+	for range coord.MaxMachineVolumes + 5 {
+		many.Machine.Volumes = append(many.Machine.Volumes, machine.Volume{Mount: "/" + long})
+	}
+	got := recorded(t, many).Machine
+	if got == nil || len(got.Volumes) != coord.MaxMachineVolumes || len(got.Volumes[0].Mount) != coord.MaxMachineNameBytes ||
+		len(got.System.OS) > coord.MaxMachineNameBytes || len(got.System.Kernel) > coord.MaxMachineNameBytes {
+		t.Errorf("%d volumes of %d-byte names crossed as %+v", coord.MaxMachineVolumes+5, 4*coord.MaxMachineNameBytes, got)
+	}
+	if many.Machine.Volumes[0].Mount != "/"+long {
+		t.Error("the record a node keeps was cut with the row it wrote")
+	}
+
+	for name, body := range map[string]any{"no reading": nil, "one of another shape": map[string]any{"cpu": "busy"}} {
+		if got := decoded(t, map[string]any{"epoch": 2, "machine": body}); got.Machine != nil {
+			t.Errorf("a row holding %s read as %+v, want a node not saying", name, got.Machine)
+		}
+	}
+	if got := decoded(t, map[string]any{"epoch": 2, "machine": map[string]any{"cpu": map[string]any{"cores": 2},
+		"a_later_builds": 1}}); got.Machine == nil || got.Machine.CPU.Cores != 2 {
+		t.Errorf("a row with a figure this build does not know read as %+v, want the rest of it", got.Machine)
 	}
 }
 

@@ -569,8 +569,8 @@ claude-code:
         map:
           five_hour: {window: session, hours: 5}
           seven_day: {window: weekly, hours: 168}
-          seven_day_opus: {window: model, hours: 168, model: opus}
-          seven_day_sonnet: {window: model, hours: 168, model: sonnet}
+        # Some models' own limit goes on after one of these (seven_day_opus).
+        model_separator: "_"
       used: ["rate_limit_info", "utilization"]
       resets_at: {path: ["rate_limit_info", "resetsAt"], unit: epoch}
       windows:
@@ -582,8 +582,11 @@ claude-code:
     - {contains: "session limit", window: session}
     - {contains: "5-hour limit", window: session}
     - {contains: "weekly limit", window: weekly}
-    - {contains: "Opus limit", window: model}
-    - {contains: "Sonnet limit", window: model}
+    # What people capped holds every model; any other limit is of the models it
+    # names ("You've hit your Opus limit").
+    - {contains: "spend limit", window: unknown}
+    - {contains: "usage limit", window: unknown}
+    - {contains: "hit your {model} limit", window: model}
   # The usage screen, which reads the plan with no model call (measured on
   # 2.1.325: no turn, no API time, no cost). Only a login kept in files has one.
   # A slash command it does not know goes to the model as a prompt, so the
@@ -1290,7 +1293,11 @@ qwen-code:
   #                            no usage statistics, which 0.28.4 otherwise
   #                            sent to the vendor's collector
   #                            (*.rum.aliyuncs.com) on every call. It also
-  #                            stops the models.dev catalogue refresh.
+  #                            stops the models.dev catalogue refresh, and
+  #                            leaves the list of models the build ships in
+  #                            use. QWEN_CODE_MODELS_DEV=off drops that list
+  #                            too: claude-sonnet-5-5 then ran in 200,000
+  #                            tokens, not its 1,000,000 (measured on 0.28.4).
   #   general.enableAutoUpdate no update install, which would replace the
   #                            binary every seat runs; no call opened an
   #                            update connection.
@@ -1465,12 +1472,6 @@ qwen-code:
   # (measured on 0.28.4). The harness's code for that one cause.
   cap:
     exit_code: 53
-  env:
-    # 0.28.4 refreshes the models.dev catalogue in the background, a
-    # connection of its own (measured: a call in a home that leaves usage
-    # statistics on looked models.dev up); "off" keeps it on the table the
-    # build ships (the same call opened no such connection).
-    QWEN_CODE_MODELS_DEV: "off"
   # What a call can leave in the seat's home for the next one: transcripts
   # and project memory under projects, the managed memories, per-project
   # scratch under tmp (a directory per call's working directory), the usage
@@ -4118,23 +4119,25 @@ hermes:
   # which is what env_sign_in declares, so `crewlet llm doctor` counts it.
   env_sign_in: true
   # Where a call goes, each variable that names it (the runner's
-  # hermesRouting, read from 0.23.3, less the two Alibaba token-plan ones,
-  # which env_sign_in counts as sign-in by their names): two entries that
+  # hermesRouting, which says what was read, less the two Alibaba token-plan
+  # ones, which env_sign_in counts as sign-in by their names): two entries that
   # differ here are two sign-ins, and a session one ran is not continued under
   # the other.
   identity_env: [ACTUAL_BASE_URL, AI_GATEWAY_BASE_URL, ALIBABA_CODING_PLAN_BASE_URL,
     ALIBABA_CODING_PLAN_CN_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_BASE_URL,
     ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL, ANTHROPIC_VERTEX_BASE_URL,
-    ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT,
-    BEDROCK_BASE_URL, COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, DASHSCOPE_BASE_URL,
-    DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL, GEMINI_BASE_URL, GLM_BASE_URL,
-    GMI_BASE_URL, HERMES_PORTAL_BASE_URL, HERMES_QWEN_BASE_URL, HERMES_XAI_BASE_URL, HF_BASE_URL,
+    ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AWS_DEFAULT_REGION, AWS_ENDPOINT_URL,
+    AWS_ENDPOINT_URL_BEDROCK_RUNTIME, AWS_PROFILE, AWS_REGION, AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT,
+    BEDROCK_BASE_URL, COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, CUSTOM_BASE_URL, DASHSCOPE_BASE_URL,
+    DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL,
+    GMI_BASE_URL, GOOGLE_CLOUD_PROJECT, HERMES_CODEX_BASE_URL, HERMES_INFERENCE_PROVIDER, HERMES_PORTAL_BASE_URL,
+    HERMES_QWEN_BASE_URL, HERMES_XAI_BASE_URL, HF_BASE_URL,
     KILOCODE_BASE_URL, KIMI_BASE_URL, LM_BASE_URL, META_BASE_URL, MINIMAX_BASE_URL,
     MINIMAX_CN_BASE_URL, NEBIUS_BASE_URL, NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL,
     NOVITA_BASE_URL, NVIDIA_BASE_URL, OLLAMA_BASE_URL, OLLAMA_HOST, OPENAI_BASE_URL,
     OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, OPENROUTER_BASE_URL, RAMP_ROUTER_BASE_URL,
-    STEPFUN_BASE_URL, TOKENHUB_BASE_URL, TOKENPLAN_BASE_URL, UPSTAGE_BASE_URL, XAI_BASE_URL,
-    XIAOMI_BASE_URL]
+    STEPFUN_BASE_URL, TOKENHUB_BASE_URL, TOKENPLAN_BASE_URL, UPSTAGE_BASE_URL, VERTEX_PROJECT_ID, VERTEX_REGION,
+    XAI_BASE_URL, XIAOMI_BASE_URL]
   #
   # FAILURES ARE PRINTED ON STDOUT, so the default scope is the right one. A
   # turn the provider refused ends with the harness's own explanation where the

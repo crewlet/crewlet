@@ -114,6 +114,56 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 	}
 }
 
+// EACH NAME IS JUDGED ALONE WHERE THE LOOK AT ITS BATCH FAILS, with each kind of
+// tool a box has: the grep that looks at all of them, or one name's way into it.
+// The scan still passes, and removes the file whose name holds a value.
+//
+// Mutation: read a grep that fails as finding nothing, or go on past a name that was
+// not handed over, and a case goes red.
+func TestTheKeepScanJudgesEachNameWhereItsLookAtABatchFails(t *testing.T) {
+	t.Parallel()
+	const word = "a-word-of-its-own"
+	script, values := kubeKeepScan([]string{word})
+	// The sweep before it ends processes, so the scan alone is run.
+	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
+	_, scan, ok := strings.Cut(script, from)
+	const names = "shift 3\nholds() {"
+	if !ok || strings.Count(scan, names) != 1 {
+		t.Fatalf("the premise: the scan no longer begins with %q, or its names' pass with %q", from, names)
+	}
+	for tools, search := range scanTools(t) {
+		// Each fails once: the first call is the batch's.
+		for name, stub := range map[string]string{
+			"its grep":             `grep() { [ -e "$P.once" ] && { command grep "$@"; return; }; : > "$P.once"; cat > /dev/null; return 2; }`,
+			"a name's way into it": `printf() { [ -e "$P.once" ] && { command printf "$@"; return; }; : > "$P.once"; return 1; }`,
+		} {
+			t.Run(tools+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home, state := t.TempDir(), t.TempDir()
+				// Its directory's name follows it in the batch, and gets there.
+				dir := filepath.Join(home, "dir")
+				if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, word), nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", //nolint:gosec // the scan's own script
+					"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+
+						strings.Replace(scan, names, "shift 3\n"+stub+"\nholds() {", 1))
+				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("the scan failed: %v: %s", err, out)
+				}
+				if _, err := os.Stat(filepath.Join(state, "scan.once")); err != nil {
+					t.Fatalf("the premise: the look at the batch did not fail: %v", err)
+				}
+				if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+					t.Errorf("the scan left %v (%v), want the file named by a value removed: %s", left, err, out)
+				}
+			})
+		}
+	}
+}
+
 // THE KEEP SCAN FAILS WHERE IT CANNOT DO ITS WORK, with each kind of tool a box
 // has and wherever in a batch that is.
 //

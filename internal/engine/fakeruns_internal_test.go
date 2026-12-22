@@ -192,11 +192,7 @@ func (r *runRig) started() []sandbox.RunRequest {
 // row is turnID's run row, failing the case where there is none.
 func (r *runRig) row(t *testing.T, turnID string) sandbox.PendingRun {
 	t.Helper()
-	row, found, err := r.engine.sandbox.Load().pending.Get(t.Context(), turnID)
-	if err != nil || !found {
-		t.Fatalf("the run row of %s: found %v, %v", turnID, found, err)
-	}
-	return row
+	return storedRun(t, r.engine.sandbox.Load().pending, turnID)
 }
 
 // calls is the bridged tool log of turnID's run, as the row's job reads it.

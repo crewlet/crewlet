@@ -265,7 +265,8 @@ func TestEveryRunnersShellHoldsWhatItsHarnessIsHanded(t *testing.T) {
 type toolEnvPlugin struct {
 	Package string `json:"package"`
 	Options struct {
-		Names []string `json:"names"`
+		Names    []string          `json:"names"`
+		Restores map[string]string `json:"restores"`
 	} `json:"options"`
 }
 
@@ -305,6 +306,10 @@ func TestEveryOpenCodeRunNamesTheToolEnvironmentPluginLast(t *testing.T) {
 			}
 			if !slices.Equal(last.Options.Names, want) {
 				t.Errorf("the plugin keeps %v out of the commands, want %v", last.Options.Names, want)
+			}
+			if got := last.Options.Restores; !maps.Equal(got, map[string]string{
+				"XDG_DATA_HOME": "CREWLET_XDG_DATA_HOME", "OPENCODE_DB": "CREWLET_OPENCODE_DB"}) {
+				t.Errorf("the plugin gives the commands back %v, want the box's XDG_DATA_HOME and OPENCODE_DB", got)
 			}
 			if got := boxFile(t, b, last.Package+"/index.js"); got != string(embedded) {
 				t.Error("the box holds a tool-environment plugin that is not this build's")
@@ -374,6 +379,43 @@ func TestTheToolEnvironmentPluginTakesEachNameFromACommandAndNoneFromTheServer(t
 	}
 	if hooked, _, _ = probeToolEnv(t, `{}`, env); len(hooked) != 0 {
 		t.Errorf("handed no names, the plugin registered %v", hooked)
+	}
+}
+
+// A COMMAND STARTS WITH THE XDG_DATA_HOME ITS BOX HAD, whatever the run moved for
+// OpenCode: its old value, an empty one too, none where it had none, and nothing of
+// the variable that held it. Where the run moved nothing the command keeps what is
+// there.
+//
+// Mutations, each red: leave the moved one; take none for empty, or empty for none;
+// leave the variable that held it; take XDG_DATA_HOME away where the run moved nothing.
+func TestTheToolEnvironmentPluginGivesBackAMovedDataDirectory(t *testing.T) {
+	t.Parallel()
+	const options = `{"restores":{"XDG_DATA_HOME":"CREWLET_XDG_DATA_HOME"}}`
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want string
+		held bool
+	}{
+		"moved from another":  {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": "=/box/data"}, "/box/data", true},
+		"moved from empty":    {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": "="}, "", true},
+		"moved from none":     {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": ""}, "", false},
+		"not moved":           {map[string]string{"XDG_DATA_HOME": "/box/data"}, "/box/data", true},
+		"not moved, none set": {map[string]string{}, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, command, server := probeToolEnv(t, options, c.env)
+			if got, held := command["XDG_DATA_HOME"]; got != c.want || held != c.held {
+				t.Errorf("the command started with XDG_DATA_HOME=%q (held %v), want %q (%v)", got, held, c.want, c.held)
+			}
+			if got, held := command["CREWLET_XDG_DATA_HOME"]; held {
+				t.Errorf("the command holds the run's own CREWLET_XDG_DATA_HOME=%q", got)
+			}
+			if server["XDG_DATA_HOME"] != c.env["XDG_DATA_HOME"] {
+				t.Errorf("the server's own XDG_DATA_HOME = %q, want %q", server["XDG_DATA_HOME"], c.env["XDG_DATA_HOME"])
+			}
+		})
 	}
 }
 
