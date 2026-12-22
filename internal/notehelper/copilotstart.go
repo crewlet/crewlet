@@ -456,11 +456,17 @@ func untrust(record string, stderr io.Writer) error {
 }
 
 // replaceUnchanged puts next in the place of file, in file's mode, where it
-// still holds was; false, the file as it is, where it does not.
+// still holds was; false, the file as it is, where it does not. A FILE WHOSE MODE
+// GRANTS NO WRITE IS REFUSED, as the engine's own write of a home file is: the
+// person made it read-only, though its directory would let the rename through.
 func replaceUnchanged(file string, was, next []byte) (bool, error) {
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(file); err == nil {
 		mode = info.Mode().Perm()
+	}
+	if mode&0o222 == 0 {
+		return false, fmt.Errorf("%s is read-only, its mode granting no write, so its trusted folders were not set: "+
+			"make it writable (chmod u+w), or point a link at a writable copy", file)
 	}
 	staged, err := stageBeside(file, trustsStaged+"*", next, mode)
 	if err != nil {

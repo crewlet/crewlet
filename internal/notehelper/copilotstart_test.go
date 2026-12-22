@@ -365,7 +365,7 @@ func TestACopilotStartWithNoInstructionsCanBeLeft(t *testing.T) {
 //
 // Mutations, each red: read a part; write into the file; give it one mode;
 // put a file in the link's place; leave the leftover; rename without looking;
-// try once; try for ever; go on after the last try.
+// try once; try for ever; go on after the last try; replace a read-only one.
 func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	rig := func(t *testing.T, content string) (copilotRig, string, string) {
@@ -455,6 +455,36 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 				t.Errorf("a file that changes each time trusts %q after %d tries (%v), want it refused by name after %d",
 					folders, tries, err, trustsTries)
 			}
+		}
+	})
+	t.Run("read-only", func(t *testing.T) {
+		t.Parallel()
+		const listed = `{"trustedFolders":["/srv/mine"]}`
+		own := newCopilotRig(t, "app")
+		if err := os.WriteFile(own.config, []byte(listed), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		linked, file, _ := rig(t, listed)
+		if err := os.Chmod(file, 0o440); err != nil {
+			t.Fatal(err)
+		}
+		for at, r := range map[string]copilotRig{own.config: own, file: linked} {
+			rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
+			run := copilottrust.Run{Workspace: r.workdir(t), Start: filepath.Join(r.workdir(t), "app"), Trusted: true}
+			_, err := rc.setTrusts(run, replaceUnchanged, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), filepath.Base(at)+" is read-only") {
+				t.Errorf("a read-only %s an entry has to come into answers %v, want it refused by name", at, err)
+			}
+			if got := read(t, at); got != listed {
+				t.Errorf("the refused file %s holds %s, want it as it was", at, got)
+			}
+			if left, err := filepath.Glob(filepath.Join(filepath.Dir(at), trustsStaged+"*")); err != nil || len(left) > 0 {
+				t.Errorf("the refusal left %v beside %s (%v)", left, at, err)
+			}
+		}
+		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: linked.trusts(false)}
+		if _, err := rc.setTrusts(copilottrust.Run{Workspace: linked.workdir(t)}, replaceUnchanged, io.Discard); err != nil {
+			t.Errorf("a read-only file no entry comes into or goes from is refused: %v", err)
 		}
 	})
 	t.Run("written meanwhile", func(t *testing.T) {
