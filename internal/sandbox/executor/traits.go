@@ -283,6 +283,22 @@ func (r *Runner) TakesSearched(archive sandbox.SessionArchive) bool {
 		s.searchesWriter(archive.Version)
 }
 
+// sessionLearner is a [sessionSearcher] with a use for each session once, which
+// its own memory records. Optional: any other is handed each at every launch.
+type sessionLearner interface {
+	learnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+		since time.Time) (map[string]time.Time, error)
+}
+
+// LearnedSessions implements [sandbox.SessionSearcher].
+func (r *Runner) LearnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+	since time.Time) (map[string]time.Time, error) {
+	if s, ok := r.harness.(sessionLearner); ok {
+		return s.learnedSessions(ctx, mem, room, since)
+	}
+	return nil, nil
+}
+
 var _ sandbox.SessionSearcher = (*Runner)(nil)
 
 // StartsFresh reports whether the runner's harness continues no earlier

@@ -347,7 +347,7 @@ func personBenchCarriers() []personBenchCarrier {
 				return `{"t":"messages","r":{"id":1,"role":"assistant","content":` + q + `,"timestamp":1.5}}`
 			}},
 		{name: CodexName, bound: codexRolloutLineMaxBytes, lineMax: codexRolloutLineMaxBytes,
-			archive: member("rollout-" + codexCarriedStamp + "-" + ctSession + ".jsonl"),
+			archive: member("2026/11/21/rollout-2026-11-21T18-33-59-" + ctSession + ".jsonl"),
 			result: func(q string) string {
 				return `{` + stamp + `,"type":"response_item","payload":{"type":"function_call_output",` +
 					`"call_id":"c1","output":` + q + `}}`

@@ -335,8 +335,10 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 // cannot be is left out as [executorkeep.LeftNoRoom], since a store without its
 // object would read as one the run removed; one whose path an earlier capture
 // among ahead still changes is left out as [executorkeep.LeftChangedMeanwhile]:
-// kept whole, it was made on a copy that one replaces. Beside then holds the
-// base of each left out, the copy the box was given and so no other's change.
+// kept whole, it was made on a copy that one replaces. WHERE THAT IS THE STORE THE
+// REST MEANS NOTHING WITHOUT ([sandbox.MemoryTake]'s Together), every other change
+// is left out with it, for its reason. Beside then holds the base of each left
+// out, the copy the box was given and so no other's change.
 func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCapture,
 	ahead []coord.HarnessPendingHead) sandbox.MemoryCapture {
 
@@ -355,7 +357,11 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 	left := executorkeep.LeftOuts{}
 	left.Join(c.LeftOut)
 	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
+	without := executorkeep.LeftOutReason("") // why the store Together names is left out
 	leave := func(f executorkeep.FileChange, why executorkeep.LeftOutReason) {
+		if f.Path == c.Together {
+			without = why
+		}
 		sandbox.LeaveOut(&left, f, why)
 		if f.Base != nil && given != nil {
 			given[f.Path] = f.Base.Digest
@@ -377,6 +383,12 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 			f.Object = &obj
 		}
 		kept = append(kept, f)
+	}
+	if without != "" {
+		for _, f := range kept {
+			leave(f, without)
+		}
+		kept = nil
 	}
 	if given != nil {
 		given = executorkeep.SkillFilesBeside(given, kept)

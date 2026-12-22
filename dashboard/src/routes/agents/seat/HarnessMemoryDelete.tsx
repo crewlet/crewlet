@@ -8,8 +8,9 @@
  * (every index line pointing at a file, a file whose last entry it was, and
  * the record of a skill its harness loads, `skill_records`) and that a job
  * running now keeps what its harness already loaded until its next launch;
- * the done toast names a record file the engine left as it was, and why
- * (`records_kept`). Nothing on screen moves until the engine has the delete;
+ * the done toast names a record file the engine left as it was, and a
+ * directory whose files went too, each with why (`records_kept`, `with`).
+ * Nothing on screen moves until the engine has the delete;
  * its refusal stays in the dialog, in the engine's words.
  */
 
@@ -65,10 +66,20 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   );
 }
 
-/** What a delete's answer adds to its toast: each record file that still holds
- *  the deleted skill's record (`records_kept`), and the engine's why. */
-export function recordsKeptWords(receipt: unknown): string | undefined {
-  const answer = receipt as { records_kept?: unknown; records_kept_why?: unknown } | null;
+/** What a delete's answer adds to its toast, with the engine's why: a directory
+ *  whose files went with the file (`with`), or each record file that still
+ *  holds the deleted skill's record (`records_kept`). */
+export function alsoLandedWords(receipt: unknown): string | undefined {
+  const answer = receipt as {
+    with?: unknown;
+    with_why?: unknown;
+    records_kept?: unknown;
+    records_kept_why?: unknown;
+  } | null;
+  if (typeof answer?.with === "string" && answer.with !== "") {
+    const why = typeof answer.with_why === "string" ? ` ${answer.with_why}` : "";
+    return `The files in ${answer.with} went with it.${why}`;
+  }
   const kept = answer?.records_kept;
   if (!Array.isArray(kept) || kept.length === 0) return undefined;
   const files = kept.filter((k): k is string => typeof k === "string").join(", ");
@@ -122,7 +133,7 @@ function DeleteMemoryDialog({
     const args = { handle: target.handle, harness: target.harness, path: target.path };
     const result = await write.run(target.entry ? { ...args, entry: target.entry } : args, {
       done: `Deleted ${label} from ${target.handle}'s memory`,
-      landed: recordsKeptWords,
+      landed: alsoLandedWords,
     });
     if (result && (result.kind === "applied" || result.kind === "pending")) onClose();
   };

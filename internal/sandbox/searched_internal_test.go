@@ -20,17 +20,18 @@ import (
 
 // searchedLog is the executor log as a search reads it, its archives streamed
 // from the store: every row of the harness but the launching conversation's,
-// in the order it holds them, and cut, the turns a bound left out.
+// in the order it holds them, whenever they were kept, as a data node of an
+// older build does, and cut, the turns a bound left out.
 type searchedLog struct {
 	*keptRestore
 	order []string
 	cut   []string
-	after []time.Time
+	asked []executorkeep.SearchedKept // the window of each read
 }
 
 func (l *searchedLog) Searched(_ context.Context, _, conversationKey, harness string,
-	after time.Time) (SearchedRows, error) {
-	l.after = append(l.after, after)
+	kept executorkeep.SearchedKept) (SearchedRows, error) {
+	l.asked = append(l.asked, kept)
 	out := SearchedRows{Cut: l.cut, CutUnread: 2}
 	for _, turn := range l.order {
 		if row := l.rows[turn]; row.Harness == harness && row.ConversationKey != conversationKey {
@@ -61,18 +62,30 @@ type searchingRunner struct {
 	Runner
 	searches bool
 	search   SessionSearch
-	asked    *string // the session the launch said the run continues
+	idle     time.Duration        // how long ago a session was kept at least, zero for any
+	learned  map[string]time.Time // what [searchingRunner.LearnedSessions] answers
+	asked    *string              // the session the launch said the run continues
 }
 
 func (searchingRunner) Name() string { return "hermes" }
-func (r searchingRunner) SessionSearch(_ *HarnessMemory, continuing string, _ time.Time) (SessionSearch, bool) {
+func (r searchingRunner) SessionSearch(_ *HarnessMemory, continuing string, now time.Time) (SessionSearch, bool) {
 	if r.asked != nil {
 		*r.asked = continuing
+	}
+	if r.idle != 0 {
+		r.search.Kept.Before = now.Add(-r.idle)
 	}
 	return r.search, r.searches
 }
 
 func (searchingRunner) TakesSearched(archive SessionArchive) bool { return archive.Version != "0.1.0" }
+
+func (r searchingRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom,
+	time.Time) (map[string]time.Time, error) {
+	return r.learned, nil
+}
+
+var _ SessionSearcher = searchingRunner{}
 
 // searchedWorld is a seat's log of seven sessions of the searching harness,
 // newest first, one under another entry, one of a release no box restores, one
@@ -180,6 +193,55 @@ func TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions(t *testing.T) {
 	}
 }
 
+// A HARNESS WITH A USE ONLY FOR SESSIONS IDLE FOR A WHILE IS HANDED NONE
+// FRESHER, by the launch's own clock: the log is asked for the others alone, and
+// one too fresh that an older data node answers all the same is passed over, and
+// not named left out, since a later launch hands it. What that node cut says
+// nothing of its age, so it stays named.
+//
+// Mutation: ask the log for any session, trust its answer, or drop its cut.
+func TestAHarnessIsHandedNoSessionTooFreshForIt(t *testing.T) {
+	t.Parallel()
+	log := searchedWorld(t)
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	for turn, idle := range map[string]time.Duration{"newest": time.Hour, "elsewhere": 6 * time.Hour, "older": 9 * time.Hour} {
+		row := log.rows[turn]
+		row.EndedAt = at.Add(-idle)
+		log.rows[turn] = row
+	}
+	log.order, log.cut = []string{"newest", "elsewhere", "older"}, []string{"cut-1"}
+	c := &Coordinator{now: func() time.Time { return at }, searches: log, restore: log.keptRestore}
+	set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true, idle: 6 * time.Hour}, nil, "")
+	if got, want := handedOf(t, set), []string{"s-elsewhere", "s-older"}; !slices.Equal(got, want) {
+		t.Fatalf("the run is handed %v, want those idle for six hours %v", got, want)
+	}
+	if want := []executorkeep.SearchedKept{{Before: at.Add(-6 * time.Hour)}}; !slices.Equal(log.asked, want) {
+		t.Errorf("the log was asked for what was kept within %+v, want %+v", log.asked, want)
+	}
+	if want := []executorkeep.SearchedLeftOut{{Turn: "cut-1", Why: executorkeep.SearchedPastBound}}; !slices.Equal(
+		set.record.LeftOut, want) {
+		t.Errorf("the launch names %+v left out, want the one the log cut alone, %+v", set.record.LeftOut, want)
+	}
+	log.cut = nil
+
+	// AND NONE IT HAS USED ALREADY, but one that went on since.
+	// Mutation: hand a used one again, keep back one that went on, or count a
+	// used one among the fewest.
+	used := searchingRunner{searches: true, idle: 6 * time.Hour, learned: map[string]time.Time{
+		"s-elsewhere": at.Add(-7 * time.Hour), "s-older": at.Add(-9 * time.Hour)}}
+	set = c.searchedSessions(t.Context(), searchedRequest, used, nil, "")
+	if got, want := handedOf(t, set), []string{"s-elsewhere"}; !slices.Equal(got, want) || len(set.record.LeftOut) != 0 {
+		t.Errorf("the run is handed %v, %+v left out; want the one that went on since it was used, %v, and none named",
+			got, set.record.LeftOut, want)
+	}
+	used.search.Fewest = 2
+	if set = c.searchedSessions(t.Context(), searchedRequest, used, nil, ""); len(set.sessions) != 0 ||
+		!strings.Contains(set.record.Unsearched, "once 2 can be handed to it, and 1 can") {
+		t.Errorf("a harness that searches two, one of them used, is handed %d, its launch saying %+v",
+			len(set.sessions), set.record)
+	}
+}
+
 // A HARNESS THAT SEARCHES ONLY WHAT IS NEW IS HANDED ONLY THAT, EACH WITH WHEN
 // IT WAS KEPT, AND NOTHING IS READ WHERE IT SEARCHES NONE: the log is asked for
 // what was kept after the harness's instant, and one an older data node answers
@@ -208,7 +270,8 @@ func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 	}
 	// Kept after it: newest, elsewhere and older; floor, which no box takes;
 	// and continued, which the run goes on in.
-	set := run(SessionSearch{After: after, Fewest: 3})
+	newer := executorkeep.SearchedKept{After: after}
+	set := run(SessionSearch{Kept: newer, Fewest: 3})
 	if asked != "s-continued" {
 		t.Errorf("the harness was asked what a run continuing %q searches, want s-continued", asked)
 	}
@@ -230,18 +293,18 @@ func TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat(t *testing.T) {
 		}
 	}
 	streamed := log.streams()
-	if few := run(SessionSearch{After: after, Fewest: 4}); len(few.sessions) != 0 ||
+	if few := run(SessionSearch{Kept: newer, Fewest: 4}); len(few.sessions) != 0 ||
 		!strings.Contains(few.record.Unsearched, "once 4 kept since "+after.Format(time.RFC3339)+" can be handed to it, and 3 can") ||
 		len(few.record.LeftOut) != 0 {
 		t.Errorf("with fewer than it searches the run is handed %d sessions, its launch saying %+v", len(few.sessions), few.record)
 	}
-	if want := []time.Time{after, after}; !slices.Equal(log.after, want) {
-		t.Errorf("the log was asked for what was kept after %v, want %v", log.after, want)
+	if want := []executorkeep.SearchedKept{newer, newer}; !slices.Equal(log.asked, want) {
+		t.Errorf("the log was asked for what was kept within %+v, want %+v", log.asked, want)
 	}
 	if none := run(SessionSearch{None: "not due"}); len(none.sessions) != 0 || none.record.Unsearched != "not due" ||
-		len(log.after) != 2 {
+		len(log.asked) != 2 {
 		t.Errorf("a harness that searches none now is handed %d sessions, its launch saying %+v, after %d reads of the log",
-			len(none.sessions), none.record, len(log.after))
+			len(none.sessions), none.record, len(log.asked))
 	}
 	if n := log.streams(); n != streamed {
 		t.Errorf("launches that handed nothing streamed %d archives", n-streamed)
@@ -400,7 +463,8 @@ type decidedSearches struct {
 	readsAfter []int
 }
 
-func (d *decidedSearches) Searched(context.Context, string, string, string, time.Time) (SearchedRows, error) {
+func (d *decidedSearches) Searched(context.Context, string, string, string,
+	executorkeep.SearchedKept) (SearchedRows, error) {
 	d.readsAfter = append(d.readsAfter, len(*d.decided))
 	return SearchedRows{}, nil
 }

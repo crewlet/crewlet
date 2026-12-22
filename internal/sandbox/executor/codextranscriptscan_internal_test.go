@@ -16,7 +16,7 @@ import (
 
 // codexRolloutMembers is a Codex archive whose rollout holds lines.
 func codexRolloutMembers(lines []string) []boundedMember {
-	return []boundedMember{{name: "rollout-" + codexCarriedStamp + "-" + ctSession + ".jsonl", lines: lines}}
+	return []boundedMember{{name: "2026/11/21/rollout-2026-11-21T18-33-59-" + ctSession + ".jsonl", lines: lines}}
 }
 
 // codexPersonVariants are rollout lines written every way a person's read on
@@ -350,7 +350,7 @@ func codexArchiveOf(t testing.TB, record string) []byte {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
-	name := "rollout-" + codexCarriedStamp + "-" + ctSession + ".jsonl"
+	name := "2026/11/21/rollout-2026-11-21T18-33-59-" + ctSession + ".jsonl"
 	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(record)),
 		Typeflag: tar.TypeReg}); err != nil {
 		t.Fatal(err)
