@@ -165,8 +165,8 @@
 // goes below 0, which Qwen reads as a broken file. The user file's status and
 // pendingReason follow updatedAt: Qwen derives them from the count again at
 // the next note written (read: 0.28.4's recordUserAutoMemoryMutation). A copy
-// not in Qwen's layout merges whole ([ErrUnsplit]), the later take's file
-// standing.
+// not in Qwen's layout merges whole ([ErrUnsplit]): where both sides changed
+// it, what was applied first stands ([ChangedMeanwhile]).
 //
 // # A harness searches the seat's other sessions
 //
