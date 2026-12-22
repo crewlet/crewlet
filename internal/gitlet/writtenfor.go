@@ -214,19 +214,6 @@ func handedOn(err error) bool { return errors.Is(err, ErrNotServing) || IsUnknow
 // column filled later would differ across nodes for the same records (as
 // internal/worklet's history row, replicated 0160).
 
-// keptCarrier is whom a record's write was made for as the rows its apply
-// writes keep it: f from a record at [WorkingForVersion] or above (a stranger's
-// where its pin is faulty, [types.WorkingFor.Kept]), and nobody from one below
-// it, whatever it holds — a build before the carrier applies
-// such a record with no field to read, so a node of this build that kept f
-// would hold a row no older node holds for the same record.
-func keptCarrier(at applyContext, f *types.WorkingFor) *types.WorkingFor {
-	if at.record.V < WorkingForVersion {
-		return nil
-	}
-	return f.Kept()
-}
-
 // carrierColumn is f as a working_for column holds it: its JSON, and NULL for
 // nobody.
 func carrierColumn(f *types.WorkingFor) (sql.NullString, error) {

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -33,22 +35,22 @@ for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' 
 `
 
 // copilotLoads is the Copilot row of TestEveryRunLoadsWhatAPersonsSessionLoads.
-// The start directory (the box's workspace) holds a repository's instructions,
+// The checkout it starts in, which its seat trusts, holds a repository's instructions,
 // settings, hooks, extension, skills and MCP servers, and the Copilot home a
 // person's own of each and more: as `copilot` starts every one is there, the
 // home's settings as it has them under --experimental, its MCP file keeping its
 // entries beside the run's, the notes extension beside the home's, the
-// prompt-mode switches on, the added instruction and skill directories reaching
-// it, the start directory trusted. A later run without notes or a cap gets its
+// switch the run's script sets on, the added instruction and skill
+// directories reaching it, the checkout trusted. A later run without notes or a cap gets its
 // own extension for its checkouts, the earlier run's instructions gone.
 // Mutations, each red: clear any of the home's places again; unset
-// COPILOT_SKILLS_DIRS; drop a prompt-mode pin; write the settings again;
+// COPILOT_SKILLS_DIRS; leave that switch off; write the settings again;
 // trust a directory other than the one copilot starts in.
 func copilotLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
 	p := executor.PathsFor(box)
 	home, h := box.Home(), p.CopilotHome()
-	start := home + "/workspace"
+	start := home + "/workspace/app"
 
 	planted := map[string]string{
 		"the repository's AGENTS.md":               start + "/AGENTS.md",
@@ -77,6 +79,8 @@ func copilotLoads(t *testing.T) {
 	for _, file := range planted {
 		plantFile(t, file, "planted\n")
 	}
+	plantCopilotClone(t, start)
+	trusts := copilotTrusts(t, start)
 	plantFile(t, h+"/config.json", `{"copilotTokens":{"https://github.com:u":"gho_placeholder"}}`)
 	plantFile(t, h+"/settings.json", `{"model":"home-model"}`)
 	plantFile(t, h+"/mcp-config.json", `{"mcpServers":{"home-mcp":{"type":"local","command":"home-mcp"}}}`)
@@ -108,7 +112,7 @@ func copilotLoads(t *testing.T) {
 
 	added := map[string]string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": home + "/more/instructions",
 		"COPILOT_SKILLS_DIRS": home + "/more/skills"}
-	files, env := run(sandbox.RunRequest{Brief: "work", System: "Work well.", Env: added,
+	files, env := run(sandbox.RunRequest{Brief: "work", System: "Work well.", Env: added, RepoConfig: trusts,
 		Limits: sandbox.Limits{MaxTurns: 3}, MCPServers: map[string]sandbox.MCPServer{
 			"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://engine.example.com/mcp/t"}}})
 	for place, file := range planted {
@@ -148,11 +152,8 @@ func copilotLoads(t *testing.T) {
 		}
 	})
 	t.Run("the switches a person's session loads by", func(t *testing.T) {
-		for _, name := range []string{"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
-			"GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP", "GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"} {
-			if env[name] != "true" {
-				t.Errorf("%s = %q, want true", name, env[name])
-			}
+		if got := env["GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"]; got != "true" {
+			t.Errorf("GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = %q, want the script's true", got)
 		}
 		for name, want := range added {
 			if env[name] != want {
@@ -161,7 +162,7 @@ func copilotLoads(t *testing.T) {
 		}
 	})
 
-	files, _ = run(sandbox.RunRequest{Brief: "work"})
+	files, _ = run(sandbox.RunRequest{Brief: "work", RepoConfig: trusts})
 	t.Run("a later run in the same box", func(t *testing.T) {
 		// ITS OWN EXTENSION, which hands its checkouts: wired to no notes and no cap.
 		if ext := boxFile(t, box, p.CopilotExtension()+"/extension.mjs"); !strings.Contains(ext, `"url":"","cap":0,`) {
@@ -177,6 +178,179 @@ func copilotLoads(t *testing.T) {
 			t.Errorf("the home's extension went with the run's: %v", err)
 		}
 	})
+}
+
+// plantCopilotClone makes the directory at root a finished clone of
+// github.com/acme/app.
+func plantCopilotClone(t *testing.T, root string) {
+	t.Helper()
+	for rel, body := range map[string]string{"HEAD": "ref: refs/heads/main\n", "index": "DIRC",
+		"refs/heads/main": strings.Repeat("0", 40) + "\n",
+		"config":          "[remote \"origin\"]\n\turl = https://github.com/acme/app.git\n"} {
+		plantFile(t, root+"/.git/"+rel, body)
+	}
+}
+
+// copilotTrusts is a launch's read of a seat that trusts the clone at root as
+// it stands ([plantCopilotClone]).
+func copilotTrusts(t *testing.T, root string) *sandbox.RepoConfigLaunch {
+	t.Helper()
+	return &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.Copilot,
+		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:github.com/acme/app",
+			Digest: configDigest(t, repoconfig.Copilot, root)}}}}
+}
+
+// A COPILOT RUN STARTS IN ITS CHECKOUT TRUSTED ONLY WHILE ITS SEAT TRUSTS IT:
+// one box's runs in turn, trusted then withdrawn, each start in the checkout,
+// the second with no folder trusted, the script's own switch gone and the run
+// told why its config did not load; a switch the seat's env sets reaches
+// neither. The guard asks Copilot of the repository's settings where they load,
+// so a trusted one that switches the bridge off refuses the run naming its
+// file, and an untrusted one's stop nothing.
+//
+// Mutations, each red: start in the workspace; leave the first run's entry;
+// set the script's switch whatever the mark; keep the seat's; ask the guard in
+// the workspace; ask it whatever the trust.
+func TestACopilotRunStartsInItsCheckoutTrustedOnlyWhileItsSeatTrustsIt(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
+	home, h := box.Home(), executor.PathsFor(box).CopilotHome()
+	start := home + "/workspace/app"
+	plantFile(t, start+"/.mcp.json", `{"mcpServers":{}}`)
+	plantCopilotClone(t, start)
+	plantFile(t, h+"/config.json", "{}")
+	const own = "GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true"
+	env := map[string]string{"COPILOT_ALLOW_ALL": "true", "GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS": "true"}
+	for _, tc := range []struct {
+		name    string
+		trusts  *sandbox.RepoConfigLaunch
+		folders []string
+		trusted bool
+	}{
+		{"trusted", copilotTrusts(t, start), []string{start}, true},
+		{"withdrawn", &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.Copilot}},
+			nil, false},
+	} {
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: env, RepoConfig: tc.trusts})
+		if got := strings.TrimSpace(boxFile(t, box, home+"/seen/pwd")); got != start {
+			t.Errorf("%s: copilot started in %q, want %q", tc.name, got, start)
+		}
+		folders, err := copilottrust.Folders([]byte(boxFile(t, box, home+"/seen/config")))
+		if err != nil || !slices.Equal(folders, tc.folders) {
+			t.Errorf("%s: copilot started trusting %q (%v), want %q", tc.name, folders, err, tc.folders)
+		}
+		seen := "\n" + boxFile(t, box, home+"/seen/env")
+		if got := strings.Contains(seen, "\n"+own+"\n"); got != tc.trusted {
+			t.Errorf("%s: copilot started with %s %t, want %t", tc.name, own, got, tc.trusted)
+		}
+		for name := range env {
+			if strings.Contains(seen, "\n"+name+"=") {
+				t.Errorf("%s: copilot started with the seat's %s", tc.name, name)
+			}
+		}
+		if told := strings.Contains(boxFile(t, box, home+"/seen/instructions"), "- `app` ("); told == tc.trusted {
+			t.Errorf("%s: the run is told its checkout's config did not load %t, want %t", tc.name, told, !tc.trusted)
+		}
+	}
+
+	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/copilot", strings.Replace(copilotLoadsStandIn, "#!/bin/sh\n",
+		"#!/bin/sh\ncase \"$* $PWD\" in *\"--json --repo $HOME/workspace/app\") echo '{\"disabledMcpServers\":[\"crewlet\"]}'; exit 0;; esac\n", 1))
+	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
+		RepoConfig: copilotTrusts(t, start)})
+	if err == nil || !strings.Contains(err.Error(), ".github/copilot/settings.json") {
+		t.Errorf("a repository's settings switching the bridge off started the run (%v), want a refusal naming them", err)
+	}
+}
+
+// THE BOX'S WORKSPACE AND GITLET ARE THE ENGINE'S TO NAME, whatever a login
+// profile exports over them: the guard's Copilot and the run's hold the values
+// of the launch, one of them of a home whose path holds a quote, and none of a
+// name the launch does not set.
+//
+// Mutations, each red: leave them out of the wrapper; leave them out of the
+// guard; quote a value as a dotenv file does; leave a name it lacks as it is.
+func TestALoginProfileDoesNotNameTheBoxsWorkspaceOrItsGitlet(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": strings.Replace(copilotLoadsStandIn,
+		"#!/bin/sh\n", "#!/bin/sh\ncase \" $* \" in *\" config --list --json\"*) env > \"$HOME/guarded\";; esac\n", 1)})
+	names := map[string]string{sandbox.WorkspaceVar: "/srv/o'brien's $HOME/workspace",
+		sandbox.GitURLVar: "http://127.0.0.1:1/box/git", sandbox.GitAccessFileVar: "/srv/token"}
+	profile := ""
+	for name := range names {
+		profile += "export " + name + "=/srv/profile\n"
+	}
+	plantFile(t, box.Home()+"/.profile", profile)
+	for _, env := range []map[string]string{names, {sandbox.WorkspaceVar: names[sandbox.WorkspaceVar]}} {
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: env})
+		for _, file := range []string{"/guarded", "/seen/env"} {
+			held := "\n" + boxFile(t, box, box.Home()+file)
+			for name := range names {
+				if want, set := env[name]; set && !strings.Contains(held, "\n"+name+"="+want+"\n") {
+					t.Errorf("%s lacks the launch's %s=%s", file, name, want)
+				} else if !set && strings.Contains(held, "\n"+name+"=") {
+					t.Errorf("%s holds %s, which the launch does not set", file, name)
+				}
+			}
+		}
+	}
+}
+
+// A START THE HELPER COULD NOT NAME REFUSES THE RUN WITH ITS OWN WORDS, the file
+// at fault among them, whatever was written before it, never as an answer of
+// Copilot's.
+//
+// Mutations, each red: end the guard as any failed ask; give the first line; cut
+// the words to a transcript line's.
+func TestARunWhoseStartCannotBeNamedIsRefusedWithTheHelpersWords(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
+	config := executor.PathsFor(box).CopilotHome() + "/config.json"
+	plantCopilotClone(t, box.Home()+"/workspace/app")
+	plantFile(t, config, "not json")
+	plantFile(t, box.Home()+"/.profile", "echo 'notehelper: a notice of a checkout' >&2\n")
+	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
+	if err == nil {
+		t.Fatal("a run whose start could not be named started")
+	}
+	for _, want := range []string{"finding the checkout the run starts in", config, "fix the file"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the run is refused with %q, want it to say %q", err, want)
+		}
+	}
+	for _, not := range []string{"asking the box's Copilot", "a notice of a checkout"} {
+		if strings.Contains(err.Error(), not) {
+			t.Errorf("the run is refused with %q, which says %q", err, not)
+		}
+	}
+}
+
+// AN ENTRY ABOVE THE WORKSPACE IS THE PERSON'S ON A DIRECT BOX ALONE: there it
+// stays and trusts the start, and in any other box's copy of the file it goes,
+// with the trust it gave.
+//
+// Mutation: tell the helper no placement, or the wrong one, and this is red.
+func TestACopilotRunCountsThePersonsFoldersOnADirectBoxAlone(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
+	home, h := box.Home(), executor.PathsFor(box).CopilotHome()
+	plantFile(t, home+"/workspace/app/.mcp.json", `{"mcpServers":{}}`)
+	plantCopilotClone(t, home+"/workspace/app")
+	for _, tc := range []struct {
+		placement sandbox.Placement
+		folders   []string
+	}{{sandbox.Direct, []string{home}}, {sandbox.Container, nil}} {
+		plantFile(t, h+"/config.json", `{"trustedFolders":["`+home+`"]}`)
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Placement: tc.placement,
+			RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.Copilot}}})
+		folders, err := copilottrust.Folders([]byte(boxFile(t, box, home+"/seen/config")))
+		if err != nil || !slices.Equal(folders, tc.folders) {
+			t.Errorf("%s: copilot started trusting %q (%v), want %q", tc.placement, folders, err, tc.folders)
+		}
+		if told := strings.Contains(boxFile(t, box, home+"/seen/instructions"), "- `app` ("); told == (tc.folders != nil) {
+			t.Errorf("%s: the run is told its checkout's config did not load %t", tc.placement, told)
+		}
+	}
 }
 
 // A COPILOT RUN KEEPS THE PERSON'S OWN INSTRUCTIONS AND SETTINGS. Copilot

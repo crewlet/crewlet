@@ -184,24 +184,25 @@ func (s Session) MediaBytes() int64 {
 // Decided on the row's own place, as [applyEnd] decides: an end is decided off
 // the run's record, which can name as unkept a capture the log took anyway
 // (sent before the end was decided), and the row's place is then that capture's.
-// One NEWER than the place stands whether or not the row still names a session:
-// an end below [wentOnVersion] took the older one off, one at or above kept it.
-// [Session.NotKept], [Session.WentOnNote] and [Session.Redacted] all read the
-// unkept capture through this one rule, so none calls a kept session unkept.
+// One NEWER than the place stands whether or not the row still names a session.
+// Every reader of a row takes the unkept capture from this one rule, so none
+// calls a kept session unkept, and one whose end said no loss reads as
+// [executorkeep.LossUnstated].
 func (s Session) Unkept() *executorkeep.Unkept {
 	if s.Ending == nil || s.Ending.Unkept == nil ||
 		!unkeptSupersedes(*s.Ending.Unkept, s.LaunchSeq, s.CaptureSeq) {
 		return nil
 	}
 	unkept := *s.Ending.Unkept
+	unkept.Loss = unkept.Loss.Stated()
 	return &unkept
 }
 
 // endWentPast reports whether the row's end says its turn went on past THE
-// SESSION THIS ROW NAMES: [executorkeep.Ending.WentOn] is set, and its
-// [executorkeep.Ending.LastWord], where it names one, is newer than the row's
-// place. THE ONE READING OF WENT_ON: [Session.WentOn], [Session.WentOnNote],
-// [Session.Kept] and [Session.Redacted] all decide on it, so none disagree.
+// SESSION THIS ROW NAMES: it names a newer capture not kept ([Session.Unkept]),
+// or sets [executorkeep.Ending.WentOn] with no [executorkeep.Ending.LastWord] or
+// one newer than the row's place. THE ONE READING OF IT, so no two differ. A
+// newer unkept capture is itself the turn going on, said beside it or not.
 //
 // Held to the row's place, as [Session.Unkept] is: the run's record can hold
 // refused a capture the log took anyway, and where that is the last word the
@@ -210,6 +211,9 @@ func (s Session) Unkept() *executorkeep.Unkept {
 // record landed: taken before the end, it is the row's place; after, the end's
 // tombstone refused it.
 func (s Session) endWentPast() bool {
+	if s.Unkept() != nil {
+		return true
+	}
 	if s.Ending == nil || !s.Ending.WentOn {
 		return false
 	}
@@ -407,25 +411,19 @@ func BindRead() statelog.Freshness { return statelog.Freshness{Level: statelog.R
 
 // NotKept is why the row names no session's object, in a reader's words, ""
 // where it names one. Told apart off the row alone, it is one of four: a launch
-// spent the session ([Session.RetiredBy]); nothing was captured
-// (yet, on a live row); the end named the newest capture unkept
-// ([Session.Unkept]) and no older one was kept, or an end below [wentOnVersion]
-// released it ([applyEnd]); or the seat's budget released it ([seatPlan]).
-//
-// Only the budget releases a session its end kept (an end with
-// [executorkeep.Ending.WentOn] keeps it beside the unkept capture), so this
-// asks the end's went_on, not [Session.endWentPast]: they part only where the
-// row holds the last word, budget-released either way. The unkept reason
-// quotes an error a box or a store wrote, so a reader redacts this.
+// spent the session ([Session.RetiredBy]); nothing was captured (yet, on a live
+// row); the end named the newest capture unkept ([Session.Unkept]) and no older
+// one was kept; or the seat's budget released it ([seatPlan]), which alone
+// releases a session its end left on the row. The unkept reason quotes an error
+// a box or a store wrote, so a reader redacts this.
 func (s Session) NotKept() string {
 	unkept := s.Unkept()
-	keptByItsEnd := s.Ending != nil && s.Ending.WentOn && !s.CapturedAt.IsZero()
 	switch {
 	case s.HasObject():
 		return ""
 	case s.RetiredBy != "":
 		return executorkeep.SpentWhy(s.SessionID, s.RetiredBy, s.RetiredLoss) + "; how the turn ended is kept"
-	case unkept != nil && !keptByItsEnd:
+	case unkept != nil && s.CapturedAt.IsZero():
 		return fmt.Sprintf("the turn's newest capture of its session (launch %d, capture %d) was not kept: "+
 			"%s; how the turn ended is kept", unkept.LaunchSeq, unkept.CaptureSeq, unkeptReason(*unkept))
 	case s.CapturedAt.IsZero() && !s.Ended():

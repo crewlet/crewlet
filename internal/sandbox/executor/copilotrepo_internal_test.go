@@ -13,11 +13,13 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // copilotRepoLaunched is a Copilot run's working directory under a fresh box
-// home, its checkouts handed at launch by the real note helper as the run's
-// gate runs it: the paths and the working directory as `pwd -P` reads it.
+// home, its checkouts handed by the real note helper as the run's gate and its
+// first launch attempt run it, every launch set kept: the paths and the
+// working directory as `pwd -P` reads it.
 func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) {
 	t.Helper()
 	p, work := codexRepoBox(t, files)
@@ -34,13 +36,17 @@ func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) 
 		}
 	}
 	writeHostProgram(t, p.CopilotNoteHelper(), bin, 0o700)
-	if err = os.WriteFile(p.CopilotCheckoutLaunch(), Copilot{}.checkoutHome(p).launchConfig(copilotCheckouts(), nil), 0o600); err != nil {
+	spec := copilotCheckouts(copilotRepoConfig(sandbox.RunRequest{}, p))
+	if err = os.WriteFile(p.CopilotCheckoutLaunch(), Copilot{}.checkoutHome(p).launchConfig(spec, nil), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(p.CopilotNoteHelper(), "-adapter", "checkout-launch", "-config", p.CopilotCheckoutLaunch()) //nolint:gosec // the engine's own helper
-	cmd.Dir = work
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("checkout-launch: %v\n%s", err, out)
+	for _, args := range [][]string{{"checkout-launch"}, {"copilot-launch", "-keep", "-1"}} {
+		argv := append([]string{"-config", p.CopilotCheckoutLaunch(), "-adapter"}, args...)
+		cmd := exec.Command(p.CopilotNoteHelper(), argv...) //nolint:gosec // the engine's own helper
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", args[0], err, out)
+		}
 	}
 	return p, work
 }
@@ -333,13 +339,14 @@ func TestACopilotPackTakenMidRunHoldsItsKeptSets(t *testing.T) {
 // A COPILOT LAUNCH WALKS .claude/rules AS COPILOT DOES: the spec's tree slot
 // names Copilot's form, which the helper refuses a slot without, so a
 // checkout holding rules is launched with its unscoped rule handed and its
-// scoped one left to Copilot's lazy load, and the nested firings read no
-// instruction file (their spec names none).
+// scoped one left to Copilot's lazy load (Copilot reads the checkout the run
+// starts in itself, so the rules are a second one's), and the nested firings
+// read no instruction file (their spec names none).
 //
 // Mutation: leave the slot's form empty, and the launch is refused.
 func TestACopilotLaunchWalksClaudeRulesAsCopilotDoes(t *testing.T) {
 	t.Parallel()
-	files := map[string]string{"repo/.git/": "", "repo/.claude/rules/r.md": "RULE\n",
+	files := map[string]string{"first/.git/": "", "repo/.git/": "", "repo/.claude/rules/r.md": "RULE\n",
 		"repo/.claude/rules/py.md": "---\napplyTo: \"**/*.py\"\n---\nPY\n"}
 	p, _ := copilotRepoLaunched(t, files)
 	sections, err := os.ReadFile(p.CopilotRepoInstructions())

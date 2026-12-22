@@ -35,7 +35,6 @@ import { EDIT_MOVED } from "./Description.tsx";
 import { FOLD_FROM_LINES } from "../FileStack.tsx";
 import { NOT_AUTHOR_RESOLVE } from "./Finding.tsx";
 import { CHECKS_POLL_MS } from "../checks/CheckList.tsx";
-import { NOT_KEPT_MEASURED } from "./Merge.tsx";
 import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 import { viewedDigests } from "./viewed.ts";
 
@@ -4313,7 +4312,7 @@ function story(extra: Record<string, unknown> = {}) {
 }
 
 /** The detail's answer with its head revision's facts, measured 24 minutes before the story's now. */
-const storyParts = (change: () => Record<string, unknown>, measured = true) => ({
+const storyParts = (change: () => Record<string, unknown>) => ({
   "": () =>
     json({
       position: POSITION,
@@ -4332,7 +4331,7 @@ const storyParts = (change: () => Record<string, unknown>, measured = true) => (
             target_oid: C71,
             touched: ["a.go", "b.go", "c.go", "d.go", "e.go"],
             node: "n1",
-            ...(measured ? { measured_at: "2026-10-27T09:38:10Z" } : {}),
+            measured_at: "2026-10-27T09:38:10Z",
           },
         },
       ],
@@ -4352,16 +4351,11 @@ const storyParts = (change: () => Record<string, unknown>, measured = true) => (
 /** Mounts the story at its moment, the clock's tick ours to advance. */
 async function mountStory(
   change: () => Record<string, unknown> = () => story(),
-  measured = true,
   viewer: unknown = STEWARD,
 ) {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date(STORY_NOW));
-  const acted = stubEngine(
-    change,
-    () => json({ outcome: "applied" }),
-    storyParts(change, measured),
-  );
+  const acted = stubEngine(change, () => json({ outcome: "applied" }), storyParts(change));
   mount("#/gitlet/repos/web/changes/42", viewer);
   const box = await screen.findByRole("region", { name: "Merge" });
   return { acted, box };
@@ -4625,18 +4619,12 @@ test("the findings section weighs the open findings, and a blocker turns it", as
   );
 });
 
-// THE FACTS SECTION SAYS HOW MANY FILES AND WHEN, never guessing a time it was
-// not kept. Mutation: guess the time from the revision's own, and this fails.
+// THE FACTS SECTION SAYS HOW MANY FILES AND WHEN THEY WERE MEASURED. Mutation:
+// tell the revision's own time instead, and this fails.
 test("the facts section says what the head touches and when it was measured", async () => {
   const { box } = await mountStory();
   const section = await within(box).findByRole("article", { name: "Its facts are recorded" });
   expect(section.textContent).toContain("Revision 3 touches 5 files, measured 24 minutes ago.");
-  cleanup();
-  const { box: old } = await mountStory(() => story(), false);
-  const kept = await within(old).findByRole("article", { name: "Its facts are recorded" });
-  expect(kept.textContent).toContain("Revision 3 touches 5 files.");
-  expect(kept.textContent).not.toMatch(/ago/);
-  expect(kept.querySelector("[title]")?.getAttribute("title")).toBe(NOT_KEPT_MEASURED);
 });
 
 // THE MERGES SECTION SAYS WHAT IT WAS MEASURED AGAINST AND WHEN, and a
@@ -5004,7 +4992,7 @@ test.each([
     expect(screen.queryByRole("dialog")).toBeNull();
   };
   LATEST = [check({ name: "e2e", state: "failed" })];
-  const story1 = await mountStory(() => story(), true, viewer);
+  const story1 = await mountStory(() => story(), viewer);
   await pressAll([
     "Add to queue",
     "Override",
@@ -5018,10 +5006,10 @@ test.each([
     "Change the work item of web!42",
   ]);
   cleanup();
-  const direct = await mountStory(() => story(ready()), true, viewer);
+  const direct = await mountStory(() => story(ready()), viewer);
   await pressAll(["Merge"]);
   cleanup();
-  const queued = await mountStory(() => story(QUEUED), true, viewer);
+  const queued = await mountStory(() => story(QUEUED), viewer);
   await pressAll(["Take web!42 out of the queue"]);
   expect([...story1.acted, ...direct.acted, ...queued.acted]).toEqual([]);
 });

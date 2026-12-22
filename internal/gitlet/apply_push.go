@@ -14,14 +14,11 @@ import (
 
 // applyPush applies a batch of pushes to one repository through
 // [Applier.landPushes], each entry keeping whom its push was made for
-// ([PushEntry.WorkingFor]) only from a record at [WorkingForVersion] or above
-// ([keptCarrier]). THE PUSH RECORD'S FORMAT DOES NOT MOVE ([RecordVersion]):
-// every build that meets one writes the rows landPushes writes, and no record
-// carries anything new for them.
+// (types.WorkingFor.Kept).
 func (a *Applier) applyPush(ctx context.Context, tx *sql.Tx, at applyContext, p PushBatch) (int, error) {
 	entries := make([]PushEntry, len(p.Pushes))
 	for i, e := range p.Pushes {
-		e.WorkingFor = keptCarrier(at, e.WorkingFor)
+		e.WorkingFor = e.WorkingFor.Kept()
 		entries[i] = e
 	}
 	p.Pushes = entries
