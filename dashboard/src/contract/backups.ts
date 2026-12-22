@@ -113,7 +113,7 @@ export interface BackupPointRow {
  * the row names. `scheduled`: a node's own, which nobody asked for; of a row of
  * failures a schedule records the first.
  */
-export type BackupRunKind = "asked" | "scheduled";
+type BackupRunKind = "asked" | "scheduled";
 
 /** One backup a node's schedule took, or a person asked a node for. */
 export interface BackupRunRow {
