@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
@@ -314,6 +315,9 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	t.holds = turnctx.NewHolds(nil)
 	t.boundary = provenance.NewBoundary()
 	t.task = DescribeTrigger(req.Ask(), t.boundary)
+	if told := prompts.EarlierRuns(req.EarlierRuns, t.boundary); told != "" {
+		t.task += "\n\n" + told
+	}
 	rebased, err := rebaseFor(ctx, e.rebases(), builtin.Actor{
 		TurnID: t.runID, WorkKey: t.workKey, WorkSince: t.workSince,
 	}, t.startedAt)

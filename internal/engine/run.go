@@ -2678,6 +2678,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.SeenThrough == nil {
 		d.SeenThrough = ledgerstore.NewSeenThrough(backends.Fleet)
 	}
+	if d.Dropped == nil && e.runSteers != nil {
+		d.Dropped = e.runSteers
+	}
 	return d
 }
 

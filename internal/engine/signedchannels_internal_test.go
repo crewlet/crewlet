@@ -166,10 +166,9 @@ func claimedDomains(t *testing.T) map[string]string {
 	claim(screens.FrameDomain(), "a seat's browser screen")
 	claim(answers.Domain(), "an answer to a parked run")
 	claim(leads.Domain(), "a lead a run keeps")
-	note, seat, wake := notes.Domains()
-	claim(note, "a note on a run record")
-	claim(seat, "a run record's seat anchor")
-	claim(wake, "a wake on a run record")
+	for _, domain := range notes.Domains() {
+		claim(domain, "a note, a seat anchor, a wake or a dropped delivery's copy on a run record")
+	}
 	return owner
 }
 

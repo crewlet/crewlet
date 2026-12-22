@@ -56,6 +56,10 @@ const SteerSeatDomain = "seat.steer.seat"
 // own, so no note opens as a wake nor a wake as a person's note.
 const SteerWakeDomain = "seat.wake.item"
 
+// SteerDroppedDomain is the key domain a copy of a dropped delivery is sealed in
+// beside a run's record: its own, so nothing else opens as words to publish.
+const SteerDroppedDomain = "seat.wake.dropped"
+
 // steerTakeStatuses are the statuses a run's own harness takes notes in: from the
 // launch that opens its job — the job may be working before its turn has
 // parked into the record — to the claim of its completion.
@@ -133,6 +137,9 @@ type runSteers struct {
 	note *sealPair
 	seat *sealPair
 	wake *sealPair
+
+	// dropped seals the copies of dropped deliveries (wakegiveback.go).
+	dropped *sealPair
 
 	store sandbox.PendingStore
 	pub   queue.Publisher
@@ -218,10 +225,10 @@ func newSealPair(domain string, ring recordseal.Keyring) (*sealPair, error) {
 	return &sealPair{signer: signer, verifier: verifier}, nil
 }
 
-// steerSeals is the three seals a run's record carries notes and wakes under,
+// steerSeals is the seals a run's record carries notes, wakes and copies under,
 // built over the fleet keyring before anything is opened, as every channel's
 // are.
-type steerSeals struct{ note, seat, wake *sealPair }
+type steerSeals struct{ note, seat, wake, dropped *sealPair }
 
 func newSteerSeals(ring recordseal.Keyring) (steerSeals, error) {
 	note, err := newSealPair(SteerNoteDomain, ring)
@@ -236,18 +243,22 @@ func newSteerSeals(ring recordseal.Keyring) (steerSeals, error) {
 	if err != nil {
 		return steerSeals{}, err
 	}
-	return steerSeals{note: note, seat: seat, wake: wake}, nil
+	dropped, err := newSealPair(SteerDroppedDomain, ring)
+	if err != nil {
+		return steerSeals{}, err
+	}
+	return steerSeals{note: note, seat: seat, wake: wake, dropped: dropped}, nil
 }
 
 // Domains is the key domains the seals sign in, for the gate that holds every
 // channel's domains apart.
-func (s steerSeals) Domains() (string, string, string) {
-	return SteerNoteDomain, SteerSeatDomain, SteerWakeDomain
+func (s steerSeals) Domains() []string {
+	return []string{SteerNoteDomain, SteerSeatDomain, SteerWakeDomain, SteerDroppedDomain}
 }
 
 // newRunSteers is a node's run steers over its run store and its queue.
 func newRunSteers(seals steerSeals, store sandbox.PendingStore, pub queue.Publisher) *runSteers {
-	return &runSteers{note: seals.note, seat: seals.seat, wake: seals.wake, store: store, pub: pub, now: time.Now}
+	return &runSteers{note: seals.note, seat: seals.seat, wake: seals.wake, dropped: seals.dropped, store: store, pub: pub, now: time.Now}
 }
 
 // claimingIn is s recording the wakes its runs read in completions, the
@@ -1178,7 +1189,7 @@ func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
 		return err
 	}
 	s.takenOver(ctx, run)
-	return nil
+	return s.giveBack(ctx, run)
 }
 
 // noteEnd is what an ending reports of n, at the step its record names

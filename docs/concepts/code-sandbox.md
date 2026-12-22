@@ -3467,6 +3467,33 @@ writer's own turn runs nothing. A run lost, stopped or abandoned leaves that
 turn to run, whatever it had answered, and so does one that parks past the inbox
 being let go: answered twice at worst, never not at all.
 
+**A run that ends without answering a message it read gives it back**, so it runs
+once as its writer's own turn: every one it read when it is lost, stopped or
+abandoned, and, when its turn completed, each owed an answer that was not
+delivered. A turn that owed several answers and missed one gives back each of
+them. Not a message it handed back already, nor a meet's. A person who stops a
+run ends their own messages with it: they start no turn, their receipt says
+`stopped` and `agent_turn_joined` records them `stopped`. Everybody else's is
+given back, and so is a stopper's where the engine cannot match the two by name
+and kind.
+
+Its turn is told which turn read the message, how that ended, who stopped it, and
+that it may already have acted on what it read; what is left to do is its own to
+judge.
+
+Usually the delivery is still on the seat's inbox, and the ledger's hand-back
+mark is all it needs. A run parked on a person's answer lets the inbox go, though,
+and its joined deliveries are dropped then. So a drop first keeps a copy of the
+delivery beside the run's record, sealed for that run and message, and only then
+marks it dropped; a copy that cannot be kept leaves the delivery to run. The
+run's ending marks each unanswered message given back first and lists the copies
+after, whatever the marks answered, and publishes each copy as a message of its
+own. In that order neither can miss the other, and the copy lasts as long as the
+record, however long the run is parked, where a ledger mark lasts seven days. A
+copy whose seal is not this run's for this message is never published
+(`steer_wake_not_given_back`). An ending that cannot give a message back is not
+finished: it is retried, its error saying what it waits for.
+
 **What the run wrote** is kept on its call log: each bridged call whose write
 landed adds the record it wrote, named exactly as a wake about that record is.
 A work item it filed, updated or commented on is named by `<backend>:<id>`; a

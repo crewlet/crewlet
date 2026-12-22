@@ -63,6 +63,10 @@ type Dispatcher struct {
 	// conversation (ADR-0120); nil absorbs nothing.
 	SeenThrough *ledgerstore.SeenThrough
 
+	// Dropped keeps a copy of each delivery dropped as joined to a run, for that
+	// run's ending to publish where it never answered it. Nil keeps none.
+	Dropped droppedCopies
+
 	// Turn runs the seat's turn once the guards have passed.
 	Turn func(ctx context.Context, req Request) (turn.Result, error)
 
@@ -327,6 +331,10 @@ type Request struct {
 	// it travels so an ask this turn makes names the whole path instead of
 	// only its immediate asker.
 	DelegationChain []string
+
+	// EarlierRuns is each run of the seat's that read messages of this
+	// partition and ended without answering them, for the turn to be told.
+	EarlierRuns []prompts.EarlierRun
 }
 
 // Ask is the events a turn's task text is rendered from.
@@ -609,7 +617,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		return result
 	}
 
-	surviving, skipped := d.dropWorked(ctx, handle, screening.Events)
+	surviving, skipped, earlier := d.dropWorkedTelling(ctx, handle, screening.Events)
 	// WHAT THE LEDGER DROPPED, on the record.
 	//
 	// [types.TurnTriggerSkipped] was registered, categorised, documented as
@@ -809,6 +817,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		// question until a budget runs out was inert.
 		Depth:           depth,
 		DelegationChain: chain,
+		EarlierRuns:     earlierRunsOf(routing.Events, earlier),
 	}
 	// Held from the mint, before anything below can publish under it — the
 	// turn's own start is the first thing that does. See [holding].
@@ -1478,6 +1487,15 @@ func infrastructureFailure(err error) bool {
 // reports the events covered ONLY by the second key, so the skip record says a
 // later turn answered them in their thread.
 func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause) {
+	out, skipped, _ := d.dropWorkedTelling(ctx, handle, evs)
+	return out, skipped
+}
+
+// dropWorkedTelling is [Dispatcher.dropWorked], and the run that read each event
+// it keeps and ended without answering it ([earlierRun]), for the turn it runs.
+func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
+	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID]earlierRun) {
+
 	var worked map[string]bool
 	if d.Completions != nil {
 		keys := make([]string, 0, len(evs))
@@ -1491,7 +1509,7 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		}
 	}
 	if len(worked) == 0 && d.SeenThrough == nil {
-		return evs, nil
+		return evs, nil, nil
 	}
 	// WHY EACH WOULD BE DROPPED, before the marks that may keep it: a dispatch
 	// that drops nothing reads no mark.
@@ -1513,7 +1531,7 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		}
 	}
 	if len(drops) == 0 {
-		return evs, nil
+		return evs, nil, nil
 	}
 	marked, err := d.markedOf(ctx, handle, drops)
 	if err != nil {
@@ -1521,11 +1539,11 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		// has no other turn to answer it.
 		log.WarnContext(ctx, "delivery_marks_unreadable", "seat", handle, "deliveries", len(drops), "error", err,
 			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst")
-		return evs, nil
+		return evs, nil, nil
 	}
 	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
 	out := make([]*events.Event, 0, len(evs))
-	skipped := map[uuid.UUID]skipCause{}
+	skipped, earlier := map[uuid.UUID]skipCause{}, map[uuid.UUID]earlierRun{}
 	for _, ev := range evs {
 		cause, dropped := drops[ev.ID]
 		id := ev.ID.String()
@@ -1536,9 +1554,12 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		// drop it, the delivery is its own turn's until that turn records it.
 		case wasHandedBack(marked, id) && !isMarked(handedBackWorkedKey(id)):
 			out = append(out, ev)
+			if run, ok := earlierRunOf(marked[givenBackKey(id)]); ok {
+				earlier[ev.ID] = run
+			}
 		case wasHandedBack(marked, id):
 			skipped[ev.ID] = skipWorked
-		case isMarked(joinedKey(id)) && !d.dropJoined(ctx, handle, id, marked):
+		case isMarked(joinedKey(id)) && !d.dropJoined(ctx, handle, ev, marked):
 			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
 			out = append(out, ev)
 		case isMarked(joinedKey(id)):
@@ -1551,7 +1572,7 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 			skipped[ev.ID] = cause
 		}
 	}
-	return out, skipped
+	return out, skipped, earlier
 }
 
 // dropJoined records that trigger's delivery, joined to a run, is dropped, and
@@ -1560,10 +1581,31 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 // seat's cap), and a hand-back after the drop would start no turn, so it is
 // refused by this mark ([runSteers.deliveryGone]). A mark the ledger did not
 // take, or does not show, drops nothing: the message runs twice at worst.
-func (d *Dispatcher) dropJoined(ctx context.Context, handle, trigger string, marked map[string]string) bool {
+//
+// A COPY FIRST ([droppedCopies]), then the mark, so a run that ends without
+// answering finds the copy of every delivery marked dropped. One that could not
+// be kept drops nothing either.
+func (d *Dispatcher) dropJoined(ctx context.Context, handle string, ev *events.Event,
+	marked map[string]string) (dropped bool) {
+
+	trigger := ev.ID.String()
 	key := handedBackKey(trigger)
 	if marked[key] == droppedAsJoined {
 		return true
+	}
+	if d.Dropped != nil {
+		run := marked[joinedKey(trigger)]
+		if err := d.Dropped.keepCopy(ctx, run, ev); err != nil {
+			log.WarnContext(ctx, "joined_drop_not_kept", "seat", handle, "trigger", trigger, "turn_id", run,
+				"error", err, "detail", "a message a running run read also runs as a turn of its own, since no "+
+					"copy of it could be kept for that run's ending")
+			return false
+		}
+		defer func() {
+			if !dropped {
+				d.Dropped.forgetCopy(ctx, run, trigger)
+			}
+		}()
 	}
 	if err := d.Completions.Record(ctx, handle, key, droppedAsJoined, d.now()); err != nil {
 		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
@@ -1605,11 +1647,11 @@ func (d *Dispatcher) markedOf(ctx context.Context, handle string,
 	if d.Completions == nil {
 		return nil, nil
 	}
-	keys := make([]string, 0, 5*len(drops))
+	keys := make([]string, 0, 6*len(drops))
 	for ev := range drops {
 		id := ev.String()
 		keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id), handedBackKey(id),
-			handedBackWorkedKey(id))
+			handedBackWorkedKey(id), givenBackKey(id))
 	}
 	return d.Completions.WorkedBy(ctx, handle, keys)
 }

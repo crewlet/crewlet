@@ -41,6 +41,15 @@
   - `internal/engine.TestAMessageHandedBackMayBeHandedBackByAnotherRun`
   - `internal/sandbox.TestAnEndingSettlesARecordHoldingWakesAlone`
   - `internal/chatlet.TestAHandedBackMessagesReceiptSaysItWaitsForItsOwnTurn`
+  - `internal/engine.TestARunThatEndsWithoutAnsweringAMessageGivesItBackOnce`
+  - `internal/engine.TestAnAnsweredMessageIsNotGivenBack`
+  - `internal/engine.TestAStoppersOwnMessageEndsWithTheStop`
+  - `internal/engine.TestAnEndingAfterTheDropsMarkExpiredGivesBackTheCopy`
+  - `internal/engine.TestADropAsItsRunEndsNeverLosesTheMessage`
+  - `internal/engine.TestAForgedCopyIsNeverPublished`
+  - `internal/engine.TestAnEndingThatCannotGiveAMessageBackFails`
+  - `internal/engine.TestAJoinedDeliveryWithNoCopyKeptIsNotDropped`
+  - `internal/sandbox.TestACopyOfADroppedDeliveryLastsAsLongAsItsRun`
 - **Cost-when-tried:** before this record every wake reaching a seat whose executor run held it waited for the run to end, the requester's own follow-up ("use staging, not production") included, so a run of an hour worked the whole hour on what the follow-up corrected and a second turn then started over the result.
 - **Tag-status:** unreleased
 
@@ -85,3 +94,11 @@ Below the seat's cap its inbox flows (ADR-0169), so a wake reaches the dispatche
 ## Amendment: a run hands back a message it cannot answer
 
 **A run may hand back any wake its current job was handed** (`hand_back_message`, by the id stated under its heading), its requester's included: one whose ask lies beyond the run's task. The store marks the wake handed back, all or nothing, refusing one its job was never served and any once the run's ending is decided; a wake an earlier job read is refused, since a park between let its delivery go, and so is a meet's message, whose delivery its meet settled as the run took it, so no turn of its own would run it. **The hand-back undoes the claim**: the ledger records the wake handed back by the run's turn before the store marks it, so a write lost between them runs it twice at worst and never drops it; its delivery runs as its writer's own turn and is recorded worked by that turn once, its receipt waits for that turn (`handed_back`, replacing `joined`), `agent_turn_joined` records it `handed_back`, and the run's own claim landing after it records nothing. **A run is refused a message with no turn of its own left to run**: below the seat's cap the inbox flows while a run works, so dispatch may drop a joined delivery before the run hands it back. The hand-back and the drop take one create-only ledger key, so only the first of them stands. Any other drop (its message answered in its thread by a later turn, its conversation read past it) records nothing: dispatch reads the hand-back's mark before every drop, and the hand-back asks again what drops the delivery once it is marked, so whichever comes second sees the first. A delivery whose marks cannot be read is kept. A message another run handed back it may hand back too. **A run that reads a message after its hand-back settles it only by a turn that completes with its answers delivered**, never by the read: a run lost, stopped or abandoned, whatever it had answered, leaves the writer's own turn to run, so the message is answered twice at worst and never by nobody. The run owes it nothing: the resumed turn's obligation leaves it out, and a continued session is told it was handed back. **Every answer a read wake owes binds the turn**: the turn's obligation holds one answer per surface or item, and the delivery check is met only when each is delivered.
+
+## Amendment: a run that ends without answering gives back what it read
+
+**The claim at the read is undone by an ending that did not answer.** A run lost, stopped or abandoned gives back every message its steps read, and a completed one each whose owed answer was not delivered, by the hand-back's own mark: the message runs once as its writer's own turn, told which run read it and how that ended. A stopper's own messages end with the stop, since given back they would restart the work just stopped.
+
+**A drop as joined keeps a copy first, beside the run's record** (`coord.RunDropped`), because a parked run lets the inbox go and a drop there is otherwise the last anybody has of the message. Not in the completion ledger: nothing bounds a park, and a ledger entry lasts seven days. Not on the record itself, whose bytes are budgeted. **The drop writes its copy and then its mark; the ending writes its marks and then lists the copies**, whatever the marks answered, so each finds what the other did. The copy is sealed in a domain of its own to the turn and the message, since an ending publishes it as somebody's words.
+
+**Giving back at the park** would answer sooner and start a second turn on words the parked one still works with. **Telling the writer the run was lost** leaves them to ask again, and an agent writer has nobody to do so.
