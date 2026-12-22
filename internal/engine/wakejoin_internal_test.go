@@ -130,18 +130,20 @@ func (r *routerRig) park(t *testing.T, turn string, ask sandbox.Ask, asked ...st
 }
 
 // WHOSE CONVERSATION A COMMENT IS IN COMES BEFORE WHICH RUN IS OLDER: it is for the
-// run that conversation is of, and waits for it while it takes nothing, however
-// long ago another run wrote there.
+// run that conversation is of, waits for it while it takes nothing, and is a turn
+// of its own where that run's record refuses it, however long ago another run
+// wrote there and whatever that one does.
 //
-// Mutation: ask the runs in their order, or fall back on the one that wrote there
-// while the conversation's own takes nothing, and a case goes red.
+// Mutation: ask the runs in their order, or the one that wrote there after the
+// conversation's own, and a case goes red.
 func TestACommentIsForTheRunWhoseConversationItIsIn(t *testing.T) {
 	t.Parallel()
 	for name, own := range map[string]struct{ run, conversation, other string }{
 		"the other run newer": {"run-1", "chat:C1", "run-2"},
 		"the other run older": {"run-2", "chat:C2", "run-1"},
 	} {
-		for state, filed := range map[string]bool{"working": true, sandbox.StatusResumed: false, "asking": false} {
+		for state, filed := range map[string]bool{"working": true, "working beside a busy other": true,
+			sandbox.StatusResumed: false, "asking": false, "refusing": false} {
 			t.Run(name+", its own "+state, func(t *testing.T) {
 				t.Parallel()
 				ctx := t.Context()
@@ -153,6 +155,10 @@ func TestACommentIsForTheRunWhoseConversationItIsIn(t *testing.T) {
 					r.park(t, own.run, sandboxtest.Question("staging or production?", sandbox.AskToRequester), "lead")
 				case sandbox.StatusResumed:
 					r.runs.store = runsUnder{PendingStore: r.store, status: state, turn: own.run}
+				case "working beside a busy other":
+					r.runs.store = runsUnder{PendingStore: r.store, status: sandbox.StatusResumed, turn: own.other}
+				case "refusing":
+					r.runs.store = refusingRun{PendingStore: r.store, turn: own.run}
 				}
 				memo := newRouteMemo()
 				ev := r.post(t, "ceo", own.conversation, "and mind the EU region", 7)
@@ -164,8 +170,9 @@ func TestACommentIsForTheRunWhoseConversationItIsIn(t *testing.T) {
 					t.Errorf("the run whose conversation it is holds the comment: %v, want %v", got, filed)
 				}
 				for _, turn := range []string{own.run, own.other} {
-					if !filed && memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) {
-						t.Errorf("the comment is decided for %s, want it asked about again", turn)
+					refused := state == "refusing" && turn == own.run
+					if !filed && memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) != refused {
+						t.Errorf("the comment is decided for %s: %v, want %v", turn, !refused, refused)
 					}
 				}
 			})
