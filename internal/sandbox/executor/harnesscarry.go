@@ -1613,7 +1613,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		st, at := atAlso[scope.Dir]
 		base, had := rec.Base[p]
 		switch {
-		case at && !alsoCarries(path.Join(st.place, strings.TrimPrefix(p, scope.stored())), false, loads):
+		case at && !row.alsoCarries(paths, scope, st.place, p, false, loads):
 			take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 			continue
 		case st.first && !fresh[p]:
