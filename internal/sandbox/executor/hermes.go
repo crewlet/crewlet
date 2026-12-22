@@ -184,6 +184,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesReleaseRead)
 	b.WriteString(hermesReleaseRefusal())
 	b.WriteString(hermesCarryRun(paths))
+	b.WriteString(hermesSignInSaid(req, paths))
 	b.WriteString(hermesInstall(req, paths))
 	line(`st= code=1`)
 	b.WriteString(hermesFinish(paths))

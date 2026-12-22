@@ -1573,6 +1573,12 @@ type RunRequest struct {
 	// the runner passes its harness its own way. Empty: the harness's default.
 	Effort string
 
+	// Logins is the files of the company's login this run's box is meant to hold
+	// ([Spec.CredentialFiles]), by their paths under its home, sorted: those the
+	// shared login holds as the run starts, whether or not the box took them. A
+	// runner whose harness signs in with another login all the same says so.
+	Logins []string
+
 	// Memory is the seat's own memory for the run's harness, restored into
 	// the box before the harness starts (harnessmemory.go), nil where the
 	// launch carries none: the runner then neither restores nor takes it.

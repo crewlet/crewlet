@@ -687,7 +687,13 @@ func boxStandIn(t *testing.T, bin, module string) string {
 // error stream and its session record.
 func hermesGuarded(t *testing.T, runner *executor.Runner, box sandbox.Sandbox) (sandbox.Result, string, string) {
 	t.Helper()
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
+	return hermesGuardedWith(t, runner, box, nil)
+}
+
+// hermesGuardedWith is [hermesGuarded] of a run whose box is meant to hold logins.
+func hermesGuardedWith(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, logins []string) (sandbox.Result, string, string) {
+	t.Helper()
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Logins: logins, MCPServers: map[string]sandbox.MCPServer{
 		"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}})
 	paths := executor.PathsFor(box)
 	return res, boxFile(t, box, paths.Err()), boxFile(t, box, paths.SessionRecord())
@@ -917,6 +923,56 @@ func hermesConfigIn(t *testing.T, box sandbox.Sandbox, linked bool, config strin
 		return executor.PathsFor(box).HermesRunHome() + "/config.yaml (a copy of " + at + ")"
 	}
 	return at
+}
+
+// A RUN SAYS WHOSE SIGN-IN IT USES WHERE THAT IS NOT THE COMPANY'S: its Hermes home
+// is a link out of the box, and the box was meant to hold the company's Hermes login.
+// Its record says it once, and its error stream, naming neither home nor login; a run
+// handed no Hermes login says nothing, nor does one whose Hermes home is the box's
+// own, its session store alone a link out of it.
+//
+// Mutations, each red: say it of every linked home; of every run with a login; of
+// any login handed; where only a file of the home leads out; on the error stream alone.
+func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
+	t.Parallel()
+	const says = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+	login := []string{".hermes/.env", ".hermes/auth.json"}
+	for name, tc := range map[string]struct {
+		home   bool // the Hermes home is a link out of the box
+		store  bool // its state.db alone is
+		logins []string
+		says   int
+	}{
+		"a linked home and a company login": {home: true, logins: login, says: 1},
+		"a linked home and no login":        {home: true},
+		"a linked home, another's login":    {home: true, logins: []string{".codex/auth.json"}},
+		"the box's own home":                {logins: login},
+		"the box's own home, its store out": {store: true, logins: login},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := hermesGuardBox(t)
+			hermesConfigIn(t, box, tc.home, `{"model": "home-model"}`)
+			if tc.store {
+				if err := os.Symlink(filepath.Join(t.TempDir(), "state.db"), box.Home()+"/.hermes/state.db"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, errs, record := hermesGuardedWith(t, runner, box, tc.logins)
+			if !res.Success {
+				t.Fatalf("the run failed: %s", res.Error)
+			}
+			if fi, err := os.Lstat(executor.PathsFor(box).HermesRunHome()); err != nil || fi.IsDir() != (tc.home || tc.store) {
+				t.Fatalf("the run's own Hermes home is %v (%v), so this case shows nothing", fi, err)
+			}
+			if got := strings.Count(record, says); got != tc.says {
+				t.Errorf("the run's record says whose sign-in it uses %d times, want %d:\n%s", got, tc.says, record)
+			}
+			if got := strings.Count(errs, says); got != tc.says {
+				t.Errorf("the run's error stream says it %d times, want %d:\n%s", got, tc.says, errs)
+			}
+		})
+	}
 }
 
 // A HOME'S CONFIG.YAML THAT DOES NOT READ REFUSES THE RUN AS IT STANDS:

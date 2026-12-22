@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -63,6 +65,24 @@ func hermesOwnHome(paths Paths) string {
 		"%WORD%", q(paths.HermesLastWord()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
+}
+
+// hermesSignIn is what a run says that signs in with its linked Hermes home's
+// login in place of the company's ([hermesSignInSaid]).
+const hermesSignIn = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+
+// hermesSignInSaid is the part of a run's script that says whose sign-in the run
+// uses, in its record too (`unchecked`, [hermesCarryRun]): where the box is meant to
+// hold the company's Hermes login and its Hermes home itself is a link out of it,
+// since the engine writes no login through that link and a setup step that made it
+// took the place of one written before. THE SCRIPT SAYS IT, NOT THE SEED'S LOG: the
+// seed runs before the setup steps, and fails only where the link stood already.
+func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
+	home := paths.HermesHome() + "/"
+	if !slices.ContainsFunc(req.Logins, func(rel string) bool { return strings.HasPrefix(paths.Home+"/"+rel, home) }) {
+		return ""
+	}
+	return `[ "$hhin" != 1 ] || unchecked ` + shellword.Quote(hermesSignIn) + "\n"
 }
 
 // startsFrom has a read of the box's release run in the home its runs have

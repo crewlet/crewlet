@@ -408,6 +408,19 @@ func seedCredentials(
 	return seeded
 }
 
+// loginsHeld is the paths of files whose engine-host source is there
+// ([RunRequest.Logins]): an entry names every file its login may hold, so one
+// nobody signed in yet names files too.
+func loginsHeld(files map[string]string) []string {
+	var held []string
+	for _, rel := range slices.Sorted(maps.Keys(files)) {
+		if _, err := os.Stat(files[rel]); err == nil {
+			held = append(held, rel)
+		}
+	}
+	return held
+}
+
 // seedLogin seeds one login into a box, every file the shared directory
 // holds of it or none, and reports what it seeded. Each file is handed whole,
 // a mixed one's settings with its login, and held to its login alone
