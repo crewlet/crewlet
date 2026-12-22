@@ -19,19 +19,22 @@ import (
 // sweep below cannot reach by reflection: a method expression, or a call with
 // the sweep's sample argument, so an entry whose method is gone does not compile.
 var unexportedPaths = map[string]func(Paths) string{
-	"claudeMemorySeen":     Paths.claudeMemorySeen,
-	"claudeMemoryLooks":    Paths.claudeMemoryLooks,
-	"grokMemoryDir":        Paths.grokMemoryDir,
-	"memoryLaunchRecord":   Paths.memoryLaunchRecord,
-	"memoryAnnounced":      Paths.memoryAnnounced,
-	"memoryListing":        Paths.memoryListing,
-	"memoryOwnerRead":      Paths.memoryOwnerRead,
-	"memorySetupCopy":      Paths.memorySetupCopy,
-	"memorySetupRead":      Paths.memorySetupRead,
-	"memoryStoreRead":      Paths.memoryStoreRead,
-	"memoryStated":         func(p Paths) string { return p.memoryStated("x") },
-	"claudeMemoryDir":      Paths.claudeMemoryDir,
-	"sessionReportStaging": Paths.sessionReportStaging,
+	"claudeMemorySeen":       Paths.claudeMemorySeen,
+	"codexRememberedAnswer":  Paths.codexRememberedAnswer,
+	"codexRememberedControl": Paths.codexRememberedControl,
+	"codexRememberIDs":       Paths.codexRememberIDs,
+	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
+	"grokMemoryDir":          Paths.grokMemoryDir,
+	"memoryLaunchRecord":     Paths.memoryLaunchRecord,
+	"memoryAnnounced":        Paths.memoryAnnounced,
+	"memoryListing":          Paths.memoryListing,
+	"memoryOwnerRead":        Paths.memoryOwnerRead,
+	"memorySetupCopy":        Paths.memorySetupCopy,
+	"memorySetupRead":        Paths.memorySetupRead,
+	"memoryStoreRead":        Paths.memoryStoreRead,
+	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
+	"claudeMemoryDir":        Paths.claudeMemoryDir,
+	"sessionReportStaging":   Paths.sessionReportStaging,
 }
 
 // workDirPaths is every path of [Paths] in the work directory, by the name of
@@ -476,6 +479,7 @@ var keptReaders = map[string]string{
 	"museHold":           "recordShapes",
 	"Runner.priorPlaces": "setupRecordRefused",
 	"Runner.takeRow":     "setupRecordRefused",
+	"codexThreadsKept":   "readCodexAnswered",
 	"judgeSetup":         "readSetupFiles",
 	"keepStated":         "setupRecordRefused",
 	"listScopes":         "memoryListCommand",

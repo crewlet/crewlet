@@ -152,8 +152,8 @@ func readCodexAnswered(ctx context.Context, box sandbox.Sandbox, paths Paths, p 
 		return codexAnswered{}, err
 	}
 	var said codexAnswered
-	if json.Unmarshal(raw, &said) != nil {
-		return codexAnswered{}, nil
+	if err = json.Unmarshal(raw, &said); err != nil {
+		return codexAnswered{}, nil //nolint:nilerr // what a run left there that is no report says nothing was asked
 	}
 	return said, nil
 }

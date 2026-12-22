@@ -168,7 +168,7 @@ func codexForget(paths Paths) string {
 	return `( cd ` + shellword.Quote(paths.CodexSessions()) + ` 2> /dev/null && [ -f ` + codexRememberedPlaced + ` ] || exit 0
 while IFS= read -r p; do
   case "$p" in /* | ../* | */../* | '') continue ;; esac
-  [ -L "$p" ] || [ ! -f "$p" ] || [ "$(head -n 2 -- "$p" | wc -l)" -gt 1 ] || rm -f -- "$p"
+  [ -L "$p" ] || [ ! -f "$p" ] || sed -n '2{p;q;}' < "$p" | grep -q '' || rm -f -- "$p"
 done < ` + codexRememberedPlaced + `
 rm -f ` + codexRememberedPlaced + ` )
 `
