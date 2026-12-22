@@ -2101,14 +2101,15 @@ func TestAHoldWaitsOutAnotherHoldsLock(t *testing.T) {
 // its own into (its servers, its bridge token among them); the launch reads
 // the person's, and one it refuses after holding (a configuration that does
 // not read as TOML) gives its hold up at once, leaving the file as it was.
-// Mutations, each red: read the file as it stands; keep a refused run's hold.
+// Mutations, each red: read the file as it stands; keep a refused run's hold;
+// say the value the file does not read for.
 func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testing.T) {
 	const person = "model = \"gpt-5.2\"\n"
 	const written = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:1/mcp\"\n"
 	for _, tc := range []struct {
 		name, person string
 		refused      bool
-	}{{"read", person, false}, {"refused", "model = \n", true}} {
+	}{{"read", person, false}, {"refused", "model = placeholdervalue\n", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "config.toml")
 			if err := os.WriteFile(target, []byte(tc.person), 0o600); err != nil {
@@ -2147,7 +2148,8 @@ func TestACodexRunReadsThePersonsOwnConfigurationWhileAnotherRunHoldsIt(t *testi
 			if tc.refused {
 				_, err := (Codex{}).WriteConfig(t.Context(), boxes[0], sandbox.RunRequest{Brief: "x"}, Session{ID: "s"},
 					paths[0])
-				if err == nil || !strings.Contains(err.Error(), "does not read as TOML") {
+				if err == nil || !strings.Contains(err.Error(), "does not read as TOML (line 1, at the key \"model\")") ||
+					strings.Contains(err.Error(), "placeholdervalue") {
 					t.Fatalf("a launch on a configuration that does not read was not refused for it: %v", err)
 				}
 				if left, _ := filepath.Glob(paths[0].CodexHomeConfig() + "*"); len(left) != 0 {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -58,8 +59,8 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 func codexConfigOver(home, run string, layers codexLayers, handed map[string]string) (string, error) {
 	base, own := map[string]any{}, map[string]any{}
 	if _, err := toml.Decode(home, &base); err != nil {
-		return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml does not read as TOML, so the "+
-			"run's configuration cannot be added to it; Codex itself would refuse it: %w", err)
+		return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml does not read as TOML%s, so the "+
+			"run's configuration cannot be added to it; Codex itself would refuse it", harnessprofile.TOMLFault(err))
 	}
 	if _, err := toml.Decode(run, &own); err != nil {
 		return "", fmt.Errorf("executor: reading back the run's Codex configuration: %w", err)

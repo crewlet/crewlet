@@ -1070,6 +1070,23 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 	}
 }
 
+// GROK'S SETTINGS THAT DO NOT READ ARE SAID WITHOUT THEIR VALUES, which may be
+// a server's credential.
+//
+// Mutation: say the parser's message, in any of the three.
+func TestGrokSettingsThatAreNoTOMLAreSaidWithoutTheirValue(t *testing.T) {
+	t.Parallel()
+	bad := []byte("key = placeholdervalue\n")
+	_, _, merged := grokMergeConfig(bad, "")
+	_, live := grokLeftOut(nil, bad, nil, nil, "/helper", true)
+	_, kept := grokLeftOut(bad, []byte("x = 1\n"), nil, nil, "/helper", true)
+	for name, err := range map[string]error{"merged": merged, "live": live, "kept": kept} {
+		if err == nil || !strings.Contains(err.Error(), `(line 1, at the key "key")`) || strings.Contains(err.Error(), "placeholdervalue") {
+			t.Errorf("%s: said as %v, want the line and the key alone", name, err)
+		}
+	}
+}
+
 // A CUT-OFF GROK RUN'S MEMORY SWITCH LEAVES THE BOX'S SETTINGS WITH ITS TABLES:
 // the run turned memory_v2.enabled on only where the box's own set no memory
 // key, so there it is taken out, its table too where the box had none, and
