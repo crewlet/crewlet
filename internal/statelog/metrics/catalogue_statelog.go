@@ -296,10 +296,11 @@ func statelogInstruments() []Instrument {
 		{
 			Name: StatelogApplyLagSeconds, Kind: KindGauge, Unit: UnitSeconds,
 			Attributes: []string{"domain"},
-			Shows: "How OLD the oldest unapplied record is. Seconds are what " +
-				"a stall grace, a pending outcome and a copy taken out of " +
-				"service all turn on; sequences are not, and a lag of 4 000 " +
-				"says nothing about whether anything is wrong.",
+			Shows: "How far behind this log the node is, as its requests and " +
+				"`apply_lag` judge it: the unapplied records over the rate they " +
+				"are applied at, or how long the applier has not moved while " +
+				"records wait, whichever is larger. A lag of 4 000 records says " +
+				"nothing about whether anything is wrong; a minute does.",
 		},
 		{
 			Name: StatelogAppliedThrough, Kind: KindGauge, Unit: UnitCount,

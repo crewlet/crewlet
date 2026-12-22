@@ -85,8 +85,9 @@ it from your own cron and page on the exit code; the engine owns no notification
 channel. The full alarm list is in [Alarms](../reference/alarms.md).
 
 **An alarm is one per kind, however many logs it stands on.** A condition that
-is a property of a log (`log_headroom`, `log_ceiling_short`, `backup_age`,
-`trim_blocked`, `deferred_old`, `floor_unknown`, `census_drift`) lists every log
+is a property of a log (`log_stopped`, `log_headroom`, `log_ceiling_short`,
+`backup_age`, `trim_blocked`, `deferred_old`, `floor_unknown`,
+`feed_dead_lettered`, `census_drift`) lists every log
 it stands on in its `domains`, each with its own measurement; a measurement in
 the same words on several logs no term holds is given once, naming them. So four
 held logs are one `trim_blocked` on the health count, the gauge and the

@@ -170,6 +170,10 @@ var ErrStreamRecreated = errors.New("statelog: the stream was recreated")
 // broker now serves under the same name.
 type foreignStream struct {
 	keyed, live time.Time
+
+	// confirmed is whether a live reading found the two apart, rather than the
+	// instant this runner was built or left with ([Runner.Halted]).
+	confirmed bool
 }
 
 // err is the one sentence every refusal over a foreign stream carries — the

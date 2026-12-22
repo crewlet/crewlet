@@ -709,10 +709,18 @@ func (r *Runner) Stopped() error {
 func (r *Runner) ObserveStream(live time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.foreign != nil || IdentityOf(r.created, live, true) != StreamRecreated {
+	if r.foreign != nil {
+		// A NEW VALUE: [Runner.Identity] reads the shared pointer unlocked.
+		if judged := IdentityOf(r.foreign.keyed, live, true); judged != StreamUnknown {
+			r.foreign = &foreignStream{keyed: r.foreign.keyed, live: r.foreign.live,
+				confirmed: judged == StreamRecreated}
+		}
 		return nil
 	}
-	r.foreign = &foreignStream{keyed: r.created, live: live}
+	if IdentityOf(r.created, live, true) != StreamRecreated {
+		return nil
+	}
+	r.foreign = &foreignStream{keyed: r.created, live: live, confirmed: true}
 	return r.foreign.err(r.domain.Name(), r.spec.Name)
 }
 
@@ -1921,8 +1929,11 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 			// No row to judge by: a verdict that holds stands, none is reached.
 		case IdentityOf(created, live, true) == StreamRecreated:
 			// A NEW VALUE, keyed to the ROW'S instant, which [Runner.KeyedTo]
-			// publishes and [Runner.RecreationStale] judges by.
-			r.foreign = &foreignStream{keyed: created, live: live}
+			// publishes and [Runner.RecreationStale] judges by. Confirmed only
+			// where a live reading already was, against these same rows.
+			r.foreign = &foreignStream{keyed: created, live: live,
+				confirmed: r.foreign != nil && r.foreign.confirmed &&
+					IdentityOf(r.foreign.keyed, created, true) == StreamSame}
 		default:
 			r.created, r.foreign = live, nil
 		}
@@ -2004,10 +2015,10 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				continue
 			case recordseal.Tampered:
 				r.witness(ctx, verdict, row.payload, at)
-				return fmt.Errorf("%w: %s's retained record at packed position %d is "+
+				return stopFor(StopForged, fmt.Errorf("%w: %s's retained record at packed position %d is "+
 					"not signed by this fleet — it was filed under a key this node "+
 					"did not hold and now fails under one it does",
-					ErrStopped, r.domain.Name(), row.position)
+					ErrStopped, r.domain.Name(), row.position))
 			}
 			env, err := r.domain.Envelope(body)
 			if err != nil {
@@ -2222,25 +2233,25 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			r.countWith(metrics.StatelogRecordsTampered, metrics.Attrs{
 				"domain": r.domain.Name(),
 			})
-			return nil, r.stop(ctx, fmt.Errorf("%w: %s's record at sequence %d is not "+
+			return nil, r.stop(ctx, stopFor(StopForged, fmt.Errorf("%w: %s's record at sequence %d is not "+
 				"signed by this fleet — its frame fails under the keys this node "+
 				"holds (%s), so something that can reach the broker wrote it and "+
 				"this node will not apply it or anything after it",
-				ErrStopped, r.domain.Name(), m.Seq, words.And(r.verifier.KeyIDs())))
+				ErrStopped, r.domain.Name(), m.Seq, words.And(r.verifier.KeyIDs()))))
 		}
 		env, err := r.domain.Envelope(body)
 		if err != nil {
 			// A STOP: every build reads the envelope, so the record is not this
 			// domain's; retaining it would index nothing.
-			return nil, r.stop(ctx, fmt.Errorf("%w: %s could not read the envelope "+
+			return nil, r.stop(ctx, stopFor(StopUnreadable, fmt.Errorf("%w: %s could not read the envelope "+
 				"at sequence %d, which every build must be able to: %w",
-				ErrStopped, r.domain.Name(), m.Seq, err))
+				ErrStopped, r.domain.Name(), m.Seq, err)))
 		}
 		if env.Scope.Empty() {
-			return nil, r.stop(ctx, fmt.Errorf("%w: the record at sequence %d "+
+			return nil, r.stop(ctx, stopFor(StopUnreadable, fmt.Errorf("%w: the record at sequence %d "+
 				"declares no scope — an empty scope claims it makes nothing "+
 				"stale, which is the one claim a record no build may be able to "+
-				"read cannot make", ErrStopped, m.Seq))
+				"read cannot make", ErrStopped, m.Seq)))
 		}
 		// A record from a generation this applier never entered is a STOP on a
 		// domain that claims identity: a peer re-anchored and this node did not,
@@ -2347,13 +2358,13 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				// same objects wait behind it. A gate is still a STOP, as in the
 				// version arm.
 				if r.domain.InstallsGate(rec.Envelope) {
-					return fmt.Errorf("%w: %s at %s installs an apply gate and is "+
+					return stopFor(StopUnknownKey, fmt.Errorf("%w: %s at %s installs an apply gate and is "+
 						"signed under a key this node does not hold (it holds %s) "+
 						"— a gate this node cannot authenticate would license "+
 						"every record above it, so the applier halts and this "+
 						"node takes its copy of the estate out of service, so its "+
 						"seats read it from a data node that can",
-						ErrStopped, rec.Kind, rec.Position, words.And(r.verifier.KeyIDs()))
+						ErrStopped, rec.Kind, rec.Position, words.And(r.verifier.KeyIDs())))
 				}
 				if err := r.tables.retain(ctx, tx, rec, r.spec.Replay == ReplayCompacted, opts.MaxVariables); err != nil {
 					return err
@@ -2367,13 +2378,13 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 					// A GATE IS A STOP, the one place the retain rule inverts: a
 					// deferred gate licenses every record above it, and an eviction
 					// deferred by the evicted node leaves it passing every fence.
-					return fmt.Errorf("%w: %s at %s installs an apply gate at "+
+					return stopFor(StopNewerBuild, fmt.Errorf("%w: %s at %s installs an apply gate at "+
 						"record version %d and this build reads %d — a gate this "+
 						"node cannot read would license every record above it, so "+
 						"the applier halts and this node takes its copy of this domain "+
 						"out of service, so this domain's operations go to a data node "+
 						"that can",
-						ErrStopped, rec.Kind, rec.Position, rec.V, r.domain.RecordVersion())
+						ErrStopped, rec.Kind, rec.Position, rec.V, r.domain.RecordVersion()))
 				}
 				if err := r.tables.retain(ctx, tx, rec, r.spec.Replay == ReplayCompacted, opts.MaxVariables); err != nil {
 					return err

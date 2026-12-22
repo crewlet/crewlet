@@ -3761,15 +3761,16 @@ func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
 		// rate a device's write budget is spent by.
 		s.metrics.Set(metrics.StatelogDrainCommitsPerSecond,
 			running.runner.Commits(), attrs)
+		// The figure the request path and `apply_lag` judge by, the last one
+		// measured where this beat could not read the log.
+		s.metrics.Set(metrics.StatelogApplyLagSeconds, running.Lag().Seconds(), attrs)
 		health, err := s.health(ctx, running, floors)
 		if err != nil || health.Lag == nil {
-			// Unreadable is not zero, and a gauge has no third value: the
-			// lag gauges keep their last value, as the alarm reading does.
+			// Unreadable is not zero, and a gauge has no third value: this
+			// one keeps its last.
 			continue
 		}
 		s.metrics.Set(metrics.StatelogApplyLagSeq, float64(*health.Lag), attrs)
-		s.metrics.Set(metrics.StatelogApplyLagSeconds,
-			applyLagOf(health, running).Seconds(), attrs)
 	}
 }
 

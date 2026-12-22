@@ -85,7 +85,8 @@ func (p *progress) stalled(now time.Time) bool {
 // work, as of now; zero when the last look found nothing to apply, and before
 // the first look.
 //
-// It is the request path's half of a stall: that path compares [runningLog.Lag]
+// It is the half of a stall the request path and the `apply_lag` alarm read,
+// where a health reads [progress.stalled]: both compare [runningLog.Lag]
 // against [statelog.StallGrace], and a backlog over the drain rate alone stays
 // small while a wedged applier runs no batch to re-measure the rate. How long
 // the checkpoint has been frozen is the one figure a wedge cannot hold down (nor
