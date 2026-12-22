@@ -232,6 +232,17 @@ func (l *sliceLog) At(_ context.Context, seq uint64) (string, []byte, time.Time,
 	return "vectors", l.messages[seq-1], l.storedAt(seq), true, nil
 }
 
+func (l *sliceLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := uint64(1); seq <= uint64(len(l.messages)); seq++ {
+		if stored := l.storedAt(seq); !stored.Before(at) { //fixedwait:stated the instants the test stored its records at
+			return seq, stored, true, nil
+		}
+	}
+	return 0, time.Time{}, false, nil
+}
+
 func (l *sliceLog) Bounds(context.Context) (uint64, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

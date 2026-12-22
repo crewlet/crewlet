@@ -124,6 +124,10 @@ type cursorRow struct {
 	// placed it at a sequence holding no record.
 	storedAt time.Time
 
+	// newest is the newest broker instant consumed up to the checkpoint, zero
+	// for unknown ([Checkpoint.NewestAt]).
+	newest time.Time
+
 	// void is what the reanchor that placed this checkpoint made void.
 	void voidRange
 }
@@ -170,12 +174,12 @@ func (v voidRange) overtakes(seq uint64, gen uint32) bool {
 // readCursor reads this domain's checkpoint, reporting false when the applier
 // has never committed on this stream.
 func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, error) {
-	var gen, seq, created, storedAt, voidAfter, voidBefore, staleAfter int64
+	var gen, seq, created, storedAt, newest, voidAfter, voidBefore, staleAfter int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT generation, seq, stream_created_at, stored_at, void_after, void_before,
-			stale_after
+		SELECT generation, seq, stream_created_at, stored_at, newest_stored_at,
+			void_after, void_before, stale_after
 		FROM statelog_cursor WHERE stream = ?`,
-		t.stream).Scan(&gen, &seq, &created, &storedAt, &voidAfter, &voidBefore, &staleAfter)
+		t.stream).Scan(&gen, &seq, &created, &storedAt, &newest, &voidAfter, &voidBefore, &staleAfter)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return cursorRow{at: Position{Stream: t.stream}}, false, nil
@@ -186,6 +190,7 @@ func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, er
 		at:       Position{Stream: t.stream, Generation: uint32(gen), Seq: uint64(seq)},
 		created:  store.DecodeTime(created),
 		storedAt: decodeInstant(storedAt),
+		newest:   decodeInstant(newest),
 		void: voidRange{after: uint32(voidAfter), before: uint32(voidBefore),
 			staleAfter: uint64(staleAfter)},
 	}, true, nil
@@ -195,11 +200,12 @@ func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, er
 // covers (package doc, "The checkpoint commits with the rows").
 //
 // storedAt is the broker's instant for the record this transaction consumed at
-// p, by which the checkpoint NAMES its record ([cursorRow.storedAt]). applied is
+// p, by which the checkpoint NAMES its record ([cursorRow.storedAt]), and newest
+// the newest of any it consumed, which only raises the row's own. applied is
 // the highest record version this transaction applied, zero for none, and
 // raises the row's own ([tables.raiseApplied]).
 func (t tables) setCursor(ctx context.Context, tx *sql.Tx, p Position, created, storedAt,
-	now time.Time, applied int) error {
+	newest, now time.Time, applied int) error {
 
 	// THE DERIVATION IS WRITTEN ON INSERT ONLY: an existing row's moves
 	// only in [tables.setDerivation], beside the rows it re-derived, so a
@@ -207,19 +213,20 @@ func (t tables) setCursor(ctx context.Context, tx *sql.Tx, p Position, created, 
 	// build derived them.
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
-			(stream, generation, seq, stream_created_at, stored_at, updated_at,
-			 applied_version, derivation)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
+			 updated_at, applied_version, derivation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
+			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
 			updated_at        = excluded.updated_at,
 			applied_version   = `+raisedApplied("excluded.applied_version"),
 		t.stream, int64(p.Generation), int64(p.Seq),
-		store.EncodeTime(created), encodeInstant(storedAt), store.EncodeTime(now),
-		int64(applied), t.derivation)
+		store.EncodeTime(created), encodeInstant(storedAt), encodeInstant(newest),
+		store.EncodeTime(now), int64(applied), t.derivation)
 	if err != nil {
 		return fmt.Errorf("statelog: write the cursor at %s: %w", p, err)
 	}
@@ -297,21 +304,22 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, p Position,
 	// a reanchor keeps every row.
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
-			(stream, generation, seq, stream_created_at, stored_at, updated_at,
-			 void_after, void_before, stale_after, applied_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
+			 updated_at, void_after, void_before, stale_after, applied_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
+			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
 			updated_at        = excluded.updated_at,
 			void_after        = excluded.void_after,
 			void_before       = excluded.void_before,
 			stale_after       = excluded.stale_after`,
 		t.stream, int64(p.Generation), int64(p.Seq),
-		store.EncodeTime(created), encodeInstant(storedAt), store.EncodeTime(now),
-		int64(from), int64(p.Generation), int64(staleAfter))
+		store.EncodeTime(created), encodeInstant(storedAt), encodeInstant(storedAt),
+		store.EncodeTime(now), int64(from), int64(p.Generation), int64(staleAfter))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
