@@ -68,21 +68,24 @@ func planShed(runner string, paths Paths, at trimPoints, staged string) string {
 	// THE PLAN FILES LEFT IN THE UNPACKED COPY, largest first, as `<bytes> <path>`,
 	// or `<bytes> ?` for a name the word cannot hold: each name reaches the
 	// shell as an argument, never split or globbed. Run only inside a command
-	// substitution, whose subshell the cd leaves.
-	files := func(script, arg0 string) string {
-		return fmt.Sprintf(`find %s -type f -exec sh -c '%s' %s {} + 2> /dev/null`, strings.Join(rels, " "), script, arg0)
+	// substitution, whose subshell the cd leaves. A box holding none of one of the
+	// places has find fail and is no failure; a batch that failed is, and ends the
+	// shed with the pack put back.
+	files := func(script, arg0, into string) string {
+		return shellword.OverFoundInto(`{ find `+strings.Join(rels, " ")+` -type f -print0 || :; }`, `sh -c '`+script+`' `+arg0, into) +
+			` 2> /dev/null`
 	}
 	size := `"$(wc -c < "$f" | tr -d " ")"`
-	list := fmt.Sprintf(`cd %s && %s | sort -rn`, shed, files(fmt.Sprintf(`for f do case $f in (%[1]s) `+
-		`printf "%%s ?\n" %[2]s;; (*) printf "%%s %%s\n" %[2]s "$f";; esac; done`, planShedUnnamed, size), "sh"))
+	list := fmt.Sprintf(`cd %s && %s`, shed, files(fmt.Sprintf(`for f do case $f in (%[1]s) `+
+		`printf "%%s ?\n" %[2]s;; (*) printf "%%s %%s\n" %[2]s "$f";; esac; done`, planShedUnnamed, size), "sh", "sort -rn"))
 	// ONE UNNAMED FILE OF THE SIZE pf says, whichever: two of a size weigh the
 	// same. The first sh to remove one leaves the mark the rest stop at.
 	done := q(staged + "/shed.one")
-	one := fmt.Sprintf(`{ rm -f %[1]s; ( cd %[2]s && psv=${pf%%%% *} %[3]s ); [ -e %[1]s ]; }`, done, shed,
+	one := fmt.Sprintf(`{ rm -f %[1]s; ( cd %[2]s && psv=${pf%%%% *} && export psv && %[3]s ); [ -e %[1]s ]; }`, done, shed,
 		files(fmt.Sprintf(`for f do [ -e "$0" ] && exit 0; case $f in (%s) [ %s = "$psv" ] && rm -f -- "$f" && : > "$0";; esac; done`,
-			planShedUnnamed, size), done))
+			planShedUnnamed, size), done, ""))
 	every := fmt.Sprintf(`( cd %s && %s )`, shed, files(fmt.Sprintf(`for f do case $f in (%s) rm -f -- "$f";; esac; done`,
-		planShedUnnamed), "sh"))
+		planShedUnnamed), "sh", ""))
 	// "$@" HELD TO WHAT THE COPY STILL HOLDS: a plan file member shed whole goes.
 	keep := fmt.Sprintf(`psk=$#; for psa do if [ -e %[1]s/"$psa" ] || [ -L %[1]s/"$psa" ]; then set -- "$@" "$psa"; fi; done; shift $psk`, shed)
 	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, shed, errs)
@@ -92,11 +95,13 @@ func planShed(runner string, paths Paths, at trimPoints, staged string) string {
 	named := fmt.Sprintf(`[ -f %[1]s/"${pf#* }" ] && rm -f %[1]s/"${pf#* }" && psw="$psw$pf;"`, shed)
 	drop := fmt.Sprintf(`case ${pf#* } in ('?') %s && psw="$psw$pf;";; (*) %s;; esac`, one, named)
 	dropListed := fmt.Sprintf(`case ${pf#* } in ('?') psw="$psw$pf;";; (*) %s;; esac`, named)
-	step := fmt.Sprintf(`psi=0; while [ -n "$psn" ] && [ "$psi" -lt %[1]d ]; do pf=$(%[2]s | head -n 1); [ -n "$pf" ] || break; `+
+	step := fmt.Sprintf(`psi=0; while [ -n "$psn" ] && [ "$psi" -lt %[1]d ]; do psl=$(%[2]s) || { psg=1; break; }; `+
+		`pf=$(printf '%%s\n' "$psl" | head -n 1); [ -n "$pf" ] || break; `+
 		`%[3]s || { psg=1; break; }; %[4]s; %[5]s || { psg=1; break; }; %[6]s; psi=$((psi + 1)); done`,
 		planShedSteps, list, drop, keep, repack, need)
-	rest := fmt.Sprintf(`if [ -n "$psn" ] && [ -z "$psg" ]; then psl=$(%[1]s) && pso=$IFS && IFS=$(printf '\n.') && IFS=${IFS%%.} && set -f && `+
-		`for pf in $psl; do %[2]s || { psg=1; break; }; done; set +f; IFS=$pso; [ -n "$psg" ] || { %[6]s; %[3]s; %[4]s || psg=1; } && %[5]s; fi`,
+	rest := fmt.Sprintf(`if [ -n "$psn" ] && [ -z "$psg" ]; then if psl=$(%[1]s); then pso=$IFS && IFS=$(printf '\n.') && IFS=${IFS%%.} && set -f && `+
+		`for pf in $psl; do %[2]s || { psg=1; break; }; done; set +f; IFS=$pso; else psg=1; fi; `+
+		`[ -n "$psg" ] || { %[6]s && { %[3]s; %[4]s; } || psg=1; } && %[5]s; fi`,
 		list, dropListed, keep, repack, need, every)
 	return fmt.Sprintf(`{ psw= psn= psg=; if { %[1]s; } && psz=$(wc -c < %[2]s | tr -d ' ') && psp=$(gzip -dc < %[2]s | wc -c | tr -d ' ') && `+
 		`{ %[3]s || %[4]s; } 2> /dev/null && rm -rf %[5]s %[6]s && mkdir %[5]s && tar -xzf %[2]s -C %[5]s < /dev/null > /dev/null 2>&1 && `+

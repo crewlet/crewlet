@@ -341,7 +341,7 @@
 //
 // THE BASE TIER'S COUNT: no token of this pool holds it, so it is every read in
 // flight at once: the node's own, at most its turns (internal/sandbox's
-// collections), up to the box host's boxReadsHeld (64) reads for its peers,
+// collections), up to the box host's BoxReadsHeld (64) reads for its peers,
 // each 5.6 MiB, its pass and its summary's share, 320 KiB
 // ([baseTierReadBytes]), their passes 341 MiB, and one per take. A take at its
 // base holds at most 11.6 MiB, its scrub's 8.2 (BenchmarkATakeAtItsBase) and

@@ -316,6 +316,38 @@ func TestACodeOutweighsWhatTheHarnessCallsTheCall(t *testing.T) {
 	}
 }
 
+// ONE MISTAKE IS ONE PROBLEM ON EVERY HARNESS ([runstep.Mark.Problem]), whatever
+// it printed before its error and however its harness states the command: how
+// often one comes back is counted over seats that run different ones.
+//
+// Mutations, each red: digest the exit code a failure is told with; read Codex's
+// command by its shell; keep a harness's words for no output.
+func TestOneMistakeIsOneProblemOnEveryHarness(t *testing.T) {
+	t.Parallel()
+	const missing = "sh: 1: gh: command not found"
+	for what, calls := range map[string][]shellCall{
+		"an error": {{id: 1, command: "gh pr view 12", printed: []string{missing}, exit: 127},
+			{id: 1, command: "make open", printed: []string{"building", missing}, exit: 2}},
+		"a command that failed and printed nothing": {{id: 1, command: "go test ./internal/alpha/...", exit: 1},
+			{id: 1, command: "go test ./cmd/beta", exit: 2}},
+	} {
+		problems := map[string][]string{}
+		for _, h := range executor.Registered() {
+			for _, c := range calls {
+				res := collectCapped(t, h, withCalls(h, shellStreams[h.Name()].events(c)), 0)
+				if len(res.Steps) != 1 {
+					t.Fatalf("%s: %q is %d steps, want one", h.Name(), c.command, len(res.Steps))
+				}
+				problem := runstep.NewMark(res.Steps[0], runstep.CauseSetup, "").Problem
+				problems[problem] = append(problems[problem], h.Name()+": "+c.command)
+			}
+		}
+		if len(problems) != 1 || len(problems[""]) != 0 {
+			t.Errorf("%s is %d problems, want one that has a name: %v", what, len(problems), problems)
+		}
+	}
+}
+
 // AN EXIT CODE IS READ OFF A COMMAND'S RESULT ALONE: a tool that reads a log, or
 // a server's tool that answers with a code of its own, says one and did not
 // fail. Nor did a command whose own last line reads as Kimi Code's word for one

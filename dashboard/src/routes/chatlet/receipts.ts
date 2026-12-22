@@ -41,12 +41,20 @@ const TAKE_NOTES: Record<string, string> = { joined: JOINED_NOTE, handed_back: H
  *  there and found it asks nothing: no reply, and none owed. */
 const ABSORBED_NOTE = "nothing to answer, read in its running work";
 
+/** What stands for an answer from a seat whose running turn the message's own
+ *  sender stopped before it answered: no turn answers it. */
+const STOPPED_NOTE = "ended with the stop, before an answer";
+
+/** What each take that owes no answer says in its place. */
+const SETTLED_NOTES: Record<string, string> = { absorbed: ABSORBED_NOTE, stopped: STOPPED_NOTE };
+
 /**
  * The seats a reach names, as the receipt draws them, answered or not, and
  * when. A seat whose running turn took the message instead of a turn of its own
  * says so: joined or handed back, it is still waited on, noted as taken into
- * its work or handed back to a turn of its own; absorbed, it owes nothing, and
- * stands with those that answered as having read it there.
+ * its work or handed back to a turn of its own; absorbed, or stopped by the
+ * message's sender, it owes nothing, and stands with those that answered as
+ * having read it there or ended with the stop.
  */
 export function reachRecipients(
   reach: ChatReach | undefined,
@@ -61,8 +69,9 @@ export function reachRecipients(
     const base = { id: r.handle, name: nameOf(r.handle) };
     const at = done.get(r.handle);
     const take = at === undefined ? took.get(r.handle) : undefined;
-    if (take?.as === "absorbed") {
-      const when = timeOf ? `${ABSORBED_NOTE} at ${timeOf(take.at)}` : ABSORBED_NOTE;
+    const settled = take ? SETTLED_NOTES[take.as] : undefined;
+    if (take && settled) {
+      const when = timeOf ? `${settled} at ${timeOf(take.at)}` : settled;
       return { ...base, reason: REASON_NOTES[r.reason], answered: true, answeredAt: when };
     }
     const note = REASON_NOTES[r.reason];

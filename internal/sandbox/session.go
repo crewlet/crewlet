@@ -4505,6 +4505,10 @@ type TurnEnd struct {
 
 	Ending executorkeep.Ending
 
+	// Facts is what the turn's frame knows of its end for the run's record,
+	// where there is one after all; the log keeps none of it.
+	Facts EndFacts
+
 	// Served is every other conversation the turn served, each one whose wake
 	// a step of its run read ([CoordinatorOptions.Served]): each then
 	// continues the session the turn kept. None for a turn whose record is
@@ -4533,15 +4537,17 @@ func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending exec
 // recorded before the captures settled. FITTED TO THE LOG'S BOUNDS
 // ([executorkeep.Ending.Fit]): its prose is a model's and a guard's, and the
 // row's budget measures an owed end at its bounds (rowbytes.go,
-// TestTheWholeRowFitsItsBudget).
-func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executorkeep.Ending) (bool, error) {
+// TestTheWholeRowFitsItsBudget). facts is written with it ([EndFacts]).
+func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executorkeep.Ending,
+	facts EndFacts) (bool, error) {
+
 	raw, err := owedEnd(turnID, ending)
 	if err != nil {
 		return false, err
 	}
 	ctx, cancel := c.detachedRecord(ctx)
 	defer cancel()
-	owing, _, err := c.pending.OweEnd(ctx, turnID, raw)
+	owing, _, err := c.pending.OweEnd(ctx, turnID, raw, facts)
 	if err != nil {
 		return false, fmt.Errorf("sandbox: recording the end turn %s owes: %w", turnID, err)
 	}
@@ -4576,7 +4582,7 @@ func (c *Coordinator) oweEnd(ctx context.Context, run PendingRun, ending executo
 		return PendingRun{}, err
 	}
 	writeCtx, writeDone := c.endingCall(ctx)
-	owing, _, err := c.pending.OweEnd(writeCtx, run.TurnID, raw)
+	owing, _, err := c.pending.OweEnd(writeCtx, run.TurnID, raw, EndFacts{})
 	writeDone()
 	if err != nil {
 		return PendingRun{}, fmt.Errorf("sandbox: recording the end turn %s owes: %w", run.TurnID, err)
@@ -4668,7 +4674,7 @@ func (c *Coordinator) EndTurn(ctx context.Context, end TurnEnd) error {
 		return nil
 	}
 	if _, found, getErr := c.pending.Get(ctx, end.TurnID); getErr == nil && found {
-		if owed, oweErr := c.OweEnd(ctx, end.TurnID, end.Ending); oweErr == nil && owed {
+		if owed, oweErr := c.OweEnd(ctx, end.TurnID, end.Ending, end.Facts); oweErr == nil && owed {
 			return nil
 		}
 	}

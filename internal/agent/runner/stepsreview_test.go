@@ -79,7 +79,7 @@ func TestAReviewsMarksNeverCostItItsDecision(t *testing.T) {
 		{Tool: "Bash", Call: "make test", Made: 2, Failed: 1, Worked: true, At: 6, Of: 9, First: "exit code 2"},
 	}
 	const read = `{"step":1,"cause":"setup","why":"gh is not in the box"}`
-	kept := []runstep.Mark{{Step: steps[0], Cause: runstep.CauseSetup, Why: "gh is not in the box"}}
+	kept := []runstep.Mark{runstep.NewMark(steps[0], runstep.CauseSetup, "gh is not in the box")}
 	for name, c := range map[string]struct {
 		marks string
 		want  []runstep.Mark
@@ -93,7 +93,7 @@ func TestAReviewsMarksNeverCostItItsDecision(t *testing.T) {
 		"a number past any other":   {`[{"step":1e400,"cause":"agent","why":"x"},` + read + `]`, kept},
 		"a step it was not shown":   {`[{"step":3,"cause":"setup","why":"x"},{"step":0,"cause":"setup","why":"x"}]`, nil},
 		"a cause of its own":        {`[{"step":2,"cause":"network","why":"x"},` + read + `]`, kept},
-		"a reason that is no words": {`[{"step":1,"cause":"setup","why":["gh"]}]`, []runstep.Mark{{Step: steps[0], Cause: runstep.CauseSetup}}},
+		"a reason that is no words": {`[{"step":1,"cause":"setup","why":["gh"]}]`, []runstep.Mark{runstep.NewMark(steps[0], runstep.CauseSetup, "")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

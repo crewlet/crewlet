@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,17 +20,16 @@ import (
 )
 
 // A REPOSITORY'S CONFIGURATION MAY NOT CHANGE CREWLET'S OWN SERVER. Codex
-// 0.171.0 merges a trusted project's `.codex/config.toml` (the start
-// directory's and each parent's up to the project root) key by key above the
-// home's `config.toml`, where the run writes its servers, so any key of
+// 0.171.0 merges a trusted project's `.codex/config.toml` key by key above the
+// home's, where the run writes its servers, so any key of
 // `[mcp_servers.crewlet]` there silently redirects, narrows or retimes the
-// bridge (measured). No `-c` unsets a key, and a url there would put the
-// run's token on argv. So the launch asks Codex itself for every layer it
-// loads for the start directory ([codexGuardCommand]) and refuses the run
-// where one other than the run's own file or command line holds the server's
-// entry, naming the file, key and entry ([codexGuardVerdict]); the same
-// answer is the run's project_doc_max_bytes ([codexDocLimit]) and what
-// switches the nested hook off ([codexHooksSwitchedOff]), which only skips it.
+// bridge (measured). No `-c` unsets a key, and a url there would put the run's
+// token on argv. So the launch asks Codex itself for every layer it loads for
+// the start directory ([codexGuardCommand]) and refuses the run where one other
+// than the run's own holds the server's entry ([codexGuardVerdict]); the same
+// answer says how much of a repository's instructions is read
+// ([codexConfigRead.docLimit]), what switches the nested hook off
+// ([codexHooksSwitchedOff]) and what the home's copy is written knowing.
 
 // codexGuardAnswer is how long [codexGuardCommand] waits for its app-server's
 // answer: as long as the run's script waits for its own to listen
@@ -36,44 +37,119 @@ import (
 // in under half a second when measured.
 const codexGuardAnswer = codexListenWait
 
+// codexGuardLimit is how long [codexGuardCommand] may take in all: both its
+// asks' wait, side by side, and the 45 seconds Codex may take to end once told
+// to (read, app-server-transport/src/transport/stdio.rs:168-182 at
+// rust-v0.171.0), with ten to spare, so a slow answer about a login's
+// organization never costs the guard the one it has.
+const codexGuardLimit = codexGuardAnswer + 45*time.Second + 10*time.Second
+
+// codexGuarded is what the launch's guard learned ([codexGuard]).
+type codexGuarded struct {
+	// docLimit is the project_doc_max_bytes Codex reads for the start
+	// directory ([codexConfigRead.docLimit]), and said what the run's error stream is to
+	// say of it.
+	docLimit int
+	said     string
+	// hooksOff is what switches the nested hook off ([codexHooksSwitchedOff]).
+	hooksOff []string
+	layers   codexLayers
+	// memoryTool is whether a layer names the memory feature by its old name,
+	// or one was not read, which the run then pins ([codexMemoryToolOff]).
+	memoryTool bool
+}
+
 // codexGuard refuses req's run where a layer of Codex's configuration other
 // than the run's own holds the entry of one of Crewlet's own servers
-// ([codexGuardVerdict]), and is the project_doc_max_bytes Codex reads for the
-// start directory ([codexDocLimit]) with what the run's error stream is to say
-// of it, and what switches the nested hook off ([codexHooksSwitchedOff]). ONLY
-// CREWLET'S SERVERS REFUSE A RUN: where the ask itself fails, a run with none
-// of them starts on [codexProjectDocMaxBytes], saying so. home is the home's
-// own configuration ([codexHomeConfig]).
+// ([codexGuardVerdict]), or Codex refuses the configuration as a whole, which
+// its server would start without, on its defaults. WHERE THE ASK ITSELF FAILS,
+// a run with none of Crewlet's servers starts on [codexProjectDocMaxBytes],
+// saying so. home is the home's own configuration ([codexHomeConfig]).
 func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	home string) (int, string, []string, error) {
+	home string) (codexGuarded, error) {
 	servers := crewletServers(req.MCPServers)
-	config, err := codexConfigOver(home, codexConfigTOML(codexGuardServers(req, servers), ""))
+	config, err := codexConfigOver(home, codexConfigTOML(codexGuardServers(req, servers), ""), codexLayers{}, nil)
 	if err != nil {
-		return 0, "", nil, err
+		return codexGuarded{}, err
 	}
 	if err = box.WriteFile(ctx, paths.CodexGuardConfig(), []byte(config)); err != nil {
-		return 0, "", nil, fmt.Errorf("executor: writing the configuration the launch asks Codex about: %w", err)
+		return codexGuarded{}, fmt.Errorf("executor: writing the configuration the launch asks Codex about: %w", err)
 	}
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
 	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(codexGuardCommand(req, paths)),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardAnswer.Seconds() + 10})
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		if len(servers) == 0 {
-			return codexProjectDocMaxBytes, fmt.Sprintf("crewlet: the box's Codex could not be asked which "+
-				"project_doc_max_bytes it reads for the start directory (%v), so each repository's instructions "+
-				"are handed within its default, %d bytes", err, codexProjectDocMaxBytes), nil, nil
+			return codexGuarded{docLimit: codexProjectDocMaxBytes, memoryTool: true, said: fmt.Sprintf("crewlet: the box's Codex could "+
+				"not be asked which project_doc_max_bytes it reads for the start directory (%v), so each "+
+				"repository's instructions are handed within its default, %d bytes", err, codexProjectDocMaxBytes)}, nil
 		}
-		return 0, "", nil, fmt.Errorf("executor: asking the box's Codex which configuration it loads for the start directory: %w", err)
+		return codexGuarded{}, fmt.Errorf("executor: asking the box's Codex which configuration it loads for the start directory: %w", err)
 	}
-	if err = codexGuardVerdict(res.Stdout, servers); err != nil {
-		return 0, "", nil, err
+	if strings.TrimSpace(res.Stdout) == codexGuardNoCodex {
+		return codexGuarded{docLimit: codexProjectDocMaxBytes}, nil
 	}
-	return codexDocLimit(res.Stdout), "", codexHooksSwitchedOff(res.Stdout, paths.CodexHome()+"/config.toml"), nil
+	answer, requirements, organization := codexGuardAnswers(res.Stdout)
+	read := codexConfigAnswer(answer)
+	if read.Error != nil {
+		return codexGuarded{}, fmt.Errorf("executor: Codex refuses the box home's configuration, ~/.codex/config.toml "+
+			"with the layers it loads beside it for the start directory: %s", codexSaid(read.Error.Message, config))
+	}
+	out := codexGuarded{}
+	unread := false
+	if organization != nil {
+		managed := codexConfigAnswer(*organization)
+		if unread = managed.Result == nil; unread {
+			why := managed.silence()
+			if managed.Error != nil {
+				why = codexSaid(managed.Error.Message, "")
+			}
+			out.said = fmt.Sprintf("crewlet: the settings an organization manages for the box's Codex login could not "+
+				"be read (%s), so the run starts without knowing them", why)
+		}
+		read = read.withOrganization(managed)
+	}
+	if err = codexGuardVerdict(read, servers); err != nil {
+		return codexGuarded{}, err
+	}
+	out.docLimit, out.layers = read.docLimit(), read.layers()
+	out.layers.read = out.layers.read && !unread
+	out.memoryTool = !out.layers.read || read.names(codexMemoryTool)
+	out.hooksOff = codexHooksSwitchedOff(read, requirements, paths.CodexHome()+"/config.toml")
+	return out, nil
 }
+
+// codexSaid is Codex's own words for refusing config, the guard's copy, on one
+// line and WITHOUT THE VALUE IT QUOTES, one of the wrong kind that may be a
+// credential. A place in the copy, whose lines are not the person's, reads as
+// the home's file and the table there.
+func codexSaid(message, config string) string {
+	said := strings.Join(strings.Fields(message), " ")
+	said = codexQuoted.ReplaceAllString(said, "${1}…")
+	said = codexGuardHome.ReplaceAllStringFunc(said, func(at string) string {
+		const file = "~/.codex/config.toml"
+		n, _ := strconv.Atoi(codexGuardHome.FindStringSubmatch(at)[1])
+		lines := strings.Split(config, "\n")
+		for _, line := range slices.Backward(lines[:min(n, len(lines))]) {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
+				return file + ", " + line
+			}
+		}
+		return file
+	})
+	return firstLine(said, transcriptDetailLimit)
+}
+
+// codexQuoted is a value as a refusal quotes one (measured on 0.171.0), and
+// codexGuardHome a place in the file of the guard's own home.
+var (
+	codexQuoted    = regexp.MustCompile(`((?:unknown variant|integer|floating point|boolean|character) )` + "`[^`]*`" + `|"(?:[^"\\]|\\.)*"`)
+	codexGuardHome = regexp.MustCompile(`/[^\s` + "`" + `]*/tmp\.[[:alnum:]]+/config\.toml(?::(\d+)(?::\d+)?)?`)
+)
 
 // CodexGuardSaid is what the launch's guard has the run's error stream say
 // ([codexGuard]), printed by the run's script as it starts: empty for nothing.
@@ -106,8 +182,13 @@ func (p Paths) CodexGuardConfig() string { return p.WorkDir() + "/codex-guard-co
 // codexGuardCommand is the shell asking Codex for every layer it loads in the
 // start directory ([codexConfigAsk]): under a CODEX_HOME of its own holding
 // [Paths.CodexGuardConfig] (the home's own configuration, whose `projects` say
-// which project is trusted, with the run's servers), so nothing of the box's
-// home is touched. A box with no codex prints [codexGuardNoCodex] alone.
+// which project is trusted, with the run's servers). WHERE NO KEY SIGNS THE RUN
+// IN ([codexMemoryStore]), it asks beside that under the home itself, made as
+// the run's script makes it, as the run's own server will start: Codex fetches
+// an organization's settings by its login, which it alone knows where to find
+// and which is never copied. NONE OF CREWLET'S SERVERS IS NAMED THERE: that home has no
+// entry of theirs, and Codex starts under no flag for a server without an
+// address. A box with no codex prints [codexGuardNoCodex] alone.
 func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -116,7 +197,15 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	line(`gf=%s; gt=; trap 'rm -rf "$gt" "$gf"' EXIT`, q(paths.CodexGuardConfig()))
 	line(`command -v codex > /dev/null || { echo %s; exit 0; }`, q(codexGuardNoCodex))
 	line(`gt=$(mktemp -d) && mv -f "$gf" "$gt/config.toml" && mkfifo "$gt/in" || exit 1`)
+	line(`gl=; [ -n "${%[1]s:-}" ] || { mkdir -p %[2]s && chmod 700 %[2]s || exit 1; gl=1; }`, codexKeyEnv, q(paths.CodexHome()))
+	line(`[ -z "$gl" ] || { mkdir "$gt/login" && mkfifo "$gt/login/in" || exit 1; (`)
+	line(`gt=$gt/login`)
+	alone := req
+	alone.MCPServers = nil
+	b.WriteString(codexConfigAsk("CODEX_HOME="+q(paths.CodexHome())+" ", alone, codexGuardAnswer))
+	line(`) & go=$!; }`)
 	b.WriteString(codexConfigAsk(`CODEX_HOME="$gt" `, req, codexGuardAnswer))
+	line(`[ -z "$gl" ] || { wait "$go"; cat "$gt/login/%s"; echo; echo %s; }`, codexConfigFile, q(codexOrganizationMark))
 	line(`cat "$gt/%s"; echo; echo %s; cat -- %s 2> /dev/null`, codexConfigFile, q(codexRequirementsMark),
 		q(codexRequirementsFile))
 	line(`exit 0`)
@@ -134,7 +223,8 @@ const codexConfigFile = "out"
 // layer of it (`config/read` with its layers): under env (assignments, each
 // followed by a space) and req's `-c` posture, waiting at most wait. The
 // caller's $gt names a directory of its own that holds the fifo `in`, and gets
-// what the server said in [codexConfigFile].
+// what the server said in [codexConfigFile], and last there the exit status of
+// one that ended with no answer inside wait ([codexConfigRead.Ended]).
 func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) string {
 	q := shellword.Quote
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"crewlet","version":"1"}}}`
@@ -149,39 +239,66 @@ func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) stri
 	line(`exec 3> "$gt/in"`)
 	line(`printf '%%s\n' %s %s "{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"config/read\",\"params\":{\"includeLayers\":true,\"cwd\":\"$gc\"}}" >&3`,
 		q(initialize), q(initialized), codexConfigAskID)
+	turns := int(wait.Seconds()) * 10
 	line(`gn=0; while [ "$gn" -lt %d ] && kill -0 "$gp" 2> /dev/null && ! grep -q -F '"id":%s' "$gt/%s"; do gn=$((gn + 1)); sleep 0.1; done`,
-		int(wait.Seconds())*10, codexConfigAskID, codexConfigFile)
+		turns, codexConfigAskID, codexConfigFile)
 	line(`exec 3>&-`)
-	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null`)
+	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null; gs=$?`)
+	line(`[ "$gn" -ge %[1]d ] || grep -q -F '"id":%[2]s' "$gt/%[3]s" || printf '\n{"id":%[2]s,"ended":%%d}\n' "$gs" >> "$gt/%[3]s"`,
+		turns, codexConfigAskID, codexConfigFile)
 	return b.String()
 }
 
 // codexConfigRead is the part of Codex 0.171.0's `config/read` answer the
-// guard reads (measured): every layer Codex loads for the start directory,
-// each named by its kind and file, with its own configuration, and the reason
-// one is not loaded (an untrusted project's).
+// guard reads (measured): every layer Codex loads for the start directory, or
+// its words for refusing them.
 type codexConfigRead struct {
 	ID     json.RawMessage `json:"id"`
 	Result *struct {
-		Layers []struct {
-			Name struct {
-				Type           string `json:"type"`
-				File           string `json:"file"`
-				DotCodexFolder string `json:"dotCodexFolder"`
-			} `json:"name"`
-			Config struct {
-				MCPServers map[string]json.RawMessage `json:"mcp_servers"`
-				codexHookSwitches
-			} `json:"config"`
-			DisabledReason string `json:"disabledReason"`
-		} `json:"layers"`
-		Config codexHookSwitches `json:"config"`
+		Layers []codexConfigLayer `json:"layers"`
+		Config codexSettled       `json:"config"`
 	} `json:"result"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+	// Ended is the exit status of a Codex that ended before it answered,
+	// [codexConfigAsk]'s own word and none of Codex's.
+	Ended *int `json:"ended"`
 }
 
-// codexHookSwitches is the part of a configuration that can switch the run's
-// nested hook off: the two names of the hooks feature, and each hook's state.
-type codexHookSwitches struct {
+// silence says why r holds no answer.
+func (r codexConfigRead) silence() string {
+	if r.Ended != nil {
+		return fmt.Sprintf("it ended with exit status %d before it answered", *r.Ended)
+	}
+	return "it gave no answer within " + codexGuardAnswer.String()
+}
+
+// codexConfigLayer is one layer, named by its kind and file, with its own
+// configuration and the reason one is not loaded (an untrusted project's).
+type codexConfigLayer struct {
+	Name struct {
+		Type           string `json:"type"`
+		File           string `json:"file"`
+		DotCodexFolder string `json:"dotCodexFolder"`
+	} `json:"name"`
+	Config struct {
+		MCPServers map[string]json.RawMessage `json:"mcp_servers"`
+		// The two the run's copy of the home's is written knowing
+		// ([codexLayers]), decoded apart: a disabled layer may hold any shape.
+		ShellPolicy json.RawMessage `json:"shell_environment_policy"`
+		Analytics   json.RawMessage `json:"analytics"`
+		codexSettled
+	} `json:"config"`
+	DisabledReason string `json:"disabledReason"`
+}
+
+// codexSettled is the settings the guard reads both as one layer has them and
+// as Codex settles them: how much of a repository's instructions it takes, any
+// shape of which decodes, and what can switch the run's nested hook off, the
+// two names of the hooks feature and each hook's state.
+type codexSettled struct {
+	DocLimit json.RawMessage            `json:"project_doc_max_bytes"`
 	Features map[string]json.RawMessage `json:"features"`
 	Hooks    struct {
 		State map[string]struct {
@@ -197,54 +314,53 @@ type codexHookSwitches struct {
 const codexRequirementsFile = "/etc/codex/requirements.toml"
 
 // codexRequirementsMark opens [codexRequirementsFile]'s content in the
-// guard's answer, after the app-server's.
-const codexRequirementsMark = "crewlet-codex-requirements"
+// guard's answer, after the app-server's, and codexOrganizationMark closes the
+// answer under the box's own home, before it.
+const (
+	codexRequirementsMark = "crewlet-codex-requirements"
+	codexOrganizationMark = "crewlet-codex-organization"
+)
+
+// codexGuardAnswers is the parts of out, what [codexGuardCommand] printed: the
+// answer under the guard's home, the machine's requirements, and the answer
+// under the box's own, nil where nobody asked there.
+func codexGuardAnswers(out string) (answer, requirements string, organization *string) {
+	if own, rest, asked := strings.Cut(out, "\n"+codexOrganizationMark+"\n"); asked {
+		out, organization = rest, &own
+	}
+	answer, requirements, _ = strings.Cut(out, "\n"+codexRequirementsMark+"\n")
+	return answer, requirements, organization
+}
 
 // codexHookFeatures is the two names Codex 0.171.0 reads its hooks feature
 // by, either false switching every hook off (measured).
 var codexHookFeatures = []string{"codex_hooks", "hooks"}
 
-// codexHooksSwitchedOff is each file and key by which out's `config/read`
-// answer switches the run's nested hook off: a hooks feature false in the
+// codexHooksSwitchedOff is each file and key by which read or requirements, the
+// machine's file, switches the run's nested hook off: a hooks feature false in the
 // configuration Codex settles on, named by the highest loaded layer setting
 // it (a trusted project's counts), or the hook's own state `enabled = false`
 // in a loaded layer other than a project's, which Codex ignores there
 // (measured), or the machine's requirements running managed hooks alone.
 // home names the layer the guard's own home stands in for, the box home's
 // file.
-func codexHooksSwitchedOff(out, home string) []string {
-	var read codexConfigRead
-	for l := range strings.SplitSeq(out, "\n") {
-		var r codexConfigRead
-		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && r.Result != nil {
-			read = r
-		}
-	}
+func codexHooksSwitchedOff(read codexConfigRead, requirements, home string) []string {
 	var said []string
-	if _, text, ok := strings.Cut(out, "\n"+codexRequirementsMark+"\n"); ok {
-		var requirements struct {
-			ManagedHooksOnly *bool `toml:"allow_managed_hooks_only"`
-		}
-		if _, err := toml.Decode(text, &requirements); err == nil && requirements.ManagedHooksOnly != nil &&
-			*requirements.ManagedHooksOnly {
-			said = append(said, codexRequirementsFile+" sets allow_managed_hooks_only = true, which runs the "+
-				"machine's managed hooks alone")
-		}
+	var machine struct {
+		ManagedHooksOnly *bool `toml:"allow_managed_hooks_only"`
+	}
+	if _, err := toml.Decode(requirements, &machine); err == nil && machine.ManagedHooksOnly != nil && *machine.ManagedHooksOnly {
+		said = append(said, codexRequirementsFile+" sets allow_managed_hooks_only = true, which runs the "+
+			"machine's managed hooks alone")
 	}
 	if read.Result == nil {
 		return said
 	}
 	file := func(i int) string {
-		layer := read.Result.Layers[i]
-		switch {
-		case layer.Name.Type == "user":
-			return home
-		case layer.Name.DotCodexFolder != "":
-			return layer.Name.DotCodexFolder + "/config.toml"
-		case layer.Name.File != "":
-			return layer.Name.File
+		if layer := read.Result.Layers[i]; layer.Name.Type != "user" {
+			return layer.file()
 		}
-		return "Codex's " + layer.Name.Type + " configuration"
+		return home
 	}
 	for _, feature := range codexHookFeatures {
 		if string(read.Result.Config.Features[feature]) != "false" {
@@ -266,27 +382,25 @@ func codexHooksSwitchedOff(out, home string) []string {
 	return said
 }
 
-// codexGuardVerdict refuses the run where out, an app-server's stdout, holds
-// a `config/read` answer in which a layer Codex loads, other than the run's
+// codexGuardVerdict refuses the run where read holds a layer Codex loads, other than the run's
 // own file (`user`) or its command line (`sessionFlags`), holds the entry of
 // one of servers, any key of it, an empty one included: a project's (a
 // parent's counts), the system's, a managed one. A layer Codex does not load
 // (an untrusted project's) and another server's entry start the run. AN
 // ANSWER WITHOUT LAYERS REFUSES IT: Codex lists the run's own at least, so a
-// release that does not is one the guard cannot hold to the rule; a box with
-// no codex ([codexGuardNoCodex]) is the script's to refuse.
-func codexGuardVerdict(out string, servers []string) error {
+// release that does not is one the guard cannot hold to the rule.
+func codexGuardVerdict(read codexConfigRead, servers []string) error {
 	if len(servers) == 0 {
 		return nil
 	}
-	read := codexConfigAnswer(out)
 	if read.Result == nil || len(read.Result.Layers) == 0 {
-		if strings.TrimSpace(out) == codexGuardNoCodex {
-			return nil
+		why := "its answer lists none"
+		if read.Result == nil {
+			why = read.silence()
 		}
 		return fmt.Errorf("executor: the box's Codex gave no layers of its configuration for the start directory "+
-			"within %s (config/read), so the launch cannot tell whether a repository changes Crewlet's own "+
-			"server; the box's codex must be Codex %s, which answers it", codexGuardAnswer, codexFloor())
+			"(config/read: %s), so the launch cannot tell whether a repository changes Crewlet's own "+
+			"server; the box's codex must be Codex %s, which answers it", why, codexFloor())
 	}
 	var said []string
 	var entries []words.Said
@@ -294,13 +408,7 @@ func codexGuardVerdict(out string, servers []string) error {
 		if layer.DisabledReason != "" || layer.Name.Type == "user" || layer.Name.Type == "sessionFlags" {
 			continue
 		}
-		file := layer.Name.File
-		if layer.Name.DotCodexFolder != "" {
-			file = layer.Name.DotCodexFolder + "/config.toml"
-		}
-		if file == "" {
-			file = "Codex's " + layer.Name.Type + " configuration"
-		}
+		file := layer.file()
 		for _, name := range servers {
 			raw, ok := layer.Config.MCPServers[name]
 			if !ok || string(raw) == "null" {
@@ -330,44 +438,30 @@ func codexGuardVerdict(out string, servers []string) error {
 }
 
 // codexConfigAnswer is the `config/read` answer out, an app-server's stdout,
-// holds; one with no result where it holds none.
+// holds, its result or its refusal; one with neither where it holds none, with
+// how the server ended where it did.
 func codexConfigAnswer(out string) codexConfigRead {
 	var read codexConfigRead
 	for l := range strings.SplitSeq(out, "\n") {
 		var r codexConfigRead
-		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && r.Result != nil {
+		if json.Unmarshal([]byte(l), &r) == nil && string(r.ID) == codexConfigAskID && (r.Result != nil || r.Error != nil || r.Ended != nil) {
 			read = r
 		}
 	}
 	return read
 }
 
-// codexDocLimit is the project_doc_max_bytes out's `config/read` answer gives
-// the start directory, its effective configuration's, the home's or a trusted
-// start directory's setting where one sets it and Codex's 32768 where none
-// does (measured on 0.171.0); [codexProjectDocMaxBytes] where the answer holds
-// no whole number of bytes, as for a box with no codex or no answer. Read
-// apart from the verdict's decode, so an odd value never costs its layers.
-func codexDocLimit(out string) int {
-	limit := codexProjectDocMaxBytes
-	for l := range strings.SplitSeq(out, "\n") {
-		var r struct {
-			ID     json.RawMessage `json:"id"`
-			Result *struct {
-				Config map[string]json.RawMessage `json:"config"`
-			} `json:"result"`
-		}
-		if json.Unmarshal([]byte(l), &r) != nil || string(r.ID) != codexConfigAskID || r.Result == nil {
-			continue
-		}
-		var n int
-		if raw, ok := r.Result.Config["project_doc_max_bytes"]; ok && json.Unmarshal(raw, &n) == nil && n >= 0 {
-			limit = n
-		} else {
-			limit = codexProjectDocMaxBytes
-		}
+// docLimit is the project_doc_max_bytes r gives the start directory, its
+// effective configuration's, the home's or a trusted start directory's setting
+// where one sets it and Codex's 32768 where none does (measured on 0.171.0);
+// [codexProjectDocMaxBytes] where r holds no whole number of bytes, as for no
+// answer.
+func (r codexConfigRead) docLimit() int {
+	var n *int
+	if r.Result == nil || json.Unmarshal(r.Result.Config.DocLimit, &n) != nil || n == nil || *n < 0 {
+		return codexProjectDocMaxBytes
 	}
-	return limit
+	return *n
 }
 
 // codexShown is a value of a layer's configuration as the refusal shows it:

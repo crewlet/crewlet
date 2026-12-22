@@ -38,10 +38,15 @@ type Mark struct {
 	// Why is the review's own sentence, written about a tool's words, so
 	// anybody's: empty where it gave none.
 	Why string `json:"why,omitempty" untrusted:"fence"`
+
+	// Problem is which problem the step is: one value for every step that went
+	// wrong alike, in any run, and empty where its words are too few to tell.
+	Problem string `json:"problem,omitempty"`
 }
 
-// NewMark is step marked with cause, and with why redacted, on one line and
-// within [WhyLimit].
+// NewMark is step marked with cause and its problem, and with why redacted, on
+// one line and within [WhyLimit].
 func NewMark(step Step, cause Cause, why string) Mark {
-	return Mark{Step: step, Cause: cause, Why: within(string(activityline.Redact(why)), WhyLimit)}
+	return Mark{Step: step, Cause: cause, Why: within(string(activityline.Redact(why)), WhyLimit),
+		Problem: problemOf(step)}
 }

@@ -27,12 +27,11 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
-// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its standing
-// instructions as `developer_instructions` (the developer message after
-// Codex's own prompt, which it keeps), and its MCP servers, every value a TOML
-// basic string, array or inline table and every key quoted ([tomlString]).
-// NOTHING OF WHERE CODEX COMPACTS, which it settles by its model, a person's
-// own configuration included ([Codex.readBoxPoint]).
+// codexConfigTOML is what a run adds to the home's configuration
+// ([codexConfigOver]): its standing instructions as `developer_instructions`
+// (the developer message after Codex's own prompt), and its MCP servers, every
+// value and key quoted ([tomlString]). NOTHING OF WHERE CODEX COMPACTS, which
+// it settles by its model ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
 // drops a server it cannot reach without a word and runs on with no tools,
 // where `required` fails the run naming it; they are offered on every request,
@@ -83,22 +82,19 @@ func waitSeconds(d time.Duration) int {
 }
 
 // codexPosture is the run's posture as app-server `-c` overrides, TOML and
-// shell-quoted: on argv, the top configuration layer, so neither
-// [Paths.CodexConfig] nor a repository's configuration moves it. The sandbox
-// off and approval never (a box cannot make the user namespaces Codex's
-// sandbox needs, and nobody answers); no analytics; no request_user_input (a
+// shell-quoted, above the home's configuration and a repository's. ONLY WHAT A
+// RUN CANNOT DO WITHOUT, since nothing a person sets holds against it: a
+// default of Crewlet's goes below the person's own ([codexDefaults]). The
+// sandbox off and approval never (a box cannot make the user namespaces
+// Codex's sandbox needs, and nobody answers); no request_user_input (a
 // question parks through ask_and_wait); Crewlet's own servers enabled with no
-// tool disabled, over a trusted repository's `.codex/config.toml` (measured
-// on 0.171.0: it otherwise switches them off); and the model's
-// shell inherits the run's environment less [codexShellExcluded], keeping
-// PATH, HOME, GIT_CONFIG_*, the sign-in and the seat's tool credentials. Last,
-// for the shell to decide: an environment holding an API key has the server
-// keep its sign-in in memory ([codexMemoryStore]).
+// tool disabled, which a trusted repository otherwise switches off (measured
+// on 0.171.0). Last, for the shell to decide: an environment holding an API
+// key has the server keep its sign-in in memory ([codexMemoryStore]).
 func codexPosture(req sandbox.RunRequest) []string {
 	set := []string{
 		`sandbox_mode="danger-full-access"`,
 		`approval_policy="never"`,
-		`analytics.enabled=false`,
 		`tools.experimental_request_user_input.enabled=false`,
 		// NO FEATURE THAT RENAMES THE BRIDGE'S TOOLS, or lets a server change
 		// its tools after the bridge check ([codexBridgeCheck]), which refuses
@@ -108,10 +104,9 @@ func codexPosture(req sandbox.RunRequest) []string {
 		`features.mcp_tool_list_changed=false`,
 		// NO MEMORY PIPELINE, whose two phases are model calls no run's
 		// stream counts, over a trusted repository's config turning it on
-		// (harnessMemory's Codex row).
+		// (harnessMemory's Codex row); its old name is the script's to pin
+		// ([codexMemoryToolOff]).
 		`features.memories=false`,
-		`shell_environment_policy.inherit="all"`,
-		`shell_environment_policy.exclude=` + tomlArray(codexShellExcluded()),
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -140,15 +135,15 @@ func codexPosture(req sandbox.RunRequest) []string {
 	return append(out, "${"+codexKeyEnv+":+-c "+shellword.Quote(codexMemoryStore)+"}")
 }
 
-// codexShellExcluded is what the commands a Codex run's model runs start
-// without (its shell_environment_policy.exclude): the server's own log filter
-// and format ([codexRetryLog]), which would set a program's they run, and the note helper's routes,
-// which lead to the run's bridge token, so that a tool the model runs does
-// not pick one up by accident. No protection: the run's `config.toml` holds
-// the token (code-sandbox.md, "Credentials and the run environment").
-func codexShellExcluded() []string {
-	return []string{codexNotesEnv, codexSkillsEnv, holdEnv, "RUST_LOG", "LOG_FORMAT"}
-}
+// codexMemoryTool is the old name of Codex's memory feature, a key of its own:
+// Codex applies each key a configuration holds in name order, so this one has
+// the last word over `memories`. codexMemoryToolOff is its pin, given ONLY
+// WHERE A LAYER HOLDS IT or one could not be read: Codex tells every session
+// started with the name that it is deprecated (measured on 0.171.0).
+const (
+	codexMemoryTool    = "memory_tool"
+	codexMemoryToolOff = "features." + codexMemoryTool + "=false"
+)
 
 // tomlString is s as a TOML basic string: `"` and `\` escaped, every control
 // character as an escape, and bytes that are not UTF-8 as U+FFFD, which TOML
@@ -261,14 +256,6 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = codexServersOff(home, req.MCPServers); err != nil {
 		return "", err
 	}
-	system := req.System
-	if req.Steer.Set() {
-		system = withNoteInstruction(system, c.NoteInstruction())
-	}
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system))
-	if err != nil {
-		return "", err
-	}
 	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
 	// on its sub-agents through it ([codexRun]), and the nested hook runs it
 	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
@@ -277,18 +264,42 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
 		return "", err
 	}
-	docLimit, said, off, err := codexGuard(ctx, box, req, paths, home)
+	guarded, err := codexGuard(ctx, box, req, paths, home)
 	if err != nil {
 		return "", err
 	}
-	if err = box.WriteFile(ctx, paths.CodexHooksOffBy(), []byte(strings.Join(off, "; "))); err != nil {
+	// THE RUN'S COPY ONCE THE GUARD HAS READ THE LAYERS, which decide the form
+	// its shell policy is written in ([codexShellPolicyOver]).
+	policy := guarded.layers.commandPolicy(home)
+	handed, lost := codexGitHanded(policy, req, paths)
+	system := withCodexGitLost(ctx, req, lost, req.System)
+	logCodexGitReplaced(ctx, req, handed)
+	if req.Steer.Set() {
+		system = withNoteInstruction(system, c.NoteInstruction())
+	}
+	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system), guarded.layers, handed)
+	if err != nil {
+		return "", err
+	}
+	if err = box.WriteFile(ctx, paths.CodexHooksOffBy(), []byte(strings.Join(guarded.hooksOff, "; "))); err != nil {
 		return "", fmt.Errorf("executor: writing which settings switch the run's nested hook off: %w", err)
+	}
+	var pinned string
+	if guarded.memoryTool {
+		pinned = codexMemoryToolOff
+	}
+	if err = box.WriteFile(ctx, paths.CodexMemoryPin(), []byte(pinned)); err != nil {
+		return "", fmt.Errorf("executor: writing whether the run pins Codex's memory by its old name: %w", err)
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system)); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system), guarded.layers, handed); err != nil {
 			return "", err
 		}
+	}
+	if err = box.WriteFile(ctx, paths.CodexLogHandedBack(),
+		[]byte(strings.Join(codexLogHandedBack(policy), "\n")+"\n")); err != nil {
+		return "", fmt.Errorf("executor: writing which of the box's log settings the model's commands are given: %w", err)
 	}
 	if err = box.WriteFile(ctx, paths.CodexConfig(), []byte(config)); err != nil {
 		return "", fmt.Errorf("executor: writing Codex's configuration: %w", err)
@@ -310,10 +321,10 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = writeCodexRoutes(ctx, box, req, wired, paths.CodexNotesURL(), paths.CodexSkillsURL(), paths.HoldURL()); err != nil {
 		return "", err
 	}
-	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(said)); err != nil {
+	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(guarded.said)); err != nil {
 		return "", fmt.Errorf("executor: writing what the launch's guard has the run say: %w", err)
 	}
-	launch := c.checkoutHome(paths).launchConfig(codexCheckouts(docLimit), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(codexCheckouts(guarded.docLimit), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CodexCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
@@ -571,8 +582,8 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 // and holds to the digest of the file as written ([skillDigests]).
 func writeCodexSkills(ctx context.Context, box sandbox.Sandbox, skills []codexSkill, paths Paths) error {
 	skillsDir := shellword.Quote(paths.CodexSkills())
-	clear := "[ ! -d " + skillsDir + " ] || find " + skillsDir + " -mindepth 1 -maxdepth 1 -name " +
-		shellword.Quote(sandbox.SkillNamespace+":*") + " -exec rm -rf {} +"
+	clear := "[ ! -d " + skillsDir + " ] || " + shellword.OverFound("find "+skillsDir+" -mindepth 1 -maxdepth 1 -name "+
+		shellword.Quote(sandbox.SkillNamespace+":*")+" -print0", "rm -rf")
 	res, err := box.Exec(ctx, clear, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))

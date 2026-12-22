@@ -174,7 +174,7 @@ func TestAReadThatPassesImagesIsItsWholeLineReadBesideThem(t *testing.T) {
 		body := strings.Join(record, "\n") + "\n"
 		want, wantErr := codexNotesHeldWhole(strings.NewReader(body), takes, 0)
 		got, err := codexNotesHeld(t.Context(), &exportPieces{r: strings.NewReader(body), n: 17}, takes, 0, nil)
-		if !slices.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+		if !slices.Equal(inboxesOf(got), want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 			t.Errorf("%s: a collection holds %v (%v), want %v (%v)", name, got, err, want, wantErr)
 		}
 		var walk, whole codexCounting
@@ -198,7 +198,7 @@ func TestAReadThatPassesImagesIsItsWholeLineReadBesideThem(t *testing.T) {
 	body := strings.Join(rows, "\n") + "\n"
 	want, wantErr := hermesNotesHeldWhole(strings.NewReader(body), noteOne, 0)
 	got, err := hermesNotesHeld(t.Context(), &exportPieces{r: strings.NewReader(body), n: 17}, noteOne, 0, nil)
-	if !slices.Equal(got, want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+	if !slices.Equal(inboxesOf(got), want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 		t.Errorf("hermes list contents: a collection holds %v (%v), want %v (%v)", got, err, want, wantErr)
 	}
 }
@@ -288,7 +288,7 @@ func linePastTheBoundOnItsImages(t *testing.T) {
 			}
 			body := note + "\n" + line + "\n" + call + "\n" + count + "\n"
 			held, err := codexNotesHeld(t.Context(), strings.NewReader(body), noteOne, 0, nil)
-			if err != nil || !slices.Equal(held, want) {
+			if err != nil || !slices.Equal(inboxesOf(held), want) {
 				t.Errorf("line %d: a collection holds %v (%v), want %v", i, held, err, want)
 			}
 			var c codexCounting
@@ -311,7 +311,7 @@ func linePastTheBoundOnItsImages(t *testing.T) {
 		reply := `{"t": "messages", "r": {"id": 9, "role": "assistant", "content": "ok", "finish_reason": "stop"}}`
 		held, err := hermesNotesHeld(t.Context(), strings.NewReader(hnote+"\n"+row+"\n"+reply+"\n"), noteOne,
 			0, nil)
-		if err != nil || !slices.Equal(held, []string{"one"}) {
+		if err != nil || !slices.Equal(inboxesOf(held), []string{"one"}) {
 			t.Errorf("a Hermes collection holds %v (%v), want the note", held, err)
 		}
 	}
@@ -387,7 +387,7 @@ func TestALineOfTheBoundBesideItsImagesIsReadAndOnePastItNot(t *testing.T) {
 			t.Errorf("%s: a person's read reads\n%.300s\n(%v)", c.name, got, err)
 		}
 		held, err := codexNotesHeld(t.Context(), strings.NewReader(note+"\n"+l+"\n"+reply+"\n"), noteOne, 0, nil)
-		if c.read && (err != nil || !slices.Equal(held, []string{"one"})) || !c.read && err == nil {
+		if c.read && (err != nil || !slices.Equal(inboxesOf(held), []string{"one"})) || !c.read && err == nil {
 			t.Errorf("%s: a collection holds %v (%v)", c.name, held, err)
 		}
 	}

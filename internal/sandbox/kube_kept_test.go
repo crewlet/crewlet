@@ -1,6 +1,7 @@
 package sandbox_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -217,6 +218,30 @@ func TestAConversationsKubernetesHomeIsKeptOnAClaimAnotherNodeTakes(t *testing.T
 	if held, _ := f.cluster.Claim(claim); len(held.OwnerReferences) != 1 ||
 		held.OwnerReferences[0].Name != taken.ID() {
 		t.Errorf("the taken claim's owners = %+v, want the new pod", held.OwnerReferences)
+	}
+}
+
+// A KEEP THAT FAILS SAYS WHERE, NEVER A HANDED VALUE: its error is logged, and a
+// file's name may hold one.
+//
+// Mutation, red: put what the scan said in the error as it stands.
+func TestAFailedKeepNamesTheDirectoryAndNoValue(t *testing.T) {
+	t.Parallel()
+	const handed = "sk-test-abcdefgh"
+	homes := newKeptKube(t).homes(t, "f1eet/node-1")
+	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	// A directory named by the value holds what cannot be removed.
+	run(t, box, "mkdir -p "+handed+"/closed && printf "+handed+" > "+handed+"/closed/token && chmod 500 "+handed+"/closed")
+	t.Cleanup(func() {
+		_, _ = box.Exec(context.WithoutCancel(t.Context()), "chmod 700 "+handed+"/closed", sandbox.ExecOptions{})
+	})
+	_, err = homes.KeepBox(t.Context(), box.ID(), []string{handed})
+	if err == nil || !strings.Contains(err.Error(), "/closed/token could not be removed") ||
+		strings.Contains(err.Error(), handed) {
+		t.Errorf("the failed keep says %v, want the directory named and no value", err)
 	}
 }
 

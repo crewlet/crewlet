@@ -120,7 +120,7 @@ func TestAQwenCodeNoteIsConfirmedByItsRecordAsHanded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			got, err := qwenNotesHeld(t.Context(), bytes.NewReader([]byte(tc.session)), tc.takes, tc.kept, 0, qwenTestBound, nil)
-			if err != nil || !slices.Equal(got, tc.want) {
+			if err != nil || !slices.Equal(inboxesOf(got), tc.want) {
 				t.Fatalf("qwenNotesHeld = %v, %v; want %v", got, err, tc.want)
 			}
 		})
@@ -166,7 +166,7 @@ func TestAQwenCodeSessionsRecordIsFoundByItsID(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, err := QwenCode{}.notesHeld(t.Context(), box, Session{ID: session}, takes, nil)
-	if err != nil || !slices.Equal(held, []string{"i-1"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"i-1"}) {
 		t.Errorf("notesHeld = %v, %v; want the note's take", held, err)
 	}
 	held, err = QwenCode{}.notesHeld(t.Context(), box, Session{ID: "11111111-2222-4333-8444-000000000002"}, takes, nil)
@@ -194,7 +194,7 @@ func TestAQwenCodeSessionsRecordIsFoundByItsID(t *testing.T) {
 			t.Fatal(err)
 		}
 		held, err := (QwenCode{}).notesHeld(t.Context(), box, Session{ID: session}, takes, nil)
-		if (err != nil) != want.fails || !slices.Equal(held, want.held) {
+		if (err != nil) != want.fails || !slices.Equal(inboxesOf(held), want.held) {
 			t.Errorf("with the run's start %q, notesHeld = %v, %v; want %v, failing %v", start, held, err,
 				want.held, want.fails)
 		}
@@ -286,7 +286,7 @@ func TestANoteACompactionKeepsOnlyInItsSummaryIsNotRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			got, err := qwenNotesHeld(t.Context(), strings.NewReader(tc.session), qwenTakes(note), nil, 0, maxLineBytes, nil)
-			if err != nil || !slices.Equal(got, tc.want) {
+			if err != nil || !slices.Equal(inboxesOf(got), tc.want) {
 				t.Fatalf("qwenNotesHeld = %v, %v; want %v", got, err, tc.want)
 			}
 		})
@@ -319,7 +319,7 @@ func TestAQwenNoteNeverHandedLeavesTheLaterOnesToMatch(t *testing.T) {
 	reply := line(map[string]any{"type": "assistant", "message": map[string]any{"parts": []map[string]string{{"text": "ok"}}}})
 	session := handed(a) + reply + handed(c) + reply
 	got, err := qwenNotesHeld(t.Context(), strings.NewReader(session), qwenTakes(a, lost, c), nil, 0, qwenTestBound, nil)
-	if err != nil || !slices.Equal(got, []string{"i-1", "i-3"}) {
+	if err != nil || !slices.Equal(inboxesOf(got), []string{"i-1", "i-3"}) {
 		t.Errorf("qwenNotesHeld = %v, %v; want A and C held and the lost one not", got, err)
 	}
 }

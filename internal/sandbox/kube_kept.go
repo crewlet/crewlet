@@ -769,7 +769,7 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 	}
 	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds()})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))
 	}
 	if err != nil {
 		return KeptFacts{}, fmt.Errorf("sandbox: scanning box %s's home to keep it: %w", id, err)
@@ -1054,30 +1054,18 @@ const (
 
 // kubeKeepScan is the keep's script, run in the box as its own user: the job's
 // group ended, then every file, link and directory of the home whose name,
-// link or contents hold one of secrets (each at least eight bytes; a value of
-// several lines by each line of eight or more but a key's armour), as it is or as
-// any JSON encoder writes it ([redact.Pattern]), removed, each said relative to
-// the home ("(a name in it)" where its name holds one), and the bytes of the
-// regular files that stay. The values ride a quoted here-document into the
+// link or contents hold one of secrets ([valueLines]), as it is or as any JSON
+// encoder writes it ([redact.Pattern]), removed, each said relative to the home ("(a
+// name in it)" where its name holds one), and the bytes of the regular files that
+// stay. It covers every file of the home whatever their number, and fails where it
+// cannot ([shellword.OverFound]). The values ride a quoted here-document into the
 // box's state directory, never its home, and are removed after. The scan is
-// hygiene, not a boundary: the box's own code wrote the home and may hide a
-// value in any encoding it likes.
+// hygiene, not a boundary: the box's own code wrote the home and may hide a value
+// in any encoding it likes.
 func kubeKeepScan(secrets []string) (string, error) {
 	var patterns, cores []string
-	add := func(v string) {
-		if p := redact.Pattern(v); len(v) >= 8 && !slices.Contains(patterns, p) {
-			patterns, cores = append(patterns, p), append(cores, redact.Core(v))
-		}
-	}
-	for _, s := range secrets {
-		for line := range strings.Lines(s) {
-			if len(redact.Unarmoured(line)) > 0 {
-				add(strings.TrimSpace(line))
-			}
-			for _, body := range redact.KeyLines(line) {
-				add(body)
-			}
-		}
+	for _, v := range valueLines(secrets) {
+		patterns, cores = append(patterns, redact.Pattern(v)), append(cores, redact.Core(v))
 	}
 	var end string
 	for end == "" || slices.Contains(patterns, end) {
@@ -1091,9 +1079,9 @@ func kubeKeepScan(secrets []string) (string, error) {
 	pat := KubeBoxStateDir + "/keep-scan"
 	var b strings.Builder
 	b.WriteString(kubeSweep(sweepEnd))
-	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "; C=" + q(pat+"-cores") + "\n")
+	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "\n")
 	if len(patterns) > 0 {
-		b.WriteString("trap 'rm -f \"$P\" \"$C\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
+		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
 			strings.Join(patterns, "\n") + "\n" + end + "\ncat > \"$C\" << '" + end + "'\n" +
 			strings.Join(cores, "\n") + "\n" + end + "\n[ -s \"$P\" ] && [ -s \"$C\" ] || exit 1\n" +
 			// A pattern grep refuses would read as every file holding it.
@@ -1101,29 +1089,32 @@ func kubeKeepScan(secrets []string) (string, error) {
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
 		// contents, for the patterns only where a value's core is: busybox's
-		// grep reads a hundred times slower by -E than by -F. grep's status 2
-		// (unreadable) removes too.
-		b.WriteString(`find "$H" -depth ! -path "$H" -exec sh -c '
+		// grep reads a hundred times slower by -E than by -F. A file grep cannot
+		// read (status 2) goes too; a name or a link the scan cannot read fails
+		// it, and it says where.
+		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '
 P=$1; C=$2; H=$3; shift 3
+fail() { printf "%s\n" "$1" >&2; exit 1; }
+gone() { rm -rf "$1" 2> /dev/null || fail "$2 could not be removed"; printf "removed %s\n" "$2" || exit 1; }
 for f; do
-  [ -e "$f" ] || [ -L "$f" ] || continue
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
-  if printf "%s\n" "$n" | grep -qE -f "$P"; then
-    rm -rf "$f" && printf "removed %s\n" "${r:+$r/}(a name in it)"; continue
-  fi
+  if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
+  printf "%s\n" "$n" | grep -qE -f "$P"
+  case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
   if [ -L "$f" ]; then
-    ls -ld "$f" | grep -qE -f "$P" && rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; continue
+    l=$(ls -ld "$f" 2> /dev/null) || fail "a link in $d could not be read"
+    printf "%s\n" "$l" | grep -qE -f "$P"
+    case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac; continue
   fi
   [ -f "$f" ] || continue
   grep -qF -f "$C" "$f" 2> /dev/null; s=$?
   if [ "$s" -eq 0 ]; then grep -qE -f "$P" "$f" 2> /dev/null; s=$?; fi
-  if [ "$s" -ne 1 ]; then rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; fi
-done' sh "$P" "$C" "$H" {} + || exit 1
-`)
+  if [ "$s" -ne 1 ]; then gone "$f" "${f#"$H"/}"; fi
+done' sh "$P" "$C" "$H"`) + " || exit 1\n")
 	}
 	// POSIX ls -n's fifth field is a file's size: no du or stat in the image.
-	b.WriteString(`find "$H" -type f -exec ls -ln {} + | awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'
-`)
+	b.WriteString(shellword.OverFoundInto(`find "$H" -type f -print0`, `ls -ln`,
+		`awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'`) + " || exit 1\n")
 	return b.String(), nil
 }
 

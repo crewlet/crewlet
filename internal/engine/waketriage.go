@@ -426,6 +426,13 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
+	var err error
+	if w.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
+		log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
+			"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run of the "+
+				"message; the next read weighs the wake again")
+		return
+	}
 	w = e.stamped(w, run, o, func(wakeOrigin) bool { return rel.lead })
 	writes, person := o.as(handle), e.writesAsPerson(o, handle)
 	requester := isRequester(run, o)

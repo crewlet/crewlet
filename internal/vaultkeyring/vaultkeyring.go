@@ -245,7 +245,6 @@ func newClient(src Source) (*client, error) {
 	}
 	dialer := &net.Dialer{Timeout: requestTimeout, KeepAlive: requestTimeout}
 	hc := &http.Client{
-		Timeout: requestTimeout,
 		// Its own transport, so no proxy from the environment sees a token
 		// and no other client's settings apply.
 		Transport: &http.Transport{
@@ -265,6 +264,10 @@ func newClient(src Source) (*client, error) {
 
 // post sends body to path under /v1 and decodes a 2xx answer into out.
 func (c *client) post(ctx context.Context, path, token string, body any, out any) error {
+	// The bound is the context's rather than the http.Client's, so one check
+	// tells an answer it cut from one Vault wrote badly.
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -284,7 +287,7 @@ func (c *client) post(ctx context.Context, path, token string, body any, out any
 	defer func() { _ = resp.Body.Close() }()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return errors.New(c.scrub("reading the answer: " + err.Error()))
+		return c.unusable(ctx, fmt.Errorf("reading the answer: %w", err))
 	}
 	if len(answer) > maxResponseBytes {
 		return fmt.Errorf("status %d: the answer is larger than %d bytes", resp.StatusCode, maxResponseBytes)
@@ -301,9 +304,20 @@ func (c *client) post(ctx context.Context, path, token string, body any, out any
 		return fmt.Errorf("status %d: %s", resp.StatusCode, c.scrub(said))
 	}
 	if err := json.Unmarshal(answer, out); err != nil {
-		return errors.New(c.scrub("the answer is not JSON: " + err.Error()))
+		return c.unusable(ctx, fmt.Errorf("the answer is not JSON: %w", err))
 	}
 	return nil
+}
+
+// unusable is why an answer could not be used. Once ctx has ended, that is the
+// bound or the cancellation that ended it: a server that sees its connection
+// close may still send an empty or partial answer, and "not JSON" would point
+// an operator at Vault for a start that was cut short.
+func (c *client) unusable(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		err = fmt.Errorf("the answer was cut short: %w", context.Cause(ctx))
+	}
+	return errors.New(c.scrub(err.Error()))
 }
 
 // scrub removes every secret of this start from text Vault or the network

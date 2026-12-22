@@ -207,7 +207,7 @@ func TestOpenPreparedAppliesThePoolBounds(t *testing.T) {
 	// The derived default: the readers' budget PLUS the connection kept
 	// for identity work. Both terms, because a pool sized for the readers
 	// alone is a pool whose reserve is the first thing a read burst takes.
-	wantUnset := defaultReaderConns() + identityReserve
+	wantUnset := (Options{}).readers() + identityReserve
 	if got := unset.Stats().MaxOpenConnections; got != wantUnset {
 		t.Errorf("max open conns = %d, want the store default %d — an unset "+
 			"bound must reach the pool as \"you choose\", not as unbounded",

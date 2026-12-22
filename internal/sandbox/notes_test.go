@@ -138,9 +138,12 @@ func TestAnEndingRecordsItsWaitingNotesBeforeItsDelete(t *testing.T) {
 	}
 }
 
-// AN ENDING WITH NOTHING WAITING HANDS NOTHING OVER: the engine is not asked to
-// open and publish anything for a turn whose every note was read.
-func TestAnEndingWithNothingWaitingRecordsNothing(t *testing.T) {
+// AN ENDING WITH NOTHING TO REPORT IS TOLD OF ALL THE SAME, once, before the
+// delete: a message the run took may be on no record, and the engine drops what it
+// kept of it there.
+//
+// Mutation: tell the engine only of a run that holds a note to report, or a wake.
+func TestAnEndingWithNothingToReportIsToldOf(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	spy := watchEnds(rig)
@@ -150,8 +153,8 @@ func TestAnEndingWithNothingWaitingRecordsNothing(t *testing.T) {
 	rig.stop(t)
 	rig.fireRetries()
 
-	if calls := spy.seen(); len(calls) != 0 {
-		t.Errorf("an ending with no waiting note handed notes over: %+v", calls)
+	if calls := spy.seen(); len(calls) != 1 || len(calls[0].ended) != 0 || !calls[0].recorded {
+		t.Errorf("the ending handed over %+v, want nothing to report, once, before the delete", calls)
 	}
 }
 
@@ -160,8 +163,8 @@ func TestAnEndingWithNothingWaitingRecordsNothing(t *testing.T) {
 // nowhere else, and a message taken over is settled by whether the turn's
 // answers went.
 //
-// Mutation: ask only EndedNotes in endsNotes, and the wakes are never handed
-// over.
+// Mutation: call it only for a run with a note to report, and the wakes are never
+// handed over.
 func TestAnEndingSettlesARecordHoldingWakesAlone(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -359,13 +362,13 @@ func TestEachNoteEndsAsItsRecordKnowsIt(t *testing.T) {
 	}
 	allRead := PendingRun{LaunchID: "job-2", Launch: LaunchRecord{Started: true},
 		Steer: RunSteer{Notes: []RunNote{notes[3], notes[4], notes[8]}}}
-	if !neverStarted.endsNotes() || allRead.endsNotes() {
-		t.Error("endsNotes disagrees with EndedNotes")
+	if got := endsOf(allRead); len(got) != 0 {
+		t.Errorf("a record whose every note was read ends %v, want nothing to report", got)
 	}
 	// AN ENDING WHOSE ONLY NOTE WAS MISSED, handed over and never confirmed,
 	// or told again, has notes to report all the same.
 	for _, only := range []RunNote{notes[5], notes[7], notes[12]} {
-		if alone := (PendingRun{Steer: RunSteer{Notes: []RunNote{only}}}); !alone.endsNotes() {
+		if alone := (PendingRun{Steer: RunSteer{Notes: []RunNote{only}}}); len(alone.EndedNotes()) != 1 {
 			t.Errorf("a record whose only note is %s has nothing to report", only.ID)
 		}
 	}

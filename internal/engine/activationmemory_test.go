@@ -18,7 +18,7 @@ import (
 // A NODE THAT HAS RUN NO COMPANY IS REFUSED FOR ITS MEMORY AT THE ACTIVATION
 // THAT BRINGS GITLET UP, AND THE REFUSAL IS NOT RETRIED. 1 GiB without seats
 // cannot keep its background work's floor beside its lines and one transfer
-// (docs/concepts/gitlet.md's table), so the apply is config_apply_failed with
+// (docs/reference/memory.md's table), so the apply is config_apply_failed with
 // ErrMaintenanceFloorShort, saying when it is made, and git is answered
 // ErrCodeApplyFailed (503 config_apply_failed). Every attempt would size the
 // same memory the same way, so the one refusal spends the epoch's attempts:

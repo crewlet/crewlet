@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -334,10 +335,12 @@ func richAnswer(t *testing.T) advisor.Answer {
 			{Request: "4", Repo: "b"}, {Request: "5", Repo: "b"}, {Request: "6", Repo: "b"}},
 		Failures: append(failed("request_refused", time.Hour, "dev-3", "qa-2", "dev-1"),
 			failed("oversize", time.Hour, "qa-6", "qa-5", "qa-4")...),
+		Marks: append(marks("one", runstep.CauseSetup, "dev-1", "dev-2", "qa-1"),
+			marks("two", runstep.CauseAgent, "qa-1", "qa-2", "qa-3")...),
 	}
 	in := advisor.Inputs{Company: company(t, doc), Revision: "r1", Integrations: []integration.State{}}
 	return advisor.ReadWithEvidence(in, advisor.Evidence{Until: monday, Work: ev.Work, Ledger: ev.Ledger,
-		Runs: ev.Runs, Stops: ev.Stops, Merges: ev.Merges, Failures: ev.Failures})
+		Runs: ev.Runs, Stops: ev.Stops, Merges: ev.Merges, Failures: ev.Failures, Marks: ev.Marks})
 }
 
 // EVERY CLASS SAYS ONE THING ABOUT EVERY SUBJECT, so a class reads as one row naming them all;
@@ -354,7 +357,8 @@ func TestEveryClassSaysOneThingAboutEverySubject(t *testing.T) {
 		advisor.ClassReviewIdle,
 		advisor.ClassRedeliveredSeen, advisor.ClassSandboxOutOfMemory,
 		advisor.ClassRoundCap, advisor.ClassBudgetStopped, advisor.ClassWorkBottleneck,
-		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks, advisor.ClassTurnFailed} {
+		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks, advisor.ClassTurnFailed,
+		advisor.ClassStepRepeated} {
 		found := byClass[class]
 		if len(found) < 2 {
 			t.Errorf("%s: %d findings, want two or more to compare", class, len(found))

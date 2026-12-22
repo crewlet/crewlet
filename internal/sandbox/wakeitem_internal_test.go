@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
 // A LATER BUILD'S KEYS IN A WAKE ITEM RIDE THIS BUILD'S WRITE. The item's wakes
@@ -149,7 +150,7 @@ func TestARelaunchKeepsTheWakesItsJobReadAndRemovesTheRest(t *testing.T) {
 		t.Errorf("the job's end reports %v, want the wakes it never read", got)
 	}
 	steer := RunSteer{Notes: notes, Reads: 1}
-	openNotes(&steer, PendingRun{}, "job-2", at)
+	openNotes(&steer, PendingRun{}, "job-2", incarnation.Instant{At: at, Clock: rigClock})
 	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"w-read"}) {
 		t.Errorf("the next job's record holds %v, want the read wake alone", got)
 	}

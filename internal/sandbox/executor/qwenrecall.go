@@ -33,7 +33,8 @@ func qwenRecallStart(paths Paths) string {
 	dir := q(paths.QwenDebugDir())
 	return bareReleaseShell("qr") + `case "$qr" in ` + strings.Join(lostReleases[QwenCodeName], "|") + `) ;; *) qr= ;; esac
 qrgone() { qd=; if [ -L ` + dir + ` ]; then rm -f ` + dir + `; else rm -f ` + dir + `/*.txt ` + dir + `/latest; rmdir ` + dir + ` 2> /dev/null || :; fi; }
-qd= qp=0 ql=` + dir + `/"$s".txt qm=$(find ` + q(paths.QwenMemoryDir()) + ` -type f -name '*.md' ! -name MEMORY.md 2> /dev/null | head -n 1)
+qb=${` + qwenMemoryBase + `:-}; [ -n "$qb" ] || qb=` + q(paths.QwenMemoryDir()) + `
+qd= qp=0 ql=` + dir + `/"$s".txt qm=$(find "$qb" -type f -name '*.md' ! -name MEMORY.md 2> /dev/null | head -n 1)
 case "$(printf %s "${QWEN_DEBUG_LOG_FILE-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
 ''|0|false|off|no) qrgone; [ -z "$qr" ] || { qd=1; export QWEN_DEBUG_LOG_FILE=1; };;
 *) [ ! -f "$ql" ] || qp=$(wc -l < "$ql" | tr -d ' ');; esac
