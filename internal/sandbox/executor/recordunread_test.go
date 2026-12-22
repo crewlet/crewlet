@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -381,6 +382,40 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
 			}
 		})
+	}
+}
+
+// EVERY FIND CODEX'S SCRIPTS RUN OVER A DIRECTORY THEY ARE BUILT WITH ENTERS IT
+// THROUGH A LINK, its sessions and its skills being ones a person may keep as
+// links: a find given one without -H lists nothing and says nothing, which the
+// scripts read as no such session.
+//
+// Mutation: drop one find's -H.
+func TestEveryFindOfCodexsDirectoriesEntersALink(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("codex*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, entered := regexp.MustCompile("\\bfind (-H )?(%|[`\"] *\\+)"), 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, line := range strings.Split(string(src), "\n") {
+			for _, m := range built.FindAllStringSubmatch(line, -1) {
+				if entered++; m[1] == "" {
+					t.Errorf("%s:%d: %q enters no link at the directory it is given; want find -H", file, n+1, m[0])
+				}
+			}
+		}
+	}
+	if entered == 0 {
+		t.Error("no find was read, so nothing was held")
 	}
 }
 
