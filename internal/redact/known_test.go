@@ -180,6 +180,20 @@ func TestAKnownValueTakesNothingElse(t *testing.T) {
 	}
 }
 
+// A TEXT'S OPENING HOLDS NO PART OF A VALUE THE CUT RUNS THROUGH, and nothing from
+// past the cut.
+//
+// Mutation: cut the text first.
+func TestAnOpeningHoldsNoPartOfAValue(t *testing.T) {
+	t.Parallel()
+	known := redact.NewKnown([]string{"secret-0123"}, 100)
+	for most, want := range map[int]string{0: "", 3: "at ", 4: "at MARK", 14: "at MARK", 15: "at MARK,", 16: "at MARK, "} {
+		if got := known.Opening("at secret-0123, secret-0123", "MARK", most); got != want {
+			t.Errorf("the first %d bytes read %q, want %q", most, got, want)
+		}
+	}
+}
+
 // A MATCH READS NO FURTHER THAN IT SAYS: whatever follows the longest text it
 // reads, it answers the same, so a stream that waits for that many bytes
 // decides as the whole text does; and a value longer than its bound is still

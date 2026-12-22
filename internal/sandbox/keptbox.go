@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -642,34 +641,9 @@ func withoutValues(text string, values []string) string {
 }
 
 // valueLines is what a pod's kept home is searched for, since its grep reads a
-// line at a time: each line of values at least eight bytes long, once, trimmed.
-// A PRIVATE KEY IS LOOKED FOR BY ITS OWN LINES ([redact.KeyLines]), as the
-// host's scan looks for one: never its armour, a header or a first line that
-// another key may share.
+// line at a time: the lines of values ([redact.Lines]).
 func valueLines(values []string) []string {
-	var lines []string
-	add := func(from []string) (any bool) {
-		for _, l := range from {
-			if l = strings.TrimSpace(l); len(l) < 8 || len(redact.Unarmoured(l)) == 0 {
-				continue
-			}
-			any = true
-			if !slices.Contains(lines, l) {
-				lines = append(lines, l)
-			}
-		}
-		return any
-	}
-	for _, v := range values {
-		for _, piece := range redact.KeysApart(v) {
-			own := add(redact.KeyLines(piece))
-			// A key on one line is a line of its value, looked for as it is too.
-			if !own || !strings.Contains(strings.TrimSpace(piece), "\n") {
-				add(slices.Collect(strings.Lines(piece)))
-			}
-		}
-	}
-	return lines
+	return redact.Lines(values)
 }
 
 // notKept says why a box that could be kept is reclaimed instead.

@@ -90,7 +90,7 @@ func TestEachFailureClassIsDecidedAtItsStage(t *testing.T) {
 	empty, _ := newHTTPMCPServer(t, `[]`)
 
 	exits := helperSpec(t, "exits", "serve", map[string]string{helperExitEnv: "3",
-		helperStderrEnv: "Error: DATABASE_URI is not set"})
+		helperStderrEnv: stderrWords("Error: DATABASE_URI is not set")})
 	mute := helperSpec(t, "mute", "mute", nil)
 	mute.StartupTimeout = 300 * time.Millisecond
 
@@ -161,7 +161,7 @@ func TestEachFailureClassIsDecidedAtItsStage(t *testing.T) {
 func TestALocalServerThatExitsIsReportedInItsOwnWords(t *testing.T) {
 	t.Parallel()
 	spec := helperSpec(t, "exits", "serve", map[string]string{helperExitEnv: "3",
-		helperStderrEnv: "starting\nError: DATABASE_URI is not set"})
+		helperStderrEnv: stderrWords("starting\nError: DATABASE_URI is not set")})
 	report := Test(t.Context(), spec, discardLogger())
 	if report.Failure == nil || !strings.Contains(report.Failure.Said, "DATABASE_URI is not set") {
 		t.Fatalf("failure = %+v, want the process's last words in it", report.Failure)

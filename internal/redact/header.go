@@ -6,7 +6,7 @@ import (
 )
 
 // minDerivedSecret is the shortest piece [HeaderSecrets] derives from a Basic
-// credential (user:password, and the password): no vendor issues a shorter
+// credential (user:password, and the password), and [Lines] from a value: no vendor issues a shorter
 // credential, and taking a shorter word (a user named git, a password of x) out
 // of every line would make what it is taken out of unreadable.
 const minDerivedSecret = 8

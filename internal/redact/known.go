@@ -184,6 +184,36 @@ func KeyLines(value string) []string {
 	return out
 }
 
+// Lines is what a reader of one line at a time looks for of values: each of their
+// lines at least [minDerivedSecret] bytes long, once, trimmed. A PRIVATE KEY IS
+// LOOKED FOR BY ITS OWN LINES ([KeyLines]): never its armour, a header or a first
+// line that another key may share.
+func Lines(values []string) []string {
+	var lines []string
+	add := func(from []string) (any bool) {
+		for _, l := range from {
+			if l = strings.TrimSpace(l); len(l) < minDerivedSecret || len(Unarmoured(l)) == 0 {
+				continue
+			}
+			any = true
+			if !slices.Contains(lines, l) {
+				lines = append(lines, l)
+			}
+		}
+		return any
+	}
+	for _, v := range values {
+		for _, piece := range KeysApart(v) {
+			own := add(KeyLines(piece))
+			// A key on one line is a line of its value, looked for as it is too.
+			if !own || !strings.Contains(strings.TrimSpace(piece), "\n") {
+				add(slices.Collect(strings.Lines(piece)))
+			}
+		}
+	}
+	return lines
+}
+
 // KeysApart is value a line at a time, a private key's block that runs over
 // several lines kept as one piece, from its BEGIN line to its END line or
 // value's end: for a reader that looks for a value by its lines, and for a key
@@ -350,11 +380,16 @@ func (k *Known) Within(b []byte) bool {
 }
 
 // Replace is text with marker for each value in it, leftmost first.
-func (k *Known) Replace(text, marker string) string {
+func (k *Known) Replace(text, marker string) string { return k.Opening(text, marker, len(text)) }
+
+// Opening is the first most bytes of text with marker for each value that begins
+// in them. A text cut before it is read keeps the opening of a value the cut runs
+// through, so text goes on for [Known.Longest] more where it can.
+func (k *Known) Opening(text, marker string, most int) string {
 	b := []byte(text)
 	var out strings.Builder
 	last, escaped := 0, false
-	for at := 0; at < len(b); {
+	for at := 0; at < most; {
 		n := k.Match(b[at:], escaped)
 		if n == 0 {
 			escaped = b[at] == '\\' && !escaped
@@ -367,10 +402,9 @@ func (k *Known) Replace(text, marker string) string {
 		at += n
 		last = at
 	}
-	if last == 0 {
-		return text
+	if last < most {
+		out.Write(b[last:most])
 	}
-	out.Write(b[last:])
 	return out.String()
 }
 

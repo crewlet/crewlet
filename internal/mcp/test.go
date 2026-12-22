@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
@@ -245,7 +246,7 @@ func withoutAddress(s, address string) string {
 }
 
 // minWithheldValue is the shortest configured value looked for in what a server
-// said ([withheld], [headerSecrets], [withoutAddress]). REASONED: a credential a vendor issues is
+// said ([handed], [headerSecrets], [withoutAddress]). REASONED: a credential a vendor issues is
 // far longer, and a shorter value (a flag's "true", a port) withheld wherever it
 // appears would garble the sentence around it while protecting nothing.
 const minWithheldValue = 8
@@ -256,8 +257,15 @@ const minWithheldValue = 8
 // with, and a test's report is read by people and models the credential was
 // never shown to.
 func withheld(s string, spec Spec) string {
+	return handed(spec).Replace(s, "[withheld]")
+}
+
+// handed finds what [withheld] replaces, a value of several lines by each too
+// ([redact.Lines]): a process's words are read a line at a time.
+func handed(spec Spec) *redact.Known {
 	values := slices.AppendSeq(headerSecrets(spec.Headers), maps.Values(spec.Env))
-	return redact.Withhold(s, "[withheld]", slices.DeleteFunc(values, tooShortToWithhold)...)
+	values = append(values, redact.Lines(values)...)
+	return redact.NewKnown(slices.DeleteFunc(values, tooShortToWithhold), math.MaxInt)
 }
 
 // headerSecrets is what headers carry that a server may repeat

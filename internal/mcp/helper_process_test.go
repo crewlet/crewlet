@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -55,7 +56,9 @@ const (
 	// abandons when its stdin closes, as a stdio server exits then.
 	helperCallGateEnv = "CREWLET_MCP_TEST_CALL_GATE"
 
-	// helperStderrEnv is a \n-separated script written to stderr at startup.
+	// helperStderrEnv is a \n-separated script written to stderr at startup, in
+	// base64 ([stderrWords]): a line holding a value of the server's own
+	// environment is not kept as it wrote it.
 	helperStderrEnv = "CREWLET_MCP_TEST_STDERR"
 
 	// helperEchoEnv names environment variables the helper prints to stderr
@@ -174,6 +177,9 @@ func toolsJSON(tools ...[3]string) string {
 
 // --- the helper process ----------------------------------------------------
 
+// stderrWords is script as [helperStderrEnv] holds it.
+func stderrWords(script string) string { return base64.StdEncoding.EncodeToString([]byte(script)) }
+
 func runHelper(mode string) int {
 	start := countStart()
 	if limit, _ := strconv.Atoi(os.Getenv(helperFailStartsEnv)); start > 0 && start <= limit {
@@ -183,8 +189,8 @@ func runHelper(mode string) int {
 	if from, _ := strconv.Atoi(os.Getenv(helperMuteFromEnv)); from > 0 && start >= from {
 		procgrouptest.Hold()
 	}
-	if script := os.Getenv(helperStderrEnv); script != "" {
-		for line := range strings.SplitSeq(script, "\n") {
+	if script, err := base64.StdEncoding.DecodeString(os.Getenv(helperStderrEnv)); err == nil && len(script) > 0 {
+		for line := range strings.SplitSeq(string(script), "\n") {
 			fmt.Fprintln(os.Stderr, line)
 		}
 	}
