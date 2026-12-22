@@ -562,6 +562,12 @@ type CoordinatorOptions struct {
 	// seal. Nil names none.
 	Served func(ctx context.Context, run PendingRun) []string
 
+	// GivesBack reports whether run's ending gives back a message a step of it
+	// read and its turn never answered, which then waits on the passes the ending
+	// waits on ([Coordinator.passesStep]): the engine's to say, as Served is.
+	// Nil says never.
+	GivesBack func(run PendingRun) bool
+
 	// SeatCap is the most runs a seat holds at once, at most one per
 	// conversation (seatcap.go): the engine's, from the seat's
 	// sandbox.max_concurrent_runs, read at every check so an apply moves the
@@ -873,8 +879,10 @@ type Coordinator struct {
 	meetsLeft func(ctx context.Context, run PendingRun)
 	// onFreshSession is [CoordinatorOptions.FreshSession].
 	onFreshSession func(ctx context.Context, turnID, launch string)
-	// served is [CoordinatorOptions.Served].
-	served func(ctx context.Context, run PendingRun) []string
+	// served and givesBack are [CoordinatorOptions.Served] and
+	// [CoordinatorOptions.GivesBack].
+	served    func(ctx context.Context, run PendingRun) []string
+	givesBack func(run PendingRun) bool
 	// seatCap is [CoordinatorOptions.SeatCap].
 	seatCap func(handle string) int
 	// readings is [CoordinatorOptions.Readings].
@@ -1239,6 +1247,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		meetsLeft:          opts.MeetsLeft,
 		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
+		givesBack:          opts.GivesBack,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
 		busy:               opts.Busy,

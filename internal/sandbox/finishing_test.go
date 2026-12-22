@@ -98,6 +98,29 @@ func TestAnEndingWaitsInFinishingForItsPassesAndGoesOnAtTheirEnd(t *testing.T) {
 	}
 }
 
+// A MESSAGE THE ENDING GIVES BACK LEAVES THE PASSES THIRTY SECONDS, as mail set
+// aside does (ADR-2865): the ending waits on them, and the message with it. A
+// run that gives none back leaves them the bound their harness gave.
+//
+// Mutation: move the run to finishing and hasten nothing, and the message waits
+// an hour; hasten without asking, and every turn's passes are cut short.
+func TestAMessageTheEndingGivesBackShortensThePasses(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"one given back": true, "none given back": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.coordinator.givesBack = func(run PendingRun) bool { return back && run.TurnID == "t1" }
+			before := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it"}).JobPasses()
+			after := rig.get("t1").JobPasses()
+			if after == nil || after.ForMail != back || after.Until.Equal(before.Until) == back {
+				t.Errorf("the passes read %+v once the turn ended, were %+v; want them brought forward: %v",
+					after, before, back)
+			}
+		})
+	}
+}
+
 // THE COLLECTION AT OVER CHARGES ONLY PAST THE ANSWER, AND PUBLISHES THE LAUNCH
 // ONCE WITH THE WHOLE JOB'S SPEND (ADR-2865). The answer's read charges what it
 // found and records it on the claimed row before the turn resumes; the read of

@@ -32,7 +32,8 @@ func passesEndOf(run PendingRun) (PassOutcome, string) {
 // passes after the turn, before the ending keeps or reclaims the box. An ending
 // that announces nothing (its turn came back) moves the run to FINISHING and
 // waits there, holding no slot ([PendingStore.MoveToFinishing], a counted write):
-// [errPassesRunning]. Every other ending ends the passes with its own verdict
+// [errPassesRunning]. A MESSAGE THE ENDING GIVES BACK waits with it, so it leaves
+// the passes [PassesMailWait], as mail set aside on the run does. Every other ending ends the passes with its own verdict
 // ([passesEndOf]); then, or once the row holds one, the passes are collected
 // ([Coordinator.collectPasses]), a box read made only off the frame (mayAsk).
 // THE ROW'S VERDICT FIRST: a verdict recorded is taken as it stands. fence is the
@@ -43,6 +44,15 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fenc
 		if run.Status != StatusFinishing {
 			if err := c.moveToFinishing(ctx, run); err != nil {
 				return run, err
+			}
+		}
+		if c.givesBack != nil && c.givesBack(run) {
+			callCtx, callDone := c.endingCall(ctx)
+			_, err := c.pending.HastenPasses(callCtx, run.TurnID, run.LaunchID, PassesMailWait)
+			callDone()
+			if err != nil {
+				return run, fmt.Errorf("sandbox: ending run %s, whose harness's passes hold up a message "+
+					"it gives back and could not be brought forward: %w", run.TurnID, err)
 			}
 		}
 		return run, errPassesRunning

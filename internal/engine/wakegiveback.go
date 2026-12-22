@@ -291,29 +291,20 @@ func (s *runSteers) openCopy(turnID string, c sandbox.DroppedCopy) (*events.Even
 	return &ev, nil
 }
 
-// giveBack gives back every wake a step of run read and its turn did not answer
-// ([answeredBy]), in the order this file opens with; but one the run handed back
-// already, a meet's message, which its meet settled, and the stopper's own where
-// a stop ended the run ([stoppedByWriter]), which ends with it, and with every
-// turn an earlier run's hand-back left it ([runSteers.settleHandedBack]).
-//
-// AN ERROR FAILS THE ENDING, which is retried: past it the record is deleted and
-// nothing else says the message went unanswered. Every step repeated is
-// harmless. A row whose end the log already has was given back by the attempt
-// that recorded it.
-func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error {
-	if s.completions == nil || len(run.OwedEnd) == 0 && run.EndRecorded {
-		return nil
-	}
+// owedEnding is the end run's row owes the log, zero where it owes none this
+// build reads.
+func owedEnding(run sandbox.PendingRun) executorkeep.Ending {
 	var end executorkeep.Ending
-	if len(run.OwedEnd) > 0 && json.Unmarshal(run.OwedEnd, &end) != nil {
-		end = executorkeep.Ending{}
+	if len(run.OwedEnd) == 0 || json.Unmarshal(run.OwedEnd, &end) != nil {
+		return executorkeep.Ending{}
 	}
-	this := steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy}
-	if err := s.awaitWakeKeys(ctx, run, this); err != nil {
-		return err
-	}
-	var back, ended []sandboxWake
+	return end
+}
+
+// unanswered is every wake a step of run read and its turn, ended as end, did not
+// answer ([answeredBy]): the ones its ending gives back, and the stopper's own,
+// which end with it ([runSteers.giveBack]).
+func (s *runSteers) unanswered(run sandbox.PendingRun, end executorkeep.Ending) (back, ended []sandboxWake) {
 	for _, n := range run.Steer.Notes {
 		if n.WakeEnd() != types.JoinDelivered {
 			continue
@@ -328,6 +319,40 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 			}
 		}
 	}
+	return back, ended
+}
+
+// givesBack reports whether run's ending will give a message back, off the end
+// its turn's frame owed on the row
+// ([sandbox.CoordinatorOptions.GivesBack]); false while the row owes none.
+func (s *runSteers) givesBack(run sandbox.PendingRun) bool {
+	if s.completions == nil || len(run.OwedEnd) == 0 {
+		return false
+	}
+	back, _ := s.unanswered(run, owedEnding(run))
+	return len(back) > 0
+}
+
+// giveBack gives back every wake a step of run read and its turn did not answer
+// ([answeredBy]), in the order this file opens with; but one the run handed back
+// already, a meet's message, which its meet settled, and the stopper's own where
+// a stop ended the run ([stoppedByWriter]), which ends with it, and with every
+// turn an earlier run's hand-back left it ([runSteers.settleHandedBack]).
+//
+// AN ERROR FAILS THE ENDING, which is retried: past it the record is deleted and
+// nothing else says the message went unanswered. Every step repeated is
+// harmless. A row whose end the log already has was given back by the attempt
+// that recorded it.
+func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error {
+	if s.completions == nil || len(run.OwedEnd) == 0 && run.EndRecorded {
+		return nil
+	}
+	end := owedEnding(run)
+	this := steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy}
+	if err := s.awaitWakeKeys(ctx, run, this); err != nil {
+		return err
+	}
+	back, ended := s.unanswered(run, end)
 	ident := identityOfRun(run)
 	if err := s.settleHandedBack(ctx, ident, triggersOf(ended)); err != nil {
 		return fmt.Errorf("engine: ending turn %s, whose stop ends its writer's own messages: %w", run.TurnID, err)

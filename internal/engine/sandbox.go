@@ -3051,6 +3051,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// turn's end, so its next turn continues the session the turn kept.
 		// See wakeitem.go.
 		Served: e.runSteers.served,
+		// AND A MESSAGE THE ENDING GIVES BACK is not kept waiting on the
+		// harness's own passes to their bound (wakegiveback.go).
+		GivesBack: e.runSteers.givesBack,
 		// AND A SEAT HOLDS UP TO ITS CAP OF RUNS, one per conversation
 		// (ADR-0169).
 		SeatCap: e.seatRunCap,

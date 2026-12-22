@@ -115,7 +115,9 @@ turn needs the box, so its message waits; the first one the run never read
 leaves the passes 30 seconds, by moving their bound on the row, which the box's
 node reads as it reads the harness's own. A later message, or the seat's next
 holder, moves nothing. Mail that waited while the run worked is judged again as
-the run comes to finishing, so a message the run read cuts nothing. The passes a
+the run comes to finishing, so a message the run read and answered cuts nothing.
+One it read and never answered is given back by the ending, which waits on the
+passes, so it leaves them the same 30 seconds from the turn's end. The passes a
 relaunch waits on are shortened the same way, from when its frame starts to wait.
 
 **How a pause and its kin end them.** A pause that stops running work stops
