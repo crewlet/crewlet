@@ -92,7 +92,7 @@ const (
 	// MaxHarnessPendingHeadBytes is the most of that a head takes. The broker
 	// keeps a message's headers in 16 bits (64 KiB), the write's own beside
 	// it; the widest head, [MaxHarnessPendingDatabases] at their widest, is
-	// 46 KB.
+	// 47 KB, under three keyring keys.
 	MaxHarnessPendingHeadBytes = 48 << 10
 
 	// MaxHarnessPendingDatabases is the most databases one capture changes:

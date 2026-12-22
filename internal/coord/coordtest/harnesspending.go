@@ -45,6 +45,11 @@ func WidestHarnessPending() coord.HarnessPending {
 			OpID: strings.Repeat("o", coord.MaxHarnessPendingIDBytes)},
 		V: coord.HarnessPendingVersion, Turn: id, Launch: id, Changes: 512,
 	}}
+	// The key it was sealed under and two a rotation brought in while it
+	// waited, each at the 255 bytes a keyring key's id may take.
+	for _, k := range []string{"a", "b", "c"} {
+		p.Keys = append(p.Keys, strings.Repeat(k, 255))
+	}
 	for i := range coord.MaxHarnessPendingDatabases {
 		name := fmt.Sprintf("%03d", i)
 		p.Databases = append(p.Databases, coord.HarnessPendingDatabase{
