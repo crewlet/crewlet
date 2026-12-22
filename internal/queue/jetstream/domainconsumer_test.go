@@ -1077,14 +1077,14 @@ func TestARequestLeftStandingDoesNotKeepTheNextFetchFromAsking(t *testing.T) {
 // standLong sends a request the server serves for twenty seconds through a
 // handle's standing pull, and waits until the server holds it — what an
 // engine's last fetch leaves behind when the engine stops.
-func standLong(t *testing.T, cons *DomainConsumer) *puller {
+func standLong(t *testing.T, cons *DomainConsumer, batch int) *puller {
 	t.Helper()
 	p, err := cons.standing()
 	if err != nil {
 		t.Fatalf("the standing pull: %v", err)
 	}
 	p.mu.Lock()
-	_, err = p.request(1, 0, 20*time.Second)
+	_, err = p.request(batch, 0, 20*time.Second)
 	p.mu.Unlock()
 	if err != nil {
 		t.Fatalf("a long request: %v", err)
@@ -1127,7 +1127,7 @@ func TestAClosedHandleHandsBackWhatItHeld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	p := standLong(t, first)
+	p := standLong(t, first, 1)
 	// THE SUCCESSOR OPENS while nothing has been delivered, so the consumer
 	// is kept: a rebuild would hand everything over again regardless.
 	second, err := q.DomainConsumer(t.Context(), "CREWLET_HELD_LOG", "node-a", 0)
@@ -1180,7 +1180,7 @@ func TestAClosedHandlesStandingRequestDoesNotTakeTheNextRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	p := standLong(t, first)
+	p := standLong(t, first, 1)
 	second, err := q.DomainConsumer(t.Context(), "CREWLET_LATER_LOG", "node-a", 0)
 	if err != nil {
 		t.Fatalf("open the successor: %v", err)
@@ -1878,7 +1878,7 @@ func TestAReaderSettlesAfterTwoRecordsHandedOver(t *testing.T) {
 			if err != nil {
 				t.Fatalf("open: %v", err)
 			}
-			p := standLong(t, first)
+			p := standLong(t, first, 2)
 			second, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
 			if err != nil {
 				t.Fatalf("open the successor: %v", err)
