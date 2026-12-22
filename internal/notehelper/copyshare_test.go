@@ -216,6 +216,29 @@ func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
 	}
 }
 
+// A COPY OF ANOTHER VERSION NO RUN USES IS TAKEN OUT UNDER THE LOCK THE HELPER
+// HOLDS, by its token, and the run's own lands.
+//
+// Mutation: give the removal another token, and it goes red.
+func TestAnUnusedCopyOfAnotherVersionIsReplacedUnderTheLock(t *testing.T) {
+	t.Parallel()
+	spec, built, list := changedCopy(t, nil)
+	writeAt(t, filepath.Join(spec.Skills, "repo:s", "SKILL.md"), "OTHER")
+	writeAt(t, filepath.Join(spec.Skills+copyLists, "repo:s"), copyList{sum: strings.Repeat("0", 64), lines: list.lines[:1]}.text())
+	held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.release()
+	if err = held.land(t.Context(), built, "repo:s", list); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"SKILL.md": "SKILL", "a": "A", "sub/b": "B", copyMark: copyMarkText}
+	if got := treeOf(t, filepath.Join(spec.Skills, "repo:s")); !maps.Equal(got, want) {
+		t.Errorf("the directory holds %q, want the run's own, %q", got, want)
+	}
+}
+
 // A LOCK ANOTHER RUN KEEPS PAST A FIRING'S WAIT is not had: nothing is
 // recorded beside the directory or made in it, and the error says whose the
 // lock is.

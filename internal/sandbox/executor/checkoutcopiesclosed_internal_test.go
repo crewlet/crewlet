@@ -50,10 +50,11 @@ func closed(t *testing.T, path string, mode, was os.FileMode) {
 // whose records this box cannot write beside, whatever stands there, and a
 // copy with a file it cannot read, its own dead run's too, are said and passed,
 // and what stands there stays; the run's own skill is left out where nothing
-// can be held for it.
+// can be held for it. All of it is said in Crewlet's own words, a file once.
 //
 // Mutations, each red: fail for a lock not had though the run has no entry;
-// fail for a copy that stays; take what cannot be read for a removal that failed.
+// fail for a copy that stays; take what cannot be read for a removal that failed;
+// leave the shell to say it.
 func TestACopyThisBoxCannotTakeOutStopsNoLaunch(t *testing.T) {
 	t.Parallel()
 	const unlocked, leftOut = "was not looked over for the run's copied skills", "/repo/.codex/skills/s is left out"
@@ -104,6 +105,14 @@ func TestACopyThisBoxCannotTakeOutStopsNoLaunch(t *testing.T) {
 			clear: []string{"/repo:s/notes cannot be read, so it stays"}, launch: []string{leftOut},
 			stays: map[string][]string{"repo:s": {"notes"}},
 		},
+		"the box's own dead run's copy, its list closed": {
+			before: func(t *testing.T, shared string, runs []copyRun) {
+				runs[1].start(t)
+				closed(t, shared+copyLists+"/repo:s", 0, 0o600)
+			},
+			clear: []string{"cannot be read, so all of it stays"}, launch: []string{"cannot be read, so all of it stays", leftOut},
+			stays: map[string][]string{"repo:s": {".crewlet-copy", "SKILL.md", "notes", "sub/data"}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -126,8 +135,13 @@ func TestACopyThisBoxCannotTakeOutStopsNoLaunch(t *testing.T) {
 				if step.name == "clear" && len(step.want) == 0 && said != "" {
 					t.Errorf("the clear said %q, want nothing", said)
 				}
-				if strings.Contains(said, "cannot open") {
-					t.Errorf("the %s said %q, want no words of the shell's own", step.name, said)
+				if step.name == "launch" && strings.Contains(said, "cannot be read, so it stays") {
+					t.Errorf("the launch said %q, want what the clear said of the file not said again", said)
+				}
+				for line := range strings.Lines(said) {
+					if !strings.HasPrefix(line, "crewlet: ") && !strings.HasPrefix(line, "notehelper: ") && !strings.HasPrefix(line, "hk=") {
+						t.Errorf("the %s said %q, want no words but Crewlet's own", step.name, line)
+					}
 				}
 			}
 			got := map[string][]string{}

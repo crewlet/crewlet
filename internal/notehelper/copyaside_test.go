@@ -172,16 +172,18 @@ func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 // parallel: it stands in for renameCopy.
 //
 // Mutations, each red: leave the skill out; make the directory where one may be;
-// leave half a copy.
+// leave half a copy; land SKILL.md in its turn.
 func TestACopyLandsWhereNoRenameReplacesNothing(t *testing.T) {
 	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\n---\n",
 		"repo/.codex/skills/s/sub/data": "DATA", "repo/.codex/skills/taken/SKILL.md": "---\nname: taken\n---\n",
 		"repo/.codex/skills/fails/SKILL.md": "---\nname: fails\n---\n", "repo/.codex/skills/fails/data": "DATA"})
 	writeAt(t, r.skills+"/repo:taken/own", "OWN")
+	var landed []string
 	renameCopy = func(from, to string) error {
 		if strings.HasSuffix(to, "repo:fails/SKILL.md") {
 			return syscall.EIO
 		}
+		landed = append(landed, filepath.Base(to))
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EINVAL}
 	}
 	t.Cleanup(func() { renameCopy = renameNoReplace })
@@ -189,6 +191,9 @@ func TestACopyLandsWhereNoRenameReplacesNothing(t *testing.T) {
 	if strings.Contains(said, "skills/s is left out") || !strings.Contains(said, "hold repo:taken already") ||
 		!strings.Contains(said, "skills/fails is left out") {
 		t.Errorf("the launch said %q, want the taken name and the failed copy left out alone", said)
+	}
+	if at := slices.Index(landed, "repo:s"); at < 0 || len(landed) < at+3 || !slices.Equal(landed[at:at+3], []string{"repo:s", "data", "SKILL.md"}) {
+		t.Errorf("the copies landed as %q, want SKILL.md last", landed)
 	}
 	want := map[string]string{"repo:s/SKILL.md": "---\nname: \"repo:s\"\n---\n", "repo:s/sub/data": "DATA", "repo:taken/own": "OWN"}
 	if got := treeOf(t, r.skills); !maps.Equal(got, want) {
