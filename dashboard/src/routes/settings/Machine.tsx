@@ -58,7 +58,7 @@ const TWO_FIGURES: Intl.NumberFormatOptions = Object.freeze({ maximumSignificant
 const TWO_PLACES: Intl.NumberFormatOptions = Object.freeze({ maximumFractionDigits: 2 });
 
 /** A count of processors to two figures: "3.1", "0.04", "12". */
-const cores = (n: number) => numberFormat(undefined, TWO_FIGURES).format(n);
+export const cores = (n: number) => numberFormat(undefined, TWO_FIGURES).format(n);
 
 /** The processors the node may use: "8 cores", "1.5 cores". */
 const coresWords = ({ cores: n }: MachineCPU) =>
