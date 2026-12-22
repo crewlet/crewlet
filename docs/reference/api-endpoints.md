@@ -2086,7 +2086,7 @@ same words; `reading` says which was asked.
   "reading": "admin",
   "fleets": [{
     "key": "claude-opus", "name": "Claude Opus", "is_default": false,
-    "class": "Claude Opus", "harness": "claude-code", "strategy": "balanced",
+    "harness": "claude-code", "strategy": "balanced",
     "threshold_points": 5, "spread": 8,
     "members": [
       {"entry": "claude-max", "kind": "plan", "state": "available", "until": null, "why": "",
@@ -9050,6 +9050,28 @@ evaluated its table and found nothing firing. A node with no evaluated table
 `alarms` field: "not saying", never "nothing is firing". The measurement and
 remedy are on the node's own `alarm_raised` log line.
 
+Each node row carries `machine`: what [the machine under that
+node](../guides/fleet.md#what-each-machine-is-doing) is doing, as the node
+measured it at `at` (its own clock, every 15 seconds). Where the node is held to
+less CPU or memory than its machine has (a container's limit, a service's, or the
+processors it is pinned to), `cpu` or `memory` is of that, and marked `limited`.
+
+| | |
+|---|---|
+| `cpu` | `cores` the node may use and how many were busy (`used`); the shares of their time, 0 to 1, spent waiting for a disk (`iowait`) and taken by their host (`steal`); `load_average` over 1, 5 and 15 minutes |
+| `memory` | `total_bytes`; `used_bytes`, which leaves out a file cache the kernel can drop; and `available_bytes`, what the node may still take: less than the rest of its limit where others have taken part of that. Swap beside them |
+| `volumes` | One per filesystem the node writes to, and one per directory held to a quota of its own: where it is mounted, or that directory (`mount`), what the node keeps there (`holds`: `store`, `snapshots`, `stream`, `git_cache`, `backups`, `temp`, `boxes`, `harnesses`), its size, what is taken and what the node may still write, and what its disk reads and writes a second |
+| `network` | Bytes in and out a second, loopback left out |
+| `pressure` | The share of the time, 0 to 1, some work stood waiting for a processor, for memory or for a disk |
+| `system` | The OS, kernel and architecture, and since when the machine has been up |
+
+A figure the machine does not give is absent, never `0`: every rate until the
+node's second reading, `pressure` where the kernel does not count it (macOS
+among them), a volume's rates on macOS and where the node sees no disk under it (a
+network mount, a container's own root), `iowait` and `steal` under a CPU quota, and
+`load_average` wherever `cpu` is `limited`. `machine` itself is absent from a node
+that has not said yet.
+
 ```json
 {
   "nodes": [
@@ -9065,7 +9087,22 @@ remedy are on the node's own `alarm_raised` log line.
       "posture": "serve", "appliers_ready": 14, "appliers_total": 14,
       "admin": "serve",
       "alarms": [{"kind": "backup_age", "since": "2026-09-23T08:10:02Z",
-                  "title": "No recent backup", "person": "…"}]
+                  "title": "No recent backup", "person": "…"}],
+      "machine": {
+        "at": "2026-09-23T08:13:57.204Z",
+        "cpu": {"cores": 8, "limited": false, "used": 3.12, "iowait": 0.012, "steal": 0,
+                "load_average": [3.4, 2.9, 2.2]},
+        "memory": {"total_bytes": 33554432000, "used_bytes": 12345679872,
+                   "available_bytes": 21208752128, "limited": false,
+                   "swap_total_bytes": 0, "swap_used_bytes": 0},
+        "volumes": [{"mount": "/", "holds": ["store", "snapshots", "stream", "temp", "boxes", "harnesses"],
+                     "total_bytes": 510405902336, "used_bytes": 210405902336, "free_bytes": 274070896640,
+                     "read_bytes_per_second": 1203200, "written_bytes_per_second": 5406720}],
+        "network": {"in_bytes_per_second": 121856, "out_bytes_per_second": 54272},
+        "pressure": {"cpu": 0.018, "memory": 0, "io": 0.021},
+        "system": {"os": "Debian GNU/Linux 12 (bookworm)", "kernel": "Linux 6.1.0-28-amd64",
+                   "arch": "amd64", "booted_at": "2026-09-01T06:12:44Z"}
+      }
     }
   ],
   "seats": [

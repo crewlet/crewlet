@@ -191,8 +191,8 @@ const (
 // system record's, chat_compression last.
 var (
 	qwenTypes    = []string{"user", "assistant", "tool_result", "system"}
-	qwenSubtypes = []string{"mid_turn_user_message", "session_approval_mode", "file_history_snapshot",
-		"attribution_snapshot", "ui_telemetry", "branch_checkpoint", "chat_compression"}
+	qwenSubtypes = []string{"mid_turn_user_message", "session_approval_mode", "session_model",
+		"file_history_snapshot", "attribution_snapshot", "ui_telemetry", "branch_checkpoint", "chat_compression"}
 )
 
 // The indexes of [qwenTypes] and of a note's and a compaction's subtype.

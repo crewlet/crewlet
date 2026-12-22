@@ -159,14 +159,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(""))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
+	watch, unwatch := watcher("tpid", `while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; `+
+		`while kill -0 $$ 2> /dev/null; do spawned; `+watcherPoll+`; done`)
 	b.WriteString(goneFunction)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
 	// THEN THE HOME'S OWN CONFIGURATION BACK once the server is gone, and what
 	// the nested hook left out said ([checkoutHome.ended]).
-	line(`stop() { end "$tpid"; end "$gpid"; end "$hpid"; end "$apid" again; tpid= gpid= hpid= apid=; rm -f %s; %s; }`,
-		sock, Codex{}.checkoutHome(paths).ended(codexRestoreHome(paths)))
+	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; %s; }`,
+		strings.TrimSpace(unwatch), sock, Codex{}.checkoutHome(paths).ended(codexRestoreHome(paths)))
 	// THE THREAD, off the stream's first line past [recordsDueMark], the one
 	// `exec --json` prints as the server starts the thread, before its turn:
 	// written for the helper and reported for collection, with where the run
@@ -178,7 +180,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexAborted(paths))
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %s; exit "$1"; }`, serverLog)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; %s; thread || :; stop; finish; rm -f %s; exit "$1"; }`, strings.TrimSpace(unwatch), serverLog)
 	// said: the end of what the server printed, its retries' records left out. A
 	// line that is no JSON record is not the form asked for, so nothing tells
 	// whether it is a retry's: it is not said, only that it was there. `said all`
@@ -265,9 +267,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ([codexPointer]), then its sub-agents' as they start ([codexSpawnedPointer]).
 	b.WriteString(codexPointer(paths))
 	b.WriteString(codexSpawnedPointer(paths))
-	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do spawned; sleep %s; done ) &`,
-		spawnedRecordsPoll)
-	line(`tpid=$!`)
+	b.WriteString(watch)
 
 	if helped {
 		b.WriteString(codexStartHelper(req, session, paths))
@@ -289,10 +289,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
 			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	}
-	// The watcher stopped before the last read, so no two writers race on the
-	// report's staging file; the rollout read too, for the count of a run
-	// whose first turn failed and never reached the loop that reads it.
-	line(`end "$tpid"; tpid=; thread || :; rollout || :`)
+	// The watcher over before the last read ([watcher]), so no two writers race
+	// on a staging file; the rollout read too, for the count of a run whose
+	// first turn failed and never reached the loop that reads it.
+	b.WriteString(unwatch)
+	line(`thread || :; rollout || :`)
 	b.WriteString(codexSettledLine(paths))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn

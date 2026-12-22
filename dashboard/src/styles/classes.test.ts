@@ -654,6 +654,11 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-data-grid__foot-group",
+    why: "uilet's DataGrid writes it on the grid's foot, which spans every track, so the note of what was hidden widened the column floored at its content (the node, in Settings › Nodes) and hid the columns after it. styles/screens.css gives the note no width of its own. The kit's own rule to have, and this one goes with it.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-data-grid__cell",
     why: "uilet's DataGrid writes it on every cell. styles/frame.css lets a turn's summary and its item key wrap inside a phone card's cell (`.turn-what`), and styles/screens.css sets a revision's author line inside one. Rules about OUR cells' content inside the package's component.",
     pkg: "@crewlethq/ui/styles.css",

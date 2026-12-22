@@ -917,8 +917,8 @@
 //
 // # Where a run compacts is its harness's to say
 //
-// No run is pinned to a window; its harness is asked, in its box (ADR-2950;
-// claudepoint.go, codexpoint.go, opencodepoint.go).
+// No run is pinned to a window; its harness is asked, in its box (ADR-2950, the
+// `*point.go` files).
 //
 // # An OpenCode continuation's first request, judged in its box
 //

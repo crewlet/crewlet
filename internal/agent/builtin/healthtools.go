@@ -23,15 +23,16 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
 
-// The health tools: fleet_health, each live node as its heartbeat states it
-// with the alarms its own table has firing, and code_status, the Gitlet nodes'
-// caches and hottest repositories or one repository on each: ONE list
+// The health tools: fleet_health, each live node as its heartbeat states it,
+// its alarms firing and what its machine is doing, and code_status, the Gitlet
+// nodes' caches and hottest repositories or one repository on each: ONE list
 // ([HealthTools]) a seat's registry and the operator catalogue both take.
 //
 // An administrator reads them, and a seat only with its role's health grant
@@ -57,6 +58,12 @@ func HealthToolNames() []string { return []string{FleetHealthTool, CodeStatusToo
 type LeaseLister interface {
 	ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error)
 	Now(ctx context.Context, class coord.Class) (time.Time, error)
+}
+
+// StatusRecords is the fleet's node status records (internal/coord's
+// NodeStatusRecords), which fleet_health reads each node's machine from.
+type StatusRecords interface {
+	NodeStatusRecords(ctx context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error)
 }
 
 // StatusAsker is the fleet's Gitlet nodes and what Gitlet on each says of
@@ -102,6 +109,10 @@ type CodeStatusReport struct {
 type HealthDeps struct {
 	// Leases is the fleet's live leases. Nil omits fleet_health.
 	Leases LeaseLister
+
+	// Records is the nodes' status records. Nil leaves what each node's machine
+	// is doing out of fleet_health.
+	Records StatusRecords
 
 	// Requesters composes who a seat's turn acts for, and Chart is the chart
 	// the authority table decides them by ([fleetHealth.forRequester]).
@@ -190,13 +201,13 @@ func Withheld(ctx context.Context, authorize Authorizer, snapshot tools.Snapshot
 
 // ---- fleet_health ------------------------------------------------------- //
 
-// The fleet_health pages, keyset by node id. A node's row is some 300 bytes as
-// sent, a few dozen more per alarm firing, so a couple of hundred nodes would
-// pass ToolAnswerBytes whole, and spend every alarm-woken turn's context on
-// nodes nobody asked about: the answer is paged, narrowed by `node` or
-// `firing`, and each page cut whole-row as sent ([foreignRead.fit]). 25 by
-// default, the code tools' listing page and most fleets whole; 100 at most,
-// near half of one answer.
+// The fleet_health pages, keyset by node id. A node's row is some 600 bytes as
+// sent, more than half of it its machine, and a few dozen more per alarm firing,
+// so a hundred nodes fill one answer (ToolAnswerBytes), and spend every
+// alarm-woken turn's context on nodes nobody asked about: the answer is paged,
+// narrowed by `node` or `firing`, and each page cut whole-row as sent
+// ([foreignRead.fit]). 25 by default, the code tools' listing page and most
+// fleets whole; 100 at most, about one answer.
 const (
 	defaultFleetHealthPage = 25
 	maxFleetHealthPage     = 100
@@ -214,9 +225,13 @@ func (t *fleetHealth) Description() string {
 		"the seats it holds — and every alarm its own table has firing, with when it was raised. " +
 		"What is wrong is the alarms' to say: this reports them as the nodes did and judges nothing " +
 		"else. A node with `alarms_evaluated: false` has no table it has evaluated (a node holding " +
-		"no data, or one still booting), which is not the same as nothing firing. Nodes by id, a page " +
-		"at a time: pass `next` back as `cursor` until no `next` comes back. `firing` lists only the " +
-		"nodes with an alarm firing — what an alarm's wake asks — and `node` reads one node."
+		"no data, or one still booting), which is not the same as nothing firing. `machine` is what " +
+		"the node runs on, as it measured itself in the last minute: the processors, memory and disk " +
+		"it has, and how much of each is in use. Nodes by id, a page at a time: pass `next` back as " +
+		"`cursor` until no `next` comes back. `firing` lists only the nodes with an alarm firing — " +
+		"what an alarm's wake asks — and `node` reads one node, with everything it measured of its " +
+		"machine: what its disks and network move a second, how much of the time work waited, and " +
+		"its system. A figure left out there is one that machine does not give, never zero."
 }
 
 func (t *fleetHealth) Parameters() map[string]any {
@@ -314,6 +329,30 @@ type nodeHealth struct {
 	// Status is what its heartbeat carried, absent where it carried none:
 	// a node that is not saying, never an idle one.
 	Status *nodeStatus `json:"status,omitempty"`
+	// Machine is what the machine under it is doing, as its status record says:
+	// whole for the one node a call names, and its [headline] in a listing.
+	// Absent where the node, or its record, is not saying.
+	Machine *machine.Reading `json:"machine,omitempty"`
+}
+
+// headline is what a listing carries of a node's machine: what is used of what
+// it has. The rest would double the page for nodes nobody asked about.
+func headline(r *machine.Reading) *machine.Reading {
+	if r == nil {
+		return nil
+	}
+	out := machine.Reading{At: r.At}
+	if c := r.CPU; c != nil {
+		out.CPU = &machine.CPU{Cores: c.Cores, Limited: c.Limited, Used: c.Used}
+	}
+	if m := r.Memory; m != nil {
+		out.Memory = &machine.Memory{Total: m.Total, Used: m.Used, Available: m.Available, Limited: m.Limited}
+	}
+	for _, v := range r.Volumes {
+		v.Read, v.Written = nil, nil
+		out.Volumes = append(out.Volumes, v)
+	}
+	return &out
 }
 
 // nodeStatus is the live half of a node's heartbeat (coord.NodeStatus).
@@ -372,13 +411,18 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if err != nil {
 		log.WarnContext(ctx, "fleet_health_store_clock_unavailable", "error", err)
 	}
+	machines := t.machines(ctx, leases)
 	nodes := make([]nodeHealth, 0, len(leases))
 	for _, lease := range leases {
 		profile, ok := placement.FromLease(lease)
 		if !ok {
 			continue
 		}
-		nodes = append(nodes, nodeHealthOf(profile, lease, left))
+		n := nodeHealthOf(profile, lease, left)
+		if n.Machine = machines[n.ID]; n.ID != q.node {
+			n.Machine = headline(n.Machine)
+		}
+		nodes = append(nodes, n)
 	}
 	slices.SortFunc(nodes, func(a, b nodeHealth) int { return cmp.Compare(a.ID, b.ID) })
 	answer := fleetHealthAnswer{ThisNode: t.deps.Self}
@@ -426,6 +470,26 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	return compactAnswer(rendered, "Ask for fewer with `limit`, for only the nodes with an alarm "+
 		"firing with `firing`, or for one node with `node`.")
+}
+
+// machines is what each live node's machine is doing, by node id, off the status
+// records counted against leases ([coord.LiveNodeStatuses]). DEGRADES as the
+// countdown does: records that cannot be read cost the rows their machines,
+// never the rows.
+func (t *fleetHealth) machines(ctx context.Context, leases []coord.Lease) map[string]*machine.Reading {
+	if t.deps.Records == nil {
+		return nil
+	}
+	records, err := t.deps.Records.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true})
+	if err != nil {
+		log.WarnContext(ctx, "fleet_health_machines_unavailable", "error", err)
+		return nil
+	}
+	out := make(map[string]*machine.Reading, len(records))
+	for node, record := range coord.LiveNodeStatuses(records, leases) {
+		out[node] = record.Machine
+	}
+	return out
 }
 
 // sortedAfter is where in rows, sorted by the id idOf reads, the first row

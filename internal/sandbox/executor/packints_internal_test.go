@@ -36,7 +36,6 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
-		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
@@ -83,7 +82,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	}
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
-	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true, "checkouthome.go": true,
+	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkouthome.go": true,
 		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,

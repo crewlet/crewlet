@@ -86,9 +86,9 @@ ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
 packages. It then runs `make test-capture`: internal/flock's pin cases, a
-harness's output capture cases, internal/sockcount's suite and a session
-store's rebuild held to its limits, which rest on darwin calls no Linux job
-makes.
+harness's output capture cases, internal/sockcount's and internal/machine's
+suites and a session store's rebuild held to its limits, which rest on darwin
+calls no Linux job makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -616,7 +616,9 @@ The prerequisites that legitimately vary by machine:
   measured session and runs the session gate with them. A box runs both under
   Hermes's own interpreter; the suite runs them under the machine's `python3`,
   which stands in for it since both import nothing outside Python's standard
-  library. `make test` requires `python3`, which CI's runner image carries.
+  library. It also reads the manifests `scripts/check-signed.sh` is handed, which
+  `internal/publishgate` runs. `make test` requires `python3`, which CI's runner
+  image carries.
 
   `node` also runs the **box helper** the engine writes into a seat's box
   (`internal/browser/boxhelper`'s `js/` modules): its Go suite lays a box out
