@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"runtime"
 	"time"
 )
 
@@ -41,15 +40,15 @@ const SealCodecBytes = 3 << 20
 // are the object store's, as a seal's are.
 const RestoreCodecBytes = 3 << 20
 
-// RestoresAtMost is the most sealed boxes a node running turns turns at once
-// restores at once, and what bounds it ("turns" or "cores"): its turns, at most
-// GOMAXPROCS, at least one. A restore is CPU work, a core each (inflating,
+// RestoresAtMost is the most sealed boxes a node of cores running turns turns
+// at once restores at once, and what bounds it ("turns" or "cores"): its turns,
+// at most its cores, at least one. A restore is CPU work, a core each (inflating,
 // authenticating and writing the home back), so restores past the cores add
 // memory, not pace; and a node launches at most its turns at once. The node's
 // memory may bound it lower (internal/nodebudget's Lines.Restores), which is
 // the figure [CoordinatorOptions.Restores] holds a node to.
-func RestoresAtMost(turns int) (int, string) {
-	if cores := runtime.GOMAXPROCS(0); cores < turns {
+func RestoresAtMost(turns, cores int) (int, string) {
+	if cores < turns {
 		return max(1, cores), "cores"
 	}
 	return max(1, turns), "turns"

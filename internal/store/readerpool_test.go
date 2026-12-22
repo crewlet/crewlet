@@ -20,9 +20,9 @@ import (
 // connections as a laptop.
 func TestTheReaderPoolIsDerivedFromTheMachineAndKeepsItsFloor(t *testing.T) {
 	t.Parallel()
-	got := defaultReaderConns()
+	got := (Options{}).readers()
 	if want := max(MinReaderConns, runtime.GOMAXPROCS(0)); got != want {
-		t.Errorf("defaultReaderConns() = %d, want max(%d, GOMAXPROCS=%d) = %d",
+		t.Errorf("(Options{}).readers() = %d, want max(%d, GOMAXPROCS=%d) = %d",
 			got, MinReaderConns, runtime.GOMAXPROCS(0), want)
 	}
 	// THE FLOOR IS LOAD-BEARING and not decoration: two full dashboards is
@@ -34,7 +34,7 @@ func TestTheReaderPoolIsDerivedFromTheMachineAndKeepsItsFloor(t *testing.T) {
 	// And the pool built from it carries the identity reserve, or the
 	// reserve would be taken out of the readers rather than kept beside
 	// them.
-	if got, want := (Options{}).poolSize(), defaultReaderConns()+identityReserve; got != want {
+	if got, want := (Options{}).poolSize(), (Options{}).readers()+identityReserve; got != want {
 		t.Errorf("poolSize() = %d, want %d", got, want)
 	}
 }
@@ -61,7 +61,7 @@ func TestWhatOrdinaryWorkMayNotTakeIsAddedToTheReaders(t *testing.T) {
 		{"three readers and the reserve", Options{MaxOpenConns: 3}, 3 + identityReserve},
 		{"and the pins on top of both", Options{MaxOpenConns: 3, pins: 5}, 3 + identityReserve + 5},
 		{"the derived readers take the same terms", Options{pins: 2},
-			defaultReaderConns() + identityReserve + 2},
+			(Options{}).readers() + identityReserve + 2},
 	} {
 		if got := tc.opts.poolSize(); got != tc.want {
 			t.Errorf("%s: poolSize = %d, want %d", tc.name, got, tc.want)

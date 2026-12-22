@@ -647,7 +647,12 @@ var harnessMemory = map[string]memoryStore{
 				".codex/config.toml (project, 25), which may turn the feature on; only the legacy " +
 				"managed_config.toml and its MDM form (40, 50) are above, the box image's and the device's, " +
 				"never a checkout's (read, config/src/config_layer_source.rs:80-97 at rust-v0.171.0; the key, " +
-				"features/src/lib.rs:1485)", Off: true}},
+				"features/src/lib.rs:1485)", Off: true},
+			{Setting: "features.memory_tool", Value: "false", Layer: layerCLIFlag,
+				Above: "beside features.memories on the same command line: its old name, a key of its own to Codex, " +
+					"which applies both in name order, so this one last (read, features/src/legacy.rs:41 and " +
+					"lib.rs:746-797 at rust-v0.171.0); only where a layer the launch read holds it, or one could " +
+					"not be read, since Codex calls it deprecated to every session started with it (measured)", Off: true}},
 		// The pipeline's two phases are model calls of their own.
 		Background: backgroundOff,
 		Off: "the store and its pipeline: memories/ is rebuilt by the pipeline from a database of rollouts and " +
