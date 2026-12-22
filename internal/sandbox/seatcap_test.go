@@ -550,3 +550,40 @@ func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 		t.Errorf("after a recount the seat counts %+v, want the finishing run waiting, no slot held", count)
 	}
 }
+
+// A RUN'S NEXT JOB HANDS BACK WHAT WAITED ON THE LAST: what waited aside behind a
+// run while it was collected and took nothing is read again as its turn's next
+// job opens, which takes it, and never only at the run's end. The first job,
+// behind which nothing waits, hands back nothing.
+//
+// Mutation: hand it back only as a run leaves or comes back from a wait, and the
+// next job hands back nothing.
+func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.withCap(2)
+	holds := rig.withHold()
+	c := rig.coordinator
+	run := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a"}
+	if err := enter(c, "t1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	land(c, c.writingCount(run, StatusRunning, StatusResumed))
+	if got := holds.readmitted(); len(got) != 0 {
+		t.Fatalf("a run starting, or being collected, readmitted %v, want nothing", got)
+	}
+	next, err := c.reservingCount(run, StatusResumed, StatusLaunching)
+	if err != nil {
+		t.Fatalf("the turn's next job was refused: %v", err)
+	}
+	land(c, next)
+	got := holds.readmitted()
+	slices.Sort(got)
+	if want := []string{"swe/a", "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
+		t.Fatalf("the turn's next job readmitted %v, want %v", got, want)
+	}
+	land(c, c.writingCount(run, StatusLaunching, StatusRunning))
+	if got := holds.readmitted(); len(got) != 0 {
+		t.Errorf("the job starting readmitted %v again", got)
+	}
+}

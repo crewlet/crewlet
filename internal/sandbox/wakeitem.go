@@ -151,6 +151,11 @@ type WakeFiling struct {
 	// Meet is how filing the wake moves the run's [PendingRun.Meets], in the
 	// same write; zero for none.
 	Meet MeetMove
+
+	// Kept says the wake may fill the room kept for the run's requester and
+	// the seat's leads ([KeptJobWakes]): one of theirs, or a message of a meet,
+	// whose rounds are bounded by the meet.
+	Kept bool
 }
 
 // MeetMove is the change a meet's message makes to the meets a run is in as
@@ -183,9 +188,9 @@ func (m MeetMove) apply(run *PendingRun) bool {
 // turn of its own.
 var ErrWakeClosed = errors.New("sandbox: the run takes no wake for that job now")
 
-// ErrWakesSpent is a wake for a job holding [MaxJobWakes] wake items, or a turn
-// holding [MaxTurnWakes], that it cannot join. The wake is left to a turn of
-// its own.
+// ErrWakesSpent is a wake for a job or a turn holding every wake item its writer
+// may fill ([MaxJobWakes], [MaxTurnWakes], less what is kept from it,
+// [WakeFiling.Kept]), that it cannot join. The wake is left to a turn of its own.
 var ErrWakesSpent = errors.New("sandbox: the run holds every wake item it may")
 
 // ErrWakeTooLarge is a wake sealed past [MaxWakeItemBytes], refused before
@@ -197,7 +202,8 @@ var ErrWakeTooLarge = errors.New("sandbox: a wake is sealed past what one wake i
 // ONE LIVE WRITE, pinned to the job and [PendingRun.TakesItems]: the wake joins the
 // job's newest wake item while that waits served to nobody ([joinable]), else
 // it opens one, within [MaxJobWakes] for the job and [MaxTurnWakes] for the
-// turn. NO FENCE, as a note's filing takes none ([CoordStore.FileNote]).
+// turn, less the room kept from its writer ([WakeFiling.Kept]). NO FENCE, as a
+// note's filing takes none ([CoordStore.FileNote]).
 func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error) {
 	wake := filing.Wake
 	switch {
@@ -241,7 +247,12 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			full = true
 			return false
 		}
-		if newest >= 0 && joinable(notes[newest], wake) {
+		jobs, turns := MaxJobWakes, MaxTurnWakes
+		if !filing.Kept {
+			jobs, turns = jobs-KeptJobWakes, turns-KeptTurnWakes
+		}
+		// NOR INTO A KEPT ITEM, which another's wakes would fill.
+		if newest >= 0 && job <= jobs && turn <= turns && joinable(notes[newest], wake) {
 			joined := notes[newest]
 			section := *joined.Wake
 			section.Wakes = append(slices.Clone(section.Wakes), wake)
@@ -250,7 +261,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			run.Steer.Notes = notes
 			return true
 		}
-		if job >= MaxJobWakes || turn >= MaxTurnWakes {
+		if job >= jobs || turn >= turns {
 			spent = true
 			return false
 		}
@@ -286,6 +297,12 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 // holdsWake reports whether n is a wake item holding the wake named id.
 func (n RunNote) holdsWake(id string) bool {
 	return n.IsWake() && slices.ContainsFunc(n.Wake.Wakes, func(w SealedWake) bool { return w.ID == id })
+}
+
+// HoldsWake reports whether r's record holds the wake named id, in any item and
+// whatever the run's status: filed for it, read or not, or handed back by it.
+func (r PendingRun) HoldsWake(id string) bool {
+	return slices.ContainsFunc(r.Steer.Notes, func(n RunNote) bool { return n.holdsWake(id) })
 }
 
 // joinable reports whether wake may join item, its job's newest wake item: one

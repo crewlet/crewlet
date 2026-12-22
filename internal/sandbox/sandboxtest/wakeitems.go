@@ -24,6 +24,7 @@ var wakeItemCases = []struct {
 	{"WakesBetweenTwoStepsJoinOneItem", testWakesBetweenTwoStepsJoinOneItem},
 	{"AWakeIsFiledOnceHoweverOftenItIsAsked", testAWakeIsFiledOnceHoweverOftenItIsAsked},
 	{"AJobsAndATurnsWakeItemsStopAtTheirBounds", testAJobsAndATurnsWakeItemsStopAtTheirBounds},
+	{"PartOfTheRoomIsKeptFromEverybodyElse", testPartOfTheRoomIsKeptFromEverybodyElse},
 	{"AWakeItemIsServedToAHookOnce", testAWakeItemIsServedToAHookOnce},
 	{"AWakeItemIsReadOnlyOnceItsSessionShowsIt", testAWakeItemIsReadOnlyOnceItsSessionShowsIt},
 	{"ARelaunchKeepsTheWakesItsJobReadAndHandsBackTheRest", testARelaunchKeepsTheWakesItsJobReadAndHandsBackTheRest},
@@ -41,11 +42,12 @@ func sealedWake(id string, size int) sandbox.SealedWake {
 	return sandbox.SealedWake{ID: id, Sealed: []byte(strings.Repeat("s", size))}
 }
 
-// fileWake files w for job on turnID's record, failing the case where the store
-// refuses it, and answers the item that holds it.
+// fileWake files w for job on turnID's record as one its kept room is for
+// ([sandbox.WakeFiling.Kept]), failing the case where the store refuses it, and
+// answers the item that holds it.
 func fileWake(t *testing.T, s sandbox.PendingStore, turnID, job string, w sandbox.SealedWake) sandbox.RunNote {
 	t.Helper()
-	item, err := s.FileWake(t.Context(), turnID, sandbox.WakeFiling{Launch: job, Wake: w})
+	item, err := s.FileWake(t.Context(), turnID, sandbox.WakeFiling{Launch: job, Wake: w, Kept: true})
 	if err != nil {
 		t.Fatalf("FileWake %s for job %s: %v", w.ID, job, err)
 	}
@@ -247,6 +249,60 @@ func testAJobsAndATurnsWakeItemsStopAtTheirBounds(t *testing.T, s sandbox.Pendin
 	}
 	if got := len(wakesIn(t, s, turn)); got != sandbox.MaxTurnWakes {
 		t.Errorf("the record holds %d wake items, want the turn's %d", got, sandbox.MaxTurnWakes)
+	}
+}
+
+// PART OF THE ROOM IS KEPT FOR WHOM THE RUN WORKS FOR AND WHO LEADS IT: everybody
+// else's wakes fill at most a job's items less [sandbox.KeptJobWakes] and a
+// turn's less [sandbox.KeptTurnWakes], and join no item in what is kept, while
+// a kept wake still finds room behind them.
+//
+// Mutation: hold every wake to one bound, count the kept room by job alone, or
+// let anybody join a kept item, and this goes red.
+func testPartOfTheRoomIsKeptFromEverybodyElse(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wake-kept"
+	ctx := t.Context()
+	files := func(job, id string, size int, kept bool) error {
+		_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake(id, size), Kept: kept})
+		return err
+	}
+	fills := func(job, prefix string, others int) {
+		t.Helper()
+		for i := range others {
+			if err := files(job, prefix+strings.Repeat("x", i), sandbox.MaxWakeItemBytes, false); err != nil {
+				t.Fatalf("another's wake %d of %d for job %s: %v", i+1, others, job, err)
+			}
+		}
+		if err := files(job, prefix+"-past", 64, false); !errors.Is(err, sandbox.ErrWakesSpent) {
+			t.Errorf("another's wake into the kept room of job %s answered %v, want ErrWakesSpent", job, err)
+		}
+	}
+	first := mustLaunched(t, s, run(turn))
+	fills(first, "a", sandbox.MaxJobWakes-sandbox.KeptJobWakes)
+	if err := files(first, "k-1", 64, true); err != nil {
+		t.Fatalf("the requester's wake behind a busy thread's: %v", err)
+	}
+	if err := files(first, "a-join", 64, false); !errors.Is(err, sandbox.ErrWakesSpent) {
+		t.Errorf("another's wake joining the kept item answered %v, want ErrWakesSpent", err)
+	}
+	var held []string
+	for _, n := range mustGet(t, s, turn).Steer.Notes {
+		held = append(held, n.ID)
+	}
+	if taken, err := s.TakeNotes(ctx, turn, sandbox.NoteTake{IDs: held, Launch: first, Statuses: sandbox.ItemStatuses,
+		Read:     sandbox.NoteRead{Phase: "execute", Boundary: "step", Launch: first, Take: "take-1"},
+		Confirms: true}); err != nil || len(taken) != len(held) {
+		t.Fatalf("TakeNotes = %d of %d, %v", len(taken), len(held), err)
+	}
+	second := carryRoundOn(t, s, turn)
+	fills(second, "b", sandbox.MaxTurnWakes-sandbox.KeptTurnWakes-sandbox.MaxJobWakes)
+	for i := range sandbox.KeptTurnWakes {
+		if err := files(second, "k-2"+strings.Repeat("x", i), sandbox.MaxWakeItemBytes, true); err != nil {
+			t.Fatalf("the requester's wake %d in the turn's kept room: %v", i+1, err)
+		}
+	}
+	if err := files(second, "k-past", 64, true); !errors.Is(err, sandbox.ErrWakesSpent) {
+		t.Errorf("a wake past the turn's whole room answered %v, want ErrWakesSpent", err)
 	}
 }
 

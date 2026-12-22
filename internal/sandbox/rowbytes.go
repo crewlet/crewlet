@@ -282,6 +282,15 @@ const (
 	// turn of its own, the safe default.
 	MaxTurnWakes = 2 * MaxJobWakes
 
+	// KeptJobWakes and KeptTurnWakes are the part of [MaxJobWakes] and of
+	// [MaxTurnWakes] only the run's requester and the seat's leads may fill
+	// ([WakeFiling.Kept]): a thread's other writers share the rest, so a busy
+	// thread leaves room for the word that redirects the run. ONE of a job's
+	// four, since wakes between two steps join one item, and two of a turn's
+	// eight, a job's one for each of its two jobs' worth.
+	KeptJobWakes  = 1
+	KeptTurnWakes = 2 * KeptJobWakes
+
 	// MaxWakeServes bounds the serves of one wake item to one job's hooks: ONE.
 	// A serve its harness lost leaves the wake unread, and an unread wake runs
 	// as a turn of its own once the run is over, so a second serve would buy a
