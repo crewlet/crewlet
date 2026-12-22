@@ -19,10 +19,10 @@ import (
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE GITLET ROLE IS NEEDED ONLY WHERE THE COMPANY HOSTS CODE, and every other
@@ -89,7 +89,7 @@ func TestTheCacheBudgetCountsWhatTheCacheHolds(t *testing.T) {
 
 	volume := cacheVolume{
 		free:   func(string) (int64, error) { return free, nil },
-		same:   store.SameVolume,
+		same:   machine.SameVolume,
 		broker: noBroker,
 	}
 	var sizes []codeCacheSize

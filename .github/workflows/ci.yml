@@ -1148,8 +1148,9 @@ jobs:
   # `make test-gitproc` builds the pinned gits with the recipe's macOS branch
   # and runs gitproc's suite on them; `make test-capture` runs the harness
   # output capture's darwin calls (flock's pin, F_PREALLOCATE, F_PUNCHHOLE,
-  # procgroup's sysctl) under -race. No module cache: `build + vet` saves it on
-  # Linux, and a cache restores only on the OS that saved it.
+  # procgroup's sysctl) and a node's reading of its own Mac, under -race. No
+  # module cache: `build + vet` saves it on Linux, and a cache restores only on
+  # the OS that saved it.
   macos:
     name: macOS
     runs-on: macos-latest

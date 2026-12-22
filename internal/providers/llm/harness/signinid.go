@@ -199,7 +199,7 @@ func readRoutes(key string, profile harnessprofile.Profile, env map[string]strin
 		if value == "" {
 			continue
 		}
-		route, err := profile.RouteValue(value)
+		route, err := profile.RouteValue(name, value)
 		if err != nil {
 			return nil, fmt.Errorf("harness %q: env %s: %w", key, name, err)
 		}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backup"
-	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/machine"
 )
 
 // Keep is which finished backups stay: the newest Last of them, and the last of
@@ -128,7 +128,7 @@ func unshared(dir string) (int64, error) {
 		if entry.Name() == backup.ObjectsDirName {
 			continue
 		}
-		bytes, err := store.TreeBytes(filepath.Join(dir, entry.Name()))
+		bytes, err := machine.TreeBytes(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			return 0, fmt.Errorf("backupschedule: %w", err)
 		}

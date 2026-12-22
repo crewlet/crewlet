@@ -4,11 +4,13 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/procfs"
 )
 
 // THE NODE'S MEMORY IS THE LEAST OF WHAT LIMITS THE PROCESS: the machine's,
@@ -137,16 +139,23 @@ func TestTheNodesMemoryIsTheLeastOfWhatLimitsIt(t *testing.T) {
 			for name, text := range tc.limits {
 				files[name] = text
 			}
-			bytes, from, err := nodememory.ReadLinux(tree(files))
+			m, err := nodememory.ReadUnder(tree(files))
 			if err != nil {
 				t.Fatalf("reading the node's memory: %v", err)
 			}
-			if bytes != tc.bytes || from != tc.from {
-				t.Errorf("read %d bytes from %s, want %d from %s", bytes, from, tc.bytes, tc.from)
+			if m.Bytes != tc.bytes || m.From != tc.from {
+				t.Errorf("read %d bytes from %s, want %d from %s", m.Bytes, m.From, tc.bytes, tc.from)
 			}
-			if machines := (nodememory.Memory{Bytes: bytes, From: from}).Machines(); machines != (bytes == physical) {
-				t.Errorf("%d bytes from %s say the machine's own memory %v, want %v", bytes, from, machines,
-					bytes == physical)
+			if m.Machines() != (tc.bytes == physical) {
+				t.Errorf("%d bytes from %s say the machine's own memory %v, want %v", m.Bytes, m.From,
+					m.Machines(), tc.bytes == physical)
+			}
+			// The group that sets the limit is where its use is counted.
+			if want := path.Dir(tc.from); !m.Machines() && m.Group.Dir != want {
+				t.Errorf("a limit from %s names the group %q, want %q", m.From, m.Group.Dir, want)
+			}
+			if m.Machines() && m.Group != (procfs.Group{}) {
+				t.Errorf("the machine's own memory names the group %+v, want none", m.Group)
 			}
 		})
 	}
@@ -198,7 +207,7 @@ func TestAnUnreadableMemoryNamesWhatItCouldNotRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := nodememory.ReadLinux(tree(tc.files))
+			_, err := nodememory.ReadUnder(tree(tc.files))
 			if err == nil || !strings.Contains(err.Error(), tc.names) {
 				t.Errorf("read the memory with %v, want an error naming %s", err, tc.names)
 			}
@@ -210,17 +219,17 @@ func TestAnUnreadableMemoryNamesWhatItCouldNotRead(t *testing.T) {
 // /proc/meminfo, and named: the production reader, over the real files.
 func TestThisMachinesMemoryReads(t *testing.T) {
 	t.Parallel()
-	bytes, from, err := nodememory.ReadLinux(os.DirFS("/"))
+	m, err := nodememory.Read()
 	if err != nil {
 		t.Fatalf("reading this machine's memory: %v", err)
 	}
-	physical, _, err := nodememory.ReadLinux(tree(map[string]string{"proc/meminfo": readFile(t, "/proc/meminfo")}))
+	physical, err := nodememory.ReadUnder(tree(map[string]string{"proc/meminfo": readFile(t, "/proc/meminfo")}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes <= 0 || bytes > physical || from == "" {
+	if m.Bytes <= 0 || m.Bytes > physical.Bytes || m.From == "" {
 		t.Errorf("this machine's memory read as %d bytes from %q, want a positive count no larger than "+
-			"its /proc/meminfo's %d, and where it came from", bytes, from, physical)
+			"its /proc/meminfo's %d, and where it came from", m.Bytes, m.From, physical.Bytes)
 	}
 }
 

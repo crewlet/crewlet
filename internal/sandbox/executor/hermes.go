@@ -368,11 +368,14 @@ func (Hermes) Output(paths Paths) Output {
 }
 
 // hermesRouting is every variable of a Hermes run's environment that names
-// where its model calls go, read from 0.23.3 with its own interpreter: each
-// provider's base_url_env_var in PROVIDER_REGISTRY; those its own code reads
-// apart (OpenRouter's, the Nous, Qwen and xAI logins', a local Ollama's); and
-// those the Anthropic and OpenAI SDKs it bundles read for a cloud client.
-// ANTHROPIC_BASE_URL was measured routing a run (code-sandbox.md, "Hermes
+// where its model calls go, read in 0.23.3, 0.23.4, 0.23.6, 1.0.0 and 1.0.8:
+// each provider's base_url_env_var in PROVIDER_REGISTRY (1.0 dropped Gemini's);
+// those its code reads apart (OpenRouter's, a custom endpoint's, the Codex,
+// Nous, Qwen and xAI logins', a local Ollama's, Bedrock's region and profile,
+// Vertex's project and region, the provider its configuration leaves open); and
+// those the SDKs it calls read for a cloud client (Anthropic's, OpenAI's,
+// boto3's, google-auth's), but for Anthropic's client for Vertex, which it never
+// makes. ANTHROPIC_BASE_URL was measured routing a run (code-sandbox.md, "Hermes
 // Agent"); its carry gate also holds a continued session to the route it froze.
 var hermesRouting = routes(roleEndpoint,
 	"ACTUAL_BASE_URL", "AI_GATEWAY_BASE_URL", "ALIBABA_CODING_PLAN_BASE_URL",
@@ -385,9 +388,12 @@ var hermesRouting = routes(roleEndpoint,
 	"STEPFUN_BASE_URL", "TOKENHUB_BASE_URL", "TOKENPLAN_BASE_URL", "UPSTAGE_BASE_URL", "XAI_BASE_URL",
 	"XIAOMI_BASE_URL", "OPENROUTER_BASE_URL", "NOUS_INFERENCE_BASE_URL", "NOUS_PORTAL_BASE_URL",
 	"HERMES_PORTAL_BASE_URL", "HERMES_QWEN_BASE_URL", "HERMES_XAI_BASE_URL", "OLLAMA_HOST",
+	"HERMES_CODEX_BASE_URL", "CUSTOM_BASE_URL", "HERMES_INFERENCE_PROVIDER",
+	"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "VERTEX_PROJECT_ID", "VERTEX_REGION",
 	"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL",
 	"ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "AWS_BEDROCK_BASE_URL",
-	"AZURE_OPENAI_ENDPOINT")
+	"AZURE_OPENAI_ENDPOINT", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT")
 
 // hermesTokenPlanRouting is two more such variables, named like credentials
 // (a TOKEN component), so under env_sign_in they sign Hermes in: their values

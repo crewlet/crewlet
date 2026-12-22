@@ -1,7 +1,7 @@
 // Package fleet is the LLM fleet balancer: which member of a fleet of model
 // entries takes a seat job's next piece of work.
 //
-// A fleet is a set of providers.llm entries of one model class (config's
+// A fleet is a set of providers.llm entries on one harness (config's
 // `llm_fleets`). A seat job set to `fleet:<key>` is not pinned to an entry:
 // at the start of every new piece of work (a phase turn, a follow-up, an
 // executor launch) the balancer is asked, and it hands the work one member.

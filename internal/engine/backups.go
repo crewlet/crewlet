@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -99,7 +100,7 @@ func backupsOn(ctx context.Context, b *config.Bootstrap, dir string) int64 {
 	}
 	var bytes int64
 	at, err := backupsDir(b, nodeID)
-	if err == nil && store.SameVolume(dir, at) {
+	if err == nil && machine.SameVolume(dir, at) {
 		bytes, err = backupschedule.Holds(at)
 	}
 	if err != nil {
@@ -116,7 +117,7 @@ func backupsOn(ctx context.Context, b *config.Bootstrap, dir string) int64 {
 // fills. Counted as used, every one of them would shrink the broker, the logs and
 // the git cache at the next restart (backupschedule's package doc).
 func freeBesideBackups(ctx context.Context, b *config.Bootstrap, dir string) (int64, error) {
-	free, err := store.VolumeFree(dir)
+	free, err := machine.FreeBytes(dir)
 	if err != nil {
 		return 0, err
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -742,10 +743,10 @@ func brokerLimit(ctx context.Context, b *config.Bootstrap) int64 {
 	if backups == 0 {
 		return 0
 	}
-	stored, err := store.TreeBytes(dir)
+	stored, err := machine.TreeBytes(dir)
 	if err == nil {
 		var free int64
-		if free, err = store.VolumeFree(dir); err == nil {
+		if free, err = machine.FreeBytes(dir); err == nil {
 			limit := unstatedLimit(free + stored + backups)
 			log.InfoContext(ctx, "broker_limit_derived", "bytes", limit, "free", free, "stored", stored,
 				"backups", backups, "detail", "this node's own backups on the broker's disk are "+

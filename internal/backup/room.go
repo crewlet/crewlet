@@ -111,8 +111,8 @@ type disk struct {
 	// leave is what the backup may not take ([share.leaves]).
 	leave int64
 
-	// read measures what a directory's disk has free ([store.VolumeFree]), and
-	// same whether two directories share one ([store.SameVolume]).
+	// read measures what a directory's disk has free ([machine.FreeBytes]), and
+	// same whether two directories share one ([machine.SameVolume]).
 	read func(dir string) (int64, error)
 	same func(a, b string) bool
 

@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -213,20 +213,13 @@ func holdingCopy(copies []store.Copy, now time.Time) (string, time.Duration) {
 
 // measureVolume is the volume dir is on — the filesystem's own device number,
 // so two paths on one volume are one volume — and what an unprivileged process
-// may still write there ([store.VolumeFree]).
+// may still write there ([machine.StatVolume]).
 func measureVolume(dir string) (string, int64, error) {
-	var st unix.Stat_t
-	if err := unix.Stat(dir, &st); err != nil {
-		return "", 0, fmt.Errorf("engine: identify the volume holding %s: %w", dir, err)
-	}
-	free, err := store.VolumeFree(dir)
+	st, err := machine.StatVolume(dir)
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("engine: %w", err)
 	}
-	// Sprint rather than a conversion: Stat_t.Dev is a uint64 on linux and
-	// an int32 on darwin, both release targets, and the key only has to
-	// tell two devices apart.
-	return fmt.Sprint(st.Dev), free, nil
+	return strconv.FormatUint(st.Dev, 10), st.Available, nil
 }
 
 // storedFile is one database file as the volume alarm weighs it: the volume it

@@ -147,10 +147,10 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 }
 
 // A HERMES RUN'S ROUTE IS WHAT ITS RELEASE READS: the variables 0.23.3 names a
-// model call's route by, as its own interpreter read them (PROVIDER_REGISTRY's
-// base_url_env_var, those its code and its bundled SDKs read apart), kept here
-// as read and the runner's declaration held to them, so a name dropped from
-// both the declaration and identity_env is caught.
+// model call's route by (PROVIDER_REGISTRY's base_url_env_var, as its own
+// interpreter read them, and those its code and the SDKs it calls read apart),
+// kept here as read and the runner's declaration held to them, so a name
+// dropped from both the declaration and identity_env is caught.
 //
 // Mutation: drop a name from hermesRouting, and the test goes red.
 func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
@@ -160,7 +160,10 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 		"ALIBABA_CODING_PLAN_CN_BASE_URL", "ALIBABA_TOKEN_PLAN_BASE_URL", "ALIBABA_TOKEN_PLAN_CN_BASE_URL",
 		"ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
 		"ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
-		"ARCEE_BASE_URL", "AWS_BEDROCK_BASE_URL", "AZURE_FOUNDRY_BASE_URL", "AZURE_OPENAI_ENDPOINT",
+		"ARCEE_BASE_URL", "AWS_BEDROCK_BASE_URL", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL",
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_PROFILE", "AWS_REGION", "AZURE_FOUNDRY_BASE_URL",
+		"AZURE_OPENAI_ENDPOINT", "CUSTOM_BASE_URL", "GCLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT",
+		"HERMES_CODEX_BASE_URL", "HERMES_INFERENCE_PROVIDER", "VERTEX_PROJECT_ID", "VERTEX_REGION",
 		"BEDROCK_BASE_URL", "COMMANDCODE_ANTHROPIC_BASE_URL", "COMMANDCODE_BASE_URL", "DASHSCOPE_BASE_URL",
 		"DASHSCOPE_CN_BASE_URL", "DEEPINFRA_BASE_URL", "DEEPSEEK_BASE_URL", "GEMINI_BASE_URL", "GLM_BASE_URL",
 		"GMI_BASE_URL", "HERMES_PORTAL_BASE_URL", "HERMES_QWEN_BASE_URL", "HERMES_XAI_BASE_URL", "HF_BASE_URL",

@@ -798,6 +798,8 @@ func (nothingToFetch) Fetch(context.Context, int, int, time.Duration) ([]statelo
 
 func (nothingToFetch) Pending(context.Context) (uint64, error) { return 0, nil }
 
+func (nothingToFetch) ResumeAt(context.Context, uint64) error { return nil }
+
 // THE IDENTITY LEDGER'S SESSION ROWS GO IN AN HOUR, and only a SHORTER kind
 // horizon is a declaration the boot accepts.
 //

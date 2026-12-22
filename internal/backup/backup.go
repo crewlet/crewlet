@@ -207,6 +207,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -569,8 +570,8 @@ type Service struct {
 	// ([Options.StreamDir]), and boxes where its boxes run ([Options.Boxes]).
 	streamDir string
 	boxes     func() (dir string, wants int64)
-	// volumeFree measures what a volume has free ([store.VolumeFree]), and
-	// sameVolume whether two directories share one ([store.SameVolume]). Only
+	// volumeFree measures what a volume has free ([machine.FreeBytes]), and
+	// sameVolume whether two directories share one ([machine.SameVolume]). Only
 	// a case replaces them (export_test.go), since the disks of the machine
 	// running it are no condition a case can state.
 	volumeFree func(dir string) (int64, error)
@@ -650,7 +651,7 @@ func New(opts Options) (*Service, error) {
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
 		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
-		volumeFree: store.VolumeFree, sameVolume: store.SameVolume}, nil
+		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
 
 // checkLogs refuses a register a backup of the replicated estate cannot name

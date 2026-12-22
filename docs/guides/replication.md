@@ -445,6 +445,14 @@ the rows is deleted and created again at the checkpoint. Each rebuild is logged 
 
 A clean restart logs none of these.
 
+**The vector and usage logs have gaps**, since they keep one record a subject, so an
+applier cannot tell that one is still missing: a record delivered late, behind newer
+ones, would be taken for a copy and its row never written. So on these two the reader
+is also put back at the checkpoint, without a restart, each time the applier starts
+again or gives back what it held (`statelog_apply_unwound`). On every log a fetch fails
+where the reader counted a delivery that never arrived, as when the connection dropped
+under it. `statelog_apply_retrying` names it, and the fetch is retried.
+
 A node below the trim floor is not ahead of its rows either, although its reader
 reports records past the checkpoint as read: the broker moves a reader over the
 records the trim removed, to the first the log still holds. The node reads the
