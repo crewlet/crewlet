@@ -343,7 +343,7 @@ func (e *Engine) meetRoom(ctx context.Context, m meet.Meet, c inbox.Conditions, 
 	case !c.AdmitsTriggers:
 		return meetVerdict{act: meetUndecided}
 	}
-	if why := e.meetHolder().mayStart(ctx, m.ID, meetCallFrom(m), handle); why != "" {
+	if why, _ := e.meetHolder().mayStart(ctx, meetCallFrom(m), handle); why != "" {
 		return meetVerdict{act: meetLeave, why: why}
 	}
 	return meetVerdict{act: meetStart}

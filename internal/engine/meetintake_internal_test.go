@@ -12,8 +12,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
@@ -203,6 +205,57 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 			if !strings.Contains(msg, want) {
 				t.Errorf("question %d does not say %q:\n%s", i+1, want, msg)
 			}
+		}
+	}
+}
+
+// A CALLED SEAT THAT JOINS IS ANSWERED AS IT STANDS ONCE IT SAID SO, up to
+// [meetDecideBudget] after the call reached it: a pause or a hold on the company
+// that came meanwhile keeps it out, and a run of its own that took up the work
+// joins in place of a second one. It is asked once, and no slot stays claimed.
+//
+// Mutation: claim on what was read before the seat was asked, and a turn starts
+// on a paused seat.
+func TestACalledSeatIsAnsweredAsItStandsOnceItDecided(t *testing.T) {
+	t.Parallel()
+	ctx, now := t.Context(), intakeRun(intakeNow)
+	var comes func()
+	now.Responses[0].Writing = func() { comes() }
+	model := &llmtest.Script{Runs: []llmtest.Run{now, now, now}}
+	r := newDecidingMeetRig(t, model)
+	r.works(t, "swe", "t1", "boss")
+	swe, err := r.e.seatID("swe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		what        string
+		comes, ends func()
+		want        meetSeatAnswer
+	}{
+		{"a person's pause", func() {
+			r.e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: swe, Pause: &coord.SeatPause{Seat: swe, By: "jane",
+				ByKind: iam.ActorHuman, At: time.Now()}})
+		}, func() { r.e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: swe}) }, declined("swe", meet.ReasonPaused)},
+		{"a hold on the company", func() { r.e.adoptCompanyHold(ctx, billingHold()) },
+			func() { r.e.adoptCompanyHold(ctx, nil) }, declined("swe", meet.ReasonCompanyHeld)},
+		{"a run of the seat on the caller's work", func() {
+			if _, err := r.rt.pending.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t2", AgentHandle: "swe", Role: "swe",
+				Harness: "claude-code", ConversationKey: "chatlet:c1", CreatedAt: time.Now().UTC()},
+				sandbox.Fence{}); err != nil {
+				t.Errorf("BeginLaunch t2: %v", err)
+			}
+		}, func() {}, meetSeatAnswer{Seat: "swe", State: meet.StateJoined, How: meet.HowRun, TurnID: "t2"}},
+	} {
+		comes = tc.comes
+		got := r.called(t, nil, "swe")["swe"]
+		tc.ends()
+		got.LaunchID = ""
+		if got != tc.want || r.reserved("swe") != 0 {
+			t.Errorf("%s: swe answered %+v holding %d slots, want %+v and none", tc.what, got, r.reserved("swe"), tc.want)
+		}
+		if asked := len(intakesAsked(model)); asked != i+1 {
+			t.Errorf("%s: the seat was asked %d times in all, want %d", tc.what, asked, i+1)
 		}
 	}
 }

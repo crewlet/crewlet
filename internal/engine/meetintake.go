@@ -43,25 +43,26 @@ func (e *Engine) meetDecideFor(seats []string) time.Duration {
 // takes on and the caller waits for one.
 func (e *Engine) callHolder(caller sandbox.PendingRun, q meetClaimAsk) meetHolder {
 	h := e.meetHolder()
-	h.room = func(ctx context.Context, handle string, call meet.Call) (meet.Reason, error) {
-		why, err := e.seatRoom(ctx, handle, call)
+	h.room = func(ctx context.Context, handle string, call meet.Call) (meet.Reason, bool) {
+		why, _ := e.seatRoom(ctx, handle, call)
 		// PINNED, as [Engine.takesOn]'s company is.
 		company, wait := e.Company(), time.Duration(q.DecideSeconds)*time.Second
-		if err != nil || why != "" || wait <= 0 || !decidesIntake(company, handle) {
-			return why, err
+		if why != "" || wait <= 0 || !decidesIntake(company, handle) {
+			return why, false
 		}
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
-		return e.seatTakesCall(ctx, company, handle, caller, q), nil
+		return e.seatTakesCall(ctx, company, handle, caller, q)
 	}
 	return h
 }
 
 // seatTakesCall is what handle's seat, of company, does with q, the call
 // caller's run makes: "" where it joins, a seat with no run working and one that
-// decided nothing among them, else why it stays out.
+// decided nothing among them, else why it stays out; and whether a model was
+// asked.
 func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle string, caller sandbox.PendingRun,
-	q meetClaimAsk) meet.Reason {
+	q meetClaimAsk) (why meet.Reason, asked bool) {
 
 	what := slog.String("meet", q.Meet.String())
 	runs, err := e.workingRuns(ctx, handle)
@@ -69,11 +70,11 @@ func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle str
 	switch {
 	case err != nil:
 		e.noteIntake(ctx, handle, what, working, "", "", err)
-		return ""
+		return "", false
 	case len(working) == 0:
-		return ""
+		return "", false
 	case !e.intakes.asks(handle, working):
-		return meet.ReasonFinishingWork
+		return meet.ReasonFinishingWork, false
 	}
 	in := e.intakeOf(ctx, company, handle, runs, e.sandbox.Load().coordinator.SeatCount(handle).Cap)
 	in.Meet = &prompts.IntakeMeet{Caller: caller.AgentHandle, Leads: e.leadsSeat(ctx, caller.AgentHandle, handle),
@@ -82,9 +83,9 @@ func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle str
 	decision, reason, err := e.askIntake(ctx, handle, in)
 	e.noteIntake(ctx, handle, what, working, decision, reason, err)
 	if err != nil {
-		return ""
+		return "", true
 	}
-	return decision.declines()
+	return decision.declines(), true
 }
 
 // declines is why a called seat that decided d stays out, "" where it joins.

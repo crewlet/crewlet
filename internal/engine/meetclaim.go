@@ -166,21 +166,23 @@ func newMeetClaims(ring recordseal.Keyring, owner string,
 var errMeetClaimNotAddressed = errors.New("engine: the meet claim is addressed to another incarnation")
 
 // meetRoom is the one decision a holder takes on a called seat before its slot
-// is claimed: "" where the seat takes the call, else why it does not. The
-// claim holds the seat's cap under the coordinator's lock whatever it says.
-type meetRoom func(ctx context.Context, handle string, call meet.Call) (meet.Reason, error)
+// is claimed: "" where the seat takes the call, else why it does not, and
+// whether a model was asked, which takes long enough for what was read before it
+// to have changed. The claim holds the seat's cap under the coordinator's lock
+// whatever it says.
+type meetRoom func(ctx context.Context, handle string, call meet.Call) (why meet.Reason, asked bool)
 
 // seatRoom is the engine's room decision: the seat's count against its cap. A
 // call adds the seat's own word to it ([Engine.callHolder]).
-func (e *Engine) seatRoom(_ context.Context, handle string, _ meet.Call) (meet.Reason, error) {
+func (e *Engine) seatRoom(_ context.Context, handle string, _ meet.Call) (meet.Reason, bool) {
 	rt := e.sandbox.Load()
 	if rt == nil {
-		return meet.ReasonUnavailable, nil
+		return meet.ReasonUnavailable, false
 	}
 	if rt.coordinator.SeatCount(handle).Full() {
-		return meet.ReasonAtCapacity, nil
+		return meet.ReasonAtCapacity, false
 	}
-	return "", nil
+	return "", false
 }
 
 // meetHolder is this node deciding the called seats it holds.
@@ -210,7 +212,7 @@ func (h meetHolder) decide(ctx context.Context, id uuid.UUID, caller sandbox.Pen
 	out := make([]meetSeatAnswer, len(seats))
 	var wg sync.WaitGroup
 	for i, seat := range seats {
-		wg.Go(func() { out[i] = h.seat(ctx, rt, id, call, caller, on, conditions(seat), seat) })
+		wg.Go(func() { out[i] = h.seat(ctx, rt, id, call, caller, on, conditions, seat) })
 	}
 	wg.Wait()
 	return out
@@ -218,9 +220,10 @@ func (h meetHolder) decide(ctx context.Context, id uuid.UUID, caller sandbox.Pen
 
 // seat is one seat's answer ([meetHolder.decide]).
 func (h meetHolder) seat(ctx context.Context, rt *sandboxRuntime, id uuid.UUID, call meet.Call,
-	caller sandbox.PendingRun, on sandbox.RunsOn, c inbox.Conditions, seat string) meetSeatAnswer {
+	caller sandbox.PendingRun, on sandbox.RunsOn, conditions func(string) inbox.Conditions,
+	seat string) meetSeatAnswer {
 
-	switch {
+	switch c := conditions(seat); {
 	case rt == nil || !c.Owned || c.PauseUnknown || !c.AdmitsTriggers:
 		return declined(seat, meet.ReasonUnavailable)
 	case c.Paused:
@@ -233,8 +236,16 @@ func (h meetHolder) seat(ctx context.Context, rt *sandboxRuntime, id uuid.UUID, 
 	if answer, found := h.joined(ctx, rt, caller, on, seat); found {
 		return answer
 	}
-	if why := h.mayStart(ctx, id, call, seat); why != "" {
+	why, asked := h.mayStart(ctx, call, seat)
+	if why != "" {
 		return declined(seat, why)
+	}
+	if asked {
+		// ANSWERED AFRESH, by its room alone: the seat was asked and may have
+		// taken [meetDecideBudget], and a pause, a hold on the company or a run of
+		// it now on the work counts as it would have before.
+		h.room = h.e.seatRoom
+		return h.seat(ctx, rt, id, call, caller, on, conditions, seat)
 	}
 	epoch, owned := h.e.node.Host().MayStart(seat)
 	if !owned {
@@ -252,34 +263,27 @@ func (h meetHolder) seat(ctx context.Context, rt *sandboxRuntime, id uuid.UUID, 
 	return meetSeatAnswer{Seat: seat, State: meet.StateCalled, Claim: claim, Epoch: epoch}
 }
 
-// mayStart is why a turn of seat may not start in meet id now, "" where it
-// may: a person holding the conversation it would continue, the seat's budget
-// or models, or no room ([meetHolder.room]). A meet's call decides each seat
-// by it, and so does a later message no run of the seat was there to take.
-func (h meetHolder) mayStart(ctx context.Context, id uuid.UUID, call meet.Call, seat string) meet.Reason {
+// mayStart is why a turn of seat may not start in the meet call opens now, ""
+// where it may: a person holding the conversation it would continue, the seat's
+// budget or models, or no room; asked is [meetHolder.room]'s. A meet's call
+// decides each seat by it, and so does a later message no run of the seat was
+// there to take.
+func (h meetHolder) mayStart(ctx context.Context, call meet.Call, seat string) (why meet.Reason, asked bool) {
 	if seatID, err := h.e.seatID(seat); err != nil {
-		return meet.ReasonUnavailable
+		return meet.ReasonUnavailable, false
 	} else if _, held := h.e.heldConversation(ctx, seatID, seat, call.Conversation); held {
-		return meet.ReasonConversationHeld
+		return meet.ReasonConversationHeld, false
 	}
 	if refusal, refused := h.e.seatCannotRun(ctx, seat, sandbox.ResumeAnswer); refused {
 		switch refusal.Condition {
 		case waitBudget:
-			return meet.ReasonOutOfBudget
+			return meet.ReasonOutOfBudget, false
 		case waitProvider:
-			return meet.ReasonModelsAtLimit
+			return meet.ReasonModelsAtLimit, false
 		}
-		return meet.ReasonUnavailable
+		return meet.ReasonUnavailable, false
 	}
-	switch why, err := h.room(ctx, seat, call); {
-	case err != nil:
-		log.WarnContext(ctx, "meet_room_undecided", "seat", seat, "meet", id.String(), "error", err.Error(),
-			"detail", "whether the seat takes the meet could not be decided, so it is not in it")
-		return meet.ReasonUnavailable
-	case why != "":
-		return why
-	}
-	return ""
+	return h.room(ctx, seat, call)
 }
 
 // joined is seat's answer where one of its runs is on the caller's work: joined

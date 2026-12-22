@@ -167,9 +167,9 @@ func TestTheRoomDecisionSeesTheCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seen meet.Call
-	h := meetHolder{e: r.e, room: func(_ context.Context, _ string, call meet.Call) (meet.Reason, error) {
+	h := meetHolder{e: r.e, room: func(_ context.Context, _ string, call meet.Call) (meet.Reason, bool) {
 		seen = call
-		return meet.ReasonAtCapacity, nil
+		return meet.ReasonAtCapacity, false
 	}}
 	got := h.decide(t.Context(), uuid.New(), caller, "the release plan", []string{"swe"})
 	if len(got) != 1 || got[0] != declined("swe", meet.ReasonAtCapacity) {

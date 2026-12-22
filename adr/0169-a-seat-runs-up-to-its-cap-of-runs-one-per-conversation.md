@@ -34,6 +34,7 @@
   - `internal/agent/prompts.TestAnIntakeReasonsFromWhatEachWayCostsNeverFromARule`
   - `internal/engine.TestACalledSeatThatDecidesWhatItTakesOnJoinsOrSaysWhyNot`
   - `internal/engine.TestCalledSeatsDecideAtOnce`
+  - `internal/engine.TestACalledSeatIsAnsweredAsItStandsOnceItDecided`
   - `internal/engine.TestASeatThatSaidItJoinsIsNotAskedAgain`
   - `internal/engine.TestAClaimOutlivesTheCallersLongestWait`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
@@ -98,6 +99,8 @@ A meet's call is answered at once for each seat it calls, and starts nothing whe
 **A call is not kept.** Work a seat puts off is weighed again later; a call is answered while its caller waits, and what the caller still needs then reaches the seat in writing, as new work. A call kept for later would be the waiting meet the claim exists to avoid.
 
 **The seat is asked last, before its slot is claimed, and for thirty seconds.** A slot claimed first would be held through the decision for a seat that may stay out. The caller's run sits through the wait, so every called seat is asked at once, and one that has not decided in time joins, as `fixed` does. The call tells the holder how long it waits, so a caller that waits for no decision has each seat go by its room. A claim outlives the longest wait twice over.
+
+**A seat that says it joins is then answered as it stands**, by its room alone. A pause or a hold on the company that came while it decided keeps it out, and a run of it that took up the caller's work meanwhile joins in place of a second one: the start of its turn reads none of these again.
 
 **A seat that joined is not asked again.** Its start, and a later message no run of it was there to take, go by its room alone: its caller was told it joins.
 

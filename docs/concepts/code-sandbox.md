@@ -3554,7 +3554,8 @@ who calls and whether they lead the seat, whom they work for and on what,
 whether they need the seat, and the one line saying what the meet is for. `now`
 joins it. With either of the others the seat stays out, and the call is not kept:
 its caller is told which it was, and asks in writing where it still needs an
-answer. A seat that joined is asked nothing as the meet starts and goes on.
+answer. A pause or a hold on the company that comes while the seat decides keeps
+it out too. A seat that joined is asked nothing as the meet starts and goes on.
 
 A decision nobody made (no chain, a refusal, an invalid answer, or none within
 ninety seconds, thirty for a meet's call) starts the work or joins the meet, as
