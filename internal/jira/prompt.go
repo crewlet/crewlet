@@ -183,17 +183,35 @@ func eventLead(meta map[string]string, actor string) string {
 	}
 }
 
+// happened is what an event did, as the seat it reached by via reads it: the
+// sentence its prompt opens on, and what a run already working on the issue is
+// told ([notify.Happening]).
+func happened(via, event string) string {
+	switch via {
+	case ViaMention:
+		return "You were @-mentioned in a comment on a Jira issue."
+	case ViaLeadFallback:
+		return "A Jira issue in your team's project has activity and nobody here is named on it."
+	case ViaAssignee:
+		switch event {
+		case "jira:issue_created":
+			return "A new Jira issue was created with you as its assignee."
+		case "jira:issue_deleted":
+			return "A Jira issue you were assigned to was deleted."
+		}
+		return "A Jira issue you are assigned to was updated."
+	}
+	return "A Jira issue you are watching was updated."
+}
+
+// opening is the sentence n's prompt opens on ([happened]).
+func opening(n notify.Inbound) string {
+	return happened(n.Metadata[RoutedViaField], n.Metadata["event_type"])
+}
+
 // assigned: the work is theirs.
 func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	meta := n.Metadata
-	switch meta["event_type"] {
-	case "jira:issue_created":
-		b.WriteString("A new Jira issue was created with you as its assignee.")
-	case "jira:issue_deleted":
-		b.WriteString("A Jira issue you were assigned to was deleted.")
-	default:
-		b.WriteString("A Jira issue you are assigned to was updated.")
-	}
+	b.WriteString(opening(n))
 	header(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**Details:**\n" + n.Body + "\n")
@@ -202,7 +220,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 
 // mentioned: somebody named them in a comment.
 func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("You were @-mentioned in a comment on a Jira issue.")
+	b.WriteString(opening(n))
 	header(b, n, parties)
 	body := n.Body
 	if body == "" {
@@ -214,12 +232,7 @@ func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // watching: activity on an issue the recipient follows, or that reached them
 // as the lead of the owning team.
 func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	if n.Metadata[RoutedViaField] == ViaLeadFallback {
-		b.WriteString("A Jira issue in your team's project has activity" +
-			" and nobody here is named on it.")
-	} else {
-		b.WriteString("A Jira issue you are watching was updated.")
-	}
+	b.WriteString(opening(n))
 	header(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**Details:**\n" + n.Body + "\n")

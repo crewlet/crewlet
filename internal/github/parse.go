@@ -496,8 +496,21 @@ func inbound(h hook, reason string) notify.Inbound {
 	return notify.Inbound{
 		Source: Backend, EventType: reason,
 		Sender: h.Sender.Login, Subject: subject, Body: body, Metadata: meta,
-		Comment: commentOf(h, meta, body),
+		Comment: commentOf(h, meta, body), Happened: happenedTo(reason, subject, meta),
 	}
+}
+
+// happenedTo states what an event that is no comment did, for the recipient
+// routed by reason ([did]), and nothing for one the prompt has no sentence for.
+func happenedTo(reason, subject string, meta map[string]string) *types.NotificationEvent {
+	item, title := "Item", "Title"
+	if reason == WorkflowFailed {
+		item, title = "Pull request", "Workflow"
+	}
+	return notify.Happening(did[reason],
+		types.NotificationFact{Label: item, Value: ItemRef(meta)},
+		types.NotificationFact{Label: "Link", Value: meta["url"]},
+		types.NotificationFact{Label: title, Value: subject})
 }
 
 // commentOf declares a comment just made on an issue, a pull request or a line

@@ -228,6 +228,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		// same answer reaches the item's watchers under their own reasons
 		// and obliges none of them to post anywhere.
 		inbound.Owes = Owes(inbound.Metadata)
+		inbound.Happened = happenedTo(record, inbound)
 		out = append(out, notify.Routed{
 			Inbound: inbound,
 			To:      notify.Recipient{Handle: c.Handle},
@@ -384,6 +385,29 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		Writer: notify.FirstPartyWriter(iam.ActorKind(record.ActorKind), record.Actor, record.ActorApps,
 			record.WorkingFor),
 	}
+}
+
+// happenedTo states what record did for the recipient in is for, nil for a
+// comment and for what asks for a turn: a mention outside a comment, a question
+// put to the seat and its answer, whose prompt writes the answering call out,
+// and a change to anything but a task.
+func happenedTo(record MutationRecord, in notify.Inbound) *types.NotificationEvent {
+	meta := in.Metadata
+	reason, object := Reason(meta[MetaVia]), ObjectKind(meta[MetaObject])
+	switch {
+	case in.Comment != nil, object != "" && object != KindTask && object != KindFlow,
+		reason == ReasonMention, reason == ReasonAsked, reason == ReasonAnswered, askedDecision(record) != nil,
+		record.Notify.Answered != nil:
+		return nil
+	}
+	did, _ := happened(record.Notify.Kind, meta, reason)
+	facts := []types.NotificationFact{{Label: "Task", Value: in.Subject},
+		{Label: "What happened", Value: changeLead(meta, "")}, {Label: "Status", Value: meta[MetaStatus]},
+		{Label: "Assignee", Value: meta[MetaAssignee]}}
+	for line := range strings.Lines(meta[MetaDeltas]) {
+		facts = append(facts, types.NotificationFact{Label: "Changed", Value: strings.TrimPrefix(line, "- ")})
+	}
+	return notify.Happening(did, facts...)
 }
 
 // saysOnlyItsWords reports a comment just made whose words are all it did: no

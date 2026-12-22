@@ -159,9 +159,32 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	return b.String()
 }
 
+// did is what each event that is no note did, by routing reason: the sentence its
+// prompt opens on, and what a run already working on the item is told
+// ([notify.Happening]). A reason not here is told to no run, so its event runs as
+// a turn of its own: a mention, since a description somebody wrote is an ask to
+// the seat, and whatever a later release adds.
+var did = map[string]string{
+	MRReview:       "You have been requested to review a merge request.",
+	MRAssigned:     "You have been assigned a merge request.",
+	IssueAssigned:  "You have been assigned an issue.",
+	PipelineFailed: "A pipeline you triggered has FAILED.",
+	IssueClosed:    "An issue you are assigned to was CLOSED. Stop any in-flight work on it.",
+
+	mrStateChange("approval"):   "A merge request you take part in was approved.",
+	mrStateChange("approved"):   "A merge request you take part in was approved.",
+	mrStateChange("unapproval"): "An approval of a merge request you take part in was withdrawn.",
+	mrStateChange("unapproved"): "An approval of a merge request you take part in was withdrawn.",
+	mrStateChange("merge"):      "A merge request you take part in was merged.",
+	mrStateChange("close"):      "A merge request you take part in was closed without being merged.",
+}
+
+// opening is the sentence n's prompt opens on ([did]).
+func opening(n notify.Inbound) string { return did[n.Metadata["event_type"]] + "\n\n" }
+
 // reviewRequested: somebody wants this seat to look at a diff.
 func reviewRequested(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("You have been requested to review a merge request.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Merge request", n)
 	b.WriteString("**Requested by:** " + senderLabel(n, parties) + "\n\n" +
 		"**Description:**\n" + orElse(n.Body, "(no description)") + "\n")
@@ -179,7 +202,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	if mr {
 		kind = "merge request"
 	}
-	b.WriteString("You have been assigned " + article(kind) + " " + kind + ".\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, capitalize(kind), n)
 	b.WriteString("**Assigned by:** " + senderLabel(n, parties) + "\n\n" +
 		"**Description:**\n" + orElse(n.Body, "(no description)") + "\n\n")
@@ -212,7 +235,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // pipeline ran for or, on a branch push, the bare project — and "Merge
 // request: nimbus/api" named a merge request that does not exist.
 func pipelineFailed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("A pipeline you triggered has FAILED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Pipeline", n)
 	b.WriteString("**Triggered by:** " + senderLabel(n, parties) + "\n")
 	b.WriteString("\nYou are being told about your own action deliberately." +
@@ -264,17 +287,19 @@ func diffLine(n notify.Inbound) string {
 // way of it. An agent that keeps working on a closed issue is spending a
 // budget on a deliverable nobody will take.
 func issueClosed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("An issue you are assigned to was CLOSED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Issue", n)
 	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n")
-	b.WriteString("\nStop any in-flight work on it.\n")
 }
 
 // watching: thread activity on something this seat merely follows.
 func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	reason := n.Metadata["event_type"]
-	b.WriteString("Activity on the code host reached you: " +
-		orElse(reason, "an update") + ".\n\n")
+	if did[reason] != "" {
+		b.WriteString(opening(n))
+	} else {
+		b.WriteString("Activity on the code host reached you: " + orElse(reason, "an update") + ".\n\n")
+	}
 	writeRef(b, "On", n)
 	b.WriteString("**By:** " + senderLabel(n, parties) + "\n" + diffLine(n))
 	if n.Body != "" {

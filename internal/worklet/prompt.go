@@ -206,11 +206,7 @@ func flowOpener(meta map[string]string) string {
 		return whose + " is stuck: nothing changed on it for its project's" +
 			" stuck window."
 	case FlowHeld:
-		who := meta[MetaAssignee]
-		if who == "" {
-			who = "its assignee"
-		}
-		return whose + " is held: " + heldWords(FlowCause(meta[MetaFlowCause]), who) + "."
+		return whose + " is held: " + heldWords(FlowCause(meta[MetaFlowCause]), "its assignee") + "."
 	}
 	return whose + " is in progress and nobody is moving it."
 }
@@ -221,85 +217,88 @@ func flowOpener(meta map[string]string) string {
 // prompt runs.
 func isFallback(reason Reason) bool { return reason == ReasonLeadFallback }
 
-// promptOpener writes the one sentence that says why this seat is reading
-// this, and — for the reasons that are ABOUT something somebody said — the
-// text itself.
+// happened is what a change to a task did, as the seat it reached for reason
+// reads it: the sentence its prompt opens on, and what a run already working on
+// the task is told ([notify.Happening]), so it names nobody and nothing. quoted
+// says it is about something somebody said.
 //
 // One switch, not one function per [Reason.Primary] half: split, arms sat
 // where their reason could never reach them and nothing showed the mispairing.
 // The default is for a reason a newer peer routed during a rolling upgrade:
 // "a task you are named on changed" is true of every reason.
-func promptOpener(b *strings.Builder, n notify.Inbound, parties notify.Parties,
-	reason Reason) {
-
-	quoted := false
+func happened(kind ChangeKind, meta map[string]string, reason Reason) (did string, quoted bool) {
 	switch reason {
 	case ReasonMention:
-		b.WriteString("You were @-mentioned in a comment on a task.")
-		quoted = true
+		return "You were @-mentioned in a comment on a task.", true
 	case ReasonAsked:
-		b.WriteString("You were asked a question on a task, and the person " +
-			"who asked is waiting for an answer.")
-		quoted = true
+		return "You were asked a question on a task, and the person " +
+			"who asked is waiting for an answer.", true
 	case ReasonAnswered:
-		b.WriteString("A question you asked on a task was answered.")
-		quoted = true
+		return "A question you asked on a task was answered.", true
 	case ReasonThread:
-		b.WriteString("A comment thread you are part of has a new reply.")
-		quoted = true
+		return "A comment thread you are part of has a new reply.", true
 	case ReasonPrioritised:
-		b.WriteString("Somebody else set the order of your work queue.")
+		return "Somebody else set the order of your work queue.", false
 	case ReasonAssignee:
-		switch ChangeKind(n.EventType) {
+		switch kind {
 		case ChangeCreated:
-			b.WriteString("A new task was filed with you as its assignee.")
+			return "A new task was filed with you as its assignee.", false
 		case ChangeRemoved:
-			b.WriteString("A task you were assigned to was removed.")
+			return "A task you were assigned to was removed.", false
 		default:
 			// Read off [MetaMoved], not the record's kind: a hand-off written
 			// with a status is a `status` record, and a reassertion to the
 			// holder hands it nothing.
-			if slices.Contains(metaMoved(n.Metadata), ChangeAssignee) {
-				b.WriteString("A task was assigned to you.")
-			} else {
-				b.WriteString("A task you are assigned to changed.")
+			if slices.Contains(metaMoved(meta), ChangeAssignee) {
+				return "A task was assigned to you.", false
 			}
+			return "A task you are assigned to changed.", false
 		}
 	case ReasonUnassigned:
-		b.WriteString("A task you were assigned to went to somebody else.")
+		return "A task you were assigned to went to somebody else.", false
 	case ReasonReporter:
-		b.WriteString("A task you filed changed.")
+		return "A task you filed changed.", false
 	case ReasonUnblocked:
-		b.WriteString("A task you are waiting on is now workable — every " +
-			"blocker on it has finished.")
+		return "A task you are waiting on is now workable — every " +
+			"blocker on it has finished.", false
 	case ReasonBlocking:
 		// The blocker's own assignee: say that somebody waits on this seat's
 		// task, a call on its time rather than news.
-		b.WriteString("Somebody's work now waits on a task of yours.")
+		return "Somebody's work now waits on a task of yours.", false
 	case ReasonRoutedTo:
-		b.WriteString("Work routes to your team now: a task was pointed at it.")
+		return "Work routes to your team now: a task was pointed at it.", false
 	case ReasonParentAssignee:
-		b.WriteString("A subtask of a task you hold finished or was reopened.")
+		return "A subtask of a task you hold finished or was reopened.", false
 	case ReasonChecklist:
-		b.WriteString("A checklist item assigned to you changed.")
+		return "A checklist item assigned to you changed.", false
 	case ReasonCollaborator:
-		b.WriteString("A task you are collaborating on changed.")
+		return "A task you are collaborating on changed.", false
 	case ReasonWatcher:
-		b.WriteString("A task you are watching changed.")
+		return "A task you are watching changed.", false
 	case ReasonUnwatched:
-		b.WriteString("Somebody removed your watch on a task.")
+		return "Somebody removed your watch on a task.", false
 	case ReasonPurged:
 		// Not "changed": a reader expecting an edit looks for what moved, on a
 		// row that is gone.
-		b.WriteString("A task in your project was permanently destroyed.")
+		return "A task in your project was permanently destroyed.", false
 	case ReasonLeadFallback:
-		b.WriteString("A task in your team's project has activity and nobody " +
-			"here is named on it.")
+		return "A task in your team's project has activity and nobody " +
+			"here is named on it.", false
 	case ReasonFlow:
-		b.WriteString(flowOpener(n.Metadata))
+		return flowOpener(meta), false
 	default:
-		b.WriteString("A task you are named on changed.")
+		return "A task you are named on changed.", false
 	}
+}
+
+// promptOpener writes the one sentence that says why this seat is reading
+// this ([happened]), and — for the reasons that are ABOUT something somebody
+// said — the text itself.
+func promptOpener(b *strings.Builder, n notify.Inbound, parties notify.Parties,
+	reason Reason) {
+
+	did, quoted := happened(ChangeKind(n.EventType), n.Metadata, reason)
+	b.WriteString(did)
 	promptHeader(b, n, parties)
 	// A comment is quoted whatever brought it here: to an assignee, reporter
 	// or watcher the change IS the remark. [promptChanged] leaves a comment's

@@ -190,11 +190,20 @@ func inboundOf(record MutationRecord, payload any, n CommentNotify, recordID str
 	if record.Op == OpCommentOpen || record.Op == OpCommentReply {
 		declared = notify.Commented(meta, body, placeOf(meta))
 	}
+	var did *types.NotificationEvent
+	if declared == nil && c.Reason != NotifyMention {
+		did = notify.Happening(opener(record.Op, c.Reason, meta),
+			types.NotificationFact{Label: "Artifact", Value: line.Text},
+			types.NotificationFact{Label: "Artifact id", Value: artifact},
+			types.NotificationFact{Label: "Thread", Value: thread},
+			types.NotificationFact{Label: "Where", Value: placeOf(meta)})
+	}
 	return notify.Inbound{
 		Source:      Source,
 		EventType:   string(record.Op),
 		Sender:      record.Actor,
 		Comment:     declared,
+		Happened:    did,
 		Subject:     line.Text,
 		SubjectRefs: line.Refs,
 		Body:        body,

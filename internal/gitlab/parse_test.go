@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -397,6 +399,10 @@ func TestAFailedPipelineReachesWhoeverTriggeredIt(t *testing.T) {
 	}
 	if got := routed[0].Metadata["mr_iid"]; got != "42" {
 		t.Fatalf("the merge request reference reads %q", got)
+	}
+	notifytest.States(t, routed[0].Inbound, gitlab.Prompt{}.Build(routed[0].Inbound, nil), true)
+	if facts := routed[0].Happened.Facts; len(facts) == 0 || !strings.HasSuffix(facts[0].Value, "!42") {
+		t.Errorf("the failure's facts are %+v, want its merge request first", facts)
 	}
 }
 

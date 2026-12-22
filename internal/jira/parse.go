@@ -322,6 +322,16 @@ func withVia(base notify.Inbound, via string) notify.Inbound {
 	}
 	meta[RoutedViaField] = via
 	base.Metadata = meta
+	if base.Comment == nil && via != ViaMention {
+		// Never a mention outside a new comment: an ask of its own, which a
+		// turn takes up.
+		facts := []types.NotificationFact{{Label: "Issue", Value: base.Subject},
+			{Label: "What happened", Value: eventLead(meta, "")}, {Label: "Link", Value: meta["url"]}}
+		for line := range strings.Lines(meta["changes"]) {
+			facts = append(facts, types.NotificationFact{Label: "Changed", Value: strings.TrimPrefix(line, "- ")})
+		}
+		base.Happened = notify.Happening(happened(via, meta["event_type"]), facts...)
+	}
 	return base
 }
 

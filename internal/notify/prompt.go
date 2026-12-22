@@ -181,6 +181,11 @@ type Inbound struct {
 	// sets nothing has declared none.
 	Comment *types.NotificationComment
 
+	// Happened is what happened, where that is more than words somebody wrote
+	// ([types.ExternalNotification.Happened]): SET BY THE PARSER PER RECIPIENT,
+	// and what the source's prompt opens on. Never beside Comment.
+	Happened *types.NotificationEvent
+
 	// Fence is the token a prompt fences the foreign text it weaves into the
 	// trigger under ([provenance.Fence]): minted by the delivery for this
 	// wake alone and recorded on the notification it publishes, so the turn
