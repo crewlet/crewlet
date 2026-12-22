@@ -430,6 +430,11 @@ type runEnv struct {
 	// ([newExecutorEnv]).
 	tools []string
 
+	// absent is the names the seat's own layers set that resolved to nothing,
+	// each to whether it may (optional_keys): declared all the same where a
+	// sign-in is judged ([agentSignInOf]). None of those tools would name.
+	absent map[string]bool
+
 	// setup is the provider-wide steps then the seat's own, every file's
 	// body read as the content it is.
 	setup []sandbox.SetupStep
@@ -503,15 +508,21 @@ func declaredEnv(seat *org.Role, settings *org.RoleSandbox, defaults []sandbox.S
 // on resolver, with its value resolved: the names a launch resolving on it
 // puts in the box, and their values ([Engine.runEnvironment]). A name that
 // resolves to nothing is left out, as the launch leaves it out (its gap, or
-// quietly under optional_keys).
-func resolvedValues(resolver *config.Resolver, merged map[string]declaredLayer) map[string]string {
-	out := make(map[string]string, len(merged))
+// quietly under optional_keys), and is one of absent, to whether it may
+// ([runEnv]'s).
+func resolvedValues(resolver *config.Resolver,
+	merged map[string]declaredLayer) (values map[string]string, absent map[string]bool) {
+
+	values, absent = make(map[string]string, len(merged)), map[string]bool{}
 	for key, l := range merged {
-		if len(resolver.Missing(l.value)) == 0 {
-			out[key] = resolver.Value(l.value)
+		switch {
+		case len(resolver.Missing(l.value)) == 0:
+			values[key] = resolver.Value(l.value)
+		case !l.fact:
+			absent[key] = l.optional
 		}
 	}
-	return out
+	return values, absent
 }
 
 // runEnvironment is one launch's environment and provisioning: the setup steps
@@ -535,7 +546,7 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 
 	// THE LAYERS, each value with what declared it, and the integrations'
 	// credential files their paths from every step.
-	merged := declaredEnv(seat, settings, defaults, boxDefaults)
+	merged := values.declared
 	owned := map[string]bool{}
 	for _, d := range boxDefaults {
 		if d.File != nil && d.File.Credential() {
@@ -549,7 +560,7 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 	if c != nil {
 		mine = c.Config.SeatCredentialVariables(seat.Handle())
 	}
-	out := runEnv{env: make(map[string]string, len(merged))}
+	out := runEnv{env: make(map[string]string, len(merged)), absent: map[string]bool{}}
 	for _, key := range slices.Sorted(maps.Keys(merged)) {
 		l := merged[key]
 		missing := resolver.Missing(l.value)
@@ -559,14 +570,19 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			if !l.fact {
 				out.secrets = append(out.secrets, referencedValues(resolver, l.value)...)
 			}
-			if slices.ContainsFunc(envref.Names(l.value), func(name string) bool { return mine[name] != "" }) {
+			if namesAny(l.value, mine) {
 				out.tools = append(out.tools, key)
 			}
 		case l.fact:
 			facts.hold(key, missing, false, "", false)
 			out.facted = append(out.facted, l.path)
-		case gap.hold(key, missing, l.optional, l.where, false):
-			out.keys = append(out.keys, l.path)
+		default:
+			if !namesAny(l.value, mine) {
+				out.absent[key] = l.optional
+			}
+			if gap.hold(key, missing, l.optional, l.where, false) {
+				out.keys = append(out.keys, l.path)
+			}
 		}
 	}
 
@@ -2152,6 +2168,10 @@ func (e *Engine) noteRunEnded(ctx context.Context, c *Company, run sandbox.Pendi
 	if !isHarness {
 		return false
 	}
+	if run.Launch.SignInID == sandbox.NoSignIn {
+		// NO SIGN-IN OF THE ENTRY'S RAN IT, so its refusal says nothing of one.
+		return false
+	}
 	if launched := run.Launch.SignInID; launched != "" && launched != string(agent.SignInID()) {
 		log.InfoContext(ctx, "executor_run_ended_on_a_replaced_sign_in",
 			"turn_id", run.TurnID, "seat", run.AgentHandle,
@@ -2654,6 +2674,10 @@ func sandboxMCP(
 			// declared and not the box's. Not resolved either.
 			log.Log(ctx, held.level, held.event, "seat", seat.Handle(), "server", name,
 				"detail", held.detail)
+			continue
+		}
+		if mint.movedAway(name) {
+			withheld = append(withheld, &credentialMissing{seat: seat.Handle(), server: name, moved: true})
 			continue
 		}
 		values, missing := resolveServer(server, seat.Handle(), "", seat.MCPEnv[name], env, mint)
@@ -4382,6 +4406,9 @@ type executorEnv struct {
 	// withheld is the seat's integration credentials kept out of env because
 	// the harness signs in by their names, which the launch says.
 	withheld []string
+
+	// signIn is the agent's own part of how the run signs in.
+	signIn agentSignIn
 }
 
 // newExecutorEnv is the [executorEnv] of a box run on agent over seat, the
@@ -4396,7 +4423,15 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 	for _, name := range seat.tools {
 		delete(own, name)
 	}
-	entry := entryEnv(agent, own)
+	signIn := agentSignInOf(agent, own, seat.absent)
+	entry := entryEnv(signIn)
+	ours := maps.Clone(seat.env)
+	if signIn.unsigned {
+		// NOR THE AGENT'S OWN SIGN-IN WHERE THE ADDRESS IT IS FOR IS ABSENT.
+		for _, name := range signIn.own {
+			delete(ours, name)
+		}
+	}
 	// THE INTEGRATIONS' BOX DEFAULTS LOWEST OF ALL, beneath the entry's env
 	// too, and out of every sign-in judgment: a cloud CLI's region or token
 	// file must never override, strip or stand in for the harness's sign-in.
@@ -4405,8 +4440,9 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 	// the agent's tool token would become its model's credential.
 	credentials := integrationsOwn(agent, seat.credentials)
 	out := executorEnv{
-		env:       underlay(underlay(maps.Clone(seat.env), entry), integrationsOwn(agent, seat.defaults)),
+		env:       underlay(underlay(ours, entry), integrationsOwn(agent, seat.defaults)),
 		homePaths: integrationsOwn(agent, seat.homePaths),
+		signIn:    signIn,
 	}
 	maps.Copy(out.env, credentials)
 	for _, name := range slices.Sorted(maps.Keys(seat.credentials)) {
@@ -4512,29 +4548,18 @@ func referencedValues(env *config.Resolver, value string) []string {
 // the seat brought: its env and sign-in ([harness.Provider.SandboxEnv]),
 // UNDERLAID BY NAME so what the seat names in role.sandbox.env or a step wins.
 //
-// ONE UNIT FOR THE SIGN-IN OF A HARNESS THAT HAS SEVERAL: when the profile lists
-// sign-ins beyond token and key ([harnessprofile.Profile.SignInEnv]) and the
-// seat's env already signs in ([harness.Provider.CredentialEnvNames]), the entry
-// adds none of its own ([entrySignInName]). Such a harness ranks sign-ins by
-// name (ANTHROPIC_API_KEY outranks a plan token), so underlaying by name let the
-// company's metered key displace a seat's plan token.
-// The rest of the entry's env (base URL, region, proxy) stays beneath: it says
-// where requests go, not whom as.
-func entryEnv(agent *harness.Provider, seatEnv map[string]string) map[string]string {
-	env := agent.SandboxEnv()
-	if len(agent.Profile().SignInEnv) == 0 || !signsIn(seatEnv, agent.CredentialEnvNames()) {
-		return env
-	}
-	for name := range env {
-		if entrySignInName(agent, name) {
-			delete(env, name)
-		}
-	}
+// LESS THE SIGN-IN THE SEAT DECLARES ITS OWN IN PLACE OF, whether or not that one
+// resolved ([agentSignIn.replaces]): the company's key is never sent where the
+// agent's own was to go. The rest of the entry's env (base URL, region, proxy)
+// stays beneath: it says where requests go, not whom as.
+func entryEnv(signIn agentSignIn) map[string]string {
+	env := signIn.entry.SandboxEnv()
+	maps.DeleteFunc(env, func(name, _ string) bool { return signIn.replaces(name) })
 	return env
 }
 
 // entrySignInName reports whether name is part of an entry's sign-in, which a
-// seat signing the harness in itself replaces as one unit ([entryEnv]): a name the
+// seat signing the harness in itself replaces ([agentSignIn.replaces]): a name the
 // harness signs in by, its profile's token and key variables (which an override may
 // have renamed) and its sign_in_env, such as Claude Code's gateway bearer token
 // and its cloud toggles ([harness.Provider.CredentialEnvNames]); and any
@@ -4546,19 +4571,6 @@ func entryEnv(agent *harness.Provider, seatEnv map[string]string) map[string]str
 // uses.
 func entrySignInName(agent *harness.Provider, name string) bool {
 	return slices.Contains(agent.CredentialEnvNames(), name) || harnessprofile.IsCredentialName(name)
-}
-
-// signsIn reports whether env carries a non-blank value under any of names.
-// Blank does not count: a value written blank authenticates nothing. (An
-// unresolved `${VAR}` never arrives as one: the run environment leaves its
-// key out, or the run is not started ([Engine.runEnvironment]).)
-func signsIn(env map[string]string, names []string) bool {
-	for _, name := range names {
-		if strings.TrimSpace(env[name]) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // underlay adds defaults to env WITHOUT overwriting what is already there.
@@ -4655,7 +4667,7 @@ func refusedMessage(ended sandbox.RunEnding) string {
 func (e *Engine) signInReplaced(ctx context.Context, c *Company, in resumeInput) *runner.Rotated {
 	run := in.Run
 	if in.Asked != nil || in.Lost != nil || run.Launch.FollowUp == sandbox.FollowUpSignInReplaced ||
-		run.Launch.SignInID == "" || c == nil || c.Models == nil {
+		run.Launch.SignInID == "" || run.Launch.SignInID == sandbox.NoSignIn || c == nil || c.Models == nil {
 		return nil
 	}
 	provider, ok := c.Models.Provider(run.Launch.ProviderKey)

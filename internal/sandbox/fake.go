@@ -63,6 +63,8 @@ type FakeSandbox struct {
 	touches []time.Time
 	paused  bool
 	closed  bool
+	// loginDropped is whether the box's login was taken out of it.
+	loginDropped bool
 	// reclaimed is a box its provider killed ([FakeProvider.Kill]): unreadable.
 	reclaimed  bool
 	commands   []string
@@ -888,6 +890,21 @@ func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
 	} else {
 		delete(p.vanished, sandboxID)
 	}
+}
+
+// DropLogin implements [loginHolder]: see [FakeSandbox.LoginDropped].
+func (s *FakeSandbox) DropLogin(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loginDropped = true
+	return nil
+}
+
+// LoginDropped reports whether the box's login was taken out of it.
+func (s *FakeSandbox) LoginDropped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loginDropped
 }
 
 // Connect returns a previously created box, resumed.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ import (
 // Not parallel: it reads the process-wide logger. Mutations, each red: hand over
 // the launch's own entry; the running one's whatever its route; record the
 // sign-in the request was built with; end a relaunch; let one go on under the
-// new route.
+// new route; read a company with no entry left as no change.
 func TestALaunchSignsInAsItsEntryStandsOnceItsWaitsAreOver(t *testing.T) {
 	const oldURL, newURL = "https://gateway-a.example.com/v1", "https://gateway-b.example.com/v1"
 	entry := func(t *testing.T, key, url, token string) (*Company, *org.Role) {
@@ -39,6 +40,7 @@ func TestALaunchSignsInAsItsEntryStandsOnceItsWaitsAreOver(t *testing.T) {
 		"its key alone changed":     {key: "plan", url: oldURL, token: "key-now", same: true},
 		"its key and route changed": {key: "plan", url: newURL, token: "key-now", happened: "was changed to another"},
 		"it was taken out":          {key: "other", url: oldURL, token: "key-now", happened: "was taken out"},
+		"every entry was taken out": {happened: "was taken out"},
 	} {
 		for launch, relaunched := range map[string]*runner.Continuation{
 			"a first launch": nil, "a relaunch with an answer": {SessionID: "sess-ask", Brief: "use main"}, "a relaunch sent back": {},
@@ -57,7 +59,10 @@ func TestALaunchSignsInAsItsEntryStandsOnceItsWaitsAreOver(t *testing.T) {
 					l = launcherOn(e, c, seat, "t1")
 					l.relaunchRefusedIn = &sandbox.BudgetWindow{}
 				}
-				now, _ := entry(t, tc.key, tc.url, tc.token)
+				now, _ := entry(t, cmp.Or(tc.key, "none"), cmp.Or(tc.url, oldURL), tc.token)
+				if tc.key == "" {
+					now.Models = nil
+				}
 				now.catalogue = c.catalogue
 				e.epoch.current.Store(now)
 

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
@@ -31,10 +33,14 @@ const launchReadBound = awsint.ClientTimeout
 type launchValues struct {
 	env  *config.Resolver
 	mint *seatMint
+
+	// declared is the layers the launch's environment resolves ([declaredEnv]).
+	declared map[string]declaredLayer
 }
 
 // launchValues is a launch of seat under c, read right before its box is made,
-// when the company running is now.
+// when the company running is now; declared is the layers its environment
+// resolves ([declaredEnv], [Engine.agentSignInNow]).
 //
 // WHICH NAMES IS c'S TO SAY, the company the rest of the launch was built from,
 // or its instructions would name a server its box lacks. WHAT EACH HOLDS IS THE
@@ -46,19 +52,22 @@ type launchValues struct {
 // [launchReadBound], so every later read of the resolution finds them settled
 // and none is asked for under that bound's end.
 func (e *Engine) launchValues(ctx context.Context, c, now *Company, seat *org.Role, settings *org.RoleSandbox,
-	defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault) launchValues {
+	defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault,
+	declared map[string]declaredLayer) launchValues {
 
 	if c == nil {
-		return launchValues{env: e.resolver()}
+		return launchValues{env: e.resolver(), declared: declared}
 	}
-	names := launchNames(c, seat, settings, defaults, boxDefaults)
+	names := launchNames(c, seat, settings, defaults, boxDefaults, declared)
 	holder := seat
 	var withdrawn map[string]string
+	var moved map[string]bool
 	if now == nil || now.Org == nil || now == c {
 		now = c
 	} else {
 		holder = now.Org.AgentSeatByHandle(seat.Handle())
 		kept := e.namesNow(now, holder)
+		moved = movedServers(c, now, seat, holder)
 		for name := range names {
 			if !kept[name] {
 				if withdrawn == nil {
@@ -84,7 +93,7 @@ func (e *Engine) launchValues(ctx context.Context, c, now *Company, seat *org.Ro
 		env = env.Trying(withdrawn)
 	}
 	return launchValues{env: env, mint: &seatMint{kinds: e.mintedFor(now, seat.Handle()), token: tokens,
-		withdrawn: withdrawn}}
+		withdrawn: withdrawn, moved: moved}, declared: declared}
 }
 
 // namesNow is [launchNames] of seat as c configures it, none for a seat c does
@@ -93,23 +102,55 @@ func (e *Engine) namesNow(c *Company, seat *org.Role) map[string]bool {
 	if seat == nil {
 		return nil
 	}
-	var defaults []sandbox.SetupStep
-	if c.catalogue != nil {
-		defaults = c.catalogue.DefaultSetup()
+	return launchNames(c, seat, seat.Sandbox, c.defaultSetup(), e.boxDefaults(c.Config, seat.Handle()),
+		e.declaredNow(c, seat))
+}
+
+// movedServers is each tool server of c that the running company, now, reaches
+// otherwise or no longer has: at another url, by another command, or, for one
+// the box runs, with other settings, holder's own among them (nil for a seat
+// now does not have). A value of now's is never handed to the server c names.
+func movedServers(c, now *Company, seat, holder *org.Role) map[string]bool {
+	reached := func(c *Company, seat *org.Role) map[string][]string {
+		out := make(map[string][]string, len(c.Config.MCPServers))
+		for i := range c.Config.MCPServers {
+			server := &c.Config.MCPServers[i]
+			how := append([]string{string(server.Kind()), server.URL, server.Command}, server.Args...)
+			if server.Kind() != config.TransportHTTP {
+				env := maps.Clone(server.Env)
+				if env == nil {
+					env = map[string]string{}
+				}
+				if seat != nil {
+					maps.Copy(env, seat.MCPEnv[server.Name])
+				}
+				for _, key := range slices.Sorted(maps.Keys(env)) {
+					how = append(how, key+"="+env[key])
+				}
+			}
+			out[server.Name] = how
+		}
+		return out
 	}
-	return launchNames(c, seat, seat.Sandbox, defaults, e.boxDefaults(c.Config, seat.Handle()))
+	then, current := reached(c, seat), reached(now, holder)
+	moved := map[string]bool{}
+	for name, how := range then {
+		if !slices.Equal(how, current[name]) {
+			moved[name] = true
+		}
+	}
+	return moved
 }
 
 // launchNames is every variable a launch of seat under c reads: its
-// environment's, its setup files', the integrations' and its box's own
+// environment's (declared), its setup files', the integrations' and its box's own
 // servers', each asked of the rule that resolves it, over a source that only
 // notes what it is asked.
 func launchNames(c *Company, seat *org.Role, settings *org.RoleSandbox, defaults []sandbox.SetupStep,
-	boxDefaults []seataccess.BoxDefault) map[string]bool {
+	boxDefaults []seataccess.BoxDefault, merged map[string]declaredLayer) map[string]bool {
 
 	names := namesRead{}
 	env := config.NewResolver(names)
-	merged := declaredEnv(seat, settings, defaults, boxDefaults)
 	resolvedValues(env, merged)
 	setup := boxSetup(defaults, settings)
 	for _, step := range setup {
@@ -162,20 +203,24 @@ func (n namesRead) Lookup(name string) (string, bool) {
 // NOT A RESUMED TURN'S RELAUNCH, which goes on under agent whole: failing past
 // its record, it would end the run and a person's answer the turn holds. A run
 // refused on the old key is carried on under the entry as it is then
-// ([Engine.signInReplaced]).
+// ([Engine.signInReplaced]). A key of the agent's own whose VALUE alone was
+// replaced for the new route goes to the old one: nothing keeps a value to
+// compare, and its settings read the same.
 func entryNow(ctx context.Context, c, now *Company, agent *harness.Provider,
 	resumed bool) (*harness.Provider, error) {
 
-	if now == nil || now == c || now.Models == nil {
+	if now == nil || now == c {
 		return agent, nil
 	}
 	happened := "was taken out of the company's configuration"
-	if provider, ok := now.Models.Provider(agent.Key()); ok {
-		entry, isHarness := provider.(*harness.Provider)
-		if isHarness && agent.SameEntry(entry) {
-			return entry, nil
+	if now.Models != nil {
+		if provider, ok := now.Models.Provider(agent.Key()); ok {
+			entry, isHarness := provider.(*harness.Provider)
+			if isHarness && agent.SameEntry(entry) {
+				return entry, nil
+			}
+			happened = "was changed to another harness, sign-in or route"
 		}
-		happened = "was changed to another harness, sign-in or route"
 	}
 	if !resumed {
 		return nil, fmt.Errorf("the entry providers.llm.%s %s while the run waited to start: "+
@@ -210,7 +255,12 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	}
 	handle, settings := seat.Handle(), seatSandbox(c, seat.Handle())
 	defaults, boxDefaults := c.catalogue.DefaultSetup(), e.boxDefaults(c.Config, seat.Handle())
-	values := e.launchValues(ctx, c, now, seat, settings, defaults, boxDefaults)
+	declared, err := e.agentSignInNow(ctx, c, now, seat, agent,
+		declaredEnv(seat, settings, defaults, boxDefaults), resumed)
+	if err != nil {
+		return sandbox.Given{}, err
+	}
+	values := e.launchValues(ctx, c, now, seat, settings, defaults, boxDefaults, declared)
 
 	own := e.runEnvironment(ctx, c, seat, settings, defaults, boxDefaults, values)
 	own.logGap(ctx, handle, "the run starts without them")
@@ -220,6 +270,14 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		log.WarnContext(ctx, "sandbox_credential_withheld", "seat", handle, "variables", run.withheld,
 			"detail", "the run's harness signs in by these names, so the agent's own integration "+
 				"credentials are not put there: run the seat's executor on an entry that signs in by another name")
+	}
+	signIn := string(entry.SignInID())
+	if run.signIn.unsigned {
+		signIn = sandbox.NoSignIn
+		log.WarnContext(ctx, "sandbox_run_not_signed_in", "seat", handle, "provider_key", entry.Key(),
+			"variables", run.signIn.lacking,
+			"detail", "the agent sets its own model sign-in in role.sandbox and these variables of it resolved to "+
+				"nothing, so the run starts signed in to no model; the entry's own sign-in is not used in its place")
 	}
 	// THE SEAT'S OWN SERVERS, which the bridge joins once the job has a name:
 	// a scoped MCP server is a credential the box holds, and the bridge is the
@@ -235,6 +293,6 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		// WHAT OF IT IS A CREDENTIAL, which only this side can tell.
 		Secrets: launchSecrets(entry, own, run.env),
 		// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
-		SignInID: string(entry.SignInID()),
+		SignInID: signIn,
 	}, nil
 }

@@ -1266,8 +1266,8 @@ func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Prov
 // is never a provider's URL, a model or a TMPDIR. The integrations' box
 // settings and credentials are left out: they set none of those.
 func (e *Engine) declaredRun(c *Company, seat *org.Role) runEnv {
-	return runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
-		e.boxDefaults(c.Config, seat.Handle())))}
+	values, absent := resolvedValues(e.resolver(), e.declaredNow(c, seat))
+	return runEnv{env: values, absent: absent}
 }
 
 // chainMemory is each member of the seat's executor chain as its memory is

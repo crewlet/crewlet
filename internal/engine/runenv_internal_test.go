@@ -519,7 +519,7 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 
 	e := &Engine{environ: config.MapSource{"REF_VALUE": "resolved"}}
 	run := launchEnvironment(t.Context(), e, nil, seat, settings, defaults, boxDefaults)
-	if got := resolvedValues(e.resolver(), view); !maps.Equal(run.env, got) {
+	if got, absent := resolvedValues(e.resolver(), view); !maps.Equal(run.env, got) || !maps.Equal(run.absent, absent) {
 		t.Errorf("the launch sets %v, the declared merge %v: want the same names at the same values", run.env, got)
 	}
 	if _, gone := run.env["GONE"]; gone || run.env["REF"] != "resolved" {

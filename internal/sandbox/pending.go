@@ -4038,8 +4038,8 @@ type LaunchRecord struct {
 
 	// SignInID is the sign-in identity the harness was handed at launch: the entry's
 	// harness SignInID, a keyed digest naming no credential. Written by the attach
-	// naming the job's command ([BoxRef.SignInID]), so empty before the job exists, and
-	// where nothing signs it in.
+	// naming the job's command ([BoxRef.SignInID]), so empty before the job exists;
+	// [NoSignIn] where nothing signs it in.
 	//
 	// WHY THE ROW CARRIES IT: a credential replaced while a job runs cannot reach it
 	// (a process's environment cannot change), so the job can end refused on the OLD

@@ -293,7 +293,14 @@ func TestALaunchOfASeatThatLeftIsGivenNoCredential(t *testing.T) {
 	t.Parallel()
 	c, seat, agent := valuesCompany(t, launchedSandbox)
 	e := &Engine{environ: config.MapSource{"TOOL_SECRET": "tool-value", "TRACKER_TOKEN": "tracker-value"}}
-	now := companyFor(t, "name: Acme\nroles:\n  - {name: Owner, handle: owner, kind: human}\n")
+	now := companyFor(t, `
+name: Acme
+providers:
+  llm:
+    claude: {model: claude-sonnet-5}
+roles:
+  - {name: Owner, handle: owner, kind: human}
+`)
 	e.epoch.current.Store(now)
 	given := givenNow(t, e, c, seat, agent)
 	if given.Env["TOOL_TOKEN"] != "" || len(given.MCPServers) != 0 {
@@ -369,7 +376,7 @@ func TestEveryNameALaunchReadsIsJudgedFirst(t *testing.T) {
 	e.epoch.current.Store(c)
 	givenNow(t, e, c, seat, agent)
 	judged := launchNames(c, seat, seatSandbox(c, "builder"), c.catalogue.DefaultSetup(),
-		e.boxDefaults(c.Config, "builder"))
+		e.boxDefaults(c.Config, "builder"), e.declaredNow(c, seat))
 	for _, name := range []string{"TOOL_SECRET", "ONE_A", "ONE_B", "STEP_SECRET", "WHOLE_FILE", "SEAT_EMAIL",
 		"TRACKER_TOKEN", "OWN_HEADER", "CLOUD_CREDENTIAL", "CLOUD_SETTING", "CLOUD_FILE"} {
 		if !source.names[name] {

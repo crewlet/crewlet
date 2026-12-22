@@ -510,7 +510,8 @@ type Given struct {
 	// run's harness in with, written onto the job's record by the attach naming
 	// its command ([LaunchRecord.SignInID]). READ WITH THEM: named as the
 	// request was built, a credential replaced during the launch's waits would
-	// leave the job on record under the one before it.
+	// leave the job on record under the one before it. [NoSignIn] is a run
+	// nothing signs in, whose box is seeded with no login and keeps none.
 	SignInID string
 
 	// HomePaths is each variable the job is handed a path in its box under,
@@ -519,6 +520,17 @@ type Given struct {
 	// the box is known ([jobEnvFor]). Beneath every other source of the job's
 	// environment for the names it shares. Nil sets none.
 	HomePaths map[string]string
+}
+
+// NoSignIn is the [Given.SignInID] of a run nothing signs in: its agent's own
+// sign-in resolved to nothing, and its entry's is not used in its place. How the
+// run ends says nothing of any sign-in of the entry's.
+const NoSignIn = "none"
+
+// loginHolder is a box seeded with a login ([Spec.CredentialFiles]), which
+// DropLogin takes out of it, what a job refreshed of it written back first.
+type loginHolder interface {
+	DropLogin(ctx context.Context) error
 }
 
 // AskBrief is what a run is told of asking a person ([LaunchRequest.Ask]). The
@@ -1222,8 +1234,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// WHAT THE BOX IS GIVEN, READ NOW: past the wait for memory, which has no
 	// bound, and before anything of the box exists, since it is made with these
 	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a
-	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED IN ITS WAIT, whose credentials nobody would
-	// use ([Coordinator.launchOver]).
+	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED
+	// IN ITS WAIT, whose credentials nobody would use ([Coordinator.launchOver]).
 	if err = c.launchOver(ctx, req); err == nil && req.Given != nil {
 		if req.given, err = req.Given(ctx); err != nil {
 			err = fmt.Errorf("sandbox: what the run's box is given: %w", err)
@@ -1238,6 +1250,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	req.given.MCPServers = withServers(req.given.MCPServers, servers)
 	req.Spec.Env = req.given.Env
+	if req.given.SignInID == NoSignIn {
+		// A LOGIN SIGNS THE RUN IN AS SURELY AS A KEY DOES.
+		req.Spec.CredentialFiles, req.Spec.CredentialRules = nil, nil
+	}
 
 	// THE LAUNCH'S OWN ENVIRONMENT, now that the store has named the job
 	// its credentials are minted for ([LaunchRequest.RunEnv]). It is what
@@ -1315,6 +1331,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// goes: a relaunch before here restores it again (boxrestore.go).
 	if took.sealed != nil {
 		c.releaseSealed(ctx, *took.sealed, executorkeep.BoxReleaseRestored)
+	}
+	// NOR THE LOGIN THE TURN'S PREVIOUS JOB LEFT IN THE BOX, before anything of
+	// this job's is written there; a kept box holds none ([Local.KeepBox]).
+	if holder, holds := box.(loginHolder); reused && holds && req.given.SignInID == NoSignIn {
+		if err = holder.DropLogin(ctx); err != nil {
+			c.abandon(ctx, m, req, fence, box.ID())
+			return LaunchResult{}, fmt.Errorf("sandbox: taking the last job's login out of the run's box: %w", err)
+		}
 	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
