@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -22,7 +24,8 @@ import (
 // configuration, by every leaf of its entry measured to cut it off or join it
 // (off, its tools filtered, SSE, OAuth, a sub-second connect timeout, a CA
 // path, a client certificate, an entry Hermes skips as suspicious or for its
-// cost table, a header beside the one header a row's run may send); and it
+// cost table, a header beside the one header a row's run may send), a leaf whose
+// own function a case took out of the stand-in left unasked; and it
 // records NO_PROXY and no_proxy as Hermes's env load leaves them, the managed
 // .env last, in $HOME/observed.noproxy, and the chat platforms its gateway
 // would connect in $HOME/observed.platforms.
@@ -43,8 +46,9 @@ def servers_code():
             module = importlib.import_module(place)
         except Exception:
             continue
-        if hasattr(module, "_suspicious_mcp_issues"):
-            return module._malformed_cost_table, module._suspicious_mcp_issues
+        costs, issues = (getattr(module, n, None) for n in ("_malformed_cost_table", "_suspicious_mcp_issues"))
+        if costs or issues:
+            return costs or (lambda *_: None), issues or (lambda *_: [])
     return lambda *_: None, lambda *_: []
 _malformed_cost_table, _suspicious_mcp_issues = servers_code()
 e = (load_config().get("mcp_servers") or {}).get("crewlet") or {}
@@ -669,6 +673,16 @@ func TestTheGatewayOfARunsOwnHermesHomeConnectsNoChatPlatform(t *testing.T) {
 	}
 }
 
+// boxStandIn is the source of module of the stand-in in bin.
+func boxStandIn(t *testing.T, bin, module string) string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join(bin, "py", module))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(src)
+}
+
 // hermesGuarded runs a run with the bridge in box, and returns its result, its
 // error stream and its session record.
 func hermesGuarded(t *testing.T, runner *executor.Runner, box sandbox.Sandbox) (sandbox.Result, string, string) {
@@ -738,6 +752,9 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		"the servers' code in no place": {moved: gone("tools/mcp_tool_config.py"),
 			said: []string{skips + "ImportError: Hermes Agent keeps _load_mcp_config, _suspicious_mcp_issues, _malformed_cost_table in none of",
 				"whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked (ImportError: "}},
+		"one of the servers' functions gone": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "tools/mcp_tool_config.py", "_malformed_cost_table")
+		}, said: []string{skips + "ImportError: Hermes Agent keeps _malformed_cost_table in none of"}},
 		"and a toolset that hides the bridge": {moved: gone("tools/mcp_tool_config.py"),
 			plant:   map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["crewlet"]}}`},
 			said:    []string{skips + "ImportError: "},
@@ -760,6 +777,20 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		"a function of the gateway's renamed": {moved: func(t *testing.T, bin string) {
 			executor.HermesRenamed(t, bin, "hermes_cli/gateway_runtime.py", "attachable")
 		}, said: []string{"has no hermes_cli.gateway_runtime.attachable"}},
+		"a call to the gateway renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "gateway/session_controls.py", "HANDLERS = {'session.resume': 'resume', 'session.nudge': 'steer'}\n")
+		}, said: []string{"a message sent during the run waits for its review, since this Hermes Agent has no 'session.steer' in gateway"}},
+		"a hook renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesModule(t, bin, "hermes_cli/plugins.py", strings.Replace(boxStandIn(t, bin, "hermes_cli/plugins.py"),
+				"transform_tool_result", "rewrite_tool_result", 1))
+		}, said: []string{"a repository cloned during the run is not handed its instructions and skills, since this Hermes Agent " +
+			"has no 'transform_tool_result' in hermes_cli.plugins"}},
+		"a method of the gateway's client renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/gateway_client.py", "rpc")
+		}, said: []string{"has no hermes_cli.gateway_client.GatewayClient.rpc"}},
+		"a method of a class that inherits, nowhere": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/plugins_context.py", "register_hook")
+		}, said: []string{"has no hermes_cli.plugins_context.PluginContext.register_hook"}},
 		"a logger gone": {moved: gone("agent/stream_diag.py"),
 			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
 	} {
@@ -782,6 +813,40 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// hermesScopeProbe reads the box's own files (argv[1] the carry script, argv[2]
+// the stand-in's modules) with the machine's one failing, and prints the managed
+// scope left behind.
+const hermesScopeProbe = `import importlib.util, os, sys
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("carry", sys.argv[1])
+carry = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(carry)
+from hermes_cli import managed_scope
+def fails():
+    raise OSError("unread")
+managed_scope.load_managed_config = fails
+os.environ["HERMES_MANAGED_DIR"] = "/the/run"
+try:
+    carry.box_layers()
+except OSError:
+    print(os.environ.get("HERMES_MANAGED_DIR"))
+`
+
+// A READ OF THE BOX'S OWN FILES THAT FAILS LEAVES THE RUN'S MANAGED SCOPE IN PLACE:
+// it is taken off to read the machine's, and every later part of the guard asks
+// Hermes under it.
+//
+// Mutation: put it back only once the machine's file was read.
+func TestAFailedReadOfTheBoxLeavesTheHermesRunsScope(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
+	bin := executor.HermesStandIn(t, t.TempDir())
+	out, err := exec.Command(python, "-I", "-B", "-c", hermesScopeProbe, "hermes_carry.py", filepath.Join(bin, "py")).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "/the/run" {
+		t.Errorf("the scope left behind is %q (%v), want the run's", out, err)
 	}
 }
 
@@ -847,6 +912,37 @@ func hermesConfigIn(t *testing.T, box sandbox.Sandbox, linked bool, config strin
 		return executor.PathsFor(box).HermesRunHome() + "/config.yaml (a copy of " + at + ")"
 	}
 	return at
+}
+
+// A HOME'S CONFIG.YAML THAT DOES NOT READ REFUSES THE RUN AS IT STANDS:
+// nothing adds the plugin's name to that file until it reads, and the person's file
+// keeps its bytes; once it is mended the next run starts.
+//
+// Mutation: add the name before the file is known to read; name the copy without
+// its source.
+func TestAHermesRunLeavesAConfigThatDoesNotReadAsItIs(t *testing.T) {
+	t.Parallel()
+	const broken = `{"model": "home-model", "plugins": {"enabled": ["other-plugin"]`
+	for _, linked := range []bool{false, true} {
+		runner, box := hermesGuardBox(t)
+		file := hermesConfigIn(t, box, linked, broken)
+		res, _, _ := hermesGuarded(t, runner, box)
+		if want := file + " does not read as YAML at line "; res.Success || !strings.Contains(res.Error, want) {
+			t.Errorf("linked %v: the run ended %v: %s\nwant it refused for %q", linked, res.Success, res.Error, want)
+		}
+		if now := boxFileIfAny(box.Home() + "/.hermes/config.yaml"); now != broken {
+			t.Errorf("linked %v: the home's configuration became %s", linked, now)
+		}
+		if linked {
+			if now := boxFile(t, box, executor.PathsFor(box).HermesRunHome()+"/config.yaml"); now != broken {
+				t.Errorf("the run's copy became %s", now)
+			}
+		}
+		plant(t, box, map[string]string{".hermes/config.yaml": broken + "}}"})
+		if res, _, _ := hermesGuarded(t, runner, box); !res.Success {
+			t.Errorf("linked %v: with the file mended the run failed: %s", linked, res.Error)
+		}
+	}
 }
 
 // A HERMES RUN'S OWN ROUTES STAY DIRECT PAST A HOME'S NO_PROXY. Hermes Agent

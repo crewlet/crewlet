@@ -121,8 +121,10 @@ func TestARunHandedSearchedSessionsItCannotTakeInIsRefused(t *testing.T) {
 // WHAT A LAUNCH COULD NOT CHECK OF ITS BOX IS LOGGED WITH ITS HARNESS'S RELEASE:
 // a run that succeeds shows its error stream to nobody. One that checked all of it
 // logs nothing, and a line after the release is the harness's, not the script's.
+// A collection that fails and is made again says it once.
 //
-// Mutation: log nothing, leave the release out, or read the line after it.
+// Mutation: log nothing, leave the release out, read the line after it, or log
+// before the reads a collection can fail in.
 func TestWhatALaunchCouldNotCheckIsLoggedWithItsRelease(t *testing.T) {
 	for record, want := range map[string]string{
 		"id s\ncontinued no\nwhy \nunchecked the guard was not made\nrelease 0.23.6\n": `detail="the guard was not made"`,
@@ -139,12 +141,22 @@ func TestWhatALaunchCouldNotCheckIsLoggedWithItsRelease(t *testing.T) {
 		b.Put(p.Result(), `{"type":"result","subtype":"success","is_error":false,"result":"done"}`)
 		b.Put(p.ExitCode(), "0")
 		b.Put(p.SessionRecord(), record)
+		b.ReadErr = func(path string) error {
+			if path == p.Findings() {
+				return errors.New("the box went away")
+			}
+			return nil
+		}
+		if _, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil)); err == nil {
+			t.Fatal("a collection whose report could not be read did not fail")
+		}
+		b.ReadErr = nil
 		if _, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil)); err != nil {
 			t.Fatal(err)
 		}
 		got := logs.String()
 		if strings.Contains(got, "harness_launch_unchecked") != (want != "") || !strings.Contains(got, want) ||
-			want != "" && !strings.Contains(got, "release=0.23.6") {
+			strings.Count(got, "harness_launch_unchecked") > 1 || want != "" && !strings.Contains(got, "release=0.23.6") {
 			t.Errorf("the record %q logged %q, want %q and its release", record, got, want)
 		}
 	}

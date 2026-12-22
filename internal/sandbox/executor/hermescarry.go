@@ -37,8 +37,9 @@ var hermesCarryScript []byte
 
 // hermesArchiveFormat is the layout a Hermes run packs its session in
 // ([hermesArchiveMember]). A change to what is packed is a new format, which a
-// box of this build refuses rather than reads.
-const hermesArchiveFormat = 1
+// box of this build refuses rather than reads. In format 1 the scrub had taken
+// out the name of every state_meta row, so nothing restored from one continues.
+const hermesArchiveFormat = 2
 
 // hermesArchiveMember is the one member of a Hermes archive.
 const hermesArchiveMember = "session.jsonl"
