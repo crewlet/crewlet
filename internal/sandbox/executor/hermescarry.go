@@ -335,9 +335,8 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // it, through Hermes's own loader, and its .env stating NO_PROXY and no_proxy
 // with hosts ([directHosts]), which Hermes loads last; what a save dropped of the
 // home's own is stated again, and said ([Paths.HermesLastWord]). The run ends before
-// Hermes starts where the overlay cannot be installed, or where the box runs
-// one of its servers otherwise than written (the carry script's `servers`),
-// naming what declares it. On guarded, Crewlet's own servers, a switch off, a
+// Hermes starts where the overlay cannot be installed, or where Hermes would not
+// run its servers as written (the carry script's `servers`), saying why. On guarded, Crewlet's own servers, a switch off, a
 // tool filter or a header is left to [hermesGuard]. An answer the check cannot
 // read refuses nothing, and is said ([hermesUnchecked]). Why: code-sandbox.md, "The box's Hermes must run the
 // run's servers as the overlay writes them".
@@ -347,7 +346,7 @@ func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) 
 	return fmt.Sprintf("ho=$(hcarry overlay %[1]s %[2]s %[3]s %[7]s); case \"$ho\" in 'crewlet-carry ok') ;; 'crewlet-carry unasked') %[5]s;;\n"+
 		"'crewlet-carry short '?*) unchecked \"${ho#crewlet-carry short }\";;\n"+
 		"*) echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1;; esac\n"+
-		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry taken '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry taken }\" >&2; exit 1;; %[6]s esac\n"+
+		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry refused '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry refused }\" >&2; exit 1;; %[6]s esac\n"+
 		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)), hermesPlatformsUnasked,
 		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"),
 		q(paths.HermesLastWord()))
