@@ -212,7 +212,8 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	// EVERY REFUSAL BEFORE THE RUN WRITES ITS OWN, a home configuration that
 	// does not read and the guard's included: the launch then puts the home's
 	// configuration back ([Runner.putBackUnstarted]), leaving the box as it
-	// found it, less an earlier run's leftovers ([codexHomeConfig]).
+	// found it, less an earlier run's leftovers ([codexHomeConfig]) and with
+	// what Codex itself keeps in a home it is started in ([codexGuardCommand]).
 	if n := len(paths.CodexSocket()); n > maxCodexSocketPath {
 		return "", fmt.Errorf("executor: a Codex run's socket, %s, is %d bytes, past the %d a unix socket's "+
 			"path holds; a local box's home is under providers.sandbox.local.state_dir, which needs a "+

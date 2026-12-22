@@ -45,6 +45,7 @@ var oneShots = map[string]oneShot{
 	"opencode-nested":   {run: runOpenCodeNested, config: true},
 	"codex-renew":       {run: runCodexRenew, config: true},
 	"codex-resume":      {run: runCodexResume, config: true},
+	"codex-remember":    {run: runCodexRemember, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
 	"codex-settle":      {run: runCodexSettle},
 	"codex-sign-in":     {run: runCodexSignIn, config: true},

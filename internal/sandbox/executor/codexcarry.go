@@ -319,6 +319,11 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	// passed over.
 	line(`  pf=$rf; %s`, codexMemberOf())
 	line(`  if [ -n "$pm" ]; then pm=%s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && mv -f "$rf" "$pm" && { ln -s "$pm" "$rf" || :; rf=$pm; }; } 2> /dev/null; fi; fi`, q(paths.CodexSessions()))
+	// SO DOES EACH PATH A LAUNCH HAD CODEX READ THE THREAD AT for the seat's
+	// memory ([codexRememberedPlaced]), which its database names for good: linked
+	// to the file itself, whatever place it was linked to before.
+	line(`  [ -z "$rf" ] || cat %[1]s/%[2]s 2> /dev/null | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :; fi;; esac; done`,
+		q(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead)
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
 	// first turn recorded, whatever config.toml or thread/resume now says

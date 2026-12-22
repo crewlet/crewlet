@@ -364,13 +364,14 @@ func HarnessRemoveOpID(asked time.Time, ask string, by iam.Actor, handle, harnes
 }
 
 // RemoveHarnessFile removes one of a seat's harness files, and every entry of
-// the set's indexes that names it. A file the set does not hold is
-// [ErrNotFound].
+// the set's indexes that names it; and, in the one record, every file of the
+// directory with, "" for none: those that mean nothing without it. A file the
+// set does not hold is [ErrNotFound].
 func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call,
-	handle, harness, path string) (HarnessResult, error) {
+	handle, harness, path, with string) (HarnessResult, error) {
 
 	return w.writeHarness(ctx, c, handle, harness, harnessWrite{op: OpHarnessRemove,
-		plan: func(p *harnessPlanner) error { return p.removeFile(path) }})
+		plan: func(p *harnessPlanner) error { return p.removeFile(path, with) }})
 }
 
 // RemoveHarnessEntry removes one entry of a seat's harness file, as the
@@ -1668,10 +1669,11 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 }
 
 // removeFile plans one file's removal, or a skill directory's: every file
-// under it, in the one record ([executorkeep.SkillDir]). A file of a skill
+// under it, in the one record ([executorkeep.SkillDir]), and with a file every
+// file of the directory with, "" for none. A file of a skill
 // alone is refused ([PartOfSkillError]). It meets no pins: a delete never
 // crowds a record, so no index is left as stored ([harnessPlanner.pins]).
-func (p *harnessPlanner) removeFile(path string) error {
+func (p *harnessPlanner) removeFile(path, with string) error {
 	f := p.stored(path)
 	if f == nil {
 		skill := p.storedSkill(path + "/" + executorkeep.SkillFile)
@@ -1692,6 +1694,12 @@ func (p *harnessPlanner) removeFile(path string) error {
 	}
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
+	for _, g := range p.snap.set.Files {
+		if name, in := strings.CutPrefix(g.Path, with+"/"); with != "" && in && !strings.Contains(name, "/") && g.Path != path {
+			p.removes = append(p.removes, g.Path)
+			p.goneMark(g.Path)
+		}
+	}
 	return nil
 }
 
@@ -1814,8 +1822,8 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 
 // bound leaves out each planned file the set's bounds have no room for once
 // every removal has freed its own ([executorkeep.LeftOverSet]), filling with
-// the change's files its harness loads first, then those it only keeps
-// ([executorkeep.FileChange]'s Unloaded), each in path order. A file the set
+// the change's stores first, then the files its harness loads, then those it
+// only keeps ([executorkeep.FileRank]), each in path order. A file the set
 // has no room for takes the room of the stored files its harness never loads,
 // oldest written first, each removed and named ([executorkeep.LeftEvicted]),
 // where that makes room: a set ages as the harness's own home does, its oldest
@@ -1854,13 +1862,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	})
 	ranked := slices.Clone(p.puts)
 	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
-		switch {
-		case a.unloaded == b.unloaded:
-			return 0
-		case b.unloaded:
-			return -1
-		}
-		return 1
+		return executorkeep.FileRank(a.store != nil, a.unloaded) - executorkeep.FileRank(b.store != nil, b.unloaded)
 	})
 	// over reports whether a file of cost and n keyed entries is past the
 	// set's bounds once the first evicted of evictable have gone: a store's
