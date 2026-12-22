@@ -63,6 +63,10 @@ func (p Paths) memorySetupCopy() string { return p.WorkDir() + "/harness-memory-
 // memorySetupRead is where a clear stages its read of a box's setup files.
 func (p Paths) memorySetupRead() string { return p.WorkDir() + "/harness-memory-setup-read" }
 
+// memoryStoreRead is where a take copies a store it could not open where it
+// lies ([storeTake.reachable]).
+func (p Paths) memoryStoreRead() string { return p.WorkDir() + "/harness-memory-store" }
+
 // memoryLaunch is a box's record of its launch's restore.
 type memoryLaunch struct {
 	Harness string `json:"harness"`
@@ -1071,7 +1075,7 @@ type priorMemory struct {
 // the box's record of the last ([Runner.priorPlaces]): that record, and what
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
-	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(),
+	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
 		p.memoryAnnounced()}
 }
 
