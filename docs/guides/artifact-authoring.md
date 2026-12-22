@@ -144,8 +144,9 @@ pin. Never include the runtime yourself; the engine serves it from
 `window.crewlet`. See the [runtime reference](../reference/artifact-runtime.md).
 
 Every page and design runs on it, whatever it declares, so an engine that
-doesn't hold the contract refuses to publish one, storing nothing, and refuses to
-open one already published until it does. The refusal says whether the engine was
+doesn't hold the contract refuses to publish one, or to restore a version pinned
+to it, storing nothing, and refuses to open one already published until it does.
+The refusal says whether the engine was
 [built without the runtime](../getting-started/installation.md) or is older than
 the page. Docs, decks, sheets and dashboards need no runtime and are published
 and opened all the same.

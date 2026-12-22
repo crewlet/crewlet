@@ -348,7 +348,7 @@ told to stop and report. A file the object store has no room for is refused
 the same call is refused until an operator makes room. A page or a design on an
 engine that doesn't hold its
 [runtime](../reference/artifact-runtime.md#versions-of-the-contract) is refused
-`unavailable`, at its publish and its render alike. A version outside its
+`unavailable`, at its publish, its restore and its render alike. A version outside its
 policy or its format is refused with every finding at once, the first 20 listed
 and the rest counted, and a closed format's refusal points at
 `get_artifact_format`. Any write tool (an artifact's or another) that answers a

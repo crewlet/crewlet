@@ -1,6 +1,7 @@
 package artifactupload_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -233,7 +234,8 @@ func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 
 // NO PAGE IS PUBLISHED WHOSE RUNTIME THIS ENGINE DOES NOT HOLD, one declaring
 // nothing included: it would be stored and never shown. The refusal is the
-// deployment's (ErrRuntimeMissing), stores nothing, and leaves a document
+// deployment's (ErrRuntimeMissing), comes before any finding of the linter's,
+// which no rewrite would clear here, stores nothing, and leaves a document
 // publishing. Every tree an engine built without its runtime embeds: no
 // directory of a contract, the .gitignore alone, and an older contract, which is
 // committed and which `latest` must never pin in silence.
@@ -247,6 +249,9 @@ func TestAnEngineWithoutThePageRuntimeRefusesEveryPage(t *testing.T) {
 		h := newHarness(t, options{runtimes: tree})
 		for what, change := range map[string]func(*artifactupload.CreateRequest){
 			"a page declaring nothing": func(*artifactupload.CreateRequest) {},
+			"a page the linter refuses too": func(r *artifactupload.CreateRequest) {
+				r.Files[0].Inline = []byte(`<script src="https://evil.example/x.js"></script>`)
+			},
 			"a page declaring db": func(r *artifactupload.CreateRequest) {
 				r.Capabilities = []artifacts.Capability{artifacts.CapabilityDB}
 			},
@@ -286,6 +291,122 @@ func TestAnEngineWithoutThePageRuntimeRefusesEveryPage(t *testing.T) {
 		if err != nil || doc.Number != 1 {
 			t.Errorf("%s: a doc, which runs no runtime, answered version %d, %v", name, doc.Number, err)
 		}
+	}
+}
+
+// behindReads is a node whose copy holds no version yet.
+type behindReads struct{ artifactupload.Reads }
+
+func (behindReads) Version(context.Context, artifacts.ID, int) (artifactsdomain.Version, error) {
+	return artifactsdomain.Version{}, artifactsdomain.ErrNotFound
+}
+
+// A RESTORE MAKES A NEW HEAD, so it is held to the runtime as a publish is, by
+// the restored version's contract, and the head stays where it was. A document
+// restores all the same. What the domain alone can answer is still its own: a
+// version not kept, a head that moved, and the retry of a restore that landed.
+//
+// Mutations, red: ask only of a contract the request names; ask of the head's
+// contract; ask before the base is known to be the head; refuse a version this
+// node's copy lacks without asking the domain.
+func TestARestoreIsHeldToTheRestoredVersionsRuntime(t *testing.T) {
+	t.Parallel()
+	const own, newer, older = artifacts.RuntimeContract, "999.0.0", "0.9.0"
+	contracts := func(held ...string) fstest.MapFS {
+		tree := fstest.MapFS{}
+		for _, c := range held {
+			tree[c+"/runtime.js"] = &fstest.MapFile{Data: []byte("//")}
+		}
+		return tree
+	}
+	h := newHarness(t, options{runtimes: contracts(own, newer, older)})
+	node := func(held ...string) *artifactupload.Service {
+		t.Helper()
+		deps := h.deps
+		var err error
+		if deps.Runtimes, err = artifactupload.ReleasesIn(contracts(held...)); err != nil {
+			t.Fatal(err)
+		}
+		svc, err := artifactupload.New(deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	// Versions 1 to 4 pin the engine's own contract, a newer, an older and its
+	// own again, which is the head's.
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	for i, contract := range []string{newer, older, own} {
+		if _, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("next")), artifactupload.PublishRequest{
+			Artifact: id, Base: i + 1, Mode: manifest.ModePatch, Contract: contract,
+			Files: []artifactupload.FileSpec{{Path: "a.txt", Inline: []byte(contract)}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func(svc *artifactupload.Service, key string, base, from int) (artifactsdomain.Published, error) {
+		got, _, err := svc.Publish(t.Context(), h.person("ada", key),
+			artifactupload.PublishRequest{Artifact: id, Base: base, RestoreFrom: from})
+		return got, err
+	}
+	h.judged.take()
+	for what, c := range map[string]struct {
+		node *artifactupload.Service
+		from int
+		says string
+	}{
+		"an unbuilt engine":                      {node(), 1, "built without the page runtime"},
+		"an unbuilt engine holding an older one": {node(older), 1, "built without the page runtime"},
+		"a node older than the version":          {node(own, older), 2, "upgrades this node"},
+		"a contract no longer carried":           {node(own, newer), 3, "does not carry it"},
+	} {
+		_, err := restore(c.node, h.opKey("refused"), 4, c.from)
+		if !errors.Is(err, artifactupload.ErrRuntimeMissing) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: restoring version %d answered %v, want one that says %q", what, c.from, err, c.says)
+		}
+		if got := h.judged.take(); !slices.Equal(got, []judgedEvent{{objectives.PublishSuccess, false}}) {
+			t.Errorf("%s: the refused restore was judged %+v", what, got)
+		}
+	}
+	unbuilt := node()
+	if _, err := restore(unbuilt, h.opKey("gone"), 4, 77); !errors.Is(err, artifactsdomain.ErrNotFound) {
+		t.Errorf("a version not kept answered %v", err)
+	}
+	var moved *artifactsdomain.VersionMoved
+	if _, err := restore(unbuilt, h.opKey("moved"), 3, 1); !errors.As(err, &moved) || moved.Head.HeadNumber != 4 {
+		t.Errorf("a restore based on version 3 answered %v, want the head at 4", err)
+	}
+	if got, err := restore(node(older), h.opKey("held"), 4, 3); err != nil || h.version(id, got.Number).Contract != older {
+		t.Errorf("restoring a version whose contract the engine holds answered version %d, %v", got.Number, err)
+	}
+	deps := h.deps
+	deps.Reads = behindReads{deps.Reads}
+	behind, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restore(behind, h.opKey("behind"), 5, 1); err != nil {
+		t.Errorf("a version the domain keeps and this node's copy lacks answered %v", err)
+	}
+	key := h.opKey("landed")
+	landed, err := restore(h.svc, key, 6, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := restore(unbuilt, key, 6, 1); err != nil || again.Number != landed.Number {
+		t.Errorf("the retry of the restore that landed version %d answered %d, %v", landed.Number, again.Number, err)
+	}
+
+	doc, _, err := unbuilt.Create(t.Context(), h.person("ada", h.opKey("doc")), artifactupload.CreateRequest{
+		Kind: artifacts.KindDoc, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "a.md",
+		Files: []artifactupload.FileSpec{{Path: "a.md", Inline: []byte("# Notes on the plan")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = unbuilt.Publish(t.Context(), h.person("ada", h.opKey("restore doc")),
+		artifactupload.PublishRequest{Artifact: doc.Artifact, Base: 1, RestoreFrom: 1}); err != nil {
+		t.Errorf("restoring a doc, which runs no runtime, answered %v", err)
 	}
 }
 
