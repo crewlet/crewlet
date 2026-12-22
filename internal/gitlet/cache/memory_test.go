@@ -27,7 +27,6 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A BITMAP THE NODE'S MEMORY CANNOT HOLD IS REPLACED BY AN INDEX WITHOUT ONE.
@@ -1459,8 +1458,11 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 	// MORE CORES THAN THE MEMORY BACKS: as many read slots as it holds beside
 	// their transfers and the floor, and their transfers.
 	slots := defaultReads(t, false, 64, 8<<30)
-	says(fmt.Sprintf("with 64 cores and 8 GiB, without seats, it runs %d read slots and %s, not 64 and %d.",
-		slots, words.Count(lanesOf(t, slots, 8<<30, gitletKeeps(false, slots)), "transfer", "transfers"), gitproc.TransfersPerProcess*64))
+	if got := lanesOf(t, slots, 8<<30, gitletKeeps(false, slots)); got != 1 {
+		t.Errorf("64 cores on 8 GiB run %d transfers, not one: expect here what the reference says of them", got)
+	}
+	says(fmt.Sprintf("with 64 cores and 8 GiB, without seats, it runs %d read slots and 1 transfer, not 64 and %d.",
+		slots, gitproc.TransfersPerProcess*64))
 
 	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
 	// of 12 GiB on four and its boxes the rest (nodebudget's order of keeping).
