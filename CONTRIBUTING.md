@@ -1948,12 +1948,13 @@ the full process is in [RELEASING.md](RELEASING.md).
 `main` has a signed image too, `ghcr.io/crewlet/crewlet:main`, rebuilt on
 every push to `main`, the only tag it pushes
 ([RELEASING.md](RELEASING.md#images-from-main)). Its binary reports
-`main-<the first 12 hex digits of the commit>`. A newer push cancels the run
-before it, so only the newest of close pushes is built, and a commit that starts
-no push run is never built: Dependabot's bumps, merged with `GITHUB_TOKEN`,
-start none, so `main` stays on the last pushed commit's image until the next
-push. That image is **not a release**: no Release, no notes, nothing owed below;
-a deployment that runs `main` has opted out of the compatibility a tag promises.
+`main-<the first 12 hex digits of the commit>`. One build runs at a time and
+finishes, and only the newest push waits behind it, so not every commit of close
+pushes is built. A commit that starts no push run is never built: Dependabot's
+bumps, merged with `GITHUB_TOKEN`, start none, so `main` stays on the last pushed
+commit's image until the next push. That image is **not a release**: no Release,
+no notes, nothing owed below; a deployment that runs `main` has opted out of the
+compatibility a tag promises.
 
 ### Nothing is released until a tag ships it
 

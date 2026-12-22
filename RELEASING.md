@@ -292,8 +292,10 @@ It is ONE tag, and it moves:
 - **Every push to `main` rebuilds it** from the push's head commit and moves
   `main` to that build. Nothing else is pushed: no tag per commit, never
   `latest`, never a release's tag.
-- **A newer push cancels the run before it.** All runs share one concurrency
-  group with `cancel-in-progress`, so only the newest of close pushes is built.
+- **One run at a time, and it finishes.** All runs share one concurrency group
+  without `cancel-in-progress`: a newer push waits for the run in progress and
+  replaces one already waiting, so `main` keeps moving however close the pushes
+  come, and the newest of them is built next.
 - **The docs site follows it.** `docs-publish.yml` runs after each image and asks
   the site to rebuild when `/engine/next/` would change, so a docs change is live
   after its image, not after its merge. While the image is red (a scan finding,
@@ -304,8 +306,8 @@ It is ONE tag, and it moves:
   `main` keeps the last pushed commit's image until the next push.
 - **Re-run only the newest run.** A re-run builds the commit it ran on and
   moves `main` to it, so re-running an older one moves `main` backwards until
-  the next push, and it joins the concurrency group, cancelling a newer run in
-  flight.
+  the next push, and it joins the concurrency group, replacing a newer run that
+  waits there.
 
 ### What the binary reports
 
@@ -343,7 +345,7 @@ As a release's image is, from one build, in five steps:
 `main` moves only to an image that passed the scan and is signed, so a failed
 or cancelled run leaves `main` where it was and its own untagged image for a
 later cleanup. A failed run is red on `main`'s commit; a cancelled one was
-superseded by a newer push.
+waiting when a newer push replaced it.
 
 ### Verifying the image of main
 
@@ -487,9 +489,11 @@ doing the thing, or does more), so read the file when you touch it:
   a merge started. Its `if:` checks only the repository's name, which keeps a
   fork's `main` from running a job that holds the fork's token and could
   only fail.
-- **Its runs keep ONE concurrency group with `cancel-in-progress`.** Key the
+- **Its runs keep ONE concurrency group, without `cancel-in-progress`.** Key the
   group per run or commit and two runs push side by side, the older able
-  to land last and move `main` backwards. Every run stays green.
+  to land last and move `main` backwards. Cancel the run in progress and pushes
+  closer together than a build takes leave `main` on an old image. Nothing turns
+  red either way.
 - **The image scan's settings are written four times, uncompared**: in
   `main-image.yml`'s scan job, `release.yml`'s scan job and both scan steps of
   `release-check.yml` (and `crewlet-operator` writes them again for its copy of the
