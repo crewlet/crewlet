@@ -10097,7 +10097,9 @@ The routes whatever runs the engine calls with the operate grant, Tier A's [`ope
 
 ### `POST /backup`
 
-Copies this node's durable state into `?dir=`, a directory **on the engine's host**: both store files, every JetStream stream and coordination bucket, and every object holding a company file that a live row of the store copy names or that a record a restore replays from the copy names.
+Copies this node's durable state into a directory **on the engine's host**: both store files, every JetStream stream and coordination bucket, and every object holding a company file that a live row of the store copy names or that a record a restore replays from the copy names.
+
+`?dir=` names it, an absolute path. Left out, the copy joins the node's [scheduled backups](../guides/backup.md#every-data-node-backs-itself-up), kept and removed as they are; a node with no schedule then answers `400 no_destination`. An empty `?dir=` is refused the same way, so a script's unset variable never chooses for you.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
@@ -10106,6 +10108,7 @@ curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
 
 ```json
 {
+  "dir": "/var/backups/crewlet/2026-08-30T18-00",
   "taken_at": "2026-08-30T18:00:00Z",
   "finished_at": "2026-08-30T18:00:01.412Z",
   "node_id": "node-0",
@@ -10127,7 +10130,7 @@ curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
 }
 ```
 
-The answer is the **manifest**, also written into the directory as `manifest.json`; its presence marks the backup complete. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
+The answer is the directory (`dir`) and the **manifest**, also written there as `manifest.json`; its presence marks the backup complete. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
 
 The route exists because the state is reachable only from inside the engine: the store is locked to the engine's process (the driver refuses a second process on a database file) and the embedded broker binds no socket. `crewlet backup` is a client of this route.
 
