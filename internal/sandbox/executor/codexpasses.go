@@ -71,6 +71,9 @@ func (p Paths) CodexMemories() string { return p.WorkDir() + "/codex-memories.js
 // CodexMemoryTurns is where the script says when each turn began.
 func (p Paths) CodexMemoryTurns() string { return p.WorkDir() + "/codex-memory-turns" }
 
+// codexMemorySeen is where the wait says what it knew nothing of ([codexSeen]).
+func (p Paths) codexMemorySeen() string { return p.WorkDir() + "/codex-memory-seen.json" }
+
 // codexMemoriesConfig writes [Paths.CodexMemories], nothing without a wait.
 func codexMemoriesConfig(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
@@ -78,11 +81,11 @@ func codexMemoriesConfig(paths Paths, wait codexMemoryWait) string {
 	}
 	raw, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(), "log": paths.CodexServerLog(),
 		"home": paths.CodexHome(), "dirs": codexMemoryDirs, "stores": codexMemoryStores,
-		"turns": paths.CodexMemoryTurns(), "bound_seconds": waitSeconds(wait.bound),
+		"turns": paths.CodexMemoryTurns(), "seen": paths.codexMemorySeen(), "bound_seconds": waitSeconds(wait.bound),
 		"settle_seconds": waitSeconds(wait.settle),
 		"quiet_seconds":  waitSeconds(wait.quiet)}) // strings and ints cannot fail to encode
-	return fmt.Sprintf("rm -f %s; printf '%%s\\n' %s > %s\n", shellword.Quote(paths.CodexMemoryTurns()),
-		shellword.Quote(string(raw)), shellword.Quote(paths.CodexMemories()))
+	return fmt.Sprintf("rm -f %s %s; printf '%%s\\n' %s > %s\n", shellword.Quote(paths.CodexMemoryTurns()),
+		shellword.Quote(paths.codexMemorySeen()), shellword.Quote(string(raw)), shellword.Quote(paths.CodexMemories()))
 }
 
 // codexMemoriesWait is the note helper's wait on that file, naming the run's

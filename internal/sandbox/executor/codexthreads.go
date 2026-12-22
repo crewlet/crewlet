@@ -283,6 +283,30 @@ type codexAnswered struct {
 	Whole         bool     `json:"whole"`
 }
 
+// codexSeen is what a run's wait for Codex's memory found and knew nothing of
+// ([codexMemoriesWait]), in words, "" for nothing: why its spend is marked.
+func codexSeen(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
+	raw, err := readIfAny(ctx, box, paths, paths.codexMemorySeen())
+	if err != nil {
+		return "", err
+	}
+	var seen struct {
+		Store string `json:"store"`
+		State string `json:"state"`
+	}
+	_ = json.Unmarshal(raw, &seen) // what a run left there that is no report says nothing
+	const cannot = "so the end of codex's memory work could not be told, and the run's spend is marked"
+	switch {
+	case seen.Store != "":
+		return fmt.Sprintf("codex's home holds a memory database this build does not know, %q, %s",
+			firstLine(seen.Store, transcriptDetailLimit), cannot), nil
+	case seen.State != "":
+		return fmt.Sprintf("codex says a job of its memory is in a state this build does not know, %q, %s",
+			firstLine(seen.State, transcriptDetailLimit), cannot), nil
+	}
+	return "", nil
+}
+
 // codexThreadsKept is [memoryThreads.Kept] for Codex. Whole is kept. SO IS ONE
 // WHOSE EVERY THREAD CODEX REFUSED FROM A FILE OF ITS OWN, where it then
 // answered for the run's own: it has the request, so each refusal was that
@@ -321,6 +345,13 @@ func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, han
 	if handed.Unread > 0 {
 		lost = append(lost, fmt.Sprintf("the seat's stored database names %d more in a form this build does not read",
 			handed.Unread))
+	}
+	seen, err := codexSeen(ctx, box, paths)
+	if err != nil {
+		return "", err
+	}
+	if seen != "" {
+		lost = append(lost, seen)
 	}
 	return strings.Join(lost, "; "), nil
 }

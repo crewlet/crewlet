@@ -14,7 +14,8 @@ var codexMemoryDirs = []string{"memories", codexMemoryDir}
 const codexMemoryDir = "memories_v2"
 
 // codexMemoryStores are the databases Codex keeps the jobs of each in, beside its
-// own state.
+// own state. A NEW ONE IS ADDED AND NONE IS TAKEN OUT: a home keeps the file its
+// Codex used before, and every run there is marked for one missing here.
 var codexMemoryStores = []string{"memories_1.sqlite", codexMemoryDatabase}
 
 // codexBaselineFile is the stored path of the file naming the baseline of the

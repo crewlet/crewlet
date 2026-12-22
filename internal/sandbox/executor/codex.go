@@ -789,7 +789,8 @@ func (Codex) artifactFiles(p Paths) []string {
 		// thread: until then a take of a continued session reads none, never
 		// the earlier run's start ([codexRunFrom]).
 		p.CodexRunStart(), p.CodexRunStart() + ".next",
-		p.CodexMemories(), p.CodexMemoryTurns(), p.CodexMemoryTurns() + ".said"}
+		p.CodexMemories(), p.CodexMemoryTurns(), p.CodexMemoryTurns() + ".said",
+		p.codexMemorySeen()}
 }
 
 // artifactDirs is the directory a Codex run's launch leaves in its box. Never

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,8 +28,9 @@ import (
 // memoriesConfig is what -config names: the app-server's socket and its log;
 // Codex's home, its memory's directories there, oldest first, and each one's
 // database; the file the run's script says each turn's start in, a line each in
-// Unix seconds; and the bounds, in seconds, on the whole wait, on a job not yet
-// claimed, and on a log that says nothing.
+// Unix seconds; the file a wait writes what it knew nothing of into
+// ([memoriesSeen]); and the bounds, in seconds, on the whole wait, on a job
+// not yet claimed, and on a log that says nothing.
 type memoriesConfig struct {
 	Socket string   `json:"socket"`
 	Log    string   `json:"log"`
@@ -36,6 +38,7 @@ type memoriesConfig struct {
 	Dirs   []string `json:"dirs"`
 	Stores []string `json:"stores"`
 	Turns  string   `json:"turns"`
+	Seen   string   `json:"seen"`
 	Bound  int      `json:"bound_seconds"`
 	Settle int      `json:"settle_seconds"`
 	Quiet  int      `json:"quiet_seconds"`
@@ -50,10 +53,10 @@ func readMemoriesConfig(config string) (memoriesConfig, error) {
 	if err = json.Unmarshal(raw, &c); err != nil {
 		return memoriesConfig{}, fmt.Errorf("the memories config: %w", err)
 	}
-	if c.Socket == "" || c.Log == "" || c.Home == "" || len(c.Dirs) == 0 || len(c.Stores) == 0 || c.Turns == "" ||
+	if c.Socket == "" || c.Log == "" || c.Home == "" || len(c.Dirs) == 0 || len(c.Stores) == 0 || c.Turns == "" || c.Seen == "" ||
 		c.Bound <= 0 || c.Settle <= 0 || c.Quiet <= 0 {
 		return memoriesConfig{}, errors.New("the memories config names no socket, log, home, directory, database, " +
-			"file of turns or bound")
+			"file of turns, file of what it saw or bound")
 	}
 	return c, nil
 }
@@ -92,6 +95,11 @@ const (
 	memoryOver     = "done"
 	memoryJobTable = "jobs"
 )
+
+// memoryAtRest is the states of a job Codex is not at (state/src/runtime/memories.rs
+// at rust-v0.171.0). ANY OTHER IS TAKEN FOR ONE AT WORK, so a state a newer Codex
+// brings is waited out by its log and never told as done.
+var memoryAtRest = []string{memoryOver, "error", "pending"}
 
 // jobState is a job as its row states it.
 type jobState struct {
@@ -142,6 +150,32 @@ func readJobs(ctx context.Context, files storeFiles, stores []string, thread str
 		return nil, fmt.Errorf("no database of Codex's memory stands at %s", words.Or(stores))
 	}
 	return jobs, nil
+}
+
+// strangerStore is the name of a database of Codex's memory beside stores that is
+// none of them, "" where there is none: A NEWER CODEX RENUMBERS ITS OWN
+// (`memories_2.sqlite`), leaving the older, whose jobs then say nothing of its
+// work. Its backups lie in a directory of their own (`db-backups`).
+func strangerStore(stores []string) (string, error) {
+	beside, err := os.ReadDir(filepath.Dir(stores[0]))
+	if err != nil {
+		return "", fmt.Errorf("the databases beside %s: %w", stores[0], err)
+	}
+	for _, at := range beside {
+		name := at.Name()
+		if !at.IsDir() && strings.HasPrefix(name, "memories_") && strings.HasSuffix(name, ".sqlite") &&
+			!slices.ContainsFunc(stores, func(store string) bool { return filepath.Base(store) == name }) {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// memoriesSeen is what a wait found that this helper knows nothing of, for the
+// run's collection to name: a database, by its file's name, or a job's state.
+type memoriesSeen struct {
+	Store string `json:"store,omitempty"`
+	State string `json:"state,omitempty"`
 }
 
 // What codex-memories says on stdout, one word: the work is over; it cannot be
@@ -230,10 +264,36 @@ func codexMemories(ctx context.Context, c memoriesConfig, thread string, once bo
 			return "", err
 		}
 	}
+	var seen memoriesSeen
 	w.jobs = func(ctx context.Context) (map[memoryJob]jobState, error) {
-		return readJobs(ctx, osFiles{}, stores, thread, first)
+		jobs, err := readJobs(ctx, osFiles{}, stores, thread, first)
+		for _, state := range jobs {
+			if state.status != memoryAtWork && !slices.Contains(memoryAtRest, state.status) {
+				seen.State = state.status
+			}
+		}
+		return jobs, err
 	}
-	return w.wait(ctx, once)
+	said, err := w.wait(ctx, once)
+	// WHAT THE KNOWN DATABASES CALL OVER, or none of them there, says nothing of
+	// one this helper does not know, so neither does it.
+	if w.keeps && (said == memoriesDone || err != nil) {
+		name, unread := strangerStore(stores)
+		if unread != nil {
+			return "", errors.Join(err, unread)
+		}
+		if name != "" {
+			seen.Store, said, err = name, memoriesUnsure, nil
+		}
+	}
+	if said == memoriesDone {
+		seen = memoriesSeen{} // a state the job has left since
+	}
+	raw, _ := json.Marshal(seen) // strings cannot fail to encode
+	if unsaid := os.WriteFile(c.Seen, raw, 0o600); unsaid != nil {
+		return "", errors.Join(err, unsaid)
+	}
+	return said, err
 }
 
 // memoryWait is what a wait goes by: whether Codex keeps a memory in the run's
@@ -296,7 +356,7 @@ func (w memoryWait) wait(ctx context.Context, once bool) (string, error) {
 		clear(atWork)
 		since, written := w.last, 0
 		for job, state := range jobs {
-			if state.status == memoryAtWork {
+			if !slices.Contains(memoryAtRest, state.status) {
 				atWork[job] = true
 				continue
 			}

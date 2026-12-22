@@ -31,10 +31,10 @@ type memorySpan struct {
 // runs beside a silent log, is not told.
 //
 // Mutations, each red: count from the turn alone; take a job at work for over, or
-// a memory written before the last turn, one that failed or one of two for that
-// turn's; let a log that grows end the wait, or a silent one not; miss a job taken
-// over; wait on a server gone, or a Codex that keeps none; end on one read that
-// failed, or never.
+// one in a state it does not know, or a memory written before the last turn, one
+// that failed or one of two for that turn's; let a log that grows end the wait, or
+// a silent one not; miss a job taken over; wait on a server gone, or a Codex that
+// keeps none; end on one read that failed, or never.
 func TestCodexsMemoryWorkIsOverOnceNoJobIsLeft(t *testing.T) {
 	t.Parallel()
 	const learn, settle, quiet, bound = "memory_stage1", 30 * time.Second, 6 * time.Minute, time.Hour
@@ -66,7 +66,9 @@ func TestCodexsMemoryWorkIsOverOnceNoJobIsLeft(t *testing.T) {
 			want: memoriesDone, at: 4*time.Second + settle},
 		"both kept and written": {writes: 2, jobs: []memorySpan{{kind: memoryWritten, from: 0, to: 4 * time.Second},
 			{kind: memoryWritten, from: 5 * time.Second, to: 9 * time.Second}}, want: memoriesDone, at: 9 * time.Second},
-		"at work to the bound":  {jobs: []memorySpan{{kind: learn}}, want: memoriesCut, at: bound},
+		"at work to the bound": {jobs: []memorySpan{{kind: learn}}, want: memoriesCut, at: bound},
+		"left in a state unknown": {jobs: []memorySpan{{kind: learn, to: time.Minute, ends: "held"}}, silent: true,
+			want: memoriesUnsure, at: quiet},
 		"at work, a silent log": {jobs: []memorySpan{{kind: learn}}, silent: true, want: memoriesUnsure, at: quiet},
 		"taken over": {jobs: []memorySpan{{kind: learn, to: 10 * time.Minute, ends: "gone"}}, want: memoriesUnsure,
 			at: 10 * time.Minute},
@@ -276,12 +278,16 @@ func TestCodexSaysWhereItsMemoriesJobsAre(t *testing.T) {
 // THE STEP ASKS CODEX, READS ITS JOBS AND SAYS ONE WORD of the run its script
 // names: a job at work, whatever the thread's memory is switched to since; none
 // kept in the thread, told by the thread or, where Codex let it go, by its
-// settings; or no server. One it cannot tell is exit 1 and no word.
+// settings; or no server. One it cannot tell is exit 1 and no word. BESIDE A
+// DATABASE IT DOES NOT KNOW no work is over, nor is a job in such a state, and it
+// says which: never of an older database it does know, left beside the newer.
 //
 // Mutations, each red: ask of no thread, or of it alone; take a Codex that says
-// nothing for one that keeps none; take a store that is not there for no work.
+// nothing for one that keeps none; take a store that is not there for no work; pass
+// over a database or a state it does not know, or name a known one or none.
 func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 	t.Parallel()
+	const older, newer = "memories_1.sqlite", "memories_v2_1.sqlite"
 	list := func(on bool) (any, *rpcError) {
 		return map[string]any{"data": []map[string]any{{"name": "hooks", "enabled": !on}, {"name": "memories", "enabled": on}}}, nil
 	}
@@ -292,12 +298,15 @@ func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 		features func(thread string) (any, *rpcError)
 		turns    string
 		gone     bool
+		beside   string // a database's name past those of stores
+		resting  bool   // each job at work is in a state no Codex known has
 		says     string
 		code     int
+		seen     memoriesSeen
 	}{
-		"at work":                   {stores: map[string]string{"2.sqlite": "run"}, features: all(true), says: "cut\n"},
-		"at work, switched off":     {stores: map[string]string{"2.sqlite": "run"}, features: all(false), says: "cut\n"},
-		"over, a later run's":       {stores: map[string]string{"2.sqlite": "run"}, features: all(true), turns: "2000\n", says: "done\n"},
+		"at work":                   {stores: map[string]string{newer: "run"}, features: all(true), says: "cut\n"},
+		"at work, switched off":     {stores: map[string]string{newer: "run"}, features: all(false), says: "cut\n"},
+		"over, a later run's":       {stores: map[string]string{newer: "run"}, features: all(true), turns: "2000\n", says: "done\n"},
 		"no store, a memory kept":   {features: all(true), code: exitError},
 		"no store, nothing listed":  {features: refused, code: exitError},
 		"no store, none kept":       {features: all(false), says: "done\n"},
@@ -308,12 +317,36 @@ func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 			}
 			return list(false)
 		}},
+		"an older one beside, both known": {stores: map[string]string{older: "run", newer: "run"}, features: all(true),
+			turns: "2000\n", says: "done\n"},
+		"over, a stranger beside": {stores: map[string]string{newer: "run"}, features: all(true), turns: "2000\n",
+			beside: "memories_v2_2.sqlite", says: "unsure\n", seen: memoriesSeen{Store: "memories_v2_2.sqlite"}},
+		"a stranger alone": {features: all(true), beside: "memories_2.sqlite", says: "unsure\n",
+			seen: memoriesSeen{Store: "memories_2.sqlite"}},
+		"none kept, a stranger": {features: all(false), beside: "memories_2.sqlite", says: "done\n"},
+		"another database beside": {stores: map[string]string{newer: "run"}, features: all(true), turns: "2000\n",
+			beside: "state_5.sqlite", says: "done\n"},
+		"in a state unknown": {stores: map[string]string{newer: "run"}, features: all(true), resting: true, says: "cut\n",
+			seen: memoriesSeen{State: "resting"}},
 		"no server":     {gone: true, says: "crashed\n"},
 		"no turn begun": {turns: "\n", features: all(true), code: exitError},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			home := memoriesHome(t, c.stores)
+			if c.beside != "" {
+				if err := os.WriteFile(filepath.Join(home, c.beside), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.resting {
+				at := filepath.Join(home, newer)
+				err := errors.Join(os.Remove(at+"-wal"), os.WriteFile(at,
+					bytes.ReplaceAll(jobsStore(t, "run"), []byte(memoryAtWork), []byte("resting")), 0o600))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			socket := filepath.Join(home, "none")
 			if !c.gone {
 				socket = fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
@@ -327,8 +360,8 @@ func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 			}
 			config, turns := filepath.Join(home, "config.json"), filepath.Join(home, "turns")
 			raw, _ := json.Marshal(memoriesConfig{Socket: socket, Log: filepath.Join(home, "log"), Home: home,
-				Dirs: []string{"memories", "memories_v2"}, Stores: []string{"1.sqlite", "2.sqlite"}, Turns: turns,
-				Bound: 3600, Settle: 30, Quiet: 360})
+				Dirs: []string{"memories", "memories_v2"}, Stores: []string{older, newer}, Turns: turns,
+				Seen: filepath.Join(home, "seen"), Bound: 3600, Settle: 30, Quiet: 360})
 			for path, held := range map[string]string{config: string(raw), turns: cmp.Or(c.turns, "1000\n1002\n")} {
 				if err := os.WriteFile(path, []byte(held), 0o600); err != nil {
 					t.Fatal(err)
@@ -339,6 +372,16 @@ func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 				func(string) string { return "" }, strings.NewReader(""), &out, &errs)
 			if !once || code != c.code || out.String() != c.says || (code == exitDone) != (errs.Len() == 0) {
 				t.Errorf("it exits %d saying %q (%s), want %d and %q", code, out.String(), errs.String(), c.code, c.says)
+			}
+			var seen memoriesSeen
+			if raw, err := os.ReadFile(filepath.Join(home, "seen")); err == nil {
+				err = json.Unmarshal(raw, &seen)
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			if seen != c.seen {
+				t.Errorf("it says it saw %+v, want %+v", seen, c.seen)
 			}
 		})
 	}

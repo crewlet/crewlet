@@ -85,14 +85,20 @@ func threadsDatabase(t *testing.T) string {
 // Mutations, each red: keep a memory nobody was asked about, one whose asking
 // stopped short, one of a Codex that refuses the run's own thread too, or every
 // file the launch wrote; keep none where that thread was answered; name no
-// refused thread; or leave the note out with the rest.
+// refused thread, or no database or state the wait for its memory did not know; or
+// leave the note out with the rest.
 func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 	t.Parallel()
 	body := threadsDatabase(t)
 	const refusedAll = `{"threads":3,"answered":0,"refused":3,"placed":0,"refusal":"-32600 unknown variant","whole":false}`
 	const placed = `{"threads":3,"answered":0,"refused":3,"placed":3,"placed_refused":3,"refusal":"no field","whole":false}`
-	for name, c := range map[string]struct{ answer, control, why, unheard string }{
-		"read": {answer: `{"threads":3,"answered":3,"whole":true}`},
+	const whole = `{"threads":3,"answered":3,"whole":true}`
+	for name, c := range map[string]struct{ answer, control, seen, why, unheard string }{
+		"read": {answer: whole, seen: "{}"},
+		"beside a database unknown": {answer: whole, seen: `{"store":"memories_2.sqlite"}`,
+			unheard: `a memory database this build does not know, "memories_2.sqlite", so the end of codex's memory work`},
+		"a job's state unknown": {answer: whole, seen: `{"state":"resting"}`,
+			unheard: `in a state this build does not know, "resting", so the end of codex's memory work`},
 		"one refused": {answer: `{"threads":3,"answered":2,"refused":1,"refusal":"gone","refused_ids":["t-2"],"whole":true}`,
 			unheard: "refused 1 of the 3 threads the memory is of, and may drop what it learned there: t-2 (the first: gone)"},
 		"every file the launch wrote refused": {answer: placed, control: `{"threads":1,"answered":1,"whole":true}`,
@@ -113,7 +119,7 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 			room := (&storeRoom{}).memoryRoom(t.TempDir())
 			launchThreads(t, r, box, body, room)
 			for p, said := range map[string]string{paths.codexRememberedAnswer(): c.answer,
-				paths.codexRememberedControl(): c.control} {
+				paths.codexRememberedControl(): c.control, paths.codexMemorySeen(): c.seen} {
 				if said != "" {
 					put(t, filepath.Dir(p), filepath.Base(p), said)
 				}
