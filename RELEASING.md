@@ -407,7 +407,8 @@ when it runs:
 - **No tag names a release's image until the registry shows it signed and
   attested.** cosign and `actions/attest` write to one list, and while the
   registry doesn't show that list yet, the attestation is written over the
-  signature with both steps green. So the publish job first finds both in one
+  signature with both steps green. `cosign verify` doesn't notice, since it
+  passes on the provenance too. So the publish job first finds both in one
   read of the list (`scripts/check-signed.sh`), then runs `cosign verify` and
   `gh attestation verify`, and only then tags the image. A lost signature ends
   the run red with the image public by its digest alone.

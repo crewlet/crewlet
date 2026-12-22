@@ -249,8 +249,8 @@ func TestAnImageIsSignedOnlyWhereOneListHoldsBoth(t *testing.T) {
 }
 
 // A RELEASE'S IMAGE IS HELD TO ITS SIGNATURE AND ITS PROVENANCE by the step's own
-// script: what the registry lists first, then each as a user verifies it, at this
-// tag's identity. Each is run again on an error, up to five times, and a
+// script: what the registry lists first, then the commands a user verifies them
+// with, at this tag's identity. Each is run again on an error, up to five times, and a
 // signature that stays lost ends the step red.
 //
 // Mutation, red: drop any of the three or its retry, or verify the signature of

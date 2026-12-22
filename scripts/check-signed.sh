@@ -15,7 +15,9 @@
 # own can pass on a list that lost one: the registry may answer the two reads
 # with different copies, and an older copy still holds the signature. The list
 # without one of them may be an older copy too, so run this under retry.sh.
-# Whether either verifies is for cosign and gh to say.
+#
+# `cosign verify` does not stand in for this: it passes on any entry the
+# expected workflow signed for the digest, the provenance alone included.
 #
 # crewlet/crewlet and crewlet/crewlet-operator hold this same file: change both.
 set -euo pipefail

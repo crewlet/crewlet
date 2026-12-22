@@ -240,10 +240,10 @@ jobs:
           push-to-registry: true
 
       # BEFORE A TAG NAMES THE IMAGE: the attestation can be written over the
-      # signature with no step red (scripts/check-signed.sh), so the registry
-      # must list both. Then each is verified with the command RELEASING.md
-      # gives. All three read what was just pushed, so each is run again on an
-      # error.
+      # signature with no step red, and `cosign verify` passes on either one, so
+      # the registry must first list both (scripts/check-signed.sh). Then the
+      # commands RELEASING.md gives a user must pass. All three read what was
+      # just pushed, so each is run again on an error.
       - name: Verify the image's signature and provenance as a user would
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

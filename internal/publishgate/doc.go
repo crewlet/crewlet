@@ -19,10 +19,15 @@
 // while the registry does not show the list is written over the signature.
 // Attesting first would only put the provenance at risk instead.
 //
+// `cosign verify` does not notice. It passes when any entry of the list was
+// signed for the digest by the identity it is given, whatever the entry says,
+// and one workflow writes both.
+//
 // So the release holds both to one read of that list (scripts/check-signed.sh),
-// and to verifying, BEFORE ANY TAG NAMES THE IMAGE: a run that lost one ends red
-// with an image nobody is pointed at. main-image.yml signs and does not attest,
-// so its list has one writer and it checks its tag alone.
+// then runs the commands a user verifies them with, BEFORE ANY TAG NAMES THE
+// IMAGE: a run that lost one ends red with an image nobody is pointed at.
+// main-image.yml signs and does not attest, so its list has one writer and it
+// checks its tag alone.
 //
 // # The scripts are run, not read
 //
