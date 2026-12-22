@@ -15,14 +15,15 @@ import (
 )
 
 // WHAT CODEX COUNTS A SESSION AT BEFORE ITS NEXT REQUEST, read off the rollout
-// a capture packed ([codexCounting.line]). The next request of a carried
-// session always opens a turn (`exec resume` is one), and before a turn Codex
-// compares the newest token_count's last_token_usage.total_tokens with its
-// limit, adding neither the new input nor the items since (CODEX-MEASURE §16.4,
-// 0.171.0). The estimate of items since is mid-turn alone, which no count read
-// meets: a copy cut off mid-turn is not counted ([Codex.threadTraits]).
-// A rollout with no such figure, or a compaction after the newest, holds what
-// no rollout states (the system prompt and tools), so the count is marked.
+// a capture packed ([codexCounting.line]) and never less than it. The next
+// request of a carried session always opens a turn (`exec resume` is one), and
+// before a turn Codex 0.171.0 compares with its limit the newest token_count's
+// last_token_usage.total_tokens AND its own estimate of what that figure may
+// leave out ([codexItems]): the items a turn that failed left after the model's
+// newest, and the reasoning of the turns before the last (its
+// context_manager/history.rs, and measured). The new turn's brief it does not
+// count. A rollout with no such figure, or a compaction after the newest, holds
+// what no rollout states (the system prompt and tools), so the count is marked.
 
 // codexChargeBytes is the fewest bytes Codex's own estimate counts as a
 // token: it estimates a text at its UTF-8 length over four, rounded up
@@ -36,10 +37,13 @@ func codexCountRead(release string) bool { return release == codexCarryRelease }
 // codexCounting is one walk's account of a rollout for the count, what it rests
 // on and the meter's figure ([codexCounting.line]).
 type codexCounting struct {
-	// anchored says a token_count stated Codex's figure, base, and compacted
-	// that a compaction ended after it.
-	anchored, compacted bool
-	base                int64
+	// anchored says a token_count stated Codex's figure, base, reasoned that it
+	// holds the reasoning of every turn, and compacted that a compaction ended
+	// after it.
+	anchored, reasoned, compacted bool
+	base                          int64
+	// items is what the session's items since its newest compaction add to base.
+	items codexItems
 	// figure is the input of the newest request that stated one.
 	figure int64
 	// hash is the `comp_hash` of the model the newest turn ran on, "" for one
@@ -53,24 +57,131 @@ type codexCounting struct {
 	unnamed bool
 }
 
+// codexItems is what a run of a session's items, in their order from its start
+// or from a compaction, adds to Codex's newest figure ([codexCounting.count]).
+type codexItems struct {
+	// wrote says the model wrote one of them, and tail is no less than Codex's
+	// estimate of those after its newest: none where it wrote none, since Codex
+	// then takes its figure for them all. media says one of the tail holds an
+	// image or audio, which it estimates by its pixels or its length.
+	wrote, media bool
+	tail         int64
+	// older is Codex's estimate of the encrypted reasoning before the newest
+	// message that opens a turn, and newer of that since.
+	older, newer int64
+}
+
+// take adds item, the session's next. EVERY MESSAGE THE MODEL DID NOT WRITE
+// OPENS A TURN here, where Codex passes over one of its own (the working
+// directory, a hook's words): so older may hold more than Codex counts, never
+// less.
+func (h *codexItems) take(item *codexCountItem) {
+	switch {
+	case codexModelWrote(item.typ, item.role):
+		h.wrote, h.media, h.tail = true, false, 0
+		if item.typ == "reasoning" {
+			h.newer += codexReasoningTokens(item.sealed)
+		}
+	case h.wrote:
+		h.media = h.media || item.media
+		h.tail += codexChargeBytes.Tokens(item.size)
+	}
+	if item.typ == "agent_message" || item.typ == "message" && item.role == "user" {
+		h.older, h.newer = h.older+h.newer, 0
+	}
+}
+
+// codexModelWrote reports whether Codex takes an item of kind, by role, for its
+// model's own (its is_model_generated_item): what answers a request
+// ([codexReply]), a call its provider runs, and a remote compaction's summary.
+func codexModelWrote(kind, role string) bool {
+	switch kind {
+	case "tool_search_call", "image_generation_call", "compaction", "compaction_summary", "context_compaction":
+		return true
+	}
+	return codexReply(kind, role)
+}
+
+// codexReasoningTokens is Codex's estimate of a reasoning item whose encrypted
+// content is n bytes of base64: what that decodes to, less 650 bytes of its
+// envelope (its estimate_reasoning_length).
+func codexReasoningTokens(n int64) int64 { return codexChargeBytes.Tokens(n*3/4 - 650) }
+
+// codexCountItem is what the count reads of one of a session's items, the
+// payload of a `response_item` line or an item a compaction kept: its type and
+// role, its size as written, which no estimate Codex makes of it passes but a
+// medium's, how long its encrypted content is, and whether it holds a medium.
+type codexCountItem struct {
+	typ, role    string
+	size, sealed int64
+	media        bool
+}
+
+// member reads the item's member name, and reports whether it is one the count
+// reads (one that is not is left unread) and whether its decode takes it.
+func (i *codexCountItem) member(w *lineWalk, name string, k jsonscan.Kind) (mine, ok bool, err error) {
+	switch name {
+	case "type":
+		i.typ, ok, err = w.wordField(k)
+	case "role":
+		i.role, ok, err = w.wordField(k)
+	case "encrypted_content":
+		i.sealed, ok, err = w.textLength(k)
+	case "content", "output":
+		var media bool
+		media, err = codexHoldsMedia(w, k)
+		i.media, ok = i.media || media, true
+	default:
+		return false, true, nil
+	}
+	return true, ok, err
+}
+
+// codexHoldsMedia passes over the value k begins, a message's content or a
+// call's output, and reports whether it is a list with an image or audio in it.
+func codexHoldsMedia(w *lineWalk, k jsonscan.Kind) (bool, error) {
+	if k != jsonscan.ArrayStart {
+		return false, w.skip(k)
+	}
+	media := false
+	err := w.elements(func(k jsonscan.Kind) (bool, error) {
+		if k != jsonscan.ObjectStart {
+			return true, w.skip(k)
+		}
+		return true, w.passObject(func(kind string) {
+			media = media || kind == "input_image" || kind == "input_audio"
+		})
+	})
+	return media, err
+}
+
 // codexCountLine is what the count reads of one rollout line on the notes walk
 // ([codexCountLine.read]), each member by its whole-line decode's field
-// ([fieldKind]): its type and ordinal, and its payload's type, last usage,
-// compaction hash and window id, each word held to [transcriptNameMaxBytes]
-// (windowLong says the id ran past; a hash that did is none). A line one member
-// refuses is read as none.
+// ([fieldKind]): its type and ordinal, and its payload's [codexCountPayload].
+// A line one member refuses is read as none.
 type codexCountLine struct {
 	// compaction, where a read asks the newest summary, is the line's.
-	compaction   *codexCompaction
-	typ          string
-	ordinal      int64
-	took         bool
-	payloadType  string
-	info, last   bool
-	input, total int64
-	hash         string
-	windowID     string
-	windowLong   bool
+	compaction *codexCompaction
+	typ        string
+	ordinal    int64
+	took       bool
+	codexCountPayload
+}
+
+// codexCountPayload is what the count reads of a line's payload: the item it
+// is, its type every payload's; a token count's last usage and whether that
+// holds the reasoning of every turn; a turn's compaction hash; and a
+// compaction's window id, with what the items it kept come to. Each word is
+// held to [transcriptNameMaxBytes] (windowLong says the id ran past; a hash
+// that did is none).
+type codexCountPayload struct {
+	item                 codexCountItem
+	info, last, reasoned bool
+	input, total         int64
+	hash                 string
+	windowID             string
+	windowLong           bool
+	kept                 codexItems
 }
 
 // read reads the line's members, its opening brace current.
@@ -87,10 +198,9 @@ func (l *codexCountLine) read(w *lineWalk) error {
 		case "ordinal":
 			l.ordinal, ok, err = w.intField(k)
 		case "payload":
-			l.payloadType, l.info, l.last, l.input, l.total = "", false, false, 0, 0
-			l.hash, l.windowID, l.windowLong = "", "", false
+			l.codexCountPayload = codexCountPayload{}
 			l.compaction.payloadStart()
-			ok, err = w.objectField(k, l.payloadMember(w))
+			l.item.size, ok, err = w.sizedObjectField(k, l.payloadMember(w))
 			l.compaction.payloadTook(ok)
 		case "timestamp", "metadata":
 			return l.compaction.envelopeField(w, name, k)
@@ -105,11 +215,12 @@ func (l *codexCountLine) read(w *lineWalk) error {
 // payloadMember reads one member of the line's payload.
 func (l *codexCountLine) payloadMember(w *lineWalk) func(name string, k jsonscan.Kind) error {
 	return func(name string, k jsonscan.Kind) error {
-		var ok bool
-		var err error
+		mine, ok, err := l.item.member(w, name, k)
+		if mine {
+			l.took = l.took && ok
+			return err
+		}
 		switch name {
-		case "type":
-			l.payloadType, ok, err = w.wordField(k)
 		case "window_id":
 			var id recordWord
 			id, ok, err = w.idField(k)
@@ -119,13 +230,35 @@ func (l *codexCountLine) payloadMember(w *lineWalk) func(name string, k jsonscan
 			hash, ok, err = w.idField(k)
 			l.hash = hash.text
 		case "info":
-			l.info, l.last, l.input, l.total = k == jsonscan.ObjectStart, false, 0, 0
+			l.info, l.last, l.reasoned, l.input, l.total = k == jsonscan.ObjectStart, false, false, 0, 0
 			ok, err = w.objectField(k, l.infoMember(w))
+		case "replacement_history":
+			l.kept = codexItems{}
+			ok, err = w.listField(k, l.keptItem(w))
 		case "message":
 			return l.compaction.messageField(w, k, l.typ)
 		default:
 			return w.skip(k)
 		}
+		l.took = l.took && ok
+		return err
+	}
+}
+
+// keptItem reads one of the items a compaction kept, into what they come to.
+func (l *codexCountLine) keptItem(w *lineWalk) func(k jsonscan.Kind) error {
+	return func(k jsonscan.Kind) error {
+		var item codexCountItem
+		size, ok, err := w.sizedObjectField(k, func(name string, k jsonscan.Kind) error {
+			mine, ok, err := item.member(w, name, k)
+			if !mine {
+				return w.skipMember(name, k)
+			}
+			l.took = l.took && ok
+			return err
+		})
+		item.size = size
+		l.kept.take(&item)
 		l.took = l.took && ok
 		return err
 	}
@@ -140,6 +273,8 @@ func (l *codexCountLine) infoMember(w *lineWalk) func(name string, k jsonscan.Ki
 		case "last_token_usage":
 			l.last, l.input, l.total = k == jsonscan.ObjectStart, 0, 0
 			ok, err = w.objectField(k, l.usageMember(w))
+		case "last_usage_includes_reasoning":
+			l.reasoned, ok, err = w.flagField(k)
 		default:
 			return w.skip(k)
 		}
@@ -169,10 +304,17 @@ func (l *codexCountLine) usageMember(w *lineWalk) func(name string, k jsonscan.K
 // line takes one rollout line: THE ONE RULE of Codex's count, as measured
 // (CODEX-MEASURE §16.4): the newest token_count's last total, per request and
 // never the cumulative one, rewritten by Codex as its estimate of the history
-// a compaction replaced.
+// a compaction replaced; and what the items a resume rebuilds the session from
+// add to it, which a compaction's own list starts over.
 func (c *codexCounting) line(l *codexCountLine) {
 	switch {
+	case l.typ == "response_item":
+		c.items.take(&l.item)
+	case l.typ == "inter_agent_communication":
+		// Another agent's message, which a resume makes an item of its own.
+		c.items.take(&codexCountItem{typ: "agent_message", size: l.item.size})
 	case l.typ == "compacted":
+		c.items = l.kept
 		// A WINDOW ID NO COUNT CARRIES (past [sandbox.RestartIDMaxBytes]) leaves
 		// the restart unnamed and the count unread, never named by the ordinal:
 		// a count the restart's identity cannot follow is no bound. Only a
@@ -185,8 +327,8 @@ func (c *codexCounting) line(l *codexCountLine) {
 		case c.restart == "":
 			c.restart = "ordinal-" + strconv.FormatInt(l.ordinal, 10)
 		}
-	case l.typ == "event_msg" && l.payloadType == "token_count" && l.info && l.last:
-		c.anchored, c.compacted, c.base = true, false, max(l.total, 0)
+	case l.typ == "event_msg" && l.item.typ == "token_count" && l.info && l.last:
+		c.anchored, c.reasoned, c.compacted, c.base = true, l.reasoned, false, max(l.total, 0)
 		if l.input > 0 {
 			c.figure = l.input
 		}
@@ -207,12 +349,17 @@ func (c *codexCounting) count(marks countMarks) *sandbox.ResumedCount {
 		marks = marks.with(sandbox.CountUnanchored)
 	case c.compacted:
 		marks = marks.with(sandbox.CountCompacted)
+	case c.items.media:
+		marks = marks.with(sandbox.CountMedia)
 	}
 	restart := c.restart
 	out := &sandbox.ResumedCount{Restart: &restart}
 	switch mark := marks.first(); mark {
 	case "":
-		out.Tokens = c.base
+		out.Tokens = c.base + c.items.tail
+		if !c.reasoned {
+			out.Tokens += c.items.older
+		}
 	case sandbox.CountUnread, sandbox.CountRelease:
 		out.Mark, out.Restart = mark, nil
 	default:

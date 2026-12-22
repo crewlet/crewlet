@@ -218,14 +218,15 @@ func TestACollectionsReadOfACodexSessionIsItsWholeLineRead(t *testing.T) {
 // CODEX'S COUNT ON THE WALK IS ITS WHOLE-LINE READ'S: over every recorded
 // rollout and every line that moves the count (a token count with and without
 // its usage, a turn with and without its model's hash, a compaction with and
-// without its window id, one past the word bound, members of another kind, a
-// payload written twice), each after a token count and torn, and a line past
-// the bound, the meter reads the figure, the count, its anchor and the next
-// request the whole-line read reads, and fails where it fails.
+// without its window id and the items it kept, one past the word bound, an item
+// of each shape, members of another kind, a payload written twice), each after a
+// token count and torn, and a line past the bound, the meter reads the figure,
+// the count, its anchor and the next request the whole-line read reads, and
+// fails where it fails.
 //
 // Mutation: read a token count whose usage is null, name a compaction by a
-// window id past the word bound, or read a line one member refuses: a case
-// fails.
+// window id past the word bound, read a line one member refuses, or size an item
+// or its encrypted content a byte off: a case fails.
 func TestACodexCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	count := func(input, total, window string) string {
@@ -251,6 +252,30 @@ func TestACodexCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 		`{"payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":7}}},"type":"event_msg"}`,
 		`{"type":"event_msg","payload":{"type":"x"},"payload":{"type":"token_count","info":{"last_token_usage":`+
 			`{"total_tokens":8}}}}`)
+	stated := func(reasoned string) string {
+		return `{"type":"event_msg","payload":{"type":"token_count","info":{"last_usage_includes_reasoning":` + reasoned +
+			`,"last_token_usage":{"total_tokens":9}}}}`
+	}
+	lines = append(lines, stated("true"), stated("false"), stated("null"), stated(`"yes"`))
+	reasoning := func(n int) string {
+		return `{"type":"reasoning","encrypted_content":"` + strings.Repeat("r", n) + `"}`
+	}
+	items := []string{`{"type":"message","role":"user"}`, `{"type":"message","role":null,"content":null}`,
+		`{"type":"message","role":7}`, `{"type":5}`, `null`, `5`, ` { "type" : "agent_message" , "content" : [ ] } `,
+		`{"type":"function_call_output","output":"é\n\"\u00e9"}`, `{"type":"function_call_output","output":[null,3,"x",[],{}]}`,
+		`{"type":"function_call_output","output":{"type":"input_image"}}`,
+		`{"type":"function_call_output","output":[{"type":7},{"type":"input_audio"}]}`,
+		`{"type":"function_call_output","output":[{"part":{"type":"input_image"}}]}`,
+		`{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0="}]}`,
+		reasoning(lineChunkBytes + 1), `{"type":"reasoning","encrypted_content":"é\n\u00e9"}`, `{"type":"reasoning","encrypted_content":null}`,
+		`{"type":"reasoning","encrypted_content":5}`, `{"type":"compaction","encrypted_content":"s"}`}
+	for _, item := range items {
+		lines = append(lines, `{"type":"response_item","payload":`+item+`}`,
+			`{"type":"inter_agent_communication","payload":`+item+`}`,
+			`{"type":"compacted","ordinal":9,"payload":{"replacement_history":[`+reasoning(3000)+`,`+item+`,`+items[0]+`]}}`)
+	}
+	lines = append(lines, `{"type":"compacted","ordinal":9,"payload":{"replacement_history":null}}`,
+		`{"type":"compacted","ordinal":9,"payload":{"replacement_history":{}}}`)
 	base := count("10", "20", "100")
 	for i, l := range lines {
 		records[fmt.Sprintf("line %d %.80q", i, l)] = base + "\n" + l + "\n"
