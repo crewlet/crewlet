@@ -529,9 +529,9 @@ func (e *Engine) noteMeet(ctx context.Context, s meetSeat, ev *events.Event, msg
 	case errors.Is(err, sandbox.ErrWakesSpent), errors.Is(err, sandbox.ErrWakeTooLarge):
 		// NOT DELIVERED, the participant still in the meet: its writer is told
 		// so, and the delivery is spent once they are.
-		if err := e.tellNotDelivered(ctx, msg, s.key); err != nil {
+		if untold := e.tellNotDelivered(ctx, msg, s.key); untold != nil {
 			log.WarnContext(ctx, "meet_not_delivered_untold", "meet", msg.MeetID.String(), "seat", s.key,
-				"error", err.Error(), "detail", "the message is offered again until its writer is told, as "+
+				"error", untold.Error(), "detail", "the message is offered again until its writer is told, as "+
 					"often as its inbox delivers one")
 			return meetUntold
 		}
