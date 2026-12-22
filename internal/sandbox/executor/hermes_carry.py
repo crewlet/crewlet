@@ -1540,8 +1540,9 @@ CHECKOUT_INTERNALS = (
 
 # WHAT THE RUN'S CONTRACT READS OF HERMES'S OWN CODE, before and apart from checkout handing (the overlay, the guard,
 # the route and the store's carry): judged where each is read, as before, never by the gate. The overlay refuses a
-# run it cannot install; the guard's own failure is no verdict, but no answer about a run's own gateway's platforms (connects) refuses the run; a route or renew it cannot read starts a session of
-# the run's own; a history live cannot count through them is counted from the store's columns.
+# run it cannot install, and connects one it cannot answer for; the guard's own failure is no verdict; a route or renew
+# it cannot read starts a session of the run's own; a history live cannot count through them is counted from the
+# store's columns.
 CONTRACT_INTERNALS = (
     ("hermes_cli.managed_scope", "get_managed_dir"), ("hermes_cli.managed_scope", "load_managed_config"),
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
