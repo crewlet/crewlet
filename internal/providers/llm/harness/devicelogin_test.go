@@ -299,7 +299,7 @@ func TestACancelledDeviceSignInKillsItsHarness(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("DeviceLogin cancelled = %v, want context.Canceled", err)
 	}
-	if took := time.Since(started); took > TermGrace+5*time.Second {
+	if took := time.Since(started); took > termGrace+5*time.Second {
 		t.Errorf("the cancelled sign-in returned after %s, want once its harness was stopped", took)
 	}
 	assertGone(t, pidFile)

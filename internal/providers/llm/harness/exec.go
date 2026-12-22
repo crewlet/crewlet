@@ -19,9 +19,9 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
-// TermGrace is how long a terminated harness has to exit before it is killed,
+// termGrace is how long a terminated harness has to exit before it is killed,
 // and how long the end of a call waits for its harness's group and for every
-// holder of its output to let go: a call outlives its context by this at most.
+// holder of its output to let go.
 //
 // The timeout has already fired, so this decides only whether the tree gets to
 // flush. Five seconds lets a Node runtime run its exit handlers and close its
@@ -31,7 +31,7 @@ import (
 // Every provider [New] builds carries it as [Provider.termGrace], given to
 // every child this package starts, so the suite can witness a kill without
 // waiting it out.
-const TermGrace = 5 * time.Second
+const termGrace = 5 * time.Second
 
 // stderrTail is how many lines of a failed child's stderr are reported.
 //

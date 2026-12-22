@@ -71,7 +71,7 @@ type JobEnder interface {
 // SIGTERM and SIGKILL: a direct box's job group at teardown, and each process
 // a run's script stops itself (internal/sandbox/executor). One figure for one
 // decision; five seconds matches the engine host's harness grace
-// (internal/providers/llm/harness's TermGrace), enough for a Node runtime's
+// (internal/providers/llm/harness's termGrace), enough for a Node runtime's
 // exit handlers, and Claude Code and OpenCode measured well inside it. A
 // process past it is wedged, and a run's done marker waits on its script, so
 // one ignoring SIGTERM would hold the run open for ever. OpenCode's run client
