@@ -1,10 +1,12 @@
 package store_test
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,7 +36,15 @@ func TestTheDriverIsReachedOneWay(t *testing.T) {
 				return nil
 			}
 			files++
-			file, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+			src, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			// Parsing the whole tree took ten seconds; few files say either.
+			if !bytes.Contains(src, []byte("tursogo")) && !bytes.Contains(src, []byte("sql.Open")) {
+				return nil
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), p, src, parser.SkipObjectResolution)
 			if err != nil {
 				return err
 			}
@@ -60,7 +70,7 @@ func TestTheDriverIsReachedOneWay(t *testing.T) {
 		t.Errorf("sql.Open is called in %v, want %v alone: the driver is taken from registeredDriver", opens, want)
 	}
 	if files == 0 {
-		t.Error("parsed no Go file: this gate was certifying nothing")
+		t.Error("read no Go file: this gate was certifying nothing")
 	}
 }
 
