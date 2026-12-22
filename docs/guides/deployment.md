@@ -1834,6 +1834,16 @@ scratch file it deletes at every boot (`store.scratch`). Each is opened by
 **Turso** (the only driver, no setting chooses one) and is in the SQLite format,
 so any SQLite-compatible client can read it.
 
+**Every connection is checked against its file before it is used.** One the
+driver opened on another file is closed before it is used, and opened again. The
+log says so at ERROR, `store_wrong_file`, naming both files. The other file may
+be a new, empty database with an odd name in the working directory; it is left
+for you, and may be deleted if nobody knows it. Three in a row fail the read or
+write, or the boot, with "the driver opened another file". The same line comes up
+with `replaced=true` when a store file is replaced while the engine runs: stop
+the engine before you replace one. A store path may not hold a `?`, which the
+driver reads as the start of its own options.
+
 **Turso keeps a native library cache, and the engine prepares it before the
 first query.** The driver is pure Go (no cgo, no C toolchain), but its engine is
 a ~20 MB native library embedded in the driver, extracted on first use into
