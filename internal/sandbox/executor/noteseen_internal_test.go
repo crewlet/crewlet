@@ -197,7 +197,8 @@ func TestAGrokTakeCountsTheCallsTheBridgeSurelyLoggedSinceIt(t *testing.T) {
 }
 
 // A GROK SESSION'S CALLS ARE COUNTED UNDER ITS OWN NONCE as its record is read for a
-// run: those of the servers this session was given, not of another session's.
+// run: those of the servers this session was given, not of another session's, which
+// took more here, so a count of the wrong session's differs.
 //
 // Mutations: read the record under no nonce, or another session's; drop the count
 // from the receipts.
@@ -206,7 +207,8 @@ func TestAGrokReadCountsTheCallsOfItsOwnSessionsServers(t *testing.T) {
 	const session = "11111111-2222-4333-8444-00000000a003"
 	token := claudeTakeToken(grokNotesTake)
 	record := `{"user":{"content":[{"text":{"text":"## A note from ada"}}]},"hook":"PostToolUse","take":"` + token + `"}` + "\n"
-	for i, server := range []string{"crewlet_" + sessionNonce(session), "crewlet_" + sessionNonce("another")} {
+	another := "crewlet_" + sessionNonce("another")
+	for i, server := range []string{"crewlet_" + sessionNonce(session), another, another} {
 		record += fmt.Sprintf(`{"assistant":{"content":[{"toolCall":{"toolCallId":"c%d","toolName":"%s__post"}}]}}`+"\n"+
 			`{"tool":{"toolCallId":"c%d","content":[{"text":{"text":"posted"}}]}}`+"\n", i, server, i)
 	}
