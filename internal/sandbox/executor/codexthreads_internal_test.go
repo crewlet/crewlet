@@ -190,13 +190,13 @@ func TestALaunchHandsItsRunTheThreadsItsMemoryIsOf(t *testing.T) {
 // cut or failed had removed the summary of each, the seat's memory stands. One
 // that chose any is the run's, and so is one whose every thread was past the age
 // Codex chooses to AS THE RUN BEGAN, whatever it used since; whose threads made
-// way for as many as Codex keeps; or that ended before the run. A database not
-// kept, or left missing, takes the rest with it.
+// way for as many as Codex keeps; that ended before the run; or that Codex's own
+// reset emptied, no row of a thread left. A database lost takes the rest with it.
 //
 // Mutations, each red: judge a consolidation of an earlier run, or pass over one
 // cut or failed; count a thread past its age, by the run's own use of it, or by
-// another limit than the one in force; count past Codex's most; take a new
-// thread's choice for a handed one's; or keep the files of a database not kept.
+// another limit than the one in force; count past Codex's most, or one with no
+// row; take a new one's choice for a handed one's; or keep a lost database's files.
 func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 	t.Parallel()
 	const thread, ended = 1796112000, 1796112100 // the thread's last time, and the consolidation the launch restored
@@ -234,6 +234,7 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 		"past Codex's bound on their most":   {left: ran(thread+day, 0, 1), answer: limits(`"most":0`)},
 		"within a person's most":             {left: ran(thread+day, 0, 1), answer: limits(`"most":2`), why: none},
 		"a database not kept":                {left: strings.Repeat("no store ", 200), why: "was not kept (store_refused)"},
+		"emptied by Codex's own reset":       {left: madeStore(t, codexOutputsTable, codexJobsTable), gone: true},
 		"no database left":                   {why: "no database that names them"},
 		"no database, and no summary either": {gone: true},
 	} {
