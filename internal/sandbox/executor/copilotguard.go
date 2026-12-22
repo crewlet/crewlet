@@ -201,7 +201,7 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		if i := strings.LastIndex(why, "notehelper: "); i >= 0 {
 			why = why[i+len("notehelper: "):]
 		}
-		return nil, fmt.Errorf("executor: %s", firstLine(why, transcriptDetailLimit))
+		return nil, fmt.Errorf("executor: %s", firstLine(why, copilotNoStartWords))
 	}
 	if res.ExitCode != 0 {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+
@@ -213,6 +213,11 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 // copilotNoStart is the guard's exit where the helper could not name the
 // checkout the run starts in, never one of Copilot's answer to it.
 const copilotNoStart = 4
+
+// copilotNoStartWords is the most of the helper's words a refusal gives: a path
+// as long as Linux takes (PATH_MAX, 4096 bytes), and what is wrong with the
+// file it names and what to do about it, which come after it.
+const copilotNoStartWords = 5 << 10
 
 // copilotGuardCommand is the shell printing, each after its mark, what the
 // box's Copilot reads of the user settings (a copy of the home's, byte for

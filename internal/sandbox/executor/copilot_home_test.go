@@ -300,7 +300,8 @@ func TestALoginProfileDoesNotNameTheBoxsWorkspaceOrItsGitlet(t *testing.T) {
 // at fault among them, whatever was written before it, never as an answer of
 // Copilot's.
 //
-// Mutations, each red: end the guard as any failed ask; give the first line.
+// Mutations, each red: end the guard as any failed ask; give the first line; cut
+// the words to a transcript line's.
 func TestARunWhoseStartCannotBeNamedIsRefusedWithTheHelpersWords(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
@@ -312,7 +313,7 @@ func TestARunWhoseStartCannotBeNamedIsRefusedWithTheHelpersWords(t *testing.T) {
 	if err == nil {
 		t.Fatal("a run whose start could not be named started")
 	}
-	for _, want := range []string{"finding the checkout the run starts in", config} {
+	for _, want := range []string{"finding the checkout the run starts in", config, "fix the file"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the run is refused with %q, want it to say %q", err, want)
 		}
