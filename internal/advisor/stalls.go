@@ -95,6 +95,7 @@ var documented = []documentedDetector{
 	{ClassTurnCostOutlier, sourceLedger, turnCostOutlier, nil},
 	{ClassScheduleLoad, sourceFires, scheduleLoad, nil},
 	{ClassScheduleOverdue, sourceSkips, scheduleOverdue, nil},
+	{ClassTurnFailed, sourceFailures, turnFailed, nil},
 	{ClassAddSeat, sourceStaffing, addSeat, func(c *config.Company, ev Evidence) string {
 		return ev.StaffingWeek.unjudged(c, 1)
 	}},
@@ -154,6 +155,9 @@ var stallWords = map[Class]said{
 		"No seat's turn will end the wait, so it lasts until someone steps in. Each waits on an item " +
 			"nobody holds, an item that was removed, or a change nothing is moving. The item records " +
 			"nothing more about why."},
+	ClassTurnFailed: {"Agents' turns keep failing for the same reason.",
+		"The work those turns were for was not finished, whatever they spent on it. The reason is the " +
+			"one Crewlet recorded as each of them ended."},
 }
 
 // stallFinding is an owner's finding of class in its class's words.
@@ -175,16 +179,16 @@ func roleOf(c *config.Company, handle string) (*config.Role, config.Path) {
 	return nil, nil
 }
 
-// roundCap is one finding per agent seat whose runs ended on their round cap
-// [minCappedRuns] times, or at [minSeatTokens], while a cap at or under the
-// rounds they reached still holds: a seat whose cap was raised since is fixed.
-func roundCap(c *config.Company, ev Evidence) []Finding {
 // EndedOnCap reports whether a run that failed with kind ended on its round cap,
 // stopped there by its harness or, where that let it past, by the engine.
 func EndedOnCap(kind string) bool {
 	return kind == types.ExecutorErrorMaxTurns || kind == types.ExecutorErrorTurnCapExceeded
 }
 
+// roundCap is one finding per agent seat whose runs ended on their round cap
+// [minCappedRuns] times, or at [minSeatTokens], while a cap at or under the
+// rounds they reached still holds: a seat whose cap was raised since is fixed.
+func roundCap(c *config.Company, ev Evidence) []Finding {
 	bySeat := map[string][]EndedRun{}
 	for _, r := range ev.Runs {
 		if EndedOnCap(r.Kind) {

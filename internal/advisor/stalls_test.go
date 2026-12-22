@@ -332,10 +332,12 @@ func richAnswer(t *testing.T) advisor.Answer {
 		Stops: []advisor.BudgetStop{stop("dev"), stop("qa")},
 		Merges: []advisor.UncheckedMerge{{Request: "1", Repo: "a"}, {Request: "2", Repo: "a"}, {Request: "3", Repo: "a"},
 			{Request: "4", Repo: "b"}, {Request: "5", Repo: "b"}, {Request: "6", Repo: "b"}},
+		Failures: append(failed("request_refused", time.Hour, "dev-3", "qa-2", "dev-1"),
+			failed("oversize", time.Hour, "qa-6", "qa-5", "qa-4")...),
 	}
 	in := advisor.Inputs{Company: company(t, doc), Revision: "r1", Integrations: []integration.State{}}
 	return advisor.ReadWithEvidence(in, advisor.Evidence{Until: monday, Work: ev.Work, Ledger: ev.Ledger,
-		Runs: ev.Runs, Stops: ev.Stops, Merges: ev.Merges})
+		Runs: ev.Runs, Stops: ev.Stops, Merges: ev.Merges, Failures: ev.Failures})
 }
 
 // EVERY CLASS SAYS ONE THING ABOUT EVERY SUBJECT, so a class reads as one row naming them all;
@@ -352,7 +354,7 @@ func TestEveryClassSaysOneThingAboutEverySubject(t *testing.T) {
 		advisor.ClassReviewIdle,
 		advisor.ClassRedeliveredSeen, advisor.ClassSandboxOutOfMemory,
 		advisor.ClassRoundCap, advisor.ClassBudgetStopped, advisor.ClassWorkBottleneck,
-		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks} {
+		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks, advisor.ClassTurnFailed} {
 		found := byClass[class]
 		if len(found) < 2 {
 			t.Errorf("%s: %d findings, want two or more to compare", class, len(found))
