@@ -1242,6 +1242,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 			return s.servedHealth(s.run, running)
 		},
 		Drain:   runner.Drain,
+		NamedBy: runner.NamedBy,
 		Metrics: s.metrics,
 	}
 	// No read index in a mode that publishes nothing: it is an appender, and
@@ -2243,6 +2244,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		replaced = errors.Is(err, statelog.ErrEstateNotRestored)
 		return err
 	case outcome == joinNoDonor:
+		s.snapshotOffered(false)
 		return errNoDonor
 	}
 	// Against the instant the join judged the artefact by, not a fresh read
@@ -2256,6 +2258,15 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	}
 	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID, "outcome", string(outcome))
 	return nil
+}
+
+// snapshotOffered tells every applier whether the fleet, asked for a snapshot,
+// offered one this node can use ([statelog.Runner.SnapshotOffered]): an artefact
+// covers every log, so its absence keeps every passed one waiting.
+func (s *stateLog) snapshotOffered(offered bool) {
+	for _, running := range s.running() {
+		running.runner.SnapshotOffered(offered)
+	}
 }
 
 // restoreEstate reopens the replicated estate a failed join left closed, and
@@ -2615,6 +2626,8 @@ func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.D
 // counted ([stateLog.holdUntilCounted]). Renewed by [statelog.HoldTail]: put
 // once, the trim ignored it a minute into a transfer.
 func (s *stateLog) holdTail(ctx context.Context, at map[string]statelog.DomainPosition) (func(), error) {
+	// The adopter's first step on an offer it can use: a donor is there.
+	s.snapshotOffered(true)
 	// An earlier adoption still waiting to be counted gives its pin up first:
 	// one key per owner, so its renewals would put old positions back.
 	s.releaseTail()
@@ -3791,9 +3804,7 @@ func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
 		// rate a device's write budget is spent by.
 		s.metrics.Set(metrics.StatelogDrainCommitsPerSecond,
 			running.runner.Commits(), attrs)
-		// The figure the request path and `apply_lag` judge by, the last one
-		// measured where this beat could not read the log.
-		s.metrics.Set(metrics.StatelogApplyLagSeconds, running.Lag().Seconds(), attrs)
+		s.lagGauge(name, running)
 		health, err := s.health(ctx, running, floors)
 		if err != nil || health.Lag == nil {
 			// Unreadable is not zero, and a gauge has no third value: this
@@ -3802,6 +3813,13 @@ func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
 		}
 		s.metrics.Set(metrics.StatelogApplyLagSeq, float64(*health.Lag), attrs)
 	}
+}
+
+// lagGauge publishes how far behind one log is by the figure the request path
+// judges by, the last one measured where this beat could not read the log.
+func (s *stateLog) lagGauge(name string, running *runningLog) {
+	s.metrics.Set(metrics.StatelogApplyLagSeconds, running.Lag().Seconds(),
+		metrics.Attrs{"domain": name})
 }
 
 // deferralGauges publishes how long this node has held what it cannot decode:

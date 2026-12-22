@@ -617,7 +617,7 @@ When one node [re-anchors](#re-anchoring-a-recreated-or-restored-log) a log that
 
 The vectors and the usage days are exempt, as every log that claims no identity is: each data node re-anchors its own copy, so a peer ahead there is a recovery in progress, not a history this node has lost.
 
-**If the node that re-anchored is gone for good** (decommissioned, or its disk lost, before any peer adopted from it), nothing can donate the new generation: its history was on that one machine. Every other node keeps refusing the domain and asking for a donor, and a reanchor on any of them refuses, naming the peer that "has already re-anchored"; force does not override that, because while the peer might come back its rows are the fleet's history. The remedy is to say it will not come back:
+**If the node that re-anchored is gone for good** (decommissioned, or its disk lost, before any peer adopted from it), nothing can donate the new generation: its history was on that one machine. Every other node keeps refusing the domain and asking for a donor, raises the `log_stopped` [alarm](../reference/alarms.md) while no node offers a snapshot, and a reanchor on any of them refuses, naming the peer that "has already re-anchored"; force does not override that, because while the peer might come back its rows are the fleet's history. The remedy is to say it will not come back:
 
 ```
 crewlet retention evict node-4 -confirm node-4

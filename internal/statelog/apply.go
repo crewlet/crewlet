@@ -293,8 +293,19 @@ type Runner struct {
 	void      voidRange
 	deferred  Deferral
 	hasDefer  bool
-	stopped   error
 	appliedAt time.Time
+
+	// stopped is the stop that stands ([Runner.Stopped]). It OUTLIVES the run it
+	// ended: a run started again on the same rows meets the same record, only as
+	// late as the broker redelivers it, and until then they are as frozen. What
+	// answers it is the checkpoint moving (a later run's commit, [Runner.advance],
+	// a reanchor or an adoption) or a start that gets past it
+	// ([Runner.started]). stoppedIn is the run it ended, counted by runs, and
+	// stoppedStarting whether that run was still starting.
+	stopped         error
+	stoppedIn       uint64
+	stoppedStarting bool
+	runs            uint64
 
 	// fault is the transient error the loop is retrying, and faultSince when the
 	// run of failures began; nil between faults ([Runner.Fault]).
@@ -676,10 +687,8 @@ func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
 	if r.passed != nil && at.Generation >= r.passed.fleet {
 		r.passed = nil
 	}
-	// Only the stops the reanchor answers; any other is about this build.
-	if errors.Is(r.stopped, ErrStreamRecreated) || errors.Is(r.stopped, ErrLogDiverged) {
-		r.stopped = nil
-	}
+	// Whatever stopped the loop was about the checkpoint this left.
+	r.stopped = nil
 	return nil
 }
 
@@ -693,6 +702,18 @@ func (r *Runner) Stopped() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.stopped
+}
+
+// started drops the stop a completed start answers: one a start itself met, or
+// one over a verdict on the rows' history, which [Runner.loadCursor] has just
+// found not to hold. A stop at a record past the checkpoint stands, since a start
+// reads none.
+func (r *Runner) started() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stoppedStarting || stopCauseOf(r.stopped).anotherHistory() {
+		r.stopped = nil
+	}
 }
 
 // ObserveStream takes one LIVE reading of the creation instant of this
@@ -1146,7 +1167,7 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			p.holder = r.passed.holder
+			p.holder, p.unoffered = r.passed.holder, r.passed.unoffered
 		default:
 			return false
 		}
@@ -1226,6 +1247,22 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32) (bool, error) 
 	return true, nil
 }
 
+// SnapshotOffered records whether the fleet, asked for a snapshot this node could
+// adopt, offered one. Only a passed generation turns on it: that node repairs
+// itself while somebody can donate, and waits for somebody once nobody does
+// ([Runner.Halted]).
+func (r *Runner) SnapshotOffered(offered bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed == nil || r.passed.unoffered != offered {
+		return
+	}
+	// A NEW VALUE, never a write through the shared pointer.
+	next := *r.passed
+	next.unoffered = !offered
+	r.passed = &next
+}
+
 // Rejoined re-derives what this runner knows about its positions from the
 // checkpoint a join left in the replicated file: that checkpoint, the creation
 // instant its rows are keyed to (zero where the file holds none), and the live
@@ -1283,6 +1320,8 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 		if r.diverged != nil && r.diverged.at != at {
 			r.diverged, r.divergedStored = nil, false
 		}
+		// So does whatever stopped the loop there.
+		r.stopped = nil
 	}
 	if (r.foreign == nil && errors.Is(r.stopped, ErrStreamRecreated)) ||
 		(r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)) ||
@@ -1459,12 +1498,14 @@ func (r *Runner) Op(ctx context.Context, opID string) (OpEntry, bool, error) {
 //
 // It may be RUN AGAIN after it returns: an adoption ends the loops, replaces
 // the file and restarts the same Runner from the new file's checkpoint, with
-// retained records reprocessed. A previous run's stop, fault, recreation and
+// retained records reprocessed. A previous run's fault, recreation and
 // passed-generation verdicts are re-evaluated against the rows it loads
-// ([Runner.RecreationStale] covers the one case that cannot reach alone).
+// ([Runner.RecreationStale] covers the one case that cannot reach alone). Its
+// stop stands until something answers it ([Runner.stopped]).
 func (r *Runner) Run(ctx context.Context) error {
 	r.mu.Lock()
-	r.stopped, r.fault, r.faultSince, r.faultReported = nil, nil, time.Time{}, false
+	r.runs++
+	r.fault, r.faultSince, r.faultReported = nil, time.Time{}, false
 	// A restart is an adoption or re-anchor: a drain of the old history is no
 	// claim about the new one.
 	r.drained, r.level = false, false
@@ -1680,12 +1721,29 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("statelog: pin the applier's connection: %w", err)
 	}
-	if err := r.loadCursor(ctx); err != nil {
+	if err := r.ready(ctx, w); err != nil {
 		_ = w.Close()
+		// EVERY STEP'S STOP IS RECORDED HERE: one returned past [Runner.stop] ends
+		// the loop with no line, no `stalled` read and no alarm.
 		if errors.Is(err, ErrStopped) {
-			return nil, r.stop(ctx, err)
+			err = r.stop(ctx, err)
+			r.mu.Lock()
+			r.stoppedStarting = true
+			r.mu.Unlock()
 		}
 		return nil, err
+	}
+	r.started()
+	r.logger.InfoContext(ctx, "statelog_applier_started",
+		"domain", r.domain.Name(), "stream", r.spec.Name,
+		"protocol", string(r.spec.Replay), "position", r.Committed().String())
+	return w, nil
+}
+
+// ready is [Runner.startup]'s steps on the pinned connection, in their order.
+func (r *Runner) ready(ctx context.Context, w *store.Writer) error {
+	if err := r.loadCursor(ctx); err != nil {
+		return err
 	}
 	// Only the load's doubt is settled by the comparison below
 	// ([Runner.settledLocked]): the heartbeat may read the end below the
@@ -1697,13 +1755,11 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	// A recorded divergence is recalled first, since the log may have lost the
 	// record it was found by.
 	if _, err := r.recallDiverged(ctx); err != nil {
-		_ = w.Close()
-		return nil, err
+		return err
 	}
-	check, _, checkErr := r.checkCheckpoint(ctx)
-	if checkErr != nil {
-		_ = w.Close()
-		return nil, checkErr
+	check, _, err := r.checkCheckpoint(ctx)
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	verdict := r.diverged
@@ -1713,11 +1769,9 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	r.mu.Unlock()
 	switch {
 	case verdict != nil:
-		_ = w.Close()
-		return nil, r.stop(ctx, fmt.Errorf("%w: %w", ErrStopped, verdict.err(r.spec.Name)))
+		return fmt.Errorf("%w: %w", ErrStopped, verdict.err(r.spec.Name))
 	case check == checkpointDiverged:
-		_ = w.Close()
-		return nil, fmt.Errorf("statelog: %s's checkpoint moved while its record "+
+		return fmt.Errorf("statelog: %s's checkpoint moved while its record "+
 			"was verified at start — verified again", r.spec.Name)
 	}
 	// Rows are brought to this build's derivation rules before anything is
@@ -1725,19 +1779,11 @@ func (r *Runner) startup(ctx context.Context) (*store.Writer, error) {
 	// incrementally, and an increment on a column the old rules wrote mixes both.
 	// AFTER the verification, so a diverged node stops with its rows as found.
 	if err := r.rederive(ctx, w); err != nil {
-		_ = w.Close()
-		return nil, err
+		return err
 	}
 	// What an earlier build retained, this one may now read: a build changes
 	// only at a boot, so the promise is kept here, before consuming anything above.
-	if err := r.reprocess(ctx, w); err != nil {
-		_ = w.Close()
-		return nil, err
-	}
-	r.logger.InfoContext(ctx, "statelog_applier_started",
-		"domain", r.domain.Name(), "stream", r.spec.Name,
-		"protocol", string(r.spec.Replay), "position", r.Committed().String())
-	return w, nil
+	return r.reprocess(ctx, w)
 }
 
 // faultSide is one part of the apply loop that can fail, as a bit of the run
@@ -1892,6 +1938,9 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		// resuming part-way through them, after a restart or over a peer's snapshot.
 		r.void = row.void
 		if found {
+			if at.Packed() != r.cursor.Packed() {
+				r.stopped = nil // another file's rows: the stop was over the last one's
+			}
 			// Together, for [Runner.checkpointAt]'s reason.
 			r.cursor, r.checkpointAt = at, row.storedAt
 		}
@@ -2757,6 +2806,11 @@ func (r *Runner) advance(at Position, record time.Time) Position {
 	if r.cursor.Packed() < at.Packed() {
 		// The pair moves together ([Runner.checkpointAt]).
 		r.cursor, r.checkpointAt = at, record
+		// A LATER RUN'S COMMIT answers a stop: the run that stopped may still
+		// commit what it held below the record it stopped at.
+		if r.stoppedIn != r.runs {
+			r.stopped = nil
+		}
 	}
 	if r.reached.Packed() < r.cursor.Packed() {
 		r.reached = r.cursor
@@ -2779,9 +2833,7 @@ func (r *Runner) checkpointRecord() time.Time {
 // through here: the ONE line a stop writes.
 func (r *Runner) stop(ctx context.Context, err error) error {
 	r.mu.Lock()
-	if r.stopped == nil {
-		r.stopped = err
-	}
+	r.stopped, r.stoppedIn, r.stoppedStarting = err, r.runs, false
 	r.mu.Unlock()
 	r.logger.ErrorContext(ctx, "statelog_applier_stopped",
 		"domain", r.domain.Name(), "stream", r.spec.Name,

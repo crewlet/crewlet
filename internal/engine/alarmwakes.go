@@ -32,10 +32,10 @@ import (
 // alarmOutboxCap is how many transitions a node holds unpublished before it
 // drops the oldest (the newest are nearest the state a woken seat reads).
 //
-// 4096, the first power of two in which a fire and a clear of every instance the table can raise on a data
-// node (each node-wide kind once, each [statelog.PerLogKinds] kind once per
-// [registeredDomains] log) fit six times over, which
-// TestTheAlarmOutboxHoldsSixFlapsOfTheWholeTable computes; at a few hundred
+// 4096, the first power of two in which a fire and a clear of every instance
+// the table can raise on a data node (each node-wide kind once, each
+// [statelog.PerLogKinds] kind once per [registeredDomains] log) fit six times
+// over, which TestTheAlarmOutboxHoldsSixFlapsOfTheWholeTable computes; at a few hundred
 // bytes a transition, under two megabytes. crewlet.alarm.transitions.dropped's
 // description and the event-system page restate the figure, held to this
 // constant by TestEveryTextNamingTheAlarmOutboxBoundNamesTheConstant.

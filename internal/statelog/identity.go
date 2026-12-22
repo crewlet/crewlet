@@ -329,6 +329,10 @@ type passedGeneration struct {
 	fleet  uint32
 	writer string
 	holder passedHolder
+
+	// unoffered is whether this node last asked the fleet for a snapshot and no
+	// node offered one ([Runner.SnapshotOffered]).
+	unoffered bool
 }
 
 // passedHolder is who holds the generation a log moved to past this node's

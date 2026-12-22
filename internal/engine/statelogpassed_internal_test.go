@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -242,7 +243,11 @@ func TestANodeLeftOnARebuiltLogAdoptsTheReanchoredGeneration(t *testing.T) {
 // the peer held past the copy; the heartbeat then sends it to adopt.
 func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T) {
 	t.Parallel()
-	e, back, q := bootRejoinNode(t)
+	n := openRejoinNode(t)
+	pinned := &pinWatch{fleetRegister: n.back.Fleet}
+	n.back.Fleet = pinned
+	e, back, q := n.start(t), n.back, n.q
+	presentAsDataNode(t, e, e.id)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	// NOTHING BUT THIS CASE APPENDS to the tracker's log from here, because
 	// the case is a log whose end is the copy's checkpoint with the peer's
@@ -315,28 +320,79 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 			"record was applied into rows from the one before", got, end)
 	}
 
-	standUpDonor(t, e, q, rows, statelog.Position{
-		Stream: spec.Name, Generation: next, Seq: end,
-	}, live)
-	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
+	// WHILE NOBODY CAN DONATE, SOMEBODY IS TOLD: quiet until this node has asked
+	// the fleet, then the halt that says what it waits for.
+	peer := coord.NodePositions{
 		NodeID: "donor", At: time.Now().UTC(),
 		Domains: map[string]coord.DomainPosition{running.domain.Name(): {
 			Generation: next, Seq: end, AppliedThrough: end, StreamCreatedAt: live,
 		}},
-	}); err != nil {
+	}
+	rejoin := s.rejoin
+	quietHeartbeat(s)
+	if err := e.backends.Fleet.PutPositions(t.Context(), peer); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
 	}
+	if halt, stands := running.runner.Halted(); stands {
+		t.Fatalf("Halted = %+v before the node asked for a snapshot, want none", halt)
+	}
+	if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
+		t.Fatalf("rejoin = %v with nobody to donate, want %v", err, errNoDonor)
+	}
+	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+		t.Fatalf("Halted = %+v (%v) once no node offered a snapshot, want %s", halt, stands, statelog.StopNoDonor)
+	}
+	// AS SOON AS ONE IS OFFERED it is over, before the transfer is.
+	var waiting atomic.Bool
+	pinned.onPin(func() {
+		_, stands := running.runner.Halted()
+		waiting.Store(waiting.Load() || stands)
+	})
+	s.rejoinMu.Lock()
+	s.rejoin = rejoin
+	s.rejoinMu.Unlock()
+
+	standUpDonor(t, e, q, rows, statelog.Position{
+		Stream: spec.Name, Generation: next, Seq: end,
+	}, live)
 	s.publishPositions(t.Context())
 	waitUntil(t, 90*time.Second, "the node to adopt the re-anchored generation", func() bool {
 		at := running.runner.Committed()
 		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil &&
 			at.Generation == next && at.Seq >= genSeq
 	})
+	if waiting.Load() {
+		t.Error("the node still said no node offers a snapshot while it fetched one")
+	}
 	if n := countRows(t, e, `SELECT COUNT(*) FROM tracker_log_generations
 		WHERE generation = ?`, next); n != 1 {
 		t.Fatalf("the peer's generation record applied %d time(s) after the "+
 			"adoption, want once", n)
 	}
+}
+
+// pinWatch is a register that calls back as a join pins the log's tail, its first
+// step on an offer it can use.
+type pinWatch struct {
+	fleetRegister
+	mu   sync.Mutex
+	call func()
+}
+
+func (p *pinWatch) onPin(call func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.call = call
+}
+
+func (p *pinWatch) PutHold(ctx context.Context, hold coord.TrimHold) error {
+	p.mu.Lock()
+	call := p.call
+	p.mu.Unlock()
+	if _, purpose, _ := strings.Cut(hold.Owner, "/"); call != nil && purpose == joinHoldPurpose {
+		call()
+	}
+	return p.fleetRegister.PutHold(ctx, hold)
 }
 
 // copyEstate copies a node's replicated database, which is what a peer that
