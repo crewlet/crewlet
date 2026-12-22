@@ -825,8 +825,31 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if take, err = r.TakeMemory(ctx, linkBox, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
+	if why := leftByPath(take)[qwenUserMeta]; why != executorkeep.LeftStateFile || len(take.Changes) != 0 {
 		t.Errorf("a take of a link the run left at the file scope names it %q and changes %v, want %q and none",
+			why, keysOf(changesByPath(take)), executorkeep.LeftStateFile)
+	}
+
+	// The same link where the row declares no state file: named for being one.
+	_, plainBox, _ := memoryBox(t)
+	plainPaths := PathsFor(plainBox)
+	if _, err = r.restoreRow(ctx, plainBox, plainPaths, sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}},
+		noSetup, row); err != nil {
+		t.Fatal(err)
+	}
+	put(t, plainPaths.Home, "target.json", "THE-TARGET\n")
+	at = filepath.Join(plainPaths.Home, "state/link.json")
+	if err = os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(filepath.Join(plainPaths.Home, "target.json"), at); err != nil {
+		t.Fatal(err)
+	}
+	if take, err = r.takeRow(ctx, plainBox, nil, nil, row); err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)["state/link.json"]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {
+		t.Errorf("a take of a link at a file scope of no state file names it %q and changes %v, want %q and none",
 			why, keysOf(changesByPath(take)), executorkeep.LeftBadPath)
 	}
 }
