@@ -26,7 +26,7 @@ is there and what gives way for it.
 ## How to read the tables
 
 The figures are this version's own, computed by the functions a node sizes itself
-with.
+with. The other pages name a line and link here rather than repeat its figure.
 
 A shape in a table is an example, not a list of what is supported: find the
 nearest one below yours. A node logs its own division as it boots:

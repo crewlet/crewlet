@@ -17,12 +17,11 @@
 // # What the reference page is for
 //
 // A figure a page states in prose is rewritten by every change that moves a
-// memory line, in each page that states it, so two such changes conflict. A page
-// therefore names a line by its term and links the reference instead, as
-// docs/concepts/gitlet.md does, and the figures are printed from the functions
-// the node itself calls. The tests here hold both halves: a term a page links is
-// one the reference prints, and a figure it prints does not come back to a page
-// that gave it up.
+// memory line, in each page that states it, so two such changes conflict. The
+// pages therefore name each line by its term and link the reference, and the
+// figures are printed from the functions the node itself calls. The tests here
+// hold both halves: a term a page links is one the reference prints, and a figure
+// it prints does not come back to a page that gave it up.
 //
 // The generator reads no machine: every shape states its cores, so the page is
 // the same wherever it is built.
