@@ -1,27 +1,22 @@
 /**
  * A model's name from its id, through the engine's `llm_models` answer: an
- * alias by the model it follows (or its own name and version), a catalogue id
- * by the catalogue's name, and an id neither names by nothing, so the page says
- * the id itself. The question asked is the harness's, with the provider a
- * provider-named harness writes in front of the id.
+ * alias by the model the harness says it runs, a catalogue id by the
+ * catalogue's name, and an id neither names by nothing, so the page says the id
+ * itself. An alias on a cloud account or a gateway is named by nothing too: what
+ * it runs there is not what the vendor's own service runs. The question asked is
+ * the harness's, with the provider a provider-named harness writes in front of
+ * the id.
  */
 
 import { expect, test } from "vitest";
 import type { ModelsAnswer } from "~/protocol/models.ts";
 import { catalogueOf, nameIn, nameKey } from "./modelNames.ts";
-import { modelEntry, modelsData } from "./fixtures.ts";
+import { modelEntry, modelsData, signIn } from "./fixtures.ts";
 
 const ANSWER: Pick<ModelsAnswer, "aliases" | "models"> = {
   aliases: [
-    {
-      id: "opus",
-      name: "Opus",
-      detail: "The harness's latest Opus",
-      model: "claude-opus-5-5",
-      version: "5.5",
-    },
-    { id: "haiku", name: "Haiku", detail: "The harness's latest Haiku", version: "5.5" },
-    { id: "best", name: "Best", detail: "Whatever the harness thinks best" },
+    { id: "opus", name: "Opus", model: "claude-opus-5-5" },
+    { id: "next", name: "Next", model: "a-model-shipped-today" },
   ],
   models: [
     { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
@@ -32,9 +27,11 @@ const ANSWER: Pick<ModelsAnswer, "aliases" | "models"> = {
 test("an id is named by its alias's model, the catalogue, or not at all", () => {
   // AN ALIAS BY THE MODEL IT FOLLOWS, as the catalogue names it.
   expect(nameIn(ANSWER, "opus")).toBe("Claude Opus 5.5");
-  // AN ALIAS THE CATALOGUE CANNOT NAME: its own name and version, or its name.
-  expect(nameIn(ANSWER, "haiku")).toBe("Haiku 5.5");
-  expect(nameIn(ANSWER, "best")).toBe("Best");
+  // A MODEL THE CATALOGUE HAS NOT LISTED YET, by its id.
+  expect(nameIn(ANSWER, "next")).toBe("a-model-shipped-today");
+  // ELSEWHERE THAN THE VENDOR'S OWN SERVICE an alias is said as itself, and a full id as ever.
+  expect(nameIn(ANSWER, "opus", true)).toBeNull();
+  expect(nameIn(ANSWER, "claude-haiku-5-5", true)).toBe("Claude Haiku 5.5");
   // A FULL ID by the catalogue's name.
   expect(nameIn(ANSWER, "claude-haiku-5-5")).toBe("Claude Haiku 5.5");
   // AN ID NOTHING NAMES, or no answer yet: no name, and the page says the id.
@@ -55,12 +52,12 @@ test("the question asked is the harness's, with a provider-named harness's provi
 });
 
 test("a model is said by its name where one is known, and by its id where none is", () => {
+  const own = modelEntry({ key: "sub-4", model: "opus" });
+  // THE SAME ALIAS ON A CLOUD ACCOUNT takes no name read for the vendor's own service.
+  const cloud = modelEntry({ key: "aws", model: "opus", sign_in: signIn({ route: "env" }) });
   const data = modelsData({
-    entries: [
-      modelEntry({ key: "sub-4", model: "opus" }),
-      modelEntry({ key: "tuned", model: "my-finetune-7" }),
-    ],
-    names: new Map([[nameKey("claude-code", "opus"), "Claude Opus 5.5"]]),
+    entries: [own, cloud, modelEntry({ key: "tuned", model: "my-finetune-7" })],
+    names: new Map([[nameKey(own), "Claude Opus 5.5"]]),
   });
-  expect(data.models.map((m) => m.modelName)).toEqual(["Claude Opus 5.5", "my-finetune-7"]);
+  expect(data.models.map((m) => m.modelName)).toEqual(["Claude Opus 5.5", "opus", "my-finetune-7"]);
 });

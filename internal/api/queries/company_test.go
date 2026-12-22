@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/search"
@@ -926,6 +927,76 @@ func TestFleetCarriesEachNodesOwnLiveStatus(t *testing.T) {
 	}
 	if _, present := b["posture"]; present {
 		t.Errorf("a node that published no status reported a posture: %v", b)
+	}
+}
+
+// unreadRecords are the fleet's status records where the store does not answer
+// for them.
+type unreadRecords struct{ queries.NodeStatusReader }
+
+func (unreadRecords) NodeStatusRecords(context.Context, coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
+	return nil, errors.New("the store did not answer")
+}
+
+// WHAT A MACHINE IS DOING IS ITS NODE'S WORD, under the presence it holds now: a
+// record its last incarnation wrote is not this one's, a node with none is not
+// saying, and records that cannot be read cost the rows their machines alone.
+//
+// Mutation: count a record at any epoch, send a node not saying as null, or
+// fail the answer with the records, and this is red.
+func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
+	t.Parallel()
+	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	claim := func(id, owner string) {
+		t.Helper()
+		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
+			Owner: owner, TTL: time.Minute, Meta: map[string]any{"roles": []any{"seats"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"node-a", "node-b", "node-c"} {
+		claim(id, id+":1")
+	}
+	first := epochs(t, backend)
+	for _, id := range []string{"node-a", "node-b"} {
+		if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: id, Epoch: first[id],
+			At: pinned, Machine: &machine.Reading{At: pinned, CPU: &machine.CPU{Cores: 8, Used: new(2.0)}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gone, err := backend.Release(t.Context(), coord.NodeResource("node-b"), "node-b:1", first["node-b"]); err != nil || !gone {
+		t.Fatalf("premise: node-b gave up its presence: %v, %v", gone, err)
+	}
+	claim("node-b", "node-b:2")
+	if again := epochs(t, backend); again["node-b"] == first["node-b"] {
+		t.Fatalf("premise: a restarted node-b holds its presence at epoch %d again", first["node-b"])
+	}
+
+	says := func(from queries.NodeStatusReader) map[string]any {
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Coord: backend, NodeStatuses: from, NodeID: "node-a"}, "fleet", nil))
+		out := map[string]any{}
+		for _, n := range body["nodes"].([]any) {
+			node, _ := n.(map[string]any)
+			reading, said := node["machine"]
+			if !said {
+				reading = "not saying"
+			}
+			out[node["id"].(string)] = reading
+		}
+		return out
+	}
+	busy := map[string]any{"at": "2026-08-23T16:00:00Z",
+		"cpu": map[string]any{"cores": 8.0, "limited": false, "used": 2.0}}
+	if got, want := says(records), map[string]any{"node-a": busy, "node-b": "not saying",
+		"node-c": "not saying"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the machines are %v, want %v", got, want)
+	}
+	if got, want := says(unreadRecords{records}), map[string]any{"node-a": "not saying", "node-b": "not saying",
+		"node-c": "not saying"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with the records unread the machines are %v, want every node, none saying", got)
 	}
 }
 

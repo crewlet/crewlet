@@ -638,28 +638,18 @@ const keepSaidBytes = 1 << 10
 // knows a credential by its shape alone. REPLACED FIRST, THEN CUT: a cut
 // through a value would leave its opening.
 func withoutValues(text string, values []string) string {
-	lines := valueLines(values)
-	// The longest first: one may open with another.
-	slices.SortFunc(lines, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	pairs := make([]string, 0, 2*len(lines))
-	for _, l := range lines {
-		pairs = append(pairs, l, redact.Marker+"handed value]")
-	}
-	return textcut.Within(strings.NewReplacer(pairs...).Replace(text), keepSaidBytes)
+	return textcut.Within(redact.Withhold(text, redact.Marker+"handed value]", valueLines(values)...), keepSaidBytes)
 }
 
-// valueLines is what a kept home is searched for: each line of values at least
-// eight bytes long, once.
+// valueLines is what a pod's kept home is searched for, since its grep reads a
+// line at a time: the lines of values ([redact.Lines]), one ending at a NUL too,
+// as the scan reads a file's ([kubeScanHeld]).
 func valueLines(values []string) []string {
-	var lines []string
-	for _, v := range values {
-		for l := range strings.SplitSeq(v, "\n") {
-			if len(l) >= 8 && !slices.Contains(lines, l) {
-				lines = append(lines, l)
-			}
-		}
+	apart := make([]string, len(values))
+	for i, v := range values {
+		apart[i] = strings.ReplaceAll(v, "\x00", "\n")
 	}
-	return lines
+	return redact.Lines(apart)
 }
 
 // notKept says why a box that could be kept is reclaimed instead.

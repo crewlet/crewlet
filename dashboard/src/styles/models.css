@@ -207,18 +207,6 @@
   flex: none;
 }
 
-/* An option's condition in a word, and a fast model's mark beside it. */
-.models-option-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.models-option-fast {
-  display: inline-flex;
-  color: var(--color-text-tertiary);
-}
-
 @media (width < 640px) {
   .models-doctor__line,
   .models-repoint__row,

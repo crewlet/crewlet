@@ -31,9 +31,7 @@ func TestTheGatewaysStopEndsItsGroupAndOnlyAGateway(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	home := t.TempDir()
 	paths := Paths{Home: home}
-	if err := os.MkdirAll(paths.HermesHome(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	HermesHomeInBox(t, paths)
 	// The stand-in: a shell whose command line names the gateway, holding a
 	// child in its group that says on fd 3 once its trap is set, then when
 	// SIGTERM reaches it, and else exits after 30 s saying no more.
@@ -116,9 +114,7 @@ func TestWithNoProcTheGatewayIsKnownByItsWholePsLine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			paths := Paths{Home: t.TempDir()}
-			if err := os.MkdirAll(paths.HermesHome(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			HermesHomeInBox(t, paths)
 			gw := exec.CommandContext(t.Context(), sh, "-c", `trap 'exit 0' TERM; while :; do sleep 0.1; done`)
 			gw.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			if err := gw.Start(); err != nil {

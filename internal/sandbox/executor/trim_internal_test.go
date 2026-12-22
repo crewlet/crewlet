@@ -65,7 +65,7 @@ func codexPackRun(t *testing.T, rollout []byte, release string, at trimPoints) (
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	return members[codexArchiveMember(codexThread)], int64(len(archive)), string(word)
+	return members[codexOwnPath], int64(len(archive)), string(word)
 }
 
 // THE TRIM POINTS ARE THE TAKE'S BOUNDS: the plaintext point is what the take's
@@ -98,7 +98,7 @@ func TestTheTrimPointsAreTheTakesBounds(t *testing.T) {
 	// its padding to the block and the archive's end.
 	var tarred bytes.Buffer
 	tw := tar.NewWriter(&tarred)
-	name := strings.Repeat("n", 200) + "/" + codexArchiveMember(codexThread)
+	name := strings.Repeat("n", 200) + "/" + codexOwnPath
 	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: 0, Format: tar.FormatGNU}); err != nil {
 		t.Fatal(err)
 	}
@@ -286,9 +286,8 @@ func TestEveryCodexPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewCodex().PackSave(t.Context(), box, "node:1", codexThread); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.ReplaceAll(trimRelVar+"="+shellword.Quote(codexCarryRelease)+"\n", "'", `'\''`)
-	if execs := box.Execs(); len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, want) {
-		t.Errorf("a save names no release off its record to trim by: %+v", execs)
+	if script, want := packedBy(t, box), trimRelVar+"="+shellword.Quote(codexCarryRelease)+"\n"; !strings.Contains(script, want) {
+		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }
 

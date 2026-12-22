@@ -36,6 +36,7 @@ import {
 } from "~/lib/modelUses.ts";
 import { WIZARD_STEPS, type WizardStep } from "../parts.tsx";
 import type { ModelView } from "../data.ts";
+import { product } from "../words.ts";
 
 /** A built-in harness a model can be added on (`HARNESS_FACTS`, held to the engine's profiles). */
 export type Harness = string;
@@ -512,16 +513,10 @@ export function withChoices(
   return { draft: next, named: stays };
 }
 
-/** The effort levels the draft's harness takes on its model, lowest first (its profile may narrow
- * them per model); empty where it has no setting the engine passes. */
-export function effortLevels(d: Pick<Draft, "harness" | "provider" | "model">): readonly string[] {
-  const facts = factsOf(d.harness);
-  const model = modelId(d);
-  for (const rule of facts.effortModels ?? []) {
-    if (model && new RegExp(`^(?:${rule.match})$`).test(model)) return rule.levels;
-  }
-  return facts.efforts;
-}
+/** Whether the draft's calls may leave the vendor's own service, where an alias may run another
+ * model than the one the harness names: a cloud account, or a sign-in the wizard does not read. */
+export const signsInElsewhere = (d: Pick<Draft, "method">) =>
+  d.method === "cloud" || d.method === "unchanged";
 
 /** A whole number field as the entry writes it: a number, or the text the engine will refuse. */
 function wholeOrText(value: string): number | string {
@@ -1077,14 +1072,14 @@ export function draftProblems(
     }
   }
   if (!d.model.trim()) out.push(at("model", "Choose the model the harness runs.", "missing"));
-  else if (d.effort && !effortLevels(d).includes(d.effort)) {
-    const levels = effortLevels(d);
+  else if (d.effort && !factsOf(d.harness).efforts.includes(d.effort)) {
+    const levels = factsOf(d.harness).efforts;
     out.push(
       at(
         "effort",
         levels.length === 0
-          ? `${modelId(d)} runs with no reasoning effort setting. Choose the harness default.`
-          : `${modelId(d)} takes ${levels.join(", ")}. Choose one of those or the harness default.`,
+          ? `${product(d.harness)} has no reasoning effort setting. Choose the harness default.`
+          : `${product(d.harness)} takes ${levels.join(", ")}. Choose one of those or the harness default.`,
       ),
     );
   }

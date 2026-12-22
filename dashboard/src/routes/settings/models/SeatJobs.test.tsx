@@ -95,7 +95,6 @@ const OPUS: Fleet = {
   key: "claude-opus",
   name: "Claude Opus",
   is_default: false,
-  class: "Claude Opus",
   harness: "claude-code",
   strategy: "balanced",
   threshold_points: 5,
@@ -348,6 +347,28 @@ test("helpers and seats are listed together by name, and a seat opens to the eng
   expect(rows(whoTable(), "2").map(nameOf)).toEqual(SEAT_JOBS.map((j) => SEAT_JOB_WORDS[j].label));
 });
 
+// THE DEADLINE IS THE JOB'S, said once on its row. No model is marked fast in its
+// picker: a name does not say so, and a list of the ones that do goes stale.
+test("the job on a deadline says so under its name, and its picker marks no model", () => {
+  mount();
+  expand(whoTable(), "Quality Lead");
+  const captions = rows(whoTable(), "2").map((r) => [
+    r.querySelector(".crewlet-org-label__name")?.textContent,
+    r.querySelector(".crewlet-org-label__caption")?.textContent ?? "",
+  ]);
+  expect(captions).toEqual(
+    SEAT_JOBS.map((j) => [
+      SEAT_JOB_WORDS[j].label,
+      j === "triage" ? "On a deadline, so pick a fast model" : "",
+    ]),
+  );
+  const words = (label: string) =>
+    optionsOf(screen.getByRole("combobox", { name: label })).map((o) => o.textContent);
+  const triage = words("Wake triage for Quality Lead");
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(triage).toEqual(words("Reviewer for Quality Lead"));
+});
+
 test("every picker lists the fleets, then the models; an empty fleet is an ordinary choice", () => {
   mount();
   const options = optionsOf(screen.getByRole("combobox", { name: "Backend Engineer's model" }));
@@ -577,25 +598,51 @@ test("removing a fleet's last member names who waits until one joins", () => {
   );
 });
 
-test("deleting a fleet moves who is on it to its class's fleets or models, or the default fleet", () => {
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "Actions for Claude Opus" }));
+/** Opens a fleet's delete dialog, and the picker of where who is on it moves. */
+function deleting(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete fleet" }));
   const dialog = screen.getByRole("alertdialog");
+  return { dialog, picker: within(dialog).getByRole("combobox", { name: "Move them to" }) };
+}
+
+test("deleting a fleet offers who is on it every fleet and model that takes their work, each with what it runs", () => {
+  mount();
+  const { dialog, picker } = deleting("Claude Opus");
   expect(dialog.textContent).toContain(
     "Advisor, Backend Engineer, and Quality Lead run on this fleet.",
   );
-  const labels = optionsOf(within(dialog).getByRole("combobox", { name: "Move them to" })).map(
-    (o) => o.textContent,
-  );
-  expect(labels).toEqual([
-    "Fleet · Opus in order",
-    "claude-max",
-    "claude-team",
-    "claude-api",
+  const labels = optionsOf(picker).map((o) => o.textContent ?? "");
+  const starts = [
     "Fleet · default-fleet",
-  ]);
+    "Fleet · Opus in order",
+    "claude-max · claude-opus-5",
+    "claude-team · claude-opus-5",
+    "claude-api · claude-opus-5",
+    // ANOTHER MODEL IS OFFERED BY NAME, and a harness that runs no seat's turns is not.
+    "claude-sonnet · claude-sonnet-5",
+  ];
+  expect(labels.map((l, i) => l.slice(0, starts[i]?.length))).toEqual(starts);
   expect(dialog.textContent).not.toContain("Leave unset");
+});
+
+// A DELETE CONFIRMED AT A GLANCE CHANGES NOBODY'S MODEL. Mutation: open the
+// picker on its first option.
+test.each<[string, Fleet[], string]>([
+  ["a fleet that runs only its models", [ORDERED], "Fleet · Opus in order"],
+  [
+    "its own first member, where every other fleet runs another model too",
+    [{ ...ORDERED, name: "Mixed", members: [member("claude-max"), member("claude-sonnet")] }],
+    "claude-max",
+  ],
+])("deleting a fleet moves who is on it to %s", (_, others, to) => {
+  mount(company({ fleets: [DEFAULT_FLEET_EMPTY, ...others, OPUS] }));
+  expect(deleting("Claude Opus").picker.textContent).toContain(to);
+});
+
+test("deleting a fleet with no members moves who is on it to the default fleet", () => {
+  mount(company({ fleets: [DEFAULT_FLEET_EMPTY, ORDERED, { ...OPUS, harness: "", members: [] }] }));
+  expect(deleting("Claude Opus").picker.textContent).toContain("Fleet · default-fleet");
 });
 
 test("Alt and Down moves a Sequential fleet's member, and writes the new order", async () => {

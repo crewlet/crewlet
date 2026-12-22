@@ -540,13 +540,6 @@ func copyWriter(ctx context.Context, box sandbox.Sandbox) (writer, unknown strin
 // name ([copyWriter]).
 const copyWriterUnknown = "the box cannot say which release wrote its copy of the session: "
 
-// carryingHarness is a [Harness] that is a [carrier]: one whose release a box
-// is asked ([releaseAsk]).
-type carryingHarness interface {
-	Harness
-	carrier
-}
-
 // boxRelease is the release box's harness says, read by one login-shell exec
 // of its `--version` with the box's bin directory first on PATH as the
 // wrapper puts it ([withBoxBin]), under its launch's switches ([releaseAsk]),
@@ -555,6 +548,10 @@ type carryingHarness interface {
 func (r *Runner) boxRelease(ctx context.Context, box sandbox.Sandbox, carries carrier) (release, silent string, err error) {
 	return releaseIn(ctx, box, r.harness, carries)
 }
+
+// startsFrom is a [Harness] every start of which in a box, a read of its release
+// too, follows shell of its own.
+type startsFrom interface{ startsFrom(paths Paths) string }
 
 // releaseIn is [Runner.boxRelease] of h, whose carrier is carries.
 func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carrier) (release, silent string, err error) {

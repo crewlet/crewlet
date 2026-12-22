@@ -433,6 +433,10 @@ type Engine struct {
 	// published on its status record ([Engine.GrowthSignals]).
 	growthSignals atomic.Pointer[growth.Signals]
 
+	// machine is this node's meter of the machine it runs on (machine.go),
+	// published on its status record.
+	machine machineMeter
+
 	// reviews is this node's watched copy of the definitions the fleet's MCP
 	// tools' levels were decided on ([mcpReviews]).
 	reviews mcpReviews
@@ -443,6 +447,10 @@ type Engine struct {
 	// modelChecks is the model checks this node runs on its own time
 	// (modelcheckrun.go).
 	modelChecks modelChecks
+
+	// harnessNames is what each harness installed on this node calls its
+	// models ([Engine.HarnessNames]).
+	harnessNames harnessNames
 
 	// testNode is the node id an engine built with no node answers for
 	// itself, for a case standing up several engines on one coordination store.
@@ -1112,6 +1120,8 @@ type Engine struct {
 	// usageEvery is Options.usageEvery, and usageSettled Options.usageSettled.
 	usageEvery   time.Duration
 	usageSettled func()
+	// collectorWait is Options.collectorWait.
+	collectorWait func(context.Context, time.Duration)
 	// resumeGate is Options.resumeGate.
 	resumeGate func(sandbox.TurnGate) sandbox.TurnGate
 	// controlHandler is Options.controlHandler.
@@ -1467,6 +1477,11 @@ type Options struct {
 	// sweepEvery is the seat host's placement cadence
 	// ([node.Config.SweepInterval]), zero for [seat.SweepInterval].
 	sweepEvery time.Duration
+
+	// collectorWait is how the object collector's loop waits between two of its
+	// turns ([collectorPoll]), nil for [sleep], so a case can see each turn end
+	// and ask for the next.
+	collectorWait func(context.Context, time.Duration)
 
 	// cacheDisk is what sizing the code cache reads of this node's disk in
 	// place of the disk itself ([Engine.cacheVolume]), nil for the disk, so a
@@ -1833,6 +1848,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mirrorSeams:         opts.mirrorSeams,
 		usageEvery:          opts.usageEvery,
 		usageSettled:        opts.usageSettled,
+		collectorWait:       opts.collectorWait,
 		resumeGate:          opts.resumeGate,
 		controlHandler:      opts.controlHandler,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
@@ -2489,8 +2505,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// What this node's MCP servers list, published, and every node's, watched:
 	// the catalogue a per-agent server's tools reach.
 	e.startMCPListings(ctx)
-	// What this node says of its servers, models, runners and host: its status
-	// record beside its presence.
+	// What the machine under this node is doing, measured from now on.
+	e.startMachineMeter(ctx)
+	// What this node says of its servers, models, runners, machine and host: its
+	// status record beside its presence.
 	e.startStatusRecords(ctx)
 	// What this node raises of itself where it runs no state log: the alarm
 	// table a data node evaluates on its retention heartbeat.
@@ -3289,6 +3307,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// removed once the seats are given back, below), and its instances no longer
 	// answered.
 	e.stopStatusRecords()
+	e.stopMachineMeter()
 	e.stopMCPListings()
 	e.stopMCPInstances(ctx)
 	e.stopMCPChecks(ctx)

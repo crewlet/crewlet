@@ -61,8 +61,7 @@ sys.stdout.write(open(sys.argv[1]).read())
 `
 
 // hermesCheckoutBox is a real box whose `hermes` answers the release,
-// enables a plugin ([hermesEnable]), runs the carry script's overlay, guard,
-// plugoff and gate under the stand-in of Hermes's modules, and answers
+// runs the carry script's overlay, guard, plugon and gate under the stand-in of Hermes's modules, and answers
 // `chat` with [hermesCheckoutChat]; and the stand-in's directory.
 func hermesCheckoutBox(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
@@ -72,7 +71,7 @@ func hermesCheckoutBox(t *testing.T) (*executor.Runner, sandbox.Sandbox, string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, src := range map[string]string{"chat.py": hermesCheckoutChat, "enable.py": hermesEnable,
+	for name, src := range map[string]string{"chat.py": hermesCheckoutChat,
 		"stream.jsonl": string(stream)} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(src), 0o600); err != nil {
 			t.Fatal(err)
@@ -82,8 +81,7 @@ func hermesCheckoutBox(t *testing.T) (*executor.Runner, sandbox.Sandbox, string)
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
-		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|servers|guard|plugon|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"chat) exec "+launch+q(bin+"/chat.py")+" "+q(bin+"/stream.jsonl")+";;\n"+
 		"esac\nexit 0\n")
 	return runner, box, bin

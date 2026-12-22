@@ -85,7 +85,9 @@ func TestAnEntrysIDMovesWithWhereItsCallsGoAndWithNothingElseOfItsEnv(t *testing
 			set("ANTHROPIC_BASE_URL", "https://gateway-a.example.com/v2")), false},
 		"the same entry under another fleet's key": {under(testFleet("b"),
 			"primary", AuthEnv, nil), false},
-		"its region moved":        {entry("primary", AuthEnv, set("AWS_REGION", "eu-west-1")), false},
+		"its region moved": {entry("primary", AuthEnv, set("AWS_REGION", "eu-west-1")), false},
+		"a new model's region moved": {entry("primary", AuthEnv,
+			set("VERTEX_REGION_CLAUDE_9_9_OPUS", "eu-west1")), false},
 		"its cloud switch thrown": {entry("primary", AuthEnv, set("CLAUDE_CODE_USE_BEDROCK", "1")), false},
 		"its auth mode moved":     {entry("primary", AuthAPIKey, nil), false},
 	} {
@@ -104,6 +106,17 @@ func TestAnEntrysIDMovesWithWhereItsCallsGoAndWithNothingElseOfItsEnv(t *testing
 	if entry("primary", AuthEnv, set("AWS_PROFILE", "Prod")).EntryID() ==
 		entry("primary", AuthEnv, set("AWS_PROFILE", "prod")).EntryID() {
 		t.Error("two AWS profiles differing in case share an id")
+	}
+	// ONE THAT IS NO PLAIN NAME IS A ROUTE TOO, and the entry holds none of it.
+	spaced, colon := entry("primary", AuthEnv, set("AWS_PROFILE", "Planted Team")), entry("primary", AuthEnv, set("AWS_PROFILE", "user:planted-6"))
+	if spaced.EntryID() == id || spaced.EntryID() == colon.EntryID() ||
+		spaced.EntryID() != entry("primary", AuthEnv, set("AWS_PROFILE", "Planted Team")).EntryID() {
+		t.Error("an AWS profile that is no plain name does not tell its entry apart")
+	}
+	for _, p := range []*Provider{spaced, colon} {
+		if route := p.routes["AWS_PROFILE"]; route == "" || strings.Contains(strings.ToLower(route), "planted") {
+			t.Errorf("the entry's route holds the profile's name: %q", route)
+		}
 	}
 	// A GATEWAY ROUTED BY ITS PATH: one account's gateway is not another's.
 	acct1 := entry("primary", AuthEnv, set("ANTHROPIC_BASE_URL", cloudflare+"0123456789abcdef0123456789abcdef/gw/anthropic"))

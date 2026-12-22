@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // HandedSecrets is every value a launch handed its box out of a credential
@@ -31,7 +32,7 @@ import (
 // run on any node, and every git request and listing reads the row whole.
 type HandedSecrets struct {
 	// Values is every value from a credential position, whole and by every
-	// JSON string ([secretValues]), the strings of each seeded login, and
+	// JSON string ([redact.HandedValue]), the strings of each seeded login, and
 	// every token a refresh recorded since ([HandedSecrets.record]): ONE LIST,
 	// since an older build's scrub decodes this field alone.
 	Values []string `json:"values"`
@@ -133,12 +134,12 @@ const (
 // resolved references, the strings of each seeded login, and the run's export
 // token in env's telemetry endpoint ([withTelemetry]), minted for this job after
 // the request was built. Each is kept whole and by its JSON strings
-// ([secretValues]).
+// ([redact.HandedValue]).
 func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 	var values []string
 	add := func(vs ...string) {
 		for _, v := range vs {
-			for _, s := range secretValues(v) {
+			for _, s := range redact.HandedValue(v) {
 				if strings.TrimSpace(s) != "" {
 					values = append(values, s)
 				}
@@ -230,14 +231,14 @@ func (h HandedSecrets) union(carried HandedSecrets) HandedSecrets {
 
 // record adds value — a token a refresh is about to write into the box, which
 // its issuer said lapses at expires — whole and by every string it holds
-// ([secretValues]), and reports whether the set changed. Each lapses at
+// ([redact.HandedValue]), and reports whether the set changed. Each lapses at
 // expires, or at a later expiry it was recorded with before; a value the set
 // already holds for good — one a launch handed — is never given one, and a
 // zero expires, an issuer that named none, holds the value for good too.
 func (h *HandedSecrets) record(value string, expires time.Time) bool {
 	held := valueSet(h.Values)
 	changed := false
-	for _, v := range secretValues(value) {
+	for _, v := range redact.HandedValue(value) {
 		if strings.TrimSpace(v) == "" {
 			continue
 		}
@@ -363,88 +364,14 @@ func decodeHanded(raw []byte) (HandedSecrets, error) {
 // loginValues is every string a login document holds (a harness's credentials
 // file, a login export's output), however its harness names its tokens and keys;
 // the rest is a scope or plan name a transcript loses nothing by. A Google
-// credential file keeps its format's constants ([jsonStrings]). A document
+// credential file keeps its format's constants ([redact.DocumentStrings]). A document
 // that is not JSON is taken whole, a line at a time, as a setup step's file is.
 func loginValues(doc []byte) []string {
-	strs, isJSON := jsonStrings(doc)
+	strs, isJSON := redact.DocumentStrings(doc)
 	if !isJSON {
 		return []string{string(doc)}
 	}
 	return strs
-}
-
-// secretValues is value as the scrub takes it out: whole, then, where it is a
-// JSON document, every string it holds ([jsonStrings]), since a transcript prints
-// either the file or one string read out of it: an AWS session reaches its box as
-// the document its credential_process prints (internal/engine's awstoken.go), and
-// its token printed bare matches no whole document and no shape. EVERY string, as
-// only member names tell a credential from a setting and a secret under an unknown
-// name would be kept, so a referenced key's project ID and client email go too (a
-// setting written in the document or its own variable never does); but for
-// [googleConstants]. Names, numbers, booleans and nulls are no strings,
-// and the scrub's 8-byte floor (internal/sandbox/executor's minScrubBytes) keeps
-// a `true` or a short word: it applies to every value the scrub is handed, so
-// not here.
-func secretValues(value string) []string {
-	strs, _ := jsonStrings([]byte(value))
-	return append([]string{value}, strs...)
-}
-
-// jsonStrings is every string the JSON value doc holds — an object's members
-// by name, an array's in order, depth first — and whether doc is one JSON value
-// at all; of a Google credential file, every string but the values of the
-// members its format fixes ([googleConstants]).
-func jsonStrings(doc []byte) ([]string, bool) {
-	var tree any
-	if err := json.Unmarshal(doc, &tree); err != nil {
-		return nil, false
-	}
-	var out []string
-	var walk func(any)
-	walk = func(v any) {
-		switch t := v.(type) {
-		case string:
-			out = append(out, t)
-		case map[string]any:
-			for _, key := range slices.Sorted(maps.Keys(t)) {
-				walk(t[key])
-			}
-		case []any:
-			for _, child := range t {
-				walk(child)
-			}
-		}
-	}
-	members, isObject := tree.(map[string]any)
-	typ, _ := members["type"].(string)
-	constant, google := googleConstants[typ]
-	if !isObject || !google {
-		walk(tree)
-		return out, true
-	}
-	for _, key := range slices.Sorted(maps.Keys(members)) {
-		if !slices.Contains(constant, key) {
-			walk(members[key])
-		}
-	}
-	return out, true
-}
-
-// googleConstants is, by the `type` a Google credential file declares itself
-// by, the members whose values its format fixes: a service-account key's
-// `type`, the endpoints its token is asked of and its certificates are read
-// from, and its universe; an Application Default Credentials login's
-// (`authorized_user`, Antigravity CLI's sign-in) `type`, token endpoint and
-// universe. The same in every file of a universe, published, opening nothing;
-// scrubbed, they would blank every googleapis.com URL the seat's tools print.
-// One closed list per format the engine signs in with, decided on the declared
-// `type` alone. The rest (a private key and its id, a client's email, id and
-// secret, a refresh token, a project, a certificate URL naming the email) goes
-// as any document's strings do, and a document of any other format keeps no
-// constant, its `type` included.
-var googleConstants = map[string][]string{
-	"service_account": {"type", "auth_uri", "token_uri", "auth_provider_x509_cert_url", "universe_domain"},
-	"authorized_user": {"type", "token_uri", "universe_domain"},
 }
 
 // boxLoginPath is where a login seeded at rel relative to the box's home lives

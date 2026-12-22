@@ -315,3 +315,28 @@ const (
 	BrokerDuplicateBoots    = "crewlet.broker.duplicate_boots"
 	EstateDuplicateBoots    = "crewlet.estate.duplicate_boots"
 )
+
+// THE MACHINE THIS NODE RUNS ON, which internal/machine measures and
+// internal/engine records.
+const (
+	NodeCPUCores        = "crewlet.node.cpu.cores"
+	NodeCPUIOWait       = "crewlet.node.cpu.iowait"
+	NodeCPUSteal        = "crewlet.node.cpu.steal"
+	NodeCPUUsed         = "crewlet.node.cpu.used"
+	NodeLoadAverage     = "crewlet.node.load_average"
+	NodeMemoryAvailable = "crewlet.node.memory.available_bytes"
+	NodeMemoryTotal     = "crewlet.node.memory.total_bytes"
+	NodeMemoryUsed      = "crewlet.node.memory.used_bytes"
+	NodeNetworkIn       = "crewlet.node.network.in_bytes"
+	NodeNetworkOut      = "crewlet.node.network.out_bytes"
+	NodeOwnCPUUsed      = "crewlet.node.own.cpu.used"
+	NodeOwnMemoryUsed   = "crewlet.node.own.memory.used_bytes"
+	NodePressure        = "crewlet.node.pressure"
+	NodeSwapTotal       = "crewlet.node.swap.total_bytes"
+	NodeSwapUsed        = "crewlet.node.swap.used_bytes"
+	NodeVolumeFree      = "crewlet.node.volume.free_bytes"
+	NodeVolumeRead      = "crewlet.node.volume.read_bytes"
+	NodeVolumeTotal     = "crewlet.node.volume.total_bytes"
+	NodeVolumeUsed      = "crewlet.node.volume.used_bytes"
+	NodeVolumeWritten   = "crewlet.node.volume.written_bytes"
+)

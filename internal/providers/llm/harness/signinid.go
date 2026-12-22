@@ -69,7 +69,7 @@ func (p *Provider) SignInID() SignInID {
 	// is one value for every region, project and gateway, and the limit is
 	// each one's own.
 	env := childEnv(p.profile, &Checkout{}, p.env, p.auth)
-	for _, name := range slices.Sorted(slices.Values(p.profile.IdentityEnv)) {
+	for _, name := range p.profile.IdentityVariables(env) {
 		if value := strings.TrimSpace(env[name]); value != "" {
 			write(name + "~" + value)
 		}
@@ -218,12 +218,12 @@ const entryIDChars = 32
 // again. The error names the entry and the variable, never the value.
 func readRoutes(key string, profile harnessprofile.Profile, env map[string]string) (map[string]string, error) {
 	routes := map[string]string{}
-	for _, name := range profile.RouteEnv() {
+	for _, name := range profile.RouteEnv(env) {
 		value := strings.TrimSpace(env[name])
 		if value == "" {
 			continue
 		}
-		route, err := profile.RouteValue(value)
+		route, err := profile.RouteValue(name, value)
 		if err != nil {
 			return nil, fmt.Errorf("harness %q: env %s: %w", key, name, err)
 		}

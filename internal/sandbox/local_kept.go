@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/sandbox/homecache"
 )
 
@@ -236,7 +236,7 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if !l.HoldsBox(kept.Box) {
 		return nil, "", boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
-	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement}); err != nil {
+	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement, Seat: spec.Seat}); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
 	seeded := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
@@ -339,14 +339,9 @@ func (l *Local) HoldsBox(id string) bool {
 // FreeBytes is what the disk holding this backend's boxes has free for this
 // process's user, which a kept box must never take from a new one.
 func (l *Local) FreeBytes() (int64, error) {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(l.root, &fs); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			err = syscall.Statfs(filepath.Dir(l.root), &fs)
-		}
-		if err != nil {
-			return 0, fmt.Errorf("sandbox: reading the free space of %s: %w", l.root, err)
-		}
+	free, err := machine.FreeBytes(l.root)
+	if err != nil {
+		return 0, fmt.Errorf("sandbox: %w", err)
 	}
-	return int64(fs.Bavail) * int64(fs.Bsize), nil //nolint:gosec,unconvert // block counts of a real disk fit
+	return free, nil
 }

@@ -9,9 +9,10 @@ import (
 	"sync"
 )
 
-// LLM FLEETS (ADR "LLM fleets"): a named set of providers.llm entries of one
-// model class that a seat job or helper runs on as `fleet:<key>`, the engine
-// picking the member with room for each new piece of work.
+// LLM FLEETS (ADR-0180): a named set of providers.llm entries on one harness
+// that a seat job or helper runs on as `fleet:<key>`, the engine picking the
+// member with room for each new piece of work. Which models they run is the
+// author's choice, never read off a model id here.
 
 // LLMFleet is one entry under providers.llm_fleets.
 type LLMFleet struct {
@@ -19,9 +20,9 @@ type LLMFleet struct {
 	Name string `yaml:"name" json:"name" js:"required;maxlen=60" desc:"What the fleet is called: 1 to 60 characters, unique across fleets ignoring case. default-fleet's name is its key."`
 	// Strategy is how new work is spread; empty is balanced.
 	Strategy LLMFleetStrategy `yaml:"strategy,omitempty" json:"strategy,omitempty" js:"enum=balanced|sequential" desc:"How new work is spread across the members: balanced (default) keeps every member at a similar share of its limits, plans first; sequential fills the first member until it nears its limit, then the next."`
-	// Members are providers.llm keys of one model class and harness; their
-	// order is the sequential order.
-	Members []string `yaml:"members,omitempty" json:"members,omitempty" desc:"providers.llm keys of one model class on one harness, each once; the order is the sequential order. Empty is valid: a seat on the fleet waits until one joins."`
+	// Members are providers.llm keys on one harness; their order is the
+	// sequential order.
+	Members []string `yaml:"members,omitempty" json:"members,omitempty" desc:"providers.llm keys on one harness, each once; the order is the sequential order. A seat's work may run on any of them, so list models you would let it run on. Empty is valid: a seat on the fleet waits until one joins."`
 	// ThresholdPoints is how far, in whole percentage points of usage, a
 	// balanced fleet lets a seat job stay on the member it last ran on.
 	ThresholdPoints int `yaml:"threshold_points,omitempty" json:"threshold_points,omitempty" js:"min=0;max=50" desc:"Balanced only: how many points of usage above the least-used member a seat job may stay on the member it last ran on, for its cache: 1 to 50. Absent: 5."`
@@ -174,21 +175,4 @@ func trimFleetKey(key string, n int) string {
 		key = key[:n]
 	}
 	return strings.TrimRight(key, "-")
-}
-
-// ModelClass is what a fleet holds one of: the model family a person picks
-// by, read from the entry's model id, else the id itself.
-func ModelClass(model string) string {
-	m := strings.ToLower(model)
-	switch {
-	case strings.Contains(m, "opus"):
-		return "Claude Opus"
-	case strings.Contains(m, "sonnet"):
-		return "Claude Sonnet"
-	case strings.Contains(m, "haiku"):
-		return "Claude Haiku"
-	case strings.Contains(m, "codex"):
-		return "GPT-5 Codex"
-	}
-	return model
 }
