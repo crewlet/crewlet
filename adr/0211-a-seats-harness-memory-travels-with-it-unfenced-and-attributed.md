@@ -287,17 +287,40 @@ those are judged together:
   their like), never for one naming a place or what every take of a box leaves
   out, or a seat with one could delete nothing. The cost is a note standing
   twice, or an entry beside its reworded self, until a later turn removes it,
-  against text no copy holds. Files the turn edited still land. A file whose
-  format decides its own entries (Qwen Code's dream state) holds none: they are
-  facts written together, no note's text.
+  against text no copy holds. Files the turn edited still land.
 
-  Three ways to lose text stay. A turn that cuts it from a note it keeps, and
-  pastes it into a file left out, loses it: the cut is an edit like any other,
-  and holding edits would throw good ones away. Text moved into a database the
-  take refuses to rebuild (`store_refused`) is lost, since one refused at every
-  take would let no note be deleted. So is text moved into a file at a memory
-  place the harness states that the home would load (`never_carried`), a reason
-  every take gives a skill's `.git` too.
+  A file its runner's row declares its harness's own state (Qwen Code's dream
+  state, Hermes's curator records) holds nothing when it is not kept
+  (`state_file`): its facts are no note's text. The row declares each, since
+  neither a file's format nor its harness never loading it says so: an archived
+  skill is text its harness never loads.
+
+  A skill of Hermes's own the turn edited holds too, named by its directory
+  (`delivered`): its agent edits a bundled or fetched skill in place, and no
+  take carries one. It is told by the hash Hermes keeps of what it wrote, and
+  only where that hash answers for another skill of the box, or a release that
+  hashed otherwise would hold every removal for good.
+
+  These ways to lose text stay, each named by the take but the last three:
+
+  - Text cut from a note the turn kept, pasted into a file left out: the cut is
+    an edit like any other, and holding edits would throw good ones away.
+  - Text moved into a database the take refuses to rebuild (`store_refused`):
+    one refused at every take would let no note be deleted.
+  - Text moved into a file no take carries (`never_carried`): under a skill's
+    `.git`, or at a memory place the harness states, one the home would load.
+  - Text moved into a place left out whole (another working directory's memory,
+    a checkout, a shared directory whose setup is unknown), or into a file past
+    where a listing stopped (`unlisted`).
+  - Text moved into a file its row declares state.
+  - Text added to a file the launch left that was already past 1 MiB, or that
+    the launch could not read: it has no digest to tell the change by.
+  - Text added to a category's `DESCRIPTION.md` Hermes wrote after the launch:
+    it keeps no hash of one.
+  - Text added to a skill of Hermes's own it keeps no hash of, in a box that
+    cannot hash one, or where no skill of the box answers its kept hash, as
+    where the one skill fetched is the one edited. Where none answers, the log
+    says so with Hermes's release (`hermes_skill_hash_unmatched`).
 - **An index's line stands with its file.** A file whose change was left out
   keeps the line it was stored with, never the turn's.
 - **A skill is one entry.** Where another change met any file of it, one the

@@ -926,3 +926,27 @@ func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 		}
 	}
 }
+
+// A STATED PLACE BESIDE A KEYED SCOPE CARRIES WHAT ITS ROW DECLARES THERE, a
+// store and the harness's state as well as its notes; one it does not declare,
+// or an executable, is restored and taken at the launch's own place alone.
+//
+// Mutations, each red: carry markdown alone; carry every file; carry an
+// executable.
+func TestAStatedPlaceCarriesWhatAKeyedScopesRowDeclares(t *testing.T) {
+	t.Parallel()
+	row := memoryStore{Root: func(p Paths) string { return p.Home }, Stores: []string{"projects/*/state.sqlite"},
+		Unloaded: []string{"projects/*/state.sqlite", "projects/*/meta.json"}}
+	keyed := memoryScope{Dir: "projects", Kind: executorkeep.FileMemory,
+		Key: func(memoryFacts) (string, bool) { return "here", true }}
+	paths := Paths{Home: "/home/user"}
+	for name, want := range map[string]bool{"state.sqlite": true, "meta.json": true, "memory/a.md": true,
+		"other.sqlite": false, "run.sh": false} {
+		if got := row.alsoCarries(paths, keyed, "projects/there", keyed.stored()+"/"+name, false, homeLoads{}); got != want {
+			t.Errorf("%s is carried at the stated place: %v, want %v", name, got, want)
+		}
+	}
+	if row.alsoCarries(paths, keyed, "projects/there", keyed.stored()+"/state.sqlite", true, homeLoads{}) {
+		t.Error("an executable is carried at the stated place")
+	}
+}
