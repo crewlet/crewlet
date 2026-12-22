@@ -38,7 +38,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   place_untimed:
     "the box has no stat, so the run's notes where its harness kept them could not be told from the box's own",
   place_unusable:
-    "its directory is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
+    "its directory lies outside the box's home, is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
   store_refused:
     "a database that could not be rebuilt without the run's secrets, or had no room to be, so the seat's stored copy stands",
   not_restored:

@@ -496,6 +496,7 @@ const (
 	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
 
 	// LeftPlaceUnusable is a memory directory a launch could not use: one
+	// standing in a directory that really lies outside the box's home, one
 	// reached through a link or below a file, or one it could not empty or
 	// make. Where it is the place the box's harness last said it kept
 	// the memory, the memory is restored where the launch places it alone;

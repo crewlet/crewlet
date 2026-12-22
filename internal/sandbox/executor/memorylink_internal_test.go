@@ -65,7 +65,7 @@ func linkedStores(t *testing.T) map[string]linkedStore {
 				continue // one path, never a directory: TestAFileScopeIsOneFileAtEverySite
 			}
 			s := linkedStore{runner: New(h), row: row, scope: sc}
-			s.stands = sc.Shared && !slices.ContainsFunc(sharedListScopes(paths, row),
+			s.stands = sc.Shared && !slices.ContainsFunc(sharedListScopes(paths, row, nil),
 				func(l memoryListScope) bool { return l.stored == sc.stored() })
 			for _, names := range [][2]string{{"deploy/SKILL.md", "deploy/notes.md"}, {"first.md", "second.md"}} {
 				a, b := path.Join(sc.stored(), names[0]), path.Join(sc.stored(), names[1])
@@ -592,6 +592,13 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 
 				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
 				restored := s.holds(dir, mem)
+				hidden := executorkeep.LeftSetupUnknown
+				if lead == leadsNowhere {
+					hidden = executorkeep.LeftPlaceUnusable // the launch leaves it alone
+					if moved, goes := s.movedDir(t, box); goes {
+						restored = s.holds(moved, mem)
+					}
+				}
 				if lead == fileItself && restored == s.stands {
 					t.Errorf("the next launch restored the seat's files: %v, want it wherever a clear empties the scope", restored)
 				}
@@ -611,7 +618,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 					t.Fatal(err)
 				}
 				why = leftByPath(take)[s.scope.stored()]
-				if len(take.Changes) != 0 || (why == "") != restored || (setups && !restored && why != executorkeep.LeftSetupUnknown) {
+				if len(take.Changes) != 0 || (why == "") != restored || (setups && !restored && why != hidden) {
 					t.Errorf("the take after the next launch changes %v and names the scope %q, the launch having restored it: %v",
 						keysOf(changesByPath(take)), why, restored)
 				}

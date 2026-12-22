@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -223,6 +224,11 @@ type memoryStore struct {
 	// earlier launch, on another release, showed ([Runner.placeAlso]).
 	Ruled func(f memoryFacts) bool
 
+	// Move, where set, is where the launch has the harness keep scopes whose
+	// own directory lies outside the box's home; nil for a harness no switch we
+	// know of moves ([memoryMove]).
+	Move *memoryMove
+
 	// Announces, where set, is the stored Dir of the scope whose directory
 	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
 	// script to find the harness's memory by ([claudeMemorySelected]).
@@ -333,6 +339,10 @@ type memoryScope struct {
 	Dir  string
 	Kind executorkeep.FileKind
 
+	// At is where a box holds the scope in Dir's place, the row's memory moved
+	// ([memoryStore.moved]); empty but there.
+	At string
+
 	// File is a scope that is the one file at Dir, never a directory: a
 	// harness's state kept beside its directories, where a directory scope
 	// would hold its lock too. A listing reads that path alone, never walking
@@ -371,11 +381,13 @@ type memoryScope struct {
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
 // row's root, or why a launch neither restores nor takes it; Abs is the
-// directory as its harness names it, absolute, where known.
+// directory as its harness names it, absolute, where known, and Chosen whether
+// a setting of the person's or the box's named it, not the harness's default.
 type memoryPlace struct {
-	Dir  string
-	Left executorkeep.LeftOutReason
-	Abs  string
+	Dir    string
+	Left   executorkeep.LeftOutReason
+	Abs    string
+	Chosen bool
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
@@ -387,16 +399,22 @@ func byRealpath(key func(realpath string) (string, bool)) func(memoryFacts) (str
 	return func(f memoryFacts) (string, bool) { return key(f.Realpath) }
 }
 
+// at is the directory under Root a box holds s in, or a keyed s's keys.
+func (s memoryScope) at() string { return cmp.Or(s.At, s.Dir) }
+
 // placed reports whether a launch finds s's directory in each box.
 func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
 
 // place is where s lies in a box whose launch read facts.
 func (s memoryScope) place(f memoryFacts) memoryPlace {
+	if s.Key == nil && s.At != "" {
+		return memoryPlace{Dir: s.At, Abs: path.Join(f.Paths.Home, s.At)}
+	}
 	if s.Key == nil {
 		return s.Place(f)
 	}
 	if k, ok := s.Key(f); ok {
-		return memoryPlace{Dir: path.Join(s.Dir, k)}
+		return memoryPlace{Dir: path.Join(s.at(), k)}
 	}
 	return memoryPlace{Left: executorkeep.LeftUnkeyed}
 }
@@ -408,7 +426,7 @@ func (s memoryScope) refuses(dir string) executorkeep.LeftOutReason {
 	case dir == "" || !executorkeep.ValidHarnessPath(dir):
 		return executorkeep.LeftBadPath
 	case s.Key != nil:
-		if k := path.Base(dir); path.Dir(dir) != s.Dir || k == "." || k == ".." {
+		if k := path.Base(dir); path.Dir(dir) != s.at() || k == "." || k == ".." {
 			return executorkeep.LeftBadPath
 		}
 	case s.Refuses != nil:
@@ -438,7 +456,7 @@ func (s memoryScope) holds(rel string) bool {
 // Dir, and false for a placed scope places names no directory for.
 func (s memoryScope) inBox(places map[string]string) (string, bool) {
 	if !s.placed() {
-		return s.Dir, true
+		return s.at(), true
 	}
 	d, ok := places[s.Dir]
 	return d, ok && d != ""
@@ -448,7 +466,7 @@ func (s memoryScope) inBox(places map[string]string) (string, bool) {
 // directory named by its stored one.
 func (row memoryStore) toStored(rel string, places map[string]string) string {
 	for _, s := range row.Scopes {
-		if box, ok := s.inBox(places); ok && s.placed() && within(rel, box) {
+		if box, ok := s.inBox(places); ok && box != s.stored() && within(rel, box) {
 			return s.stored() + strings.TrimPrefix(rel, box)
 		}
 	}
@@ -459,7 +477,7 @@ func (row memoryStore) toStored(rel string, places map[string]string) string {
 // a placed scope places names no directory for.
 func (row memoryStore) toBox(rel string, places map[string]string) (string, bool) {
 	for _, s := range row.Scopes {
-		if s.placed() && within(rel, s.stored()) {
+		if (s.placed() || s.At != "") && within(rel, s.stored()) {
 			box, ok := s.inBox(places)
 			return box + strings.TrimPrefix(rel, s.stored()), ok
 		}
@@ -584,7 +602,9 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
-		Announces:   claudeAutoMemoryStored,
+		Move: &memoryMove{Name: claudeMemoryOverride, Value: claudeMovedMemory,
+			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
+		Announces: claudeAutoMemoryStored,
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -813,7 +833,10 @@ var harnessMemory = map[string]memoryStore{
 		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
 		Stated:      qwenStatedProjects,
 		StatedScope: qwenProjects,
-		Ruled:       qwenKeyRuled,
+		Move: &memoryMove{Name: qwenMemoryBase, Value: qwenMovedMemory,
+			Scopes: map[string]string{qwenMemoryDir + "/memories": qwenMovedMemory + "/memories",
+				qwenProjects: qwenMovedMemory + "/projects", qwenUserMeta: qwenMovedMemory + "/user-memory-meta.json"}},
+		Ruled: qwenKeyRuled,
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenProjects + "/" + memoryKeyToken + "/meta.json":        executorkeep.QwenMemoryMeta.Name(),

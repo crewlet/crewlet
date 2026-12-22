@@ -1,0 +1,340 @@
+package executor
+
+import (
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// linkParent makes the directory the store's scope stands in, in box's home, a
+// link to target, what it held moved there, and answers the link. The link is
+// relative where target lies in the home. A keyed scope's is the directory
+// above its keys', which the launch empties.
+func (s linkedStore) linkParent(t *testing.T, box sandbox.Sandbox, target string) string {
+	t.Helper()
+	paths, dir := PathsFor(box), s.dir(t, box)
+	if err := os.MkdirAll(dir, 0o755); err != nil { // a launch with nothing to restore makes none
+		t.Fatal(err)
+	}
+	parent := filepath.Dir(dir)
+	if s.scope.Key != nil {
+		parent = filepath.Dir(parent)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(parent, target); err != nil {
+		t.Fatal(err)
+	}
+	to := target
+	if within(target, paths.Home) {
+		var err error
+		if to, err = filepath.Rel(filepath.Dir(parent), target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(t, to, parent)
+	return parent
+}
+
+// movedDir is the store's directory where a launch that moved the row's memory
+// keeps it, and whether the row's move takes this scope along.
+func (s linkedStore) movedDir(t *testing.T, box sandbox.Sandbox) (string, bool) {
+	t.Helper()
+	if s.row.Move == nil || s.row.Move.Scopes[s.scope.Dir] == "" {
+		return "", false
+	}
+	rec, row := readLaunchRecord(t, box), s.row.moved()
+	for _, sc := range row.Scopes {
+		if sc.Dir == s.scope.Dir {
+			rel, ok := sc.inBox(rec.Places)
+			if !rec.Moved || !ok {
+				t.Fatalf("the launch did not move %s: %+v", s.scope.stored(), rec)
+			}
+			return path.Join(row.Root(PathsFor(box)), rel), true
+		}
+	}
+	return "", false
+}
+
+// A SCOPE WHOSE PARENT LIES OUTSIDE THE BOX'S HOME IS NOT THE BOX'S TO EMPTY,
+// RESTORE OR TAKE: over every store of the harness memory table, two launches,
+// two takes and a revert leave every byte there as the person and the harness
+// left it, and name the scope; a harness with a variable for it keeps the seat's
+// memory in a directory of the box's own instead, restored and taken there. One
+// inside the home, whatever link leads to it, is restored and taken as ever.
+//
+// Mutations, each red: judge no parent at the clear, or at the take; judge by a
+// link's standing above; judge private scopes alone; list a shared scope there
+// for the setup; restore there; move no memory, or tell the take nothing of it.
+func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		for _, outside := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: "/outside", false: "/inside"}[outside], func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+				at := s.dir(t, box)
+				put(t, at, s.under(s.files[0]), "a person's of the same name\n")
+				put(t, at, theOwnFile, theOwnText)
+				target := filepath.Join(PathsFor(box).Home, "dotfiles", "theirs")
+				if outside {
+					target = filepath.Join(t.TempDir(), "theirs")
+				}
+				parent := s.linkParent(t, box, target)
+				if err := os.Remove(PathsFor(box).memoryLaunchRecord()); err != nil {
+					t.Fatal(err)
+				}
+				src := sandbox.MemorySetup{Made: true}
+				launches := 2
+				if s.stands && !outside {
+					launches = 1 // no clear empties it, so the next finds what the run left
+				}
+				for i := range launches {
+					before := treeOf(t, target)
+					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
+					if outside && !maps.Equal(treeOf(t, target), before) {
+						t.Fatalf("launch %d changed the person's directory:\n%v\nwant\n%v", i, treeOf(t, target), before)
+					}
+					kept, want := at, executorkeep.LeftOutReason("")
+					moved, goes := "", false
+					if outside {
+						moved, goes = s.movedDir(t, box)
+						want = executorkeep.LeftPlaceUnusable
+					}
+					if goes {
+						kept, want = moved, ""
+					}
+					if want == "" && readBoxFile(kept, s.under(s.files[1])) != "the second note\n" {
+						t.Errorf("launch %d did not restore the seat's memory at %s", i, kept)
+					}
+					put(t, kept, s.under(s.files[1]), "the second note, changed\n")
+					before = treeOf(t, target)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := leftByPath(take)[s.scope.stored()]; got != want {
+						t.Errorf("take %d names the scope %q, want %q", i, got, want)
+					}
+					_, changed := changesByPath(take)[s.files[1]]
+					if changed != (want == "") || slices.ContainsFunc(take.Changes, executorkeep.FileChange.Removed) {
+						t.Errorf("take %d hands back %v, want the run's change of %s: %v, and no removal", i,
+							takenPaths(take), s.files[1], want == "")
+					}
+					if s.scope.Shared && outside {
+						if _, err = s.runner.RevertSetup(t.Context(), box, src.From); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if !maps.Equal(treeOf(t, target), before) {
+						t.Errorf("take %d changed the person's directory", i)
+					}
+				}
+				if fi, err := os.Lstat(parent); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+					t.Errorf("the person's link is gone (%v)", err)
+				}
+			})
+		}
+	}
+}
+
+// TWO BOXES OVER ONE DIRECTORY OUTSIDE BOTH HOMES KEEP APART: each launch
+// leaves the other's run its files, neither's take carries what the other's
+// wrote there, nor calls anything removed, and what a harness with a variable
+// for it wrote in a directory of its box's own is that box's alone.
+//
+// Mutations, each red: judge no parent at the clear, or at the take.
+func TestTwoBoxesOverOneDirectoryTakeNothingOfEachOthers(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			target := filepath.Join(t.TempDir(), "theirs")
+			boxes := []sandbox.Sandbox{storesBox(t), storesBox(t)}
+			var dirs []string
+			for i, box := range boxes {
+				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+				to := target
+				if i > 0 {
+					to = filepath.Join(t.TempDir(), "unused")
+				}
+				dir := s.dir(t, box)
+				parent := s.linkParent(t, box, to)
+				if i > 0 {
+					if err := os.Remove(parent); err != nil {
+						t.Fatal(err)
+					}
+					link(t, target, parent)
+				}
+				launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				if moved, goes := s.movedDir(t, box); goes {
+					dir = moved
+				}
+				put(t, dir, s.under(s.files[1]), "changed in box "+box.ID()+"\n")
+				dirs = append(dirs, dir)
+			}
+			before := treeOf(t, target)
+			_, goes := s.movedDir(t, boxes[0])
+			for i, box := range boxes {
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want []string
+				if goes {
+					want = []string{s.files[1]}
+				}
+				if got := takenPaths(take); !slices.Equal(got, want) {
+					t.Errorf("box %d's take hands back %v, want %v", i, got, want)
+				}
+				if goes && !strings.Contains(*take.Changes[0].Captured, box.ID()) {
+					t.Errorf("box %d's take carries %q, another box's", i, *take.Changes[0].Captured)
+				}
+			}
+			if goes == (dirs[0] == dirs[1]) || !maps.Equal(treeOf(t, target), before) {
+				t.Errorf("the boxes' runs kept the memory at %v, or a take changed the shared directory", dirs)
+			}
+		})
+	}
+}
+
+// A PARENT THE RUN MOVED OUT OF THE HOME IS JUDGED AT THE TAKE AGAIN: what the
+// run left there is not taken, nothing the launch restored is called removed,
+// and the next launch empties nothing of it.
+//
+// Mutation, red: judge the parent at the launch alone.
+func TestAParentTheRunMovedOutsideTakesNothing(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := storesBox(t)
+			from := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			dir, target := s.dir(t, box), filepath.Join(t.TempDir(), "theirs")
+			s.linkParent(t, box, target)
+			if err := os.Remove(filepath.Join(dir, s.under(s.files[0]))); err != nil {
+				t.Fatal(err)
+			}
+			put(t, dir, s.under(s.files[1]), "changed\n")
+			before := treeOf(t, target)
+			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+			if err != nil || len(take.Changes) != 0 ||
+				leftByPath(take)[s.scope.stored()] != executorkeep.LeftPlaceUnusable {
+				t.Errorf("the take hands back %v and leaves out %v (%v), want nothing and the scope %q", takenPaths(take),
+					take.LeftOut.Files, err, executorkeep.LeftPlaceUnusable)
+			}
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: from})
+			if after := treeOf(t, target); !maps.Equal(after, before) {
+				t.Errorf("the next launch changed what lies outside the home:\n%v\nwant\n%v", after, before)
+			}
+		})
+	}
+}
+
+// A HARNESS'S MEMORY MOVES ONLY WHERE THE LAUNCH HAS TO, and the variable says
+// so to it once: a person's setting that names a directory stands, outside the
+// home left alone and named; and once the harness's own lies in the home again,
+// the launch keeps it there and empties the one it moved it to.
+//
+// Mutations, each red: move a directory a setting chose; hand the run no
+// variable, or two; leave the moved directory's files standing.
+func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
+	t.Parallel()
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"})
+	t.Run("a setting's", func(t *testing.T) {
+		t.Parallel()
+		r, box, _ := memoryBox(t)
+		home, theirs := PathsFor(box).Home, t.TempDir()
+		put(t, home, ".claude/settings.json", `{"autoMemoryDirectory":"~/notes/memory"}`)
+		put(t, theirs, "memory/own.md", theOwnText)
+		link(t, theirs, filepath.Join(home, "notes"))
+		before := treeOf(t, theirs)
+		launchClaudeMemory(t, r, box, mem)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		if err != nil || len(take.Changes) != 0 || leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftPlaceUnusable {
+			t.Errorf("the take hands back %v and leaves out %v (%v)", takenPaths(take), take.LeftOut.Files, err)
+		}
+		if rec := readLaunchRecord(t, box); rec.Moved || !maps.Equal(treeOf(t, theirs), before) {
+			t.Errorf("the launch moved the memory a setting placed (%v), or touched it", rec.Moved)
+		}
+	})
+	for _, r := range []*Runner{NewClaudeCode(), NewQwenCode()} {
+		t.Run(r.harness.Name(), func(t *testing.T) {
+			t.Parallel()
+			box := storesBox(t)
+			paths := PathsFor(box)
+			row, _ := memoryOf(r.harness.Name())
+			var files []sandbox.HarnessMemoryFile
+			top := ""
+			for _, sc := range row.moved().Scopes {
+				if sc.At == "" {
+					continue
+				}
+				top = filepath.Join(paths.Home, strings.Split(sc.Dir, "/")[0])
+				if sc.File {
+					files = append(files, sandbox.HarnessMemoryFile{Path: sc.stored(), Content: "{}\n"})
+					continue
+				}
+				files = append(files, sandbox.HarnessMemoryFile{Path: sc.stored() + "/a.md", Content: "a\n"})
+				if _, in := row.scopeOf(paths, sc.stored()+"/a.md"); !in {
+					t.Fatalf("%s's scope %s takes no a.md", r.harness.Name(), sc.stored())
+				}
+			}
+			theirs := t.TempDir()
+			link(t, theirs, top)
+			pinned := func(want string) {
+				t.Helper()
+				req := sandbox.RunRequest{Memory: memoryOfFiles(files...), MemorySetup: sandbox.MemorySetup{Made: true}}
+				setup, err := r.clearMemory(t.Context(), box, paths, req, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = r.restoreMemory(t.Context(), box, paths, req, setup); err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, p := range r.movedPins(setup.placing, paths, r.harness.Pins(t.Context(), req, paths)) {
+					if p.Name == row.Move.Name {
+						got = append(got, p.Value)
+					}
+				}
+				if own := strings.Join(got, "|"); own != want {
+					t.Errorf("the run is told %q of where to keep its memory, want %q", own, want)
+				}
+			}
+			own := filepath.Join(paths.Home, row.Move.Value)
+			pinned(own)
+			held := 0
+			for _, about := range treeOf(t, own) {
+				if about != "directory" {
+					held++
+				}
+			}
+			if held != len(files) || len(treeOf(t, theirs)) != 1 {
+				t.Errorf("the box's own directory holds %d of the seat's %d files, the person's %v", held, len(files), treeOf(t, theirs))
+			}
+			if err := os.Remove(top); err != nil {
+				t.Fatal(err)
+			}
+			back := ""
+			if r.harness.Name() == QwenCodeName {
+				back = paths.QwenMemoryDir()
+			}
+			pinned(back)
+			for p, about := range treeOf(t, own) {
+				if about != "directory" {
+					t.Errorf("the directory the launch no longer uses still holds %s", p)
+				}
+			}
+		})
+	}
+}

@@ -1,0 +1,66 @@
+package executor
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// homeSide is where a directory lies, the box's home its measure.
+type homeSide int
+
+const (
+	homeInside  homeSide = iota
+	homeOutside          // really elsewhere
+	homeUnknown          // behind a link that leads nowhere the box can enter
+)
+
+// homeInsideShell defines crinhome, which answers the [homeSide] of the directory
+// $1 as its exit code, on physical paths compared name by name, a link inside the
+// home being inside it whatever its spelling (the dot keeps a name's last
+// newline). What is not there, or is no directory the box can enter, lies where
+// the one above it does; a link the box cannot follow is not known to be inside.
+// OUTSIDE, A DIRECTORY MAY BE THE PERSON'S OWN AND ANOTHER BOX'S TOO: nothing in
+// it is this box's alone.
+func homeInsideShell(home string) string {
+	return `crih=$(cd -P -- ` + shellword.Quote(home) + ` 2> /dev/null && pwd -P && echo .) || crih=; crih=${crih%?.}
+crinhome() { [ -n "$crih" ] || return 2; crid=$1; while :; do
+if crip=$(cd -P -- "$crid" 2> /dev/null && pwd -P && echo .); then case ${crip%?.}/ in "$crih"/*) return 0 ;; esac; return 1; fi
+[ ! -L "$crid" ] || return 2; case $crid in /*/*) crid=${crid%/*} ;; *) return 1 ;; esac; done; }
+`
+}
+
+// homeSides is the [homeSide] of each of dirs, a directory of box by a name the
+// caller gives it ([homeInsideShell]); one inside is not named.
+func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {
+	out := map[string]homeSide{}
+	if len(dirs) == 0 {
+		return out, nil
+	}
+	cmd := strings.Builder{}
+	cmd.WriteString(homeInsideShell(home))
+	for _, name := range slices.Sorted(maps.Keys(dirs)) {
+		cmd.WriteString("crinhome " + shellword.Quote(dirs[name]) + ` || printf '%s%s\0' $? ` + shellword.Quote(name) + "\n")
+	}
+	res, err := box.Exec(ctx, cmd.String()+"exit 0", sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("executor: reading which directories lie in the box's home: %w", err)
+	}
+	for said := range strings.SplitSeq(res.Stdout, "\x00") {
+		switch {
+		case strings.HasPrefix(said, "1"):
+			out[said[1:]] = homeOutside
+		case strings.HasPrefix(said, "2"):
+			out[said[1:]] = homeUnknown
+		}
+	}
+	return out, nil
+}

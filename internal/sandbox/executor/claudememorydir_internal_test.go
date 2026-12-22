@@ -99,7 +99,7 @@ func TestClaudesMemoryIsWhereEveryMeasuredCaseSaidItWas(t *testing.T) {
 		if rest, ok := strings.CutPrefix(want, "~/"); ok {
 			want = path.Join(c.Home, rest)
 		}
-		if got := claudeAutoMemoryDir(c.facts()); got != want {
+		if got, _ := claudeAutoMemoryDir(c.facts()); got != want {
 			t.Errorf("%s (%s): placed at %s, Claude Code said %s", c.Case, c.Release, got, want)
 		}
 		for _, told := range c.Agent {
