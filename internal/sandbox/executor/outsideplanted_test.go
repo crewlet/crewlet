@@ -65,8 +65,8 @@ type linkedHome struct {
 // linkedHomes is, for every registered runner by name, its [linkedHome].
 var linkedHomes = map[string]linkedHome{
 	executor.ClaudeCodeName: {
-		dirs:  []string{".claude"},
-		files: map[string]string{".claude/settings.json": "{\n  \"theme\": \"dark\"\n}\n"},
+		// `.claude` itself: TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome.
+		dirs: []string{".claude/projects", ".claude/file-history", ".claude/skills"},
 		session: func(id string) map[string]string {
 			project := executor.ClaudeProjectDir
 			if id == plantedPerson {

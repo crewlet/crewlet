@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -736,11 +737,13 @@ func kimiShown(answer string) string {
 		return answer
 	}
 	_, shown, _ = strings.Cut(shown, "\n")
-	return withoutMiddle(shown, kimiLeftOut)
+	return withoutMiddle(shown, kimiLeftOut())
 }
 
 // kimiLeftOut is its lines between the two.
-var kimiLeftOut = regexp.MustCompile(`\n\n\[elided: chars [^\n]+\n\n\[preview: chars [^\n]+\n`)
+var kimiLeftOut = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\n\n\[elided: chars [^\n]+\n\n\[preview: chars [^\n]+\n`)
+})
 
 // kimiExit is what the command of a Bash call Kimi Code says failed exited with
 // and printed, 0 for a call of any other tool: it says the code on a line after

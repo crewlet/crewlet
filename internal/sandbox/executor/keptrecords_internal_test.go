@@ -33,6 +33,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memorySetupRead":        Paths.memorySetupRead,
 	"memoryStoreRead":        Paths.memoryStoreRead,
 	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
+	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
 	"claudeMemoryDir":        Paths.claudeMemoryDir,
 	"sessionReportStaging":   Paths.sessionReportStaging,
 }
@@ -472,17 +473,18 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // the clear of what stood there ([clearLaunchFiles], [memoryListCommand],
 // [readSetupFiles]). A held copy is read by its hold alone ([holdHomeBytes]).
 var keptReaders = map[string]string{
-	"memorySetup":        "setupRecordRefused",
-	"Runner.priorPlaces": "setupRecordRefused",
-	"Runner.takeRow":     "setupRecordRefused",
-	"codexThreadsChosen": "readCodexAnswered",
-	"codexThreadsKept":   "readCodexAnswered",
-	"judgeSetup":         "readSetupFiles",
-	"keepStated":         "setupRecordRefused",
-	"listScopes":         "memoryListCommand",
-	"qwenStatedProjects": "setupRecordRefused",
-	"readIfAny":          "clearLaunchFiles",
-	"readSetupFiles":     "clearLaunchFiles",
+	"memorySetup":           "setupRecordRefused",
+	"Runner.checkoutScopes": "setupRecordRefused",
+	"Runner.priorPlaces":    "setupRecordRefused",
+	"Runner.takeRow":        "setupRecordRefused",
+	"codexThreadsChosen":    "readCodexAnswered",
+	"codexThreadsKept":      "readCodexAnswered",
+	"judgeSetup":            "readSetupFiles",
+	"keepStated":            "setupRecordRefused",
+	"listScopes":            "memoryListCommand",
+	"qwenStatedProjects":    "setupRecordRefused",
+	"readIfAny":             "clearLaunchFiles",
+	"readSetupFiles":        "clearLaunchFiles",
 }
 
 // EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a
@@ -745,7 +747,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	putAt(t, p.memorySetupCopy(), "a run's\n")
-	putAt(t, p.HermesInstalledSkills(), "")
+	putAt(t, p.HermesPolicy("an-earlier-session"), "")
 	putAt(t, p.BinDir()+"/tool", "#!/bin/sh\n")
 	if err := os.Chmod(p.BinDir(), 0); err != nil {
 		t.Fatal(err)
@@ -764,7 +766,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 	if raw, err := os.ReadFile(p.Home + "/elsewhere"); err != nil || string(raw) != "a run's\n" {
 		t.Errorf("the clear changed what the link led to: %q, %v", raw, err)
 	}
-	if _, err := os.Stat(p.HermesInstalledSkills()); err != nil {
+	if _, err := os.Stat(p.HermesPolicy("an-earlier-session")); err != nil {
 		t.Errorf("a whole record is gone after the clear: %v", err)
 	}
 	if _, err := os.Stat(p.BinDir() + "/tool"); err != nil {

@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -76,20 +77,19 @@ func qwenKeyReleases(t *testing.T) []string {
 const qwenKeyLastSanitized = "0.29.3"
 
 // qwenMemoryCase is one case of testdata/qwen/0.28.4/memory/measured.txt: the
-// system tier it ran under, managed memory on or off, the guard's verdict,
-// what else the box held, whether the main request named team memory, and the
-// main request's tools.
+// system tier it ran under, managed memory on or off, what else the box held,
+// whether the main request named team memory, and the main request's tools.
 type qwenMemoryCase struct {
-	tier, memory, guard, held, team string
-	tools                           []string
+	tier, memory, held, team string
+	tools                    []string
 }
 
 // qwenRootCase is one root line of testdata/qwen/0.28.4/memory/measured.txt:
-// the tier, managed memory, the guard's verdict, what else the box or the
-// harness's environment held, the project memory directory the main request's
-// prompt named, and whether it read the seat's restored notes.
+// managed memory, what else the box or the harness's environment held, the
+// project memory directory the main request's prompt named, and whether it read
+// the seat's restored notes.
 type qwenRootCase struct {
-	tier, memory, guard, held, project, seat string
+	memory, held, project, seat string
 }
 
 // qwenMemoryFixture is testdata/qwen/0.28.4/memory/measured.txt: each system
@@ -114,159 +114,356 @@ func measuredQwenMemory(t *testing.T) qwenMemoryFixture {
 		switch {
 		case f[0] == "tier" && len(f) == 3:
 			m.tiers[f[1]] = f[2]
-		case f[0] == "case" && len(f) == 7:
-			m.cases = append(m.cases, qwenMemoryCase{tier: f[1], memory: f[2], guard: f[3], held: f[4], team: f[5],
-				tools: strings.Fields(f[6])})
-		case f[0] == "root" && len(f) == 7:
-			m.roots = append(m.roots, qwenRootCase{tier: f[1], memory: f[2], guard: f[3], held: f[4], project: f[5],
-				seat: f[6]})
+		case f[0] == "case" && len(f) == 6:
+			m.cases = append(m.cases, qwenMemoryCase{tier: f[1], memory: f[2], held: f[3], team: f[4],
+				tools: strings.Fields(f[5])})
+		case f[0] == "root" && len(f) == 6:
+			m.roots = append(m.roots, qwenRootCase{memory: f[2], held: f[3], project: f[4], seat: f[5]})
 		case f[0] == "tier" || f[0] == "case" || f[0] == "root":
 			t.Fatalf("measured.txt line %q has %d fields", line, len(f))
 		}
 	}
-	if len(m.tiers) < 2 || len(m.cases) < 12 || len(m.roots) < 4 {
+	if len(m.tiers) < 2 || len(m.cases) < 11 || len(m.roots) < 4 {
 		t.Fatalf("measured.txt holds %d tiers, %d cases and %d root cases; the fixture reads nothing", len(m.tiers),
 			len(m.cases), len(m.roots))
 	}
 	return m
 }
 
-// A QWEN RUN IS OFFERED THE MEMORY TOOLS ITS ROW DECLARES, NONE, AND NO TEAM
-// MEMORY, WHATEVER ITS HOME OR WORKSPACE SETTINGS SAY: the run's settings are
-// the measured "pinned" tier, under which every case the guard passed, a
-// home's and a workspace's settings turning structured recall and team memory
-// on among them, offered the main request no memory tool and named no team
-// memory, where the same files under the tier without the two pins did both;
-// every case the guard refused turned one of them on; and the row pins each
-// switch that tier adds, and each memory variable the wrapper unsets.
+// THE RUN LEAVES STRUCTURED RECALL AND TEAM MEMORY TO THE PERSON'S OWN SETTINGS:
+// it writes the measured "before" tier's switch alone at the system tier, under
+// which a home's settings turning both on brought the row's memory tools and
+// named team memory, and a home's saying nothing brought neither; the row pins
+// no switch of either, nor a memory variable, and declares the tools offered.
 //
-// Mutations, each red: drop enableStructuredRecall or enableTeamMemory from
-// qwenSettings; declare a memory tool on Qwen Code's row; drop a pin of either
-// from the row.
-func TestAQwenRunIsOfferedNoMemoryToolWhateverItsSettingsSay(t *testing.T) {
+// Mutations, each red: state enableStructuredRecall or enableTeamMemory in
+// qwenSettings; drop a tool of Qwen Code's row; unset one of the variables.
+func TestAQwenRunsOwnSettingsLeaveItsOptionalMemoryToThePerson(t *testing.T) {
 	t.Parallel()
 	m := measuredQwenMemory(t)
-	tiers, cases := m.tiers, m.cases
-	var measured map[string]any
-	if err := json.Unmarshal([]byte(tiers["pinned"]), &measured); err != nil {
-		t.Fatalf("the pinned tier does not decode: %v", err)
-	}
-	want, _ := json.Marshal(measured)
-	got, _ := json.Marshal(qwenSettings(sandbox.RunRequest{}, Paths{Home: "/home/crewlet"}, false, true)["memory"])
-	if string(got) != string(want) {
-		t.Errorf("the run's memory settings are %s, not the tier measured: %s", got, want)
-	}
-	memoryTools := func(tools []string) []string {
-		return slices.DeleteFunc(slices.Clone(tools), func(tool string) bool { return !strings.Contains(tool, "memory") })
-	}
-	settingsFile := func(held string) string {
-		file, _, _ := strings.Cut(held, " memory.")
-		return file
-	}
-	turnedOn, keptOff := map[string]bool{}, map[string]bool{}
-	for _, c := range cases {
-		if c.tier == "before" && c.team == "team" && len(memoryTools(c.tools)) > 0 {
-			turnedOn[settingsFile(c.held)] = true
-		}
-	}
-	row := harnessMemory[QwenCodeName]
-	for _, c := range cases {
-		if c.tier != "pinned" {
-			continue
-		}
-		offered := memoryTools(c.tools)
-		switch c.guard {
-		case "passed":
-			if !slices.Equal(offered, row.Tools) || c.team != "-" {
-				t.Errorf("under the run's settings, with %s, Qwen Code offered the memory tools %v and named team "+
-					"memory: %q; its row declares %v", c.held, offered, c.team, row.Tools)
-			}
-			keptOff[settingsFile(c.held)] = turnedOn[settingsFile(c.held)]
-		case "refused":
-			if len(offered) == 0 && c.team == "-" {
-				t.Errorf("the guard refused a run with %s, which turned no memory on", c.held)
-			}
-		default:
-			t.Errorf("the case with %s under the run's settings says the guard %q", c.held, c.guard)
-		}
-	}
-	for _, file := range []string{"<home>/.qwen/settings.json", "<ws>/.qwen/settings.json"} {
-		if !keptOff[file] {
-			t.Errorf("the premise: no case shows %s turning structured recall and team memory on, and the run's "+
-				"settings keeping both off", file)
-		}
-	}
 	var before map[string]any
-	if err := json.Unmarshal([]byte(tiers["before"]), &before); err != nil {
+	if err := json.Unmarshal([]byte(m.tiers["before"]), &before); err != nil {
 		t.Fatalf("the tier before the pins does not decode: %v", err)
 	}
-	pins := map[string]memoryPin{}
-	for _, p := range row.Pins {
-		pins[p.Setting] = p
+	got, _ := qwenSettings(sandbox.RunRequest{}, Paths{Home: "/home/crewlet"}, false, true)["memory"].(map[string]any)
+	if len(got) != 1 || got["enableManagedAutoMemory"] != before["enableManagedAutoMemory"] {
+		t.Errorf("the run's settings say %v of memory, want managed memory on alone, as the tier measured has it", got)
 	}
-	for key := range measured {
-		if _, had := before[key]; !had {
-			if p := pins["memory."+key]; p.Layer != layerSettingsFile || p.Value != "false" || !p.Off {
-				t.Errorf("the row pins memory.%s as %+v; the measured tier holds it off at the run's settings", key, p)
+	row := harnessMemory[QwenCodeName]
+	brought, quiet := false, false
+	for _, c := range m.cases {
+		if c.tier != "before" || c.memory != "on" {
+			continue
+		}
+		offered := slices.DeleteFunc(slices.Clone(c.tools), func(tool string) bool { return !strings.Contains(tool, "memory") })
+		switch c.held {
+		case "<home>/.qwen/settings.json memory.enableStructuredRecall and enableTeamMemory true":
+			brought = true
+			if !slices.Equal(offered, row.Tools) || c.team != "team" {
+				t.Errorf("with both on in the home's settings Qwen Code offered %v and named team memory %q; the row "+
+					"declares %v", offered, c.team, row.Tools)
 			}
+		case "-":
+			quiet = true
+			if len(offered) != 0 || c.team != "-" {
+				t.Errorf("with nothing on Qwen Code offered %v and named team memory %q", offered, c.team)
+			}
+		}
+	}
+	if !brought || !quiet {
+		t.Fatal("measured.txt has no case with both on in the home's settings, or none with nothing on")
+	}
+	for _, p := range row.Pins {
+		if strings.Contains(p.Setting, "_MEMORY_") || strings.Contains(p.Setting, "Recall") || strings.Contains(p.Setting, "Team") {
+			t.Errorf("the row pins %s, a person's to set", p.Setting)
 		}
 	}
 	for _, name := range (QwenCode{}).Output(Paths{}).Unset {
-		if p := pins[name]; strings.Contains(name, "_MEMORY_") && (p.Layer != layerEnv || p.Value != "" || !p.Off) {
-			t.Errorf("the row pins %s as %+v; the wrapper unsets it to keep memory off", name, p)
+		if strings.Contains(name, "_MEMORY_") {
+			t.Errorf("the wrapper unsets %s, a seat's to set", name)
 		}
 	}
 }
 
-// A QWEN RUN KEEPS ITS PROJECT NOTES WHERE ITS ROW CARRIES THEM: under the
-// run's settings, every measured case with managed memory on that the guard
-// passed named the row's projects/<key>/memory as the project's and read the
-// seat's notes restored there; one that named another directory was refused,
-// or held the variable that moved it in the harness's environment, which the
-// wrapper unsets; and with managed memory off no case named any.
+// qwenPlacesCase is one case of testdata/qwen/<release>/memory/places.json: a
+// run of the real release with some of its optional memory on, what it left
+// under the box home and how many requests of each kind it sent.
+type qwenPlacesCase struct {
+	Case       string
+	Held       string
+	Repository bool `json:"workspace_repository"`
+	Files      []string
+	Named      []string `json:"notes_named"`
+	Requests   map[string]int
+}
+
+// measuredQwenPlaces is each release's places.json.
+func measuredQwenPlaces(t *testing.T) map[string][]qwenPlacesCase {
+	t.Helper()
+	out := map[string][]qwenPlacesCase{}
+	for _, release := range []string{qwenRelease(), qwenOptionalNewest} {
+		raw, err := os.ReadFile(filepath.Join("testdata", "qwen", release, "memory", "places.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var measured struct{ Cases []qwenPlacesCase }
+		if err = json.Unmarshal(raw, &measured); err != nil || len(measured.Cases) < 9 {
+			t.Fatalf("%s's places.json holds %d cases (%v)", release, len(measured.Cases), err)
+		}
+		out[release] = measured.Cases
+	}
+	return out
+}
+
+// qwenOptionalNewest is the newest release Qwen Code's optional memory was
+// measured on.
+const qwenOptionalNewest = "0.31.0"
+
+// EVERY PLACE QWEN CODE KEEPS A SEAT'S MEMORY IN IS CARRIED, OR IS NEVER THE
+// SEAT'S: each file a real run left, with team memory, local memory or all of it
+// on, lies in a scope of the row or in what the row never carries, its indexes
+// and its dream's state each under the format it is merged by. Only the
+// extractor's cursor beside local memory's state is neither, and it names one
+// session's place.
 //
-// Mutations, each red: drop QWEN_CODE_MEMORY_LOCAL from Qwen's Unset; move
-// the row's project index.
-func TestAQwenRunKeepsItsProjectNotesWhereItsRowCarriesThem(t *testing.T) {
+// And with local memory on, and only then, the project's notes are the ones
+// there.
+//
+// Mutations, each red: drop team memory's scope, local memory's or either file
+// of its dream's state; drop the format of an index or of a state.
+func TestEveryPlaceAQwenRunKeepsMemoryInIsCarried(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[QwenCodeName]
-	var dir string
-	for file, format := range row.Formats {
-		under, ok := strings.CutPrefix(file, qwenMemoryDir+"/")
-		if ok && strings.HasPrefix(under, "projects/") && format == executorkeep.QwenMemoryIndex.Name() {
-			dir = "<base>/" + strings.ReplaceAll(path.Dir(under), memoryKeyToken, "<key>")
+	seen := map[string]bool{}
+	for release, cases := range measuredQwenPlaces(t) {
+		for _, c := range cases {
+			for _, file := range c.Files {
+				stored := strings.ReplaceAll(file, "<key>", memoryKeyToken)
+				seen[stored] = true
+				if path.Base(stored) == "extract-cursor.json" {
+					continue
+				}
+				if !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool {
+					return stored == s.stored() || !s.File && within(stored, s.stored())
+				}) && !row.neverCarried(stored) {
+					t.Errorf("%s, %s: the run left %s, which no scope of the row holds", release, c.Case, file)
+				}
+				format := row.Formats[stored]
+				switch name := path.Base(stored); {
+				case name == "MEMORY.md" && format != executorkeep.QwenMemoryIndex.Name():
+					t.Errorf("the row merges %s as %q, want an index", stored, format)
+				case strings.HasSuffix(name, "meta.json") && format != executorkeep.QwenMemoryMeta.Name():
+					t.Errorf("the row merges %s as %q, want a dream's state", stored, format)
+				}
+			}
 		}
 	}
-	unset := (QwenCode{}).Output(Paths{}).Unset
-	kept, moved := 0, 0
 	for _, c := range measuredQwenMemory(t).roots {
+		at := strings.NewReplacer("<base>", qwenMemoryDir, "<key>", memoryKeyToken, "<ws>", sandbox.WorkspaceSubdir).Replace(c.project)
+		want := qwenProjectNotes
 		switch {
-		case c.tier != "pinned":
-			t.Errorf("the root case with %s ran under the tier %q, not the run's", c.held, c.tier)
 		case c.memory == "off":
-			if c.project != "-" {
-				t.Errorf("with managed memory off and %s, the prompt named %s as the project's notes", c.held, c.project)
-			}
-		case c.project == dir:
-			kept++
-			if c.seat != "read" {
-				t.Errorf("with %s the prompt named the row's %s and did not read the seat's notes there", c.held, dir)
-			}
-		case c.guard == "passed":
-			t.Errorf("the guard passed a run with %s, which kept the project's notes in %s, not the row's %s", c.held,
-				c.project, dir)
-		default:
-			moved++
-			name, inEnv := strings.CutSuffix(c.held, "=1 in the harness's environment")
-			if c.guard != "refused" && (!inEnv || !slices.Contains(unset, name)) {
-				t.Errorf("a run with %s kept the project's notes in %s: the wrapper does not unset it and the "+
-					"guard did not refuse it", c.held, c.project)
-			}
+			want = "-"
+		case strings.Contains(c.held, "QWEN_CODE_MEMORY_LOCAL"):
+			want = qwenLocalNotes
+		}
+		if at != want || (c.seat == "read") != (want == qwenProjectNotes) {
+			t.Errorf("with %s Qwen Code kept the project's notes in %s, the seat's restored ones %s; the row says %s",
+				c.held, at, c.seat, want)
 		}
 	}
-	if kept == 0 || moved == 0 {
-		t.Fatalf("measured.txt holds %d runs keeping the project's notes in the row's %s and %d moving them; the "+
-			"fixture reads nothing", kept, dir, moved)
+	for _, want := range []string{qwenTeamNotes + "/MEMORY.md", qwenLocalNotes + "/MEMORY.md", qwenLocalMeta, qwenLocalBaseline} {
+		if !seen[want] {
+			t.Errorf("no measured run left %s: the fixture proves nothing of it", want)
+		}
+	}
+}
+
+// QWEN CODE'S OPTIONAL MEMORY FOLLOWS THE SEAT WHERE THE WORKSPACE IS NO
+// REPOSITORY, AND STAYS WITH THE REPOSITORY WHERE IT IS ONE: a launch restores
+// team memory's notes, local memory's and its dream's state where Qwen Code
+// reads them, and a take hands back what the run changed of each; in a workspace
+// that is a checkout itself the launch neither empties nor restores any, and the
+// take leaves each out as the repository's, the seat's own skills beside them
+// carried all the same. A repository inside the workspace changes nothing.
+//
+// Mutations, each red: drop WorkspaceRepo from one of the four scopes; judge a
+// checkout inside the workspace; give the skills' scope WorkspaceRepo; take the
+// dream's manifest of local memory.
+func TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository(t *testing.T) {
+	t.Parallel()
+	for name, repository := range map[string]bool{"no repository": false, "the workspace a repository": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, box, _ := memoryBox(t)
+			r, paths := NewQwenCode(), PathsFor(box)
+			setQwenRelease(t, paths, qwenKeyNewestRead)
+			team, local := qwenTeamNotes+"/project/t.md", qwenLocalNotes+"/project/l.md"
+			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: team, Content: "team\n"},
+				{Path: local, Content: "local\n"}, {Path: qwenLocalMeta, Content: "{\n  \"version\": 1\n}\n"},
+				{Path: qwenLocalBaseline, Content: `{"version":1}`}}}
+			theirs := map[string]string{qwenTeamNotes + "/project/theirs.md": "theirs\n",
+				qwenLocalNotes + "/project/theirs.md": "theirs\n", qwenLocalMeta: "{\n  \"theirs\": 1\n}\n",
+				qwenLocalBaseline: `{"theirs":1}`}
+			put(t, paths.Home, sandbox.WorkspaceSubdir+"/app/.git/HEAD", "ref: refs/heads/main\n")
+			if repository {
+				put(t, paths.Home, sandbox.WorkspaceSubdir+"/.git/HEAD", "ref: refs/heads/main\n")
+				for at, content := range theirs {
+					put(t, paths.Home, at, content)
+				}
+			}
+			req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+			setup, err := r.clearMemory(ctx, box, paths, req, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+				t.Fatalf("restoreMemory: %v", err)
+			}
+			want := map[string]string{}
+			for _, f := range mem.Files {
+				want[f.Path] = f.Content
+			}
+			if repository {
+				want = theirs
+				for _, at := range []string{team, local} {
+					if _, err := os.Stat(filepath.Join(paths.Home, at)); err == nil {
+						t.Errorf("the launch restored %s into the repository", at)
+					}
+				}
+			}
+			for at, content := range want {
+				if got, err := os.ReadFile(filepath.Join(paths.Home, at)); err != nil || string(got) != content {
+					t.Errorf("%s is %q (%v) as the run starts, want %q", at, got, err, content)
+				}
+			}
+
+			changed := []string{team, local, qwenLocalMeta, qwenLocalBaseline}
+			for _, at := range changed {
+				put(t, paths.Home, at, "{\n  \"version\": 2\n}\n")
+			}
+			put(t, paths.Home, qwenLocalNotes+"/.dream-operations.json", `{"version":1,"delete":[]}`)
+			put(t, paths.Home, sandbox.WorkspaceSubdir+"/.qwen/extract-cursor.json", `{"sessionId":"s","offset":9}`)
+			skill := qwenSkillsDir + "/auto-skill-steps/SKILL.md"
+			put(t, paths.Home, skill, "---\nname: auto-skill-steps\ndescription: Steps.\n---\nDo it.\n")
+			take, err := r.TakeMemory(ctx, box, nil, nil)
+			if err != nil {
+				t.Fatalf("TakeMemory: %v", err)
+			}
+			got, left := changesByPath(take), leftByPath(take)
+			wantTaken := []string{skill}
+			if !repository {
+				wantTaken = append(wantTaken, changed...)
+			}
+			slices.Sort(wantTaken)
+			if !slices.Equal(keysOf(got), wantTaken) {
+				t.Errorf("the take hands back %v, want %v", keysOf(got), wantTaken)
+			}
+			for _, scope := range []string{qwenTeamNotes, qwenLocalNotes, qwenLocalMeta, qwenLocalBaseline} {
+				if why, out := left[scope]; out != repository || repository && why != executorkeep.LeftInCheckout {
+					t.Errorf("%s is left out %v (%q), want %v, as in a checkout", scope, out, why, repository)
+				}
+			}
+		})
+	}
+}
+
+// A REPOSITORY'S NOTES STAY ITS OWN WHEN THE RUN REMOVES ITS `.git`: a launch in
+// a workspace that is a checkout, its `.git` a link that leads nowhere in the box
+// included, records it, so once the run has taken the `.git` away the take still
+// hands back none of the notes there, and no later launch in the box empties or
+// restores over them: whichever launch found the checkout, one that did not read
+// the seat's memory included, and whatever ran between, another such or another
+// harness.
+//
+// Mutations, each red: leave a launch's record of its scopes in a checkout
+// empty; take what the record names; clear what an earlier launch found; keep
+// what was found in the launch's record alone; look only where the memory was
+// read; judge a `.git` by `[ -e ]` alone.
+func TestARepositorysNotesStayItsOwnOnceItsGitIsGone(t *testing.T) {
+	t.Parallel()
+	const read, unread, another = "a launch", "one that read no memory", "another harness's"
+	for name, tc := range map[string]struct {
+		dangling bool
+		launches []string // the `.git` goes in the first's run
+	}{
+		"a directory":              {launches: []string{read, read}},
+		"a link leading nowhere":   {dangling: true, launches: []string{read, read}},
+		"the memory unread since":  {launches: []string{read, unread, read, read}},
+		"the memory unread before": {launches: []string{unread, read}},
+		"another harness since":    {launches: []string{read, another, read}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, box, _ := memoryBox(t)
+			r, paths, dangling := NewQwenCode(), PathsFor(box), tc.dangling
+			setQwenRelease(t, paths, qwenKeyNewestRead)
+			theirs := map[string]string{qwenTeamNotes + "/project/theirs.md": "theirs\n",
+				qwenLocalNotes + "/project/theirs.md": "theirs\n", qwenLocalMeta: "{\n  \"theirs\": 1\n}\n",
+				qwenLocalBaseline: `{"theirs":1}`}
+			for at, content := range theirs {
+				put(t, paths.Home, at, content)
+			}
+			git := filepath.Join(paths.Home, sandbox.WorkspaceSubdir, ".git")
+			if dangling {
+				if err := os.Symlink("/nowhere/app.git", git); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				put(t, paths.Home, sandbox.WorkspaceSubdir+"/.git/HEAD", "ref: refs/heads/main\n")
+			}
+			req := sandbox.RunRequest{MemorySetup: sandbox.MemorySetup{Made: true}, Memory: &sandbox.HarnessMemory{
+				Files: []sandbox.HarnessMemoryFile{{Path: qwenTeamNotes + "/project/seat.md", Content: "seat\n"}}}}
+			for i, kind := range tc.launches {
+				launch, req := fmt.Sprintf("launch %d, %s,", i+1, kind), req
+				if kind == another {
+					// Its launch cleared this one's record and left its own.
+					if _, err := writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: ClaudeCodeName}); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if kind == unread {
+					req.Memory = nil
+				}
+				setup, err := r.clearMemory(ctx, box, paths, req, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+					t.Fatalf("restoreMemory: %v", err)
+				}
+				for at, content := range theirs {
+					if got, err := os.ReadFile(filepath.Join(paths.Home, at)); err != nil || string(got) != content {
+						t.Errorf("%s left the repository's %s as %q (%v), want it untouched", launch, at, got, err)
+					}
+				}
+				if _, err = os.Stat(filepath.Join(paths.Home, qwenTeamNotes, "project/seat.md")); err == nil {
+					t.Errorf("%s restored the seat's note among the repository's", launch)
+				}
+				if err = os.RemoveAll(git); err != nil {
+					t.Fatal(err)
+				}
+				take, err := r.TakeMemory(ctx, box, nil, nil)
+				if err != nil {
+					t.Fatalf("TakeMemory: %v", err)
+				}
+				if got := keysOf(changesByPath(take)); len(got) != 0 {
+					t.Errorf("after %s the take hands back %v, the repository's", launch, got)
+				}
+				if kind == unread {
+					continue // its take has no record to name a scope by
+				}
+				left := leftByPath(take)
+				for _, scope := range []string{qwenTeamNotes, qwenLocalNotes, qwenLocalMeta, qwenLocalBaseline} {
+					if left[scope] != executorkeep.LeftInCheckout {
+						t.Errorf("after %s %s is left out as %q, want %q", launch, scope, left[scope], executorkeep.LeftInCheckout)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -1127,6 +1324,35 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 		if left[p] != executorkeep.LeftDelivered {
 			t.Errorf("%s, of the run's namespace, is left out as %q, want delivered (left: %v)", p, left[p], left)
 		}
+	}
+}
+
+// A STORED SKILL FILE THE LAUNCH FOUND A LINK ABOVE IS NAMED BESIDE ITS SKILL'S
+// CHANGES, by the stored copy's digest: no launch empties the skills under Qwen
+// Code's working directory, so a link stays there, nothing is restored behind
+// it, and unnamed the apply would read the stored file as another run's and
+// leave the skill's every later change out.
+//
+// Mutation: record no file behind a link as skipped.
+func TestAQwenSkillFileBehindALinkIsNamedBesideItsSkill(t *testing.T) {
+	t.Parallel()
+	const page, ref = qwenSkillsDir + "/deploy/SKILL.md", qwenSkillsDir + "/deploy/scripts/ref.md"
+	_, box, _ := memoryBox(t)
+	r, home := NewQwenCode(), PathsFor(box).Home
+	put(t, home, "plain/ref.md", "not the seat's\n")
+	link(t, filepath.Join(home, "plain"), filepath.Join(home, path.Dir(ref)))
+	skill := "---\nname: deploy\ndescription: d\n---\nDeploy.\n"
+	launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: page, Content: skill}, {Path: ref, Content: "the seat's\n"}}}, sandbox.MemorySetup{Made: true})
+	if raw, err := os.ReadFile(filepath.Join(home, "plain/ref.md")); err != nil || string(raw) != "not the seat's\n" {
+		t.Fatalf("the launch left %q behind the link (%v)", raw, err)
+	}
+	put(t, home, page, skill+"learned more\n")
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	if want := map[string]string{ref: executorkeep.FileDigest("the seat's\n")}; err != nil ||
+		!slices.Equal(keysOf(changesByPath(take)), []string{page}) || !maps.Equal(take.Beside, want) {
+		t.Errorf("the take changes %v beside %v (%v), want %s beside %v", keysOf(changesByPath(take)), take.Beside, err,
+			page, want)
 	}
 }
 

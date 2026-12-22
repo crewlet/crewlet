@@ -41,7 +41,7 @@ func scanTools(t *testing.T) map[string]string {
 // may name are all read and counted, and a batch that does not run, of either of
 // its passes, fails it.
 //
-// Mutations, each red: go on past the first pass's failure, or the second's.
+// Mutation, red: go on past the first pass's failure.
 func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 	t.Parallel()
 	const word, every = "a-word-of-its-own", 10

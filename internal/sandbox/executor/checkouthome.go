@@ -31,6 +31,7 @@ type checkoutHome struct {
 	held, sections        string
 	box                   string // [Paths.Box]
 	skills, copied        string
+	skillsOwn             bool // skills is the run's own, never a directory of the home's others may link to
 	gateCmd, afterLaunch  string
 	// fallback lists, a path a line, the files a harness loads in the home
 	// file's absence (Muse's foreign rules), the first opening the file the
@@ -145,14 +146,36 @@ const heldMade = ".made"
 // state, and restore after the harness stops, whatever a killed firing left.
 func (h checkoutHome) staging() string { return h.state + "/staging" }
 
-// removeSiblingStaging is the shell removing what a firing left in the
-// staging beside the skills directory's real path, where the helper builds
-// copies when the state is on another filesystem than the skills
-// (internal/notehelper's siblingStaging); nothing where the skills directory
-// is not there.
+// siblingStagings begins the name of the staging beside the skills
+// directory's real path a box's helper builds copies in when the state is on
+// another filesystem than the skills (internal/notehelper's
+// checkoutSpec.Staging), the box's id after it: several boxes' homes may link
+// their skills to one directory, so no two build in one place.
+const siblingStagings = ".crewlet-staging-skills."
+
+// stagingRecord, after the state's path, names the file holding the path of
+// the sibling staging the run builds in (internal/notehelper's stagingRecord),
+// which the run's script keeps live ([heldRefresh]).
+const stagingRecord = ".staging"
+
+// removeSiblingStaging is the shell removing what a firing of this box left
+// in its sibling staging ([siblingStagings]) and its record, and every other
+// box's whose lease lapsed: its script touches it as it does a shared hold's
+// entry ([heldRefresh], [heldLapseSeconds]), so one touched since is being
+// built in. A time that cannot be read removes nothing. A lapsed one is
+// renamed before it is removed, so a run that only stalled past its lease
+// finds its copy gone and moves no half of it into place. Nothing where the
+// skills directory is not there.
 func (h checkoutHome) removeSiblingStaging() string {
-	return fmt.Sprintf(`{ rs=$(cd -P %s 2> /dev/null && cd .. && pwd -P) && rm -rf "$rs/.crewlet-staging-skills"; } || :`,
-		shellword.Quote(h.skills))
+	if h.skills == "" {
+		return ":"
+	}
+	return fmt.Sprintf(`{ rm -rf %[1]s; rs=$(cd -P %[2]s 2> /dev/null && cd .. && pwd -P) && { rm -rf "$rs"/%[3]s; hrw=$(date +%%s); `+
+		`for rsf in "$rs"/%[4]s*; do [ -d "$rsf" ] && [ ! -L "$rsf" ] || continue; %[5]s; `+
+		`case $hrw:$hra in :*|*:|*[!0-9:]*) continue;; esac; %[6]s; [ "$hrg" -ge %[7]d ] || continue; `+
+		`mv "$rsf" "$rsf.gone" 2> /dev/null && rm -rf "$rsf.gone"; done; }; } || :`,
+		shellword.Quote(h.state+stagingRecord), shellword.Quote(h.skills), shellword.Quote(siblingStagings+h.box),
+		siblingStagings, heldTime(`"$rsf"`), heldAge, heldLapseSeconds)
 }
 
 // checkoutSpec is what a runner's harness reads from a checkout's root, for
@@ -403,10 +426,16 @@ var checkoutUnlimited *int
 func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 	config := map[string]any{"state": h.state, "agents": h.sections, "first": repos,
 		"instructions": spec.Instructions, "limit": spec.Limit, "firingLimit": spec.FiringLimit,
-		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied,
+		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied, "staging": siblingStagings + h.box,
 		"reserved":         append([]string{sandbox.SkillNamespace}, spec.Reserved...),
 		"nestedSkillsOnly": spec.NestedSkillsOnly, "importInstructions": spec.ImportInstructions,
 		"skillSep": spec.SkillSep}
+	if h.shares() {
+		// THE LOCK AND THE REMOVAL ARE THIS PACKAGE'S SHELL, which the run's end
+		// and the clear run too, so the helper holds a copy by one protocol.
+		config["share"] = map[string]string{"held": h.copied, "box": h.box, "lock": copyLockShell(),
+			"gone": copyGoneShell}
+	}
 	if spec.ListedAs != "" {
 		config["listedAs"] = spec.ListedAs
 	}
@@ -571,11 +600,20 @@ func (h checkoutHome) restore() string {
 		h.removeSiblingStaging())
 }
 
-// removeCopies is the shell removing from the skills directory every copy
-// the run listed in copied, a line naming no single entry (empty, holding a
+// shares reports whether the skills directory is the home's, which other
+// boxes' homes may lead to as well, so its copies are held ([releaseCopies])
+// rather than listed.
+func (h checkoutHome) shares() bool { return h.skills != "" && !h.skillsOwn }
+
+// removeCopies is the shell giving up the run's copies in a directory of the
+// home's ([releaseCopies]); of one of the run's own it removes every copy the
+// run listed in copied, a line naming no single entry (empty, holding a
 // slash, `.` or `..`) refused, and then the list.
 func (h checkoutHome) removeCopies() string {
 	q := shellword.Quote
+	if h.shares() {
+		return releaseCopies(h.skills, h.copied, h.box)
+	}
 	if h.skills == "" { // a home its harness's roots load their skills in place of: nothing is copied
 		return removeAny(q(h.copied))
 	}

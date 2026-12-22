@@ -726,7 +726,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
-		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
+		p.CountRecord(), p.CountRecord() + ".next", p.Over(), p.RunSkillsUnchanged(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
 		// under a read of it still under way, which then joins two jobs'
@@ -738,7 +738,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	for i := range executorkeep.SearchedMaxSessions {
 		files = append(files, p.SessionSearched(i))
 	}
-	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
+	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging(), p.RunSkillsStaged()}
 	for _, h := range Registered() {
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)
@@ -853,6 +853,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if f := req.FreshWiring; f != nil && f.Browser.Set() != req.Browser.Set() {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: this run was handed a browser relay's wiring under " +
 			"one of its two bridge tokens alone, and is handed one under both or neither")
+	}
+	// A HOME THE HARNESS DOES NOT RUN OVER REFUSED FIRST, before the clear
+	// writes in it.
+	if err = r.refuseHome(ctx, box); err != nil {
+		return sandbox.RunHandle{}, err
 	}
 	paths := PathsFor(box)
 	// What the session had spent ([sessionTotals]), read before the clear

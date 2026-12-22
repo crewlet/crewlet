@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -51,6 +52,16 @@ type checkoutSpec struct {
 	ImportInstructions bool              `json:"importInstructions,omitempty"`
 	SkillSep           skillSep          `json:"skillSep,omitempty"`
 	Gated              bool              `json:"gated,omitempty"`
+	// Staging is the name of the directory beside Skills its copies are built
+	// in where the state is on another filesystem ([stagingFor]), "" for none.
+	Staging string `json:"staging,omitempty"`
+	// Share is how the run shares Skills with other runs ([copyShare]), nil
+	// where Skills is its own, its copies then listed in Copied. copies is the
+	// firing's hold of it, lockWait how long it may wait for one; neither is on
+	// the wire.
+	Share    *copyShare `json:"share,omitempty"`
+	copies   *heldCopies
+	lockWait time.Duration
 	// ListedAs and HomeSkills are the harness whose rule names a listed skill
 	// ([listingRules]) and the home's skill directories whose names a copy may
 	// not take ([homeHolds]).
@@ -145,6 +156,7 @@ type instructionPart struct {
 // description and the path of its copied SKILL.md.
 type handedSkill struct {
 	name, description, path string
+	lines                   []string // its list's, where runs share the directory ([copyList])
 }
 
 // runCheckoutLaunch hands the checkouts under its working directory their
@@ -512,7 +524,9 @@ func handNested(c nestedConfig, stderr io.Writer) ([]handedCheckout, []string, e
 			firing.left = *c.FiringLimit
 		}
 	}
-	handed, err := handCheckouts(c.State, c.Workdir, nil, c.checkoutSpec, firing, said)
+	spec := c.checkoutSpec
+	spec.lockWait = nestedLockWait
+	handed, err := handCheckouts(c.State, c.Workdir, nil, spec, firing, said)
 	return handed, said.lines, err
 }
 
@@ -830,10 +844,17 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 		return nil, err
 	}
 	handed := make([]handedCheckout, 0, len(claimed))
-	staging := filepath.Join(state, stagingDir)
-	if spec.Skills != "" {
-		staging = stagingFor(state, spec.Skills)
+	staging, stagingErr := stagingFor(state, spec)
+	copies := slices.ContainsFunc(claimed, func(name string) bool { return len(plans[name]) > 0 })
+	if spec.Share != nil && stagingErr == nil && copies {
+		if spec.copies, stagingErr = holdCopies(state, spec, spec.lockWait); stagingErr == nil {
+			defer func() { said.sayAll(spec.copies.release()) }()
+			if err = spec.copies.takeBack(state, staging, said); err != nil {
+				said.say("the copies the run made before could not be looked over: %v", err)
+			}
+		}
 	}
+	var records []copyRecord
 	for _, name := range claimed {
 		root := filepath.Join(work, name)
 		h := handedCheckout{name: name, root: root}
@@ -848,14 +869,26 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}
 		for _, p := range plans[name] {
-			skill, err := copyPlanned(p, spec.handedTo(name), staging, said)
+			skill, err := handedSkill{}, stagingErr
+			if err == nil {
+				skill, err = copyPlanned(p, spec.handedTo(name), staging, said)
+			}
 			if err != nil {
 				said.say("the skill %s is left out: %v", p.src, err)
 				continue
 			}
 			h.skills = append(h.skills, skill)
+			if spec.copies != nil {
+				records = append(records, copyRecord{Name: p.name, Src: p.src, Command: p.command, Root: root,
+					Bare: spec.ListedAs == listedGrok, Lines: skill.lines})
+			}
 		}
 		handed = append(handed, h)
+	}
+	if len(records) > 0 {
+		if err = keepCopies(state, spec, records); err != nil {
+			said.say("the run's copies could not be recorded, so it takes none back if it stands still past its lease: %v", err)
+		}
 	}
 	return handed, nil
 }

@@ -1006,11 +1006,16 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", err
 	}
+	// THE RUN'S SKILLS NEXT, before anything else of it is written: another
+	// live run may use one's name for another text, which refuses this one.
+	if err = writeMuseSkills(ctx, box, req.Skills, paths); err != nil {
+		return "", err
+	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, whose nested
 	// hook hands a checkout cloned during the run ([museNestedCommand]); a box
 	// with none starts without it, unless notes or loads need the helper.
 	nested := true
-	if err := writeNoteHelper(ctx, box, paths.MuseNoteHelper()); errors.Is(err, errNoHelperBuild) &&
+	if err = writeNoteHelper(ctx, box, paths.MuseNoteHelper()); errors.Is(err, errNoHelperBuild) &&
 		!req.Steer.Set() && !req.SkillLoads.Set() && req.Hold == "" {
 		nested = false
 	} else if err != nil {
@@ -1038,9 +1043,6 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", err
 	}
 	if err := writeMuseServers(ctx, box, paths.MuseServers(), req.MCPServers, sessionNonce(session.ID)); err != nil {
-		return "", err
-	}
-	if err := writeMuseSkills(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
 	// THE NESTED HOOK SWITCHED OFF is left out, said once in the skip log;
@@ -1220,7 +1222,7 @@ func (Muse) artifactFiles(p Paths) []string {
 
 // artifactDirs is the directories a Muse Code run leaves of its own
 // ([artifactDirHolder]): its MCP servers, a fresh session's, and its plugin.
-// Its skills are cleared by name ([writeMuseSkills]), beside the home's own.
+// Its skills sit beside the home's own, given up as it ends ([releaseRunSkills]).
 func (Muse) artifactDirs(p Paths) []string {
 	return []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}
 }

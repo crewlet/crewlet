@@ -745,7 +745,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()
 	case GrokName:
-		return grokRunStart(p), grokDaemonUsage(p)
+		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + grokRunStart(p), grokDaemonUsage(p)
 	case HermesName:
 		return "", hermesRecordLines(p)
 	case KimiName:

@@ -198,6 +198,7 @@ func (rc *launchRepoConfig) handedSpec(spec checkoutSpec, state string) checkout
 		spec.SkillDirs = append(spec.SkillDirs, skillDirSlot{Dir: root + "/skills"})
 	}
 	spec.Skills, spec.Copied = filepath.Join(state, repoConfigSkills), ""
+	spec.Share = nil // a directory of the run's own
 	spec.unnamed = handedForms[rc.Harness].unnamed
 	return spec
 }

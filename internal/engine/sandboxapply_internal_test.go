@@ -413,6 +413,13 @@ func newSandboxNode(t testing.TB, company *config.Company) *Engine {
 // whose subject is a variable the node reads at boot; nil is none.
 func newSandboxNodeIn(t testing.TB, company *config.Company, environment config.Source) *Engine {
 	t.Helper()
+	return newSandboxNodeWith(t, company, func(o *Options) { o.Environment = environment })
+}
+
+// newSandboxNodeWith is [newSandboxNode] booted with what set makes of its
+// options, for a case that reaches one of their seams.
+func newSandboxNodeWith(t testing.TB, company *config.Company, set func(*Options)) *Engine {
+	t.Helper()
 	b := testBootstrap(t)
 	dir := brokertest.TempDir(t)
 	b.Store.Path = filepath.Join(dir, "crewlet.db")
@@ -424,12 +431,13 @@ func newSandboxNodeIn(t testing.TB, company *config.Company, environment config.
 	// no activation named reconciles nothing it declares (no project,
 	// container or code.repos repository) until its first activation
 	// ([Engine.applyCodeRepos]).
-	e, err := New(brokertest.GitletMemoryIn(t.Context()), Options{
+	opts := Options{
 		Bootstrap: &b, Company: company,
 		ActivatedAt:         time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		SandboxPollInterval: 50 * time.Millisecond,
-		Environment:         environment,
-	})
+	}
+	set(&opts)
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

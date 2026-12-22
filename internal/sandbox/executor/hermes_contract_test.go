@@ -171,7 +171,7 @@ func TestHermesReportsASkillLoadOnlyOfTheFileAsInstalled(t *testing.T) {
 	if _, err := (executor.Hermes{}).WriteConfig(t.Context(), box, req, executor.Session{}, p); err != nil {
 		t.Fatal(err)
 	}
-	installed, err := box.ReadFile(t.Context(), p.HermesStage()+"/skills/"+skill.Listed()+"/SKILL.md")
+	installed, err := box.ReadFile(t.Context(), p.HermesSkills()+"/"+skill.Listed()+"/SKILL.md")
 	if err != nil {
 		t.Fatal(err)
 	}

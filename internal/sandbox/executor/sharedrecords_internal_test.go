@@ -80,7 +80,7 @@ func TestAQwenRunIsChargedTheUsageLinesThatNameItsHome(t *testing.T) {
 			t.Run(c.name+map[bool]string{true: "/shared", false: "/in the home"}[shared], func(t *testing.T) {
 				put(t, paths.WorkDir(), filepath.Base(paths.QwenUsageBefore()), "0\n")
 				put(t, paths.QwenDir(), "usage_record.jsonl", c.file)
-				total, err := QwenCode{}.usageTotal(t.Context(), boxes[0], paths, &recordSpend{})
+				total, err := QwenCode{}.usageTotal(t.Context(), homeFiles(boxes[0]), paths, &recordSpend{}) // as [Runner.Collect] reads it
 				want, unwritten := c.requests, c.unwritten
 				if !shared {
 					want, unwritten = c.alone, false
