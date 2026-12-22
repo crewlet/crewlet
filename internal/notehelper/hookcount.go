@@ -201,13 +201,13 @@ func (g *grokDaemonCount) count() (int, error) {
 		t, ok := g.tails[log]
 		if !ok {
 			from := g.from[filepath.Base(log)]
-			charged, err := g.charged(log, from)
-			if errors.Is(err, errCountUnknown) {
+			charged, unread := g.charged(log, from)
+			if errors.Is(unread, errCountUnknown) {
 				unplaced = true
 				continue
 			}
-			if err != nil && !os.IsNotExist(err) {
-				return 0, err
+			if unread != nil && !os.IsNotExist(unread) {
+				return 0, unread
 			}
 			if !charged {
 				continue
