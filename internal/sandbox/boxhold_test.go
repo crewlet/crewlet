@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -263,6 +264,52 @@ func TestALaunchThatLostItsSeatWhileItWaitedMakesNoBox(t *testing.T) {
 	}
 	if n := len(rig.runner.Started()); n != 0 || made != 0 {
 		t.Errorf("the launch made %d boxes and started %d jobs, want none", made, n)
+	}
+}
+
+// A LAUNCH OVER BY THE TIME ITS BOX IS ASKED FOR TAKES NONE: before it looks for
+// one, and with the one it waited for held. Its fence is asked first, whose
+// reason says more than its end.
+//
+// Mutation: drop either look at the launch's own end, or make it before the
+// fence, and a row goes red.
+func TestALaunchThatEndedWhileItWaitedTakesNoBox(t *testing.T) {
+	t.Parallel()
+	moved := errors.New("the seat moved")
+	for name, refused := range map[string]error{"its fence passed": nil, "its fence refused": moved} {
+		want := cmp.Or(refused, context.Canceled)
+		t.Run("before it looks for a box, "+name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			made := 0
+			rig.provider.Made = func(*FakeSandbox) { made++ }
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			req, asked := launchReq("t1"), 0
+			req.Fence = func() error {
+				if asked++; asked == 2 { // ONCE ITS NODE'S MEMORY IS ITS
+					stop()
+					return refused
+				}
+				return nil
+			}
+			if _, err := rig.coordinator.Launch(ctx, rig.manager, req); !errors.Is(err, want) {
+				t.Errorf("Launch = %v, want %v", err, want)
+			}
+			if n := len(rig.runner.Started()); n != 0 || made != 0 || asked != 2 {
+				t.Errorf("the launch asked its fence %d times, made %d boxes and started %d jobs; want 2, none, none",
+					asked, made, n)
+			}
+		})
+		t.Run("with the box held, "+name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			holds := &launchHolds{of: &boxClaims{}, turn: "t1", fence: func() error { stop(); return refused }}
+			defer holds.end()
+			if err := holds.wait(ctx, "box-1"); !errors.Is(err, want) {
+				t.Errorf("the box held once the launch ended = %v, want %v", err, want)
+			}
+		})
 	}
 }
 

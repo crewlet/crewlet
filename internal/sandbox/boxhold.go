@@ -80,7 +80,8 @@ type launchHolds struct {
 // wait holds box for the launch once nothing else does; one it holds already
 // stays its own. THE FENCE IS ASKED WITH THE BOX HELD: what held it may have been
 // the turn's launch under the seat's next lease, whose job runs in the box now,
-// and none can take it from here on.
+// and none can take it from here on. Then whether the launch itself is over: it
+// would take the box only to let it go.
 func (h *launchHolds) wait(ctx context.Context, box string) error {
 	if h.release[box] != nil {
 		return nil
@@ -99,7 +100,12 @@ func (h *launchHolds) wait(ctx context.Context, box string) error {
 	}
 	h.release[box] = release
 	if h.fence != nil {
-		return h.fence()
+		if err := h.fence(); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("sandbox: the launch ended before its box was made: %w", err)
 	}
 	return nil
 }
