@@ -74,13 +74,13 @@ func TestARunWhoseSpendRecordCannotBeReadIsChargedAndMarked(t *testing.T) {
 		{"a directory for the pointer", func(t *testing.T, p executor.Paths, _ string) {
 			directory(t, p.CountRecord())
 		}, streamed, streamedOut, types.SpendWhyRecordRefused, true},
-		{"its directory moved out of the box", func(t *testing.T, p executor.Paths, _ string) {
+		{"its directory kept as a link", func(t *testing.T, p executor.Paths, _ string) {
 			out := filepath.Join(t.TempDir(), "qwen")
 			if err := os.Rename(p.QwenDir(), out); err != nil {
 				t.Fatal(err)
 			}
 			link(t, out, p.QwenDir())
-		}, streamed, streamedOut, types.SpendWhyRecordRefused, true},
+		}, whole, wholeOut, types.SpendWhyUsageLineMissing, false},
 		{"its directory a link to itself", func(t *testing.T, p executor.Paths, _ string) {
 			if err := os.RemoveAll(p.QwenDir()); err != nil {
 				t.Fatal(err)

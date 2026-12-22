@@ -38,9 +38,9 @@ cp "$HOME/.config/muse/settings.json" "$HOME/observed.settings"
 // home's settings with the run's instructions set in them, telemetry off as
 // `-c`; its notes plugin (its hook) replaces an earlier one; its MCP server is
 // added beside the home's after a killed run's settings are put back, and the
-// home's own are back whole once Muse exits; its skills replace an earlier
-// run's `crewlet:*`. Mutations, each red: clear a home place again; restore
-// the flag; drop the plugin's removal, either put-back or the skills' clear.
+// home's own are back whole once Muse exits; its skills sit beside the home's,
+// another box's `crewlet:` one too. Mutations, each red: clear a home place or
+// every `crewlet:` skill; restore the flag; drop the plugin's removal or a put-back.
 func museLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 	p := executor.PathsFor(box)
@@ -58,7 +58,7 @@ func museLoads(t *testing.T) {
 	plantFile(t, p.MuseHeldSettings(), settings)
 	plantFile(t, p.MuseSettings(), strings.Replace(settings, `"mcpServers":{`,
 		`"mcpServers":{"crewlet-0ld000":{"type":"http","url":"http://e/mcp/OLD-TOKEN"},`, 1))
-	plantFile(t, p.MuseSkills()+"/crewlet:earlier/SKILL.md", "an earlier run's\n")
+	plantFile(t, p.MuseSkills()+"/crewlet:earlier/SKILL.md", "another box's\n")
 
 	runObserved(t, runner, box, sandbox.RunRequest{Brief: "x", System: "SEAT", Skills: handedSkills(),
 		SkillLoads: skillWiring(),
@@ -76,8 +76,8 @@ func museLoads(t *testing.T) {
 			t.Errorf("the run's own skill %s was not there beside the home's", s.Listed())
 		}
 	}
-	if slices.Contains(files, "./.agents/skills/crewlet:earlier/SKILL.md") {
-		t.Error("an earlier run's skill crewlet:earlier was still there")
+	if !slices.Contains(files, "./.agents/skills/crewlet:earlier/SKILL.md") {
+		t.Error("crewlet:earlier, a skill this box never wrote, was gone")
 	}
 	var got, want map[string]any
 	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/observed.settings")), &got); err != nil {

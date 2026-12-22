@@ -1038,6 +1038,11 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = grokSkillsHidden(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
+	// THE RUN'S SKILLS NEXT, before anything else of it is written: another
+	// live run may use one's name for another text, which refuses this one.
+	if err = writeGrokSkills(ctx, box, req.Skills, paths); err != nil {
+		return "", err
+	}
 	if err = box.WriteFile(ctx, paths.GrokHelper(), grokHelperScript); err != nil {
 		return "", fmt.Errorf("executor: writing the Grok Build run's helper: %w", err)
 	}
@@ -1112,9 +1117,6 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	nestedIDs := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return slices.Contains(ids, id) })
 	if err = box.WriteFile(ctx, paths.GrokConfig(), config); err != nil {
 		return "", fmt.Errorf("executor: writing Grok Build's settings: %w", err)
-	}
-	if err = writeGrokSkills(ctx, box, req.Skills, paths); err != nil {
-		return "", err
 	}
 	if notes || loads || hold {
 		take, terr := hookTakeConfig(req.MCPServers, req.Steer, req.SkillLoads, paths.GrokSkills())
@@ -1212,27 +1214,14 @@ func (g Grok) system(req sandbox.RunRequest, servers map[string]sandbox.MCPServe
 func (Grok) readsCommands() {}
 
 // writeGrokSkills writes each of a run's skills as `<skills>/<listed
-// name>/SKILL.md` ([Paths.GrokSkills]), once every skill an earlier run wrote
-// there (`crewlet:*`) is gone, so the run lists its own alone beside the box's.
+// name>/SKILL.md` ([Paths.GrokSkills]), beside the home's own
+// ([writeRunSkills]).
 func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.Skill, paths Paths) error {
-	res, err := box.Exec(ctx, "rm -rf "+shellword.Quote(paths.GrokSkills())+"/"+
-		shellword.Quote(sandbox.SkillNamespace+":")+"*", sandbox.ExecOptions{})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
+	files, err := runSkillFiles(skills)
 	if err != nil {
-		return fmt.Errorf("executor: removing an earlier run's skills from Grok Build's skills: %w", err)
+		return err
 	}
-	for _, s := range skills {
-		file, err := skillFile(s.Listed(), s.Description, s.Body)
-		if err != nil {
-			return err
-		}
-		if err = box.WriteFile(ctx, paths.GrokSkills()+"/"+s.Listed()+"/SKILL.md", file); err != nil {
-			return fmt.Errorf("executor: writing the run's skill %q: %w", s.Listed(), err)
-		}
-	}
-	return nil
+	return writeRunSkills(ctx, box, paths, files, paths.GrokSkills(), paths.GrokSkillHeld)
 }
 
 // artifactFiles is the files a Grok Build run leaves in its box of its own

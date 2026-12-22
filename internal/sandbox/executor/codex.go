@@ -742,5 +742,5 @@ func (Codex) artifactFiles(p Paths) []string {
 
 // artifactDirs is the directory a Codex run's launch leaves in its box. Never
 // its skills': they sit in CODEX_HOME's own skill root beside the home's, and
-// the next Codex run removes the run's ([writeCodexSkills]).
+// the run gives up its own as it ends ([releaseRunSkills]).
 func (Codex) artifactDirs(p Paths) []string { return []string{p.CodexPoint()} }

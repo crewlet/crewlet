@@ -514,7 +514,7 @@ for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_DIR/argv"
 	if len(argv) == 0 {
 		argv = []string{"sh"}
 	}
-	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), scriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "FAKE_VERSION=" + version}
 	var stderr strings.Builder
 	cmd.Stdin, cmd.Stderr = strings.NewReader("x"), &stderr

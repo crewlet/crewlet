@@ -28,6 +28,8 @@ func TestANumberIsHeldOnlyWhereItsDigitsAreTested(t *testing.T) {
 		{`a=1; b=$a; c=$a; c=$b; b=$(wc -l < f); [ $((a + c)) -gt 5 ]`, false},
 		{`for n in 1 2 $(wc -l < f); do [ "$n" -gt 5 ]; done`, false},
 		{`n=1; read -r m n < f; [ 1 -gt 0 ] && [ "$n" -gt 5 ]`, false},
+		{`n=1; read n < f; [ "$n" -gt 5 ]`, false},
+		{`n=1; echo "it is read-only at n of them"; [ "$n" -gt 5 ]`, true},
 		{`f() { [ "$1" -lt 7 ]; }; f 1; f 2; f "$(date +%s)"`, false},
 	} {
 		if got := Unheld(tc.script); (len(got) == 0) != tc.held {
