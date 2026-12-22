@@ -16,7 +16,7 @@ import (
 // rows (their restored reanchor) those acknowledged writes are applied nowhere.
 // Only the operator can pick the history, so a peer on this node's keyed
 // stream, same generation, not evicted, whose position is past the log's end
-// (confirmed: the log must not hold that record) or which reports divergence
+// (confirmed: the log must not hold its record) or which reports divergence
 // stops this node's writes until resolved ([statelog.ErrLogTruncated]). Reads
 // go on; evicting that peer, a way out, is allowed. A peer whose row is still
 // the copy's is unseen: the fence bounds the writes before it publishes, and
@@ -25,11 +25,18 @@ import (
 // truncation is the peer whose rows hold records one domain's log lost, by the
 // register rows and one reading of the log's end (last); nil when none does, or
 // for a domain that claims no identity, whose nodes' rows differ by design.
+// standing is what this node found before, nil for nothing.
+//
+// ONCE FOUND, A PEER IS JUDGED BY ITS RECORD, past the end or not: this node's own
+// reads append barriers, which carry the end over the peer's checkpoint while its
+// row has yet to say the log diverged, and a peer that is down never says it. The
+// others at or below the end are not asked, a read of the log each a beat.
 //
 // A READ THAT FAILS IS AN ERROR and the caller keeps its verdict: an unread
 // register or log shows neither a peer that holds more nor one that does not.
 func (s *stateLog) truncation(ctx context.Context, running *runningLog,
-	rows []coord.NodePositions, at statelog.Position, last uint64) (*statelog.Truncation, error) {
+	rows []coord.NodePositions, at statelog.Position, last uint64,
+	standing *statelog.Truncation) (*statelog.Truncation, error) {
 
 	if !running.domain.ClaimsIdentity() {
 		return nil, nil
@@ -46,7 +53,8 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 			!sameStream(pos.StreamCreatedAt, keyed) {
 			continue
 		}
-		if pos.LogDiverged || pos.Seq > last {
+		if pos.LogDiverged || pos.Seq > last ||
+			standing != nil && row.NodeID == standing.Peer && pos.Seq > 0 {
 			ahead[row.NodeID] = pos
 			candidates = append(candidates, row.NodeID)
 		}
@@ -68,20 +76,30 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 			continue
 		}
 		pos := ahead[node]
+		t := &statelog.Truncation{Peer: node, Seq: pos.Seq, Last: last, Diverged: pos.LogDiverged}
 		if !pos.LogDiverged {
 			// CONFIRMED AGAINST THE LOG: an end read from a lagging member
-			// is below a healthy peer too; a record held at the peer's
-			// checkpoint says the end was that member's.
-			_, _, _, held, readErr := running.log.At(ctx, pos.Seq)
+			// is below a healthy peer too; the peer's own record there says
+			// the end was that member's, and another that the log diverged.
+			_, _, stored, held, readErr := running.log.At(ctx, pos.Seq)
 			if readErr != nil {
 				return nil, fmt.Errorf("engine: read %s's record at peer %s's "+
 					"checkpoint %d: %w", name, node, pos.Seq, readErr)
 			}
-			if held {
+			switch {
+			case held && !pos.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, pos.CheckpointStoredAt):
+				t.Diverged = true
+			case held:
 				continue
+			case pos.Seq <= last && pos.Seq != standing.Seq:
+				// Found at another checkpoint, so its rows were replaced since.
+				continue
+			case pos.Seq <= last:
+				// NOTHING THERE TO COMPARE, a member that has not caught up or
+				// a record trimmed since, says nothing new: what was found stays.
+				t = standing
 			}
 		}
-		t := &statelog.Truncation{Peer: node, Seq: pos.Seq, Last: last, Diverged: pos.LogDiverged}
 		if found == nil || t.Seq > found.Seq {
 			found = t
 		}

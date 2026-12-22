@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -118,6 +119,51 @@ func TestANodeWhosePeerSaysTheLogDivergedRefusesItsWrites(t *testing.T) {
 	requireTruncatedRefusal(t, err, d.a.Node.ID)
 }
 
+// A NODE'S OWN READS DO NOT LIFT THE REFUSAL WHILE THE PEER IS DOWN.
+//
+// Reads go on and each appends a barrier, so they carry the log's end over A's
+// checkpoint. A is down and never says that the log diverged from its rows, so
+// only the record the log now holds there tells B that nothing was decided. Let
+// through, B's writes would be the ones A's reanchor discards.
+//
+// Mutation: ask only whether a record is there, and B's writes and its alarm come
+// back once enough was read.
+func TestReadsDoNotLiftTheRefusalOverAPeerThatIsDown(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	publishLoaded(t, d, d.checkpoint.at)
+
+	eb, _ := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+	s := eb.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	s.publishPositions(t.Context())
+	if err := running.runner.Truncated(); !errors.Is(err, statelog.ErrLogTruncated) {
+		t.Fatalf("the premise: node B's truncation is %v", err)
+	}
+	for range 50 {
+		if endOf(t, running) > d.checkpoint.at.Seq {
+			break
+		}
+		if _, err := running.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadLinearizable},
+			func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatalf("node B's read, which a peer's rows do not refuse: %v", err)
+		}
+	}
+	if end := endOf(t, running); end <= d.checkpoint.at.Seq {
+		t.Fatalf("the premise: node B's reads left the log ending at %d, at or below node A's checkpoint %d",
+			end, d.checkpoint.at.Seq)
+	}
+	s.publishPositions(t.Context())
+	if err := running.runner.Truncated(); err == nil || !strings.Contains(err.Error(), "another record") {
+		t.Fatalf("node B's truncation is %v once its reads passed node A's checkpoint, want another record there", err)
+	}
+	title := "refused"
+	_, err := eb.native.Load().writer.UpdateTask(t.Context(), "op-b-refused", "t-1", "ENG",
+		worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+	requireTruncatedRefusal(t, err, d.a.Node.ID)
+}
+
 // WHICH PEERS COUNT, ASKED OF THE REGISTER ROWS DIRECTLY.
 //
 // Only a peer on this node's keyed stream, in its generation, and either past
@@ -143,6 +189,16 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 	at := running.runner.Committed()
 	end := stats.LastSeq
 	keyed := running.runner.KeyedTo()
+	_, _, stored, held, err := running.log.At(t.Context(), end-1)
+	if err != nil || !held {
+		t.Fatalf("read the record at %d: held %v, %v", end-1, held, err)
+	}
+	named := func(at time.Time) func(*coord.DomainPosition) {
+		return func(p *coord.DomainPosition) { p.CheckpointStoredAt = at }
+	}
+	found := func(seq uint64) *statelog.Truncation {
+		return &statelog.Truncation{Peer: "node-peer", Seq: seq, Last: seq - 1}
+	}
 	peer := func(seq uint64, mutate func(*coord.DomainPosition)) []coord.NodePositions {
 		pos := coord.DomainPosition{Seq: seq, Generation: at.Generation, StreamCreatedAt: keyed}
 		if mutate != nil {
@@ -154,9 +210,11 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		}}
 	}
 	for name, tc := range map[string]struct {
-		rows  []coord.NodePositions
-		last  uint64
-		wants bool
+		rows     []coord.NodePositions
+		last     uint64
+		standing *statelog.Truncation
+		wants    bool
+		diverged bool
 	}{
 		"a peer past the log's end": {rows: peer(end+5, nil), last: end, wants: true},
 		"a peer past a stale member's end, on a record the log holds": {
@@ -165,7 +223,33 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		"a peer at the end": {rows: peer(end, nil), last: end},
 		"a peer saying the log diverged from its rows": {
 			rows: peer(end-1, func(p *coord.DomainPosition) { p.LogDiverged = true }),
-			last: end, wants: true,
+			last: end, wants: true, diverged: true,
+		},
+		"a peer past a stale member's end, on another record": {
+			rows: peer(end-1, named(stored.Add(time.Second))), last: end - 2, wants: true, diverged: true,
+		},
+		"the peer found before, on another record since written there": {
+			rows: peer(end-1, named(stored.Add(time.Second))), last: end, standing: found(end - 1),
+			wants: true, diverged: true,
+		},
+		"the peer found before, on the record the log holds": {
+			rows: peer(end-1, named(stored)), last: end, standing: found(end - 1),
+		},
+		"the peer found before, naming no record": {
+			rows: peer(end-1, nil), last: end, standing: found(end - 1),
+		},
+		"the peer found before, on a record the member asked does not hold": {
+			rows: peer(end+5, named(stored)), last: end + 6, standing: found(end + 5), wants: true,
+		},
+		"the peer found before, replaced by rows the member asked does not reach": {
+			rows: peer(end+5, named(stored)), last: end + 6, standing: found(end + 6),
+		},
+		"the peer found before, started again with no rows": {
+			rows: peer(0, nil), last: end, standing: found(end + 5),
+		},
+		"another peer below the end, on another record": {
+			rows: peer(end-1, named(stored.Add(time.Second))), last: end,
+			standing: &statelog.Truncation{Peer: "node-other", Seq: end + 5, Last: end},
 		},
 		"a peer past the end in another generation": {
 			rows: peer(end+5, func(p *coord.DomainPosition) { p.Generation++ }), last: end,
@@ -178,15 +262,15 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := s.truncation(t.Context(), running, tc.rows, at, tc.last)
+			got, err := s.truncation(t.Context(), running, tc.rows, at, tc.last, tc.standing)
 			if err != nil {
 				t.Fatalf("truncation: %v", err)
 			}
 			if (got != nil) != tc.wants {
 				t.Fatalf("truncation = %+v, want a finding: %v", got, tc.wants)
 			}
-			if got != nil && got.Peer != "node-peer" {
-				t.Fatalf("the finding names %q, want node-peer", got.Peer)
+			if got != nil && (got.Peer != "node-peer" || got.Diverged != tc.diverged) {
+				t.Fatalf("the finding is %+v, want node-peer, diverged %v", got, tc.diverged)
 			}
 		})
 	}

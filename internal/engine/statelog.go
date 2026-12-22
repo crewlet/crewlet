@@ -3737,7 +3737,8 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// this node's writes of it: against the same end, and only on the
 			// reading the passed verdict was judged from.
 			if genErr(name) == nil {
-				truncation, truncErr := s.truncation(ctx, running, rows, at, stats.LastSeq)
+				truncation, truncErr := s.truncation(ctx, running, rows, at, stats.LastSeq,
+					running.runner.Truncation())
 				switch {
 				case truncErr == nil:
 					s.observeTruncation(ctx, name, running.runner, stance, truncation)

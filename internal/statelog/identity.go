@@ -314,13 +314,13 @@ func HoldsRecord(ctx context.Context, log LogReader, seq uint64, storedAt time.T
 	if err != nil {
 		return false, fmt.Errorf("statelog: read the record at sequence %d: %w", seq, err)
 	}
-	return ok && sameRecord(held, storedAt), nil
+	return ok && SameRecord(held, storedAt), nil
 }
 
-// sameRecord reports whether two broker instants name one record at one
-// sequence — at the resolution a checkpoint row keeps, for the reason
+// SameRecord reports whether two broker instants name one record at one
+// sequence, at the resolution a checkpoint row keeps, for the reason
 // [identityResolution] gives.
-func sameRecord(a, b time.Time) bool {
+func SameRecord(a, b time.Time) bool {
 	return a.Truncate(identityResolution).Equal(b.Truncate(identityResolution))
 }
 

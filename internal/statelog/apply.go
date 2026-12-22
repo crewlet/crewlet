@@ -896,6 +896,14 @@ func (r *Runner) ObserveTruncation(s Stance, t *Truncation) (established, cleare
 	return !had, false
 }
 
+// Truncation is the finding this runner holds of a peer whose rows hold records
+// the log lost, nil while it holds none. READ ONLY: the runner reads it unlocked.
+func (r *Runner) Truncation() *Truncation {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.truncated
+}
+
 // Truncated is nil while no peer's rows are known to hold records the log lost,
 // and the refusal naming the peer once one is — see [ErrLogTruncated]. The
 // publisher refuses every write on it but an eviction or a readmission.
@@ -995,7 +1003,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
-	if recorded.at != at || consumed.IsZero() || !sameRecord(recorded.consumed, consumed) {
+	if recorded.at != at || consumed.IsZero() || !SameRecord(recorded.consumed, consumed) {
 		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
 	}
 	r.mu.Lock()
@@ -1088,7 +1096,7 @@ func compareCheckpoint(ctx context.Context, log CheckpointLog, at Position,
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's record at the "+
 			"checkpoint %s to verify it: %w", at.Stream, at, err)
 	}
-	if !ok || sameRecord(held, consumed) {
+	if !ok || SameRecord(held, consumed) {
 		return checkpointSettled, held, nil
 	}
 	return checkpointDiverged, held, nil
@@ -2054,7 +2062,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		// A divergence is judged by the record the row names: same checkpoint and
 		// record are the same rows, anything else is a file an adoption replaced.
 		if r.diverged != nil && found &&
-			(r.diverged.at != at || !sameRecord(row.storedAt, r.diverged.consumed)) {
+			(r.diverged.at != at || !SameRecord(row.storedAt, r.diverged.consumed)) {
 			r.diverged, r.divergedStored = nil, false
 		}
 		if r.diverged != nil {
