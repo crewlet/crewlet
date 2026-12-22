@@ -221,8 +221,11 @@ func TestQwenCodeKeepsNothingFromOneCallForTheNext(t *testing.T) {
 // in the call's own directory is the first the walk meets.
 //
 // The other switches keep the harness to the one connection the call is for (usage
-// statistics, update checks and the model catalogue each opened their own) and stop it
-// starting a process that holds the host awake, reading hooks or listing skills.
+// statistics and update checks each opened their own, and the catalogue's refresh goes
+// with the first) and stop it starting a process that holds the host awake, reading hooks
+// or listing skills. The harness's own list of models is left to it: the variable that
+// turns the catalogue off drops that list too, and a model in it runs in a fifth of its
+// window.
 func TestQwenCodeIsConfiguredByTheCallAlone(t *testing.T) {
 	t.Parallel()
 	doc := qwenSettings(t)
@@ -243,8 +246,8 @@ func TestQwenCodeIsConfiguredByTheCallAlone(t *testing.T) {
 	}
 
 	env := childEnv(qwenCode(t), &Checkout{Home: t.TempDir(), Cache: t.TempDir(), Work: t.TempDir()}, nil, Auth{})
-	if got := env["QWEN_CODE_MODELS_DEV"]; got != "off" {
-		t.Errorf("QWEN_CODE_MODELS_DEV = %q, want off: 0.28.4 refreshes the models.dev catalogue otherwise", got)
+	if got, set := env["QWEN_CODE_MODELS_DEV"]; set {
+		t.Errorf("the call sets QWEN_CODE_MODELS_DEV=%q, which takes Qwen Code off its own list of models", got)
 	}
 
 	p, err := New(Config{
