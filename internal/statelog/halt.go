@@ -11,29 +11,33 @@ import (
 type StopCause string
 
 const (
-	// StopNewerBuild: a gate a newer build wrote, at a record version this
+	// StopNewerBuild is a gate a newer build wrote, at a record version this
 	// build does not read.
 	StopNewerBuild StopCause = "newer_build"
 
-	// StopUnknownKey: a gate signed under a key this node does not hold.
+	// StopUnknownKey is a gate signed under a key this node does not hold.
 	StopUnknownKey StopCause = "unknown_key"
 
-	// StopForged: a record whose signature fails under a key this node holds.
+	// StopForged is a record whose signature fails under a key this node holds.
 	StopForged StopCause = "forged"
 
-	// StopUnreadable: a record whose envelope says too little to retain it by.
+	// StopUnreadable is a record whose envelope says too little to retain it by.
 	StopUnreadable StopCause = "unreadable"
 
-	// StopHole: a sequence the log never delivered, under more records than the
+	// StopHole is a sequence the log never delivered, under more records than the
 	// reorder buffer holds.
 	StopHole StopCause = "hole"
 
-	// StopRecreated, StopDiverged and StopPassed are the log no longer being the
-	// one the rows were derived from ([ErrStreamRecreated], [ErrLogDiverged],
-	// [ErrGenerationPassed]).
+	// StopRecreated is a log deleted and built again under the rows
+	// ([ErrStreamRecreated]).
 	StopRecreated StopCause = "recreated"
-	StopDiverged  StopCause = "diverged"
-	StopPassed    StopCause = "passed"
+
+	// StopDiverged is a log holding another history than the rows
+	// ([ErrLogDiverged]).
+	StopDiverged StopCause = "diverged"
+
+	// StopPassed is a log re-anchored past the rows ([ErrGenerationPassed]).
+	StopPassed StopCause = "passed"
 )
 
 // StopCauses is every cause, in the order declared.
