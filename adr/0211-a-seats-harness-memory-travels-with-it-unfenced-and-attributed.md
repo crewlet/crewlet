@@ -111,7 +111,8 @@
   - `internal/executordomain.TestATextALateTurnLostHoldsItsRemovals`
   - `internal/executordomain.TestTwoRunsFromOneBaseLandAlikeHoweverTheyWaited`
   - `internal/executordomain.TestALineACaptureAheadWroteIsJudgedByItsOwnTurn`
-  - `internal/executordomain.TestAPersonsDeleteStandsOnlyAfterTheTake`
+  - `internal/executordomain.TestAPersonsDeleteStandsOnlyAfterTheFiling`
+  - `internal/executordomain.TestAFileGoneWithNoInstantStaysGone`
   - `internal/executordomain.TestAFileALateRunRemovedStandsWithANewerLine`
   - `internal/executordomain.TestARowsInstantIsNeverLoweredOnAnyNode`
   - `internal/executorkeep.TestALineAppendedBelowAnOpenLastLineChangesOnlyItself`
