@@ -574,11 +574,7 @@ func TestAnExternalDialsMeterCountsWhatCrossesIt(t *testing.T) {
 	crossing(0)
 	// THE SERVER RESTARTED under the queue, which dials it again across the
 	// link: a connection the client opened for itself, not the dial's.
-	opened := meter.openedSockets()
-	srv.Restart(queue.MaxPayloadBytes, q.Conn())
-	until(t, "the queue's connection dialled again and the peer's", func() bool {
-		return meter.openedSockets() > opened && peer.IsConnected()
-	})
+	srv.Restart(queue.MaxPayloadBytes, q.Conn(), peer)
 	crossing(1)
 }
 

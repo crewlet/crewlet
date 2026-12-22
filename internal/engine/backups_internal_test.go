@@ -3,26 +3,34 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A NODE NOBODY CONFIGURED BACKS ITSELF UP: beside its store, in a directory of
 // its own, whole, and told to the fleet, so no alarm asks a person for a backup.
+// The next look reads it back as a restore would, and the node's record says that
+// it passed.
 //
 // Its first is due within the half hour of its boot, which this reaches by the
 // schedule's clock rather than by waiting.
 //
-// Mutation: leave the service out of the schedule, or the node id out of its
-// directory, and it is red.
+// Mutations: leave the service out of the schedule, the node id out of its
+// directory, or the tests out of the record, and it is red.
 func TestANodeNobodyConfiguredBacksItselfUp(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -30,6 +38,9 @@ func TestANodeNobodyConfiguredBacksItselfUp(t *testing.T) {
 	if e.backupLoop == nil {
 		t.Fatal("a data node with nothing configured runs no backup schedule")
 	}
+	// ONE SCHEDULE TO A DIRECTORY: the node's own would clear what a test of this
+	// one's is writing.
+	e.backupLoop.stop()
 	ahead := time.Duration(0)
 	set, err := e.backupSchedule(func() time.Time { return time.Now().Add(ahead) })
 	if err != nil {
@@ -66,6 +77,84 @@ func TestANodeNobodyConfiguredBacksItselfUp(t *testing.T) {
 	if a, up := alarmOf(r.Report(ctx), statelog.KindBackupAge); up {
 		t.Errorf("backup_age stands on %+v beside a scheduled backup", a.Domains)
 	}
+	schedule.Run(ctx)
+	e.ownBackups.Store(schedule)
+	if at := recordedRows(t, e.statusRecordRows(ctx)).Backups; at == nil || at.Tests.Passed.IsZero() ||
+		!at.Tests.Since.IsZero() || !at.Tests.Refused.IsZero() {
+		t.Errorf("the node's record after a look at its first backup is %+v, want a test restore that passed", at)
+	}
+}
+
+// THE COMPANY HEARS WHAT A NODE'S SCHEDULE DOES, from anywhere: its record says
+// where its backups and their test restores stand, and its history has a row for
+// each one that ended, with what went wrong in the one that failed. One somebody
+// asks for with no directory joins them.
+//
+// Mutations: leave the schedule or its tests out of the record, or the node off the
+// row; write a failure's row with no reason; record a test that could not be run as
+// a backup no restore would take; build a second schedule for whoever asks.
+func TestTheCompanyHearsWhatANodesScheduleDoes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	root := filepath.Join(filepath.Dir(e.boot.Store.Path), "backups", coverageNodeID)
+	record := func() coord.BackupSchedule {
+		t.Helper()
+		at := recordedRows(t, e.statusRecordRows(ctx)).Backups
+		if at == nil {
+			t.Fatal("the node's record says nothing of its schedule")
+		}
+		return *at
+	}
+	if at := record(); at.Dir != root || at.Interval != 6*time.Hour || at.Kept != 0 || at.Next.IsZero() {
+		t.Fatalf("a node that has taken none records %+v, want none under %s and when the first may begin", at, root)
+	}
+
+	dir, manifest, err := e.Backups().TakeNow(ctx)
+	if err != nil || filepath.Dir(dir) != root {
+		t.Fatalf("a backup with no directory went to %q (%v), want one under %s", dir, err, root)
+	}
+	if at := record(); at.Kept != 1 || at.Bytes <= 0 || at.Newest.IsZero() {
+		t.Errorf("a node that has taken one records %+v", at)
+	}
+
+	e.backupEnded(ctx, backupschedule.Ran{Dir: dir, Manifest: manifest})
+	e.backupEnded(ctx, backupschedule.Ran{Dir: dir + "-next", Err: errors.New("the disk is full")})
+	var rows []store.EventRecord
+	eventually(t, "both backups in the history", func() bool {
+		rows, err = e.Backends().Store.Events().List(ctx, store.ListQuery{FloorAt: time.Now(),
+			Type: types.ScheduledBackupEnded{}.EventType(), Limit: 10})
+		return err == nil && len(rows) == 2
+	})
+	landed, failed := rows[0], rows[1]
+	if landed.Failed {
+		landed, failed = failed, landed
+	}
+	if landed.Failed || landed.Tags["dir"] != dir || landed.Tags["node"] != coverageNodeID {
+		t.Errorf("a finished backup's row is %+v, want %s on %s", landed, dir, coverageNodeID)
+	}
+	if !failed.Failed || failed.Summary != "Scheduled backup failed: the disk is full" ||
+		failed.Tags["dir"] != dir+"-next" || failed.Tags["node"] != coverageNodeID {
+		t.Errorf("a failed one's row is %+v", failed)
+	}
+
+	for _, test := range []backupschedule.Test{{Dir: dir},
+		{Dir: dir + "-bad", Err: fmt.Errorf("%w: node.db is not the file", backup.ErrUnverified)},
+		{Dir: dir + "-unread", Err: errors.New("the disk is full")}} {
+		e.backupTested(ctx, test)
+	}
+	eventually(t, "the test restores in the history", func() bool {
+		rows, err = e.Backends().Store.Events().List(ctx, store.ListQuery{FloorAt: time.Now(),
+			Type: types.BackupTested{}.EventType(), Limit: 10})
+		return err == nil && len(rows) == 3
+	})
+	for _, row := range rows {
+		of := strings.TrimPrefix(row.Tags["dir"], dir)
+		kind := map[string]types.BackupTestFailure{"-bad": types.BackupUnrestorable, "-unread": types.BackupTestNotRun}[of]
+		if row.Failed != (of != "") || row.Tags["error_kind"] != string(kind) || row.Tags["node"] != coverageNodeID {
+			t.Errorf("the row of the test of %q is %+v", row.Tags["dir"], row)
+		}
+	}
 }
 
 // ONLY A NODE THAT SHOULD RUNS A SCHEDULE: not one told not to, and not one in a
@@ -94,8 +183,14 @@ func TestANodeToldNotToRunsNoSchedule(t *testing.T) {
 			if e.backupLoop != nil {
 				t.Error("a schedule runs")
 			}
-			if e.Backups() == nil {
+			if at := e.statusRecordRows(t.Context()).Backups; at != nil {
+				t.Errorf("its record carries a schedule: %+v", at)
+			}
+			if e.Backups().Service == nil {
 				t.Error("nobody can ask this node for a backup")
+			}
+			if dir, _, err := e.Backups().TakeNow(t.Context()); !errors.Is(err, backupschedule.ErrOff) {
+				t.Errorf("a backup beside its scheduled ones went to %q (%v), want %v", dir, err, backupschedule.ErrOff)
 			}
 		})
 	}

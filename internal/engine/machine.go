@@ -40,12 +40,20 @@ func (e *Engine) startMachineMeter(ctx context.Context) {
 	meter := machine.NewMeter(e.machineDirs, e.machineUses)
 	unread := ""
 	e.machine.loop = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
-		reading, moved, err := meter.Read(ctx)
-		e.machine.latest.Store(&reading)
-		recordMachine(e.metrics, reading, moved)
-		unread = sayMachineUnread(ctx, unread, err)
+		unread = e.readMachine(ctx, meter, unread)
 		return coord.ReconcileInterval
 	})
+}
+
+// readMachine takes one reading, for the fleet and for a collector, and keeps what
+// each run it finds over used. It answers what could not be read, unread being what
+// the reading before could not.
+func (e *Engine) readMachine(ctx context.Context, meter *machine.Meter, unread string) string {
+	reading, since, err := meter.Read(ctx)
+	e.machine.latest.Store(&reading)
+	recordMachine(e.metrics, reading, since)
+	e.keepRunUses(ctx, since.Over)
+	return sayMachineUnread(ctx, unread, err)
 }
 
 // stopMachineMeter ends the meter, waiting out a reading in flight. Nil-safe.
@@ -88,7 +96,7 @@ func countedBy(ctx context.Context, manager *sandbox.Manager, seats *org.Organiz
 	out := machine.Counted{Engine: own, Boxes: make([]machine.CountedBox, len(boxes))}
 	for i, b := range boxes {
 		seat, _ := uuid.Parse(b.Seat) // A check's names none.
-		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Box: machine.Box{ID: b.SandboxID,
+		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Kept: b.Kept, Box: machine.Box{ID: b.SandboxID,
 			Agent: seats.AgentHandleByID(seat), TurnID: b.TurnID, Check: checkName(b.Check)}}
 	}
 	return out, err
@@ -181,7 +189,7 @@ func localBoxes(profile placement.NodeProfile, c *config.Company) (dir string, m
 
 // recordMachine says a reading by this node's gauges, and by its counters the
 // bytes moved since the one before.
-func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Moved) {
+func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Since) {
 	g := machineGauges{rec}
 
 	cpu := cmp.Or(r.CPU, &machine.CPU{})

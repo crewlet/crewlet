@@ -208,15 +208,19 @@ func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
 	at := r.cursor
 	r.mu.Unlock()
 	if len(back) > 0 {
+		again := "went back to the broker unapplied, which delivers them again"
+		if r.spec.Replay == ReplayCompacted {
+			again = "were dropped unapplied, and this log's reader goes back to the " +
+				"checkpoint, from where the broker delivers them again"
+		}
 		r.logger.InfoContext(ctx, "statelog_apply_unwound",
 			"domain", r.domain.Name(), "stream", r.spec.Name,
 			"position", at.String(), "records", len(back),
-			"detail", "the records this node held past its checkpoint went back to "+
-				"the broker unapplied, because the log may since be another "+
-				"history — a fetch failed, or the log's end was read below what "+
-				"the node held; the broker delivers them again, and the record at "+
-				"the checkpoint is compared with the log's before anything past it "+
-				"is applied")
+			"detail", "the records this node held past its checkpoint "+again+
+				", because the log may since be another history — a fetch failed, "+
+				"or the log's end was read below what the node held; the record "+
+				"at the checkpoint is compared with the log's before anything "+
+				"past it is applied")
 	}
 	if r.spec.Replay == ReplayCompacted {
 		// THE CONSUMER GOES BACK TO THE CHECKPOINT, never the records to the broker:

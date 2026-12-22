@@ -143,6 +143,10 @@ var stallWords = map[Class]said{
 	ClassPoolWaits: {"Callers queued for a database connection on a node.",
 		"Every request, turn and write on that node waited with them. Its database pool had no " +
 			"connection free when they asked."},
+	ClassBackupUnproven: {"A node's backups have not passed a test restore.",
+		"A backup that would not restore is found out on the day it is needed. Each node reads its " +
+			"newest back once a day, as a restore would. On this one none has passed for a day since one was " +
+			"due, or two in a row failed."},
 	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
 		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
 			"agents' runs, so each launch queued until one ended."},

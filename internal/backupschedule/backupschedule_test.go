@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,9 +36,26 @@ type node struct {
 	room backup.Room
 
 	// takes answers each take in turn, nil for one that succeeds, and every
-	// take past the last succeeds; taken is where each was asked to go.
-	takes []func(dir string) error
-	taken []string
+	// take past the last succeeds; taken is where each was asked to go, and asked
+	// those of them that leave the node what a person's does. One runs at a time,
+	// as the service has it.
+	takes        []func(dir string) error
+	taken, asked []string
+	running      bool
+
+	// ended is what the schedule told of its own.
+	ended []Ran
+
+	// tests answers each test restore in turn, and every one past the last passes;
+	// tried is the backup each was of, and tested what the schedule told of them.
+	tests  []func(dir string) error
+	tried  []string
+	tested []Test
+
+	// withdrawn is what the fleet was told not to count, and deaf a fleet that does
+	// not hear it.
+	withdrawn []string
+	deaf      bool
 
 	// skip is what Ready answers.
 	skip Skip
@@ -49,9 +67,11 @@ func newNode(t *testing.T) *node {
 	n.opts = Options{
 		Taker: n, Dir: filepath.Join(t.TempDir(), "node-0"), NodeID: "node-0",
 		Interval: 6 * time.Hour, Keep: Keep{Last: 2, Daily: 3},
-		Ready: func(context.Context) (Skip, string) { return n.skip, "" },
-		Now:   n.now,
-		Log:   slog.New(slog.NewTextHandler(&n.logs, nil)),
+		Ready:  func(context.Context) (Skip, string) { return n.skip, "" },
+		Ended:  func(_ context.Context, ran Ran) { n.ended = append(n.ended, ran) },
+		Tested: func(_ context.Context, test Test) { n.tested = append(n.tested, test) },
+		Now:    n.now,
+		Log:    slog.New(slog.NewTextHandler(&n.logs, nil)),
 	}
 	n.start()
 	return n
@@ -70,7 +90,21 @@ func (n *node) start() {
 }
 
 func (n *node) TakeScheduled(_ context.Context, dir string) (backup.Manifest, error) {
+	return n.take(dir)
+}
+
+func (n *node) Take(_ context.Context, dir string) (backup.Manifest, error) {
+	n.asked = append(n.asked, dir)
+	return n.take(dir)
+}
+
+func (n *node) take(dir string) (backup.Manifest, error) {
 	n.taken = append(n.taken, dir)
+	if n.running {
+		return backup.Manifest{}, backup.ErrBackupRunning
+	}
+	n.running = true
+	defer func() { n.running = false }()
 	if len(n.takes) > 0 {
 		next := n.takes[0]
 		n.takes = n.takes[1:]
@@ -81,7 +115,7 @@ func (n *node) TakeScheduled(_ context.Context, dir string) (backup.Manifest, er
 		}
 	}
 	n.finish(dir)
-	return backup.Manifest{}, nil
+	return backup.Manifest{NodeID: "node-0"}, nil
 }
 
 func (n *node) Room(string) (backup.Room, error) { return n.room, nil }
@@ -111,7 +145,8 @@ func (n *node) hold(ago time.Duration) string {
 	return name
 }
 
-// held is the name of everything in the node's directory.
+// held is the name of everything in the node's directory but what the schedule
+// remembers of its tests.
 func (n *node) held() []string {
 	n.t.Helper()
 	entries, err := os.ReadDir(n.opts.Dir)
@@ -120,7 +155,9 @@ func (n *node) held() []string {
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		out = append(out, entry.Name())
+		if entry.Name() != memoryFile {
+			out = append(out, entry.Name())
+		}
 	}
 	return out
 }
@@ -585,6 +622,202 @@ func TestAStopEndsABackupWithoutAWord(t *testing.T) {
 	}
 }
 
+// A BACKUP SOMEBODY ASKS FOR JOINS THE SCHEDULE'S OWN: the next of those waits
+// its interval from it, and it goes when the rule lets it. It leaves the node what
+// one asked for does, and the schedule records nothing: whoever asked does.
+//
+// Mutations: take it as the schedule's own, and it is refused where a person's
+// would fit; tell Ended, and the history holds it twice.
+func TestABackupSomebodyAsksForJoinsTheSchedulesOwn(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	n.hold(5 * time.Hour)
+	n.start()
+	n.past += 30 * time.Minute
+	dir, manifest, err := n.s.TakeNow(t.Context())
+	if err != nil {
+		t.Fatalf("TakeNow: %v", err)
+	}
+	if want := filepath.Join(n.opts.Dir, n.now().Format(Layout)); dir != want || manifest.NodeID != "node-0" {
+		t.Errorf("it answers %s of %q, want %s of node-0", dir, manifest.NodeID, want)
+	}
+	if !slices.Equal(n.asked, []string{dir}) {
+		t.Errorf("the service was asked for a person's backup into %v, want %s", n.asked, dir)
+	}
+	if got := n.s.Status(); got.Kept != 2 || !got.Newest.Equal(n.now()) || !got.Next.Equal(n.now().Add(n.opts.Interval)) {
+		t.Errorf("the schedule stands at %+v, want two kept, this one the newest, the next in %s", got, n.opts.Interval)
+	}
+	n.passes(n.opts.Interval - time.Second)
+	if len(n.taken) != 1 {
+		t.Errorf("the schedule took %d of its own within its interval of it", len(n.taken)-1)
+	}
+	if len(n.ended) != 0 {
+		t.Errorf("the schedule told of %d backups, none its own", len(n.ended))
+	}
+	n.passes(5 * 24 * time.Hour)
+	if slices.Contains(n.held(), filepath.Base(dir)) {
+		t.Error("it is still there once the rule has let it go")
+	}
+}
+
+// ONE ASKED OF A DIRECTORY THAT CANNOT BE READ IS REFUSED BEFORE ANYTHING IS
+// WRITTEN, and says so: no failed backup for a history to hold.
+func TestABackupAskedOfAnUnreadableDirectoryWritesNothing(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	// A file where the node's directory goes.
+	n.write(n.opts.Dir, 1)
+	dir, _, err := n.s.TakeNow(t.Context())
+	if !errors.Is(err, backup.ErrBadDestination) || dir != n.opts.Dir {
+		t.Errorf("TakeNow answers %s, %v; want a bad destination at %s", dir, err, n.opts.Dir)
+	}
+	if len(n.taken) != 0 {
+		t.Errorf("%d backups began", len(n.taken))
+	}
+}
+
+// ONE BEING WRITTEN IS NOT WHAT A CRASH LEFT, though neither has its manifest yet:
+// a look at the disk meanwhile leaves it alone, and one the schedule would begin at
+// the same moment, under the same name, waits without a file of the first's gone.
+//
+// Mutations: drop the look's isWriting, or let begin answer true for a name that
+// is taken, and the half-written one is gone.
+func TestABackupBeingWrittenIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	n.past = FirstAfter + Spread
+	var began time.Time
+	n.takes = []func(string) error{func(dir string) error {
+		half := filepath.Join(dir, "store.db")
+		n.write(half, 10)
+		began = n.s.Status().Taking
+		n.s.Run(t.Context())
+		if _, err := os.Stat(half); err != nil {
+			t.Errorf("a look at the disk took what was being written: %v", err)
+		}
+		return nil
+	}}
+	if _, _, err := n.s.TakeNow(t.Context()); err != nil {
+		t.Fatalf("TakeNow: %v", err)
+	}
+	if !began.Equal(n.now()) {
+		t.Errorf("while it was written the schedule said one began at %s, want %s", began, n.now())
+	}
+	if len(n.taken) != 1 || !strings.Contains(n.logs.String(), "reason=busy") {
+		t.Errorf("%d backups began, want the one alone and the schedule's waiting on it:\n%s", len(n.taken), n.logs.String())
+	}
+	if got := n.s.Status(); !got.Taking.IsZero() || got.Kept != 1 {
+		t.Errorf("once written the schedule stands at %+v, want one kept and none being taken", got)
+	}
+}
+
+// THE STATUS SAYS WHAT IS KEPT, WHAT IS OWED AND SINCE WHEN, and stops saying one
+// is owed the moment it is there, whoever took it.
+//
+// Mutations: start Since over at each try, and a day without a backup reads as an
+// hour; leave what was owed when a person's backup pays it, and it reads as
+// missing for six more.
+func TestTheStatusSaysWhatIsKeptAndWhatIsOwed(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	first := n.now().Add(FirstAfter + spread("node-0"))
+	want := Status{Dir: n.opts.Dir, Interval: n.opts.Interval, Next: first}
+	stands := func(when string) {
+		t.Helper()
+		if got := n.s.Status(); got != want {
+			t.Errorf("%s the schedule stands at\n%+v, want\n%+v", when, got, want)
+		}
+	}
+	stands("before its first backup")
+
+	n.past = FirstAfter + Spread
+	n.s.Run(t.Context())
+	want.Kept, want.Bytes, want.Newest, want.Next = 1, 11, n.now(), n.now().Add(n.opts.Interval)
+	stands("after it")
+
+	n.past += n.opts.Interval
+	since := n.now()
+	short := func(string) error { return &backup.NoRoomError{Needs: 200, Free: 100} }
+	for n.takes = []func(string) error{short, short}; len(n.takes) > 0; {
+		n.past += n.s.Run(t.Context())
+	}
+	want.Owed, want.Since, want.Needs, want.Free = SkipNoRoom, since, 200, 100
+	want.Next = since.Add(2 * retryMost)
+	// The one that is there was tested at the look between the two.
+	want.Test.Passed = since.Add(Every)
+	stands("after two tries with no room")
+
+	if _, _, err := n.s.TakeNow(t.Context()); err != nil {
+		t.Fatalf("TakeNow: %v", err)
+	}
+	want = Status{Dir: n.opts.Dir, Interval: n.opts.Interval, Kept: 2, Bytes: 22,
+		Newest: n.now(), Next: n.now().Add(n.opts.Interval), Test: want.Test}
+	stands("once somebody's own was taken")
+}
+
+// THE HISTORY HEARS OF EVERY BACKUP THE SCHEDULE TOOK AND OF A FAULT ONCE: every
+// try's would push the backups off its page. A wait that ends by itself is no
+// row at all.
+//
+// Mutation: tell of each failure, and four of a row are four rows.
+func TestTheHistoryHoldsEachBackupAndAFaultOnce(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	n.past = FirstAfter + Spread
+	broken := n.refuse(errors.New("the store will not be read"))
+	short := func(string) error { return &backup.NoRoomError{Needs: 9, Free: 1} }
+	busy := func(string) error { return backup.ErrBackupRunning }
+	n.takes = []func(string) error{busy, broken, broken, broken, short, short, broken}
+	for len(n.taken) < 9 {
+		n.past += n.s.Run(t.Context())
+	}
+	var got []string
+	for _, ran := range n.ended {
+		row := "taken"
+		switch {
+		case errors.As(ran.Err, new(*backup.NoRoomError)):
+			row = "no room"
+		case ran.Err != nil:
+			row = "failed"
+		case ran.Manifest.NodeID != "node-0":
+			t.Errorf("%s was told without its manifest", ran.Dir)
+		}
+		got = append(got, row)
+		if filepath.Dir(ran.Dir) != n.opts.Dir {
+			t.Errorf("one was told of in %s, want under %s", ran.Dir, n.opts.Dir)
+		}
+	}
+	if want := []string{"failed", "no room", "failed", "taken", "taken"}; !slices.Equal(got, want) {
+		t.Errorf("the history holds %v, want %v", got, want)
+	}
+}
+
+// THE STATUS IS READ WHILE THE SCHEDULE RUNS, by the node's status record on a
+// goroutine of its own: under the race detector, this is what holds every field
+// to the lock.
+func TestTheStatusIsReadWhileTheScheduleRuns(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	done := make(chan struct{})
+	var reader sync.WaitGroup
+	reader.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				n.s.Status()
+			}
+		}
+	})
+	n.passes(12 * time.Hour)
+	close(done)
+	reader.Wait()
+	if len(n.taken) < 2 {
+		t.Errorf("%d backups in twelve hours, want two", len(n.taken))
+	}
+}
+
 // A SCHEDULE MISSING WHAT IT RUNS ON IS REFUSED WHEN IT IS BUILT, not found out
 // at its first backup.
 func TestAnIncompleteScheduleIsRefused(t *testing.T) {
@@ -592,6 +825,8 @@ func TestAnIncompleteScheduleIsRefused(t *testing.T) {
 	for name, spoil := range map[string]func(*Options){
 		"no service":           func(o *Options) { o.Taker = nil },
 		"no readiness":         func(o *Options) { o.Ready = nil },
+		"no history":           func(o *Options) { o.Ended = nil },
+		"no history of tests":  func(o *Options) { o.Tested = nil },
 		"no clock":             func(o *Options) { o.Now = nil },
 		"no log":               func(o *Options) { o.Log = nil },
 		"a relative directory": func(o *Options) { o.Dir = "backups/node-0" },

@@ -439,7 +439,8 @@ func museChildUsage(paths Paths) (before, after string) {
 
 // museChildBefore is the shell that prints how many lines the subagent record
 // $f held as the run began, off [Paths.MuseChildLines], nothing for one it did
-// not hold: the one lookup the collection and the live count read a child by.
+// not hold. The live count takes the same of them all at once
+// ([museChildrenNamed]).
 func museChildBefore(paths Paths) string {
 	return `sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + shellword.Quote(paths.MuseChildLines())
 }
@@ -469,13 +470,12 @@ elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 
 // musePointer is the two parts of a run's script around its harness that name
 // its records for the live count: the main thread's session.jsonl in
-// [Paths.CountRecord] once Muse writes it, with its lines as the run began
-// (mb, [museTraces]) ([Muse.liveRecord]); then, every [spawnedRecordsPoll]
-// seconds, each subagent's record in [Paths.MuseChildRecords] with its lines
-// at the launch, looked up as the collection looks them up
-// ([museChildBefore]), or none where those were not counted, as the
-// collection reads none ([Muse.threadsCount]). A watcher started before the
-// launch, stopped after it.
+// [Paths.CountRecord] once Muse writes it, with its lines as the run began (mb,
+// [museTraces]) ([Muse.liveRecord]); then, every [spawnedRecordsPoll] seconds,
+// each subagent's record in [Paths.MuseChildRecords] with its lines at the
+// launch, those the collection reads it past ([museChildBefore]), or none where
+// those were not counted, as the collection reads none ([Muse.threadsCount]). A
+// watcher started before the launch, stopped after it.
 func musePointer(paths Paths) (start, stop string) {
 	q := shellword.Quote
 	sessions, pointer := q(paths.MuseSessions()), q(paths.CountRecord())
@@ -494,8 +494,10 @@ mwp=$!
 func museChildrenNamed(paths Paths) string {
 	q := shellword.Quote
 	children := q(paths.MuseChildRecords())
-	return `musechildren() { if crplain ` + q(paths.MuseChildLines()) + `; then find "$1/subagent" -type f -name session.jsonl 2> /dev/null | LC_ALL=C sort | while IFS= read -r f; do n=$(` +
-		museChildBefore(paths) + `) || continue; printf '%s %s\n' "${n:-0}" "$f"; done; fi > ` + children + `.next && mv -f ` + children + `.next ` + children + `; }
+	lines := q(paths.MuseChildLines())
+	return `musechildren() { if crplain ` + lines + `; then ` +
+		eachWithLines(`find "$1/subagent" -type f -name session.jsonl 2> /dev/null`, lines, `printf '%s %s\n' "${n:-0}" "$f"`) +
+		`; fi > ` + children + `.next && mv -f ` + children + `.next ` + children + `; }
 `
 }
 

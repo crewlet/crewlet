@@ -126,7 +126,11 @@ const undecidedWhat = "a peer re-anchored the log past this node's rows, and thi
 	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
 	"names. Where the peer has nothing to re-anchor or has done it already, evict this node, wait until it has " +
-	"taken the snapshot, and readmit it, or stop it, move its replicated database aside and start it. "
+	"taken the snapshot, and readmit it, or stop it, " + MoveAside + " and start it. "
+
+// MoveAside is how every message says to give a stopped node's rows up. THE `-wal` GOES
+// WITH THE FILE: one left beside the new database is another database's and corrupts it.
+const MoveAside = "move its replicated database and the `-wal` file beside it aside"
 
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.

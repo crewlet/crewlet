@@ -865,3 +865,28 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
 }
+
+// AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
+func AgyScript(p Paths) string { return agyScript(sandbox.RunRequest{}, Session{}, p) }
+
+// QwenScript is the whole script of a Qwen Code run that starts session
+// ([qwenScript]).
+func QwenScript(p Paths, session string) string {
+	return qwenScript(sandbox.RunRequest{Brief: "x"}, Session{ID: session}, p, sandbox.JobStopGrace)
+}
+
+// ClaudeThreads is the parts of a Claude Code run's script that name session's
+// sub-agents for the live count: its `crthreads` ([claudeThreads]), and the
+// watcher that keeps them named ([threadsWatch]), start and stop.
+func ClaudeThreads(p Paths, session string) (define, start, stop string) {
+	start, stop = threadsWatch()
+	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}
+
+// MuseThreads is the part of a Muse Code run's script that names the subagents
+// of session, which it continues, for the live count: its `musechildren`
+// ([museChildrenNamed]), after the lines each held already ([museChildUsage]).
+func MuseThreads(p Paths, session string) string {
+	before, _ := museChildUsage(p)
+	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
+}

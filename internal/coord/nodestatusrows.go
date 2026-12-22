@@ -253,6 +253,9 @@ func (r NodeStatusRecord) ownMeta() map[string]any {
 	if reads := r.HarnessReads.meta(); reads != nil {
 		out["harness_reads"] = reads
 	}
+	if backups := r.Backups.meta(); backups != nil {
+		out["backups"] = backups
+	}
 	return out
 }
 
@@ -350,6 +353,7 @@ func decodeOwnRow(node string, raw []byte) (NodeStatusRecord, bool) {
 	}
 	r.ResumesBlocked = resumesBlockedFromMeta(meta["resumes_blocked"])
 	r.HarnessReads = harnessReadsFromMeta(meta["harness_reads"])
+	r.Backups = backupsFromMeta(meta["backups"])
 	return r, true
 }
 

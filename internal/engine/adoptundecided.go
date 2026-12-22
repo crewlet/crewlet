@@ -170,6 +170,6 @@ func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) 
 		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(need.kept),
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
 			"these records. "+why+". Decide whose rows go on. To keep the peer's, evict this node, wait until "+
-			"it has taken the snapshot, and readmit it, or stop it, move its replicated database aside and "+
+			"it has taken the snapshot, and readmit it, or stop it, "+statelog.MoveAside+" and "+
 			"start it. To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

@@ -2861,11 +2861,14 @@ func (s *stateLog) restoredFrom(ctx context.Context, running *runningLog, cp sta
 
 // observeLacking keeps [runningLog.lacksSince]: whether this node's rows, on a log that
 // came back from an older copy, lack records the trim removed since. Asked only while the
-// log is another history than the rows, and unread it stays as it was.
-func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, stats jetstream.LogStats) bool {
+// log is another history than the rows, and unread it stays as it was. at is the checkpoint
+// as it was read before stats, or a busy log's next record makes it look past the end.
+func (s *stateLog) observeLacking(ctx context.Context, running *runningLog, at statelog.Position,
+	stats jetstream.LogStats) bool {
+
 	lacks := false
 	if !running.domain.ClaimsIdentity() &&
-		(running.runner.Diverged() || running.runner.Committed().Seq > stats.LastSeq) {
+		(running.runner.Diverged() || at.Seq > stats.LastSeq) {
 		cp, _, err := statelog.CheckpointOf(ctx, s.estate(), running.spec.Name)
 		var from restoredStart
 		if err == nil && statelog.IdentityOf(cp.KeyedTo, stats.CreatedAt, true) == statelog.StreamSame {
@@ -4023,7 +4026,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// exactly to its checkpoint), a stopped one, and a broker
 			// restored between the loop's moments. One direct read a beat.
 			s.verifyCheckpoint(ctx, name, running.runner)
-			if s.observeLacking(ctx, running, stats) {
+			if s.observeLacking(ctx, running, at, stats) {
 				below = true
 			}
 			// Whether a peer's rows hold records this log lost, which refuses
