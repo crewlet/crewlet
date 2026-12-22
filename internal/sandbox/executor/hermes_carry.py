@@ -1278,7 +1278,9 @@ def platforms_off(config, effective):
     connects to no chat platform. A stated `enabled: false` wins over what the environment enables. Each is stated
     under platforms, and where the box's effective configuration has a block of a shape Hermes reads after that one
     (gateway.<name>, <name>). The names are Hermes's own and its plugins', never a list kept here, and never only those
-    a file configures, since the environment alone enables one (read in its code)."""
+    a file configures, since the environment alone enables one (read in its code).
+    The commands a run's model starts keep this scope: `hermes gateway restart` typed there is no refused command, and
+    the gateway it starts connects none either (read)."""
     from gateway.config import Platform
     from gateway.platform_registry import platform_registry
     from hermes_cli.plugins import discover_plugins
@@ -1311,10 +1313,57 @@ def platforms_off(config, effective):
     return config
 
 
-def platforms_on():
-    """The chat platforms and listeners a gateway started here would connect, by Hermes's own loader."""
+# What a Hermes needs to find its home and its programs, which switches no platform on.
+NOT_A_SWITCH = ("HERMES_HOME", "HERMES_MANAGED_DIR", "HOME", "PATH")
+
+
+def connects():
+    """The chat platforms and listeners the run's gateway would connect, by Hermes's own loader under the run's
+    settings, or none. Each is given with the settings it comes from: a file and its key, or a variable by its name and
+    where it is set, NEVER A VALUE, which may be a token."""
     from gateway.config import Platform, load_gateway_config
-    return sorted(p.value for p, c in load_gateway_config().platforms.items() if c.enabled and p != Platform.LOCAL)
+    from hermes_cli.env_loader import load_hermes_dotenv
+    os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
+    home_dir = os.environ["HERMES_HOME"]
+    load_hermes_dotenv(hermes_home=home_dir, load_external_secrets=False)
+    given = dict(os.environ)
+
+    def on(without=()):
+        os.environ.clear()
+        os.environ.update((k, v) for k, v in given.items() if k not in without)
+        return {p.value for p, c in load_gateway_config().platforms.items() if c.enabled and p != Platform.LOCAL}
+
+    def needed(name, names, gone):
+        """Those of names, the fewest, that name goes off without, gone being what it does without already."""
+        if name in on(gone | set(names)):
+            gone.update(names)
+            return []
+        if len(names) == 1:
+            return names
+        half = len(names) // 2
+        return needed(name, names[:half], gone) + needed(name, names[half:], gone)
+
+    left = sorted(on())
+    if not left:
+        return "none"
+    from pathlib import Path
+    from agent.secret_scope import load_env_file
+    layers, box_dir = box_layers()
+    env_files = [str(d / ".env") for d in (box_dir, Path(home_dir)) if d is not None]  # the one Hermes loads last first
+
+    def settings(name):
+        for file, doc in layers:
+            for path in (("platforms", name), ("gateway", "platforms", name), ("gateway", name), (name,)):
+                block = doc
+                for key in path:
+                    block = block.get(key) if isinstance(block, dict) else None
+                if isinstance(block, dict) and block.get("enabled") is not False:
+                    yield "%s in %s" % (".".join(path + (("enabled",) if "enabled" in block else ())), file)
+        for var in needed(name, sorted(set(given) - set(NOT_A_SWITCH)), set()):
+            yield "%s in %s" % (var, next((f for f in env_files if var in load_env_file(Path(f))), "the run's environment"))
+
+    said = ["%s (%s)" % (name, ", ".join(settings(name)) or "by no file or variable") for name in left]
+    return "connects " + ", ".join(said).replace("\n", " ")
 
 
 def overlay(staged_path, managed_dir, hosts):
@@ -1495,8 +1544,9 @@ CHECKOUT_INTERNALS = (
 
 # WHAT THE RUN'S CONTRACT READS OF HERMES'S OWN CODE, before and apart from checkout handing (the overlay, the guard,
 # the route and the store's carry): judged where each is read, as before, never by the gate. The overlay refuses a
-# run it cannot install; the guard's own failure is no verdict; a route or renew it cannot read starts a session of
-# the run's own; a history live cannot count through them is counted from the store's columns.
+# run it cannot install, and connects one it cannot answer for; the guard's own failure is no verdict; a route or renew
+# it cannot read starts a session of the run's own; a history live cannot count through them is counted from the
+# store's columns.
 CONTRACT_INTERNALS = (
     ("hermes_cli.managed_scope", "get_managed_dir"), ("hermes_cli.managed_scope", "load_managed_config"),
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
@@ -1940,14 +1990,13 @@ def guard(plugin, servers, skills):
             found.append("%s, so Hermes would not load the run's plugin %s: %s" % (held, plugin, verdict.error))
     if found:
         return "refused " + " | ".join(found).replace("\n", " ")
-    on = platforms_on() if os.environ.get(OWN_HOME) else []
-    return "connects " + ", ".join(on) if on else "ok"
+    return "ok"
 
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
             "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "gate": (gate, 4)}
+            "guard": (guard, 3), "connects": (connects, 0), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -1955,7 +2004,7 @@ if __name__ == "__main__":
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | "
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | connects | "
                          "gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
     sys.stdout.write("crewlet-carry %s\n" % command[0](*sys.argv[2:]))

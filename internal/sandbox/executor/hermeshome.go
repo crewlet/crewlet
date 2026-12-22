@@ -48,7 +48,8 @@ var (
 // [hermesLinkedDirs] names is linked in, and every plugin there but one of the
 // name of the runner's. `hhown` tells the carry script, which has that gateway
 // connect to no chat platform. Everywhere else that path is a link to it. A box
-// whose Hermes home moved across drops what was kept of the other store.
+// whose Hermes home moved across drops what was kept of the other store; where
+// the link cannot be followed the run is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
 	return homeInsideShell(paths.Home) + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
@@ -60,8 +61,9 @@ func hermesOwnHome(paths Paths) string {
 const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN% hhown=
 hhno() { echo "crewlet: $1, so the run does not start" >&2; exit 1; }
 hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { rm -rf "$hhr/$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
-crinhome "$hhm"
-if [ "$?" != 1 ]; then
+crinhome "$hhm"; hhin=$?
+[ "$hhin" != 2 ] || hhno "the Hermes home $hhm is a link this box cannot follow"
+if [ "$hhin" = 0 ]; then
   if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then endgw; rm -rf "$hhr" %KEPT%; fi
   mkdir -p "$hhm" || hhno "the Hermes home $hhm could not be made"
   { rm -f "$hhr" && ln -s "$hhm" "$hhr"; } || hhno "the run's Hermes home could not be linked at $hhr"

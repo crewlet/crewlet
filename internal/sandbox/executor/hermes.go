@@ -161,17 +161,16 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 }
 
 // hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
-// (end.go), whose end request stops the gateway before the client; the
-// release, refused below [hermesFloor]; the Hermes home settled
-// ([hermesOwnHome]); the plugin and skills installed ([hermesInstall]); an
-// earlier run's gateway stopped; the checkouts handed in its system prompt
-// ([hermesCheckouts]); the session settled and the overlay installed
-// ([hermesSessionGate]); the store holding it and the seat's other sessions
-// alone ([hermesSearched]); the run refused where the guard says
-// ([hermesGuard]); the session recorded; the client under the end protocol
-// ([launchHarness]), again after a discard Hermes asks for ([hermesDiscard]);
-// the gateway stopped, the checkouts' copies removed and their skips said; the
-// session indexed, its record and the round cap's line added; it is packed ([hermesFinish]).
+// (end.go), whose request stops the gateway first; the release, refused below
+// [hermesFloor]; the Hermes home settled ([hermesOwnHome]); the plugin and
+// skills installed ([hermesInstall]); an earlier gateway stopped; the checkouts
+// handed ([hermesCheckouts]); the session settled, the overlay installed
+// ([hermesSessionGate]); the store left to it and the seat's others
+// ([hermesSearched]); the run refused where the guard or its own gateway says
+// ([hermesGuard], [hermesQuiet]); the session recorded; the client
+// ([launchHarness]), again after a discard ([hermesDiscard]); the gateway
+// stopped, the checkouts' copies removed, their skips said; the session
+// indexed, its record and cap line added; it is packed ([hermesFinish]).
 func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times hermesTimes) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -208,7 +207,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesSearched(paths, req.Searched))
-	b.WriteString(hermesGuard(req))
+	b.WriteString(hermesGuard(req) + hermesQuiet)
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$v" > %s`,
 		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))

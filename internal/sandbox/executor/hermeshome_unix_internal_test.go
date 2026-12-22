@@ -215,6 +215,53 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 	}
 }
 
+// A HERMES HOME THE BOX CANNOT FOLLOW JUST NOW COSTS IT NOTHING IT KEEPS, as
+// where the disk it lies on is not mounted: the launch is refused naming the
+// link before the box's own home, a gateway's file there or the index of its
+// sessions is touched, and the next one, the link's target back, finds the
+// session it kept.
+//
+// Mutation: take a link that cannot be followed for a home in the box, whose
+// own home goes before the refusal.
+func TestABoxsOwnHermesHomeOutlivesALinkThatLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "the person's\n"})
+			settled(t, sh.argv, paths)
+			kept := map[string]string{paths.HermesStateDB(): "the box's store", paths.HermesGatewayPID(): "{}",
+				paths.HermesSessions(): "a session\n", paths.HermesSearchedHeld(): "what it holds\n"}
+			for at, body := range kept {
+				putAt(t, at, body)
+			}
+			keeps := func(when string) {
+				t.Helper()
+				for at, body := range kept {
+					if got := readAt(at); got != body {
+						t.Errorf("%s %s reads %q, want %q", when, at, got, body)
+					}
+				}
+			}
+			if err := os.Rename(person, person+".away"); err != nil {
+				t.Fatal(err)
+			}
+			if _, said, err := settleHermesHome(t, sh.argv, paths); err == nil ||
+				!strings.Contains(said, paths.HermesHome()+" is a link this box cannot follow, so the run does not start") {
+				t.Errorf("the launch answered %v, saying %q; want it refused naming the link", err, said)
+			}
+			keeps("after the refusal")
+			if err := os.Rename(person+".away", person); err != nil {
+				t.Fatal(err)
+			}
+			if home, _ := settled(t, sh.argv, paths); home != paths.HermesRunHome() {
+				t.Errorf("the next run runs in %q, want the box's own home", home)
+			}
+			keeps("with the link's target back")
+		})
+	}
+}
+
 // HERMES'S OWN PROGRAMS ARE LINKED WHERE THE LINKED HOME HOLDS THEM, so a run's
 // start prepares none again, and not where it holds none, with what a memory
 // provider, a local model and the like keep there alike; its `installs` not
@@ -342,27 +389,101 @@ func TestALinkedHermesHomeThatTakesNoDirectoryRefusesTheRun(t *testing.T) {
 	}
 }
 
-// A RUN WHOSE OWN GATEWAY WOULD CONNECT A CHAT PLATFORM ALL THE SAME IS REFUSED,
-// naming it: here with a managed scope that states none off, as on a release
-// that read the statement no more. In a home in the box it is no reason.
-//
-// Mutation: drop the guard's own look, and the run starts.
-func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
-	t.Parallel()
+// ownGatewayAsked runs script, a part of a run's, against the stand-in Hermes
+// whose modules moved replaces, with a Hermes home holding files, one of the
+// run's own where own; and answers what it said and how it ended.
+func ownGatewayAsked(t *testing.T, own bool, files, moved map[string]string, env []string, script func(Paths) string) (string, error) {
+	t.Helper()
 	sh := boxShellsHere(t)[0]
 	bin, paths := hermesLauncherStandIn(t), Paths{Home: t.TempDir()}
+	for rel, body := range moved {
+		putAt(t, filepath.Join(bin, "py", rel), body)
+	}
 	putAt(t, paths.HermesCarry(), string(hermesCarryScript))
-	putAt(t, paths.HermesHome()+"/config.yaml", `{"platforms": {"telegram": {"enabled": true}}}`)
-	putAt(t, paths.HermesOverlay(), `{"plugins": {"enabled": ["`+hermesPluginName+`"]}}`)
-	for own, refused := range map[string]bool{"yes": true, "": false} {
-		script := "hhown=" + own + "\n" + hermesCarryRun(paths) + hermesGuard(sandbox.RunRequest{})
-		cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the script under test
-		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
-		out, err := cmd.CombinedOutput()
-		if got := err != nil && strings.Contains(string(out), "would connect to the chat platforms telegram"); got != refused {
-			t.Errorf("in a home of its own %q the launch answered %v, saying %q; want it refused: %v", own, err, out, refused)
-		}
+	for rel, body := range files {
+		putAt(t, filepath.Join(paths.HermesHome(), rel), body)
+	}
+	hhown := map[bool]string{true: "yes"}[own]
+	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", //nolint:gosec // the script under test
+		"hhown="+hhown+"\n"+hermesCarryRun(paths)+script(paths))...)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
+	return strings.ReplaceAll(string(out), paths.HermesHome(), "<home>"), err
+}
+
+// A RUN WHOSE OWN GATEWAY WOULD CONNECT A CHAT PLATFORM ALL THE SAME IS REFUSED,
+// naming it and each setting it comes from, a file's key or a variable's name
+// and place, never a value: here with a managed scope that states none off, as
+// on a release that read the statement no more. In a home in the box it is no
+// reason.
+//
+// Mutations, each red: drop the look; name no setting; give a block's or a
+// variable's value; name every variable of the environment.
+func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		files map[string]string
+		env   []string
+		said  string
+	}{
+		"a file's key": {files: map[string]string{"config.yaml": `{"platforms": {"telegram": {"enabled": true, "token": "s3cret"}}}`},
+			said: "telegram (platforms.telegram.enabled in <home>/config.yaml)"},
+		"a variable in .env": {files: map[string]string{"config.yaml": `{}`, ".env": "TELEGRAM_BOT_TOKEN=s3cret\n"},
+			said: "telegram (TELEGRAM_BOT_TOKEN in <home>/.env)"},
+		"a variable of the run": {files: map[string]string{"config.yaml": `{}`}, env: []string{"SLACK_BOT_TOKEN=s3cret"},
+			said: "slack (SLACK_BOT_TOKEN in the run's environment)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, own := range []bool{true, false} {
+				out, err := ownGatewayAsked(t, own, tc.files, nil, tc.env, func(Paths) string { return hermesQuiet })
+				if !own {
+					if err != nil || out != "" {
+						t.Errorf("in a home in the box the launch answered %v, saying %q; want it to go on", err, out)
+					}
+					continue
+				}
+				if err == nil || !strings.Contains(out, "would connect to the chat platforms "+tc.said+", and") || strings.Contains(out, "s3cret") {
+					t.Errorf("the launch answered %v, saying %q; want it refused naming %s and no value", err, out, tc.said)
+				}
+			}
+		})
+	}
+}
+
+// NO ANSWER ABOUT THE CHAT PLATFORMS REFUSES A RUN WITH A GATEWAY OF ITS OWN,
+// whether Hermes's names cannot be read where the overlay states each off, or
+// its own loader fails where the launch asks what is left. A home in the box is
+// asked neither.
+//
+// Mutations, each red: let the overlay go on without the names; take no answer
+// for none.
+func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		moved, says string
+		script      func(Paths) string
+	}{
+		"the names": {moved: "gateway/platform_registry.py", says: "the Hermes overlay of the run could not be installed",
+			script: func(p Paths) string { return hermesInstallOverlay(p, p.HermesOverlay(), nil, nil) }},
+		"what is left": {moved: "gateway/config.py", says: "did not say which chat platforms",
+			script: func(Paths) string { return hermesQuiet }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, own := range []bool{true, false} {
+				out, err := ownGatewayAsked(t, own, map[string]string{"config.yaml": `{}`}, map[string]string{tc.moved: "raise RuntimeError('moved')\n"}, nil,
+					func(p Paths) string {
+						putAt(t, p.HermesOverlay(), `{"plugins": {"enabled": ["`+hermesPluginName+`"]}}`)
+						return tc.script(p)
+					})
+				if refused := err != nil && strings.Contains(out, tc.says); refused != own || (!own && err != nil) {
+					t.Errorf("in a home of its own %v the launch answered %v, saying %q; want it refused: %v", own, err, out, own)
+				}
+			}
+		})
 	}
 }
 
