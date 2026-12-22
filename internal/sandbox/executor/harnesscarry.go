@@ -2021,7 +2021,9 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	held := keptBehind(read.unread, rec.Base)
 	for _, p := range held.named() {
-		take.LeftOut.Add(p, executorkeep.LeftUnlisted)
+		// NOT UNLISTED, which holds no removal: what the turn took out of a note
+		// may lie behind the link alone, and the next launch replaces the link.
+		take.LeftOut.Add(p, executorkeep.LeftUntaken)
 	}
 	launched := maps.Clone(rec.Delivered)
 	if launched == nil {

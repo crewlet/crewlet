@@ -542,8 +542,10 @@ const (
 
 	// LeftUntaken is a memory directory no read took anything of: the take
 	// failed or ran out of its time, what to scrub it of was not known, or the
-	// box or its record of its launch was gone. What the run changed there is
-	// not known, and the stored copy stands.
+	// box or its record of its launch was gone. So is what the seat held at a
+	// link the run made below a memory directory, or the skill it lies in, which
+	// no take follows. What the run changed there is not known, and the stored
+	// copy stands.
 	LeftUntaken LeftOutReason = "untaken"
 )
 
@@ -567,7 +569,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftUnapplied:      true,
 	LeftReadersUnknown: true,
 	LeftStillRunning:   true,
-	LeftUntaken:        true, // no take: a file it changed may lie there
+	LeftUntaken:        true, // not read: a file it changed may lie there
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves

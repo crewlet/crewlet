@@ -666,15 +666,15 @@ func (s linkedStore) below(paths Paths) (belowStore, *sandbox.HarnessMemory, boo
 }
 
 // A LINK BELOW A MEMORY DIRECTORY DELETES NOTHING BEHIND IT AND IS NEVER
-// ENTERED: over every store that carries directories, a take keeps what the seat
-// holds behind it as it was, a skill whole where any part of it is, and still
-// takes the rest: a file changed beside it, a directory deleted. A file made a
-// link is kept too. The next launch restores each in a place of its own and
-// writes nothing through the link.
+// ENTERED, over every store that carries directories: a take keeps what the seat
+// holds behind it, a skill whole where any part of it is, and takes the rest but
+// its removals, their text maybe behind the link. They land again the next turn,
+// the link replaced or, in a scope no clear empties, still standing.
 //
 // Mutations, each red: judge what is behind a link as deleted; keep every file
 // of the scope; take the rest of a skill half of which is; let a clear keep a
-// link as a file the harness seeded.
+// link as a file the harness seeded; name what is behind one unlisted, or a
+// link that hides nothing the launch restored.
 func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 	t.Parallel()
 	skills, notes := 0, 0
@@ -722,13 +722,13 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 					want, left := map[string]bool{scope + b.old: true}, map[string]executorkeep.LeftOutReason{}
 					switch {
 					case at == b.beside && skill:
-						want[scope+b.top], left[scope+path.Dir(at)] = false, executorkeep.LeftUnlisted
+						want[scope+b.top], left[scope+path.Dir(at)] = false, executorkeep.LeftUntaken
 					case at == b.beside:
 						want[scope+b.top], left[scope+at] = false, executorkeep.LeftBadPath
 					case skill:
-						want[scope+b.beside], left[scope+b.sub] = false, executorkeep.LeftUnlisted
+						want[scope+b.beside], left[scope+b.sub] = false, executorkeep.LeftUntaken
 					default:
-						want[scope+b.beside], left[scope+at] = false, executorkeep.LeftUnlisted
+						want[scope+b.beside], left[scope+at] = false, executorkeep.LeftUntaken
 						if at == b.deeper {
 							want[scope+b.top] = false
 						}
@@ -740,6 +740,9 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 					if !maps.Equal(got, want) || !maps.Equal(leftByPath(take), left) {
 						t.Errorf("the take changes %v (true for removed) and leaves out %v, want %v and %v", got,
 							leftByPath(take), want, left)
+					}
+					if !take.LeftOut.HoldRemovals() {
+						t.Error("the turn's removals land, though what it removed may lie behind the link alone")
 					}
 
 					launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
@@ -760,6 +763,17 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 					}
 					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
 						t.Errorf("a take after the next launch changes %v (%v), want nothing", keysOf(changesByPath(take)), err)
+					}
+					if err := os.RemoveAll(filepath.Join(dir, path.Dir(b.old))); err != nil {
+						t.Fatal(err)
+					}
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
+						t.Fatal(err)
+					}
+					if c, ok := changesByPath(take)[scope+b.old]; !ok || !c.Removed() || len(take.Changes) != 1 ||
+						take.LeftOut.HoldRemovals() {
+						t.Errorf("what the next turn removes is taken as %v and held: %v, want its removal alone, to land",
+							keysOf(changesByPath(take)), take.LeftOut.HoldRemovals())
 					}
 				})
 			}

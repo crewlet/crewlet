@@ -312,10 +312,11 @@ func TestEveryReadOfABoxAppliesUnderOneOperation(t *testing.T) {
 
 // A TAKE THAT IS NOT THE JOB'S FINAL ONE YIELDS TO IT: its apply names the
 // operation the final take applies under, and where that had landed the job
-// reads as taken by it. The final take yields to nothing.
+// reads as taken by it. The final take yields to nothing, a place it left
+// untaken or not: the take's state says which it is, never why a file was left.
 //
 // Mutations, each red: name no operation to yield to; read a yielded apply as
-// the take's own.
+// the take's own; let a place named untaken decide instead of the state.
 func TestATakeThatIsNotFinalYieldsToTheFinalOne(t *testing.T) {
 	t.Parallel()
 	for state, want := range map[executorkeep.TakeState]executorkeep.TakeState{
@@ -325,6 +326,7 @@ func TestATakeThatIsNotFinalYieldsToTheFinalOne(t *testing.T) {
 		w := writesOver(log, &harnessSeals{}, true)
 		c := capturedOf(1, 10)
 		c.Launch, c.MintedAt = "launch-1", time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+		c.LeftOut.Add("memory/behind", executorkeep.LeftUntaken)
 		w.ApplyMemory(t.Context(), c)
 		c.State = state
 		if _, as := w.ApplyMemory(t.Context(), c); as != want {
