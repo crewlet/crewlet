@@ -301,12 +301,12 @@ func TestAMessageStartsBesideARunThatNoLongerHoldsItsWork(t *testing.T) {
 // WHAT A PARKED RUN WAITS FOR IS HANDED TO NO OTHER RUN, though one still working
 // is about the same conversation, listed before the parked one or after it: taken
 // there, the question would never be answered. A colleague the question was not
-// put to answers nothing: their word joins the run still working, and waits for
-// one that waits on another run.
+// put to answers nothing: their word joins the run still working, and so does
+// what is written where a run waits on another, which no message answers.
 //
 // Mutation: ask the runs in their order, ask only the first one parked, take any
-// message in the conversation as the answer, or hand what a run waiting on
-// another is written to a run that works, and a case goes red.
+// message in the conversation as the answer, or keep what is written to a run
+// waiting on another from one that works, and a case goes red.
 func TestWhatAParkedRunWaitsForIsHandedToNoOther(t *testing.T) {
 	t.Parallel()
 	question := sandboxtest.Question("staging or production?", sandbox.AskToRequester)
@@ -348,7 +348,7 @@ func TestWhatAParkedRunWaitsForIsHandedToNoOther(t *testing.T) {
 		"mail for a run waiting on another": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C1")
 			r.park(t, "run-2", wait)
-		}, "ceo", "", []string{"run-1", "run-2"}},
+		}, "ceo", "run-1", []string{"run-2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

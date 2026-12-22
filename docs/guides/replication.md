@@ -961,7 +961,7 @@ keeps:
 
 | Step | What happens |
 |---|---|
-| **What the broker can grant** | Read from the broker itself. An embedded broker's limit is `stream.store_max_bytes` where set, otherwise three quarters of the free space on the volume holding `stream.store_dir`, counting what its own streams already hold there; an external one's is the NATS account's JetStream limit. What counts against it is the ceilings already granted, not the bytes stored. |
+| **What the broker can grant** | Read from the broker itself. An embedded broker's limit is `stream.store_max_bytes` where set, otherwise three quarters of the free space on the volume holding `stream.store_dir`, counting what its own streams and [this node's own backups](backup.md#every-data-node-backs-itself-up) already hold there; an external one's is the NATS account's JetStream limit. What counts against it is the ceilings already granted, not the bytes stored. |
 | **The logs' share** | Five eighths of that, with the ceilings the logs' own streams already hold counted as theirs, so a restart divides the same share the first boot did. Where the broker states no limit, three quarters of the stream volume's free space stands in for it (the cap a NATS server running its defaults gives itself, which the engine cannot read; the whole free space overstated it by a third). The share is then five eighths of that stand-in less what the broker has already reserved for other streams (the `nats` object bucket's reservation, say), and nothing is added for the logs: a reservation never spends free space, so that figure already contains what the logs hold. Where the broker's budget cannot be read at all, the share is five eighths of the same three quarters. The other three eighths are for everything that reserves nothing: every mailbox, every coordination bucket and the snapshot a joining node reads. Five eighths because a re-embedding of the reference company's fifth-year corpus has to fit the vector changelog beside the other eleven logs' asks on a 64 GiB volume with nothing else reserved, which half did not once the code log was registered; and no more than two thirds, which would leave the mailboxes and coordination less than the `nats` bucket's quarter. |
 | **Each log's ask** | Its Tier A field when you set one. Unset: the mutation log asks for a quarter of the stream volume's free space (4..64 GiB). The knowledge base's log asks for a quarter of the mutation log's ceiling (the one you set, or the one it derived) because both hold a trailing window of records and the knowledge base's grows at about a quarter of the
 rate (1..16 GiB from a volume alone); the artifacts log (`stream.artifacts_log_max_bytes`, 1..256 GiB) for the same quarter, for the same reason: a publish is a human-scale event whose records are a version's manifest, not its bytes, which the object store keeps; the artifact datastore's
@@ -1021,7 +1021,8 @@ CREWLET_PAGES_LOG needed 1073741824 bytes and the broker had 536870912 bytes
 left to reserve (… of its …-byte limit already reserved), and that limit is
 stream.store_max_bytes where you set one, and otherwise three quarters of the
 free space on the volume holding stream.store_dir (/var/lib/crewlet/stream),
-counting what the broker's streams already hold there.
+counting what the broker's streams and this node's own backups already hold
+there.
 stream.pages_log_max_bytes is unset, so the ceiling was derived and scaled
 into what the state logs that already exist leave of their share of the
 broker, and it goes no lower than 1073741824 bytes. Give the broker more room;

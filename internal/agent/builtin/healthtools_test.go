@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -484,6 +485,100 @@ func TestTheHealthToolsReportOnlyTheTablesVerdicts(t *testing.T) {
 	}
 	if repos.reads != 0 {
 		t.Errorf("a person's answer made %d grant reads; a person reads every repository", repos.reads)
+	}
+}
+
+// nodeRecords are the fleet's status records as fleet_health reads them, or err.
+type nodeRecords struct {
+	records []coord.NodeStatusRecord
+	err     error
+}
+
+func (r nodeRecords) NodeStatusRecords(_ context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
+	if read != (coord.NodeStatusRead{Machine: true}) {
+		return nil, fmt.Errorf("asked for %+v, want the machines alone", read)
+	}
+	return r.records, r.err
+}
+
+// FLEET_HEALTH SAYS WHAT EACH NODE'S MACHINE IS DOING: in a listing what is used
+// of what it has, and for the one node a call names everything it measured, a
+// figure it did not measure absent. A node whose record is an earlier
+// incarnation's, or that has none, is not saying; and records that cannot be
+// read cost the rows their machines alone.
+//
+// Mutation: hand the whole reading back in a listing, count a record at any
+// epoch, or fail the call with the records, and a case goes red.
+func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
+	t.Parallel()
+	backend := heldBackend()
+	for _, id := range []string{"node-a", "node-b", "node-c"} {
+		node(t, backend, id, nil, &coord.NodeStatus{})
+	}
+	present, err := backend.ListLive(t.Context(), coord.ClassNode)
+	if err != nil || len(present) != 3 {
+		t.Fatalf("premise: the fleet's presence reads %+v, %v; want three nodes", present, err)
+	}
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	reading := &machine.Reading{At: at,
+		CPU: &machine.CPU{Cores: 8, Used: new(6.5), IOWait: new(0.25), Steal: new(0.0),
+			LoadAverage: &[3]float64{9, 8, 7}},
+		Memory: &machine.Memory{Total: 100, Used: 60, Available: 40, SwapTotal: new(int64(0)), SwapUsed: new(int64(0))},
+		Volumes: []machine.Volume{{Mount: "/", Holds: []machine.Holding{machine.HoldsStore}, Total: 10, Used: 4, Free: 5,
+			Read: new(int64(1)), Written: new(int64(2))}},
+		Network: &machine.Network{In: 3, Out: 4},
+		Crewlet: &machine.Crewlet{Engine: machine.Share{Cores: new(0.5), Memory: new(int64(20))}},
+		System:  machine.System{OS: "Debian GNU/Linux 12", Arch: "arm64"},
+	}
+	epoch := present[0].Epoch
+	_, chart := healthChart(t)
+	ask := func(records builtin.StatusRecords, args map[string]any) map[string]any {
+		t.Helper()
+		deps := healthFleet(backend, chart)
+		deps.Records = records
+		answer := healthAnswer(t, callTool(asAdmin(), t, healthTools(deps, chart)[builtin.FleetHealthTool], args))
+		out := map[string]any{}
+		for _, n := range answer["nodes"].([]any) {
+			row := n.(map[string]any)
+			if m, says := row["machine"]; says {
+				raw, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out[row["id"].(string)] = string(raw)
+			} else {
+				out[row["id"].(string)] = "not saying"
+			}
+		}
+		return out
+	}
+	records := nodeRecords{records: []coord.NodeStatusRecord{{Node: "node-a", Epoch: epoch, Machine: reading},
+		{Node: "node-b", Epoch: epoch - 1, Machine: reading}}}
+
+	listed := `{"at":"2026-03-04T05:06:07Z","cpu":{"cores":8,"limited":false,"used":6.5},` +
+		`"memory":{"available_bytes":40,"limited":false,"total_bytes":100,"used_bytes":60},` +
+		`"volumes":[{"free_bytes":5,"holds":["store"],"mount":"/","total_bytes":10,"used_bytes":4}]}`
+	if got, want := ask(records, nil), map[string]any{"node-a": listed, "node-b": "not saying",
+		"node-c": "not saying"}; !maps.Equal(got, want) {
+		t.Errorf("a listing says %v,\nwant %v", got, want)
+	}
+	whole := `{"at":"2026-03-04T05:06:07Z","cpu":{"cores":8,"iowait":0.25,"limited":false,"load_average":[9,8,7],` +
+		`"steal":0,"used":6.5},"crewlet":{"engine":{"cores":0.5,"memory_bytes":20}},` +
+		`"memory":{"available_bytes":40,"limited":false,"swap_total_bytes":0,` +
+		`"swap_used_bytes":0,"total_bytes":100,"used_bytes":60},` +
+		`"network":{"in_bytes_per_second":3,"out_bytes_per_second":4},` +
+		`"system":{"arch":"arm64","os":"Debian GNU/Linux 12"},` +
+		`"volumes":[{"free_bytes":5,"holds":["store"],"mount":"/","read_bytes_per_second":1,"total_bytes":10,` +
+		`"used_bytes":4,"written_bytes_per_second":2}]}`
+	if got, want := ask(records, map[string]any{"node": "node-a"}), map[string]any{"node-a": whole}; !maps.Equal(got, want) {
+		t.Errorf("the one node named says %v,\nwant %v", got, want)
+	}
+	unread := map[string]any{"node-a": "not saying", "node-b": "not saying", "node-c": "not saying"}
+	if got := ask(nodeRecords{err: errors.New("the store did not answer")}, nil); !maps.Equal(got, unread) {
+		t.Errorf("with the records unread the listing says %v, want every node, none saying", got)
+	}
+	if reading.CPU.IOWait == nil || reading.Volumes[0].Read == nil {
+		t.Error("a listing cut the record it read")
 	}
 }
 

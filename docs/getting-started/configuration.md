@@ -662,7 +662,8 @@ stream:
                                     #   cannot back it. UNSET, the broker sizes
                                     #   itself: three quarters of that volume's
                                     #   free space when its JetStream came up,
-                                    #   plus what it already occupies there,
+                                    #   plus what it and this node's own backups
+                                    #   already occupy there,
                                     #   which is what a single-engine host should
                                     #   have. MEASURED ONCE, AT BOOT, on either
                                     #   path — a disk that later grows or shrinks
@@ -1393,15 +1394,17 @@ store:
                                     #   recently used first; at least 1 GiB when
                                     #   set. UNSET is derived at every boot from
                                     #   the ROOM the cache can use: the volume's
-                                    #   free space PLUS what the cache already
-                                    #   holds (so a warm restart derives what
-                                    #   its first boot did), LESS what a broker
+                                    #   free space PLUS what the cache and this
+                                    #   node's own backups already hold (so a
+                                    #   warm restart derives what its first
+                                    #   boot did), LESS what a broker
                                     #   storing its streams on that volume may
                                     #   still write under its limit, the
                                     #   request spools' allowance and the
                                     #   facts' patch spools. Half of that
                                     #   where the volume also holds the store,
-                                    #   its snapshots or the broker's streams,
+                                    #   its snapshots, its backups or the
+                                    #   broker's streams,
                                     #   seven eighths of a volume of its own;
                                     #   never more, no floor, no ceiling, and
                                     #   a volume leaving NO room refuses
@@ -1606,16 +1609,26 @@ logging:
     max_backups: 5      # kept as <path>.1 (newest) … <path>.5.
                         #   0 keeps none — one file, and no history (default 5)
 
+backup:                   # optional: this node's own backups, on with no setup
+                          #   where it holds data. See the Backups guide
+  enabled: true           # unset = true; false leaves them to a person, whom
+                          #   retention.backup_owner names
+  dir: ""                 # where they go, as <dir>/<node id>/<time>; empty is
+                          #   backups/ beside store.path, and a relative path
+                          #   is from there too. Another disk survives this one
+  interval: 6h            # how old the newest may be before another (30m..360h);
+                          #   unset = 6h, or half of backup_max_age if shorter
+  keep_last: 2            # how many of the newest are kept (0 = 2, at most 100)
+  keep_daily: 3           # of how many days (UTC) the last one is kept as well;
+                          #   unset = 3, 0 keeps none, at most 366
+
 retention:
-  backup_owner: platform-oncall   # who owns this deployment's backups: a
-                                  #   person, a team, a scheduler's name. Free
-                                  #   text, read by a human at the moment an
-                                  #   alarm names it. `crewlet validate` warns
-                                  #   when it is unset, and every start logs
-                                  #   it — a company that never backs up never
-                                  #   trims, so "who is responsible for this"
-                                  #   has a real answer on every deployment
-                                  #   that intends to keep working
+  backup_owner: platform-oncall   # who answers for the backups where a person
+                                  #   owes them: backup.enabled is false, or
+                                  #   backup_floor is operator. Free text: a
+                                  #   person, a team, a scheduler's name.
+                                  #   Unset there, `crewlet validate` warns and
+                                  #   every start logs it
 
 dictation:                # optional: voice dictation, on with no setup. See
                           #   the Voice Dictation guide

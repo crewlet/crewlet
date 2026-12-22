@@ -52,10 +52,10 @@ type BackupPoint struct {
 	// blocked trim can go and find it.
 	Dir string `json:"dir,omitempty"`
 
-	// Verified reports whether the taker checked the copy it wrote. The trim
-	// does not count an UNVERIFIED point: deleting the log's only copy of a
-	// record against a backup nobody opened is the failure this term exists
-	// to prevent.
+	// Verified reports whether the taker checked the copy it wrote, and no test
+	// restore of it has failed since. The trim does not count an UNVERIFIED point:
+	// deleting the log's only copy of a record against a backup nobody opened is
+	// the failure this term exists to prevent.
 	Verified bool `json:"verified"`
 
 	// Bytes is the artefact's size as the taker measured it, every database

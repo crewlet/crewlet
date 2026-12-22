@@ -920,7 +920,7 @@ describe("checking the draft", () => {
       from: "",
       to: "",
       message: `${seat}'s intake runs on providers.llm.default, the model its executor runs on`,
-      class: "models.shared_triage",
+      class: "models.shared_intake",
       person: "The intake runs on the same model as the agent's own work.",
     });
     const advise = (answer: Record<string, unknown>) =>

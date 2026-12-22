@@ -24,8 +24,9 @@ import (
 
 // A meet's message reaching a run: the node holding the recipient seat decides
 // each meet_message wake, first match, and every answer but "undecided"
-// settles the delivery. A member's message never waits on the inbox, aside or
-// parked; the engine's own word does, for a run whose record is full ([meetWaits]).
+// settles the delivery. A message waits, for its run's next job, only where nobody
+// can be told the run missed it ([meetWaits]): the engine's own, and a member's
+// in a meet that is over.
 // docs/concepts/event-system.md, "A meet's message reaches a run", has the
 // order and why.
 
@@ -48,8 +49,10 @@ const (
 	// meetHeardBy: a run of the seat listening in the meet heard it (rules 2
 	// and 3), held or parked; its delivery is settled under that run.
 	meetHeardBy
-	// meetWaits: the engine's own word to a run whose record has no room for it.
-	// It has no writer to be told so, so it waits for the run's next job.
+	// meetWaits: a run in the meet cannot take it now, and nobody could be told
+	// so: the engine's own word has no writer, and the writer of a member's last
+	// message is told nothing in a meet that is over. It waits for the run's
+	// next job.
 	meetWaits
 	// meetUntold: a message its run had no room for, whose writer could not be
 	// told: the meet's record did not answer ([errMeetSilent]).
@@ -156,11 +159,12 @@ func meetRunIsParticipant(m meet.Meet, run sandbox.PendingRun) bool {
 // that run"). A run in m between its steps on its own calls takes it once it
 // works, so it is undecided; any other run of s in m or on its work that
 // reads no note now leaves the seat busy on the work, since a turn of its own
-// beside that run would duplicate it. ok false is no run of s there.
-func meetRuleNote(m meet.Meet, s meetSeat) (meetVerdict, bool) {
+// beside that run would duplicate it. The engine's word (from empty) leaves no
+// seat: it waits for that run ([meetWaits]). ok false is no run of s there.
+func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 	live := slices.DeleteFunc(slices.Clone(s.runs), func(run sandbox.PendingRun) bool { return run.Ending != nil })
 	if _, turn, _ := meet.ParseKey(s.key); turn != "" {
-		return meetRunNote(m, s, live), true
+		return meetRunNote(m, s, from, live), true
 	}
 	live = slices.DeleteFunc(live, func(run sandbox.PendingRun) bool { return meetRunIsParticipant(m, run) })
 	for _, run := range live {
@@ -169,7 +173,7 @@ func meetRuleNote(m meet.Meet, s meetSeat) (meetVerdict, bool) {
 		}
 	}
 	if !m.Open() {
-		return meetVerdict{}, false
+		return meetLastNote(m, s, from, live)
 	}
 	for _, run := range live {
 		if onMeetWork(run, m) && s.takes(run) {
@@ -180,20 +184,50 @@ func meetRuleNote(m meet.Meet, s meetSeat) (meetVerdict, bool) {
 		switch in := runInMeet(run, m, s.key); {
 		case in && run.WaitsOnOwnCalls():
 			return meetVerdict{act: meetUndecided}, true
-		case in || onMeetWork(run, m):
+		case in && from == "" && goesOn(run):
+			return meetVerdict{act: meetWaits, run: run}, true
+		case from != "" && (in || onMeetWork(run, m)):
 			return meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, true
 		}
 	}
 	return meetVerdict{}, false
 }
 
+// meetLastNote is rule 4 in a meet that is over, for the seat's own place: a note
+// into its run there, or waiting for that run's next job. A member's message was
+// written before the close, which may have come first and taken the meet off the
+// run's row, so its run is the one the meet's record names too. ok false is no run
+// of s to tell.
+func meetLastNote(m meet.Meet, s meetSeat, from string, live []sandbox.PendingRun) (meetVerdict, bool) {
+	p, _ := m.Participant(s.key)
+	for _, run := range live {
+		switch {
+		case !runInMeet(run, m, s.key) && (from == "" || run.TurnID != p.TurnID):
+		case s.takes(run):
+			return meetVerdict{act: meetNote, run: run}, true
+		case goesOn(run):
+			return meetVerdict{act: meetWaits, run: run}, true
+		}
+	}
+	return meetVerdict{}, false
+}
+
+// goesOn reports whether run comes to a next job, or its end, without a person:
+// what waits for it waits aside under its key, which it holds meanwhile
+// ([sandbox.MeetWordKey]). One left to a person holds none, for days perhaps, and
+// is told that the meet is over by its next call there.
+func goesOn(run sandbox.PendingRun) bool {
+	return slices.Contains(sandbox.Holding, run.Status) || run.EngineAnswers()
+}
+
 // meetRunNote is rule 4 for a run participant, whose own run alone takes its
 // messages, live among live: a note into it (joining its row to m where the
 // call could not), undecided between its steps on its own calls, else it
 // leaves busy, or ended where its run is gone. It never reaches rule 5: a run
-// of the caller's seat is never started. A closed meet tells a run gone or
-// not holding it nothing.
-func meetRunNote(m meet.Meet, s meetSeat, live []sandbox.PendingRun) meetVerdict {
+// of the caller's seat is never started. In a closed meet, and for the engine's
+// word, nobody leaves: it is a note, waits for the run ([meetWaits]), or is
+// nobody's; a close says nothing to a run that never held the meet.
+func meetRunNote(m meet.Meet, s meetSeat, from string, live []sandbox.PendingRun) meetVerdict {
 	i := slices.IndexFunc(live, func(run sandbox.PendingRun) bool { return runInMeet(run, m, s.key) })
 	if i < 0 {
 		if !m.Open() {
@@ -204,12 +238,16 @@ func meetRunNote(m meet.Meet, s meetSeat, live []sandbox.PendingRun) meetVerdict
 	run := live[i]
 	holds := slices.Contains(run.Meets, m.ID)
 	switch {
-	case s.takes(run) && (holds || m.Open()):
-		return meetVerdict{act: meetNote, run: run, joins: !holds}
-	case !m.Open():
+	case !m.Open() && from == "" && !holds:
 		return meetVerdict{act: meetStale}
-	case run.WaitsOnOwnCalls():
+	case s.takes(run):
+		return meetVerdict{act: meetNote, run: run, joins: !holds && m.Open()}
+	case m.Open() && run.WaitsOnOwnCalls():
 		return meetVerdict{act: meetUndecided}
+	case (from == "" || !m.Open()) && goesOn(run):
+		return meetVerdict{act: meetWaits, run: run}
+	case from == "" || !m.Open():
+		return meetVerdict{act: meetStale}
 	}
 	return meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}
 }
@@ -231,7 +269,7 @@ func decideMeet(m meet.Meet, s meetSeat, from string, start func() meetVerdict) 
 			return v
 		}
 	}
-	if v, ok := meetRuleNote(m, s); ok {
+	if v, ok := meetRuleNote(m, s, from); ok {
 		return v
 	}
 	if !m.Open() || from == "" {
@@ -352,19 +390,20 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 // FAILURE, never deferred: a deferral stops the seat's inbox for one message,
 // while this comes back behind the waiting mail, spaced out, over about ten
 // minutes ([queue.NakNode]). That budget is its bound: the queue then keeps the
-// message with the seat's unhandled deliveries and says so, naming the meet
-// ([queue.LogDeadLettered]), and a writer who waits in the meet was told at the
-// wait's own bound who has not answered. Read off the inbox a seat at its cap
-// holds, it spends none of it and stops nothing: it is read again until the
-// inbox flows.
+// message with the seat's unhandled deliveries and says so
+// ([queue.LogDeadLettered]), each delivery's own line (`handler_failed`) naming the
+// meet, and a writer who waits in the meet was told at the wait's own bound who
+// has not answered. Read off the inbox a seat at its cap holds, it spends none of
+// it and stops nothing: it is read again until the inbox flows.
 var errMeetSilent = errors.New("engine: the meet's record did not answer")
 
-// meetWordAside sets the engine's word to run aside until run's next job opens or
-// it leaves the seat ([sandbox.RunKey]). An inbox that keeps no more aside is
-// held, as for any other mail; a run that left meanwhile, which nothing would
-// readmit it for, has it decided again.
+// meetWordAside sets a meet's word to run aside until run's next job opens, it
+// leaves the seat or it waits in a meet ([Engine.handBackWords]), under a key of
+// its own ([sandbox.MeetWordKey]). An inbox that keeps no more aside is held, as
+// for any other mail; a run that left meanwhile, which nothing would readmit it
+// for, has it decided again.
 func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.PendingRun) queue.Result {
-	key := sandbox.RunKey(run.TurnID)
+	key := sandbox.MeetWordKey(run.TurnID)
 	rt := e.sandbox.Load()
 	if rt == nil {
 		return queue.NakNode(errors.New("engine: no sandbox to wait for the run on"))
@@ -382,7 +421,22 @@ func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.P
 	if full() && e.holdAside(ctx, handle, full) {
 		return queue.Defer(queue.DeferExecutorHolds, "the seat's inbox holds as many deliveries aside as it keeps")
 	}
-	return queue.Aside(key, "the run's record has no room for the engine's word in a meet")
+	return queue.Aside(key, "the run cannot take a meet's word before its next job")
+}
+
+// handBackWords hands back the meet words set aside for turn's run as it starts to
+// wait in a meet: it waits for them, and hears one with no room in its record. THE
+// WORDS ALONE, never the other mail that waits on the run: what the run could not
+// take would end each of its waits, one job after the other.
+func (e *Engine) handBackWords(ctx context.Context, handle, turn string) {
+	rt := e.sandbox.Load()
+	if rt == nil {
+		return
+	}
+	if _, err := rt.coordinator.HandBack(context.WithoutCancel(ctx), handle, sandbox.MeetWordKey(turn)); err != nil {
+		log.WarnContext(ctx, "meet_words_not_handed_back", "seat", handle, "turn_id", turn, "error", err.Error(),
+			"detail", "a meet's word set aside for the run waits for its next job, though it listens now")
+	}
 }
 
 // meetRoom is rule 5's half of the order on the inbox as it flows: a turn of
@@ -425,6 +479,10 @@ func (e *Engine) actOnMeet(ctx context.Context, s meetSeat, ev *events.Event, ms
 
 	switch v.act {
 	case meetStale:
+		if msg.From != "" && !m.Open() {
+			log.InfoContext(ctx, "meet_message_unheard", "seat", s.handle, "meet", msg.MeetID.String(), "seq", msg.Seq,
+				"for", msg.For, "detail", "the meet closed and no run of the participant is left to read its message")
+		}
 		e.settleMeet(ctx, s.handle, ev, meetTurn(msg.MeetID))
 	case meetLeave:
 		if !e.leaveMeet(ctx, msg.MeetID, s.key, v.why) {
@@ -520,20 +578,28 @@ func (e *Engine) noteMeet(ctx context.Context, s meetSeat, ev *events.Event, msg
 	case err == nil:
 	case errors.Is(err, sandbox.ErrRunMeetsFull):
 		return e.actOnMeet(ctx, s, ev, msg, m, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork})
-	case msg.From == "" && errors.Is(err, sandbox.ErrWakesSpent):
-		// A CLOSE, A SEAT THAT LEFT, A MESSAGE NOT DELIVERED: lost, the run would
-		// go on in a meet that is over, or wait for an answer nobody was asked for.
-		log.DebugContext(ctx, "meet_word_waits", "seat", handle, "turn_id", v.run.TurnID,
-			"meet", msg.MeetID.String(), "seq", msg.Seq)
-		return meetWaits
 	case errors.Is(err, sandbox.ErrWakesSpent), errors.Is(err, sandbox.ErrWakeTooLarge):
 		// NOT DELIVERED, the participant still in the meet: its writer is told
 		// so, and the delivery is spent once they are.
-		if err := e.tellNotDelivered(ctx, msg, s.key); err != nil {
+		untold := e.tellNotDelivered(ctx, msg, s.key)
+		switch {
+		case untold == nil:
+		case !errors.Is(untold, errNobodyToTell):
 			log.WarnContext(ctx, "meet_not_delivered_untold", "meet", msg.MeetID.String(), "seat", s.key,
-				"error", err.Error(), "detail", "the message is offered again until its writer is told, as "+
+				"error", untold.Error(), "detail", "the message is offered again until its writer is told, as "+
 					"often as its inbox delivers one")
 			return meetUntold
+		case errors.Is(err, sandbox.ErrWakesSpent):
+			// NEVER LOST UNSAID: without a close or a seat that left, the run would go
+			// on in a meet that is over, or wait for an answer nobody was asked for;
+			// a member's last message would be missed by a run that never knew of it.
+			log.DebugContext(ctx, "meet_word_waits", "seat", handle, "turn_id", v.run.TurnID,
+				"meet", msg.MeetID.String(), "seq", msg.Seq)
+			return meetWaits
+		default:
+			log.WarnContext(ctx, "meet_message_unheard", "seat", handle, "meet", msg.MeetID.String(), "seq", msg.Seq,
+				"for", msg.For, "error", err.Error(), "detail", "the run's record can never take it, and nobody is "+
+					"left in the meet to tell")
 		}
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 		return meetStale
@@ -833,13 +899,20 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 // meetWakeNamespace derives a meet wake's id from its meet, seq and key.
 var meetWakeNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.message"))
 
+// errNobodyToTell is a message its run could not take whose writer cannot be told
+// so: the engine's own word, which has none, or any in a meet that is over, where
+// nothing more is said.
+var errNobodyToTell = errors.New("engine: nobody can be told that a meet's message was not delivered")
+
 // tellNotDelivered tells msg's writer that the participant key names did not
-// get it: the engine's word through the meet, to them alone. The engine's own
-// word tells nobody, and a meet that is over tells its writer itself. An error is
-// a record that did not answer, so nobody was told; a word that was numbered and
-// not published is in the meet, where they read it.
+// get it: the engine's word through the meet, to them alone. An error is nobody
+// told: [errNobodyToTell], or a record that did not answer. A word that was
+// numbered and not published is in the meet, where they read it.
 func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key string) error {
-	if msg.From == "" || e.meets == nil {
+	switch {
+	case msg.From == "":
+		return errNobodyToTell
+	case e.meets == nil:
 		return nil
 	}
 	m, err := e.meets.Get(ctx, msg.MeetID)
@@ -849,13 +922,15 @@ func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, k
 	case err != nil:
 		return fmt.Errorf("engine: read meet %s: %w", msg.MeetID, err)
 	case !m.Open():
-		return nil
+		return errNobodyToTell
 	}
 	text := key + " did not get message " + strconv.Itoa(msg.Seq) + ": its run holds every note it may. " +
 		"It is still in the meet."
 	sent, err := e.sendMeet(ctx, meetWriter{}, m, types.MeetMessage{To: []string{msg.From}, Text: text})
 	switch {
-	case err == nil, errors.Is(err, meet.ErrClosed), errors.Is(err, meet.ErrNoMeet):
+	case err == nil, errors.Is(err, meet.ErrNoMeet):
+	case errors.Is(err, meet.ErrClosed):
+		return errNobodyToTell
 	case sent.Seq > 0:
 		log.WarnContext(ctx, "meet_word_unpublished", "meet", msg.MeetID.String(), "seq", sent.Seq,
 			"to", msg.From, "error", err.Error())

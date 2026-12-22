@@ -3,7 +3,6 @@ package sandbox
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox/homecache"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -102,9 +102,15 @@ const kubeHomeLook = 15 * time.Second
 // duty node starts it over: later, which errs toward keeping.
 const kubeClaimOrphanAge = kubeStartBudget
 
-// kubeKeepScanTimeout bounds a keep's scan of a home, which reads each byte
-// once: the largest turn-end home measured (4.08 GB, a cold Go build) at
-// 25 MB/s is under three minutes, so five leaves a slower volume room.
+// kubeKeepScanTimeout bounds a keep's scan of a home: the largest turn-end home
+// measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
+// leaves a slower volume room. A home it runs out for is not kept. MEASURED with
+// 40 values on two cores: 200 MiB takes GNU's tools a second and busybox's five,
+// and 10,000 small files each under one, as with 12 private keys. Longer where a
+// value's longest run of letters and digits ([redact.Core]) is there, to be read
+// by every pattern: for 10,000 names with one in each batch and 12 keys, 10 s and
+// 20 to 30; for 20 MiB of a file holding one that is an ordinary word, busybox's
+// 29. And busybox's take 58 s for 200 MiB with a NUL at every other byte (UTF-16).
 const kubeKeepScanTimeout = 5 * time.Minute
 
 // kubeHomeWaits are a kept home's waits: a take's ([kubeClaimTakeWait]), a
@@ -762,11 +768,9 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 	if err != nil {
 		return KeptFacts{}, kubeRefusal(ctx, "read the box's home claim", err)
 	}
-	script, err := kubeKeepScan(secrets)
-	if err != nil {
-		return KeptFacts{}, err
-	}
-	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds()})
+	script, values := kubeKeepScan(secrets)
+	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds(),
+		Stdin: strings.NewReader(values)})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))
 	}
@@ -1051,62 +1055,100 @@ const (
 	kubeScanBytes   = "bytes "
 )
 
-// kubeKeepScan is the keep's script, run in the box as its own user: the job's
-// group ended, then every file, link and directory of the home whose name,
-// link or contents hold one of secrets (each at least eight bytes; a value of
-// several lines by each line of eight or more) removed, each said relative to
-// the home ("(a name in it)" where its name holds one), and the bytes of the
-// regular files that stay. It covers every file of the home whatever their
-// number, and fails where it cannot ([shellword.OverFound]). The values ride a
-// quoted here-document into the box's state directory, never its home, and are
-// removed after. The scan is hygiene, not a boundary: the box's own code wrote
-// the home and may hide a value in any encoding it likes.
-func kubeKeepScan(secrets []string) (string, error) {
-	patterns := valueLines(secrets)
-	var end string
-	for end == "" || slices.Contains(patterns, end) {
-		var tag [8]byte
-		if _, err := rand.Read(tag[:]); err != nil {
-			return "", fmt.Errorf("sandbox: drawing the keep scan's delimiter: %w", err)
-		}
-		end = "CREWLET_" + hex.EncodeToString(tag[:])
+// kubeKeepScan is the keep's script, run in the box as its own user, and what it
+// reads on stdin: the job's group ended, then every file, link and directory of
+// the home whose name, link or contents hold one of secrets ([valueLines]), as it
+// is or as any JSON encoder writes it ([redact.Pattern]), removed, each said
+// relative to the home ("(a name in it)" where its name holds one), and the bytes
+// of the regular files that stay. It covers every file of the home whatever their
+// number, and fails where it cannot ([shellword.OverFound]). The values come on
+// stdin, since a command's argument holds 128 KiB, and stand in the box's state
+// directory, never its home, for the scan alone. The scan is hygiene, not a
+// boundary: the box's own code wrote the home and may hide a value in any encoding
+// it likes.
+func kubeKeepScan(secrets []string) (script, values string) {
+	var patterns, cores []string
+	for _, v := range valueLines(secrets) {
+		patterns, cores = append(patterns, redact.Pattern(v)), append(cores, redact.Core(v))
 	}
 	q := shellword.Quote
-	pat := KubeBoxStateDir + "/keep-scan"
 	var b strings.Builder
 	b.WriteString(kubeSweep(sweepEnd))
-	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "\n")
+	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(KubeBoxStateDir+"/keep-scan") + "\n")
 	if len(patterns) > 0 {
-		b.WriteString("trap 'rm -f \"$P\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
-			strings.Join(patterns, "\n") + "\n" + end + "\n[ -s \"$P\" ] || exit 1\n")
-		// Names first, deepest first, so a directory's own name is judged
-		// after what it holds; then links by their target, files by their
-		// contents. A file grep cannot read (status 2) goes too; a name or a
-		// link the scan cannot read fails it, and it says where.
-		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '
-P=$1; H=$2; shift 2
-fail() { printf "%s\n" "$1" >&2; exit 1; }
-gone() { rm -rf "$1" 2> /dev/null || fail "$2 could not be removed"; printf "removed %s\n" "$2" || exit 1; }
+		values = strings.Join(slices.Concat(patterns, cores), "\n") + "\n"
+		n := strconv.Itoa(len(patterns))
+		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\nLC_ALL=C; export LC_ALL\n" +
+			// The patterns, then as many cores, counted as they were written: a list
+			// cut short fails it. The counts are compared as text, which no shell's
+			// integers can wrap.
+			`awk -v n=` + n + ` -v p="$P" 'NR <= n { print > p; next } { print }' > "$C" || exit 1
+[ "$(wc -l < "$P" | tr -d ' ')" = ` + n + ` ] && [ "$(wc -l < "$C" | tr -d ' ')" = ` + n + ` ] || exit 1` + "\n" +
+			// A pattern grep refuses would read as every file holding it; busybox's
+			// reads its patterns only once it has a line.
+			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")
+		// Names first, deepest first, so a directory's own name is judged after
+		// what it holds, and links by their target: one the scan cannot read
+		// fails it, and it says where. A batch's names at once for the cores, and
+		// each alone unless every name was handed over and none holds one, as the
+		// contents are below.
+		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '`+kubeScanGone+`
+P=$1; C=$2; H=$3; shift 3
+holds() {
+  printf "%s\n" "$1" | grep -qF -f "$C"; s=$?
+  if [ "$s" -eq 0 ]; then printf "%s\n" "$1" | grep -qE -f "$P"; s=$?; fi
+  return "$s"
+}
+any=$({ { for f; do printf "%s\n" "${f##*/}" || exit 1; done; printf "%s " "$?" >&3; } |
+  grep -qF -f "$C"; printf "%s " "$?" >&3; } 3>&1 2> /dev/null)
 for f; do
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
   if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
-  printf "%s\n" "$n" | grep -qF -f "$P"
-  case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
-  if [ -L "$f" ]; then
-    l=$(ls -ld "$f" 2> /dev/null) || fail "a link in $d could not be read"
-    printf "%s\n" "$l" | grep -qF -f "$P"
-    case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac; continue
-  fi
-  [ -f "$f" ] || continue
-  grep -qF -f "$P" "$f" 2> /dev/null; s=$?
+  s=1; if [ "$any" != "0 1 " ]; then holds "$n"; s=$?; fi
+  case $s in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
+  [ -L "$f" ] || continue
+  l=$(readlink "$f" 2> /dev/null) || fail "a link in $d could not be read"
+  holds "$l"
+  case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac
+done' sh "$P" "$C" "$H"`) + " || exit 1\n")
+		// Then files by their contents: a batch at once, since most hold nothing
+		// and each program started costs more than a small file's bytes; then each
+		// of a batch that is not clean, for the patterns only where a value's core
+		// is: busybox's grep reads a hundred times slower by -E than by -F. A file
+		// that cannot be read whole goes too.
+		b.WriteString(shellword.OverFound(`find "$H" -type f -print0`, `sh -c '`+kubeScanGone+kubeScanHeld+`
+P=$1; C=$2; H=$3; shift 3
+held -F "$C" "$@"; [ $? -eq 1 ] && exit 0
+for f; do
+  held -F "$C" "$f"; s=$?
+  if [ "$s" -eq 0 ]; then held -E "$P" "$f"; s=$?; fi
   if [ "$s" -ne 1 ]; then gone "$f" "${f#"$H"/}"; fi
-done' sh "$P" "$H"`) + " || exit 1\n")
+done' sh "$P" "$C" "$H"`) + " || exit 1\n")
 	}
 	// POSIX ls -n's fifth field is a file's size: no du or stat in the image.
 	b.WriteString(shellword.OverFoundInto(`find "$H" -type f -print0`, `ls -ln`,
 		`awk '/^-/ { t += $5 } END { printf "bytes %.0f\n", t }'`) + " || exit 1\n")
-	return b.String(), nil
+	return b.String(), values
 }
+
+// kubeScanGone is what [kubeKeepScan]'s passes remove a path by, and fail by.
+const kubeScanGone = `
+fail() { printf "%s\n" "$1" >&2; exit 1; }
+gone() { rm -rf "$1" 2> /dev/null || fail "$2 could not be removed"; printf "removed %s\n" "$2" || exit 1; }`
+
+// kubeScanHeld is [kubeKeepScan]'s look at files: held BY LIST FILE... answers 0
+// where a line of them holds one of LIST's by grep's option BY, 1 where they were
+// read to their end and none does, and 2 where that cannot be said. A RUN OF NULS
+// IS READ AS A LINE'S END, so every grep takes a file with one alike; and each
+// program of the pipeline answers for itself, so a file is clean only where it was
+// read whole.
+const kubeScanHeld = `
+held() {
+  by=$1; list=$2; shift 2
+  r=$({ { cat "$@"; printf "%s " "$?" >&3; } | { tr -s "\000" "\n"; printf "%s " "$?" >&3; } |
+    grep -q "$by" -f "$list"; printf "%s " "$?" >&3; } 3>&1 2> /dev/null)
+  case $r in "0 0 1 ") return 1 ;; *" 0 ") return 0 ;; *) return 2 ;; esac
+}`
 
 // kubeScanSaid is what [kubeKeepScan] said: the paths it removed, sorted, and
 // the bytes that stay.

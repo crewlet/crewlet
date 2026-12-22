@@ -23,6 +23,13 @@ func SetVolumeFree(s *Service, fn func(dir string) (int64, error)) { s.volumeFre
 // case can state where the backup and the node's own files are.
 func SetSameVolume(s *Service, fn func(a, b string) bool) { s.sameVolume = fn }
 
+// StopTest asks the test restore that is running to end, as a backup that begins
+// does.
+func StopTest(s *Service) { s.testing.Load().stop(ErrBackupRunning) }
+
+// OpenRoom is what a test restore wants free beside the copy it opens.
+const OpenRoom = openRoom
+
 // NodeReserve is what a backup leaves free on a disk the node writes to itself.
 const NodeReserve = nodeReserve
 

@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -90,10 +90,15 @@ type LocalModel struct {
 }
 
 // ModelSource is the engine's half of the model questions: what this node
-// resolved for each entry. Its alarms are the node's latest evaluation
-// ([Sources.Alarms]).
+// resolved for each entry, and what the harnesses installed on it call their
+// models. Its alarms are the node's latest evaluation ([Sources.Alarms]).
 type ModelSource interface {
 	LocalModels() []LocalModel
+
+	// HarnessNames answers the names harness resolves itself, as the one
+	// installed on this node says; none where it has none. An error says why it
+	// could not be asked, for a person.
+	HarnessNames(ctx context.Context, harness string) ([]ModelAliasRow, error)
 }
 
 // DeviceSignIns lists the fleet's device sign-ins in progress or lingering
@@ -223,14 +228,18 @@ type ModelSittingOut struct {
 	Said     string     `json:"said,omitempty"`
 	Since    time.Time  `json:"since"`
 	Nodes    []string   `json:"nodes"`
+
+	// of is the models its window is of, as its report named them: which of
+	// Limits it is ([llm.LimitReading.SitsOut]).
+	of string
 }
 
 // ModelLimit is one window of the entry's sign-in's vendor limit, as the
 // newest report across live nodes left it ([modelLimits]).
 type ModelLimit struct {
 	// Window is session, weekly, model or unknown (llm.LimitWindow); Hours
-	// its length as the vendor names it, 0 where unsaid; Model the model
-	// family a model window is of.
+	// its length as the vendor names it, 0 where unsaid; Model the models a
+	// model window is of, as the vendor names them.
 	Window string `json:"window"`
 	Hours  int    `json:"hours"`
 	Model  string `json:"model,omitempty"`
@@ -681,7 +690,7 @@ func (s Sources) modelEntry(company *config.Company, organization *org.Organizat
 				//fleettime:local
 				until := now.Add(left)
 				e.SittingOut = &ModelSittingOut{Until: until, Window: out.Window,
-					Said: out.Said, Since: out.Since, Nodes: nodes}
+					Said: out.Said, Since: out.Since, Nodes: nodes, of: out.Of}
 				if !out.ResetsAt.IsZero() {
 					resets := out.ResetsAt
 					e.SittingOut.ResetsAt = &resets
@@ -753,9 +762,12 @@ func modelLimits(key, model string, reports []nodeModels, sitting *ModelSittingO
 		// The sit-out's end as this answer restated it (fleettime's package doc):
 		//fleettime:local
 		until := sitting.Until
-		i := slices.IndexFunc(out, func(l ModelLimit) bool { return sitsOut(l, sitting.Window, model) })
+		i := slices.IndexFunc(out, func(l ModelLimit) bool {
+			return llm.LimitReading{Window: llm.LimitWindow(l.Window), Model: l.Model}.SitsOut(
+				llm.LimitWindow(sitting.Window), sitting.of, model)
+		})
 		if i < 0 {
-			out = append(out, ModelLimit{Window: sitting.Window, Seen: sitting.Since})
+			out = append(out, ModelLimit{Window: sitting.Window, Model: sitting.of, Seen: sitting.Since})
 			i = len(out) - 1
 		}
 		out[i].State, out[i].Until, out[i].Stale = string(llm.LimitReached), &until, false
@@ -783,19 +795,6 @@ func limitOf(l coord.ModelLimit, age, left time.Duration, known bool) ModelLimit
 		out.ResetsAt = &resets
 	}
 	return out
-}
-
-// sitsOut reports whether the sit-out of window, on an entry running model,
-// is the window l: the same kind, and for a model window, the family the
-// entry's model names.
-func sitsOut(l ModelLimit, window, model string) bool {
-	if l.Window != window {
-		return false
-	}
-	if window != string(llm.LimitModel) {
-		return l.Model == ""
-	}
-	return l.Model != "" && strings.Contains(strings.ToLower(model), strings.ToLower(l.Model))
 }
 
 // modelHealth is [ModelHealth]'s one reading of an entry: its youngest
@@ -991,24 +990,25 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 
 // ModelsAnswer is `llm_models`: what a model step suggests for one harness.
 type ModelsAnswer struct {
-	Source    string               `json:"source"`
-	FetchedAt *time.Time           `json:"fetched_at"`
-	Provider  string               `json:"provider"`
-	Aliases   []ModelAliasRow      `json:"aliases"`
-	Models    []modelcatalog.Model `json:"models"`
-	DocsURL   string               `json:"docs_url"`
-	Reason    string               `json:"reason,omitempty"`
+	Source    string     `json:"source"`
+	FetchedAt *time.Time `json:"fetched_at"`
+	Provider  string     `json:"provider"`
+	// Aliases are the names the harness resolves itself, as the one installed
+	// on this node answers them. AliasesReason says why it could not be asked,
+	// absent where it was or where it has no such names.
+	Aliases       []ModelAliasRow      `json:"aliases"`
+	AliasesReason string               `json:"aliases_reason,omitempty"`
+	Models        []modelcatalog.Model `json:"models"`
+	DocsURL       string               `json:"docs_url"`
+	Reason        string               `json:"reason,omitempty"`
 }
 
-// ModelAliasRow is a model name the harness resolves itself.
+// ModelAliasRow is a model name the harness resolves itself, and the model it
+// runs today on the vendor's own service.
 type ModelAliasRow struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Detail string `json:"detail"`
-	// Model and Version are what it resolves to on the vendor's own service
-	// (the harness profile's), absent where the profile does not know.
-	Model   string `json:"model,omitempty"`
-	Version string `json:"version,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Model string `json:"model"`
 }
 
 // catalogueProviders is the catalogue provider each harness reads, where it reads
@@ -1020,11 +1020,12 @@ var catalogueProviders = map[string]string{"claude-code": "anthropic", "codex": 
 var namedProvider = []string{"opencode", "pi"}
 
 // llmModels answers the models one harness can be given: the catalogue's list for
-// the harness's provider, the aliases the harness resolves itself and its vendor's own
-// page. No credential is read or sent (decision D1): the list is the public
-// catalogue's, and the test call is what says whether a plan reaches a model. A
-// harness with no one catalogue provider (its vendor's own names, or a provider
-// its sign-in picks) answers its aliases and page alone.
+// the harness's provider, the names the installed harness resolves itself and its
+// vendor's own page. No credential is read or sent (decision D1): the list is the
+// public catalogue's, the harness is asked signed in to nothing, and the test call
+// is what says whether a plan reaches a model. A harness with no one catalogue
+// provider (its vendor's own names, or a provider its sign-in picks) answers its
+// own names and page alone.
 func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 	harness := p.String("harness")
 	profile, known := harnessprofile.Builtin(harness)
@@ -1040,10 +1041,21 @@ func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 				"provider is required (openrouter, anthropic, ...)", ErrBadParams, harness)
 		}
 	}
+	// BOTH AT ONCE: each can take seconds the first time, and a page waits for
+	// the slower of the two rather than for their sum.
+	var aliases []ModelAliasRow
+	var aliasesErr error
+	var asked sync.WaitGroup
+	asked.Go(func() { aliases, aliasesErr = s.Models.HarnessNames(ctx, harness) })
 	answer := modelcatalog.Answer{Source: modelcatalog.SourceNone, Models: []modelcatalog.Model{},
 		Reason: "the harness names its own models"}
+	var fetched modelcatalog.Answer
+	var err error
 	if provider != "" {
-		fetched, err := s.Catalogue.Provider(ctx, provider)
+		fetched, err = s.Catalogue.Provider(ctx, provider)
+	}
+	asked.Wait()
+	if provider != "" {
 		switch {
 		case errors.Is(err, modelcatalog.ErrUnknownProvider) && named:
 			return nil, &UnknownProviderError{Provider: provider}
@@ -1055,15 +1067,17 @@ func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 			answer = fetched
 		}
 	}
-	out := ModelsAnswer{Source: answer.Source, Provider: provider, Aliases: []ModelAliasRow{},
+	out := ModelsAnswer{Source: answer.Source, Provider: provider, Aliases: aliases,
 		Models: answer.Models, DocsURL: profile.ModelsDocs, Reason: answer.Reason}
+	if out.Aliases == nil {
+		out.Aliases = []ModelAliasRow{}
+	}
+	if aliasesErr != nil {
+		out.AliasesReason = aliasesErr.Error()
+	}
 	if !answer.FetchedAt.IsZero() {
 		at := answer.FetchedAt
 		out.FetchedAt = &at
-	}
-	for _, a := range profile.ModelAliases {
-		out.Aliases = append(out.Aliases, ModelAliasRow{ID: a.ID, Name: a.Name, Detail: a.Detail,
-			Model: a.Model, Version: a.Version})
 	}
 	if named {
 		// SUCH A HARNESS TAKES <provider>/<model>, so that is the id it is offered.

@@ -57,7 +57,7 @@ const text = (node: unknown): string =>
 
 describe("the builder's warnings", () => {
   /*
-   * SEVEN AGENTS TRIAGED ON THEIR OWN MODEL ARE ONE THING TO KNOW: the
+   * SEVEN AGENTS WHOSE INTAKE RUNS ON THEIR OWN MODEL ARE ONE THING: the
    * engine raises it once per seat in the same words for a person, and the
    * list says it once, with how many agents and where it is changed. The one
    * about no node stays a line of its own, first, as the engine said it.

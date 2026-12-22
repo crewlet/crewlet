@@ -69,12 +69,7 @@ func (p *Profile) validatePlanRead(add func(string, ...any)) {
 		add("plan_read needs text and turns: where the command's JSON carries the screen, " +
 			"and the turn count that proves no model answered it")
 	}
-	for name := range r.Fence {
-		if name == p.TokenEnv || name == p.APIKeyEnv || IsCredentialName(name) {
-			add("plan_read.fence sets %s, a credential: the fence only keeps model requests "+
-				"on this host", name)
-		}
-	}
+	p.validateFence("plan_read.fence", r.Fence, add)
 	if len(r.Windows) == 0 || strings.TrimSpace(r.UsedSuffix) == "" {
 		add("plan_read needs windows and used_suffix: the lines that report a window, " +
 			"and what follows the percent used")

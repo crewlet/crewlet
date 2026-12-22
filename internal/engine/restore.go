@@ -594,7 +594,7 @@ func brokerMayHold(b *config.Bootstrap) bool {
 // own embedded one on its store directory, with no leaf listener and no fsync
 // per write until [jetstream.Coordination.Seal], or the external one it dials.
 func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordination, error) {
-	cfg, err := streamConfig(b)
+	cfg, err := streamConfig(ctx, b)
 	if err != nil {
 		return nil, err
 	}

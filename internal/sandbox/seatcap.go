@@ -407,6 +407,29 @@ const runKeyPrefix = "run/"
 // conversation, waits aside under: freed when that run leaves [Holding].
 func RunKey(turn string) string { return runKeyPrefix + turn }
 
+// meetWordPrefix begins [MeetWordKey], a slash as in [runKeyPrefix].
+const meetWordPrefix = "meet-word/"
+
+// MeetWordKey is the key a meet's word to turn's run waits aside under where the
+// run cannot take it: held and freed with [RunKey], and a key of its own so the
+// words alone are handed back to a run that starts to wait in a meet
+// (internal/engine's meetroute.go).
+func MeetWordKey(turn string) string { return meetWordPrefix + turn }
+
+// turnOfKey is the turn whose run holds key, false where key is a conversation's.
+func turnOfKey(key string) (string, bool) {
+	if turn, ok := strings.CutPrefix(key, meetWordPrefix); ok {
+		return turn, true
+	}
+	return strings.CutPrefix(key, runKeyPrefix)
+}
+
+// keysOf is the keys turn's run holds: each conversation it works, its own
+// [RunKey] and its [MeetWordKey].
+func keysOf(turn string, run heldRun) []string {
+	return append(slices.Clone(run.conversations), RunKey(turn), MeetWordKey(turn))
+}
+
 // AnyRunKey is the key a delivery related to none of the seat's runs waits
 // aside under while the seat finishes what it is working on (ADR-0169). No run
 // holds it: it is handed back EACH TIME one of the seat's leaves [Holding],
@@ -415,10 +438,10 @@ func RunKey(turn string) string { return runKeyPrefix + turn }
 const AnyRunKey = runKeyPrefix + "*"
 
 // keyBusyLocked reports whether one of handle's runs still holds key: the run
-// [RunKey] names in [Holding] or parked on another run, or a conversation
+// [RunKey] or [MeetWordKey] names in [Holding] or parked on another run, or a conversation
 // [Coordinator.busyLocked] finds busy. Under mu.
 func (c *Coordinator) keyBusyLocked(handle, key string) bool {
-	if turn, ok := strings.CutPrefix(key, runKeyPrefix); ok {
+	if turn, ok := turnOfKey(key); ok {
 		run, held := c.heldRuns[turn]
 		if !held {
 			run, held = c.waitingRuns[turn]
@@ -432,7 +455,7 @@ func (c *Coordinator) keyBusyLocked(handle, key string) bool {
 // about to wait aside under it asks ([RunKey], [Coordinator.ConversationBusy]);
 // an error is a store that could not say.
 func (c *Coordinator) KeyBusy(ctx context.Context, handle, key string) (bool, error) {
-	if _, ok := strings.CutPrefix(key, runKeyPrefix); ok {
+	if _, ok := turnOfKey(key); ok {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		return c.keyBusyLocked(handle, key), nil
@@ -441,9 +464,9 @@ func (c *Coordinator) KeyBusy(ctx context.Context, handle, key string) (bool, er
 }
 
 // freeLocked records the keys run, leaving [Holding] on handle's seat, frees:
-// each conversation it works and its own [RunKey]. Under mu.
+// all of [keysOf]. Under mu.
 func (c *Coordinator) freeLocked(turn string, run heldRun) {
-	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
+	for _, key := range keysOf(turn, run) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn})
 	}
 }
@@ -452,7 +475,7 @@ func (c *Coordinator) freeLocked(turn string, run heldRun) {
 // run, on its turn's next job, come to [StatusFinishing] or waiting on its passes
 // to relaunch, hands back though it holds them ([freedKey.resumed]). Under mu.
 func (c *Coordinator) resumedLocked(turn string, run heldRun) {
-	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
+	for _, key := range keysOf(turn, run) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn, resumed: true})
 	}
 }

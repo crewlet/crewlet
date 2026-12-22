@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -777,23 +776,10 @@ func (s Stream) AdvisorMaxBytes() (int64, bool) {
 }
 
 // SnapshotDirFor is where a node keeps its snapshots, with the default
-// applied and a relative value resolved against the store's own directory.
-//
-// RELATIVE TO THE STORE rather than to the process's working directory,
-// because an engine's working directory is not something the person who wrote
-// the config can see — the same file is applied to a container and run from a
-// shell, and a path resolved against the caller's cwd would land somewhere
-// different in each.
+// applied and a relative value resolved against the store's own directory
+// ([besideStore]).
 func (s Store) SnapshotDirFor() string {
-	dir := strings.TrimSpace(s.SnapshotDir)
-	base := filepath.Dir(s.Path)
-	if dir == "" {
-		return filepath.Join(base, defaultSnapshotDirName)
-	}
-	if filepath.IsAbs(dir) {
-		return filepath.Clean(dir)
-	}
-	return filepath.Join(base, dir)
+	return besideStore(s.Path, s.SnapshotDir, defaultSnapshotDirName)
 }
 
 // defaultSnapshotDirName is the snapshot directory beside the store.

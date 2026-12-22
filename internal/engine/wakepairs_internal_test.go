@@ -2,7 +2,10 @@ package engine
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -21,24 +24,90 @@ const (
 	runAsksPerson  = "waiting on a person"
 	runAwaitsRun   = "waiting on a run"
 	runWaitsInMeet = "waiting in a meet"
+	runAwaitsCall  = "waiting on its own call"
+	// A job that has asked to wait, before its run is parked.
+	runAskedForRun  = "asked to wait on a run"
+	collectedToRun  = "being collected to wait on a run"
+	collectedToMeet = "being collected to wait in a meet"
+	collectedToCall = "being collected to wait on its own call"
+	runCarriedOn    = "carried on, the run it waited for gone"
 )
 
-var pairStates = []string{runWorks, runInReview, runAsksPerson, runAwaitsRun, runWaitsInMeet}
+var pairStates = []string{runWorks, runInReview, runAsksPerson, runAwaitsRun, runWaitsInMeet, runAwaitsCall,
+	runAskedForRun, collectedToRun, collectedToMeet, collectedToCall, runCarriedOn}
 
 // putIn puts turn, a working run of swe's, in state. A person's question is put
-// to ceo.
-func (r *routerRig) putIn(t *testing.T, turn, state string) {
+// to ceo, and the run it waits on is on.
+func (r *routerRig) putIn(t *testing.T, turn, state, on string) {
 	t.Helper()
+	forRun := sandbox.Ask{Question: "waits for another run",
+		Wait: &sandbox.RunWait{Turn: on, Seat: "swe", Reason: "it holds the branch"}}
+	inMeet := sandbox.Ask{Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: uuid.New()}}
+	onCall := sandbox.Ask{Call: &sandbox.CallWait{Tool: "run_tests", Seq: 1}}
 	switch state {
 	case runInReview:
 		r.runs.store = runsUnder{PendingStore: r.runs.store, status: sandbox.StatusResumed, turn: turn}
 	case runAsksPerson:
 		r.park(t, turn, sandboxtest.Question("staging or production?", sandbox.AskToRequester), "ceo")
 	case runAwaitsRun:
-		r.park(t, turn, sandbox.Ask{Question: "waits for another run",
-			Wait: &sandbox.RunWait{Turn: "run-9", Seat: "ops", Reason: "it holds the branch"}})
+		r.park(t, turn, forRun)
 	case runWaitsInMeet:
-		r.park(t, turn, sandbox.Ask{Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: uuid.New()}})
+		r.park(t, turn, inMeet)
+	case runAwaitsCall:
+		r.park(t, turn, onCall)
+	case runAskedForRun:
+		r.asks(t, turn, forRun)
+	case collectedToRun:
+		r.asks(t, turn, forRun)
+		r.collects(t, turn)
+	case collectedToMeet:
+		r.asks(t, turn, inMeet)
+		r.collects(t, turn)
+	case collectedToCall:
+		r.asks(t, turn, onCall)
+		r.collects(t, turn)
+	case runCarriedOn:
+		r.park(t, turn, forRun)
+		job := mustRow(t, r.store, turn).LaunchID
+		if _, ok, err := r.store.ClaimWaitOver(t.Context(), turn, job, sandbox.Fence{}); err != nil || !ok {
+			t.Fatalf("ClaimWaitOver = %v, %v", ok, err)
+		}
+	}
+}
+
+// asks records ask on turn's job, which works on.
+func (r *routerRig) asks(t *testing.T, turn string, ask sandbox.Ask) {
+	t.Helper()
+	job := mustRow(t, r.store, turn).LaunchID
+	if got, err := r.store.RecordAsk(t.Context(), turn, job, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+}
+
+// collects claims turn's job, which has ended, for its collection.
+func (r *routerRig) collects(t *testing.T, turn string) {
+	t.Helper()
+	tail := sandbox.CompletionTail(mustRow(t, r.store, turn).LaunchID)
+	if _, ok, err := r.store.ClaimForResume(t.Context(), turn, tail, sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("ClaimForResume = %v, %v", ok, err)
+	}
+}
+
+// parked parks turn's job, collected, on what it asked for.
+func (r *routerRig) parked(t *testing.T, turn string) {
+	t.Helper()
+	if err := r.store.MarkAwaiting(t.Context(), turn,
+		sandbox.Clarification{AskedAt: time.Now().UTC().Add(-time.Minute)}); err != nil {
+		t.Fatalf("MarkAwaiting: %v", err)
+	}
+}
+
+// recount has the seat's coordinator read turn's run again.
+func (r *routerRig) recount(t *testing.T, turn string) {
+	t.Helper()
+	if err := r.e.sandbox.Load().coordinator.OnStarted(t.Context(),
+		types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -71,49 +140,57 @@ func pairChart(r *routerRig) {
 // WHO GETS A MESSAGE THAT TWO OF A SEAT'S RUNS ARE ABOUT, FOR EVERY PAIR OF STATES
 // (ADR-3065, "How a wake is handed over"), written in run-1's conversation. A row
 // is run-1's state, a column run-2's: the run it is filed on (1, 2) or waits for
-// (w1, w2), or none (-). The answer itself goes to neither. Blank or skipped is
-// what cannot occur: two runs share a conversation only while one waits on a
-// person (ADR-0169, ADR-0176), and below the cap an answer is taken before the
-// runs are asked ([Dispatcher.waitBeside]).
+// (w1, w2), or none (-). FIRST A RUN THAT CAN TAKE IT, run-1 of two, since the
+// conversation is its own; then one that waits; then one left to a person. A wait
+// for a run counts from its ask, one in a meet or on calls once parked and at the
+// cap alone. Skipped (_) is what cannot occur: two runs share a conversation only
+// while one waits on a person, whose answer is no wake below the cap.
 //
-// Mutation: rank a run that waits on a person by its relation alone, rank another
-// waiting one last too, tell nobody at the cap, or tell of a run in review.
+// Mutation: rank a waiting run by its relation alone, no better than one left to a
+// person, only once it is parked, once it is carried on, or for its own calls too; rank a meet or a call
+// alike at the cap and below it; tell nobody at the cap, or of a run in review.
 func TestEveryPairOfRunsAMessageIsAbout(t *testing.T) {
 	t.Parallel()
+	// The columns: working, review, person, run, meet, call, then a job that asked
+	// for a run, one being collected to wait on a run, in a meet, on its call, and one
+	// carried on.
+	const (
+		works    = "1  1  1  1  1  1  1  1  1  1  1"
+		reviewed = "w1 w1 w1 w1 w1 w1 w1 w1 w1 w1 w1"
+		asks     = "2  w2 -  w2 w2 w2 2  w2 w2 w2 w2"
+
+		parked = "2  w2 w1 w1 w1 w1 w1 w1 w2 w2 w2"
+		asked  = "2  w2 1  1  1  1  1  1  w2 w2 w2"
+		// Below the cap a meet's wait ends with the mail, a call's by itself.
+		waits    = "2  w2 w1 w1 w2 w2 w1 w1 w2 w2 w2"
+		askedFor = "2  w2 1  1  w2 w2 1  1  w2 w2 w2"
+
+		one  = "_  _  1  _  _  _  _  _  _  _  _"
+		wone = "_  _  w1 _  _  _  _  _  _  _  _"
+	)
+	same := []string{one, wone, asks, wone, wone, wone, one, wone, wone, wone, wone}
 	for name, c := range map[string]struct {
 		conversation string // run-2's
-		want         [][]string
+		capped       bool
+		want         []string // a row for each state of run-1
 	}{
-		"the same conversation": {"chat:C1", [][]string{
-			{"", "", "1", "", ""},
-			{"", "", "w1", "", ""},
-			{"2", "w2", "-", "w2", "w2"},
-			{"", "", "w1", "", ""},
-			{"", "", "w1", "", ""},
-		}},
-		"another conversation": {"chat:C2", [][]string{
-			{"1", "1", "1", "1", "1"},
-			{"w1", "w1", "w1", "w1", "w1"},
-			{"2", "w2", "-", "w2", "w2"},
-			{"w1", "w1", "w1", "w1", "w1"},
-			{"w1", "w1", "w1", "w1", "w1"},
-		}},
+		"the same conversation, at the cap":    {"chat:C1", true, same},
+		"the same conversation, below the cap": {"chat:C1", false, same},
+		"another conversation, at the cap": {"chat:C2", true,
+			[]string{works, reviewed, asks, parked, parked, parked, asked, parked, reviewed, reviewed, reviewed}},
+		"another conversation, below the cap": {"chat:C2", false,
+			[]string{works, reviewed, asks, waits, reviewed, reviewed, askedFor, waits, reviewed, reviewed, reviewed}},
 	} {
 		for i, first := range pairStates {
+			want := strings.Fields(c.want[i])
 			for j, second := range pairStates {
-				if c.want[i][j] == "" {
+				if want[j] == "_" {
 					continue
 				}
-				for _, capped := range []bool{true, false} {
-					cell := name + ", " + first + " and " + second + ", below the cap"
-					if capped {
-						cell = name + ", " + first + " and " + second + ", at the cap"
-					}
-					t.Run(cell, func(t *testing.T) {
-						t.Parallel()
-						checkPair(t, c.conversation, first, second, c.want[i][j], capped)
-					})
-				}
+				t.Run(name+", "+first+" and "+second, func(t *testing.T) {
+					t.Parallel()
+					checkPair(t, c.conversation, first, second, want[j], c.capped)
+				})
 			}
 		}
 	}
@@ -124,9 +201,8 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped bo
 	t.Helper()
 	ctx := t.Context()
 	r := newRouterRigFor(t, requesterIn(first), "chat:C1")
-	var coordinator *sandbox.Coordinator
 	if !capped {
-		coordinator = besideRigOf(t, r, 3)
+		besideRigOf(t, r, 3)
 	}
 	chartRigFor(t, r)
 	pairChart(r)
@@ -134,12 +210,11 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped bo
 	if conversation != "chat:C1" {
 		r.wroteIn(t, "run-2", "chat:C1")
 	}
-	r.putIn(t, "run-1", first)
-	r.putIn(t, "run-2", second)
+	// EACH WAITS FOR THE OTHER, the run a message about both may have to stop.
+	r.putIn(t, "run-1", first, "run-2")
+	r.putIn(t, "run-2", second, "run-1")
 	if !capped {
-		if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-2"}); err != nil {
-			t.Fatal(err)
-		}
+		r.recount(t, "run-2")
 	}
 
 	state := map[string]string{"1": first, "w1": first, "2": second, "w2": second, "-": runAsksPerson}[want]
@@ -157,7 +232,8 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped bo
 			told = runsAfterLine
 		case want == "1" || want == "2":
 			filed = "run-" + want
-		case capped && state != runInReview:
+		case capped && !slices.Contains([]string{runInReview, collectedToRun, collectedToMeet, collectedToCall,
+			runCarriedOn}, state):
 			told = runsAfterLine
 		}
 		var at besideAnswer
@@ -223,5 +299,51 @@ func TestARunWithItsAnswerComesAfterTheOneAtWork(t *testing.T) {
 	if !slices.Contains(r.idsOn(t, "run-2"), ev.ID.String()) || len(r.idsOn(t, "run-1")) != 0 {
 		t.Errorf("run-1 holds %v and run-2 %v, want the message on the run at work", r.idsOn(t, "run-1"),
 			r.idsOn(t, "run-2"))
+	}
+}
+
+// A STOP WRITTEN AS A RUN IS ABOUT TO WAIT FOR ANOTHER REACHES THAT OTHER ONE, and
+// stays with it alone once the first is parked: kept for the first, it would
+// arrive as the run it should stop has left.
+//
+// Mutation: count the wait only once it is parked, and a case goes red.
+func TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor(t *testing.T) {
+	t.Parallel()
+	for _, capped := range []bool{true, false} {
+		for _, state := range []string{runAskedForRun, collectedToRun} {
+			t.Run(state+", at the cap "+strconv.FormatBool(capped), func(t *testing.T) {
+				t.Parallel()
+				r := newRouterRigFor(t, "lead", "chat:C1")
+				besideRigOf(t, r, 3)
+				pairChart(r)
+				r.startRunFor(t, "run-2", "chat:C2", "lead")
+				r.wroteIn(t, "run-2", "chat:C1")
+				r.putIn(t, "run-1", state, "run-2")
+				r.recount(t, "run-2")
+				ran := func() [][]string { return nil }
+				memo := newRouteMemo()
+				if !capped {
+					ran = subscribeBeside(t, r)
+				}
+				ev := r.writes(t, "lead", 7)
+				look := func(when string) {
+					if capped {
+						r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+					}
+					if on1, on2 := r.idsOn(t, "run-1"), r.idsOn(t, "run-2"); len(on1) != 0 ||
+						!slices.Equal(on2, []string{ev.ID.String()}) || len(ran()) != 0 {
+						t.Errorf("%s run-1 holds %v, run-2 %v, and turns ran on %v; want the stop on run-2 alone",
+							when, on1, on2, ran())
+					}
+				}
+				look("before the park")
+				if state == runAskedForRun {
+					r.collects(t, "run-1")
+				}
+				r.parked(t, "run-1")
+				r.recount(t, "run-1")
+				look("once run-1 is parked")
+			})
+		}
 	}
 }

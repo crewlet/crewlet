@@ -63,6 +63,13 @@ func WriteHostProgram(t *testing.T, path, script string) {
 	writeHostProgram(t, path, []byte(script), 0o700)
 }
 
+// Watcher is a loop beside a run's harness ([watcher]) that only polls, by
+// [watcherPoll], and the end it is stopped with ([endFunction]) at stop.
+func Watcher(pid string, stop time.Duration) string {
+	start, _ := watcher(pid, "while :; do "+watcherPoll+"; done")
+	return endFunction(stop) + start
+}
+
 // Bounded holds r's failure — the end of the error stream it shows, and the
 // whole failure it composes — to failure bytes, and the lines of an event
 // stream it reads to line bytes, and returns r.
@@ -420,8 +427,6 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 	read, _ := h.(carrier).meter(context.Background(), archive, "", release, new(passBudget))
 	return read.count
 }
-
-func QwenPoint(model string) int64 { return qwenPoint(model) }
 
 // ClaudeBoxBytes is the most a resumed Claude Code run adds to its session
 // beside its brief before its first request ([claudeBoxBytes]).
@@ -859,4 +864,29 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
+}
+
+// AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
+func AgyScript(p Paths) string { return agyScript(sandbox.RunRequest{}, Session{}, p) }
+
+// QwenScript is the whole script of a Qwen Code run that starts session
+// ([qwenScript]).
+func QwenScript(p Paths, session string) string {
+	return qwenScript(sandbox.RunRequest{Brief: "x"}, Session{ID: session}, p, sandbox.JobStopGrace)
+}
+
+// ClaudeThreads is the parts of a Claude Code run's script that name session's
+// sub-agents for the live count: its `crthreads` ([claudeThreads]), and the
+// watcher that keeps them named ([threadsWatch]), start and stop.
+func ClaudeThreads(p Paths, session string) (define, start, stop string) {
+	start, stop = threadsWatch()
+	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}
+
+// MuseThreads is the part of a Muse Code run's script that names the subagents
+// of session, which it continues, for the live count: its `musechildren`
+// ([museChildrenNamed]), after the lines each held already ([museChildUsage]).
+func MuseThreads(p Paths, session string) string {
+	before, _ := museChildUsage(p)
+	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }

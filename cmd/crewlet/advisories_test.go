@@ -86,7 +86,8 @@ func TestEveryTierAAdvisoryIsLoggedOnceInOrder(t *testing.T) {
 	boot, err := parseTierA([]byte("api:\n  port: 8080\n"+
 		"  external_url: http://crewlet.internal.example\n"+
 		"  auth:\n    admin: serve\n    limits:\n      second_factor: optional\n    accept_insecure: true\n"+
-		"    tokens:\n      - {id: founder, token: "+cliFixtureToken+", grants: [admin]}\n"),
+		"    tokens:\n      - {id: founder, token: "+cliFixtureToken+", grants: [admin]}\n"+
+		"backup:\n  enabled: false\n"),
 		config.EnvOnly())
 	if err != nil {
 		t.Fatalf("expected a valid Tier A document, got: %v", err)
@@ -110,12 +111,11 @@ func TestEveryTierAAdvisoryIsLoggedOnceInOrder(t *testing.T) {
 }
 
 // AND A DEPLOYMENT THAT HAS SAID EVERYTHING LOGS NOTHING — the fully stated
-// document of internal/config's own counterfactual, a keyring, a durable
-// stream and a backup owner. A start that always warns is one nobody reads.
+// document of internal/config's own counterfactual, a keyring and a durable
+// stream. A start that always warns is one nobody reads.
 func TestAFullyStatedTierALogsNoAdvisory(t *testing.T) {
 	t.Parallel()
-	boot, err := parseTierA([]byte("retention:\n  backup_owner: platform-oncall\n"),
-		config.EnvOnly())
+	boot, err := parseTierA(nil, config.EnvOnly())
 	if err != nil {
 		t.Fatalf("expected a valid Tier A document, got: %v", err)
 	}
@@ -138,10 +138,8 @@ func TestTheRunFlagsAreFoldedInBeforeTheAdvisoriesAreJudged(t *testing.T) {
 	const fleet = "coordination:\n  type: embedded-kv\n" +
 		"stream:\n  store_dir: /var/lib/crewlet/stream\n  replicas: 3\n" +
 		"  cluster:\n    name: crewlet\n    port: 6222\n" +
-		"    peers: [\"nats://node-b.internal:6222\", \"nats://node-c.internal:6222\"]\n" +
-		"retention:\n  backup_owner: platform-oncall\n"
-	const verboseBroker = "stream:\n  store_dir: /var/lib/crewlet/stream\n  debug: true\n" +
-		"retention:\n  backup_owner: platform-oncall\n"
+		"    peers: [\"nats://node-b.internal:6222\", \"nats://node-c.internal:6222\"]\n"
+	const verboseBroker = "stream:\n  store_dir: /var/lib/crewlet/stream\n  debug: true\n"
 
 	for _, tc := range []struct {
 		name, doc string
@@ -220,8 +218,7 @@ func TestTheFoldedDocumentIsHeldToEveryTierARule(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			boot, err := parseTierA([]byte("retention:\n  backup_owner: platform-oncall\n"),
-				config.EnvOnly())
+			boot, err := parseTierA(nil, config.EnvOnly())
 			if err != nil {
 				t.Fatalf("expected a valid Tier A document, got: %v", err)
 			}
@@ -246,8 +243,7 @@ func TestTheFoldedDocumentIsHeldToEveryTierARule(t *testing.T) {
 
 	t.Run("what passes is normalized", func(t *testing.T) {
 		t.Parallel()
-		boot, err := parseTierA([]byte("retention:\n  backup_owner: platform-oncall\n"),
-			config.EnvOnly())
+		boot, err := parseTierA(nil, config.EnvOnly())
 		if err != nil {
 			t.Fatalf("expected a valid Tier A document, got: %v", err)
 		}
@@ -267,9 +263,9 @@ func TestTheFoldedDocumentIsHeldToEveryTierARule(t *testing.T) {
 // AND `crewlet run` ITSELF LOGS THEM: once its flags are folded in, and into
 // the log file it attached, the durable record of an unwatched node.
 //
-// The document leaves its backup owner unnamed and asks the embedded broker for
-// debug output; the run passes `-debug`, so the one advisory it may log is the
-// owner's. It stops after the advisories on a CREWLET_NODE_ID no node may carry.
+// The document has no backup schedule and no owner, and asks the embedded broker
+// for debug output; the run passes `-debug`, so the one advisory it may log is the
+// owner's. It stops after them, on a CREWLET_NODE_ID no node may carry.
 //
 // Mutation: drop the call from runEngine and no line is logged; move it ahead
 // of the logging fold and stream.debug joins the owner's; ahead of the log file
@@ -284,7 +280,7 @@ func TestRunLogsTheAdvisoriesOfTheDocumentItApplies(t *testing.T) {
 	dir := brokertest.TempDir(t)
 	boot := writeFile(t, dir, "crewlet.yaml", "store:\n  path: "+
 		filepath.Join(dir, "crewlet.db")+"\n"+
-		fixtureStream(dir)+"  debug: true\n"+fixtureKeyring)
+		fixtureStream(dir)+"  debug: true\n"+"backup:\n  enabled: false\n"+fixtureKeyring)
 	logFile := filepath.Join(dir, "node.log")
 
 	err := runEngine([]string{"-config", boot,
