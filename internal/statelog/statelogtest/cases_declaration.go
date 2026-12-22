@@ -137,14 +137,15 @@ func Declaration(c Candidate) []error {
 	// it makes the build retain, unread, records it wrote; a version no field
 	// introduced would be accepted from a newer peer and applied without the
 	// field it was minted for. Both stay silent until a rolling upgrade.
-	if err := c.Fields.Check(c.Domain.RecordVersion()); err != nil {
+	fields := c.Domain.RecordFields()
+	if err := fields.Check(c.Domain.RecordVersion()); err != nil {
 		add("%s: %w", name, err)
 	}
-	if len(c.Fields) != 0 && c.Carrying == nil {
+	if len(fields) != 0 && c.Carrying == nil {
 		add("%s declares %d versioned field(s) and no record carrying one — the "+
 			"stamp is certified by encoding a record that carries each field, so "+
 			"a table without Carrying is a table nothing checks the paths of",
-			name, len(c.Fields))
+			name, len(fields))
 	}
 
 	// The name is a durable key in three places unaware of each other: the

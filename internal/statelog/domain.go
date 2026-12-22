@@ -31,6 +31,11 @@ type Domain interface {
 	// this build cannot decode is RETAINED, with one exception").
 	RecordVersion() int
 
+	// RecordFields is every field a record of this domain may carry beyond
+	// the base format that THIS BUILD reads: what its encoder stamps by and
+	// what its suite certifies. Empty where no record has gained one.
+	RecordFields() RecordFields
+
 	// Envelope decodes the always-readable half of a record.
 	//
 	// It MUST NOT FAIL ON AN UNKNOWN VERSION: without an envelope, a record

@@ -100,7 +100,6 @@ func control() statelogtest.Candidate {
 			return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, version)},
 				stampByContent)
 		},
-		Fields: controlFields,
 		Carrying: func(field statelog.VersionedField) ([]byte, error) {
 			if field.Name != "widget.Colour" {
 				return nil, fmt.Errorf("the control has no field %s", field.Name)
@@ -278,7 +277,8 @@ func (controlBase) Stream() statelog.StreamSpec {
 
 // RecordVersion is 2: a build reads exactly the highest version its field
 // table introduces, and [controlFields] reaches 2.
-func (controlBase) RecordVersion() int { return 2 }
+func (controlBase) RecordVersion() int                  { return 2 }
+func (controlBase) RecordFields() statelog.RecordFields { return controlFields }
 
 func (controlBase) Envelope(payload []byte) (statelog.Envelope, error) {
 	var env statelog.Envelope
@@ -663,7 +663,7 @@ func TestTheSuiteHoldsAKindARowIntroducedToThatRowsVersion(t *testing.T) {
 	withGadgets := func(stamp stamper) statelogtest.Candidate {
 		c := control()
 		c.Kinds = []string{"widget", "gadget"}
-		c.Fields = fields
+		c.Domain = tabled{fields: fields}
 		c.Encode = func(kind, id, opID string, version int) ([]byte, error) {
 			return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, version)}, stamp)
 		}
@@ -736,7 +736,6 @@ func TestTheSuiteHoldsAGateToItsOwnChangedApplysVersion(t *testing.T) {
 				c := control()
 				c.Domain = gateChangedDomain{}
 				c.Rows = rowsOver(c.Domain)
-				c.Fields = gateFields
 				c.Write = gateWrite(tc.gate)
 				return c
 			})
@@ -763,7 +762,8 @@ var gateFields = statelog.RecordFields{
 // gateChangedDomain is the control at the build that reads its changed gate.
 type gateChangedDomain struct{ controlDomain }
 
-func (gateChangedDomain) RecordVersion() int { return 3 }
+func (gateChangedDomain) RecordVersion() int                  { return 3 }
+func (gateChangedDomain) RecordFields() statelog.RecordFields { return gateFields }
 
 // changedGate is an eviction as the write path publishes it, stamped at v
 // whatever it carries — the arms above choose both.
@@ -840,7 +840,7 @@ func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
 				misspelt := statelog.RecordFields{
 					{Name: "widget.Colour", Since: 2, Path: []string{"color"}},
 				}
-				c.Fields = misspelt
+				c.Domain = tabled{fields: misspelt}
 				c.Carrying = func(statelog.VersionedField) ([]byte, error) {
 					rec := controlRecord{
 						Envelope: controlEnvelope("widget", "carrying", "suite-carrying", 0),
@@ -880,27 +880,27 @@ func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		domain statelog.Domain
-		fields statelog.RecordFields
 		names  string
 	}{
 		"a build that reads a version no field introduced": {
-			domain: readsAhead{controlDomain{}}, fields: controlFields,
-			names: "no field introduced",
+			domain: readsAhead{controlDomain{}},
+			names:  "no field introduced",
 		},
 		"a field at a version the build does not read": {
-			domain: controlDomain{},
-			fields: statelog.RecordFields{{Name: "widget.Colour", Since: 3, Path: []string{"colour"}}},
-			names:  "would be retained by the build that wrote them",
+			domain: tabled{fields: statelog.RecordFields{
+				{Name: "widget.Colour", Since: 3, Path: []string{"colour"}},
+			}},
+			names: "would be retained by the build that wrote them",
 		},
 		"a field table with no record carrying its field": {
-			domain: controlDomain{}, fields: controlFields,
-			names: "no record carrying one",
+			domain: controlDomain{},
+			names:  "no record carrying one",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := control()
-			c.Domain, c.Fields = tc.domain, tc.fields
+			c.Domain = tc.domain
 			if tc.names == "no record carrying one" {
 				c.Carrying = nil
 			}
@@ -916,6 +916,14 @@ func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
 		})
 	}
 }
+
+// tabled is the control at a build reading another field table.
+type tabled struct {
+	controlDomain
+	fields statelog.RecordFields
+}
+
+func (d tabled) RecordFields() statelog.RecordFields { return d.fields }
 
 // readsAhead claims a record version its field table never reaches.
 type readsAhead struct{ controlDomain }

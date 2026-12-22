@@ -37,7 +37,7 @@ func TestAClosedCodeRecordVersionGainsNoField(t *testing.T) {
 			"PushEntry.Routing.WorkingFor.Grants", "PushEntry.WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
-	for _, field := range gitlet.VersionedFields() {
+	for _, field := range (gitlet.Domain{}).RecordFields() {
 		got[field.Since] = append(got[field.Since], field.Name)
 	}
 	for version, want := range closed {

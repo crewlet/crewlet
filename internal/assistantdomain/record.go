@@ -61,9 +61,6 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "incarnation"}},
 }
 
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // OpKind is what a record does.
 type OpKind string
 

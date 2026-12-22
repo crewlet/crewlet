@@ -53,6 +53,9 @@ func arbitratedKinds() []string {
 // RecordVersion is the record shape this build reads.
 func (Domain) RecordVersion() int { return RecordVersion }
 
+// RecordFields is every versioned field this build reads.
+func (Domain) RecordFields() statelog.RecordFields { return versionedFields }
+
 // Envelope decodes the half every build can read.
 func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	env, err := DecodeEnvelope(payload)

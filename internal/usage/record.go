@@ -101,9 +101,6 @@ var versionedFields = statelog.RecordFields{
 	{Name: "LedgerRow.Gapped", Since: 12, Path: []string{"ledger", "gapped"}},
 }
 
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // Kind is what a usage record is about.
 //
 // A NAMED STRING TYPE with a Valid method, so a kind a newer build publishes

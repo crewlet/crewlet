@@ -21,7 +21,7 @@ func TestAClosedChatRecordVersionGainsNoField(t *testing.T) {
 		5: {"WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
-	for _, field := range chatlet.VersionedFields() {
+	for _, field := range (chatlet.Domain{}).RecordFields() {
 		got[field.Since] = append(got[field.Since], field.Name)
 	}
 	for version, want := range closed {

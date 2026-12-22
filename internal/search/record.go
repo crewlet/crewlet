@@ -112,9 +112,6 @@ func (o Op) Valid() bool { return slices.Contains(Ops, o) }
 // [RecordVersion]: else peers on the previous version defer every vector.
 var versionedFields = statelog.RecordFields{}
 
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // minimumVersion is the lowest version r may be stamped at under
 // [versionedFields]: one where it carries nothing the base format lacked.
 func (r VectorRecord) minimumVersion() (int, error) {
