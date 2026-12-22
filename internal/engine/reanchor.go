@@ -137,6 +137,7 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	// this node's position row. Waiting for the heartbeat leaves them serving
 	// the old generation up to ten seconds; waiting for the snapshot interval
 	// leaves them nothing to adopt for up to a day.
+	s.forgetSkip()
 	s.publishPositions(ctx)
 	s.nudgeSnapshot()
 	// A reanchor of the usage log owes every day again: a restored copy is

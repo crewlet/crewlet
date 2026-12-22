@@ -989,3 +989,21 @@ func TestASnapshotsRecipientsAreTheCountedNodesOtherThanThisOne(t *testing.T) {
 		})
 	}
 }
+
+// A NODE WHOSE ROWS CONTINUE ANOTHER HISTORY FORGETS WHY IT TOOK NO SNAPSHOT OF THE
+// ONE BEFORE, and only that: the artefact it holds is still on its disk.
+//
+// Mutation: keep the reason, and its peers read that no snapshot is coming.
+func TestAReasonFromAnotherHistoryIsForgotten(t *testing.T) {
+	t.Parallel()
+	s := &stateLog{}
+	if s.forgetSkip(); s.snapshot.Load() != nil {
+		t.Error("a node that has concluded nothing now holds a conclusion")
+	}
+	s.snapshot.Store(&snapshotHeld{Manifest: statelog.Manifest{Artifact: "held"}, Have: true,
+		Skip: statelog.SkipLogDiverged})
+	s.forgetSkip()
+	if held := s.snapshot.Load(); held.Skip != "" || !held.Have || held.Manifest.Artifact != "held" {
+		t.Errorf("the node holds %+v, want its artefact and no reason", *held)
+	}
+}

@@ -333,6 +333,19 @@ type passedGeneration struct {
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause
+
+	// vanished is a writer that opened the generation and is gone, with nobody in
+	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
+	vanished bool
+}
+
+// waitsOver is what a node a peer re-anchored past waits for somebody over, and
+// empty while nobody has to act.
+func (p passedGeneration) waitsOver() StopCause {
+	if p.vanished {
+		return StopNoDonor
+	}
+	return p.waits
 }
 
 // passedHolder is who holds the generation a log moved to past this node's
@@ -391,6 +404,37 @@ func (p passedGeneration) err(domain, stream string) error {
 		"evicts that peer (`crewlet retention evict`) and re-anchors this stream "+
 		"(`crewlet retention reanchor -stream %s`)",
 		ErrGenerationPassed, lead, who, p.fleet, p.fleet, stream)
+}
+
+// finding is which verdict on an applier's history speaks for its rows.
+type finding int
+
+const (
+	foundNothing finding = iota
+	foundRecreated
+	foundPassed
+	foundDiverged
+)
+
+// findingOf is the verdict that speaks where several hold: ONE ORDER for the
+// refusals ([Runner.StreamIdentity]) and the alarm ([Runner.Halted]), or one
+// asks for what the other says to leave alone.
+//
+// A live peer's generation before every other: its snapshot answers them all,
+// while the reanchor a recreation asks for is refused here ([PermitReanchor]).
+// Otherwise the recreation, which that reanchor ends whoever opened a generation.
+func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog) finding {
+	switch {
+	case passed != nil && passed.holder == passedByPeer:
+		return foundPassed
+	case foreign != nil:
+		return foundRecreated
+	case passed != nil:
+		return foundPassed
+	case diverged != nil:
+		return foundDiverged
+	}
+	return foundNothing
 }
 
 // pastEnd reports a checkpoint past a log's last sequence — [Health.AheadOfLog],

@@ -1813,7 +1813,7 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		says(t, h.runner.Stopped(), own, []string{"adopts a snapshot", "peer"})
 		// AND ONLY THE REANCHOR ENDS IT: no reading of the register makes
 		// this node's own record somebody else's.
-		if changed, err := h.runner.RecheckPassed(t.Context(), 5); err != nil || changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 5, everyNodeRuns); err != nil || changed {
 			t.Fatalf("RecheckPassed on this node's own attempt = (%v, %v), want nothing", changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), own, []string{"adopts a snapshot"})
@@ -1825,13 +1825,13 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		h := passedBy(t, "node-peer", func(string) bool { return gone })
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 		gone = true
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed after the peer's eviction = (%v, %v), want the remedy moved",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), nothingToAdopt, []string{"adopts a snapshot"})
 		gone = false
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed after the readmission = (%v, %v), want it moved back",
 				changed, err)
 		}
@@ -1851,12 +1851,12 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		says(t, h.runner.StreamIdentity(), adopt, nil)
 		// EVERY UN-EVICTED PEER NOW STANDS BELOW IT: the ones that held it
 		// were evicted, since a published row is withdrawn by nothing else.
-		if changed, err := h.runner.RecheckPassed(t.Context(), 1); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed with no live holder = (%v, %v), want the remedy moved",
 				changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), nothingToAdopt, []string{"adopts a snapshot"})
-		if changed, err := h.runner.RecheckPassed(t.Context(), 2); err != nil || !changed {
+		if changed, err := h.runner.RecheckPassed(t.Context(), 2, everyNodeRuns); err != nil || !changed {
 			t.Fatalf("RecheckPassed with a live peer at 2 = (%v, %v), want an adoption again",
 				changed, err)
 		}

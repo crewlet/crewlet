@@ -1691,7 +1691,8 @@ func TestALogThatLostWhatAPeerHoldsRefusesWritesButNotTheEviction(t *testing.T) 
 // Everything it decides from rows the log no longer continues is refused, but
 // an eviction is decided from none of them, and evicting the decommissioned
 // peer that stranded a fleet is what releases it. A RECREATED stream is never
-// excused: this node's expectations there are sequences on another stream.
+// excused, nor one a peer has re-anchored since: this node's expectations there
+// are sequences on another stream.
 func TestANodeGateIsTheOneWriteAPassedNodeStillMakes(t *testing.T) {
 	t.Parallel()
 	gate := func(h *harness) error {
@@ -1705,6 +1706,7 @@ func TestANodeGateIsTheOneWriteAPassedNodeStillMakes(t *testing.T) {
 	}{
 		{"a generation the fleet moved past", func(h *harness) { h.applier.passedBy() }, true},
 		{"a stream rebuilt under the node", func(h *harness) { h.applier.rebuilt() }, false},
+		{"a rebuilt stream the fleet moved past", func(h *harness) { h.applier.rebuiltAndPassed() }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

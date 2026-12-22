@@ -173,12 +173,13 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
-		// ONE STOP, ONE ALARM: `log_stopped` names a halted log, and why. The worst
+		// ONE STOP, ONE ALARM: `log_stopped` names a halted log, and why, and a log
+		// it holds off over (a peer's snapshot is coming) needs nobody. The worst
 		// of the others, because the reading describes one NODE: averaging would
 		// hide the one log that is behind.
 		if halt, halted := running.runner.Halted(); halted {
 			d.Stopped = &halt
-		} else {
+		} else if _, judged := running.runner.Judged(); !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
 		}

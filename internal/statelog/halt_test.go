@@ -51,14 +51,14 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, probeSeal([]byte("not an envelope")))
 			return halted(t, h, statelog.ErrStopped)
-		}, "only the engine writes this stream"},
+		}, "Check first what else writes the broker's stream "},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			scopeless := env(1, "edit", "a", "op-1", 1)
 			scopeless.Scope = statelog.ScopeSet{}
 			h.fetch.offer(1, scopeless)
 			return halted(t, h, statelog.ErrStopped)
-		}, "only the engine writes this stream"},
+		}, "Check first what else writes the broker's stream "},
 		// BEFORE THE LOOP MEETS IT, by the heartbeat's reading alone: its reads and
 		// writes refuse from that reading on.
 		{statelog.StopRecreated, func(t *testing.T) *applyHarness {
@@ -81,17 +81,26 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// Nobody un-evicted holds the generation, so there is nothing to adopt.
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
-			if _, err := h.runner.RecheckPassed(t.Context(), 1); err != nil {
+			if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "also finishes one that stopped part-way"},
+		// BY THE RECORD OF A PEER THAT IS GONE, which left the register no row for
+		// this node to ask by.
+		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
+			h := passedByRecord(t, "node-gone")
+			if _, err := h.runner.RecheckPassed(t.Context(), 1, noNodeRuns); err != nil {
+				t.Fatalf("RecheckPassed: %v", err)
+			}
+			return h
+		}, "evict it"},
 		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return halted(t, h, statelog.ErrGenerationPassed)
-		}, "waits for that peer's snapshot"},
+		}, "goes on asking"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -116,12 +125,6 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
 					tc.cause, fired[0].Detail)
-			}
-			// NO COMMAND ENDS THREE OF THEM, and their lines say so rather than
-			// leave somebody to try one that costs the log.
-			unrepaired := tc.cause == statelog.StopForged || tc.cause == statelog.StopUnreadable
-			if said := strings.Contains(fired[0].Detail, "no crewlet command ends this stop yet"); said != unrepaired {
-				t.Errorf("the alarm over %s says %q", tc.cause, fired[0].Detail)
 			}
 			// A READ REFUSED FOR THIS STOP IS THIS ALARM'S, by the one code it
 			// refuses with: another code on the same log is another fault.
@@ -269,7 +272,47 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h := appliedThrough(t, 1)
 		passByPeer(t, h)
 		quiet(t, h, "the register's generation")
+		// THE READS REFUSED MEANWHILE ARE THAT ALARM'S TO JUDGE, or an ordinary
+		// reanchor raises `read_refusals` for a day in its place.
+		namedByLogStopped(t, h)
 		quiet(t, halted(t, h, statelog.ErrGenerationPassed), "the stop over it")
+		namedByLogStopped(t, h)
+	})
+
+	// THE RECORD COMES BEFORE THE ROW, and between the two only the writer can say
+	// whether there will be one. This node never asks until it stands.
+	t.Run("a log a peer's record re-anchored, its row not out", func(t *testing.T) {
+		t.Parallel()
+		h := passedByRecord(t, "node-peer")
+		recheck := func(fleet uint32, live func(context.Context, string) (bool, error)) {
+			t.Helper()
+			if _, err := h.runner.RecheckPassed(t.Context(), fleet, live); err != nil {
+				t.Fatalf("RecheckPassed: %v", err)
+			}
+		}
+		quiet(t, h, "a record no heartbeat has judged")
+		recheck(1, everyNodeRuns)
+		quiet(t, h, "a peer still finishing its reanchor")
+		recheck(1, noNodeRuns)
+		waits := func(when string) {
+			t.Helper()
+			if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+				t.Fatalf("Halted = %+v (%v) %s, want %s", halt, stands, when, statelog.StopNoDonor)
+			}
+		}
+		waits("once the peer is gone")
+		// AN ASK ANOTHER LOG MADE says nothing of this one, nor does a view of the
+		// fleet that cannot answer.
+		h.runner.SnapshotAsked("")
+		waits("after another log's ask")
+		if _, err := h.runner.RecheckPassed(t.Context(), 1, func(context.Context, string) (bool, error) {
+			return true, errors.New("not listed yet")
+		}); err == nil {
+			t.Error("RecheckPassed told nobody that it could not tell who runs")
+		}
+		waits("on a beat that could not tell who runs")
+		recheck(2, noNodeRuns)
+		quiet(t, h, "a peer whose row stands, which this node asks by")
 	})
 
 	// ITS SNAPSHOT IS THE ANSWER, whatever else this node found about its own rows,
@@ -286,6 +329,28 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		}
 		passByPeer(t, h)
 		quiet(t, h, "a recreated log whose peer re-anchored")
+		namedByLogStopped(t, h)
+		// AND THE REFUSAL SAYS THE SAME, leading with the peer: asked for a
+		// reanchor, an operator would be refused one. It still IS a recreation,
+		// which no write is excused over.
+		refusal := h.runner.StreamIdentity()
+		if !errors.Is(refusal, statelog.ErrGenerationPassed) || !errors.Is(refusal, statelog.ErrStreamRecreated) {
+			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
+		}
+		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
+			!strings.Contains(said, "adopts a snapshot") {
+			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot", said)
+		}
+		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
+		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+			t.Fatalf("RecheckPassed: %v", err)
+		}
+		halt, stands := h.runner.Halted()
+		if refusal = h.runner.StreamIdentity(); !stands || halt.Cause != statelog.StopRecreated ||
+			!strings.HasPrefix(refusal.Error(), statelog.ErrStreamRecreated.Error()) {
+			t.Errorf("Halted = %+v (%v) beside the refusal %v, want both to name the recreation",
+				halt, stands, refusal)
+		}
 	})
 
 	// WHILE SOMEBODY CAN DONATE: a node that asked the fleet and got no offer
@@ -315,7 +380,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h.runner.SnapshotAsked("")
 		quiet(t, h, "a node whose peer is taking its snapshot")
 		h.runner.SnapshotAsked(statelog.StopNoDonor)
-		if _, err := h.runner.RecheckPassed(t.Context(), 1); err != nil {
+		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
 		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopPassed {
@@ -335,6 +400,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h.rebuild(probeDomain{}, rebuilt)
 		halted(t, h, statelog.ErrStreamRecreated)
 		quiet(t, h, "a stop no live reading confirmed")
+		namedByLogStopped(t, h)
 		// THE LIVE STREAM IS THE ROWS' OWN: a rejoin re-keys the runner.
 		h.runner.ObserveStream(born)
 		quiet(t, h, "a stale verdict")
@@ -371,6 +437,12 @@ func TestEveryStopCauseHasWords(t *testing.T) {
 		if named := strings.Contains(fired[0].Detail, "statelog_applier_stopped"); named != (cause == "") {
 			t.Errorf("a halt over %q says %q", cause, fired[0].Detail)
 		}
+		// NO COMMAND ENDS THREE OF THEM, and their lines say so rather than leave
+		// somebody to try one that costs the log.
+		unrepaired := cause == statelog.StopForged || cause == statelog.StopUnreadable || cause == statelog.StopHole
+		if said := strings.Contains(fired[0].Detail, "no crewlet command ends this stop yet"); said != unrepaired {
+			t.Errorf("a halt over %q says %q", cause, fired[0].Detail)
+		}
 	}
 }
 
@@ -390,6 +462,45 @@ func passByPeer(t *testing.T, h *applyHarness) {
 	t.Helper()
 	if !h.runner.ObserveFleetGeneration(2) {
 		t.Fatal("the register's generation 2 established nothing")
+	}
+}
+
+// passedByRecord is a node stopped at the record writer opened generation 2 with,
+// which the register says nothing of.
+func passedByRecord(t *testing.T, writer string) *applyHarness {
+	t.Helper()
+	h := newApplyHarness(t, probeDomain{})
+	runner, err := statelog.NewRunner(statelog.RunnerDeps{
+		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Verifier: testVerifier(t, probeDomain{}),
+		Applier: h.applier, Fetch: h.fetch, Log: h.fetch, Node: h.db, DB: h.estate, Metrics: h.metrics,
+		Checkpoint: statelog.Position{Generation: 1}, NodeID: "node-self",
+		Evicted: func(context.Context, string) (bool, error) { return false, nil },
+	})
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	h.runner = runner
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+	opened := env(2, "edit", "b", "op-b", 1)
+	opened.Gen, opened.Writer = 2, writer
+	h.fetch.offer(2, opened)
+	return halted(t, h, statelog.ErrGenerationPassed)
+}
+
+// everyNodeRuns and noNodeRuns are the fleet's presence as
+// [statelog.Runner.RecheckPassed] asks it.
+func everyNodeRuns(context.Context, string) (bool, error) { return true, nil }
+func noNodeRuns(context.Context, string) (bool, error)    { return false, nil }
+
+// namedByLogStopped holds a read h refuses over its rows' history, and that read
+// alone, to be `log_stopped`'s to judge.
+func namedByLogStopped(t *testing.T, h *applyHarness) {
+	t.Helper()
+	for _, code := range []statelog.ReadRefusal{statelog.RefuseWrongStream, statelog.RefuseStalled} {
+		kind, named := h.runner.NamedBy(code)
+		if named != (code == statelog.RefuseWrongStream) || (named && kind != statelog.KindLogStopped) {
+			t.Errorf("a %s refusal is named by %q (%v)", code, kind, named)
+		}
 	}
 }
 

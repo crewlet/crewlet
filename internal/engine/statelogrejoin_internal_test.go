@@ -1029,10 +1029,17 @@ func TestARejoinThatCouldNotOpenWhatItInstalledSaysTheRowsWereReplaced(t *testin
 	heard := &heardMoves{}
 	e.SetOnIdentityMoved(heard.hear)
 	refuse.arm(t, n.back.Store.ReplicatedFile())
+	if !running.runner.ObserveFleetGeneration(at.Generation + 1) {
+		t.Fatal("the premise: a peer's reanchor past these rows established nothing")
+	}
 	err := e.rejoin(s.run, s)
 	if !errors.Is(err, statelog.ErrEstateNotRestored) {
 		t.Fatalf("rejoin = %v, want %v — the artefact is installed and the "+
 			"store would not open it", err, statelog.ErrEstateNotRestored)
+	}
+	// AND THE ALARM SAYS IT ONCE A PEER RE-ANCHORED THE LOG, or only a log line does.
+	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+		t.Errorf("Halted = %+v (%v) with the database lost, want %s", halt, stands, statelog.StopNotInstalled)
 	}
 	if refuse.refused.Load() == 0 {
 		t.Fatal("the store never turned the installed file away, so the join " +

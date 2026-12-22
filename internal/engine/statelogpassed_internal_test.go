@@ -286,7 +286,13 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	next := copied.Generation + 1
 
 	// THE PEER'S REANCHOR, the restored case: its checkpoint at the log's end
-	// in the next generation, and its generation record right after it.
+	// in the next generation, and its generation record right after it. It runs,
+	// as this node's view of the fleet says before the record lands.
+	presentAsDataNode(t, e, "donor")
+	waitUntil(t, 20*time.Second, "this node to see the peer running", func() bool {
+		runs, runsErr := s.runs(t.Context(), "donor")
+		return runsErr == nil && runs
+	})
 	record, keeps, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
 		Generation: next, Case: statelog.ReanchorRestored, By: "ops-1", Writer: "donor",
 		At: time.Now().UTC(),
@@ -321,14 +327,27 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 			"record was applied into rows from the one before", got, end)
 	}
 
+	// A PEER STILL FINISHING ITS REANCHOR has no row out, and needs nobody.
+	s.publishPositions(t.Context())
+	if halt, stands := running.runner.Halted(); stands {
+		t.Fatalf("Halted = %+v while the peer that wrote the record runs, want none", halt)
+	}
+
 	// WHILE NOBODY CAN DONATE, SOMEBODY IS TOLD: quiet until this node has asked
 	// the fleet, then the halt that says what it waits for. The peer's row names
 	// the artefact it took before its reanchor, so a join waits to hear from it.
 	peer := coord.NodePositions{
 		NodeID: "donor", At: time.Now().UTC(), SnapshotBytes: 4096,
-		Domains: map[string]coord.DomainPosition{running.domain.Name(): {
-			Generation: next, Seq: end, AppliedThrough: end, StreamCreatedAt: live,
-		}},
+		Domains: map[string]coord.DomainPosition{},
+	}
+	// It stands where this node does on every other log.
+	for _, l := range s.running() {
+		on := l.runner.Committed()
+		peer.Domains[l.domain.Name()] = coord.DomainPosition{Generation: on.Generation, Seq: on.Seq,
+			AppliedThrough: on.Seq, StreamCreatedAt: l.runner.KeyedTo()}
+	}
+	peer.Domains[running.domain.Name()] = coord.DomainPosition{
+		Generation: next, Seq: end, AppliedThrough: end, StreamCreatedAt: live,
 	}
 	rejoin := s.rejoin
 	quietHeartbeat(s)
@@ -359,6 +378,13 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	if halt, stands := running.runner.Halted(); stands {
 		t.Fatalf("Halted = %+v while the peer takes its snapshot, want none", halt)
 	}
+	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
+	// the alarm would clear at one ask and fire again at the next.
+	s.snapshotAsked(joinUnable)
+	s.snapshotAsked(joinDonorUnready)
+	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
+	}
 	// AND GONE, it answers nothing.
 	if err := copying.Unsubscribe(); err != nil {
 		t.Fatalf("stop answering for the peer: %v", err)
@@ -370,8 +396,9 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 		t.Fatalf("Halted = %+v (%v) once no node offered a snapshot, want %s", halt, stands, statelog.StopNoDonor)
 	}
 	// AS SOON AS ONE IS OFFERED it is over, before the transfer is.
-	var waiting atomic.Bool
+	var waiting, fetched atomic.Bool
 	pinned.onPin(func() {
+		fetched.Store(true)
 		_, stands := running.runner.Halted()
 		waiting.Store(waiting.Load() || stands)
 	})
@@ -388,6 +415,9 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil &&
 			at.Generation == next && at.Seq >= genSeq
 	})
+	if !fetched.Load() {
+		t.Error("the adoption pinned no tail, so nothing was read as it fetched")
+	}
 	if waiting.Load() {
 		t.Error("the node still said no node offers a snapshot while it fetched one")
 	}

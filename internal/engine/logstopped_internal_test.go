@@ -135,6 +135,36 @@ func TestApplyLagReadsTheBacklogItself(t *testing.T) {
 	}
 }
 
+// A LOG THAT IS STUCK WITHOUT HAVING STOPPED IS SAID BY THE REPORT, whatever its
+// backlog reads: the row's own health and the alarm are one reading.
+//
+// Mutation: leave the lag out of the report, or its frozen time, and nothing is.
+func TestTheReportRaisesApplyLagOverAStuckLog(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	running := r.state.Domain(worklet.Domain{}.Name())
+	// NO HEARTBEAT LOOKS AGAIN while the last look is judged.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
+	running.progress.mu.Lock()
+	running.progress.movedAt, running.progress.behind = time.Now().Add(-2*statelog.StallGrace), true
+	running.progress.mu.Unlock()
+	rep := r.Report(t.Context())
+	if !alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindLogStopped) {
+		t.Errorf("a log stuck for %s raised %+v, want apply_lag and no log_stopped",
+			2*statelog.StallGrace, rep.Alarms)
+	}
+	// ITS CHECKPOINT STANDS STILL FOR AS LONG AS A PEER'S SNAPSHOT TAKES once that
+	// peer re-anchored it, and neither alarm asks anybody to look at the applier.
+	if !running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1) {
+		t.Fatal("a peer's reanchor past these rows established nothing")
+	}
+	if rep = r.Report(t.Context()); alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindLogStopped) {
+		t.Errorf("a log waiting for a peer's snapshot raised %+v", rep.Alarms)
+	}
+}
+
 // THE LAG GAUGE SAYS WHAT A REQUEST IS JUDGED BY, the frozen time included: over
 // the backlog alone, a stuck log would read a fraction of a second behind.
 //
