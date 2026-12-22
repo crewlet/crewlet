@@ -15,8 +15,9 @@ const batchBytes = 64 << 10
 // NEVER find's OWN `-exec … {} +` (TestNoBoxScriptBatchesWithFind): a batch
 // that cannot run is an error here, never an empty answer.
 //
-// The statuses leave by descriptor 3, as a pipeline has only its last command's,
-// and run's output by 4, made inside braces so a caller may redirect the whole.
+// A pipeline has only its last command's status, so any other leaves by
+// descriptor 3, and run's output by 4, made inside braces so a caller may
+// redirect the whole.
 func OverFound(names, run string) string { return OverFoundInto(names, run, "") }
 
 // OverFoundInto is [OverFound] with run's output read by into, a command, whose
@@ -28,5 +29,5 @@ func OverFoundInto(names, run, into string) string {
 		run = `{ ` + run + ` || echo failed >&3; } | ` + into
 	}
 	return `{ { crover=$({ { ` + names + `; echo "$?" >&3; } | ` + run +
-		` >&4 || echo failed >&3; } 3>&1) && [ "$crover" = 0 ]; } 4>&1; }`
+		` >&4; } 3>&1) && [ "$crover" = 0 ]; } 4>&1; }`
 }
