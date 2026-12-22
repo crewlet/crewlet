@@ -199,7 +199,9 @@ func (s Session) Unkept() *executorkeep.Unkept {
 // endWentPast reports whether the row's end says its turn went on past THE
 // SESSION THIS ROW NAMES: it names a newer capture not kept ([Session.Unkept]),
 // or sets [executorkeep.Ending.WentOn] with no [executorkeep.Ending.LastWord] or
-// one newer than the row's place. THE ONE READING OF IT, so no two differ.
+// one newer than the row's place. THE ONE READING OF IT, so no two differ. The
+// writer sets WentOn beside every newer Unkept; an end that names the capture
+// alone reads the same, since a newer capture is itself the turn going on.
 //
 // Held to the row's place, as [Session.Unkept] is: the run's record can hold
 // refused a capture the log took anyway, and where that is the last word the

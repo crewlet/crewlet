@@ -2310,10 +2310,11 @@ stalls they cause last until every node runs this build, seat by seat. And an
 end that a node of this build without `data` routes to a data node still at
 version 3 loses `went_on` and `last_word` on the way: the estate router's server
 decodes a write's arguments into its own build's types, which drop a key it does
-not know, so that node writes the end without them, and every node applies it
-so: a session beside a newer capture not kept still reads as one the turn went
-on past, and one with none beside it is kept without a word that the turn went
-on past it, for as long as such a data node serves the seat's ends.
+not know, so that node writes the end without them. A session beside a newer
+capture not kept still reads as one the turn went on past, though the older
+node takes it off its own row, so the two keep different rows; and one with
+none beside it is kept without a word that the turn went on past it. Both last
+for as long as such a data node serves the seat's ends.
 
 **The alternative**, releasing only where the turn's last launch ran a session
 other than the one the row names and absorbing nothing after a release, keeps
