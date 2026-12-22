@@ -331,9 +331,10 @@ func TestAThreadCodexDroppedBesideOthersIsNamed(t *testing.T) {
 
 // A DATABASE THAT STANDS AS THE LAUNCH RESTORED IT IS KEPT, however many other
 // files the take only counted: what became of it is the take's own word, never
-// guessed from those.
+// guessed from those. One that was not kept is refused for the take's own reason.
 //
-// Mutation, red: take a database for lost where files were only counted.
+// Mutations, each red: take a database for lost where files were only counted;
+// or give no reason but that it was not taken.
 func TestADatabaseThatStandsIsNotTakenForLost(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -341,12 +342,21 @@ func TestADatabaseThatStandsIsNotTakenForLost(t *testing.T) {
 	put(t, filepath.Dir(paths.codexRememberedAnswer()), filepath.Base(paths.codexRememberedAnswer()),
 		`{"threads":1,"answered":1,"whole":true}`)
 	rec := memoryLaunch{Base: map[string]executorkeep.FileBase{codexMemoryDatabase: {}, codexSummariesDir + "/a.md": {}}}
-	take := sandbox.MemoryTake{LeftOut: executorkeep.LeftOuts{More: 3}}
-	for became, kept := range map[string]map[string]executorkeep.LeftOutReason{"stands": {codexMemoryDatabase: ""},
-		"refused": {codexMemoryDatabase: executorkeep.LeftStoreRefused}, "never read": nil} {
-		said, err := threadsRow.Threads.check(t.Context(), box, paths, rec, take, kept, nil)
-		if (err == nil) != (became == "stands") || said != "" {
-			t.Errorf("a database that %s came to %q (%v)", became, said, err)
+	for became, c := range map[string]struct {
+		came    map[string]executorkeep.LeftOutReason
+		leftOut []executorkeep.LeftOut
+		why     string // the reason the refusal gives, "" for none
+	}{
+		"stands":  {came: map[string]executorkeep.LeftOutReason{codexMemoryDatabase: ""}},
+		"refused": {came: map[string]executorkeep.LeftOutReason{codexMemoryDatabase: executorkeep.LeftStoreRefused}, why: "store_refused"},
+		"left out of the set": {leftOut: []executorkeep.LeftOut{{Path: codexMemoryDatabase, Why: executorkeep.LeftOverSet}},
+			why: "over_set"},
+		"never read": {why: "untaken"},
+	} {
+		take := sandbox.MemoryTake{LeftOut: executorkeep.LeftOuts{Files: c.leftOut, More: 3}}
+		said, err := threadsRow.Threads.check(t.Context(), box, paths, rec, take, c.came, nil)
+		if (err == nil) != (c.why == "") || err != nil && !strings.Contains(err.Error(), "("+c.why+")") || said != "" {
+			t.Errorf("a database that was %s came to %q (%v), want it refused for %q", became, said, err, c.why)
 		}
 	}
 }
