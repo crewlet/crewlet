@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/imagetest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -44,7 +45,7 @@ func TestAContainerBoxStartsFromItsSeatsCachedHome(t *testing.T) {
 	cuts := &cutsSeen{}
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{
 		Placement: sandbox.Container, StateDir: t.TempDir(),
-		Image: sandboxImage(), Runtime: filepath.Base(runtime), Homes: cuts,
+		Image: imagetest.SandboxImage(), Runtime: filepath.Base(runtime), Homes: cuts,
 	})
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)
