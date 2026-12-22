@@ -22,7 +22,7 @@ const leavesEnv = "CREWLET_TEST_LEAVES"
 
 var leftBehind = []procgroup.Left{
 	{Running: procgroup.Running{PID: 900, Start: "boot:9"}, Program: "daemon", Refused: true},
-	{Running: procgroup.Running{PID: 901, Start: "boot:10"}, Program: "two words\n"},
+	{Running: procgroup.Running{PID: 901, Start: "boot:10"}, Program: "two words\n", Sent: true},
 }
 
 func init() {

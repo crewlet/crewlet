@@ -286,15 +286,20 @@ func (e *ending) still(wait time.Duration) error {
 		return fmt.Errorf("procgroup: a process is still there %v after SIGKILL, though no listing names it", wait)
 	}
 	unended := &LeftError{Wait: wait, Err: e.err}
+	why := "each was gone by its signal: something goes on starting the next"
 	for _, p := range e.left {
-		left := Left{Running: p, Refused: e.killed[p] != nil}
+		refusal, tried := e.killed[p]
+		left := Left{Running: p, Sent: tried && refusal == nil, Refused: refusal != nil}
 		if proc, found, err := Inspect(p.PID); err == nil && found && proc.Start == p.Start {
 			left.Program = proc.Program
 		}
+		if left.Sent {
+			why = "the kernel has not taken them yet"
+		}
 		unended.Left = append(unended.Left, left)
-		unended.Err = cmp.Or(unended.Err, e.killed[p])
+		unended.Err = cmp.Or(unended.Err, refusal)
 	}
-	unended.Err = cmp.Or(unended.Err, errors.New("the kernel has not taken them yet"))
+	unended.Err = cmp.Or(unended.Err, errors.New(why))
 	return unended
 }
 
@@ -317,8 +322,10 @@ type Left struct {
 	Running
 	// Program is [Process.Program], "" where it was gone by then.
 	Program string
-	// Refused is that it refused SIGKILL. One that did not was sent it.
-	Refused bool
+	// Sent is that it was sent SIGKILL, and Refused that it refused it. Neither
+	// is one listed that was gone before its signal, or that could not be asked,
+	// which [End] alone leaves.
+	Sent, Refused bool
 }
 
 // namedLeft is how many processes [NameLeft] names: enough to look one up, in a
@@ -331,9 +338,12 @@ const namedLeft = 10
 func NameLeft(left []Left) string {
 	named := make([]string, 0, namedLeft)
 	for _, p := range left[:min(len(left), namedLeft)] {
-		how := "was sent SIGKILL"
-		if p.Refused {
+		how := "sent no SIGKILL"
+		switch {
+		case p.Refused:
 			how = "refused SIGKILL"
+		case p.Sent:
+			how = "was sent SIGKILL"
 		}
 		named = append(named, fmt.Sprintf("pid %d %.64q, started %.64q, %s", p.PID, p.Program, p.Start, how))
 	}

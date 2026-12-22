@@ -510,7 +510,7 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 				}, 0, wait)
 				took, want := time.Since(c.began), tc.chained+wait
 				unended, _ := errors.AsType[*LeftError](err)
-				if unended == nil || !slices.Equal(unended.Left, []Left{{Running: stuck, Refused: tc.refuses}}) ||
+				if unended == nil || !slices.Equal(unended.Left, []Left{{Running: stuck, Sent: !tc.refuses, Refused: tc.refuses}}) ||
 					errors.Is(err, syscall.EPERM) != tc.refuses {
 					t.Fatalf("EndUntil = %v, want pid %d alone named, and why", err, stuck.PID)
 				}
@@ -557,10 +557,11 @@ func TestEndUntilGoesOnForWhatNoListingNames(t *testing.T) {
 }
 
 // END IS OVER AT ITS BOUND whatever is still starting: its caller waits on it,
-// and a chain that is new to every listing is no reason to list for ever.
+// and a chain that is new to every listing is no reason to list for ever. It
+// says that no process it names was sent SIGKILL, each gone by then.
 //
 // Mutation: list again at once for as long as a listing finds somebody new, and
-// it never answers.
+// it never answers; take one that did not refuse SIGKILL for one sent it.
 func TestEndIsOverAtItsBoundBesideAChain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -571,8 +572,9 @@ func TestEndIsOverAtItsBoundBesideAChain(t *testing.T) {
 			list:  func() ([]Running, error) { return c.listedLate(), nil },
 			send:  func(r Running, _ os.Signal) error { return c.kill(r) },
 		}, 0, wait)
-		if err == nil || !strings.Contains(err.Error(), "1 processes are still there 1s after SIGKILL") {
-			t.Fatalf("End = %v, want the chain said to be there", err)
+		if err == nil || !strings.Contains(err.Error(), "1 processes are still there 1s after SIGKILL") ||
+			!strings.Contains(err.Error(), "sent no SIGKILL): each was gone by its signal") {
+			t.Fatalf("End = %v, want the chain said to be there, and that no signal reached it", err)
 		}
 		if took := time.Since(c.began); took > wait+2*endScan {
 			t.Errorf("it gave up after %v, want %v", took, wait)
