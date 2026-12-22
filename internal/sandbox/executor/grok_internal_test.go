@@ -220,10 +220,10 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 		if e.Kind == EntryBrief {
 			briefs++
 		}
-		failures = failures || e.Kind == EntryToolCall && e.Failed
+		failures = failures || e.Kind == EntryToolResult && e.Failed
 	}
 	if !failures {
-		t.Error("the call that timed out is not marked failed")
+		t.Error("the result of the call that timed out is not marked failed")
 	}
 	if briefs != 1 {
 		t.Errorf("%d briefs, want the task alone: a hook's words are never a brief", briefs)
@@ -257,18 +257,18 @@ func TestAGrokCallFailedInWordsAloneReadsAsFailed(t *testing.T) {
 	if bytes.Contains(record, []byte("isError")) {
 		t.Fatal("the record marks its failed call, so its words decide nothing here")
 	}
-	calls := 0
+	results := 0
 	for _, e := range grokTranscriptOf(t, museArchive(t, map[string][]byte{"s.jsonl": record})) {
-		if e.Kind != EntryToolCall {
+		if e.Kind != EntryToolResult {
 			continue
 		}
-		calls++
+		results++
 		if !e.Failed {
-			t.Errorf("the call that failed to spawn reads as %+v, want it failed", e)
+			t.Errorf("the result of the call that failed to spawn reads as %+v, want it failed", e)
 		}
 	}
-	if calls != 1 {
-		t.Errorf("%d calls, want the one that failed", calls)
+	if results != 1 {
+		t.Errorf("%d results, want the failed call's", results)
 	}
 	for _, e := range grokTranscriptOf(t, grokFixture(t, "plain.session.tgz")) {
 		if e.Failed {
