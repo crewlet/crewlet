@@ -102,6 +102,7 @@
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
   - `internal/sandbox.TestAFinalTakeOfNothingReplacesItsJobsEarlierWord`
   - `internal/sandbox.TestAWaitingTakeSettlesItsOwnWordAlone`
+  - `internal/sandbox.TestAWaitingWordNeverTakesATakenRowBack`
   - `internal/executorkeep.TestALateChangeNeverUndoesWhatWasDoneSince`
   - `internal/executorkeep.TestALateRewriteOfAnEntryKeyedByItsTextIsKnownByItsPlace`
   - `internal/executorkeep.TestAFormatDecidingItsOwnEntriesDecidesALateOne`

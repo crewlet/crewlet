@@ -1007,6 +1007,47 @@ func TestAWaitingTakeSettlesItsOwnWordAlone(t *testing.T) {
 	}
 }
 
+// A WORD THAT WAITS NEVER TAKES A TAKEN ROW BACK: one read of a box is told its
+// take waits, another lands the same take and its entry is settled, and the
+// first's word, written last, would say for good that something waits.
+//
+// Mutations, each red: let the row take a waiting word over a taken one; refuse
+// it on a row nothing took yet; refuse every word over a taken one.
+func TestAWaitingWordNeverTakesATakenRowBack(t *testing.T) {
+	t.Parallel()
+	word := func(why executorkeep.LeftOutReason) executorkeep.LeftOuts {
+		return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: why}}}
+	}
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
+	run := memoryRun(t, store, "launch-digest", nil)
+	for _, step := range []struct {
+		name  string
+		came  executorkeep.LeftOuts
+		wrote bool
+		want  []executorkeep.LeftOut
+	}{
+		{"a waiting word on a row nothing took", word(executorkeep.LeftPending), true, word(executorkeep.LeftPending).Files},
+		{"the word of the take that landed", word(executorkeep.LeftDelivered), true, word(executorkeep.LeftDelivered).Files},
+		{"a waiting word over that one", word(executorkeep.LeftPending), false, word(executorkeep.LeftDelivered).Files},
+		{"a landed take that left nothing out", executorkeep.LeftOuts{}, true, nil},
+		{"a waiting word over nothing left out", word(executorkeep.LeftPending), false, nil},
+	} {
+		_, wrote, err := store.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
+			MemoryOutcome{LeftOut: step.came, Taken: true, OpID: "op-1"})
+		if err != nil || wrote != step.wrote {
+			t.Errorf("%s came to %v, %v, want %v", step.name, wrote, err, step.wrote)
+		}
+		row, _, err := store.Get(t.Context(), "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := leftOnRow(row); !slices.Equal(got, step.want) || !row.Launch.MemoryTaken {
+			t.Errorf("after %s the row names %v, taken %v, want %v and taken", step.name, got,
+				row.Launch.MemoryTaken, step.want)
+		}
+	}
+}
+
 // A READ THAT TOOK NOTHING LOSES TO ONE THAT DID, whichever's write lands last:
 // the row refuses it, so nothing goes to the log, where it would stand over
 // what the other read applied.
