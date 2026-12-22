@@ -114,8 +114,11 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 // THE KEEP SCAN FAILS WHERE IT CANNOT DO ITS WORK, with each kind of tool a box
 // has and wherever in a batch that is.
 //
+// It says which directory, in its own words: a tool's would name the file, whose
+// name may hold a value.
+//
 // Mutations, each red: go on past a step that failed; go on past a name or a link
-// that could not be read.
+// that could not be read; say nothing; let rm say it.
 func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 	t.Parallel()
 	const word = "a-word-of-its-own"
@@ -137,8 +140,10 @@ func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 			before string      // run in the scan's shell before it
 			passes bool
 		}{
-			"by its name":            {plant: func(dir string) error { return os.WriteFile(filepath.Join(dir, word), nil, 0o600) }},
-			"by what it holds":       {plant: func(dir string) error { return os.WriteFile(filepath.Join(dir, "a"), []byte(word), 0o600) }},
+			"by its name": {plant: func(dir string) error { return os.WriteFile(filepath.Join(dir, word), nil, 0o600) }},
+			"by what it holds": {plant: func(dir string) error {
+				return os.WriteFile(filepath.Join(dir, "a"), []byte(word), 0o600)
+			}},
 			"by where it leads":      {plant: func(dir string) error { return os.Symlink(word, filepath.Join(dir, "a")) }},
 			"nothing to remove":      {plant: func(dir string) error { return os.WriteFile(filepath.Join(dir, "a"), nil, 0o600) }, passes: true},
 			"a link it cannot reach": {plant: leads, mode: 0o400},
@@ -160,6 +165,10 @@ func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 				exit := (*exec.ExitError)(nil)
 				if failed := errors.As(err, &exit); failed == tc.passes || (err != nil && !failed) {
 					t.Errorf("the scan answered %q (%v)", out, err)
+				}
+				if failed := exit != nil; failed && (!strings.Contains(string(exit.Stderr), "read-only") ||
+					strings.Contains(string(exit.Stderr), word)) {
+					t.Errorf("the scan said %q, want the directory named and no value", exit.Stderr)
 				}
 			})
 		}

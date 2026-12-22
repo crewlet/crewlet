@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // A CONVERSATION'S BOX OUTLIVES ITS TURN (ADR-0204; docs/concepts/code-sandbox.md,
@@ -623,6 +626,40 @@ func (c *Coordinator) prepareKept(ctx context.Context, m *Manager, run PendingRu
 		}
 	}
 	return keeper.KeepBox(ctx, run.SandboxID, values)
+}
+
+// keepSaidBytes is the most of a failed scan's words its error carries: the
+// first lines, which name what failed.
+const keepSaidBytes = 1 << 10
+
+// withoutValues is text, what a keep's failed scan said, as the engine logs it:
+// each of values the box was handed replaced, a value of several lines by each
+// ([valueLines]), since a file's name may hold one and the log's own redaction
+// knows a credential by its shape alone. REPLACED FIRST, THEN CUT: a cut
+// through a value would leave its opening.
+func withoutValues(text string, values []string) string {
+	lines := valueLines(values)
+	// The longest first: one may open with another.
+	slices.SortFunc(lines, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(lines))
+	for _, l := range lines {
+		pairs = append(pairs, l, redact.Marker+"handed value]")
+	}
+	return textcut.Within(strings.NewReplacer(pairs...).Replace(text), keepSaidBytes)
+}
+
+// valueLines is what a kept home is searched for: each line of values at least
+// eight bytes long, once.
+func valueLines(values []string) []string {
+	var lines []string
+	for _, v := range values {
+		for l := range strings.SplitSeq(v, "\n") {
+			if len(l) >= 8 && !slices.Contains(lines, l) {
+				lines = append(lines, l)
+			}
+		}
+	}
+	return lines
 }
 
 // notKept says why a box that could be kept is reclaimed instead.

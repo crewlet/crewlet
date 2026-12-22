@@ -879,7 +879,7 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 	}
 	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds()})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))
 	}
 	if err != nil {
 		return KeptFacts{}, fmt.Errorf("sandbox: scanning box %s's home to keep it: %w", id, err)
@@ -1177,14 +1177,7 @@ const (
 // removed after. The scan is hygiene, not a boundary: the box's own code wrote
 // the home and may hide a value in any encoding it likes.
 func kubeKeepScan(secrets []string) (string, error) {
-	var patterns []string
-	for _, s := range secrets {
-		for _, line := range strings.Split(s, "\n") {
-			if len(line) >= 8 && !slices.Contains(patterns, line) {
-				patterns = append(patterns, line)
-			}
-		}
-	}
+	patterns := valueLines(secrets)
 	var end string
 	for end == "" || slices.Contains(patterns, end) {
 		var tag [8]byte
@@ -1204,19 +1197,20 @@ func kubeKeepScan(secrets []string) (string, error) {
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
 		// contents. A file grep cannot read (status 2) goes too; a name or a
-		// link the scan cannot read fails it.
+		// link the scan cannot read fails it, and it says where.
 		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '
 P=$1; H=$2; shift 2
-gone() { rm -rf "$1" && printf "removed %s\n" "$2" || exit 1; }
+fail() { printf "%s\n" "$1" >&2; exit 1; }
+gone() { rm -rf "$1" 2> /dev/null || fail "$2 could not be removed"; printf "removed %s\n" "$2" || exit 1; }
 for f; do
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
-  if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || exit 1; continue; fi
+  if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
   printf "%s\n" "$n" | grep -qF -f "$P"
-  case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) exit 1 ;; esac
+  case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
   if [ -L "$f" ]; then
-    l=$(ls -ld "$f") || exit 1
+    l=$(ls -ld "$f" 2> /dev/null) || fail "a link in $d could not be read"
     printf "%s\n" "$l" | grep -qF -f "$P"
-    case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) exit 1 ;; esac; continue
+    case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac; continue
   fi
   [ -f "$f" ] || continue
   grep -qF -f "$P" "$f" 2> /dev/null; s=$?
