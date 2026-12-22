@@ -40,10 +40,9 @@ import (
 // decided yet about the pages only B holds.
 //
 // NOR ABOUT THE ALARMS IT KEPT: a node writes each one it raises to the advisor's log
-// by itself, so B is ahead there as well. Every log that keeps B out is named, and it
-// adopts once each is decided. A may be ahead there too, further than B, whose reanchor
-// decides it, or have lost nothing and leave B's alarm kept: both are staged, neither left
-// to timing.
+// by itself, so B is ahead there as well. Every log that keeps B out is named. A may be
+// ahead there too and re-anchor it, or have lost nothing and leave B's alarm kept: both
+// are staged, neither left to timing.
 func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T) {
 	t.Parallel()
 	for name, alarmKept := range map[string]bool{"the peer decided about the alarms": false, "the peer lost no alarm": true} {
@@ -181,8 +180,10 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 			t.Fatalf("publish A's row: %v", err)
 		}
 		if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != was-1 ||
-			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) {
-			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept", need, err, stream)
+			slices.ContainsFunc(need.kept, names(stream)) || !slices.Contains(need.passed, domain) ||
+			need.want.Holding[domain].Seq == 0 {
+			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept and its newest "+
+				"record asked for", need, err, stream)
 		}
 	}
 }
@@ -237,14 +238,14 @@ func streamDir(t *testing.T, root, stream string) string {
 	return found[0]
 }
 
-// A NODE THAT WAS DOWN KEEPS WHAT THE REANCHOR DIDN'T KNOW OF. B wrote further along the
+// A NODE THAT WAS DOWN KEEPS WHAT NOBODY ELSE HOLDS. B wrote further along the
 // tracker's log than A before the restore, and the register came back as old as the log,
 // so A re-anchors as the furthest there is. B's rows past A's are in no other database
-// then, and only somebody who knows of them can give them up: by evicting B, also
-// once it is back. Even so they stand until a snapshot is there to replace them.
+// then, and only somebody who knows of them can give them up: by evicting B, for as long
+// as it stays evicted. Even so they stand until a snapshot is there to replace them.
 //
-// Mutations: adopt wherever a peer re-anchored; read the figure without the writer's own
-// position; leave B's standing on the log out; answer for every copy of the usage days.
+// Mutations: adopt wherever a peer re-anchored; leave B's standing on the log out; let a
+// readmission give rows up; answer for every copy of the usage days.
 func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -270,7 +271,6 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	// A RE-ANCHORS every log it is ahead on.
 	ea, backA := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
-	weighed := a.Domain(tracker).runner.Committed().Seq
 	if did := reanchorWhatItIsAheadOn(t, ea); !slices.Contains(did, tracker) {
 		t.Fatalf("A re-anchored %v, want the tracker among them", did)
 	}
@@ -291,27 +291,31 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
 	})
 	quietHeartbeat(b)
-	keeps := func() []statelog.LostRows {
+	asks := func() statelog.ConsumedRecord {
 		t.Helper()
 		need, err := b.replayable(t.Context(), b.openLogs())
-		if err != nil || !slices.Contains(need.passed, tracker) {
-			t.Fatalf("replayable = %+v, %v, want the tracker re-anchored past B", need, err)
+		if err != nil || !slices.Contains(need.passed, tracker) || len(need.kept) != 0 {
+			t.Fatalf("replayable = %+v, %v, want the tracker re-anchored past B and every log decided", need, err)
 		}
-		return need.kept
+		return need.want.Holding[tracker]
 	}
-	want := []statelog.LostRows{{Stream: trackerLog, From: weighed + 1, To: b.Domain(tracker).runner.Committed().Seq}}
-	if got := keeps(); !slices.Equal(got, want) {
-		t.Fatalf("B keeps %+v, want %+v", got, want)
+	newest := b.Domain(tracker).runner.Committed().Seq
+	if got := asks(); got.Seq == 0 || got.Seq > newest || got.StoredAt.IsZero() {
+		t.Fatalf("B asks for %+v, want its newest record of the tracker, up to %d", got, newest)
 	}
 
-	// EVICTING B GIVES ITS ROWS UP, and it stays so once B is readmitted.
+	// EVICTING B GIVES ITS ROWS UP, and readmitting it before it adopted takes that back.
 	appendEviction(t, b.Domain(tracker), "op-evict-b", d.b.Node.ID)
-	if got := keeps(); len(got) != 0 {
-		t.Errorf("evicted, B still keeps %+v", got)
+	if got := asks(); got != (statelog.ConsumedRecord{}) {
+		t.Errorf("evicted, B still asks for %+v", got)
 	}
 	appendReadmission(t, b.Domain(tracker), "op-readmit-b", d.b.Node.ID)
-	if got := keeps(); len(got) != 0 {
-		t.Errorf("readmitted, B keeps %+v again", got)
+	if got := asks(); got.Seq == 0 {
+		t.Error("readmitted before it adopted, B gives its rows up")
+	}
+	appendEviction(t, b.Domain(tracker), "op-evict-b-again", d.b.Node.ID)
+	if got := asks(); got != (statelog.ConsumedRecord{}) {
+		t.Errorf("evicted again, B still asks for %+v", got)
 	}
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
@@ -329,18 +333,19 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	// WITH A'S IT TAKES A'S ROWS, and what only B can still say comes back.
 	eb, _ = bootNodeWith(t, &d.b, d.cfg, offered)
 	if got := taskState(t, eb, "t-1"); got != d.before {
-		t.Errorf("readmitted, B holds the task as %+v, want A's %+v", got, d.before)
+		t.Errorf("evicted, B holds the task as %+v, want A's %+v", got, d.before)
 	}
 	waitForSpendOf(t, eb, day)
 }
 
-// AN EVICTION OLDER THAN THE REANCHOR GIVES THE ROWS UP TOO, while it is in force: a node
-// nobody will wait for is evicted first, and the log re-anchored after. Taken back before
-// the reanchor, it gave nothing up: the node counted again, and nobody decided over what
-// it holds past that.
+// WHO GAVE A NODE'S ROWS UP: an eviction in force, and a reanchor that names them. A
+// readmission takes an eviction back, before the reanchor or after. One these rows hold the
+// readmission of counts no more, though a restored log lost that record. A reanchor names
+// rows as far as its operator knew them, and one of a node since evicted decides nothing.
 //
-// Mutations: ask only for a standing newer than the reanchor's record; ask for any at all.
-func TestAnEvictionBeforeTheReanchorGivesTheRowsUpWhileItStands(t *testing.T) {
+// Mutations: never read the evictions; take any standing for an eviction; read the log's
+// alone; believe a record of an evicted writer; skip the generation records.
+func TestWhoGivesANodesRowsUp(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
@@ -350,13 +355,25 @@ func TestAnEvictionBeforeTheReanchorGivesTheRowsUpWhileItStands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the tracker's log: %v", err)
 	}
-	// Each reanchor leaves the same generation: one whose node was evicted is abandoned.
-	reanchor := func(gen uint32) {
+	stored := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: stored}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), query, args...)
+			return err
+		}); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec(`INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`, running.spec.Name,
+		cp.At.Packed(), store.EncodeTime(stored))
+	reanchor := func(gen uint32, writer string, given ...statelog.GivenUp) {
 		t.Helper()
 		record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
-			Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-x", At: time.Now().UTC(),
+			Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: writer, At: time.Now().UTC(), GivenUp: given,
 			Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt,
-				KeyedTo: stats.CreatedAt, Generation: from, Position: 15},
+				KeyedTo: stats.CreatedAt, Generation: from},
 		})
 		if err != nil {
 			t.Fatalf("encode generation %d's record: %v", gen, err)
@@ -367,29 +384,52 @@ func TestAnEvictionBeforeTheReanchorGivesTheRowsUpWhileItStands(t *testing.T) {
 			t.Fatalf("append generation %d's record: %v", gen, err)
 		}
 	}
-	keeps := func(gen uint32) bool {
+	asks := func(when string, gen uint32, want bool) {
 		t.Helper()
-		kept, err := s.unweighed(t.Context(), running.domain, running.log,
-			statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 20}, gen)
-		if err != nil {
-			t.Fatalf("read what the reanchor to generation %d knew of: %v", gen, err)
+		got, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
+		if err != nil || (got != nil) != want || got != nil && got.Seq != cp.At.Seq {
+			t.Errorf("%s, the node asks for %+v (%v), want its newest record: %v", when, got, err, want)
 		}
-		return kept != nil
 	}
+	mine := statelog.GivenUp{Node: s.nodeID, Generation: from, Seq: 900, StoredAt: stored}
 
-	reanchor(from + 1)
-	if !keeps(from + 1) {
-		t.Fatal("the premise: with no eviction, rows past the reanchor's 15 are not kept")
-	}
+	reanchor(from+1, "node-x")
+	asks("with nobody having decided", from+1, true)
 	appendEviction(t, running, "op-evict", s.nodeID)
-	reanchor(from + 2)
-	if keeps(from + 2) {
-		t.Error("evicted before the reanchor, the node still keeps its rows")
-	}
+	asks("evicted", from+1, false)
 	appendReadmission(t, running, "op-readmit", s.nodeID)
-	reanchor(from + 3)
-	if !keeps(from + 3) {
-		t.Error("readmitted before the reanchor, the node gives its rows up over an eviction taken back")
+	asks("readmitted", from+1, true)
+
+	known := mine
+	known.Seq, known.StoredAt = 899, stored.Add(-time.Second)
+	other := mine
+	other.Node = "node-c"
+	reanchor(from+2, "node-x", known, other)
+	asks("known one record less far", from+2, true)
+	reanchor(from+3, "node-y", other, mine)
+	asks("named as far as it is", from+3, false)
+	appendEviction(t, running, "op-evict-y", "node-y")
+	asks("named by a node evicted since", from+3, true)
+
+	// THE LOG CAME BACK WITH THE EVICTION AND WITHOUT THE READMISSION these rows hold.
+	at := appendEviction(t, running, "op-evict-again", s.nodeID)
+	asks("evicted again", from+3, false)
+	_, _, evictedAt, _, err := running.log.At(t.Context(), at)
+	if err != nil {
+		t.Fatalf("read the eviction: %v", err)
+	}
+	for _, c := range []struct {
+		when  string
+		rowAt time.Time
+		want  bool
+	}{
+		{"with the readmission of that eviction in its rows", evictedAt, true},
+		{"with the readmission of an earlier one", evictedAt.Add(-time.Hour), false},
+	} {
+		exec(`DELETE FROM tracker_evictions WHERE node_id = ?`, s.nodeID)
+		exec(`INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position, readmitted_at)
+			VALUES (?, ?, 1, ?, 2, ?)`, s.nodeID, running.spec.Name, store.EncodeTime(c.rowAt), store.EncodeTime(c.rowAt))
+		asks(c.when, from+3, c.want)
 	}
 }
 
@@ -446,6 +486,16 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 		manifest, err = snapper.Take(t.Context())
 		return err == nil
 	})
+	// ITS ROWS ANSWER FOR IT, off a copy of the artefact once the node is stopped.
+	domains, file := s.registered(), filepath.Join(t.TempDir(), "rows.db")
+	if err := copyFile(file, filepath.Join(dir, manifest.Artifact)); err != nil {
+		t.Fatalf("copy the artefact: %v", err)
+	}
+	rows, err := store.OpenEstate(t.Context(), store.EstateReplicated, file, store.Options{})
+	if err != nil {
+		t.Fatalf("open the artefact's rows: %v", err)
+	}
+	t.Cleanup(func() { _ = rows.Close() })
 	return func(back *Backends) {
 		q := back.Queue.(*jetstream.Queue)
 		claimPresences(t, back.Coord, map[string][]string{node: {"data"}})
@@ -454,6 +504,9 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 			Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 			Newest: func() (statelog.Manifest, bool) { return manifest, true },
 			Path:   func(m statelog.Manifest) string { return filepath.Join(dir, m.Artifact) },
+			Holds: func(ctx context.Context, asked map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+				return statelog.HoldsConsumed(ctx, rows, domains, asked)
+			},
 		})
 	}
 }

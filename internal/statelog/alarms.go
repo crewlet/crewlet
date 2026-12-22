@@ -1208,8 +1208,8 @@ var table = []rule{
 			return r.Rewound.said(), r.Rewound.For > StallGrace
 		},
 		remedy: "First start every data node, and evict one that is gone for good: one " +
-			"that has not reported since the restore is not counted, and what only it " +
-			"holds is lost. Then choose ONE node for the whole restore and run every " +
+			"that has not reported since the restore is not counted, and if it holds " +
+			"what no other node does, it waits for a decision when it is back. Then choose ONE node for the whole restore and run every " +
 			"line's command on it before anything else writes to the logs. A log that " +
 			"`log_stopped` names over the same restore counts too: re-anchor it on the " +
 			"same node. Every other data node then replaces its whole database with that " +

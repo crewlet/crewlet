@@ -352,8 +352,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			// 1), is in another number space and says nothing about who went
 			// further along the stream this node's rows came from.
 			at, runs := row.Domains[domain]
-			if !runs || at.Generation != in.Generation ||
-				!sameStream(at.StreamCreatedAt, in.KeyedTo) || at.Seq <= in.Highest {
+			if !runs || at.Generation != in.Generation || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose
@@ -371,7 +370,14 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 					"and it decides whether that peer holds history a reanchor "+
 					"would lose. Check the broker and re-run", row.NodeID, at.Seq, stream)
 			}
-			if !onLog {
+			peer := statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq,
+				StoredAt: at.CheckpointStoredAt}
+			if onLog {
+				in.OnLog = append(in.OnLog, peer)
+				continue
+			}
+			in.Ahead = append(in.Ahead, peer)
+			if at.Seq > in.Highest {
 				in.Highest, in.HighestPeer = at.Seq, row.NodeID
 			}
 		}

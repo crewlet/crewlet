@@ -136,15 +136,14 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return GenerationSubject(gen).framework(), true
 }
 
-// GenerationWeighed is the furthest position the writer of a generation record had
-// weighed, at the generation its rows were at ([statelog.ReanchorInputs.Weighed]).
-func (GenerationRecord) GenerationWeighed(payload []byte) (gen uint32, seq uint64, err error) {
+// GenerationGaveUp is whose rows a generation record says the operator accepted losing.
+func (GenerationRecord) GenerationGaveUp(payload []byte) ([]statelog.GivenUp, error) {
 	rec, err := Decode(payload)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	body, err := decodePayload[Generation](rec)
-	return body.From, body.PrevHighest, err
+	return body.GivenUp, err
 }
 
 // GenerationRecord encodes the reanchor's record for the new generation,
@@ -155,8 +154,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	actor := generationActor(f)
 	body, err := json.Marshal(Generation{
 		V: GateRecordVersion, Generation: f.Generation, By: actor.Name,
-		From:        f.Inputs.Generation,
-		PrevHighest: f.Inputs.Weighed(), StreamAt: f.Inputs.StreamCreatedAt.UTC(),
+		PrevHighest: f.Inputs.Highest, GivenUp: f.GivenUp, StreamAt: f.Inputs.StreamCreatedAt.UTC(),
 	})
 	if err != nil {
 		return statelog.GenerationRecord{}, false, fmt.Errorf("artifactdata: encode generation %d: %w",

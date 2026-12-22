@@ -123,10 +123,10 @@ const rebuiltRemedy = "bring back one that does, with its database: this node ca
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
-	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which nobody has given up"
+	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
-	"names, or, where the peer has nothing to re-anchor or did so without knowing of these records, stop this " +
-	"node, move its replicated database aside and start it: it adopts the peer's. "
+	"names. Where the peer has nothing to re-anchor or has done it already, evict this node, wait until it has " +
+	"taken the snapshot, and readmit it, or stop it, move its replicated database aside and start it. "
 
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.

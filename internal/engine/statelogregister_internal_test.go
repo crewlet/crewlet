@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -381,18 +382,19 @@ func TestAGenerationRecordIsKeptExactlyWhereIdentityIsClaimed(t *testing.T) {
 	}
 }
 
-// EVERY GENERATION RECORD SAYS WHAT ITS WRITER HAD WEIGHED, its own position included
-// and at the generation it left: read as less, every other node keeps rows somebody
-// already decided about, and read as more, one drops rows nobody knew of.
-func TestEveryGenerationRecordSaysWhatItsWriterHadWeighed(t *testing.T) {
+// EVERY GENERATION RECORD SAYS WHOSE ROWS IT GAVE UP, as the operator accepted it: a log
+// that loses the list leaves those nodes waiting for a decision already made.
+func TestEveryGenerationRecordSaysWhoseRowsItGaveUp(t *testing.T) {
 	t.Parallel()
+	want := []statelog.GivenUp{
+		{Node: "node-b", Generation: 0, Seq: 58, StoredAt: time.Date(2026, 9, 10, 12, 0, 0, 123_456_000, time.UTC)},
+		{Node: "node-c", Generation: 0, Seq: 61, StoredAt: time.Date(2026, 9, 10, 12, 1, 0, 0, time.UTC)},
+	}
 	for _, entry := range register() {
-		for _, in := range []statelog.ReanchorInputs{
-			{Generation: 3, Position: 41, Highest: 7}, {Generation: 0, Position: 41, Highest: 58},
-		} {
-			in.Stream, in.StreamCreatedAt, in.KeyedTo = entry.Domain.Stream().Name, time.Now(), time.Now()
+		for _, given := range [][]statelog.GivenUp{nil, want} {
 			rec, keeps, err := entry.Generation.GenerationRecord(statelog.GenerationFacts{
-				Generation: 4, Case: statelog.ReanchorRestored, Inputs: in, By: "ops-1", Writer: "node-a", At: time.Now(),
+				Generation: 4, Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-a", At: time.Now(), GivenUp: given,
+				Inputs: statelog.ReanchorInputs{Stream: entry.Domain.Stream().Name, StreamCreatedAt: time.Now(), KeyedTo: time.Now()},
 			})
 			if err != nil || !keeps {
 				if err != nil || entry.Domain.ClaimsIdentity() {
@@ -400,10 +402,8 @@ func TestEveryGenerationRecordSaysWhatItsWriterHadWeighed(t *testing.T) {
 				}
 				continue
 			}
-			from, weighed, err := entry.Generation.GenerationWeighed(rec.Payload)
-			if err != nil || from != in.Generation || weighed != max(in.Position, in.Highest) {
-				t.Errorf("%s's record says %d at generation %d (%v), want %d at %d", entry.Domain.Name(),
-					weighed, from, err, max(in.Position, in.Highest), in.Generation)
+			if got, err := entry.Generation.GenerationGaveUp(rec.Payload); err != nil || !slices.Equal(got, given) {
+				t.Errorf("%s's record gives up %+v (%v), want %+v", entry.Domain.Name(), got, err, given)
 			}
 		}
 	}

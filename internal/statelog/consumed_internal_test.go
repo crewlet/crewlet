@@ -1,0 +1,227 @@
+package statelog
+
+import (
+	"database/sql"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
+)
+
+// consumedInstant is a record's broker instant in these cases, one a sequence.
+func consumedInstant(seq uint64) time.Time {
+	return time.Date(2026, 9, 10, 12, 0, 0, 123_456_000, time.UTC).Add(time.Duration(seq) * time.Second)
+}
+
+// consumedEstate is an estate whose rows name the records given of stream.
+func consumedEstate(t *testing.T, stream string, held ...ConsumedRecord) (store.ReplicatedHandle, tables) {
+	t.Helper()
+	db, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	names := tables{stream: stream}
+	records := make([]Record, len(held))
+	for i, h := range held {
+		records[i] = Record{Position: Position{Stream: stream, Generation: h.Generation, Seq: h.Seq}, StoredAt: h.StoredAt}
+	}
+	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		return names.writeConsumed(t.Context(), tx, records, db.Caps().MaxVariables)
+	}); err != nil {
+		t.Fatalf("name the records: %v", err)
+	}
+	return estate, names
+}
+
+// WHO HOLDS A NODE'S NEWEST RECORD. The same record at the same generation, or at any one
+// here where the node never re-anchored: it follows a rebuilt log at 0, and the node that
+// re-anchored has the same records at 1. The other way round is no answer, since what a
+// node kept over its own reanchor is on no log.
+//
+// Mutations: compare the position alone; read every generation for every node; read only
+// the node's own; take an unknown instant for the same record.
+func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_NAMES_LOG"
+	other := consumedInstant(7).Add(time.Hour)
+	for name, tc := range map[string]struct {
+		here  []ConsumedRecord
+		asked ConsumedRecord
+		wants bool
+	}{
+		"the same record": {here: []ConsumedRecord{{0, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}, wants: true},
+		"the same record, and more since": {here: []ConsumedRecord{{0, 7, consumedInstant(7)}, {1, 9, consumedInstant(9)}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}, wants: true},
+		"another record in its place": {here: []ConsumedRecord{{0, 7, other}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}},
+		"only what came before it": {here: []ConsumedRecord{{0, 6, consumedInstant(6)}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}},
+		"only what came after it": {here: []ConsumedRecord{{0, 8, consumedInstant(8)}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}},
+		"nothing": {asked: ConsumedRecord{0, 7, consumedInstant(7)}},
+		"re-anchored here, never there": {here: []ConsumedRecord{{1, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}, wants: true},
+		"re-anchored here twice, never there": {here: []ConsumedRecord{{2, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{0, 7, consumedInstant(7)}, wants: true},
+		"re-anchored there, never here": {here: []ConsumedRecord{{0, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+		"re-anchored on both, apart": {here: []ConsumedRecord{{2, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+		"at no known instant": {here: []ConsumedRecord{{0, 7, time.Time{}}}, asked: ConsumedRecord{0, 7, time.Time{}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			estate, names := consumedEstate(t, stream, tc.here...)
+			var got bool
+			if err := estate.Reader().Read(t.Context(), func(tx *sql.Tx) (err error) {
+				got, err = names.holds(t.Context(), tx, tc.asked)
+				return err
+			}); err != nil || got != tc.wants {
+				t.Fatalf("rows naming %v hold %v: %v, %v, want %v", tc.here, tc.asked, got, err, tc.wants)
+			}
+		})
+	}
+}
+
+// THE SWEEP NEVER TAKES WHAT A NODE IT WAITED FOR COULD ASK FOR. Such a node consumed the
+// log up to the bound, so it asks for the newest record at or below it, or a later one: a
+// quiet log can end in barriers, which have no name. Every page of the sweep goes, and no
+// other log's.
+//
+// Mutations: remove the bound's own record; stop after one page; leave the stream out.
+func TestTheSweepKeepsTheNewestRecordAtItsBound(t *testing.T) {
+	t.Parallel()
+	const stream, other = "CREWLET_NAMES_LOG", "CREWLET_OTHER_LOG"
+	const many = OpsPurgeBatch + 10
+	held := make([]ConsumedRecord, 0, many+2)
+	for seq := uint64(1); seq <= many; seq++ {
+		held = append(held, ConsumedRecord{0, seq, consumedInstant(seq)})
+	}
+	held = append(held, ConsumedRecord{1, many + 20, consumedInstant(many + 20)}, ConsumedRecord{1, many + 40, consumedInstant(many + 40)})
+	estate, names := consumedEstate(t, stream, held...)
+	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		return tables{stream: other}.writeConsumed(t.Context(), tx, []Record{{Position: Position{Stream: other, Seq: 1},
+			StoredAt: consumedInstant(1)}}, 999)
+	}); err != nil {
+		t.Fatalf("name another log's record: %v", err)
+	}
+	r := &Runner{db: estate, tables: names, domain: identityProbe{}}
+	left := func() []ConsumedRecord {
+		t.Helper()
+		var out []ConsumedRecord
+		if err := estate.Reader().Read(t.Context(), func(tx *sql.Tx) error {
+			out = nil
+			rows, err := tx.QueryContext(t.Context(), `SELECT position, stored_at FROM statelog_consumed
+				WHERE stream = ? ORDER BY position`, stream)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var packed, stored int64
+				if err := rows.Scan(&packed, &stored); err != nil {
+					return err
+				}
+				at := Unpack(stream, packed)
+				out = append(out, ConsumedRecord{at.Generation, at.Seq, decodeInstant(stored)})
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatalf("read the names: %v", err)
+		}
+		return out
+	}
+	for _, step := range []struct {
+		upTo Position
+		keep []ConsumedRecord
+	}{
+		// Trimmed in generation 1 up to before its first record: the last of
+		// generation 0 is the newest a node there can hold.
+		{Position{Stream: stream, Generation: 1, Seq: many + 19}, held[many-1:]},
+		{Position{Stream: stream, Generation: 1, Seq: many + 20}, held[many:]},
+		{Position{Stream: stream, Generation: 1, Seq: many + 39}, held[many:]},
+		{Position{Stream: stream, Generation: 1, Seq: many + 400}, held[many+1:]},
+	} {
+		if _, err := r.PurgeConsumed(t.Context(), step.upTo); err != nil {
+			t.Fatalf("sweep up to %s: %v", step.upTo, err)
+		}
+		if got := left(); !slices.Equal(got, step.keep) {
+			t.Fatalf("swept up to %s, %d names are left, the first %v; want %d from %v", step.upTo, len(got), got[:1],
+				len(step.keep), step.keep[0])
+		}
+	}
+	if found, err := func() (found bool, err error) {
+		err = estate.Reader().Read(t.Context(), func(tx *sql.Tx) (err error) {
+			_, found, err = tables{stream: other}.newestConsumed(t.Context(), tx)
+			return err
+		})
+		return found, err
+	}(); err != nil || !found {
+		t.Errorf("the other log's name is gone (%v, %v)", found, err)
+	}
+}
+
+// identityProbe is a domain that claims identity, for a sweep that asks nothing else of it.
+type identityProbe struct{ Domain }
+
+func (identityProbe) ClaimsIdentity() bool { return true }
+
+// EVERY STATEMENT SEEKS THE TABLE'S ONE INDEX. The table gets a row a record on every log,
+// so one that walked it would cost a boot, an offer and each sweep the whole estate.
+func TestEveryConsumedStatementSeeksItsKey(t *testing.T) {
+	t.Parallel()
+	estate, _ := consumedEstate(t, "CREWLET_NAMES_LOG", ConsumedRecord{0, 1, consumedInstant(1)})
+	w, err := estate.Writer(t.Context())
+	if err != nil {
+		t.Fatalf("pin a writer: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	for name, tc := range map[string]struct {
+		statement string
+		args      []any
+	}{
+		"the newest record": {newestConsumedSQL, []any{"CREWLET_NAMES_LOG"}},
+		"one record":        {consumedAtSQL, []any{"CREWLET_NAMES_LOG", int64(7)}},
+		"the sweep":         {purgeConsumedSQL, []any{"CREWLET_NAMES_LOG", "CREWLET_NAMES_LOG", int64(7), OpsPurgeBatch}},
+	} {
+		plan := storetest.Plan(t, writerPlans{w}, tc.statement, tc.args)
+		said := strings.Join(plan, "\n")
+		if !strings.Contains(said, "SEARCH") || strings.Contains(said, "SCAN statelog_consumed") {
+			t.Errorf("%s walks the table:\n%s", name, said)
+		}
+	}
+}
+
+// WHOSE ROWS AN OPERATOR GAVE UP: that node's, at that generation, no further on than the
+// operator knew them, by position and by instant.
+//
+// Mutations: drop each term in turn.
+func TestARowsGivenUpAreThatNodesAndNoFurther(t *testing.T) {
+	t.Parallel()
+	given := GivenUp{Node: "node-b", Generation: 1, Seq: 7, StoredAt: consumedInstant(7)}
+	at := func(gen uint32, seq uint64, stored time.Time) Checkpoint {
+		return Checkpoint{At: Position{Stream: "CREWLET_NAMES_LOG", Generation: gen, Seq: seq}, StoredAt: stored}
+	}
+	for name, tc := range map[string]struct {
+		given GivenUp
+		node  string
+		cp    Checkpoint
+		wants bool
+	}{
+		"as they were known":     {given, "node-b", at(1, 7, consumedInstant(7)), true},
+		"earlier than known":     {given, "node-b", at(1, 5, consumedInstant(5)), true},
+		"another node's":         {given, "node-c", at(1, 7, consumedInstant(7)), false},
+		"further on":             {given, "node-b", at(1, 8, consumedInstant(8)), false},
+		"another generation's":   {given, "node-b", at(0, 7, consumedInstant(7)), false},
+		"written later in place": {given, "node-b", at(1, 6, consumedInstant(9)), false},
+		"at no known instant":    {given, "node-b", at(1, 7, time.Time{}), false},
+		"known by no instant":    {GivenUp{Node: "node-b", Generation: 1, Seq: 7}, "node-b", at(1, 7, consumedInstant(7)), false},
+	} {
+		if got := tc.given.Covers(tc.node, tc.cp); got != tc.wants {
+			t.Errorf("%s: given up %v, want %v", name, got, tc.wants)
+		}
+	}
+}

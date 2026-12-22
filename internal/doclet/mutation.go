@@ -221,14 +221,17 @@ type Generation struct {
 
 	By string `json:"by,omitempty"`
 
-	// From is the generation the writer's rows were at, and PrevHighest the furthest
-	// position any node had there ([statelog.ReanchorInputs.Weighed]).
-	From        uint32 `json:"from_generation"`
-	PrevHighest uint64 `json:"prev_highest"`
+	// PrevHighest is the highest sequence the fleet had seen on the OLD
+	// stream, recorded so an operator can see what the transition stepped
+	// over. Provenance only.
+	PrevHighest uint64 `json:"prev_highest,omitempty"`
 
 	// StreamCreatedAt is the new stream's own creation instant, which is
 	// what detected the recreation.
 	StreamCreatedAt time.Time `json:"stream_created_at"`
+
+	// GivenUp is whose rows the operator accepted losing ([statelog.GivenUp]).
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // DecodeMutation reads the typed payload for one record.

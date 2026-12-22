@@ -96,20 +96,12 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 			guard: confirmed(),
 			names: "already re-anchored",
 		},
-		"this is not the most caught-up node": {
-			in: func() statelog.ReanchorInputs {
-				in := reanchorInputs()
-				in.Position = 4_000
-				return in
-			}(),
-			guard: confirmed(),
-			names: "what the reanchor discards",
-		},
 		// THE REFUSAL NAMES WHO IS AHEAD, and sends the operator there.
 		"a named peer holds history the log does not": {
 			in: func() statelog.ReanchorInputs {
 				in := reanchorInputs()
 				in.Position, in.HighestPeer = 4_000, "node-ahead"
+				in.Ahead = []statelog.GivenUp{{Node: "node-ahead", Generation: 1, Seq: 9_000}}
 				return in
 			}(),
 			guard: confirmed(),
@@ -731,19 +723,12 @@ func (p probeGeneration) GenerationRecord(f statelog.GenerationFacts) (statelog.
 		Subject: statelog.Subject{Kind: "generation", ID: fmt.Sprint(f.Generation)},
 		OpID:    f.OpID(),
 		Payload: []byte(fmt.Sprintf(
-			`{"gen":%d,"by":%q,"by_kind":%q,"operator_id":%q,"writer":%q,"from":%d,"weighed":%d}`,
-			f.Generation, f.By, f.ByKind, f.OperatorID, f.Writer, f.Inputs.Generation, f.Inputs.Weighed())),
+			`{"gen":%d,"by":%q,"by_kind":%q,"operator_id":%q,"writer":%q}`,
+			f.Generation, f.By, f.ByKind, f.OperatorID, f.Writer)),
 	}, true, nil
 }
 
-func (probeGeneration) GenerationWeighed(payload []byte) (gen uint32, seq uint64, err error) {
-	var body struct {
-		From    uint32 `json:"from"`
-		Weighed uint64 `json:"weighed"`
-	}
-	err = json.Unmarshal(payload, &body)
-	return body.From, body.Weighed, err
-}
+func (probeGeneration) GenerationGaveUp([]byte) ([]statelog.GivenUp, error) { return nil, nil }
 
 // reanchorConsumer records where it was moved to, and can refuse.
 type reanchorConsumer struct {
@@ -2548,55 +2533,6 @@ func TestWhoOpenedEachGenerationIsReadOffTheLog(t *testing.T) {
 	if got, err := statelog.GenerationOpeners(t.Context(), probeDomain{}, specOf(probeDomain{}),
 		probeGeneration{keeps: false}, log, 1, 5); err != nil || len(got) != 0 {
 		t.Fatalf("a domain keeping no generation record = %v, %v, want nothing", got, err)
-	}
-}
-
-// WHAT A REANCHOR HAD WEIGHED IS READ AT THE GENERATION IT LEFT, off the last record
-// that left it: an evicted node's generation is abandoned and the next one starts from
-// the same place, and a later generation counts from another number.
-//
-// Mutation: take the first record above, or any record's figure, and a node is told
-// its rows were weighed when they weren't.
-func TestWhatAReanchorWeighedIsReadAtTheGenerationItLeft(t *testing.T) {
-	t.Parallel()
-	log := newReanchorLog(nil)
-	var opened uint64
-	for _, r := range []struct {
-		gen, from      uint32
-		position, peer uint64
-	}{{2, 1, 50, 0}, {3, 1, 40, 45}, {4, 3, 9, 0}} {
-		rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{
-			Generation: r.gen, Writer: "node-b",
-			Inputs: statelog.ReanchorInputs{Generation: r.from, Position: r.position, Highest: r.peer},
-		})
-		if err != nil {
-			t.Fatalf("encode generation %d: %v", r.gen, err)
-		}
-		if seq := log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload); r.gen == 3 {
-			opened = seq
-		}
-	}
-	read := func(keeps bool, from uint32) (uint64, uint64, bool) {
-		t.Helper()
-		weighed, at, found, err := statelog.WeighedFrom(t.Context(), probeDomain{}, specOf(probeDomain{}),
-			probeGeneration{keeps: keeps}, log, from, 4)
-		if err != nil {
-			t.Fatalf("WeighedFrom %d: %v", from, err)
-		}
-		return weighed, at, found
-	}
-	// THE PEER PAST THE WRITER, which a forced reanchor gave up knowingly.
-	if weighed, at, found := read(true, 1); !found || weighed != 45 || at != opened {
-		t.Errorf("from 1 = %d at %d, %v, want 45 at %d", weighed, at, found, opened)
-	}
-	if weighed, _, found := read(true, 3); !found || weighed != 9 {
-		t.Errorf("from 3 = %d, %v, want the writer's own 9", weighed, found)
-	}
-	if _, _, found := read(true, 2); found {
-		t.Error("generation 2 was abandoned, and something is said to have left it")
-	}
-	if _, _, found := read(false, 1); found {
-		t.Error("a domain that keeps no record is said to have weighed something")
 	}
 }
 

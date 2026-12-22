@@ -68,16 +68,15 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return wire(GenerationSubject(gen)), true
 }
 
-// GenerationWeighed is the furthest position the writer of a generation record had
-// weighed, at the generation its rows were at ([statelog.ReanchorInputs.Weighed]).
-func (GenerationRecord) GenerationWeighed(payload []byte) (gen uint32, seq uint64, err error) {
+// GenerationGaveUp is whose rows a generation record says the operator accepted losing.
+func (GenerationRecord) GenerationGaveUp(payload []byte) ([]statelog.GivenUp, error) {
 	rec, err := Decode(payload)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	var body Generation
 	err = decodePayload(rec.Mutation, &body)
-	return body.From, body.PrevLastSeqSeen, err
+	return body.GivenUp, err
 }
 
 // GenerationRecord encodes the reanchor's record for the NEW generation.
@@ -104,8 +103,8 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		Gen:                 f.Generation,
 		PrevStreamCreatedAt: f.Inputs.KeyedTo.UTC(),
 		NewStreamCreatedAt:  f.Inputs.StreamCreatedAt.UTC(),
-		From:                f.Inputs.Generation,
-		PrevLastSeqSeen:     f.Inputs.Weighed(),
+		PrevLastSeqSeen:     f.Inputs.Highest,
+		GivenUp:             f.GivenUp,
 		ReanchoredBy:        author,
 		Reason:              generationReason(f),
 	})

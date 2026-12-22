@@ -673,15 +673,14 @@ type Generation struct {
 	V int `json:"v"`
 
 	Generation         uint32    `json:"generation"`
+	PrevLastSeqSeen    uint64    `json:"prev_last_seq_seen,omitempty"`
 	NewStreamCreatedAt time.Time `json:"new_stream_created_at,omitzero"`
 	By                 string    `json:"by,omitempty"`
 
-	// From is the generation the writer's rows were at, and PrevLastSeqSeen the furthest
-	// position any node had there ([statelog.ReanchorInputs.Weighed]).
-	From            uint32 `json:"from_generation"`
-	PrevLastSeqSeen uint64 `json:"prev_last_seq_seen"`
-
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// GivenUp is whose rows the operator accepted losing ([statelog.GivenUp]).
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // The encode/decode pairs follow [jsoncarry]'s rule: a decode keeps what it

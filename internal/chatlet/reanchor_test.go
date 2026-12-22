@@ -105,9 +105,9 @@ func TestTheGenerationRecordLandsOnItsSubjectAndAppliesAsItsAuditRow(t *testing.
 			facts.Generation)
 	case row.by != facts.By:
 		t.Errorf("the audit row names %q as the operator, want %q", row.by, facts.By)
-	case uint64(row.prev) != facts.Inputs.Weighed():
+	case uint64(row.prev) != facts.Inputs.Highest:
 		t.Errorf("the audit row's previous high-water mark is %d, want %d — "+
-			"the number the old generation ended at", row.prev, facts.Inputs.Weighed())
+			"the number the old generation ended at", row.prev, facts.Inputs.Highest)
 	case row.streamCreated != store.EncodeTime(created):
 		t.Errorf("the audit row's stream instant is %v, want %v — the stream "+
 			"the fleet moved onto", store.DecodeTime(row.streamCreated), created)

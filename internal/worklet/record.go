@@ -676,15 +676,14 @@ type Generation struct {
 	Gen                 uint32    `json:"gen"`
 	PrevStreamCreatedAt time.Time `json:"prev_stream_created_at,omitzero"`
 	NewStreamCreatedAt  time.Time `json:"new_stream_created_at"`
+	PrevLastSeqSeen     uint64    `json:"prev_last_seq_seen,omitempty"`
 	ReanchoredBy        string    `json:"reanchored_by"`
 	Reason              string    `json:"reason,omitempty"`
 
-	// From is the generation the writer's rows were at, and PrevLastSeqSeen the furthest
-	// position any node had there ([statelog.ReanchorInputs.Weighed]).
-	From            uint32 `json:"from_generation"`
-	PrevLastSeqSeen uint64 `json:"prev_last_seq_seen"`
-
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// GivenUp is whose rows the operator accepted losing ([statelog.GivenUp]).
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // TaskPatch is the typed patch: a nil field is unchanged.

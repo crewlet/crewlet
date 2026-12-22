@@ -3,6 +3,8 @@ package statelog
 import (
 	"context"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/recordseal"
 )
@@ -79,60 +81,69 @@ func EvictedOnLog(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	if !gated {
 		return false, false, nil
 	}
-	_, evicted, found, err = lastStanding(ctx, probe, spec.SubjectPrefix, spec.Name, log, node)
-	return evicted, found, err
+	last, found, err := lastStanding(ctx, probe, spec.SubjectPrefix, spec.Name, log, node)
+	return last.evicts, found, err
 }
 
-// StandingSince is whether the last record on node's standing, an eviction or a
-// readmission, came after sequence since of the log.
-func StandingSince(ctx context.Context, d Domain, spec StreamSpec, log StandingLog,
-	node string, since uint64) (bool, error) {
+// EvictionInForce is the broker's instant of the eviction of node that is the last word on
+// its subject of domain d's log, and zero where the log holds none or a readmission since.
+func EvictionInForce(ctx context.Context, d Domain, spec StreamSpec, log StandingLog,
+	node string) (time.Time, error) {
 
 	probe, gated := d.(EvictionProbe)
 	if !gated {
-		return false, nil
+		return time.Time{}, nil
 	}
-	seq, _, found, err := lastStanding(ctx, probe, spec.SubjectPrefix, spec.Name, log, node)
-	return found && seq > since, err
+	last, found, err := lastStanding(ctx, probe, spec.SubjectPrefix, spec.Name, log, node)
+	if err != nil || !found || !last.evicts {
+		return time.Time{}, err
+	}
+	return last.at, nil
+}
+
+// standingRecord is the last record on a node's eviction subject.
+type standingRecord struct {
+	seq    uint64
+	at     time.Time
+	evicts bool
 }
 
 // lastStanding is the last record on node's eviction subject of the log named
-// stream, whose wire subjects carry prefix: its sequence, whether it evicts,
-// and found false when the subject holds nothing. The sequence lets
+// stream, whose wire subjects carry prefix, and found false when the subject holds nothing. The sequence lets
 // [Publisher.unresolved] place it against another node's copy of its
 // operation: below the copy it decides it, above it says nothing.
 func lastStanding(ctx context.Context, probe EvictionProbe, prefix, stream string,
-	log StandingLog, node string) (seq uint64, evicts, found bool, err error) {
+	log StandingLog, node string) (last standingRecord, found bool, err error) {
 
 	subject := wireSubject(prefix, probe.EvictionSubject(node))
 	seq, held, err := log.LastSeq(ctx, subject)
 	if err != nil {
-		return 0, false, false, fmt.Errorf("statelog: read %s's eviction subject on %s: %w",
+		return standingRecord{}, false, fmt.Errorf("statelog: read %s's eviction subject on %s: %w",
 			node, stream, err)
 	}
 	if !held {
-		return 0, false, false, nil
+		return standingRecord{}, false, nil
 	}
-	got, payload, _, ok, err := log.At(ctx, seq)
+	got, payload, at, ok, err := log.At(ctx, seq)
 	switch {
 	case err != nil:
-		return 0, false, false, fmt.Errorf("statelog: read %s's standing at sequence %d "+
+		return standingRecord{}, false, fmt.Errorf("statelog: read %s's standing at sequence %d "+
 			"of %s: %w", node, seq, stream, err)
 	case !ok:
 		// TRIMMED BETWEEN THE TWO READS: the rows, the caller's fallback,
 		// hold what the trim removed.
-		return 0, false, false, nil
+		return standingRecord{}, false, nil
 	case got != subject:
-		return 0, false, false, fmt.Errorf("statelog: the broker named sequence %d of %s "+
+		return standingRecord{}, false, fmt.Errorf("statelog: the broker named sequence %d of %s "+
 			"as the last on %s and holds a record of %s there", seq,
 			stream, subject, got)
 	}
-	evicts, err = probe.Evicts(payload)
+	evicts, err := probe.Evicts(payload)
 	if err != nil {
-		return 0, false, false, fmt.Errorf("statelog: decode %s's standing at sequence "+
+		return standingRecord{}, false, fmt.Errorf("statelog: decode %s's standing at sequence "+
 			"%d of %s: %w", node, seq, stream, err)
 	}
-	return seq, evicts, true, nil
+	return standingRecord{seq: seq, at: at, evicts: evicts}, true, nil
 }
 
 // GenerationOpeners reads, off the log, which node opened each generation of
@@ -205,37 +216,50 @@ func generationAt(ctx context.Context, d Domain, spec StreamSpec, enc Generation
 	return openedGeneration{seq: seq, writer: env.Writer, payload: payload}, true, nil
 }
 
-// WeighedFrom is the furthest position that was known when domain d's log left
-// generation from, and the sequence of the record saying so; false where the log holds
-// no such record. It reads the generations after from through `through`, and past it
-// while there are any.
-//
-// THE LAST ONE THAT LEFT FROM, since a generation only an evicted node held is
-// abandoned: the next reanchor starts from the generation before it again. One that
-// left a later generation counted in another number space.
-func WeighedFrom(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
-	log StandingLog, from, through uint32) (weighed, opened uint64, found bool, err error) {
+// GivenUp is one node's rows on one log, as the register had them when an operator
+// re-anchored it and accepted losing what they hold.
+type GivenUp struct {
+	Node       string    `json:"node"`
+	Generation uint32    `json:"generation"`
+	Seq        uint64    `json:"seq"`
+	StoredAt   time.Time `json:"stored_at"`
+}
 
-	for gen := from + 1; gen > from && gen <= MaxGeneration; gen++ {
+// Covers is whether the rows at cp are among those given up: that node's, no further on
+// than the operator knew them. One node's rows are one history, so its own earlier
+// position and instant say what a peer's never could.
+func (g GivenUp) Covers(node string, cp Checkpoint) bool {
+	return g.Node == node && g.Generation == cp.At.Generation && cp.At.Seq <= g.Seq &&
+		!cp.StoredAt.IsZero() && !g.StoredAt.IsZero() &&
+		!cp.StoredAt.Truncate(identityResolution).After(g.StoredAt.Truncate(identityResolution))
+}
+
+// GivenUpBy is the writers of the generation records above cp that give up node's rows at
+// cp, read as [GenerationOpeners] reads them. A record the log lost gives nothing up.
+func GivenUpBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
+	node string, cp Checkpoint, through uint32) ([]string, error) {
+
+	var writers []string
+	for gen := cp.At.Generation + 1; gen > cp.At.Generation && gen <= MaxGeneration; gen++ {
 		rec, keeps, err := generationAt(ctx, d, spec, enc, log, gen)
 		switch {
 		case err != nil:
-			return 0, 0, false, err
+			return nil, err
 		case !keeps || rec.seq == 0 && gen >= through:
-			return weighed, opened, found, nil
+			return writers, nil
 		case rec.payload == nil:
 			continue
 		}
-		left, seq, err := enc.GenerationWeighed(rec.payload)
+		rows, err := enc.GenerationGaveUp(rec.payload)
 		if err != nil {
-			return 0, 0, false, fmt.Errorf("statelog: decode what %s's generation %d record at "+
-				"sequence %d weighed: %w", spec.Name, gen, rec.seq, err)
+			return nil, fmt.Errorf("statelog: decode whose rows %s's generation %d record at "+
+				"sequence %d gives up: %w", spec.Name, gen, rec.seq, err)
 		}
-		if left == from {
-			weighed, opened, found = seq, rec.seq, true
+		if slices.ContainsFunc(rows, func(g GivenUp) bool { return g.Covers(node, cp) }) {
+			writers = append(writers, rec.writer)
 		}
 	}
-	return weighed, opened, found, nil
+	return writers, nil
 }
 
 // OwnGeneration is the sequence of THIS node's own record opening generation
