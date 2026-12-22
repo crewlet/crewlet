@@ -307,7 +307,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
     </Router>,
   );
   expect(screen.getByText("Left out of the last apply")).toBeTruthy();
-  expect(screen.getByText(/the launch's own file or a skill of its harness's own, not the seat's/)).toBeTruthy();
+  expect(screen.getByText(/among the launch's or its harness's own files/)).toBeTruthy();
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
   expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();
   expect(screen.getByText("and 2 files more")).toBeTruthy();

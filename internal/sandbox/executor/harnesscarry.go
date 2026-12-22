@@ -1610,7 +1610,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			continue
 		}
 		if shadowing[p] {
-			take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			// One the launch restored is the run's only once changed: named
+			// untouched, it would hold the seat's removals at every take.
+			if base, had := rec.Base[p]; !had || base.Digest != executorkeep.FileDigest(content) {
+				take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			}
 			continue
 		}
 		if !utf8.ValidString(content) {
