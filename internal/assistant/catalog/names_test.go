@@ -142,7 +142,7 @@ func TestAnUnreadableDirectoryResolvesNothingAndIsAskedOnce(t *testing.T) {
 // whose argument says it takes a handle and declare nothing, and this fails.
 func TestEveryArgumentThatNamesARecordIsResolved(t *testing.T) {
 	t.Parallel()
-	for _, tool := range catalog.Tools() {
+	for _, tool := range everyTool() {
 		props, _ := tool.Parameters["properties"].(map[string]any)
 		for arg, raw := range props {
 			described, _ := raw.(map[string]any)

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
@@ -112,12 +113,12 @@ func TestAGitletNodePastTheProcessesItsMemoryHoldsIsRefusedNamingThem(t *testing
 }
 
 // boxShape is a node hosting harnesses' boxes on its own host, node.max_box_runs
-// runs, its turns the default's, its page cache at its floor as a test binary
-// keeps it.
+// runs, its turns the default's, its objects on nats, its page cache at its floor
+// as a test binary keeps it.
 func boxShape(runs int, harnesses ...string) nodebudget.Node {
 	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: node.TurnsAtOnce(0), PeerReads: 64,
-		PersonReads: true}, Conns: 32, Runs: directRuns(harnesses...), BoxRuns: runs, LiveAdvancesAtMost: 2,
-		LiveAdvancesAtMostBy: "cores"}
+		PersonReads: true, ObjectBuffers: natsobj.BufferBytes}, Conns: 32, Runs: directRuns(harnesses...),
+		BoxRuns: runs, LiveAdvancesAtMost: 2, LiveAdvancesAtMostBy: "cores"}
 }
 
 // directRuns is a run of each of harnesses in a direct box.
@@ -227,9 +228,8 @@ func TestANodeOneByteShortOfItsFloorsIsRefusedNamingWhatToChange(t *testing.T) {
 func TestALiveReadingsSetPastTheFloorsIsKeptOnlyWhereTheMemoryBacksIt(t *testing.T) {
 	t.Parallel()
 	const mib = int64(1) << 20
-	n := nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
-		Conns: 32, PageCacheSized: true, Runs: directRuns("claude-code", "opencode"),
-		LiveAdvancesAtMost: 2, LiveAdvancesAtMostBy: "cores"}
+	n := boxShape(0, "claude-code", "opencode")
+	n.PageCacheSized = true
 	lo, memory := int64(0), int64(256)<<30
 	for memory-lo > mib {
 		if mid := (lo + memory) / 2 / mib * mib; n.Of(mid, 0).Kept() <= mid {
@@ -326,7 +326,7 @@ func TestANodeRestoresAtOnceWhatItsLinesCount(t *testing.T) {
 	} {
 		boot := testBootstrap(t)
 		boot.Node.Roles, boot.Store.Objects.Backend = []string{"seats"}, tc.objects
-		e := &Engine{profile: boot.Profile("node-a"), restoresAtMost: 8, restoresBy: "turns"}
+		e := &Engine{profile: boot.Profile("node-a"), cores: 8}
 		if got := e.restoresAtOnce(); got != 1 {
 			t.Errorf("%s: %d restores at once before the lines are sized, want one", tc.name, got)
 		}

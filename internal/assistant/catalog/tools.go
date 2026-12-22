@@ -16,7 +16,6 @@ var all = sync.OnceValues(func() ([]Tool, error) {
 	out = append(out, interactionTools()...)
 	out = append(out, outsideTools()...)
 	out = append(out, setupPlanTools()...)
-	out = append(out, engineDocTools()...)
 	seen := map[string]bool{}
 	for i := range out {
 		t := &out[i]
@@ -39,8 +38,8 @@ var all = sync.OnceValues(func() ([]Tool, error) {
 })
 
 // Tools are every curated tool the assistant may be offered, in the order a
-// model meets them: writes, then the interaction tools, then the engine's
-// documentation. Every read is the generic [ReadAPITool]'s. A
+// model meets them: writes, then the interaction tools. Every read is the
+// generic [ReadAPITool]'s, and the docs tools are [EngineDocs]'s. A
 // catalogue that does not hold together (a tool declared twice, a card naming
 // a screen the link table does not hold) is a build defect, and panics here
 // on the first read rather than serving a part of it.
@@ -65,9 +64,8 @@ func Lookup(name string) (Tool, bool) {
 // Offered are the tools this person may be offered now, in [Tools] order: a
 // read whose apps they hold, a write whose act tool is in acts (the viewer's
 // own list of what the authority table could admit them to,
-// internal/api/operator's Acts), and the page change, the link tool and the
-// engine's documentation always (a page change is held to the turn's accepts
-// by [PageActionFor]).
+// internal/api/operator's Acts), and the page change and the link tool always
+// (a page change is held to the turn's accepts by [PageActionFor]).
 //
 // A FILTER AND NEVER AUTHORITY. A tool the person could not take is not
 // offered, so the model cannot be talked into trying it; every call is still
@@ -88,9 +86,7 @@ func Offered(p iam.Principal, acts []string) []Tool {
 			if slices.Contains(acts, t.Act) || (isDotted(t.Act) && t.offeredTo(p)) {
 				out = append(out, t)
 			}
-		case KindPageAction, KindNavigate, KindOutside, KindDocs:
-			// THE ENGINE'S OWN DOCUMENTATION is everybody's, as its site
-			// is: it holds no company's data.
+		case KindPageAction, KindNavigate, KindOutside:
 			out = append(out, t)
 		}
 	}

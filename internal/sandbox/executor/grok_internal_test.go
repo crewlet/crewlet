@@ -1064,6 +1064,18 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 	}
 }
 
+// GROK'S SETTINGS THAT DO NOT READ ARE SAID WITHOUT THEIR VALUES, which may be
+// a server's credential.
+//
+// Mutation: say the parser's message.
+func TestGrokSettingsThatAreNoTOMLAreSaidWithoutTheirValue(t *testing.T) {
+	t.Parallel()
+	_, _, err := grokMergeConfig([]byte("key = placeholdervalue\n"), "")
+	if err == nil || !strings.Contains(err.Error(), `(line 1, at the key "key")`) || strings.Contains(err.Error(), "placeholdervalue") {
+		t.Errorf("said as %v, want the line and the key alone", err)
+	}
+}
+
 // A TURN GROK COMPLETED IS A CLEAN EXIT THOUGH ITS MEMORY FLUSH DID NOT FINISH OR
 // FOUND MEMORY OFF: 2.0.15 exits 1 then, its error stream ending on one of the
 // flush's two lines (measured), and the script records 0 and marks the stream
