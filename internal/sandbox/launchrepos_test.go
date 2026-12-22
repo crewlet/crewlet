@@ -304,9 +304,9 @@ func TestTheLaunchEnvironmentReachesSetupAndTheRun(t *testing.T) {
 // the cell the launch places the box in, so the documented single-host base
 // (http://localhost:8000/box/git) reaches a container box's setup and run under
 // its runtime's alias, the credential helper scoped to that URL, while a direct
-// box in the same catalogue keeps it as written.
+// box in the same catalogue keeps it as written. The run is told which cell it is in.
 //
-// Mutation: ask RunEnv with "" whatever the cell, or with the catalogue
+// Mutations: start the run with no placement; ask RunEnv with "" whatever the cell, or with the catalogue
 // default's name — the container box is handed its own loopback, red.
 func TestALaunchWritesTheBoxsGitAsTheBoxDialsIt(t *testing.T) {
 	t.Parallel()
@@ -369,6 +369,9 @@ func TestALaunchWritesTheBoxsGitAsTheBoxDialsIt(t *testing.T) {
 					setup, len(started))
 			}
 			dialled("the run", started[0].Env)
+			if started[0].Placement != tc.cell {
+				t.Errorf("the run is told it runs in a %q box, want %q", started[0].Placement, tc.cell)
+			}
 		})
 	}
 }

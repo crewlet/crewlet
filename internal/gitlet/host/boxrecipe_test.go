@@ -368,13 +368,13 @@ func pushRowsOf(t *testing.T, f *gitlettest.SoloFleet) []gitlet.PushRow {
 }
 
 // runStep runs step's commands as a box does — each through a shell in the
-// box's working directory dir, under env — failing t on the first that exits
+// box's workspace dir, under env naming it — failing t on the first that exits
 // non-zero.
 func runStep(t *testing.T, dir string, env []string, step sandbox.SetupStep) {
 	t.Helper()
 	for i, command := range step.Commands {
 		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
-		cmd.Dir, cmd.Env = dir, env
+		cmd.Dir, cmd.Env = dir, slices.Concat(env, []string{sandbox.WorkspaceVar + "=" + dir})
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		if err := cmd.Run(); err != nil {

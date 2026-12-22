@@ -200,7 +200,7 @@ $ docker run --rm ghcr.io/crewlet/crewlet:main version
 crewlet main-4e45c6b992a2 (4e45c6b992a2133639abebeec271236969b4ead4)
 ```
 
-It is promised nothing: compatibility is promised only between tags. The tag moves on every push to `main` and the image it moved from is deleted within the hour, so a deployment that must keep running one build runs a release. It is signed by digest by a different workflow, so it verifies under a different identity (cosign 3, or cosign 2 with `--new-bundle-format`):
+It is promised nothing: compatibility is promised only between tags, so a data directory isn't carried from one build of `main` to another. Start each on an empty one. The tag moves on every push to `main` and the image it moved from is deleted within the hour, so a deployment that must keep running one build runs a release. It is signed by digest by a different workflow, so it verifies under a different identity (cosign 3, or cosign 2 with `--new-bundle-format`):
 
 ```bash
 cosign verify ghcr.io/crewlet/crewlet:main \

@@ -7,16 +7,15 @@ import (
 	"testing"
 )
 
-// The engine's git variables in a box: Gitlet's credential and base, and
-// the three values the coding clone's commit hook reads.
-var gitVariables = []string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL"}
+// What the engine sets in every box: Gitlet's credential and base, and the
+// workspace the clones go to.
+var gitVariables = []string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL", "CREWLET_WORKSPACE"}
 
 // THE ENGINE'S GIT VARIABLES ARE RESERVED in each of the four envs a box's
 // environment is assembled from (a seat's sandbox block, a seat's setup step,
 // a provider-wide one, the company's check secrets), each refused at its own
 // path, naming the variable: an operator's value would break the box's clones
-// (the credential, the base) or make its commit trailers disagree with its
-// push's record. The table spells every name literally, so a name dropped
+// (the credential, the base, where they go). The table spells every name literally, so a name dropped
 // from ReservedSandboxEnv is a row that passes.
 //
 // AN ADMISSION RULE: a stored revision carrying one is held to the runnable

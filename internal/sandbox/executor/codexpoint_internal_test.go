@@ -188,21 +188,26 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 
 // THE CODEX QUESTION IS ASKED AS THE RUN WILL START AND LEAVES NOTHING BEHIND:
 // both starts on the box's own Codex home, under the launch's environment and
-// the posture its server gets, its model named where the launch names one, the
-// configuration of the directory the run starts in, and its answers' directory
-// removed as it ends, whatever a run left there before it.
+// the posture its server gets, its model named where the launch names one, a
+// login in the home left aside where the launch holds a key, the configuration
+// of the directory the run starts in, and its answers' directory removed as it
+// ends, whatever a run left there before it.
 //
 // Mutation: ask under another home, drop the posture from either start, name no
-// model or an empty one, ask of another directory, start with a plain `rm -rf`,
-// or leave the answers, and this goes red.
+// model or an empty one, read the home's login beside a key, ask of another
+// directory, start with a plain `rm -rf`, or leave the answers, and this goes red.
 func TestTheCodexPointIsAskedAsTheRunStarts(t *testing.T) {
 	t.Parallel()
-	for model, named := range map[string]bool{"gpt-of-next-year": true, "": false} {
+	for model, key := range map[string]string{"gpt-of-next-year": "", "": "the entry's"} {
+		env := map[string]string{"OPENAI_API_KEY": "the launch's"}
+		if key != "" {
+			env[codexKeyEnv] = key
+		}
 		box := codexPointBox(t, map[string]string{"models": codexPointCatalogue,
 			"config": `{"id":2,"result":{"config":{"model":"gpt-of-next-year"}}}`})
 		run := func(cmd string) string {
 			t.Helper()
-			res, err := box.Exec(t.Context(), cmd, sandbox.ExecOptions{})
+			res, err := box.Exec(t.Context(), cmd, sandbox.ExecOptions{Env: env})
 			if err != nil || res.ExitCode != 0 {
 				t.Fatalf("%s: %v (exit %d) %s", cmd, err, res.ExitCode, res.Stderr)
 			}
@@ -211,15 +216,14 @@ func TestTheCodexPointIsAskedAsTheRunStarts(t *testing.T) {
 		answers := PathsFor(box).CodexPoint()
 		leftDir(t, answers)
 		if point, err := NewCodex().ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Model: model, Release: codexCarryRelease,
-			Writer: codexCarryRelease, Env: map[string]string{"OPENAI_API_KEY": "the launch's"}}); err != nil ||
-			point.Tokens != 900_000 {
+			Writer: codexCarryRelease, Env: env}); err != nil || point.Tokens != 900_000 {
 			t.Fatalf("model %q: the point reads %+v, %v", model, point, err)
 		}
 		// THE POSTURE AS THE SHELL HANDS IT ON, unquoted, joined as the
 		// stand-in joins its arguments.
 		posture := run(`set -- ` + strings.Join(codexPosture(sandbox.RunRequest{Model: model}), " ") + `; printf '%s\n' "$*"`)
-		if strings.Contains(posture, `model="`) != named {
-			t.Fatalf("model %q: the launch's posture is %s", model, posture)
+		if strings.Contains(posture, `model="`) != (model != "") || strings.Contains(posture, codexMemoryStore) != (key != "") {
+			t.Fatalf("model %q, key %q: the launch's posture is %s", model, key, posture)
 		}
 		under := "|" + PathsFor(box).CodexHome() + "|the launch's"
 		want := []string{"app-server " + posture + under, "debug models " + posture + under}
