@@ -1951,12 +1951,12 @@ func TestAClearTellsAnEditItTakesBack(t *testing.T) {
 
 // A LINK LEADING NOWHERE IS HELD WHEREVER IT LED: one into a directory the box
 // cannot write (a /nix/store path since collected) is set aside whole, the run
-// writes its own in its place, and it comes back as it was, for a file any
-// runner holds and for Codex's configuration. One leading to a file that
-// stands there is refused still, nothing held, as the run would write to it.
+// writes its own in its place, and it comes back as it was. One leading to a
+// file that stands there is refused still, nothing held, where the launch
+// writes to it, and held where the launch leaves it as it is ([holdHome]).
 //
 // Mutations, each red: refuse the link leading nowhere; set aside, or hold, one
-// that leads to a closed file.
+// that leads to a closed file a launch writes; refuse one it leaves as it is.
 func TestALinkLeadingNowhereIsHeldWhereverItLed(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -1964,13 +1964,19 @@ func TestALinkLeadingNowhereIsHeldWhereverItLed(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		live, held func(Paths) string
+		written    bool
 		hold       func(ctx context.Context, box sandbox.Sandbox, p Paths) error
 	}{
-		"a file any runner holds": {Paths.CopilotSettings, Paths.CopilotHeldSettings,
+		"a file the launch leaves as it is": {Paths.CopilotSettings, Paths.CopilotHeldSettings, false,
 			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 				return holdHome(ctx, box, p.CopilotSettings(), p.CopilotHeldSettings())
 			}},
-		"Codex's configuration": {Paths.CodexLiveConfig, Paths.CodexHomeConfig,
+		"a file the launch writes": {Paths.GrokConfig, Paths.GrokConfigBox, true,
+			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+				_, err := holdHomeBytes(ctx, box, p.GrokConfig(), p.GrokConfigBox())
+				return err
+			}},
+		"Codex's configuration": {Paths.CodexLiveConfig, Paths.CodexHomeConfig, true,
 			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 				_, err := codexHomeConfig(ctx, box, p)
 				return err
@@ -1994,23 +2000,28 @@ func TestALinkLeadingNowhereIsHeldWhereverItLed(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
 				err := c.hold(t.Context(), box, p)
-				if content != "" {
+				if content != "" && c.written {
 					if at, lerr := os.Readlink(live); err == nil || !strings.Contains(err.Error(), "cannot be held") || lerr != nil || at != target {
 						t.Fatalf("the hold = %v, the link leading to %q (%v); want it refused, nothing held", err, at, lerr)
 					}
 					return
 				}
 				if err != nil {
-					t.Fatalf("the hold of a link leading nowhere: %v", err)
+					t.Fatalf("the hold: %v", err)
 				}
-				if err := box.WriteFile(t.Context(), live, []byte("the run's")); err != nil {
-					t.Fatalf("the run's own in its place: %v", err)
+				if content == "" {
+					if err := box.WriteFile(t.Context(), live, []byte("the run's")); err != nil {
+						t.Fatalf("the run's own in its place: %v", err)
+					}
 				}
 				if err := execOK(t.Context(), box, putBackHome(live, c.held(p), p.Box, sandbox.HomeLeftSettings), "putting back"); err != nil {
 					t.Fatal(err)
 				}
 				if at, err := os.Readlink(live); err != nil || at != target {
 					t.Errorf("after the put-back the link leads to %q (%v), want %q as it was", at, err, target)
+				}
+				if content != "" && readAt(target) != content {
+					t.Errorf("after the put-back the person's file holds %q, want %q", readAt(target), content)
 				}
 			})
 		}
