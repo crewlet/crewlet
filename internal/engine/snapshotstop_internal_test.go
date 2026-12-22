@@ -77,6 +77,7 @@ func TestATeardownWaitsForACopyLast(t *testing.T) {
 				told := make(chan struct{})
 				if name == backedUp {
 					e.startBackupLoop(t.Context(), func(ctx context.Context) time.Duration {
+						close(taker.began)
 						<-ctx.Done()
 						close(told)
 						<-taker.release
@@ -89,7 +90,7 @@ func TestATeardownWaitsForACopyLast(t *testing.T) {
 					})
 				}
 				switch name {
-				case ran:
+				case ran, backedUp:
 					<-taker.began
 				case failed:
 					// The loop of a stopped log takes nothing more, so the copy
