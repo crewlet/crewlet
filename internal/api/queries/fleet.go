@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
-	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -75,7 +74,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	})
 
 	applied := s.applyStatus(ctx)
-	machines := s.machines(ctx, nodes)
+	statuses := s.statuses(ctx, nodes)
 	target := s.activation(ctx)
 	nodeRows := make([]map[string]any, 0, len(nodes))
 	profiles := make([]placement.NodeProfile, 0, len(nodes))
@@ -212,7 +211,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 		// ABSENT from a node not saying (one mid-boot, a build older than the
 		// field), as is each figure inside it that machine does not give: a zero
 		// would draw either as a machine doing nothing.
-		if reading := machines[id]; reading != nil {
+		if reading := statuses[id].Machine; reading != nil {
 			row["machine"] = reading
 		}
 		nodeRows = append(nodeRows, row)
@@ -251,6 +250,11 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	}
 	if s.Objects != nil {
 		out["objects"] = s.objects(ctx)
+	}
+	// WHAT THE BOXES ON KUBERNETES USE TOGETHER, which run on machines no node is on.
+	// ABSENT where no node counts any, or none could read them.
+	if pods := coord.LatestBoxPods(statuses); pods != nil {
+		out["box_pods"] = pods
 	}
 	return out, nil
 }
@@ -294,24 +298,20 @@ func (s Sources) applyStatus(ctx context.Context) map[string]coord.NodeApply {
 	return out
 }
 
-// machines is what each live node's machine is doing, by node id, off the status
-// records counted against nodes' presence ([coord.LiveNodeStatuses]). DEGRADES as
-// [Sources.applyStatus] does: a node whose record cannot be read is one not
-// saying, and its row stands.
-func (s Sources) machines(ctx context.Context, nodes []coord.Lease) map[string]*machine.Reading {
+// statuses is what each live node's status record says of its machine, and of the
+// boxes on Kubernetes where it counts them, by node id, counted against nodes'
+// presence ([coord.LiveNodeStatuses]). DEGRADES as [Sources.applyStatus] does: a node
+// whose record cannot be read is one not saying, and its row stands.
+func (s Sources) statuses(ctx context.Context, nodes []coord.Lease) map[string]coord.NodeStatusRecord {
 	if s.NodeStatuses == nil {
 		return nil
 	}
-	records, err := s.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true})
+	records, err := s.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true, BoxPods: true})
 	if err != nil {
-		log.WarnContext(ctx, "fleet_machines_failed", "error", err)
+		log.WarnContext(ctx, "fleet_node_statuses_failed", "error", err)
 		return nil
 	}
-	out := make(map[string]*machine.Reading, len(records))
-	for node, record := range coord.LiveNodeStatuses(records, nodes) {
-		out[node] = record.Machine
-	}
-	return out
+	return coord.LiveNodeStatuses(records, nodes)
 }
 
 // SeatUseLister is what each seat's last boxes used, as the fleet answer reads it

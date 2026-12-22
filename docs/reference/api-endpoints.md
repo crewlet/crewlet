@@ -9094,6 +9094,20 @@ network mount, a container's own root), `iowait` and `steal` under a CPU quota, 
 where the node could not list its boxes, and `machine` itself from a node that has
 not said yet.
 
+`box_pods`, beside the rows, is what the [boxes on
+Kubernetes](../concepts/code-sandbox.md#kubernetes-boxes) use together. They run on
+the cluster's machines, so no node's `machine` has them. One node counts them, every
+15 seconds, and `at` is when, by the API server's clock.
+
+| | |
+|---|---|
+| `runs`, `checks` | How many boxes are open, by what they are for |
+| `measured` | How many of those the cluster's metrics server has measured, a box having no figure in its first minute. `cores` and `memory_bytes` are what these use together, absent while boxes are open and none is measured |
+| `quota` | What the quota on their namespace limits, each as so much `used` of the most there may be (`hard`): how many `pods` there are, what the boxes set aside (`requests_cores`, `requests_memory_bytes`) and what they may grow to (`limits_cores`, `limits_memory_bytes`). Of several quotas on one thing, the one with the least left. A run whose box needs more than is left waits until one ends. Empty where nothing limits them, and absent where the engine's account may not read it |
+
+It is absent itself where no node counts any: a company with no boxes on Kubernetes, or
+a cluster that does not answer.
+
 ```json
 {
   "nodes": [
@@ -9178,6 +9192,17 @@ not said yet.
         "damaged": 0,
         "unanswered": 0
       }
+    }
+  },
+  "box_pods": {
+    "at": "2026-09-23T08:13:55Z",
+    "runs": 3, "checks": 1, "measured": 3, "cores": 2.35, "memory_bytes": 4831838208,
+    "quota": {
+      "pods": {"used": 4, "hard": 20},
+      "requests_cores": {"used": 3.5, "hard": 16},
+      "requests_memory_bytes": {"used": 7516192768, "hard": 68719476736},
+      "limits_cores": {"used": 16, "hard": 64},
+      "limits_memory_bytes": {"used": 34359738368, "hard": 137438953472}
     }
   }
 }

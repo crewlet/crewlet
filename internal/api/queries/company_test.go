@@ -938,6 +938,16 @@ func (unreadRecords) NodeStatusRecords(context.Context, coord.NodeStatusRead) ([
 	return nil, errors.New("the store did not answer")
 }
 
+// claimNode has the node id hold its presence as owner, running seats.
+func claimNode(t *testing.T, backend coord.Backend, id, owner string) {
+	t.Helper()
+	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
+		Owner: owner, TTL: time.Minute, Meta: map[string]any{"roles": []any{"seats"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // WHAT A MACHINE IS DOING IS ITS NODE'S WORD, under the presence it holds now: a
 // record its last incarnation wrote is not this one's, a node with none is not
 // saying, and records that cannot be read cost the rows their machines alone.
@@ -947,16 +957,8 @@ func (unreadRecords) NodeStatusRecords(context.Context, coord.NodeStatusRead) ([
 func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	t.Parallel()
 	backend, records := coordmemory.New(), coordmemory.NewFleet()
-	claim := func(id, owner string) {
-		t.Helper()
-		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
-			Owner: owner, TTL: time.Minute, Meta: map[string]any{"roles": []any{"seats"}},
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
-		claim(id, id+":1")
+		claimNode(t, backend, id, id+":1")
 	}
 	first := epochs(t, backend)
 	for _, id := range []string{"node-a", "node-b"} {
@@ -969,7 +971,7 @@ func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	if gone, err := backend.Release(t.Context(), coord.NodeResource("node-b"), "node-b:1", first["node-b"]); err != nil || !gone {
 		t.Fatalf("premise: node-b gave up its presence: %v, %v", gone, err)
 	}
-	claim("node-b", "node-b:2")
+	claimNode(t, backend, "node-b", "node-b:2")
 	if again := epochs(t, backend); again["node-b"] == first["node-b"] {
 		t.Fatalf("premise: a restarted node-b holds its presence at epoch %d again", first["node-b"])
 	}
@@ -997,6 +999,60 @@ func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	if got, want := says(unreadRecords{records}), map[string]any{"node-a": "not saying", "node-b": "not saying",
 		"node-c": "not saying"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("with the records unread the machines are %v, want every node, none saying", got)
+	}
+}
+
+// WHAT THE BOXES ON KUBERNETES USE IS THE FLEET'S AND NO NODE'S, so it is beside the
+// rows, as the live node that counts them read it last: of two that say it while their
+// duty moves, the newer. A fleet where none does says nothing of them.
+//
+// Mutation: take the older, count one a node's last incarnation wrote, or send null
+// where there is none, and this is red.
+func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
+	t.Parallel()
+	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	for _, id := range []string{"node-a", "node-b", "node-c"} {
+		claimNode(t, backend, id, id+":1")
+	}
+	left := epochs(t, backend)["node-c"]
+	if gone, err := backend.Release(t.Context(), coord.NodeResource("node-c"), "node-c:1", left); err != nil || !gone {
+		t.Fatalf("premise: node-c gave up its presence: %v, %v", gone, err)
+	}
+	claimNode(t, backend, "node-c", "node-c:2")
+	held := epochs(t, backend)
+	count := func(node string, epoch int64, after time.Duration, runs int) {
+		t.Helper()
+		if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: node, Epoch: epoch,
+			At: pinned, BoxPods: &coord.BoxPods{At: pinned.Add(after), Runs: runs,
+				Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: float64(runs), Hard: 8}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := func(from queries.NodeStatusReader) any {
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Coord: backend, NodeStatuses: from, NodeID: "node-a"}, "fleet", nil))
+		if rows := body["nodes"].([]any); len(rows) != 3 {
+			t.Fatalf("the answer has %d nodes, want every one", len(rows))
+		}
+		pods, said := body["box_pods"]
+		if !said {
+			return "nothing"
+		}
+		return pods
+	}
+	if got := says(records); got != "nothing" {
+		t.Errorf("a fleet counting no boxes on Kubernetes says %v of them, want nothing", got)
+	}
+	count("node-a", held["node-a"], 15*time.Second, 3)
+	count("node-b", held["node-b"], 0, 2)
+	count("node-c", left, time.Minute, 9)
+	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "measured": 0.0,
+		"quota": map[string]any{"pods": map[string]any{"used": 3.0, "hard": 8.0}}}
+	if got := says(records); !reflect.DeepEqual(got, want) {
+		t.Errorf("the boxes on Kubernetes are %v,\nwant the newer reading of the two: %v", got, want)
+	}
+	if got := says(unreadRecords{records}); got != "nothing" {
+		t.Errorf("with the records unread the answer says %v, want nothing", got)
 	}
 }
 
