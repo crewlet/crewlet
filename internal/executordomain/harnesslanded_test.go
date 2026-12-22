@@ -144,3 +144,71 @@ func TestAnApplyItCannotPlanAgainIsAnsweredFromTheLedger(t *testing.T) {
 			res.Position, want, first.Position)
 	}
 }
+
+// AN APPLY YIELDS TO THE OPERATION IT NAMES ONCE THAT HAS LANDED, whichever was
+// asked first: it publishes nothing, so the set's word on the turn stays the
+// landed one's, and answers it. Until then it lands as any other, and a later
+// turn's clean apply leaves it none to answer.
+//
+// Mutations, each red: publish without asking the ledger; ask it only in the
+// decision, which a held copy never reaches; answer the apply's own names where
+// the set keeps none.
+func TestAnApplyYieldsToTheOperationItNamesOnceThatLanded(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	turn, finalCall, call := newTurnID(), engineCall(), engineCall()
+	untaken := turnOf(turn)
+	untaken.LeftOut.Add("memory", executorkeep.LeftUntaken)
+	untaken.Unless = finalCall.OpID
+	final := turnOf(turn, memory("memory/a.md", nil, some("A")))
+	final.LeftOut.Add("memory/z.bin", executorkeep.LeftNotText)
+
+	first, err := w.ApplyHarnessTurn(t.Context(), call, untaken)
+	if err != nil || first.Yielded || !slices.Equal(first.LeftOut.Files, untaken.LeftOut.Files) {
+		t.Fatalf("before the other landed it answered (%+v, %v), want it applied", first, err)
+	}
+	if _, err = w.ApplyHarnessTurn(t.Context(), finalCall, final); err != nil {
+		t.Fatal(err)
+	}
+	yields := func(asked executordomain.Call, want []executorkeep.LeftOut) {
+		t.Helper()
+		res, err := w.ApplyHarnessTurn(t.Context(), asked, untaken)
+		if err != nil || !res.Yielded || !slices.Equal(res.LeftOut.Files, want) {
+			t.Errorf("once the other landed it answered (%+v, %v), want it yielding with %v left out", res, err, want)
+		}
+	}
+	yields(call, final.LeftOut.Files)         // its own copy landed too
+	yields(engineCall(), final.LeftOut.Files) // it never landed
+	if left := harnessSet(t, n).LeftOut; left == nil || !slices.Equal(left.Files, final.LeftOut.Files) {
+		t.Errorf("the set names %+v left out, want the landed take's %+v", left, final.LeftOut.Files)
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", nil, some("B"))))
+	yields(engineCall(), nil)
+}
+
+// WHAT A TURN READ IS NEVER UNSAID by a later apply of the same turn that knows
+// less, a second job's that used no web tool or a read that took nothing: the
+// notes the first one wrote stay marked.
+//
+// Mutation: write the apply's own marks as they came.
+func TestWhatATurnReadIsNeverUnsaid(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	first := turnOf(newTurnID(), index(nil, some("- memory/a.md a\n")), memory("memory/a.md", nil, some("A")))
+	first.Provenance.Web, first.Provenance.Outside = true, true
+	applyTurn(t, w, first)
+	later := turnOf(first.Provenance.Turn)
+	later.LeftOut.Add("memory", executorkeep.LeftUntaken)
+	applyTurn(t, w, later)
+	f, ok := fileIn(harnessSet(t, n), "MEMORY.md")
+	if !ok || len(f.Entries) != 1 {
+		t.Fatalf("the set holds %+v, want the index and its one entry", f)
+	}
+	if p := f.Entries[0].Provenance; p == nil || !p.Web || !p.Outside {
+		t.Errorf("the entry's turn reads as %+v, want the web and an outside author still said", p)
+	}
+}
