@@ -111,8 +111,9 @@ func storeRebuildLimitsOf(n int64) storeRebuildLimits {
 // storeRebuildRequest is what the engine hands its child on stdin: the
 // store's directory, holding the store, its log and nothing else, where the
 // copy is written; the store's name, for a refusal; the limits the child sets
-// itself ([storeRebuildLimits]); and the values the scrub takes out
-// ([valueTable.olds]), which never ride an argument or the environment.
+// itself ([storeRebuildLimits]); the values the scrub takes out
+// ([valueTable.olds]), which never ride an argument or the environment; and
+// the holds it ends ([storeRelease]).
 type storeRebuildRequest struct {
 	Dir        string   `json:"dir"`
 	Name       string   `json:"name"`
@@ -120,6 +121,8 @@ type storeRebuildRequest struct {
 	DataBytes  uint64   `json:"data_bytes"`
 	CPUSeconds uint64   `json:"cpu_seconds"`
 	Values     []string `json:"values"`
+
+	Releases []storeRelease `json:"releases,omitempty"`
 }
 
 // storeRebuildAnswer is the child's answer: why the store is refused, as the
@@ -244,7 +247,8 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 		values = s.values.olds
 	}
 	req, err := json.Marshal(storeRebuildRequest{Dir: e.dir, Name: e.name, Room: l.room,
-		DataBytes: l.dataBytes, CPUSeconds: uint64(l.cpu / time.Second), Values: values})
+		DataBytes: l.dataBytes, CPUSeconds: uint64(l.cpu / time.Second), Values: values,
+		Releases: e.releases})
 	if err != nil {
 		return err
 	}
@@ -325,7 +329,7 @@ func runStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := limitStoreRebuild(req); err != nil {
 		return fmt.Errorf("%s: %w", storeRebuildCommand, err)
 	}
-	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir)}
+	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir), releases: req.Releases}
 	answer := storeRebuildAnswerOf(rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)))
 	return json.NewEncoder(stdout).Encode(answer)
 }

@@ -56,6 +56,9 @@ type storeTake struct {
 	scrub   scrubber
 	room    sandbox.MemoryRoom
 
+	// releases are the holds each store's rebuild ends ([memoryStore.Releases]).
+	releases []storeRelease
+
 	// kept is what the stores kept so far hold, together held to
 	// [executorkeep.HarnessStoresMaxBytes].
 	kept int64
@@ -131,6 +134,7 @@ func (t *storeTake) rebuilt(ctx context.Context, change executorkeep.FileChange,
 	case n.log == 0 && change.Base != nil && change.Base.Digest == was:
 		return size, nil, errStoreUnchanged
 	}
+	aside.stores[0].releases = t.releases
 	var large passBudget
 	defer large.release()
 	kept, err := newKeptStore(place)

@@ -177,6 +177,11 @@ type memoryStore struct {
 	// ([executorkeep.FileChange]'s Binary).
 	Stores []string
 
+	// Releases are the holds of a worker that ended with its run, which a
+	// take ends in each of Stores it rebuilds ([storeRelease]). A take of a job
+	// that still runs rebuilds none, so no live worker's hold is ended.
+	Releases []storeRelease
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers

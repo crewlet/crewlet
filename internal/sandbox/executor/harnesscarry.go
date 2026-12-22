@@ -1666,7 +1666,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
 		take.LeftOut.AddSized(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
 	}
-	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room}
+	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room,
+		releases: row.Releases}
 	for _, p := range read.tooLarge {
 		_, lost := rec.NotRestored[p]
 		switch {
