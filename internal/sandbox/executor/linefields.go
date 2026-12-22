@@ -91,8 +91,9 @@ func (w *lineWalk) secondsField(k jsonscan.Kind) (time.Time, error) {
 	if err != nil || !whole {
 		return time.Time{}, err
 	}
-	seconds, parseErr := strconv.ParseFloat(string(raw), 64)
-	if parseErr != nil || seconds <= 0 || seconds > maxUnixSeconds {
+	// One it refuses is zero or infinite, outside both bounds.
+	seconds, _ := strconv.ParseFloat(string(raw), 64)
+	if seconds <= 0 || seconds > maxUnixSeconds {
 		return time.Time{}, nil
 	}
 	// TO THE MICROSECOND, what a double of today's seconds holds.

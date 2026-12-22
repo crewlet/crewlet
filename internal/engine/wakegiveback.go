@@ -545,7 +545,7 @@ func (s *runSteers) recordGivenBack(ctx context.Context, handle, turnID string, 
 			return err
 		}
 		key := givenBackKey(m.trigger, m.after)
-		if err := s.completions.Record(ctx, handle, key, string(detail), at); err != nil {
+		if err = s.completions.Record(ctx, handle, key, string(detail), at); err != nil {
 			return err
 		}
 		by, err := s.completions.WorkedBy(ctx, handle, []string{key})
