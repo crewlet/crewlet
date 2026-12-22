@@ -34,9 +34,9 @@ var credentialParams = []string{
 // URL is raw with every credential in it withheld:
 //
 //   - in the query, the value of each parameter named as a credential
-//     ([credentialParams]) or that the text pass would redact ([Contains]);
-//   - in the path, each segment the text pass would redact (a path has no
-//     names to judge, so only a known credential's shape);
+//     ([credentialParams]) or that the text pass would redact ([Contains]), and a
+//     name that it would, its value with it;
+//   - in the path, which has no names to judge, each segment it would redact;
 //   - in the fragment, the query's rule where it is a parameter list
 //     (`#access_token=...&state=...`), the text pass otherwise;
 //   - the user name and password.
