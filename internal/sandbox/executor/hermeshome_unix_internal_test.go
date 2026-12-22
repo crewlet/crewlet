@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -338,6 +339,30 @@ func TestALinkedHermesHomeThatTakesNoDirectoryRefusesTheRun(t *testing.T) {
 				t.Errorf("the launch answered %v, saying %q; want it refused naming shared", err, said)
 			}
 		})
+	}
+}
+
+// A RUN WHOSE OWN GATEWAY WOULD CONNECT A CHAT PLATFORM ALL THE SAME IS REFUSED,
+// naming it: here with a managed scope that states none off, as on a release
+// that read the statement no more. In a home in the box it is no reason.
+//
+// Mutation: drop the guard's own look, and the run starts.
+func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
+	t.Parallel()
+	sh := boxShellsHere(t)[0]
+	bin, paths := hermesLauncherStandIn(t), Paths{Home: t.TempDir()}
+	putAt(t, paths.HermesCarry(), string(hermesCarryScript))
+	putAt(t, paths.HermesHome()+"/config.yaml", `{"platforms": {"telegram": {"enabled": true}}}`)
+	putAt(t, paths.HermesOverlay(), `{"plugins": {"enabled": ["`+hermesPluginName+`"]}}`)
+	for own, refused := range map[string]bool{"yes": true, "": false} {
+		script := "hhown=" + own + "\n" + hermesCarryRun(paths) + hermesGuard(sandbox.RunRequest{})
+		cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the script under test
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
+		out, err := cmd.CombinedOutput()
+		if got := err != nil && strings.Contains(string(out), "would connect to the chat platforms telegram"); got != refused {
+			t.Errorf("in a home of its own %q the launch answered %v, saying %q; want it refused: %v", own, err, out, refused)
+		}
 	}
 }
 

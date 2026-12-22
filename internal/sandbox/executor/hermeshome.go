@@ -46,8 +46,9 @@ var (
 // [Paths.HermesRunHome], so the run has a gateway of its own and its launch
 // never edits the session store the link leads to; what
 // [hermesLinkedDirs] names is linked in, and every plugin there but one of the
-// name of the runner's. Everywhere else that path is a link to it. A box whose
-// Hermes home moved across drops what was kept of the other store.
+// name of the runner's. `hhown` tells the carry script, which has that gateway
+// connect to no chat platform. Everywhere else that path is a link to it. A box
+// whose Hermes home moved across drops what was kept of the other store.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
 	return homeInsideShell(paths.Home) + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
@@ -56,7 +57,7 @@ func hermesOwnHome(paths Paths) string {
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
 }
 
-const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN%
+const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN% hhown=
 hhno() { echo "crewlet: $1, so the run does not start" >&2; exit 1; }
 hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { rm -rf "$hhr/$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
 crinhome "$hhm"
@@ -91,6 +92,6 @@ else
       ln -s "$hhf" "$hhr/plugins/$hhn" || hhno "the plugin $hhf could not be linked into the run's own Hermes home"
     fi
   done
-  HERMES_HOME=$hhr; export HERMES_HOME
+  HERMES_HOME=$hhr hhown=yes; export HERMES_HOME
 fi
 `

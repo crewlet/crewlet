@@ -557,6 +557,12 @@ class PluginManager:
         return {server: plugin for plugin, servers in declared().items() for server in servers}
 def get_plugin_manager():
     return PluginManager()
+def discover_plugins(force=False):
+    from gateway.platform_registry import platform_registry
+    root = os.path.join(os.environ["HERMES_HOME"], "plugins")
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if name.endswith("-chat"):
+            platform_registry.names.add(name)
 def _resolve_hook_callback_timeout():
     from hermes_cli.config import load_config
     plugins = load_config().get("plugins")
@@ -631,8 +637,58 @@ def _load_mcp_config():
 // suspicious-entry scan (its shell egress and indicator rules) and the cost
 // table's checks; the cli toolsets with MCP servers merged in (no_mcp, an
 // allowlist naming servers, else every enabled one) less disabled toolsets;
-// and the plugin gate (disabled wins, else opt-in by plugins.enabled).
+// the plugin gate (disabled wins, else opt-in by plugins.enabled); and the chat
+// platforms a gateway connects, each later shape of its block over the earlier
+// (gateway.platforms, platforms, gateway.<name>, <name>), a variable in
+// the environment turning one on where no block states it (read off its source).
 var hermesGuardStandIn = map[string]string{
+	"gateway/platform_registry.py": `class PlatformRegistry:
+    names = set()
+    def registered_names(self):
+        return set(self.names)
+platform_registry = PlatformRegistry()
+`,
+	"gateway/config.py": `import os
+from dataclasses import dataclass
+from enum import Enum
+class Platform(Enum):
+    LOCAL = "local"
+    TELEGRAM = "telegram"
+    SLACK = "slack"
+    API_SERVER = "api_server"
+    @classmethod
+    def _missing_(cls, value):
+        from gateway.platform_registry import platform_registry
+        if value not in platform_registry.registered_names():
+            return None
+        member = object.__new__(cls)
+        member._name_, member._value_ = value.upper(), value
+        return cls._value2member_map_.setdefault(value, member)
+@dataclass
+class PlatformConfig:
+    enabled: bool = False
+@dataclass
+class GatewayConfig:
+    platforms: dict
+def load_gateway_config(*, strict=False):
+    from hermes_cli.config import _deep_merge, read_raw_config
+    from hermes_cli import managed_scope
+    from hermes_cli.plugins import discover_plugins
+    from gateway.platform_registry import platform_registry
+    discover_plugins()
+    config = _deep_merge(read_raw_config(), managed_scope.load_managed_config())
+    names = {p.value for p in Platform} | platform_registry.registered_names()
+    gateway = config.get("gateway") or {}
+    stated = {}
+    for blocks in (gateway.get("platforms") or {}, config.get("platforms") or {}, gateway, config):
+        for name, block in blocks.items():
+            if name in names and isinstance(block, dict) and "enabled" in block:
+                stated[name] = bool(block["enabled"])
+    for name, token in (("telegram", "TELEGRAM_BOT_TOKEN"), ("slack", "SLACK_BOT_TOKEN")):
+        if os.environ.get(token):
+            stated.setdefault(name, True)
+    return GatewayConfig({Platform(name): PlatformConfig(on) for name, on in stated.items()})
+`,
 	"hermes_constants.py": `import os
 from pathlib import Path
 def get_default_hermes_root(*, home=None):
