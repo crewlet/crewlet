@@ -31,8 +31,7 @@ const RecordVersion = CarrierGrantsVersion
 // routing beside its actor, beside none on the merge queue's ejection and a
 // close it could not make, and on an open, a reopen, a push's entry, a merge and
 // an enqueue. The applier keeps it as working_for on code_revisions,
-// code_pushes and code_queue; a record below it keeps none, whatever it holds
-// ([keptCarrier]).
+// code_pushes and code_queue.
 const WorkingForVersion = 2
 
 // OwnedPathsVersion is the version from which a revise carries when its home measured the facts
