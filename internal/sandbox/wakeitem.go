@@ -78,9 +78,9 @@ type WakeHandBack struct {
 	Launch string    `json:"launch"`
 }
 
-// withAnswered is notes with the wakes ids names marked answered, none of the
+// withAnsweredWakes is notes with the wakes ids names marked answered, none of the
 // row's own arrays written.
-func withAnswered(notes []RunNote, ids []string) []RunNote {
+func withAnsweredWakes(notes []RunNote, ids []string) []RunNote {
 	if len(ids) == 0 {
 		return notes
 	}

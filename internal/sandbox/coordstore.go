@@ -946,7 +946,7 @@ func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawM
 			return false
 		}
 		run.OwedEnd, run.FrameStop = bytes.Clone(ending), facts.Stop
-		run.Steer.Notes = withAnswered(run.Steer.Notes, facts.Answered)
+		run.Steer.Notes = withAnsweredWakes(run.Steer.Notes, facts.Answered)
 		return true
 	})
 	if err != nil || won {
