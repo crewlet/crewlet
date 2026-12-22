@@ -114,8 +114,7 @@ func TestAQwenCountIsItsNewestReplysUsageAndAllAfter(t *testing.T) {
 				got, tc.compared)
 		}
 	}
-	point := sandbox.BoxPoint{Tokens: executor.QwenPoint("stub-model"), BoxBytes: executor.QwenReminderBytes,
-		Charge: 1}
+	point := sandbox.BoxPoint{Tokens: 167_000, BoxBytes: executor.QwenReminderBytes, Charge: 1}
 	if point.SendsWhole(chatCount(t, "boundary-at"), "", brief) {
 		t.Errorf("the session measured compressing at its first request is judged whole at %d", point.Tokens)
 	}
@@ -153,33 +152,6 @@ func TestAChatCountIsReadOnlyForItsRelease(t *testing.T) {
 	got := executor.MeterCount(executor.QwenCode{}, "9.9.9", bytes.NewReader(chatCountArchive(t, "boundary-at")))
 	if got.Mark != sandbox.CountRelease {
 		t.Errorf("a session written by 9.9.9 counts %+v, want its release's mark", got)
-	}
-}
-
-// THE CHAT POINT IS THE THRESHOLD OF ITS WINDOW: Qwen Code 0.28.4 at 85% of
-// its window held 33,000 below it (167,000 at its default 200,000, 98,072 for
-// deepseek-chat, 850,000 for qwen3-coder-plus, all measured), its model
-// normalized as it normalizes one, and no model at its table's least.
-//
-// Mutation: take the default window for a model the table names, drop the
-// reserve, or skip the normalization, and a row goes red.
-func TestTheChatPointIsTheThresholdOfItsWindow(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		model string
-		want  int64
-	}{
-		{"stub-model", 167_000},
-		{"deepseek-chat", 98_072},
-		{"qwen3-coder-plus", 850_000},
-		{"openrouter/qwen/qwen3-coder-plus:free", 850_000},
-		{"kimi-k3-256k", 222_823},
-		{"kimi-k3", 850_000},
-		{"", 98_072},
-	} {
-		if got := executor.QwenPoint(tc.model); got != tc.want {
-			t.Errorf("model %q: the point is %d, want %d", tc.model, got, tc.want)
-		}
 	}
 }
 

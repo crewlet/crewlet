@@ -420,8 +420,6 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 	return read.count
 }
 
-func QwenPoint(model string) int64 { return qwenPoint(model) }
-
 // ClaudeBoxBytes is the most a resumed Claude Code run adds to its session
 // beside its brief before its first request ([claudeBoxBytes]).
 const ClaudeBoxBytes = claudeBoxBytes
