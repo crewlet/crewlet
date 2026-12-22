@@ -292,11 +292,13 @@ func claimMeta(t testing.TB, backend coord.Backend, metas map[string]map[string]
 func claimPresences(t testing.TB, backend coord.Backend, roles map[string][]string) {
 	t.Helper()
 	for id, r := range roles {
-		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
-			Owner: id + ":1", TTL: time.Hour, Meta: map[string]any{"roles": r},
-		}); err != nil {
-			t.Fatal(err)
-		}
+		// Asked again under the same owner, whose live lease a claim renews.
+		askStore(t, "claim "+id+"'s presence", func(ctx context.Context) (*coord.Lease, error) {
+			lease, _, err := backend.TryAcquire(ctx, coord.NodeResource(id), coord.AcquireOptions{
+				Owner: id + ":1", TTL: time.Hour, Meta: map[string]any{"roles": r},
+			})
+			return lease, err
+		})
 	}
 }
 

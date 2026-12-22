@@ -1,6 +1,7 @@
 package gitlettest
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -26,6 +27,13 @@ func (rc *repoCase) writesOf(id string) []gitlet.PushRow {
 	return rows
 }
 
+// throughMember asks an engine write through member node's own router.
+func throughMember(c Cluster, node string) writeAsk {
+	return func(ctx context.Context, w gitlet.EngineWrite) (gitlet.EngineWriteResult, error) {
+		return c.GitWriteThrough(ctx, node, w)
+	}
+}
+
 // F40: every member routes an engine write to the repository's home
 // (ADR-0089). A seat's write asked through each member's router, the home's
 // included (it asks its own git half in process), is built by the home alone:
@@ -49,7 +57,7 @@ func everyMemberRoutesAnEngineWriteToTheHome(t *testing.T, c Cluster) {
 	for i, via := range c.DataNodes() {
 		w := commitFiles(t, rc.id, seatAt(t, FixtureAlice), ref, at, base, "asked through "+via,
 			put(fmt.Sprintf("f40/%d.txt", i), via+"\n"))
-		res, err := c.GitWriteThrough(rc.ctx, via, w)
+		res, err := sendWrite(rc.ctx, throughMember(c, via), w, nil)
 		if err != nil || res.Outcome != statelog.OutcomeApplied || res.Commit == "" {
 			t.Fatalf("the write asked through %s = (%+v, %v), want it applied", via, res, err)
 		}
@@ -103,7 +111,7 @@ func anEngineWriteWhoseHomeDiesAfterAppendIsOnePush(t *testing.T, c Cluster) {
 	}
 	done := make(chan answer, 1)
 	go func() {
-		res, err := c.GitWriteThrough(rc.ctx, via, w)
+		res, err := sendWrite(rc.ctx, throughMember(c, via), w, reached)
 		done <- answer{res: res, err: err}
 	}()
 	select {
@@ -159,8 +167,8 @@ func aRevokedSeatIsRefusedOnceTheLaggingCommitterSheds(t *testing.T, c Cluster) 
 	ref := "refs/heads/seats/" + FixtureAlice + "/f42"
 
 	// The premise: alice may write the branch before the revision.
-	granted, err := c.GitWriteThrough(rc.ctx, via, commitFiles(t, rc.id, seatAt(t, FixtureAlice), ref, "", head,
-		"before the revision", put("f42.txt", "before\n")))
+	granted, err := sendWrite(rc.ctx, throughMember(c, via), commitFiles(t, rc.id, seatAt(t, FixtureAlice), ref, "",
+		head, "before the revision", put("f42.txt", "before\n")), nil)
 	if err != nil || granted.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("the premise: alice's write before the revision = (%+v, %v), want it applied", granted, err)
 	}
@@ -169,6 +177,7 @@ func aRevokedSeatIsRefusedOnceTheLaggingCommitterSheds(t *testing.T, c Cluster) 
 	defer restore()
 	w := commitFiles(t, rc.id, seatAt(t, FixtureAlice), ref, granted.Commit, "", "after the revision",
 		put("f42.txt", "after\n"))
+	// ONCE: the walk itself must pass the members behind the revision.
 	res, err := c.GitWriteThrough(rc.ctx, via, w)
 	if err != nil || res.Outcome != "" || res.Command.Reason != gitlet.RefusalNotPermitted {
 		t.Errorf("alice's write once a revision revoked her, its committer behind it = (%+v, %v), want it refused "+

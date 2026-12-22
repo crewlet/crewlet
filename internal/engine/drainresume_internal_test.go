@@ -260,11 +260,11 @@ var reviewer = phasedHarness{model: "opus", pick: func(offered []string) llmtest
 // nothing can claim or collect it again.
 func (r *drainRig) settled(t *testing.T, e *Engine, turnID string) bool {
 	t.Helper()
-	_, found, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).Get(t.Context(), turnID)
-	if err != nil {
-		t.Fatalf("Get(%s): %v", turnID, err)
-	}
-	return !found
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
+	return !askStore(t, "whether "+turnID+" is over", func(ctx context.Context) (bool, error) {
+		_, found, err := store.Get(ctx, turnID)
+		return found, err
+	})
 }
 
 // stopWaiter stops e's waiter, which drives the rig's direct box (ADR-0065),
@@ -350,13 +350,10 @@ func (r *drainRig) seedRun(t *testing.T, e *Engine, turnID string) {
 	}
 }
 
+// run is turnID's row on the rig's store ([storedRun]).
 func (r *drainRig) run(t *testing.T, e *Engine, turnID string) sandbox.PendingRun {
 	t.Helper()
-	run, found, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).Get(t.Context(), turnID)
-	if err != nil || !found {
-		t.Fatalf("Get(%s) = (%v, %v), want the run", turnID, found, err)
-	}
-	return run
+	return storedRun(t, sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), turnID)
 }
 
 // deferred reports whether the swe seat's control attachment is quiesced, which
