@@ -558,7 +558,7 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
 			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
-			Unloaded: true, Binary: true, StateFile: true}},
+			Unloaded: true, Binary: true, StateFile: true, Rebuilt: true}},
 		LeftOut: harnessLeftOuts(),
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
 		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),

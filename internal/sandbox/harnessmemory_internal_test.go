@@ -121,7 +121,8 @@ func memoryChange(path, content string) executorkeep.FileChange {
 // the run records it.
 //
 // Mutations, each red: apply off the claimed copy (the late author is lost);
-// apply a take whose digest differs; drop the senders at attach.
+// apply a take whose digest differs, or hand on the stores it was kept with, which
+// that record names; drop the senders at attach.
 func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -135,8 +136,9 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 	writes := &memoryApplies{}
 	c := &Coordinator{pending: store, memory: writes, life: ctx, recordBudget: time.Second}
 	takeOf(t, c, run, MemoryTake{Harness: "claude-code", Launch: "rewritten",
-		Changes: []executorkeep.FileChange{memoryChange("b.md", "b")}})
-	if len(writes.got) != 1 || len(writes.got[0].Changes) != 0 || writes.got[0].State != executorkeep.TakeUnbased {
+		Together: []executorkeep.Together{{Path: "s.sqlite", Digest: "no digest", With: []string{"b.md"}}},
+		Changes:  []executorkeep.FileChange{memoryChange("b.md", "b")}})
+	if len(writes.got) != 1 || len(writes.got[0].Changes) != 0 || writes.got[0].Together != nil || writes.got[0].State != executorkeep.TakeUnbased {
 		t.Fatalf("a take whose box's launch record was rewritten was handed on as %+v, want its naming "+
 			"alone", writes.got)
 	}

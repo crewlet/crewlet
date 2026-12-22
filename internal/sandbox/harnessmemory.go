@@ -566,7 +566,7 @@ func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 		LeaveOut(&left, f, why)
 	}
 	left.Join(t.LeftOut)
-	t.Changes, t.Beside, t.Stores, t.LeftOut = nil, nil, nil, left
+	t.Changes, t.Beside, t.Stores, t.Together, t.LeftOut = nil, nil, nil, nil, left
 	return t
 }
 

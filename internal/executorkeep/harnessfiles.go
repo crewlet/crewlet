@@ -318,6 +318,9 @@ type FileChange struct {
 	// StateFile is a file its harness's row declares its own state, holding
 	// facts and no note's text: one not kept is [LeftStateFile].
 	StateFile bool `json:",omitempty"`
+	// Rebuilt is a file its harness writes again from the store it is kept with
+	// ([Together]): one not kept for a reason of its own is [LeftRebuilt].
+	Rebuilt bool `json:",omitempty"`
 }
 
 // Removed reports a change that removed its file.
@@ -593,6 +596,12 @@ const (
 	// removed waits for it.
 	LeftStateFile LeftOutReason = "state_file"
 
+	// LeftRebuilt is a file its harness writes again from the store it is kept
+	// with ([FileChange]'s Rebuilt), which itself had no room or was no text the
+	// set holds: the stored copy stands until then, and nothing the turn removed
+	// waits for it, or a set filled by such files could never let one go.
+	LeftRebuilt LeftOutReason = "rebuilt"
+
 	// LeftUntaken is a memory directory no read took anything of: the take
 	// failed or ran out of its time, what to scrub it of was not known, or the
 	// box or its record of its launch was gone. So is what the seat held at a
@@ -627,6 +636,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
 	LeftStateFile:         false, // no note's text could have moved into it
+	LeftRebuilt:           false, // its text is in the store
 	LeftNeverCarried:      false, // in the box at every take
 	LeftStoreRefused:      false, // refused at every take, and never restored
 	LeftNotRestored:       false, // the stored copy, which the run never saw
@@ -644,22 +654,29 @@ var leftOutHolds = map[LeftOutReason]bool{
 
 // FileRank is a file's place among a set's as the set's bounds are filled: a
 // store first, since it names what other files are of, then what its harness
-// loads, then what it only keeps ([FileChange]'s Binary and Unloaded).
-func FileRank(store, unloaded bool) int {
+// loads, what it writes again from a store last of that, then what it only keeps
+// ([FileChange]'s Binary, Rebuilt and Unloaded).
+func FileRank(store, rebuilt, unloaded bool) int {
 	switch {
 	case store:
 		return 0
-	case !unloaded:
-		return 1
+	case unloaded:
+		return 3
+	case rebuilt:
+		return 2
 	}
-	return 2
+	return 1
 }
 
 // LeftFor is why c, not kept for why, is named: a state file for being one,
-// whatever for, since nothing the turn removed waits for it.
+// whatever for, and one its harness writes again for that where why is the file's
+// own, since nothing the turn removed waits for either.
 func (c FileChange) LeftFor(why LeftOutReason) LeftOutReason {
-	if c.StateFile {
+	switch {
+	case c.StateFile:
 		return LeftStateFile
+	case c.Rebuilt && slices.Contains([]LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom}, why):
+		return LeftRebuilt
 	}
 	return why
 }
@@ -678,7 +695,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
-	LeftUntaken}
+	LeftRebuilt, LeftUntaken}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

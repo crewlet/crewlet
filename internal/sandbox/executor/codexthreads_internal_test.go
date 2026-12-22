@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -268,6 +269,9 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 					t.Errorf("the take came to %+v (%v), want the run's %d changes", take, err, changes)
 				}
 				for _, f := range take.Changes {
+					if f.Rebuilt != (path.Dir(f.Path) == codexSummariesDir) {
+						t.Errorf("%s is one Codex writes again: %v", f.Path, f.Rebuilt)
+					}
 					if f.Path == codexMemoryDatabase && take.Together[0].Digest != f.Digest {
 						t.Errorf("the take is kept with a database of digest %q, want the one it carries, %q",
 							take.Together[0].Digest, f.Digest)

@@ -31,7 +31,8 @@ type memoryThreads struct {
 	File         func(Paths) string
 
 	// With is what of the memory means nothing without Store, Texts within it:
-	// each a file or a directory, stored ([executorkeep.Together]).
+	// each a file or a directory, stored ([executorkeep.Together]). Texts the
+	// harness writes again from Store ([executorkeep.FileChange]'s Rebuilt).
 	With []string
 
 	// Ready is File's content for the set mem, whose database a launch
@@ -67,6 +68,12 @@ func (row memoryStore) goesWith(path string) []string {
 		return nil
 	}
 	return row.Threads.With
+}
+
+// rebuilt reports whether the harness writes the file at path, stored, again from
+// its database.
+func (row memoryStore) rebuilt(path string) bool {
+	return row.Threads != nil && strings.HasPrefix(path, row.Threads.Texts+"/")
 }
 
 // memoryHanded is what a launch handed its run of a memory's threads, as its
