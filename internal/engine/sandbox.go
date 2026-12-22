@@ -2958,7 +2958,13 @@ func (e *Engine) buildSandboxRuntime(manager *sandbox.Manager) (*sandboxRuntime,
 		return nil, fmt.Errorf("providers.sandbox needs a coordination store: a detached " +
 			"run's state is a fleet record, and without one a seat handoff orphans every box")
 	}
-	return e.sandboxRuntimeOn(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), manager)
+	return e.sandboxRuntimeOn(e.noteRuns(e.backends.Fleet), manager)
+}
+
+// noteRuns is the fleet's run records as this process serves notes off them and
+// records them read, its clock named ([sandbox.CoordStore.OnIncarnation]).
+func (e *Engine) noteRuns(runs coord.SandboxRuns) *sandbox.CoordStore {
+	return sandbox.NewCoordStore(runs, e.FleetTime).OnIncarnation(e.incarnation)
 }
 
 // sandboxRuntimeOn is the machinery [Engine.buildSandboxRuntime] builds, over

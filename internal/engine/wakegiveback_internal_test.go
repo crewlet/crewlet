@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -331,18 +333,26 @@ func (r *routerRig) owedRow(t *testing.T, end string, facts sandbox.EndFacts) sa
 // Mutations: mark every wake by the turn's Delivered alone, and one read after its
 // surface was answered is lost; count any answer of the round that read it, or any
 // round's, and the same; judge by the read's own time, and by none known, every
-// answer counts; count none of that round's, and an answered one runs again.
+// answer counts; count none of that round's, and an answered one runs again;
+// compare across two clocks, and one another node answered before its read is lost.
 func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 	t.Parallel()
 	chat, tracker := turn.ToolReply("chatlet"), turn.ToolReply("work")
 	readAt := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
 	before, after := readAt.Add(-time.Minute), readAt.Add(time.Minute)
-	at := func(round int, written time.Time, answers ...turn.Reply) []turn.RoundAnswers {
+	on := func(clock string, round int, written time.Time, answers ...turn.Reply) []turn.RoundAnswers {
 		out := turn.RoundAnswers{Round: round}
 		for _, a := range answers {
-			out.Answers = append(out.Answers, turn.GivenAnswer{Reply: a, WrittenAt: written})
+			given := turn.GivenAnswer{Reply: a}
+			if !written.IsZero() {
+				given.Written = []incarnation.Instant{{At: written, Clock: clock}}
+			}
+			out.Answers = append(out.Answers, given)
 		}
 		return []turn.RoundAnswers{out}
+	}
+	at := func(round int, written time.Time, answers ...turn.Reply) []turn.RoundAnswers {
+		return on(routerClock, round, written, answers...)
 	}
 	for name, tc := range map[string]struct {
 		answered []turn.RoundAnswers
@@ -357,6 +367,10 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 		"answered in that round at no known time":         {answered: at(2, time.Time{}, chat), back: true},
 		"answered in that round, seen at no known time":   {answered: at(2, after, chat), unseen: true, back: true},
 		"answered in a later round, seen at none known":   {answered: at(3, after, chat), unseen: true},
+		"answered in that round, by another node's clock": {answered: on("node-b:boot-1", 2, after, chat), back: true},
+		"answered in that round, after a restart":         {answered: on("node-a:boot-2", 2, after, chat), back: true},
+		"answered in that round, by no known clock":       {answered: on("", 2, after, chat), back: true},
+		"answered in a later round on another node":       {answered: on("node-b:boot-1", 3, before, chat)},
 		"answered only in an earlier round":               {answered: at(1, after, chat), back: true},
 		"only somebody waiting elsewhere answered":        {answered: at(2, after, tracker), back: true},
 		"nobody answered":                                 {back: true},
@@ -373,12 +387,13 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 			for i, n := range run.Steer.Notes {
 				if n.IsWake() {
 					read := *n.Read
-					read.Iteration, read.Phase, read.Seen = 2, string(types.PhaseExecute), readAt
+					read.Iteration, read.Phase = 2, string(types.PhaseExecute)
+					read.Seen, read.SeenClock = readAt, routerClock
 					if tc.inReview {
 						read.Phase = string(types.PhaseReview)
 					}
 					if tc.unseen {
-						read.Seen = time.Time{}
+						read.Seen, read.SeenClock = time.Time{}, ""
 					}
 					run.Steer.Notes[i].Read = &read
 				}
@@ -400,11 +415,13 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 // confirmation and the run's own call log. A call of the step in flight as it was
 // handed over answers nothing, one made after the serve among them; one of the
 // reply that read it does; one a person approved is as old as the call it was held
-// for; one the log kept no line of counts by its tool's last.
+// for; one the log kept no line of counts by its tool's last. ONE ANOTHER NODE'S
+// CLOCK DATED COUNTS FOR NOTHING, ahead or behind: it could precede the read.
 //
 // Mutations: judge by the serve, or by when the confirmation was recorded, and an
 // answer of the step in flight counts or the reply's own does not; judge an
-// approved call by when it was made; keep no time of a call left out.
+// approved call by when it was made; keep no time of a call left out; order two
+// nodes' clocks.
 func TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage(t *testing.T) {
 	t.Parallel()
 	surface := turn.Surface{Catalogue: []string{"chatlet_post"}, Deliveries: map[string]string{"chatlet_post": "chatlet"}}
@@ -414,7 +431,7 @@ func TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage(t *testing.T) {
 			served = time.Now().UTC()
 			seen = served.Add(time.Minute)
 			settled, err := r.store.SettleHook(t.Context(), "run-1", sandbox.HookSettle{Launch: r.job,
-				Held: []string{take}, Seen: map[string]time.Time{take: seen}})
+				Held: []string{take}, Seen: map[string]incarnation.Instant{take: {At: seen, Clock: routerClock}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -454,6 +471,15 @@ func TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage(t *testing.T) {
 			"the reply's answer left out of the log": {func(_, seen time.Time) sandbox.BridgeCall {
 				return sandbox.BridgeCall{StartedAt: seen.Add(time.Second)}
 			}, true, false},
+			"the reply's answer on the node the seat moved to, its clock behind": {func(_, seen time.Time) sandbox.BridgeCall {
+				return sandbox.BridgeCall{StartedAt: seen.Add(-time.Hour), Clock: "node-b:boot-1"}
+			}, false, true},
+			"an answer on another node, its clock ahead": {func(_, seen time.Time) sandbox.BridgeCall {
+				return sandbox.BridgeCall{StartedAt: seen.Add(time.Hour), Clock: "node-b:boot-1"}
+			}, false, true},
+			"that answer left out of the log": {func(_, seen time.Time) sandbox.BridgeCall {
+				return sandbox.BridgeCall{StartedAt: seen.Add(time.Hour), Clock: "node-b:boot-1"}
+			}, true, true},
 			"the step in flight's answer left out of it": {func(served, _ time.Time) sandbox.BridgeCall {
 				return sandbox.BridgeCall{StartedAt: served.Add(time.Second)}
 			}, true, true},
@@ -468,10 +494,11 @@ func TestAnAnswerCountsFromTheFirstReplyThatSawTheMessage(t *testing.T) {
 				viewHolds(t, box, 1)
 				served, seen := read(t, r, box)
 				call := tc.call(served, seen)
-				call.Name, call.Seq = "chatlet_post", 1
+				call.Name, call.Seq, call.Clock = "chatlet_post", 1, cmp.Or(call.Clock, routerClock)
 				var w turn.Work
 				if tc.elided {
-					w.Elided = identitiesOf([]sandbox.ElidedCall{{Name: call.Name, Calls: 1, Written: call.Written()}})
+					w.Elided = identitiesOf([]sandbox.ElidedCall{{Name: call.Name, Calls: 1,
+						Written: call.Written().At, WrittenClock: call.Written().Clock}})
 				} else {
 					w.Calls = []ledger.Call{bridgedCalls([]sandbox.BridgeCall{call})[0].Call}
 				}
@@ -1440,5 +1467,23 @@ func TestATurnIsToldOfTheRunThatReadItsMessage(t *testing.T) {
 	}
 	if none := prompts.EarlierRuns(nil, fence); none != "" {
 		t.Errorf("a turn no earlier run read for is told %q", none)
+	}
+}
+
+// THE ENGINE NAMES ITS CLOCK ON WHAT ITS RUN STORE DATES, or no answer of a read's
+// own round would count, and every answered message would run a second time.
+//
+// Mutation: build the store with no incarnation.
+func TestTheEnginesRunStoreNamesItsClock(t *testing.T) {
+	t.Parallel()
+	e := &Engine{incarnation: routerClock}
+	store := e.noteRuns(coordmem.NewFleet())
+	if _, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe",
+		BriefNotes: []sandbox.RunNote{{ID: "n1", Sealed: []byte("sealed")}}}, sandbox.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	notes := mustRow(t, store, "run-1").Steer.Notes
+	if len(notes) != 1 || notes[0].Read == nil || notes[0].Read.Seen.IsZero() || notes[0].Read.SeenClock != routerClock {
+		t.Errorf("the launch's note is %+v, want it seen on the clock of %s", notes, routerClock)
 	}
 }

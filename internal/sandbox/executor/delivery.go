@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -227,7 +228,9 @@ func boxInstant(printed string) (time.Time, error) {
 // makes it later, never earlier, and later only works a message twice where an
 // answer was given in between ([sandbox.NoteRead.Seen]). An instant ahead of the
 // box's clock was no time ago. A box whose clock cannot be read dates nothing.
-func sawInBox(ctx context.Context, box sandbox.Sandbox, receipts *sandbox.TakeReceipts, seen map[string]time.Time) {
+func sawInBox(ctx context.Context, box sandbox.Sandbox, clockName string,
+	receipts *sandbox.TakeReceipts, seen map[string]time.Time) {
+
 	maps.DeleteFunc(seen, func(_ string, at time.Time) bool { return at.IsZero() })
 	if len(seen) == 0 {
 		return
@@ -248,7 +251,7 @@ func sawInBox(ctx context.Context, box sandbox.Sandbox, receipts *sandbox.TakeRe
 		return
 	}
 	for take, at := range seen {
-		receipts.Saw(take, now.Add(-max(0, clock.Sub(at))))
+		receipts.Saw(take, incarnation.Instant{At: now.Add(-max(0, clock.Sub(at))), Clock: clockName})
 	}
 }
 
@@ -311,7 +314,7 @@ func recordReceipts(ctx context.Context, h recordConfirmer, box sandbox.Sandbox,
 		out.Held = append(out.Held, id)
 		seen[id] = held[i].seen
 	}
-	sawInBox(ctx, box, &out, seen)
+	sawInBox(ctx, box, ask.Clock, &out, seen)
 	if len(out.Held) == 0 {
 		out.Why = "the session record holds none of the notes asked"
 	}

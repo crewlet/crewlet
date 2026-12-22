@@ -108,7 +108,7 @@ func (Muse) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths
 			receipts.Absent = append(receipts.Absent, asked.Take)
 		}
 	}
-	sawInBox(ctx, box, &receipts, seen)
+	sawInBox(ctx, box, ask.Clock, &receipts, seen)
 	if len(receipts.Held) == 0 && len(receipts.Absent) == 0 {
 		receipts.Why = "the run's session record does not show the takes yet, and its job is not over"
 	}

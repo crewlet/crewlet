@@ -3,10 +3,10 @@ package turn
 import (
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -229,10 +229,11 @@ type RoundAnswers struct {
 }
 
 // GivenAnswer is an answer a round delivered, and when the model wrote the last
-// call that did ([ledger.Call.WrittenAt]), the zero time where no record says.
+// call that did ([ledger.Call.Written]), one instant for each clock such calls were
+// dated on, since two clocks' are not ordered; none where no record says.
 type GivenAnswer struct {
-	Reply     Reply
-	WrittenAt time.Time
+	Reply   Reply
+	Written []incarnation.Instant
 }
 
 // AnswersOf is which answers reply owes each of a turn's rounds delivered: its
@@ -266,8 +267,13 @@ func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswe
 		}
 		given := GivenAnswer{Reply: one}
 		for _, c := range calls {
-			if c.WrittenAt.After(given.WrittenAt) && deliveredOn([]ledger.Call{c}, s, one) {
-				given.WrittenAt = c.WrittenAt
+			if c.Written().IsZero() || c.WrittenClock == "" || !deliveredOn([]ledger.Call{c}, s, one) {
+				continue
+			}
+			if i := slices.IndexFunc(given.Written, c.Written().SameClock); i >= 0 {
+				given.Written[i] = given.Written[i].Latest(c.Written())
+			} else {
+				given.Written = append(given.Written, c.Written())
 			}
 		}
 		out = append(out, given)

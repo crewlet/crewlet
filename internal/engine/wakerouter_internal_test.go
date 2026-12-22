@@ -224,13 +224,16 @@ func newRouterRig(t *testing.T) *routerRig {
 	return newRouterRigFor(t, "lead", "chat:C1")
 }
 
+// routerClock is the incarnation the rig's clock is named by.
+const routerClock = "node-a:boot-1"
+
 // newRouterRigFor is [newRouterRig] whose run requester asked for in
 // conversation.
 func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	t.Helper()
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet).OnIncarnation(routerClock)
 	runs, _ := steersOver(t, steerRing, store)
 	ledger := ledgerstore.NewMemoryCompletions()
 	handed := make(chan tookWakes, 8)

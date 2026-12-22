@@ -574,7 +574,7 @@ func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing
 		for k := range 1000 {
 			out = append(out, ledger.Elided{Name: fmt.Sprintf("tool_%d", k%5), Digest: fmt.Sprintf("%064x", round*1000+k),
 				Calls: 2, Failed: k % 2,
-				Written: began.Add(time.Duration(k) * time.Second)})
+				Written: began.Add(time.Duration(k) * time.Second), WrittenClock: "node-a:boot-1"})
 		}
 		return out
 	}
@@ -606,7 +606,7 @@ func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing
 			if _, err := fmt.Sscanf(e.Name, "tool_%d", &k); err != nil {
 				t.Fatal(err)
 			}
-			if want := began.Add(time.Duration(995+k) * time.Second); !e.Written.Equal(want) {
+			if want := began.Add(time.Duration(995+k) * time.Second); !e.Written.Equal(want) || e.WrittenClock != "node-a:boot-1" {
 				t.Errorf("round %d has %s's last call written at %s, want %s", it.Iteration, e.Name, e.Written, want)
 			}
 			calls += e.Calls

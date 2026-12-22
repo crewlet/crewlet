@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -2623,7 +2624,7 @@ func (c *Coordinator) settleVerdict(ctx context.Context, run PendingRun, receipt
 // only how many calls followed it ([TakeReceipts.CallsSince]), read off run's
 // bridged log, which holds every one of them by now: a call is logged before its
 // answer reaches the session.
-func (c *Coordinator) seenByCalls(ctx context.Context, run PendingRun, receipts TakeReceipts) (map[string]time.Time,
+func (c *Coordinator) seenByCalls(ctx context.Context, run PendingRun, receipts TakeReceipts) (map[string]incarnation.Instant,
 	error) {
 	calls, err := c.pending.BridgeLog(ctx, run)
 	if err != nil {
@@ -2631,7 +2632,7 @@ func (c *Coordinator) seenByCalls(ctx context.Context, run PendingRun, receipts 
 	}
 	seen := maps.Clone(receipts.Seen)
 	if seen == nil {
-		seen = map[string]time.Time{}
+		seen = map[string]incarnation.Instant{}
 	}
 	for take, since := range receipts.CallsSince {
 		if at := calls.beforeLast(since); !at.IsZero() {

@@ -5,7 +5,11 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
+
+// rigClock is the incarnation the rigs' node names its clock by.
+const rigClock = "node-a:boot-1"
 
 // A NOTE IS SEEN WHEN ITS HARNESS'S RECORD SAYS, NEVER BEFORE IT WAS SERVED, and at
 // no time where the record does not say, whether a hook took it or a poll its
@@ -56,7 +60,7 @@ func TestANoteIsSeenWhenItsRecordSaysAndNeverBeforeItsServe(t *testing.T) {
 			serve := serveOf(t, rig)
 			receipts := TakeReceipts{Held: []string{"take-n1"}}
 			if tc.said {
-				receipts.Saw("take-n1", serve.Add(tc.after))
+				receipts.Saw("take-n1", incarnation.Instant{At: serve.Add(tc.after), Clock: rigClock})
 			}
 			rig.runner.MainThread = (&receiptThread{receipts: receipts}).read
 			if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadStop); err != nil {
@@ -101,8 +105,9 @@ func TestANoteABriefTellsIsSeenAtItsLaunch(t *testing.T) {
 	run.BriefNotes = []RunNote{{ID: "n1", Sealed: []byte("sealed:n1")}}
 	steer := RunSteer{}
 	at := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
-	openNotes(&steer, run, "job-2", at)
-	if len(steer.Notes) != 1 || steer.Notes[0].Read == nil || !steer.Notes[0].Read.Seen.Equal(at) {
+	seen := incarnation.Instant{At: at, Clock: rigClock}
+	openNotes(&steer, run, "job-2", seen)
+	if len(steer.Notes) != 1 || steer.Notes[0].Read == nil || steer.Notes[0].Read.SeenAt() != seen {
 		t.Errorf("the brief's notes are %+v, want its one seen at the launch", steer.Notes)
 	}
 }
@@ -113,17 +118,20 @@ func TestANoteABriefTellsIsSeenAtItsLaunch(t *testing.T) {
 // them says nothing.
 //
 // Mutations: count from the log's start; take the last call's instant for the
-// first's, where calls of one batch start out of order; go on past a gap.
+// first's, where calls of one batch start out of order; go on past a gap; take the
+// first of two nodes' clocks.
 func TestATakeIsSeenJustBeforeTheCallsMadeSinceIt(t *testing.T) {
 	t.Parallel()
 	minute := func(n int) time.Time { return time.Date(2026, 12, 22, 9, n, 0, 0, time.UTC) }
 	call := func(seq, started int) BridgeCall {
-		c := BridgeCall{Name: "post", Seq: seq}
+		c := BridgeCall{Name: "post", Seq: seq, Clock: rigClock}
 		if started > 0 {
 			c.StartedAt = minute(started)
 		}
 		return c
 	}
+	elsewhere := func(c BridgeCall) BridgeCall { c.Clock = "node-b:boot-1"; return c }
+	begun := func(c BridgeCall) BridgeCall { c.Clock, c.UntilClock = "", c.Clock; return c }
 	for name, tc := range map[string]struct {
 		calls, inFlight []BridgeCall
 		since           int
@@ -131,19 +139,20 @@ func TestATakeIsSeenJustBeforeTheCallsMadeSinceIt(t *testing.T) {
 	}{
 		"one since":                   {calls: []BridgeCall{call(1, 1), call(2, 5)}, since: 1, after: 5},
 		"two of a batch out of order": {calls: []BridgeCall{call(1, 1), call(3, 5), call(2, 6)}, since: 2, after: 5},
-		"one of them in flight":       {calls: []BridgeCall{call(1, 1), call(2, 5)}, inFlight: []BridgeCall{call(3, 7)}, since: 2, after: 5},
+		"one of them in flight":       {calls: []BridgeCall{call(1, 1), call(2, 5)}, inFlight: []BridgeCall{begun(call(3, 7))}, since: 2, after: 5},
 		"every call since":            {calls: []BridgeCall{call(1, 4)}, since: 1, after: 4},
 		"none since":                  {calls: []BridgeCall{call(1, 1)}},
 		"more than the log holds":     {calls: []BridgeCall{call(1, 1)}, since: 2},
 		"one between them missing":    {calls: []BridgeCall{call(1, 1), call(3, 5)}, since: 2},
 		"one with no start":           {calls: []BridgeCall{call(1, 1), call(2, 0)}, since: 1},
+		"two on two nodes":            {calls: []BridgeCall{call(1, 1), elsewhere(call(2, 5))}, since: 2},
 		"one with no place":           {calls: []BridgeCall{call(1, 1), call(0, 9)}, since: 1, after: 1},
 	} {
 		want := time.Time{}
 		if tc.after > 0 {
 			want = minute(tc.after).Add(-time.Nanosecond)
 		}
-		if got := (BridgeLog{Calls: tc.calls, InFlight: tc.inFlight}).beforeLast(tc.since); !got.Equal(want) {
+		if got := (BridgeLog{Calls: tc.calls, InFlight: tc.inFlight}).beforeLast(tc.since); !got.At.Equal(want) || !want.IsZero() && got.Clock != rigClock {
 			t.Errorf("%s: seen at %s, want %s", name, got, want)
 		}
 	}
@@ -165,7 +174,7 @@ func TestACollectionDatesATakeByItsRunsCalls(t *testing.T) {
 	reply := serve.Add(2 * time.Minute)
 	for i, started := range []time.Time{serve.Add(-time.Minute), reply} {
 		if _, err := rig.pending.AppendBridgeCall(t.Context(), "t1", BridgeAppend{Launch: launched.LaunchID,
-			Call: BridgeCall{Name: "post", Seq: i + 1, StartedAt: started, At: started}}); err != nil {
+			Call: BridgeCall{Name: "post", Seq: i + 1, StartedAt: started, At: started, Clock: rigClock}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -176,5 +185,22 @@ func TestACollectionDatesATakeByItsRunsCalls(t *testing.T) {
 	}
 	if read := readOf(t, rig, "n1"); read == nil || !read.Seen.Equal(reply.Add(-time.Nanosecond)) {
 		t.Errorf("the note's read is %+v, want it seen just before the reply's call at %s", read, reply)
+	}
+}
+
+// A READ ANOTHER PROCESS'S CLOCK DATED THAN ITS SERVE IS SEEN AT NO KNOWN TIME: it
+// cannot be held to the serve, and what is not known answers nothing. So is one no
+// process names.
+//
+// Mutations: hold it to the serve across the two clocks; take it unheld.
+func TestAReadDatedOnAnotherClockThanItsServeIsSeenAtNoTime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
+	serves := []HookServed{{Take: "one", Launch: "job", At: at, Clock: rigClock}}
+	for clock, want := range map[string]time.Time{rigClock: at.Add(time.Minute), "node-b:boot-1": {}, "": {}} {
+		got := NoteRead{}.seenAt(seenOf(incarnation.Instant{At: at.Add(time.Minute), Clock: clock}, serves, "job"))
+		if !got.Seen.Equal(want) || want.IsZero() && got.SeenClock != "" {
+			t.Errorf("a read dated by %q is seen at %v, want %s", clock, got.SeenAt(), want)
+		}
 	}
 }

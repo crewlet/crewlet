@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -167,8 +168,9 @@ func (s *runSteers) answeredWakes(run sandbox.PendingRun, answered []turn.RoundA
 // message in front of it: after the request that first carried it went out
 // ([sandbox.NoteRead.Seen]), as the job's session tells, never the serve or its
 // confirmation, which a call of the step in flight may follow or the answer
-// precede. Where that is not known, or when the call was written is not
-// ([ledger.Call.WrittenAt]), it counts for nothing: twice at worst, never lost.
+// precede. Where either time is not known ([ledger.Call.Written]), or TWO
+// PROCESSES' CLOCKS DATED THEM, as where the seat moved between the read and the
+// answer, it counts for nothing: twice at worst, never lost.
 //
 // A round is a whole job, so what it posted first answers nothing it read later. A
 // message the round's review read is answered by a later round alone, the review
@@ -180,7 +182,9 @@ func answeredSince(answered []turn.RoundAnswers, owes turn.Reply, read sandbox.N
 		}
 		return slices.ContainsFunc(r.Answers, func(a turn.GivenAnswer) bool {
 			return a.Reply.Equal(owes) &&
-				(r.Round > read.Iteration || !read.Seen.IsZero() && a.WrittenAt.After(read.Seen))
+				(r.Round > read.Iteration || slices.ContainsFunc(a.Written, func(at incarnation.Instant) bool {
+					return at.After(read.SeenAt())
+				}))
 		})
 	})
 }

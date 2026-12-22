@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -745,6 +746,13 @@ type BridgeCall struct {
 	// Additive on the wire.
 	WrittenAt time.Time `json:"written_at,omitzero"`
 
+	// Clock is the incarnation of the process whose clock read when the call was
+	// written ([BridgeCall.Written]): the one its bridge ran in, and an Approved
+	// call's the one that held it ([HeldCall.HeldClock]). Empty where not known,
+	// and on an entry in flight, whose bound names it ([BridgeCall.UntilClock]).
+	// Additive on the wire.
+	Clock string `json:"clock,omitempty"`
+
 	// Committed is the kinds of change the call committed to its turn
 	// (types.CommittedChange), which the run's collection settles the turn's
 	// outcome by. The bridge's to give on every call it records as the tool
@@ -929,11 +937,11 @@ func (c BridgeCall) Withheld() bool { return c.Held || c.Approved }
 // Written is when the model wrote the call: an approved one's own instant
 // ([BridgeCall.WrittenAt]), else its start. Zero where neither is known, an
 // approved call's start among them, which says when a person let it be made.
-func (c BridgeCall) Written() time.Time {
+func (c BridgeCall) Written() incarnation.Instant {
 	if c.Approved {
-		return c.WrittenAt
+		return incarnation.Instant{At: c.WrittenAt, Clock: c.Clock}
 	}
-	return c.StartedAt
+	return incarnation.Instant{At: c.StartedAt, Clock: cmp.Or(c.Clock, c.UntilClock)}
 }
 
 // MaxCodeHolds bounds [PendingRun.CodeHolds]: internal/agent/turnctx's
@@ -2087,24 +2095,26 @@ func (l BridgeLog) LastSeq() int {
 // by their places, those in flight included: what n calls of one conversation all
 // started after. Calls it does not count (a subagent's, one the session's record
 // does not show yet) only make it later. Zero where the log holds fewer, or lacks
-// one among them ([BridgeLog.Elided], a withdrawn call's place).
-func (l BridgeLog) beforeLast(n int) time.Time {
+// one among them ([BridgeLog.Elided], a withdrawn call's place), and where two
+// processes' clocks dated them, whose first is not known.
+func (l BridgeLog) beforeLast(n int) incarnation.Instant {
 	calls := slices.DeleteFunc(slices.Concat(l.Calls, l.InFlight), func(c BridgeCall) bool { return c.Seq == 0 })
 	if n <= 0 || len(calls) < n {
-		return time.Time{}
+		return incarnation.Instant{}
 	}
 	slices.SortFunc(calls, func(a, b BridgeCall) int { return cmp.Compare(a.Seq, b.Seq) })
 	last := calls[len(calls)-n:]
-	first := last[0].StartedAt
+	first := last[0].Written()
 	for i, c := range last {
-		if c.StartedAt.IsZero() || c.Seq != last[0].Seq+i {
-			return time.Time{}
+		if c.StartedAt.IsZero() || c.Seq != last[0].Seq+i || !c.Written().SameClock(first) {
+			return incarnation.Instant{}
 		}
-		if c.StartedAt.Before(first) {
-			first = c.StartedAt
+		if first.After(c.Written()) {
+			first = c.Written()
 		}
 	}
-	return first.Add(-time.Nanosecond)
+	first.At = first.At.Add(-time.Nanosecond)
+	return first
 }
 
 // Appends is how many calls the round's log has taken: listed plus counted

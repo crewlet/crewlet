@@ -3498,11 +3498,14 @@ counts by when it was held, not when it ran. One answer there counts for everybo
 waiting there. When that request went out is the harness's own record's to say;
 where it does not say, no call of that round counts, so the message runs twice at
 worst and is never lost. A subagent still running in the background as the message
-is read is not told apart: a call it makes afterwards counts. A box's clock may
-stand anywhere: its record says how long ago the request went out, and the node
-dates that by its own. Where the seat moved between two nodes as the run worked, an
-answer within their clocks' difference may be judged either way
-([`clock_skew`](../reference/alarms.md)). Not a message it handed back already, nor a meet's. A person who
+is read is not told apart: a call it makes afterwards counts. Where a box's clock
+stands does not matter: its record says how long ago the request went out, and the
+node dates that by its own. One set forward while the run works does, and may count
+an answer the model wrote before it had the message. Two engine processes' clocks
+are never compared, so a message costs a second run, and is never lost, where the
+node restarted or the seat moved in the middle of a job: between the message's read
+and its answer, or, for a harness whose record is read only once its job ends,
+between the answer and that end. Not a message it handed back already, nor a meet's. A person who
 stops a run, or the turn it came back to, ends with it their own messages that a
 step of it read: they start no turn, not even one an earlier run handed them back
 to, their receipt says `stopped` and `agent_turn_joined` records them `stopped`.

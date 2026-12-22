@@ -1862,7 +1862,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// an ingress-only node with no runtime still files a person's note on a
 	// run another node launched. Its claims judge a row's hold on the fleet's
 	// time, so it is built once the engine reads it.
-	e.runSteers = newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet, e.FleetTime), backends.Queue).
+	e.runSteers = newRunSteers(steerSeals, e.noteRuns(backends.Fleet), backends.Queue).
 		claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
 		seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet))
 	// The desk files on the same records: a turn's box, handed over in the

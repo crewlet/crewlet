@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -131,7 +132,7 @@ func TestANoteItsRecordDoesNotDateIsHeldAtNoTime(t *testing.T) {
 // Grok Build failed itself, one of a server that is not the run's or its own tool,
 // one with no answer yet, nor one of the reply before.
 //
-// Mutations: count every call, or a refused one, and one the bridge never logged
+// Mutations: count every call, or a refused one, marked or in words alone, and one the bridge never logged
 // moves the instant back into the step before; count `crewlet`'s alone, and an
 // answer posted through a server of the seat's never counts; count the reply the
 // take's hook followed.
@@ -152,9 +153,12 @@ func TestAGrokTakeCountsTheCallsTheBridgeSurelyLoggedSinceIt(t *testing.T) {
 	result := func(id, says string) string {
 		return line(map[string]any{"tool": map[string]any{"toolCallId": id, "content": text(says)}})
 	}
+	unmarked := func(id string) string {
+		return result(id, "This run has ended; this call was not run. End your turn now.")
+	}
 	refused := func(id string) string {
 		return line(map[string]any{"tool": map[string]any{"toolCallId": id, "isError": true,
-			"content": text("This call was not run: the session it reached was closing.")}})
+			"content": text("no such channel")}})
 	}
 	token := claudeTakeToken(grokNotesTake)
 	note := line(map[string]any{"user": map[string]any{"content": text("## A note from ada\n\nstop")},
@@ -167,6 +171,8 @@ func TestAGrokTakeCountsTheCallsTheBridgeSurelyLoggedSinceIt(t *testing.T) {
 		"no call since": {before + line(map[string]any{"assistant": map[string]any{"content": text("done")}}), 0},
 		"one answered":  {before + call("c1", "crewlet_ab12cd__post") + result("c1", "posted"), 1},
 		"one refused, then made again": {before + call("c1", "crewlet_ab12cd__post") + refused("c1") +
+			call("c2", "crewlet_ab12cd__post") + result("c2", "posted"), 1},
+		"one refused with no mark, then one made": {before + call("c1", "crewlet_ab12cd__post") + unmarked("c1") +
 			call("c2", "crewlet_ab12cd__post") + result("c2", "posted"), 1},
 		"one of a server of the seat's own": {before + call("c1", "issue_tracker_ab12cd__comment") +
 			result("c1", "commented"), 1},
@@ -184,9 +190,32 @@ func TestAGrokTakeCountsTheCallsTheBridgeSurelyLoggedSinceIt(t *testing.T) {
 		}
 	}
 	var receipts sandbox.TakeReceipts
-	receipts.Saw("one", time.Time{})
+	receipts.Saw("one", incarnation.Instant{Clock: nodeClock})
 	if receipts.Seen != nil {
 		t.Errorf("a take of no known time is dated %v", receipts.Seen)
+	}
+}
+
+// A GROK SESSION'S CALLS ARE COUNTED UNDER ITS OWN NONCE as its record is read for a
+// run: those of the servers this session was given, not of another session's.
+//
+// Mutations: read the record under no nonce, or another session's; drop the count
+// from the receipts.
+func TestAGrokReadCountsTheCallsOfItsOwnSessionsServers(t *testing.T) {
+	t.Parallel()
+	const session = "11111111-2222-4333-8444-00000000a003"
+	token := claudeTakeToken(grokNotesTake)
+	record := `{"user":{"content":[{"text":{"text":"## A note from ada"}}]},"hook":"PostToolUse","take":"` + token + `"}` + "\n"
+	for i, server := range []string{"crewlet_" + sessionNonce(session), "crewlet_" + sessionNonce("another")} {
+		record += fmt.Sprintf(`{"assistant":{"content":[{"toolCall":{"toolCallId":"c%d","toolName":"%s__post"}}]}}`+"\n"+
+			`{"tool":{"toolCallId":"c%d","content":[{"text":{"text":"posted"}}]}}`+"\n", i, server, i)
+	}
+	box := sandbox.NewFakeSandbox("b")
+	box.Put(PathsFor(box).GrokRecord()+".read", record)
+	got := NewGrok().ReadMainThread(t.Context(), box, sandbox.MainThreadAsk{Session: session,
+		Takes: []sandbox.AskedTake{{Take: grokNotesTake}}}).Receipts
+	if !slices.Equal(got.Held, []string{grokNotesTake}) || !maps.Equal(got.CallsSince, map[string]int{grokNotesTake: 1}) {
+		t.Errorf("receipts %+v, want the take held with the one call its own session's server took", got)
 	}
 }
 
@@ -198,14 +227,18 @@ type clockBox struct {
 	coarse bool
 	fails  error
 	asked  *int
-	// back is its answer's own way back, which must make a note later, never earlier.
-	back func()
+	// there and back are the asking's way there and its answer's back: neither may
+	// make a note earlier.
+	there, back func()
 }
 
 func (b clockBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	*b.asked++
 	if cmd != boxNow {
 		return sandbox.ExecResult{ExitCode: 127, Stderr: "no such command"}, nil
+	}
+	if b.there != nil {
+		b.there()
 	}
 	at := time.Now().Add(b.off)
 	if b.back != nil {
@@ -216,6 +249,9 @@ func (b clockBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (sa
 	}
 	return sandbox.ExecResult{Stdout: fmt.Sprintf("%d %09d\n", at.Unix(), at.Nanosecond())}, b.fails
 }
+
+// nodeClock is the incarnation the cases' node names its clock by.
+const nodeClock = "node-a:boot-1"
 
 // datedRecord is a harness whose session record holds one note, seen at seen on its
 // box's clock.
@@ -233,7 +269,7 @@ func (datedRecord) recordSummary(sandbox.MainThreadAsk) bool { return false }
 // the message be lost, nor past the answer to it. Off by the wait for the box's own
 // answer at most, and LATER ALONE; a second more where its date knows whole seconds.
 //
-// Mutations: hand the record's time on as it stands; read the node's clock before the
+// Mutations: name no clock on it; hand the record's time on as it stands; read the node's clock before the
 // box's answer; ask a box for its clock where no note is dated.
 func TestANoteIsSeenOnTheNodesClockWhereverItsBoxsStands(t *testing.T) {
 	t.Parallel()
@@ -255,16 +291,17 @@ func TestANoteIsSeenOnTheNodesClockWhereverItsBoxsStands(t *testing.T) {
 				time.Sleep(700 * time.Millisecond) // into a second, which whole seconds cut
 				seen := time.Now()
 				asked := 0
-				box := clockBox{off: tc.off, coarse: tc.coarse, asked: &asked, back: func() { time.Sleep(answer) }}
+				box := clockBox{off: tc.off, coarse: tc.coarse, asked: &asked,
+					there: func() { time.Sleep(answer) }, back: func() { time.Sleep(answer) }}
 				time.Sleep(4 * time.Second)
 				got, _ := recordReceipts(t.Context(), datedRecord{seen.Add(tc.off)}, box,
-					sandbox.MainThreadAsk{Takes: []sandbox.AskedTake{{Take: "one"}}}, nil)
+					sandbox.MainThreadAsk{Clock: nodeClock, Takes: []sandbox.AskedTake{{Take: "one"}}}, nil)
 				at, dated := got.Seen["one"]
-				if late := at.Sub(seen); !dated || late < 0 || late > tc.most {
+				if late := at.At.Sub(seen); !dated || late < 0 || late > tc.most || at.Clock != nodeClock {
 					t.Errorf("a note seen at %s is dated %s, want it no earlier and at most %s later", seen, at, tc.most)
 				}
 				if _, _ = recordReceipts(t.Context(), datedRecord{}, box,
-					sandbox.MainThreadAsk{Takes: []sandbox.AskedTake{{Take: "one"}}}, nil); asked != 1 {
+					sandbox.MainThreadAsk{Clock: nodeClock, Takes: []sandbox.AskedTake{{Take: "one"}}}, nil); asked != 1 {
 					t.Errorf("the box was asked its clock %d times, want once, for the note its record dates", asked)
 				}
 			})
@@ -282,7 +319,7 @@ func TestABoxWithNoReadableClockHoldsANoteAtNoTime(t *testing.T) {
 		asked := 0
 		box := clockBox{fails: errors.New("the box is gone"), asked: &asked}
 		got, _ := recordReceipts(t.Context(), datedRecord{time.Now()}, box,
-			sandbox.MainThreadAsk{Takes: []sandbox.AskedTake{{Take: "one"}}}, nil)
+			sandbox.MainThreadAsk{Clock: nodeClock, Takes: []sandbox.AskedTake{{Take: "one"}}}, nil)
 		if !slices.Equal(got.Held, []string{"one"}) || got.Seen != nil || asked != 1 {
 			t.Errorf("receipts %+v after %d reads of the clock, want the note held at no time", got, asked)
 		}
@@ -321,9 +358,9 @@ func TestAMuseNoteIsSeenOnTheNodesClock(t *testing.T) {
 		return sandbox.ExecResult{Stdout: path + "\n"}, nil
 	}
 	synctest.Test(t, func(t *testing.T) {
-		got := (Muse{}).readMainThread(t.Context(), box, p, sandbox.MainThreadAsk{Session: session,
+		got := (Muse{}).readMainThread(t.Context(), box, p, sandbox.MainThreadAsk{Session: session, Clock: nodeClock,
 			Takes: []sandbox.AskedTake{{Take: take}}}).Receipts
-		if want := time.Now().Add(-5 * time.Second); !got.Seen[take].Equal(want) {
+		if want := time.Now().Add(-5 * time.Second); !got.Seen[take].At.Equal(want) || got.Seen[take].Clock != nodeClock {
 			t.Errorf("the note was seen at %s, want %s", got.Seen[take], want)
 		}
 	})

@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -76,6 +77,7 @@ func worstCall(t *testing.T, name string) BridgeCall {
 		StartedAt: worstAt, DurationMS: math.MaxInt64, Origin: "mcp:" + server, Server: server,
 		Source: "mcp:" + server, Refusal: string(mcp.RefusalReassignmentBudget), Digest: strings.Repeat("f", 64),
 		HeldID: uuid.NewString(), Committed: everyKind(), CallID: worstCallID,
+		Clock: strings.Repeat("n", maxIncarnationBytes),
 	}
 }
 
@@ -113,8 +115,8 @@ func everyKind() []string {
 func TestABridgedCallIsHeldToItsShare(t *testing.T) {
 	t.Parallel()
 	const (
-		others  = 800  // what rowbytes.go counts for a call's every other field
-		reserve = 1758 // what rowbytes.go leaves a later build in one call
+		others  = 900  // what rowbytes.go counts for a call's every other field
+		reserve = 1658 // what rowbytes.go leaves a later build in one call
 	)
 	if MaxBridgeCallNameBytes*6+2+MaxBridgeArgsBytes+MaxBridgeOutputBytes+others+reserve != MaxBridgeCallBytes {
 		t.Errorf("a call's name, arguments, output and other fields, with the room left for a later build, "+
@@ -201,7 +203,7 @@ func worstItemCall(t *testing.T) BridgeCall {
 // and the submission's arguments and its success's output ride the item.
 func TestAnItemsCallIsHeldToItsShare(t *testing.T) {
 	t.Parallel()
-	const reserve = 1758 // what rowbytes.go leaves a later build in one call
+	const reserve = 1658 // what rowbytes.go leaves a later build in one call
 	for name, tc := range map[string]struct {
 		call   BridgeCall
 		listed int
@@ -429,6 +431,7 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 			Digest: fmt.Sprintf("%064x", i),
 			// THE LAST ONE FAILED.
 			Failed: i%7 == 0 || i == 4000, StartedAt: began.Add(time.Duration(i) * time.Second),
+			Clock: rigClock,
 		}
 		ids = fold(ids, identity(call))
 		calls++
@@ -442,8 +445,8 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	gotCalls, gotFailed, unnamed := 0, 0, false
 	newest := slices.MaxFunc(ids, func(a, b ElidedCall) int {
 		return a.Written.Compare(b.Written) //fixedwait:stated instants the case set
-	}).Written
-	if want := began.Add(3999 * time.Second); !newest.Equal(want) {
+	}).WrittenAt()
+	if want := (incarnation.Instant{At: began.Add(3999 * time.Second), Clock: rigClock}); newest != want {
 		t.Errorf("the tally's last answer was written at %s, want %s, the last call that succeeded", newest, want)
 	}
 	for _, e := range ids {
@@ -661,13 +664,13 @@ func worstRow(t *testing.T) PendingRun {
 	read := func() *NoteRead {
 		return &NoteRead{At: worstAt, Order: math.MaxInt, Phase: "execute", Iteration: math.MaxInt, Round: 99,
 			Boundary: "tool_batch", Launch: uuid.NewString(), Take: uuid.NewString(), Unanswered: true,
-			Restarted: true, Seen: worstAt}
+			Restarted: true, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
 	}
 	serves := func() []HookServed {
 		out := make([]HookServed, MaxNoteServes)
 		for i := range out {
 			out[i] = HookServed{Take: uuid.NewString(), Launch: uuid.NewString(), Boundary: "tool_batch",
-				Iteration: math.MaxInt, At: worstAt, Lost: ServeCancelled, Call: keptCallOf(&widestCall)}
+				Iteration: math.MaxInt, At: worstAt, Clock: plain(maxIncarnationBytes), Lost: ServeCancelled, Call: keptCallOf(&widestCall)}
 		}
 		return out
 	}
@@ -1625,7 +1628,7 @@ var zeroInTheWorstLog = func() map[string]string {
 	// set ([worstEntry]).
 	for _, field := range []string{"Args", "ArgsBytes", "ArgsUnparsed", "Output", "OutputBytes", "Failed",
 		"Appended", "Late", "Abandoned", "DurationMS", "Origin", "Server", "Source", "Refusal", "Held", "Approved",
-		"HeldID", "WrittenAt", "Committed"} {
+		"HeldID", "WrittenAt", "Clock", "Committed"} {
 		zero["InFlight[0]."+field] = "an entry keeps its call's identity alone (keptEntry), and its one update " +
 			"brings the rest"
 	}
