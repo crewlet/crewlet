@@ -245,10 +245,10 @@ func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 // LeaveOut names change f left out for why in left, a store with its size.
 func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason) {
 	if f.Binary {
-		left.AddSized(f.Path, why, f.Size)
+		left.AddSized(f.Path, f.LeftFor(why), f.Size)
 		return
 	}
-	left.Add(f.Path, why)
+	left.Add(f.Path, f.LeftFor(why))
 }
 
 // applyMemory applies take of run's box, against the row as it stands now:

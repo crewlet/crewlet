@@ -65,23 +65,25 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 // SkillFilesBeside is each file of given, what a turn's box was given by path
 // and digest, in a skill changes changes and that changes does not name: with
 // changes, all the turn knew of those skills, so an apply judges each whole. Nil
-// where changes changes no skill, and empty where it names every file of one.
+// where changes changes no file of a skill's, and else never nil, though none is
+// beside them: an apply reads nil as a build that does not say.
 func SkillFilesBeside(given map[string]string, changes []FileChange) map[string]string {
 	changed := map[string]bool{}
 	for _, c := range changes {
 		changed[c.Path] = true
 	}
 	holds := func(p string) bool { _, ok := given[p]; return ok || changed[p] }
+	var out map[string]string
 	skills := map[string]bool{}
 	for _, c := range changes {
-		if dir, ok := SkillDir(c.Path, holds); ok && c.Kind == FileSkill {
+		if c.Kind != FileSkill {
+			continue
+		}
+		out = map[string]string{}
+		if dir, ok := SkillDir(c.Path, holds); ok {
 			skills[dir] = true
 		}
 	}
-	if len(skills) == 0 {
-		return nil
-	}
-	out := map[string]string{}
 	for p, digest := range given {
 		if dir, ok := SkillDir(p, holds); ok && skills[dir] && !changed[p] {
 			out[p] = digest
@@ -267,6 +269,9 @@ type FileChange struct {
 	// never inline, merged or handed to a model, always in its Object, sealed
 	// by the node that took it ([HarnessStoresMaxBytes]).
 	Binary bool `json:",omitempty"`
+	// StateFile is a file its harness's row declares its own state, holding
+	// facts and no note's text: one not kept is [LeftStateFile].
+	StateFile bool `json:",omitempty"`
 }
 
 // Removed reports a change that removed its file.
@@ -407,7 +412,8 @@ const (
 	// LeftDelivered is a file the harness wrote at a path its launch
 	// delivered (a tool skill, a setup file, a file the engine keeps in
 	// the home), or under a delivered skill's name: a seat may not shadow
-	// what a person wrote around the gate that keeps it theirs.
+	// what a person wrote around the gate that keeps it theirs. So is a
+	// skill of the harness's own the run changed, named by its directory.
 	LeftDelivered LeftOutReason = "delivered"
 
 	// LeftUnbased is a file of a box whose record of what its launch gave it
@@ -523,6 +529,12 @@ const (
 	// of, while a file it changed was not kept: what it took out may stand in
 	// that change alone, so the stored copy keeps it ([LeftOutReason.HoldsRemovals]).
 	LeftRemovalHeld LeftOutReason = "removal_held"
+
+	// LeftStateFile is a file of its harness's own state (when a dream last
+	// ran), no note's text in it ([FileChange]'s StateFile), whose change was
+	// not kept, whatever for: the stored copy stands, and nothing the turn
+	// removed waits for it.
+	LeftStateFile LeftOutReason = "state_file"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -548,6 +560,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
+	LeftStateFile:         false, // no note's text could have moved into it
 	LeftNeverCarried:      false, // in the box at every take
 	LeftStoreRefused:      false, // refused at every take, and never restored
 	LeftNotRestored:       false, // the stored copy, which the run never saw
@@ -563,6 +576,15 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftPlaceUntimed:      false,
 }
 
+// LeftFor is why f, not kept for why, is named: a state file for being one,
+// whatever for, since nothing the turn removed waits for it.
+func (f FileChange) LeftFor(why LeftOutReason) LeftOutReason {
+	if f.StateFile {
+		return LeftStateFile
+	}
+	return why
+}
+
 // HoldsRemovals reports whether a turn that left a file out for r keeps, as
 // stored, every file and entry it removed. A newer build's reason does: a
 // removal held is said and made again, and lost text is neither.
@@ -576,7 +598,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
-	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld}
+	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
