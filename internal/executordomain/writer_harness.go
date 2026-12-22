@@ -164,8 +164,8 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	}
 	for _, at := range t.Together {
 		if !at.Valid() {
-			return HarnessResult{}, invalid("the capture names %q, of digest %q, as a store that %q are kept with, "+
-				"which are no store and files of its own", at.Path, at.Digest, at.With)
+			return HarnessResult{}, invalid("the capture keeps the store %q, of digest %q, together with %s: that is "+
+				"no store with files of its own", at.Path, at.Digest, words.And(at.With))
 		}
 	}
 	for _, f := range t.Files {
