@@ -81,7 +81,7 @@ var trustDoors = map[string]trustDoor{
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
 	// A colleague's words in a meet: its call, and each message.
-	"internal/events/types/meet.go:colleagueLabel": {hosted, []string{
+	"internal/events/types/meet.go:ColleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
 		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},

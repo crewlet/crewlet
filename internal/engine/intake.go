@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 // every run that worked when it was first weighed has: then it starts. A
 // decision that cannot be made starts it, as `fixed` does. The engine words
 // what a waiting person is told; the model's reason reaches a log line alone.
+// A meet's call is the same question (meetintake.go).
 
 // intakeDecision is what a seat decides of new work, the one closed enum its
 // submission takes.
@@ -140,7 +142,7 @@ func (e *Engine) weighIntake(ctx context.Context, company *Company, handle strin
 	runs, err := e.workingRuns(ctx, handle)
 	ids, partition, working := wakeIDsOf(evs), notify.KeyOf(evs[0]), turnsOf(runs)
 	if err != nil {
-		e.noteIntake(ctx, handle, ids, working, "", "", err)
+		e.noteIntake(ctx, handle, slog.Any("wake_ids", ids), working, "", "", err)
 		return besideAnswer{Rule: ruleIntakeFailed}
 	}
 	if len(working) == 0 {
@@ -157,8 +159,8 @@ func (e *Engine) weighIntake(ctx context.Context, company *Company, handle strin
 	case intakeSpent:
 		return e.putOff(handle, ruleIntakeSpent)
 	}
-	decision, reason, err := e.askIntake(ctx, company, handle, evs, runs, room)
-	e.noteIntake(ctx, handle, ids, working, decision, reason, err)
+	decision, reason, err := e.askIntake(ctx, handle, e.workIntake(ctx, company, handle, evs, runs, room))
+	e.noteIntake(ctx, handle, slog.Any("wake_ids", ids), working, decision, reason, err)
 	at := besideAnswer{Rule: decision.rule()}
 	if err == nil && decision != intakeNow {
 		e.intakes.wait(handle, ids, partition, working)
@@ -209,21 +211,19 @@ func turnsOf(runs []sandbox.PendingRun) []string {
 	return out
 }
 
-// askIntake asks handle's seat what it does with evs while runs work, in the
-// seat's own harness home. Its spend is recorded as [types.AuxIntake], of no
-// turn: the work has none yet, and may wait hours for one.
-func (e *Engine) askIntake(ctx context.Context, company *Company, handle string, evs []*events.Event,
-	runs []sandbox.PendingRun, room int) (intakeDecision, string, error) {
-
+// askIntake asks handle's seat what in puts to it, in the seat's own harness
+// home. Its spend is recorded as [types.AuxIntake], of no turn: what it weighs
+// has none yet, and may wait hours for one.
+func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake) (intakeDecision, string, error) {
 	deps, err := e.decisionDepsFor(ctx, handle, auxspend.Use{Stage: types.AuxStageBackground,
 		Purpose: types.AuxIntake})
 	if err != nil {
 		return "", "", err
 	}
 	decision, reason, err := decide(llm.WithSeat(ctx, handle), deps, closedDecision[intakeDecision]{
-		seat: handle, tool: prompts.IntakeTool, says: "Submit whether the seat takes the new work on now.",
-		answers: intakeDecisions, system: prompts.IntakeSystem,
-		user: prompts.BuildIntake(provenance.NewBoundary(), e.intakeOf(ctx, company, handle, evs, runs, room)),
+		seat: handle, tool: prompts.IntakeTool, says: "Submit what the seat decides.",
+		answers: intakeDecisions, system: in.Contract(),
+		user: prompts.BuildIntake(provenance.NewBoundary(), in),
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("engine: the seat's intake: %w", err)
@@ -231,24 +231,33 @@ func (e *Engine) askIntake(ctx context.Context, company *Company, handle string,
 	return decision, reason, nil
 }
 
-// intakeOf is what the decision is made from, handle's a seat of company. EVERY
-// RUNNING TASK'S WORDS are in it, whoever they are from: they reach one call
-// whose only answer is a closed decision, so none of one requester's words can
-// reach another (ADR-0109).
-func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string, evs []*events.Event,
-	runs []sandbox.PendingRun, room int) prompts.Intake {
+// intakeOf is what every decision of a working seat of company is made from,
+// before what is put to it. EVERY RUNNING TASK'S WORDS are in it, whoever they
+// are from: they reach one call whose only answer is a closed decision, so none
+// of one requester's words can reach another (ADR-0109).
+func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string, runs []sandbox.PendingRun,
+	room int) prompts.Intake {
 
 	now := e.now()
-	in := prompts.Intake{Seat: handle, Room: room, Earlier: max(len(evs)-maxIntakeWork, 0)}
-	for _, ev := range evs[in.Earlier:] {
-		in.New = append(in.New, e.intakeWork(ctx, handle, ev, now))
-	}
+	in := prompts.Intake{Seat: handle, Room: room}
 	for _, run := range runs {
 		in.Runs = append(in.Runs, prompts.IntakeRun{Task: textcut.Ellipsis(run.TaskDescription, maxIntakeWords),
 			Age: spokenAge(run.CreatedAt, now), For: cmp.Or(run.Requester, run.RequesterLogin), Item: itemOf(run)})
 	}
 	in.Budgets, in.BudgetsUnread = e.intakeBudgets(ctx, company, handle, now)
 	in.Plans = intakePlans(chainAgents(company, company.Org.AgentSeatByHandle(handle)), now)
+	return in
+}
+
+// workIntake is what the decision on evs is made from.
+func (e *Engine) workIntake(ctx context.Context, company *Company, handle string, evs []*events.Event,
+	runs []sandbox.PendingRun, room int) prompts.Intake {
+
+	in, now := e.intakeOf(ctx, company, handle, runs, room), e.now()
+	in.Earlier = max(len(evs)-maxIntakeWork, 0)
+	for _, ev := range evs[in.Earlier:] {
+		in.New = append(in.New, e.intakeWork(ctx, handle, ev, now))
+	}
 	return in
 }
 
@@ -377,18 +386,19 @@ func spokenLeft(ends, now time.Time) string {
 	return statelog.SpokenWait(ends.Sub(now))
 }
 
-// noteIntake says one decision (seat_intake_decided), at WARN for one nobody
-// made: the work then starts, as with `fixed`.
-func (e *Engine) noteIntake(ctx context.Context, handle string, ids, working []string, decision intakeDecision,
-	reason string, err error) {
+// noteIntake says one decision of what was put to the seat
+// (seat_intake_decided), at WARN for one nobody made: the seat then takes it
+// on, as with `fixed`.
+func (e *Engine) noteIntake(ctx context.Context, handle string, what slog.Attr, working []string,
+	decision intakeDecision, reason string, err error) {
 
 	if err != nil {
-		log.WarnContext(ctx, "seat_intake_decided", "seat", handle, "wake_ids", ids, "working", working,
-			"decision", "", "error", err.Error(), "detail", "whether the seat takes the work on could not be "+
+		log.WarnContext(ctx, "seat_intake_decided", "seat", handle, what, "working", working,
+			"decision", "", "error", err.Error(), "detail", "whether the seat takes this on could not be "+
 				"decided, so it starts beside its runs, as with concurrency fixed")
 		return
 	}
-	log.InfoContext(ctx, "seat_intake_decided", "seat", handle, "wake_ids", ids, "working", working,
+	log.InfoContext(ctx, "seat_intake_decided", "seat", handle, what, "working", working,
 		"decision", string(decision), "reason", reason)
 }
 

@@ -3575,8 +3575,8 @@ room. With `sandbox.concurrency: auto` the seat decides that itself
 while at least one of its runs works, each new piece of work (one writer's
 messages in a conversation, a task, a schedule's fire, a review) is put to it as
 one question on its `llm_triage` chain. With no run working it takes the next
-without asking, and at its cap it is asked nothing. A meet's call, and a parked
-run going on, take a free slot unasked.
+without asking, and at its cap it is asked nothing. A parked run going on takes a
+free slot unasked.
 
 The question holds what the seat needs to weigh it, and no threshold or
 default: the new work and who wants it; what each of its runs works on, for
@@ -3590,11 +3590,12 @@ in with last reported. The answer is one of three:
 | `finish_first` | It waits while the seat finishes what it is working on. |
 | `save_usage` | It waits, so what is left of the seat's usage goes to the running work. |
 
-**What waits is kept, and never waits past the runs it came to.** It is [set
-aside](#how-a-coding-task-runs) on the inbox, and a person who wrote it is told
-which of the two it waits for. Each time one of the seat's runs ends or parks
-while another works, the seat is asked again; once every run that was working
-when the work came has stopped, it starts unasked. A writer's newer message in a
+**What waits is kept, and never waits past the runs it was first weighed
+beside.** It is [set aside](#how-a-coding-task-runs) on the inbox, and a person
+who wrote it is told which of the two it waits for. Each time one of the seat's
+runs ends or parks while another works, the seat is asked again; once every run
+that was working as it was first weighed has stopped, it starts unasked, even
+where a run read it meanwhile and handed it back. A writer's newer message in a
 conversation is weighed together with their waiting one, never ahead of it. A
 revision that sets the seat back to `fixed` starts what waits at once.
 
@@ -3603,12 +3604,28 @@ launch is refused. A pause or a hold on the company that comes while the seat
 decides holds the work like any other. A node that restarts, or takes the seat
 over, weighs what waited as new work.
 
-A decision nobody made (no chain, a refusal, ninety seconds, an invalid answer)
-starts the work, as `fixed` does. A seat is asked at most sixteen times while
-the same runs work; past that, new work waits unasked until one of them stops.
-Each decision is logged `seat_intake_decided` with its reason, counted on
-`crewlet.seat.wakes.routed`, and charged to the seat and the company as
-[`intake`](../guides/budgets-and-spend.md#auxiliary-spend).
+**A [meet](meets.md)'s call is put to the seat too**, while its caller waits:
+who calls and whether they lead the seat, whom they work for and on what,
+whether they need the seat, and the one line saying what the meet is for. `now`
+joins it. With either of the others the seat stays out, unless every run it was
+asked beside has stopped by the time the call goes on. A seat with no run is not
+asked, nor is one its cap, a pause or its own run on the caller's work answers
+for. If it works by the time the call goes on, and none of those answers for it
+any more, it stays out, and the caller is told that Crewlet could not tell whether
+it can join. The call is not kept: its caller is told which answer it was, and
+asks in writing where it still needs one.
+A pause or a hold on the company that comes while the seat decides keeps it out
+too. A seat that joined is asked nothing as the meet starts and goes on.
+
+A decision nobody made (no chain, a refusal, an invalid answer, or none within
+ninety seconds, thirty for a meet's call) starts the work or joins the meet, as
+`fixed` does. A seat is asked at most sixteen times while the same runs work, new
+work and calls together; past that, new work waits unasked until one of them
+stops, and a call is told that the seat finishes its work first.
+Each decision is logged `seat_intake_decided` with its reason and charged to the
+seat and the company as
+[`intake`](../guides/budgets-and-spend.md#auxiliary-spend); one on new work is
+counted on `crewlet.seat.wakes.routed` too.
 
 ### Claude Code's hooks
 
