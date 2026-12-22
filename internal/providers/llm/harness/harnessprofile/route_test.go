@@ -9,19 +9,16 @@ import (
 )
 
 // A ROUTE IS ITS ADDRESS CLEANED OF ALL THAT CANNOT MOVE A REQUEST, AND A VALUE
-// THAT IS NO ROUTE IS REFUSED. An address keeps its scheme, host, port and path
-// (how a gateway such as Cloudflare's routes) and loses its userinfo, query and
-// fragment, where a credential may ride, and what only spells one place two
-// ways (case, a default port, dot segments, a trailing slash). A schemeless
-// host:port keeps both; a plain name and a file's path are kept, case
-// included, as is the name of a provider the harness's own configuration
-// defines (custom:local); a schemeless name holding '/' and what parses as
-// none of these are refused, never with the value.
+// THAT IS NO ROUTE IS REFUSED, never with the value. An address keeps its scheme,
+// host, port and path and loses its userinfo, query and fragment, where a credential
+// may ride, and what only spells one place two ways (case, a default port, dot
+// segments, a trailing slash). A schemeless host:port keeps both; a plain name, one
+// after custom: too, and a file's path are kept, case included.
 //
 // Mutation: keep userinfo, query, default port or trailing slash, drop the path,
-// skip dot segments, fold a name's or file's case, refuse a host:port or admit
-// one with a path, refuse custom:local or drop its prefix, admit another word
-// before a colon, a schemeless '/' or an unparsable value: red.
+// skip dot segments, fold a name's or file's case, refuse a host:port or admit one
+// with a path, refuse custom:local or drop its prefix, admit another word before a
+// colon, a schemeless '/' or an unparsable value: red.
 func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) {
 	t.Parallel()
 	profile, ok := harnessprofile.Builtin("claude-code")
