@@ -1162,7 +1162,7 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 
 ## Proving a restore
 
-A node [reads its own newest backup back](backup.md#every-data-node-backs-itself-up) once a day. A copy you moved off its host is read by nobody until you do:
+A node [reads its own newest backup back](backup.md#every-data-node-backs-itself-up) once a day, and checks every byte it copies [to a bucket](backup.md#off-the-node-to-a-bucket) on its way. A copy off its host is read by nobody until you do, once it is [fetched](backup.md#restoring-from-a-bucket):
 
 ```
 crewlet retention verify --restore -dir /var/backups/crewlet
@@ -1383,7 +1383,7 @@ What a production fleet should be set to:
 |---|---|---|
 | replicas | **3 nodes**, `stream.replicas: 3`, `stream.sync: always`, distinct hosts in independent power domains | Two gives no quorum. Three is the minimum at which two donors can be satisfied while one node has lost its store. |
 | disks | store dir and JetStream store dir on **local NVMe** | Anchored to a published p99 fsync budget under 10 ms, against 1–3 ms measured on NVMe and 15–40 ms on network volumes. |
-| backups | **every 6 hours** (the default), retained **14 days** (`keep_last: 8`, `keep_daily: 14`), on a disk that is not the node's and copied off the host | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
+| backups | **every 6 hours** (the default), retained **14 days** (`keep_last: 8`, `keep_daily: 14`), on a disk that is not the node's, and [in a bucket](backup.md#off-the-node-to-a-bucket) | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
 | restore test | **monthly**, `crewlet retention verify --restore`, on the copies off the host | Each node tests its own newest once a day, and nothing else reads the ones you moved. A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
 | snapshot volume | **×4.2** of the store, on its own volume | The rotation state above. |
 | rejoin window | **30 m** | Against a conservative projection of 5.1 / 12.8 / 20.7 minutes at years 1 / 3 / 5. |

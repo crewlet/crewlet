@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
@@ -129,8 +130,8 @@ func writeLines(b *strings.Builder) {
 	pools := func(roles []string) string { return mib(shape{roles: roles}.budget().Of(0, 0).Runtime) }
 	table(b, []string{"Line", "What it is for", "Figure", "Nodes that keep it"}, [][]string{
 		{"**Executor's pools**", "What the engine's own work holds at its worst: transcript reads, the object " +
-			"store's buffers and, with seats, collecting and reading its boxes' runs. Half again is kept for the " +
-			"heap's room, and the tenth the memory limit leaves",
+			"store's buffers, its backups' copies where it makes them and, with seats, collecting and reading its " +
+			"boxes' runs. Half again is kept for the heap's room, and the tenth the memory limit leaves",
 			fmt.Sprintf("%s with seats and %s without, serving ingress at the default `node.max_concurrent` on "+
 				"the `nats` object store, before what the memory adds past its floors", pools(everyRole), pools(withoutSeats)), "every one"},
 		{"**Answers in flight**", "The node's answer budget, " + size(queue.AnswerBudgetBytes) + ", with the " +
@@ -182,6 +183,9 @@ func writeTerms(b *strings.Builder) {
 			line(reads) + " of the line serving ingress, " + line(seatReads) + " without"},
 		{"**Object store's buffers**", "What uploads, reads and served downloads hold at once",
 			buffers(config.ObjectBackendNATS) + "; " + buffers(config.ObjectBackendS3)},
+		{"**Backups' copies**", "What a node holds of its own backup on the way to the bucket `backup.offsite` names",
+			fmt.Sprintf("%s of the line, holding %s", line(pool(executor.NodeWork{ObjectBuffers: s3obj.OneUploadBytes})),
+				tenth(s3obj.OneUploadBytes))},
 		{"**Turn's reads**", "Collecting and reading the runs of one more turn at once",
 			tenth((pool(turns)-pool(boxes))*10/9) + " of the line"},
 		{"**Readings' floor**", fmt.Sprintf("One reading of a run at its bound, %s, and one typical, %s",
