@@ -254,11 +254,13 @@ export function BackupRecord({
             // THE SPAN THE COUNT ACTUALLY COVERS. A history that filled its
             // page stops short of the event window, so its failures are the
             // newest page's rather than the whole window's.
-            sub={[
-              failed ? `${failed} failed` : "none failed",
-              ...(refused ? [`${refused} failed ${refused === 1 ? "its" : "their"} test`] : []),
-              answer.more ? `in the newest ${plural(answer.history.length, "entry", "entries")}` : `in ${span}`,
-            ].join(" · ")}
+            sub={`${failed ? `${failed} failed` : "none failed"}${
+              refused ? ` · ${refused} failed ${refused === 1 ? "its" : "their"} test` : ""
+            } · ${
+              answer.more
+                ? `in the newest ${plural(answer.history.length, "entry", "entries")}`
+                : `in ${span}`
+            }`}
           />
         </StatGroup>
       </Card>
@@ -468,7 +470,9 @@ export function BackupRecord({
                     return through ? (
                       <Credential through={through} />
                     ) : (
-                      <EmptyValue label={r.kind === "asked" ? "Their own" : "Nobody asked for it"} />
+                      <EmptyValue
+                        label={r.kind === "asked" ? "Their own" : "Nobody asked for it"}
+                      />
                     );
                   },
                 },

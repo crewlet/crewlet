@@ -25,7 +25,7 @@ export type BackupOwnerKind = "node" | "operator";
  * What a history row came to. `applied`: the backup's manifest was written, or the
  * test restore passed. `failed`: there is no backup, or its test did not pass.
  */
-export type BackupOutcome = "applied" | "failed";
+type BackupOutcome = "applied" | "failed";
 
 /**
  * Whose word the trim takes for what is backed up
@@ -70,7 +70,7 @@ export interface BackupScheduleRow {
 
 /** Where one node's test restores of its backups stand: the newest is read back
  *  once a day, as a restore would. */
-export interface BackupTestRow {
+interface BackupTestRow {
   /** When the last one that passed ended, null where none has. */
   passed: string | null;
   /** When the backup began that the last one found no restore would take, null

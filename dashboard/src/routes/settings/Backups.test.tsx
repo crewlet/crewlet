@@ -40,9 +40,9 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString
 
 type Schedule = NonNullable<BackupNodeRow["schedule"]>;
 
-/** A node's test restores, the last of which passed five hours ago. */
+/** A node's test restores, the last of which passed over five hours ago. */
 const tests = (over: Partial<Schedule["test"]> = {}): Schedule["test"] => ({
-  passed: hoursAgo(5),
+  passed: hoursAgo(5.5),
   refused: null,
   in_a_row: 0,
   since: null,
