@@ -57,7 +57,7 @@ func remember(t *testing.T, paths Paths, rows [][]string, summaries []string) {
 //
 // Mutations, each red: place every file in the launch's own directory, leave
 // the file's time as it was written, write over a session the home holds,
-// remove nothing, or remove one that went on.
+// remove nothing, remove one that went on, or leave its history's mode unsaid.
 func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -71,7 +71,7 @@ func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 		{rememberedD, "1796112000"}}
 	remember(t, paths, slices.Delete(slices.Clone(rows), 2, 3), []string{summary})
 
-	own := "remembered/rollout-2020-01-01T00-00-00-" + rememberedD + ".jsonl"
+	own := "2026/12/22/rollout-2026-12-22T08-35-10-" + rememberedD + ".jsonl"
 	files := sessionsIn(t, paths)
 	if len(files) != 3 || files[held] != "a session\nof two lines\n" || files[named] == "" || files[own] == "" {
 		t.Fatalf("the home holds %q, want the held session, %s and %s", files, named, own)
@@ -80,12 +80,13 @@ func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 		Type    string `json:"type"`
 		Payload struct {
 			ID, Cwd string
+			History string `json:"history_mode"`
 			Git     struct{ Branch string }
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal([]byte(files[named]), &line); err != nil || strings.Count(files[named], "\n") != 1 ||
 		line.Type != "session_meta" || line.Payload.ID != rememberedA || line.Payload.Cwd != `/work/"it"` ||
-		line.Payload.Git.Branch != "main" {
+		line.Payload.Git.Branch != "main" || line.Payload.History != "paginated" {
 		t.Errorf("the thread's file holds %q (%v)", files[named], err)
 	}
 	info, err := os.Stat(filepath.Join(paths.CodexSessions(), named))
@@ -96,10 +97,53 @@ func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 	put(t, paths.CodexSessions(), own, files[own]+"a person's turn\n")
 	remember(t, paths, rows[2:3], nil)
 	files = sessionsIn(t, paths)
-	next := strings.Replace(own, rememberedD, rememberedC, 1)
+	next := "2026/12/22/rollout-2026-12-22T08-34-49-" + rememberedC + ".jsonl"
 	if len(files) != 3 || files[held] == "" || files[own] == "" || files[next] == "" {
 		t.Errorf("after the next launch the home holds %q, want the held session, the one that went on and %s",
 			files, next)
+	}
+}
+
+// A HOME GOES ON WITH THE PATH IT WAS FIRST GIVEN A THREAD AT, which its own
+// database names for good: a later launch whose summary names another places it
+// there again, and one between that hands no thread forgets nothing. A line a
+// cut launch left unfinished takes no other with it, and a link there that
+// leads nowhere is no session.
+//
+// Mutations, each red: place it where the summary names; drop the list with the
+// files; write on from a torn line; or keep the dead link.
+func TestAThreadIsPlacedAgainWhereItsHomeKnowsIt(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	put(t, paths.CodexSessions(), "keep", "")
+	put(t, paths.WorkDir(), "keep", "")
+	row, own := [][]string{{rememberedD, "1796112000"}}, "2026/12/22/rollout-2026-12-22T08-35-10-"+rememberedD+".jsonl"
+	named := "thread_id: " + rememberedD + "\nrollout_path: " + paths.CodexSessions() +
+		"/2026/12/22/rollout-2026-12-22T09-35-11-" + rememberedD + ".jsonl\n\nwords\n"
+	remember(t, paths, row, nil)
+	remember(t, paths, nil, nil)
+	if files := sessionsIn(t, paths); len(files) != 1 || files[own] != "" {
+		t.Fatalf("a launch handing no thread left %q, want the home's own file alone", files)
+	}
+	const torn = "2026/12/22/rollout-2026-12"
+	list := filepath.Join(paths.CodexSessions(), codexRememberedPlaced)
+	if err := os.WriteFile(list, []byte(own+"\n"+torn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remember(t, paths, [][]string{{rememberedC, "1796112000"}}, nil)
+	next := "2026/12/22/rollout-2026-12-22T08-34-49-" + rememberedC + ".jsonl"
+	if err := os.Symlink("gone.jsonl", filepath.Join(paths.CodexSessions(), own)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		remember(t, paths, row, []string{named})
+		if files := sessionsIn(t, paths); len(files) != 2 || files[own] == "" {
+			t.Errorf("the home holds %q, want the thread at %s again", files, own)
+		}
+	}
+	if raw, _ := os.ReadFile(list); string(raw) != own+"\n"+torn+"\n"+next+"\n" {
+		t.Errorf("the home's list holds %q, want %s and %s once each", raw, own, next)
 	}
 }
 
@@ -116,7 +160,7 @@ func TestAPlacedFileCodexCompressedIsToldByWhatItHolds(t *testing.T) {
 		put(t, paths.CodexSessions(), "keep", "")
 		put(t, paths.WorkDir(), "keep", "")
 		remember(t, paths, [][]string{{rememberedD, "1796112000"}}, nil)
-		own := filepath.Join(paths.CodexSessions(), "remembered/rollout-2020-01-01T00-00-00-"+rememberedD+".jsonl")
+		own := filepath.Join(paths.CodexSessions(), "2026/12/22/rollout-2026-12-22T08-35-10-"+rememberedD+".jsonl")
 		raw, err := os.ReadFile(own)
 		if err == nil {
 			err = os.WriteFile(own+".zst", append(raw, went...), 0o600) // the stand-in's compression keeps the words
@@ -128,7 +172,7 @@ func TestAPlacedFileCodexCompressedIsToldByWhatItHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 		put(t, filepath.Dir(paths.CodexNoteHelper()), filepath.Base(paths.CodexNoteHelper()),
-			"#!/bin/sh\nfor f in "+paths.CodexSessions()+"/*/*-"+rememberedD+".jsonl.zst; do mv \"$f\" \"${f%.zst}\"; done\n"+
+			"#!/bin/sh\nfor f in "+paths.CodexSessions()+"/*/*/*/*-"+rememberedD+".jsonl.zst; do mv \"$f\" \"${f%.zst}\"; done\n"+
 				"case \"$*\" in *' -thread "+rememberedD+"') ;; *) exit 1 ;; esac\n")
 		remember(t, paths, nil, nil)
 		if held := sessionsIn(t, paths); (len(held) == 2) != (went != "") {
@@ -172,7 +216,12 @@ func TestASessionBehindALinkedDirectoryIsHeld(t *testing.T) {
 // path elsewhere, of another thread, or of characters Codex names no session
 // with, is not taken.
 //
-// Mutation, red: take an id unread, or a path by its prefix alone.
+// The path a summary names is the session's own in WHATEVER HOME it was, and a
+// thread no summary names has the one its id's time gives: the same at every
+// launch, so a kept home's database goes on naming a file that is there.
+//
+// Mutations, each red: take an id unread, or a name of another thread or form;
+// keep the directories the summary names; or name a thread by its last time.
 func TestNoWordOfABoxLeadsAFileOutOfCodexsSessions(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -182,22 +231,24 @@ func TestNoWordOfABoxLeadsAFileOutOfCodexsSessions(t *testing.T) {
 		t.Errorf("these were read as threads: %v", got)
 	}
 	thread := codexRememberedThreads([][]string{{rememberedA, "1796112000"}})[0]
-	for _, rollout := range []string{
-		"/etc/rollout-1-" + rememberedA + ".jsonl",
-		paths.CodexSessions() + "/../rollout-1-" + rememberedA + ".jsonl",
-		paths.CodexSessions() + "/2026/../../rollout-1-" + rememberedA + ".jsonl",
-		paths.CodexSessions() + "/rollout-1-" + rememberedB + ".jsonl",
-		paths.CodexSessions() + "/a\tb/rollout-1-" + rememberedA + ".jsonl",
-		paths.CodexSessions() + "/" + rememberedA + ".jsonl",
+	own, session := "2026/12/22/rollout-2026-12-22T08-34-49-"+rememberedA+".jsonl", "2026/12/02/rollout-2026-12-02T09-10-11-"+rememberedA+".jsonl"
+	for rollout, want := range map[string]string{
+		"/etc/rollout-1-" + rememberedA + ".jsonl":                                        own,
+		paths.CodexSessions() + "/../../rollout-../../x-" + rememberedA + ".jsonl":        own,
+		paths.CodexSessions() + "/rollout-2026-12-02T09-10-11-" + rememberedB + ".jsonl":  own,
+		paths.CodexSessions() + "/rollout-2026-12-02T09\t10-11-" + rememberedA + ".jsonl": own,
+		paths.CodexSessions() + "/" + rememberedA + ".jsonl":                              own,
+		"":                                    own,
+		paths.CodexSessions() + "/" + session: session,
+		"/another/home/.codex/sessions/" + session:                                 session,
+		"/moved/by/a/person/rollout-2026-12-02T09-10-11-" + rememberedA + ".jsonl": session,
 	} {
-		got := codexRememberedPath(paths, thread, codexSummaryHead{thread: rememberedA, rollout: rollout})
-		later := thread
-		later.last = later.last.Add(time.Hour)
-		if moved := codexRememberedPath(paths, later, codexSummaryHead{}); moved != got {
-			t.Errorf("the thread's own place moved from %q to %q with its last time", got, moved)
-		}
-		if !strings.HasPrefix(got, "remembered/") {
-			t.Errorf("%q was taken as %q", rollout, got)
+		for _, later := range []time.Duration{0, time.Hour} {
+			at := thread
+			at.last = at.last.Add(later)
+			if got := codexRememberedPath(at, codexSummaryHead{thread: rememberedA, rollout: rollout}); got != want {
+				t.Errorf("a session named %q goes to %q, want %q", rollout, got, want)
+			}
 		}
 	}
 	line := codexRemembered(paths, []codexRememberedThread{thread},
