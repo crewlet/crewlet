@@ -131,6 +131,10 @@ type pendingBody struct {
 	// Beside is written though empty: nil and empty differ
 	// ([executordomain.HarnessTurn]).
 	Beside map[string]string `json:"beside"`
+
+	// Together came with version 2 ([coord.HarnessPendingVersion]): a build that
+	// did not read it would keep the capture's files without their stores.
+	Together []executorkeep.Together `json:"together,omitempty"`
 }
 
 // pendingChange is one change of it, File's content sealed apart.
@@ -154,7 +158,7 @@ func sealPending(cipher secrets.Cipher, id coord.HarnessPendingID, c sandbox.Mem
 		return coord.HarnessPending{}, secrets.ErrNoKeyring
 	}
 	body := pendingBody{Provenance: c.Provenance, MintedAt: c.MintedAt, LeftOut: c.LeftOut, Beside: c.Beside,
-		Changes: make([]pendingChange, 0, len(c.Changes))}
+		Together: c.Together, Changes: make([]pendingChange, 0, len(c.Changes))}
 	head := coord.HarnessPendingHead{ID: id, V: coord.HarnessPendingVersion, Turn: c.Provenance.Turn,
 		Launch: c.Launch, Changes: len(c.Changes)}
 	keyed := func(id string) {
@@ -204,7 +208,7 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 		return sandbox.MemoryCapture{}, fmt.Errorf("%w: %w", errPendingUnreadable, err)
 	}
 	c := sandbox.MemoryCapture{Handle: p.ID.Handle, Harness: p.ID.Harness, Provenance: body.Provenance,
-		LeftOut: body.LeftOut, Beside: body.Beside, Launch: p.Launch, State: executorkeep.TakeFinal,
+		LeftOut: body.LeftOut, Beside: body.Beside, Together: body.Together, Launch: p.Launch, State: executorkeep.TakeFinal,
 		MintedAt: body.MintedAt, Changes: make([]executorkeep.FileChange, 0, len(body.Changes))}
 	for _, change := range body.Changes {
 		f := change.File
@@ -473,7 +477,8 @@ func opensHere(cipher secrets.Cipher, h coord.HarnessPendingHead) error {
 // copied to one of a key minted now, written into its entry as each is copied:
 // the collector then keeps what the row will name, and one that fails costs none
 // copied before it. One whose object is gone or does not open is left out as
-// [executorkeep.LeftUnapplied], and the rest of c applies without it.
+// [executorkeep.LeftUnapplied], and the rest of c goes on without it, to be
+// judged where the set is ([executordomain.HarnessTurn]'s Together).
 func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPending, c sandbox.MemoryCapture) (
 	sandbox.MemoryCapture, error) {
 

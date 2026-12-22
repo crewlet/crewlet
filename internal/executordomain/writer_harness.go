@@ -65,6 +65,13 @@ type HarnessTurn struct {
 	// decision alone: no record carries it.
 	Beside map[string]string
 
+	// Together is each store other files of the turn's memory mean nothing
+	// without: where the set would not hold it as the turn left it, whatever kept
+	// it out, no change of those files is kept either ([harnessPlanner.together]).
+	// Like Beside, no record carries it: the writer decides, and an older one
+	// refuses the field.
+	Together []executorkeep.Together
+
 	// Unless is the operation whose landing this apply yields to: that of the
 	// same job's final take, for a read that could keep nothing. Where it has
 	// landed this one publishes nothing ([HarnessResult.Yielded]). "" yields to
@@ -150,6 +157,16 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	}
 	if err := checkBeside(t); err != nil {
 		return HarnessResult{}, err
+	}
+	if n := len(t.Together); n > executorkeep.TogetherMax {
+		return HarnessResult{}, invalid("the capture is kept with %d stores, past the %d a harness may name", n,
+			executorkeep.TogetherMax)
+	}
+	for _, at := range t.Together {
+		if !at.Valid() {
+			return HarnessResult{}, invalid("the capture names %q, of digest %q, as a store that %q are kept with, "+
+				"which are no store and files of its own", at.Path, at.Digest, at.With)
+		}
 	}
 	for _, f := range t.Files {
 		if err := checkChange(f); err != nil {
@@ -1149,9 +1166,55 @@ func (p *harnessPlanner) splitSkills(t HarnessTurn) map[string]bool {
 	return out
 }
 
-// loseSplit names f, a file of a split skill, where what is stored is not what
-// the turn left already.
-func (p *harnessPlanner) loseSplit(f executorkeep.FileChange) {
+// together leaves out every change of t's to files that mean nothing without a
+// store the set, this plan applied, would not hold as the turn left it
+// ([HarnessTurn.Together]): it was changed or deleted meanwhile, by a turn or a
+// person, or had no room, or its take left it out. JUDGED BY WHAT THE SET WOULD
+// HOLD, never by one cause at a time, so a store the turn left alone and another
+// changed counts too. Each is named for its store's own reason; files of
+// another store, and of none, are kept as they would be.
+func (p *harnessPlanner) together(t HarnessTurn) {
+	for _, at := range t.Together {
+		if p.digestAfter(at.Path) == at.Digest {
+			continue
+		}
+		why := executorkeep.LeftChangedMeanwhile
+		if i := slices.IndexFunc(t.LeftOut.Files, func(f executorkeep.LeftOut) bool { return f.Path == at.Path }); i >= 0 {
+			why = t.LeftOut.Files[i].Why
+		}
+		if lost, known := p.losses.files[at.Path]; known {
+			why = lost.Why
+		} else if p.noRoom[at.Path] {
+			why = executorkeep.LeftNoRoom
+		}
+		for _, f := range t.Files {
+			if _, known := p.losses.files[f.Path]; !known && at.Holds(f.Path) {
+				p.loseWith(f, why)
+			}
+		}
+	}
+}
+
+// digestAfter is the digest the set holds at path once this plan is applied, ""
+// for no file there.
+func (p *harnessPlanner) digestAfter(path string) string {
+	for _, put := range p.puts {
+		switch {
+		case put.path == path && put.store != nil:
+			return put.store.digest
+		case put.path == path:
+			return executorkeep.FileDigest(put.content)
+		}
+	}
+	if f := p.stored(path); f != nil && !slices.Contains(p.removes, path) {
+		return f.Digest
+	}
+	return ""
+}
+
+// loseWith names f, left out for why with what it is one with (its skill, its
+// store), where what is stored is not what the turn left already.
+func (p *harnessPlanner) loseWith(f executorkeep.FileChange, why executorkeep.LeftOutReason) {
 	was, size := p.stored(f.Path), f.Size
 	switch {
 	case f.Removed() && was == nil,
@@ -1160,7 +1223,7 @@ func (p *harnessPlanner) loseSplit(f executorkeep.FileChange) {
 	case f.Removed():
 		size = was.Size
 	}
-	p.lose(f, executorkeep.LeftChangedMeanwhile, size)
+	p.lose(f, why, size)
 }
 
 // plannedPut is one file the plan writes whole.
@@ -1543,7 +1606,7 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			p.lose(f, executorkeep.LeftBadPath, 0)
 			continue
 		case split[f.Path]:
-			p.loseSplit(f)
+			p.loseWith(f, executorkeep.LeftChangedMeanwhile)
 			continue
 		case lined[f.Path] && f.Removed() && f.Base != nil && p.stored(f.Path) != nil:
 			p.lose(f, executorkeep.LeftChangedMeanwhile, p.stored(f.Path).Size)
@@ -1602,6 +1665,7 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			unloaded: f.Unloaded}, m, t.Provenance.Turn)
 	}
 	p.bound(files)
+	p.together(t)
 	return nil
 }
 

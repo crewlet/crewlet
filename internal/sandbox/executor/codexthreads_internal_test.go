@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -105,9 +106,12 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingOfItsMemory(t *testing.T) {
 				t.Fatal(err)
 			}
 			take, err := takeThreads(t, r, box, room)
+			wantTogether := []executorkeep.Together{{Path: codexMemoryDatabase, Digest: executorkeep.FileDigest(body),
+				With: []string{"memories_v2", "crewlet-memories_v2-baseline"}}}
 			if c.why == "" {
-				if err != nil || len(take.Changes) != 2 || take.Together != codexMemoryDatabase {
-					t.Errorf("the take came to %+v (%v), want the note's change and the summary's removal", take, err)
+				if err != nil || len(take.Changes) != 2 || !reflect.DeepEqual(take.Together, wantTogether) {
+					t.Errorf("the take came to %+v (%v), want the note's change and the summary's removal, "+
+						"with the database the run left alone", take, err)
 				}
 				if !strings.Contains(take.Unheard, c.unheard) || (c.unheard == "") != (take.Unheard == "") {
 					t.Errorf("the take says %q was not read, want %q", take.Unheard, c.unheard)
@@ -262,6 +266,12 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 			if c.why == "" {
 				if err != nil || len(take.Changes) != changes || take.Unheard != "" {
 					t.Errorf("the take came to %+v (%v), want the run's %d changes", take, err, changes)
+				}
+				for _, f := range take.Changes {
+					if f.Path == codexMemoryDatabase && take.Together[0].Digest != f.Digest {
+						t.Errorf("the take is kept with a database of digest %q, want the one it carries, %q",
+							take.Together[0].Digest, f.Digest)
+					}
 				}
 				return
 			}

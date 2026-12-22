@@ -30,6 +30,10 @@ type memoryThreads struct {
 	Store, Texts string
 	File         func(Paths) string
 
+	// With is what of the memory means nothing without Store, Texts within it:
+	// each a file or a directory, stored ([executorkeep.Together]).
+	With []string
+
 	// Ready is File's content for the set mem, whose database a launch
 	// restored, and what a take needs of it: read in room.
 	Ready func(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom) (string,
@@ -191,12 +195,13 @@ const memoryThreadsWait = 15 * time.Second
 // codexMemoryThreads is Codex's ([codexRememberedThread]).
 func codexMemoryThreads() *memoryThreads {
 	return &memoryThreads{Store: codexMemoryDatabase, Texts: codexSummariesDir, File: Paths.CodexRemembered,
+		With:  []string{codexMemoryDir, codexBaselineFile(codexMemoryDir)},
 		Ready: codexThreadsReady, Kept: codexThreadsKept, Chosen: codexThreadsChosen}
 }
 
 // codexSummariesDir holds, under Codex's home, a summary of each thread its
 // memory is of.
-const codexSummariesDir = "memories_v2/rollout_summaries"
+const codexSummariesDir = codexMemoryDir + "/rollout_summaries"
 
 func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom) (string,
 	memoryHanded, error) {

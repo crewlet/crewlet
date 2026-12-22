@@ -2397,7 +2397,14 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	take = boundTake(take, given)
 	if row.Threads != nil {
-		take.Together = row.Threads.Store
+		at := executorkeep.Together{Path: row.Threads.Store, Digest: rec.Base[row.Threads.Store].Digest,
+			With: row.Threads.With}
+		for _, c := range take.Changes {
+			if c.Path == at.Path {
+				at.Digest = c.Digest
+			}
+		}
+		take.Together = []executorkeep.Together{at}
 		asked := take
 		take.Check = func(ctx context.Context) (string, error) {
 			return row.Threads.check(ctx, box, paths, rec, asked, stores.came, room)

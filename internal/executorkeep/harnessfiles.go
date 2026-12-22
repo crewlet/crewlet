@@ -62,6 +62,32 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	return "", false
 }
 
+// Together is a store files of a turn's memory mean nothing without: its path,
+// the digest of it as the turn left it, "" for none there, and With, those
+// files, each a file's path or a directory's for all under it. They name what
+// the store holds, so without it, or beside another copy of it, they say nothing.
+type Together struct {
+	Path   string   `json:"path" untrusted:"name"`
+	Digest string   `json:"digest,omitempty"`
+	With   []string `json:"with" untrusted:"name"`
+}
+
+// TogetherMax bounds how many a turn names: a harness keeps one a format of its
+// memory, and none kept more than two.
+const TogetherMax = 8
+
+// Holds reports whether the file at path means nothing without t's store.
+func (t Together) Holds(path string) bool {
+	return slices.ContainsFunc(t.With, func(at string) bool { return path == at || strings.HasPrefix(path, at+"/") })
+}
+
+// Valid reports whether t names a store and what is kept with it, itself not
+// among them.
+func (t Together) Valid() bool {
+	return ValidHarnessPath(t.Path) && (t.Digest == "" || FileBase{Digest: t.Digest}.Within()) && !t.Holds(t.Path) &&
+		len(t.With) > 0 && len(t.With) <= TogetherMax && !slices.ContainsFunc(t.With, func(at string) bool { return !ValidHarnessPath(at) })
+}
+
 // SkillFilesBeside is each file of given, what a turn's box was given by path
 // and digest, in a skill changes changes and that changes does not name: with
 // changes, all the turn knew of those skills, so an apply judges each whole. Nil

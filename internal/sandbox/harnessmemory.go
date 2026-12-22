@@ -73,10 +73,10 @@ type MemoryTake struct {
 	// take is applied.
 	Stores map[string]*HarnessStore
 
-	// Together is the store of Stores the rest of the take means nothing
-	// without, by its path, empty for none: where its change cannot be kept, no
-	// other is.
-	Together string
+	// Together is each store other files of the take mean nothing without: where
+	// the seat's set would not hold it as the run left it, no change of those is
+	// kept (internal/executordomain's HarnessTurn).
+	Together []executorkeep.Together
 
 	// Unheard is what of the memory the harness did not read and may have
 	// dropped, in words for the log, though the take keeps the rest: empty for
@@ -153,7 +153,7 @@ type MemoryCapture struct {
 	Stores map[string]*HarnessStore
 
 	// Together is [MemoryTake]'s.
-	Together string
+	Together []executorkeep.Together
 
 	// Launch is the job's launch, State what the take found the job in and
 	// MintedAt the instant [MemoryWrites.MintedAt] answered: with the seat, the
