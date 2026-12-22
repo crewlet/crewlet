@@ -357,7 +357,7 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 	left.Join(c.LeftOut)
 	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
 	leave := func(f executorkeep.FileChange, why executorkeep.LeftOutReason) {
-		sandbox.LeaveOut(&left, f, why)
+		sandbox.LeaveOut(&left, f, why, c.Together)
 		if f.Base != nil && given != nil {
 			given[f.Path] = f.Base.Digest
 		}

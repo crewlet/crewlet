@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -108,7 +107,8 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingOfItsMemory(t *testing.T) {
 			}
 			take, err := takeThreads(t, r, box, room)
 			wantTogether := []executorkeep.Together{{Path: codexMemoryDatabase, Digest: executorkeep.FileDigest(body),
-				With: []string{"memories_v2", "crewlet-memories_v2-baseline"}}}
+				With:  []string{"memories_v2", "crewlet-memories_v2-baseline"},
+				Again: []string{"memories_v2/rollout_summaries"}}}
 			if c.why == "" {
 				if err != nil || len(take.Changes) != 2 || !reflect.DeepEqual(take.Together, wantTogether) {
 					t.Errorf("the take came to %+v (%v), want the note's change and the summary's removal, "+
@@ -269,9 +269,6 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 					t.Errorf("the take came to %+v (%v), want the run's %d changes", take, err, changes)
 				}
 				for _, f := range take.Changes {
-					if f.Rebuilt != (path.Dir(f.Path) == codexSummariesDir) {
-						t.Errorf("%s is one Codex writes again: %v", f.Path, f.Rebuilt)
-					}
 					if f.Path == codexMemoryDatabase && take.Together[0].Digest != f.Digest {
 						t.Errorf("the take is kept with a database of digest %q, want the one it carries, %q",
 							take.Together[0].Digest, f.Digest)

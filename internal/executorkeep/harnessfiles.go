@@ -66,10 +66,15 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 // the digest of it as the turn left it, "" for none there, and With, those
 // files, each a file's path or a directory's for all under it. They name what
 // the store holds, so without it, or beside another copy of it, they say nothing.
+//
+// Again is what of With the harness writes again from the store: one not kept for
+// a reason of its own is [LeftRebuilt], and a stored one gives its room to a file
+// nothing writes again.
 type Together struct {
 	Path   string   `json:"path" untrusted:"name"`
 	Digest string   `json:"digest,omitempty"`
 	With   []string `json:"with" untrusted:"name"`
+	Again  []string `json:"again,omitempty" untrusted:"name"`
 }
 
 // TogetherMax bounds how many a turn names: a harness keeps one a format of its
@@ -77,15 +82,26 @@ type Together struct {
 const TogetherMax = 8
 
 // Holds reports whether the file at path means nothing without t's store.
-func (t Together) Holds(path string) bool {
-	return slices.ContainsFunc(t.With, func(at string) bool { return path == at || strings.HasPrefix(path, at+"/") })
+func (t Together) Holds(path string) bool { return atOrUnder(t.With, path) }
+
+// WrittenAgain reports whether the harness writes the file at path again from a
+// store of kept ([Together]'s Again).
+func WrittenAgain(kept []Together, path string) bool {
+	return slices.ContainsFunc(kept, func(t Together) bool { return atOrUnder(t.Again, path) })
+}
+
+// atOrUnder reports whether path is one of places or lies under one.
+func atOrUnder(places []string, path string) bool {
+	return slices.ContainsFunc(places, func(at string) bool { return path == at || strings.HasPrefix(path, at+"/") })
 }
 
 // Valid reports whether t names a store and what is kept with it, itself not
-// among them.
+// among them, and what the harness writes again among those.
 func (t Together) Valid() bool {
 	return ValidHarnessPath(t.Path) && (t.Digest == "" || FileBase{Digest: t.Digest}.Within()) && !t.Holds(t.Path) &&
-		len(t.With) > 0 && len(t.With) <= TogetherMax && !slices.ContainsFunc(t.With, func(at string) bool { return !ValidHarnessPath(at) })
+		len(t.With) > 0 && len(t.With) <= TogetherMax && len(t.Again) <= TogetherMax &&
+		!slices.ContainsFunc(t.With, func(at string) bool { return !ValidHarnessPath(at) }) &&
+		!slices.ContainsFunc(t.Again, func(at string) bool { return !ValidHarnessPath(at) || !t.Holds(at) })
 }
 
 // SkillFilesBeside is each file of given, what a turn's box was given by path
@@ -299,7 +315,7 @@ func FileDigest(content string) string {
 // is a file its harness keeps and never loads (Hermes's archived skills,
 // Grok's observations): the writer gives the set's room to every loaded file
 // of the turn first, and a full set's to a newer file over the oldest stored
-// unloaded one ([LeftEvicted]).
+// unloaded one, then over the oldest its harness writes again ([LeftEvicted]).
 type FileChange struct {
 	Path       string
 	Kind       FileKind
@@ -318,9 +334,6 @@ type FileChange struct {
 	// StateFile is a file its harness's row declares its own state, holding
 	// facts and no note's text: one not kept is [LeftStateFile].
 	StateFile bool `json:",omitempty"`
-	// Rebuilt is a file its harness writes again from the store it is kept with
-	// ([Together]): one not kept for a reason of its own is [LeftRebuilt].
-	Rebuilt bool `json:",omitempty"`
 }
 
 // Removed reports a change that removed its file.
@@ -455,7 +468,9 @@ const (
 	LeftNoRoom LeftOutReason = "no_room"
 
 	// LeftEvicted is a stored file its harness never loads, the oldest
-	// written, taken out of a full set for a newer file of the turn.
+	// written, taken out of a full set for a newer file of the turn; or, once
+	// none of those is left, one it writes again ([Together]'s Again), for a
+	// file nothing does.
 	LeftEvicted LeftOutReason = "evicted"
 
 	// LeftDelivered is a file the harness wrote at a path its launch
@@ -597,9 +612,10 @@ const (
 	LeftStateFile LeftOutReason = "state_file"
 
 	// LeftRebuilt is a file its harness writes again from the store it is kept
-	// with ([FileChange]'s Rebuilt), which itself had no room or was no text the
-	// set holds: the stored copy stands until then, and nothing the turn removed
-	// waits for it, or a set filled by such files could never let one go.
+	// with ([Together]'s Again), which itself had no room or was no text the set
+	// holds: the stored copy stands until then, and nothing the turn removed
+	// waits for it, or a set filled by such files could never let one go. Said
+	// only where the store is kept: else it is named for the store's reason.
 	LeftRebuilt LeftOutReason = "rebuilt"
 
 	// LeftUntaken is a memory directory no read took anything of: the take
@@ -654,28 +670,28 @@ var leftOutHolds = map[LeftOutReason]bool{
 
 // FileRank is a file's place among a set's as the set's bounds are filled: a
 // store first, since it names what other files are of, then what its harness
-// loads, what it writes again from a store last of that, then what it only keeps
-// ([FileChange]'s Binary, Rebuilt and Unloaded).
-func FileRank(store, rebuilt, unloaded bool) int {
+// loads, what it writes again from a store last of that ([WrittenAgain]), then
+// what it only keeps ([FileChange]'s Binary and Unloaded).
+func FileRank(store, again, unloaded bool) int {
 	switch {
 	case store:
 		return 0
 	case unloaded:
 		return 3
-	case rebuilt:
+	case again:
 		return 2
 	}
 	return 1
 }
 
 // LeftFor is why c, not kept for why, is named: a state file for being one,
-// whatever for, and one its harness writes again for that where why is the file's
-// own, since nothing the turn removed waits for either.
-func (c FileChange) LeftFor(why LeftOutReason) LeftOutReason {
+// whatever for, and one its harness writes again ([WrittenAgain]) for that where
+// why is the file's own, since nothing the turn removed waits for either.
+func (c FileChange) LeftFor(why LeftOutReason, again bool) LeftOutReason {
 	switch {
 	case c.StateFile:
 		return LeftStateFile
-	case c.Rebuilt && slices.Contains([]LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom}, why):
+	case again && slices.Contains([]LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom}, why):
 		return LeftRebuilt
 	}
 	return why

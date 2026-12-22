@@ -505,7 +505,7 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 			case errors.Is(copyErr, executordomain.ErrUnreadable):
 				log.WarnContext(ctx, "harness_memory_database_gone", "seat", c.Handle, "path", f.Path,
 					"detail", copyErr.Error())
-				sandbox.LeaveOut(&left, f, executorkeep.LeftUnapplied)
+				sandbox.LeaveOut(&left, f, executorkeep.LeftUnapplied, c.Together)
 				continue
 			case copyErr != nil:
 				return c, fmt.Errorf("copying %q to a fresh key: %w", f.Path, copyErr)
@@ -559,7 +559,7 @@ func copyStore(ctx context.Context, objects harnessObjects, c sandbox.MemoryCapt
 func leftAs(c sandbox.MemoryCapture, why executorkeep.LeftOutReason) executorkeep.LeftOuts {
 	var left executorkeep.LeftOuts
 	for _, f := range c.Changes {
-		sandbox.LeaveOut(&left, f, why)
+		sandbox.LeaveOut(&left, f, why, c.Together)
 	}
 	left.Join(c.LeftOut)
 	return left

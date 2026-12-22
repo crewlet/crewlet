@@ -27,7 +27,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   setup_unknown: "shared with the box's setup, which could not be listed",
   unlisted:
     "could not be read whole: too much in it, a file in its directory's place, or a link or a directory that did not open",
-  evicted: "the oldest of the files its harness never loads, dropped for a newer file",
+  evicted:
+    "the oldest of the files its harness never loads, or can write again from its database, dropped for a newer file",
   outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
   holds_harness_files:
     "it lies at or around, or leads to, the harness's own files or another directory the seat carries",

@@ -2225,7 +2225,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	// leave names p, a file of the seat's the take cannot keep, for why; a
 	// state file for being one, so nothing the run removed waits for it.
 	leave := func(p string, why executorkeep.LeftOutReason) {
-		take.LeftOut.Add(p, executorkeep.FileChange{StateFile: row.stateFile(paths, p), Rebuilt: row.rebuilt(p)}.LeftFor(why))
+		sandbox.LeaveOut(&take.LeftOut, executorkeep.FileChange{Path: p, StateFile: row.stateFile(paths, p)}, why,
+			row.together(""))
 	}
 	if row.Others != nil {
 		var edited memoryEdited
@@ -2304,7 +2305,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
 			Size: int64(len(content)), Executable: read.executable[p], Captured: &content,
-			Unloaded: row.unloaded(paths, p), StateFile: row.stateFile(paths, p), Rebuilt: row.rebuilt(p)}
+			Unloaded: row.unloaded(paths, p), StateFile: row.stateFile(paths, p)}
 		if had {
 			change.Base = &base
 		}
@@ -2388,24 +2389,24 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 		base := rec.Base[p]
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
-			Format: row.formatOf(p), Base: &base, Binary: row.isStore(p), StateFile: row.stateFile(paths, p),
-			Rebuilt: row.rebuilt(p)})
+			Format: row.formatOf(p), Base: &base, Binary: row.isStore(p), StateFile: row.stateFile(paths, p)})
 	}
 	given := make(map[string]string, len(rec.Base)+len(rec.Skipped))
 	maps.Copy(given, rec.Skipped)
 	for p, base := range rec.Base {
 		given[p] = base.Digest
 	}
-	take = boundTake(take, given)
 	if row.Threads != nil {
-		at := executorkeep.Together{Path: row.Threads.Store, Digest: rec.Base[row.Threads.Store].Digest,
-			With: row.Threads.With}
+		left := rec.Base[row.Threads.Store].Digest
 		for _, c := range take.Changes {
-			if c.Path == at.Path {
-				at.Digest = c.Digest
+			if c.Path == row.Threads.Store {
+				left = c.Digest
 			}
 		}
-		take.Together = []executorkeep.Together{at}
+		take.Together = row.together(left)
+	}
+	take = boundTake(take, given)
+	if row.Threads != nil {
 		asked := take
 		take.Check = func(ctx context.Context) (string, error) {
 			return row.Threads.check(ctx, box, paths, rec, asked, stores.came, room)
@@ -2435,10 +2436,10 @@ func (r *Runner) MemoryPlaces() []string {
 // given by digest, holds beside its changes ([sandbox.MemoryTake]'s Beside) is
 // named AFTER: a file past the bound is no change, so its copy given counts.
 func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryTake {
-	kept, over := withinSet(take.Changes)
+	kept, over := withinSet(take.Changes, take.Together)
 	take.Changes = kept
 	for _, c := range over {
-		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet)
+		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet, take.Together)
 		delete(take.Stores, c.Path)
 	}
 	take.Beside = executorkeep.SkillFilesBeside(given, take.Changes)
@@ -2447,13 +2448,15 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 
 // withinSet parts changes into those a set may hold, in their own order, and
 // the written files past it: the stores first, which name what the other files
-// are of, then the files their harness loads, those it writes again last of them,
-// then those it only keeps, each in
-// path order, as the log's writer ranks them, up to
-// [executorkeep.HarnessSetMaxBytes] of text and [executorkeep.HarnessSetMaxFiles]
-// files. A removal frees room, so every one is kept and none counted; a store's
-// bytes are bounded as it is rebuilt ([storeTake.keep]).
-func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.FileChange) {
+// are of, then the files their harness loads, those it writes again as together
+// says last of them, then those it only keeps, each in path order, as the log's
+// writer ranks them, up to [executorkeep.HarnessSetMaxBytes] of text and
+// [executorkeep.HarnessSetMaxFiles] files. A removal frees room, so every one is
+// kept and none counted; a store's bytes are bounded as it is rebuilt
+// ([storeTake.keep]).
+func withinSet(changes []executorkeep.FileChange, together []executorkeep.Together) (kept,
+	over []executorkeep.FileChange) {
+
 	written := make([]executorkeep.FileChange, 0, len(changes))
 	for _, c := range changes {
 		if c.Digest != "" {
@@ -2461,8 +2464,8 @@ func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.Fil
 		}
 	}
 	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
-		return cmp.Or(executorkeep.FileRank(a.Binary, a.Rebuilt, a.Unloaded)-
-			executorkeep.FileRank(b.Binary, b.Rebuilt, b.Unloaded), strings.Compare(a.Path, b.Path))
+		return cmp.Or(executorkeep.FileRank(a.Binary, executorkeep.WrittenAgain(together, a.Path), a.Unloaded)-
+			executorkeep.FileRank(b.Binary, executorkeep.WrittenAgain(together, b.Path), b.Unloaded), strings.Compare(a.Path, b.Path))
 	})
 	past := map[string]bool{}
 	size, files := int64(0), 0

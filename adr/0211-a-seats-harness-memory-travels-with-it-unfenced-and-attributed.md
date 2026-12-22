@@ -348,7 +348,8 @@ those are judged together:
   skill is text its harness never loads. Nor does a file the harness writes
   again from a store kept with it, left out for its own size, text or room
   (`rebuilt`): its text is in the store, and held removals would keep a set such
-  files fill from ever letting one go.
+  files fill from ever letting one go. For the same reason such a file gives a
+  full set's room to one nothing writes again.
 
   A skill of Hermes's own the turn edited holds too, named by its directory
   (`delivered`): its agent edits a bundled or fetched skill in place, and no

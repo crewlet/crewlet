@@ -563,20 +563,24 @@ func (c *Coordinator) sessionTakeBegins(ctx context.Context) time.Time {
 func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 	var left executorkeep.LeftOuts
 	for _, f := range t.Changes {
-		LeaveOut(&left, f, why)
+		LeaveOut(&left, f, why, t.Together)
 	}
 	left.Join(t.LeftOut)
 	t.Changes, t.Beside, t.Stores, t.Together, t.LeftOut = nil, nil, nil, nil, left
 	return t
 }
 
-// LeaveOut names change f left out for why in left, a store with its size.
-func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason) {
+// LeaveOut names change f, of a take kept with kept ([MemoryTake.Together]), left
+// out for why in left, a store with its size.
+func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason,
+	kept []executorkeep.Together) {
+
+	why = f.LeftFor(why, executorkeep.WrittenAgain(kept, f.Path))
 	if f.Binary {
-		left.AddSized(f.Path, f.LeftFor(why), f.Size)
+		left.AddSized(f.Path, why, f.Size)
 		return
 	}
-	left.Add(f.Path, f.LeftFor(why))
+	left.Add(f.Path, why)
 }
 
 // recordMemoryTake puts came on due's run's record in one write

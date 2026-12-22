@@ -901,11 +901,9 @@ func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
 			got.LeftOut.Files, last)
 	}
 
-	again := slices.Clone(many.Changes)
-	for i := range again {
-		again[i].Rebuilt = again[i].Path == "0003.md"
-	}
-	if got = boundTake(sandbox.MemoryTake{Changes: again}, nil); !maps.Equal(leftByPath(got),
+	again := sandbox.MemoryTake{Changes: many.Changes, Together: []executorkeep.Together{{Path: "z.sqlite",
+		With: []string{"0002.md", "0003.md"}, Again: []string{"0003.md"}}}}
+	if got = boundTake(again, nil); !maps.Equal(leftByPath(got),
 		map[string]executorkeep.LeftOutReason{"0003.md": executorkeep.LeftRebuilt}) {
 		t.Errorf("a take of one file too many leaves %v out, want the one its harness writes again", got.LeftOut.Files)
 	}
