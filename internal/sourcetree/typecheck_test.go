@@ -1,6 +1,7 @@
 package sourcetree
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -203,8 +204,57 @@ func TestATypeCheckWithTestsReadsAPlainPackageWhereNoTestCompilesItAgain(t *test
 	}
 }
 
+// EXPORT DATA IS ASKED FOR ONCE A RUN, however many units, a package's own
+// tests included, import something no unit before them did: each call reads
+// the whole graph below what it is asked for, so one per unit made a gate over
+// most of the module take minutes.
+//
+// Not parallel: it names the run's go in CREWLET_GO, a script that counts.
+//
+// Mutation: ask for each unit's imports as it is checked, and go list is
+// asked for export data once for each of the three; ask without a's test's,
+// and it has none for testing.
+func TestATypeCheckAsksForExportDataOnce(t *testing.T) {
+	goCmd, err := toolchain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := layout(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"a/a.go": "package a\n\nimport \"errors\"\n\nvar A = errors.New(\"a\")\n",
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\n" +
+			"func TestA(t *testing.T) { t.Log(A) }\n",
+		"b/b.go": "package b\n\nimport \"strconv\"\n\nvar B = strconv.Itoa(1)\n",
+		"c/c.go": "package c\n\nimport \"unicode/utf8\"\n\nvar C = utf8.RuneError\n",
+	})
+	dir := t.TempDir()
+	calls, counting := filepath.Join(dir, "calls"), filepath.Join(dir, "go")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >>'%s'\nexec '%s' \"$@\"\n", calls, goCmd)
+	if err := os.WriteFile(counting, []byte(script), 0o700); err != nil { //nolint:gosec // run as the go command
+		t.Fatal(err)
+	}
+	t.Setenv("CREWLET_GO", counting)
+
+	if got := runCheck(t, root, TypeCheck{Tests: true}, nil); len(got) != 3 {
+		t.Fatalf("checked %v, want one unit of each of a, b and c", got)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exports int
+	for line := range strings.Lines(string(log)) {
+		if strings.Contains(line, " -export ") {
+			exports++
+		}
+	}
+	if exports != 1 {
+		t.Errorf("go list was asked for export data %d times, want once:\n%s", exports, log)
+	}
+}
+
 // A CHECK BUILDS ONLY WHAT WHAT IT CHECKS IMPORTS: export data is asked for
-// the imports of each unit checked, never for the whole module, so a gate
+// what the units checked import, never for the whole module, so a gate
 // judging a few packages does not compile the rest, and a package nothing
 // checked imports, here one that does not compile, costs it nothing.
 //

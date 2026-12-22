@@ -132,7 +132,13 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 	if err != nil {
 		return err
 	}
-	exports := exportData{goCmd: goCmd, root: root, files: map[string]string{}}
+	if c.Select != nil {
+		listed = slices.DeleteFunc(listed, func(p *Listed) bool { return !c.Select(p) })
+	}
+	exports, err := exportData(goCmd, root, needs(listed))
+	if err != nil {
+		return err
+	}
 	parse := c.Parse
 	if parse == nil {
 		parse = func(filename string) (*ast.File, error) {
@@ -149,12 +155,9 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 	// ONE IMPORTER FOR THE WHOLE RUN: a package read from export data is
 	// one *types.Package wherever it is imported, so a time.Time the
 	// in-package unit types is the external package's time.Time too.
-	plain := exportImporter(c.Fset, exports.files)
-	check := func(p *Listed, path string, names, needs []string, imports types.Importer,
+	plain := exportImporter(c.Fset, exports)
+	check := func(p *Listed, path string, names []string, imports types.Importer,
 		info *types.Info) (*types.Package, []*ast.File, error) {
-		if err := exports.ensure(needs); err != nil {
-			return nil, nil, err
-		}
 		files := make([]*ast.File, 0, len(names))
 		for _, name := range names {
 			f, err := parse(filepath.Join(p.Dir, name))
@@ -169,31 +172,27 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 		}
 		return pkg, files, nil
 	}
-	unit := func(p *Listed, part Part, path string, names, needs []string,
+	unit := func(p *Listed, part Part, path string, names []string,
 		imports types.Importer) (*types.Package, error) {
 		if len(names) == 0 {
 			return nil, nil
 		}
 		info := newInfo()
-		pkg, files, err := check(p, path, names, needs, imports, info)
+		pkg, files, err := check(p, path, names, imports, info)
 		if err != nil {
 			return nil, err
 		}
 		return pkg, each(&Unit{Package: p, Part: part, Files: files, Types: pkg, Info: info})
 	}
 	for _, p := range listed {
-		if c.Select != nil && !c.Select(p) {
-			continue
-		}
 		if !c.Tests {
-			if _, err := unit(p, Package, p.ImportPath, p.GoFiles, p.imports, plain); err != nil {
+			if _, err := unit(p, Package, p.ImportPath, p.GoFiles, plain); err != nil {
 				return err
 			}
 			continue
 		}
 		withTests := append(append([]string(nil), p.GoFiles...), p.TestGoFiles...)
-		variant, err := unit(p, WithTests, p.ImportPath, withTests,
-			append(append([]string(nil), p.imports...), p.testImports...), plain)
+		variant, err := unit(p, WithTests, p.ImportPath, withTests, plain)
 		if err != nil {
 			return err
 		}
@@ -213,7 +212,7 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 			again = tb.again
 		}
 		for _, q := range again {
-			pkg, _, err := check(q, q.ImportPath, q.GoFiles, q.imports, binary, nil)
+			pkg, _, err := check(q, q.ImportPath, q.GoFiles, binary, nil)
 			if err != nil {
 				return fmt.Errorf("%w (compiled again for %s's test binary)", err, p.ImportPath)
 			}
@@ -221,7 +220,7 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 		}
 		// The package under test is one of what the external package
 		// imports, read from export data where the binary links it plain.
-		if _, err := unit(p, External, p.ImportPath+"_test", p.XTestGoFiles, p.xtestImports, binary); err != nil {
+		if _, err := unit(p, External, p.ImportPath+"_test", p.XTestGoFiles, binary); err != nil {
 			return err
 		}
 	}
@@ -265,40 +264,44 @@ func exportImporter(fset *token.FileSet, exports map[string]string) types.Import
 	})
 }
 
-// exportData is the export data of every plain package the run has needed so
-// far, by import path, asked of go list only as a unit to check needs it: a
-// gate that judges part of the module builds what that part imports, and
-// never the rest of the module ([TypeCheck.Select]).
-type exportData struct {
-	goCmd, root string
-	files       map[string]string
+// needs is every package the listed packages import, their tests included: with
+// what those import, all the run reads export data of, and so all it builds. A
+// package a test binary compiles again is one the tests reach, so what it
+// imports is among them.
+func needs(listed []*Listed) []string {
+	var paths []string
+	for _, p := range listed {
+		for _, imports := range [][]string{p.imports, p.testImports, p.xtestImports} {
+			for _, path := range imports {
+				path, _, _ = strings.Cut(path, " ") // "q [p.test]" is q compiled again
+				if path != "unsafe" && path != "C" {
+					paths = append(paths, path)
+				}
+			}
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
-// ensure asks go list once for the export data of every package in paths it
-// does not hold yet, and of what they import. A package go list could not
-// compile is answered with none, which the importer then names.
-func (e exportData) ensure(paths []string) error {
-	var missing []string
-	for _, path := range paths {
-		path, _, _ = strings.Cut(path, " ") // "q [p.test]" is q compiled again
-		if _, held := e.files[path]; held || path == "unsafe" || path == "C" || slices.Contains(missing, path) {
-			continue
-		}
-		missing = append(missing, path)
+// exportData asks go list for the export data of every package in paths and of
+// what they import, by import path. ONCE FOR THE RUN: every call reads the
+// whole graph below what it is asked for, two CPU-seconds and more in this
+// module, so a call per unit is most of what a gate over it costs. A package
+// go list could not compile is answered with none, which the importer names.
+func exportData(goCmd, root string, paths []string) (map[string]string, error) {
+	files := map[string]string{}
+	if len(paths) == 0 {
+		return files, nil
 	}
-	if len(missing) == 0 {
-		return nil
-	}
-	answer, err := goList(e.goCmd, e.root, append([]string{"-export", "-json=ImportPath,Export"}, missing...))
+	answer, err := goList(goCmd, root, append([]string{"-export", "-json=ImportPath,Export"}, paths...))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, p := range answer {
-		if e.files[p.ImportPath] == "" {
-			e.files[p.ImportPath] = p.Export
-		}
+		files[p.ImportPath] = p.Export
 	}
-	return nil
+	return files, nil
 }
 
 // toolchain is THE TOOLCHAIN THAT BUILT THIS BINARY, because this binary's
@@ -324,8 +327,8 @@ func toolchain() (string, error) {
 // dependency order, each with what its parts import; and, with c.Tests, the
 // packages each test binary compiles again, by package under test, in
 // dependency order (the package and its external test package left out, but
-// its being compiled again recorded). Export data is asked for later, of what
-// a checked unit imports alone ([exportData]).
+// its being compiled again recorded). Export data is asked for after, of what
+// the selected packages' units import alone ([needs]).
 func (c TypeCheck) list(goCmd, root string) ([]*Listed, map[string]*testBinary, error) {
 	patterns := c.Patterns
 	if len(patterns) == 0 {
