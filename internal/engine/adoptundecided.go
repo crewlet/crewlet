@@ -105,5 +105,5 @@ func (s *stateLog) unweighed(ctx context.Context, domain statelog.Domain, log *j
 	if err != nil || readmitted {
 		return nil, err
 	}
-	return &statelog.LostRows{Stream: at.Stream, From: weighed + 1, To: at.Seq}, nil
+	return statelog.RowsPast(at, weighed), nil
 }

@@ -89,3 +89,22 @@ func TestWhatTheRowsHoldThatTheLogLost(t *testing.T) {
 		})
 	}
 }
+
+// ROWS PAST WHAT A REANCHOR KNEW OF are named from the first it didn't. One that names no
+// position says nothing of where the others' end, and most of these rows may be on the
+// log, so the line may not count them from the log's first record.
+//
+// Mutation: start one past whatever it named.
+func TestRowsPastAReanchorThatNamesNoPositionStartNowhere(t *testing.T) {
+	t.Parallel()
+	at := statelog.Position{Stream: probeStream, Seq: 20}
+	for weighed, says := range map[uint64]string{
+		15: "records 16 to 20 of " + probeStream,
+		19: "record 20 of " + probeStream,
+		0:  "records of " + probeStream + " up to 20",
+	} {
+		if got := statelog.RowsPast(at, weighed).String(); got != says {
+			t.Errorf("past %d it says %q, want %q", weighed, got, says)
+		}
+	}
+}

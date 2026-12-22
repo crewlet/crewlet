@@ -20,8 +20,20 @@ type LostRows struct {
 	To     uint64
 
 	// From is the first record the log lost, zero where that is unknown: another
-	// history was written over them, or the whole stream is another one.
+	// history was written over them, the whole stream is another one, or the reanchor
+	// that passed these rows names no position ([RowsPast]).
 	From uint64
+}
+
+// RowsPast is what rows at `at` hold past weighed, the furthest position the reanchor
+// that passed them knew of. A reanchor that knew of none says nothing about where its
+// peers' records end, so the first one in question is unknown and not the log's first.
+func RowsPast(at Position, weighed uint64) *LostRows {
+	rows := &LostRows{Stream: at.Stream, To: at.Seq}
+	if weighed > 0 {
+		rows.From = weighed + 1
+	}
+	return rows
 }
 
 // String names the records as an operator reads them.
