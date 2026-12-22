@@ -1451,6 +1451,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 		t.Fatalf("a restored stream's status answered %d: %v, want the restored "+
 			"case at 7000", code, body)
 	}
+	// AND WHY NONE IS TAKEN HERE while a peer re-anchored another log.
+	node.view.Splitting = "node-b already re-anchored CREWLET_TRACKER_LOG"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["splitting"] != node.view.Splitting {
+		t.Fatalf("a reanchor that would split the fleet answered %v, want why", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {

@@ -322,6 +322,19 @@ func (f *probeFetch) endAt(last uint64) {
 	f.end = &last
 }
 
+// trimThrough removes every record up to seq, leaving the one after it, as a trim
+// does while the fleet writes on.
+func (f *probeFetch) trimThrough(seq uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for held := range f.log {
+		if held <= seq {
+			delete(f.log, held)
+		}
+	}
+	f.log[seq+1] = statelog.Message{Seq: seq + 1, StoredAt: probeStoredAt(seq + 1)}
+}
+
 // Bounds is the lowest and highest sequence ever offered, or the end endAt set.
 func (f *probeFetch) Bounds(context.Context) (uint64, uint64, error) {
 	f.mu.Lock()

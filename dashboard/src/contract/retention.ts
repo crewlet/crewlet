@@ -30,6 +30,12 @@ export type RetentionIdentityCause =
 export type RetentionGenerationState = "current" | "left" | "ahead" | "unknown";
 
 /**
+ * How one node's rows stand to a log that lost records: `statelog.RowsStandings`.
+ * All but `within` hold what the log lost.
+ */
+export type RetentionRowsStanding = "within" | "past_end" | "other_history" | "other_stream";
+
+/**
  * The six terms of a domain's trim, by the names the engine, the CLI and the
  * retention guide use: `statelog.TermNames`. A term this union does not name
  * would be drawn with no words of its own.

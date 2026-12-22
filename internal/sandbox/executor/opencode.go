@@ -1073,19 +1073,23 @@ func openCodeCursor() string {
 // first): stop ends its server, unsync its login exporter
 // ([openCodeExporter]).
 //
-// THE EXPORTER IS TOLD AGAIN until it goes (end's second operand): it is
-// forked while the script traps SIGTERM, and a SIGTERM before the subshell
-// clears that inherited handler is dropped (a stop right after the fork: 100
-// of 100 lost under dash, 1 to 3 under bash). UNSYNC DROPS $xout ITSELF, since
-// an exporter killed past end's bound runs no trap, and its file is a second
-// copy of the login. THE SERVER IS TOLD ONCE: it is stopped long after it
-// starts but for a signal in its first instant, and a repeat would interrupt
-// its own shutdown.
+// THE EXPORTER IS TOLD AGAIN until it goes (end's second operand): forked while
+// the script traps SIGTERM, it drops one sent before it clears that handler (a
+// stop right after the fork: 100 of 100 lost under dash, 1 to 3 under bash).
+// WHAT A KILLED ONE LEFT IS UNSYNC'S: killed past end's bound, it has not
+// finished its trap, so its file, a second copy of the login, is dropped here,
+// and the export it was waiting on ended by its call's files
+// ([openCodeBounded]). THE SERVER IS TOLD ONCE: it is stopped long after it
+// starts, and a repeat would interrupt its own shutdown.
 func openCodeStops() string {
 	return `stop() { end "$spid"; spid=; }
-unsync() { end "$xpid" again; xpid=; [ -z "$xout" ] || rm -f "$xout"; }
+unsync() { [ -z "$xpid" ] || { end "$xpid" again || wait "$xpid" 2> /dev/null; xpid= bcur=` + openCodeSyncTag + ` bs=; }; [ -z "$xout" ] || rm -f "$xout"; unbound; }
 `
 }
+
+// openCodeSyncTag is the tag the login exporter's calls run under
+// ([openCodeExporter]), by which unsync finds the one a killed exporter left.
+const openCodeSyncTag = "sync"
 
 // openCodeBounded is the script's one way to call its own server: `bounded TAG
 // WAIT ENDS CMD...` runs CMD on /dev/null, ends it past WAIT seconds and,
@@ -1104,10 +1108,16 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	// signal takes it, so quit's unbound finds the call over at once. The
 	// clock is read once in ten polls, since it moves in whole seconds. Calls
 	// beside no server go unbounded: see [openCodeSessionGate].
+	//
+	// THE CALLER OPENS BOTH FILES and the subshell only writes to them, so once
+	// removed they are gone for good, however late it writes: by name, a status
+	// would come back beside the box's login after its caller was killed, or
+	// land on its tag's next call. A .pid there, even empty, says a call may be
+	// in flight, this shell's (bs) or a killed exporter's ([openCodeStops]).
 	grace := int(times.stop / (100 * time.Millisecond))
 	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
-bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
-unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; until [ -s "$bf.pid" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
+bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; bcur=$bt bs= bn=0; { ( trap 'trap "" TERM HUP; echo 143 >&8; exit 143' TERM HUP; "$@" < /dev/null 8>&- 9>&- & echo $! >&9; wait $!; bc=$?; trap '' TERM HUP; echo "$bc" >&8 ) & } 8> "$bf.done" 9> "$bf.pid"; bs=$!; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
+unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; [ -e "$bf.pid" ] || { rm -f "$bf.done"; bcur=; return 0; }; until [ -s "$bf.pid" ] || [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || [ -z "$bs" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
 `, shellword.Quote(paths.OpenCodeCall("")), times.clock, grace)
 }
 
@@ -1123,9 +1133,12 @@ func openCodeEndCalls(times openCodeTimes) map[string]time.Duration {
 }
 
 // openCodeEndPath is the most an OpenCode run's script spends after an end
-// request reaches it while its harness runs: every call on the way at its
+// request reaches it while its harness runs: every call no request ends at its
 // bound ([openCodeEndCalls]) plus a grace, and a grace each for the harness,
-// the login loop and the server it stops. The engine waits
+// the login loop, the export a killed loop leaves and the server. The watcher's
+// call ([openCodeOver]) may take one more as it is ended with the watcher: the
+// sum holds it already, since inbox and cancel are given a grace each and never
+// both spend it (a listing that ran out cancels nothing). The engine waits
 // [sandbox.JobEndWait] for an ended job before it kills it and packs its
 // session on demand, so the path is held under it
 // (TestAnEndedRunsPathFitsTheEnginesWait, which also holds openCodeEndCalls to
@@ -1135,7 +1148,7 @@ func openCodeEndPath(times openCodeTimes) time.Duration {
 	for _, call := range openCodeEndCalls(times) {
 		path += call + times.stop
 	}
-	return path + 3*times.stop
+	return path + 4*times.stop
 }
 
 // openCodeExporter is the login exporter: a subshell exporting the login into
@@ -1150,8 +1163,8 @@ func openCodeEndPath(times openCodeTimes) time.Duration {
 // `wait`, since a `direct` box shares the host's pids and a later stop could
 // signal one reused.
 func openCodeExporter(sync time.Duration, file string) string {
-	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep sync "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
-		strconv.FormatFloat(sync.Seconds(), 'f', -1, 64), file)
+	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
+		strconv.FormatFloat(sync.Seconds(), 'f', -1, 64), file, openCodeSyncTag)
 }
 
 // openCodeSteerIDs reads, from a `session.inbox.list` answer on stdin, the

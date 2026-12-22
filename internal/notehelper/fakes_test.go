@@ -239,6 +239,10 @@ type fakeAppServer struct {
 	listed string
 	// marker is the cap marker each interrupt looks for as it arrives.
 	marker string
+	// joinMark is the joined mark each thread/turns/list looks for as it
+	// arrives, and marked whether it was there.
+	joinMark string
+	marked   record[bool]
 	// interruptFails answers every interrupt with an internal error.
 	interruptFails bool
 	// joinRefusals is how many thread/resumes are refused before one joins.
@@ -400,7 +404,12 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 			if newest := cmp.Or(s.listed, s.turn); newest != "" {
 				turns = append([]map[string]string{{"id": newest, "status": "inProgress"}}, turns...)
 			}
+			mark := s.joinMark
 			s.mu.Unlock()
+			if mark != "" {
+				_, err := os.Stat(mark)
+				s.marked.add(err == nil)
+			}
 			answer["result"] = map[string]any{"data": turns}
 		case "turn/steer":
 			var p steer

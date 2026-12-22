@@ -102,7 +102,7 @@ var linkedHomes = map[string]linkedHome{
 		also:  []string{".codex/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
 			// A run renews its client's instructions in the rollout, or starts anew.
-			return plantedTar(t, map[string]string{executor.CodexArchiveMember(id): `{"type":"session_meta","payload":{"id":"` + id +
+			return plantedTar(t, map[string]string{"2026/11/20/rollout-2026-11-20T10-00-00-" + id + ".jsonl": `{"type":"session_meta","payload":{"id":"` + id +
 				`","cli_version":"0.171.0"}}` + "\n" + `{"type":"response_item","payload":{"type":"message","role":"developer",` +
 				`"content":[{"type":"input_text","text":"earlier"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":` +
 				`["generic.developer_instructions"],"content_item_metadata":[{"provenance":{"type":"generic.developer_instructions"}}]}}}` + "\n"})
