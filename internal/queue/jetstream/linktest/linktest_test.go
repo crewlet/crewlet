@@ -382,8 +382,33 @@ func TestAWatcherIsHandedEachPieceALinkCarriesAsItCarriesIt(t *testing.T) {
 		}
 		_ = node.Close()
 		synctest.Wait()
-		if got, want := l.Count("", ToBroker), (Count{Read: pieces * ethernetSegment, Carried: pieces * ethernetSegment}); got != want {
+		if got, want := l.Count("", ToBroker), (Count{Read: pieces * ethernetSegment, Carried: pieces * ethernetSegment, Begun: pieces * ethernetSegment}); got != want {
 			t.Errorf("the link counts %+v once the connection ended, want %+v: kept", got, want)
+		}
+	})
+}
+
+// THE FAR SIDE CAN HAVE A PIECE BEFORE IT IS COUNTED CARRIED: with half of one
+// read, its write has not returned, and only the begun count holds it.
+//
+// Mutant: a piece counted begun once its write returns.
+func TestAPieceTheFarSideHasIsBegunBeforeItIsCarried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		toward, back := sharedFIFO(floorRate, 8*ethernetSegment)
+		l, far := bubbleLink(t, toward, back)
+		node, broker := far.connect(t, l)
+		write(node, ethernetSegment)
+		if _, err := io.ReadFull(broker, make([]byte, ethernetSegment/2)); err != nil {
+			t.Fatalf("read half the piece: %v", err)
+		}
+		synctest.Wait()
+		if got, want := l.Count("", ToBroker), (Count{Read: ethernetSegment, Begun: ethernetSegment}); got != want {
+			t.Errorf("with half a piece read by the far side the link counts %+v, want %+v", got, want)
+		}
+		<-whenRead(broker, ethernetSegment-ethernetSegment/2)
+		synctest.Wait()
+		if got := l.Count("", ToBroker); got.Carried != ethernetSegment || got.Begun != ethernetSegment {
+			t.Errorf("with the whole piece read the link counts %+v, want it carried", got)
 		}
 	})
 }
@@ -488,7 +513,7 @@ func TestAFIFOLinkReadsNoMoreThanItsInflightAheadOfWhatItCarried(t *testing.T) {
 				t.Errorf("the mended link read %d bytes ahead of what it carried, want at most its inflight of %d: the held read counted in it",
 					ahead, inflight)
 			}
-			if got, want := l.Count(account, ToBroker), (Count{Read: int64(total), Carried: int64(total)}); got != want {
+			if got, want := l.Count(account, ToBroker), (Count{Read: int64(total), Carried: int64(total), Begun: int64(total)}); got != want {
 				t.Errorf("the mended link counts %+v, want %+v: every byte", got, want)
 			}
 		})
