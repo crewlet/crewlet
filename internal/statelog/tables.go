@@ -304,8 +304,8 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
 			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-			 updated_at, void_after, void_before, stale_after, applied_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+			 updated_at, void_after, void_before, stale_after, followed_from, applied_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
@@ -315,10 +315,11 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 			updated_at        = excluded.updated_at,
 			void_after        = excluded.void_after,
 			void_before       = excluded.void_before,
-			stale_after       = excluded.stale_after`,
+			stale_after       = excluded.stale_after,
+			followed_from     = excluded.followed_from`,
 		t.stream, int64(p.Generation), int64(p.Seq),
 		store.EncodeTime(cp.KeyedTo), encodeInstant(cp.StoredAt), encodeInstant(later(cp.StoredAt, cp.NewestAt)),
-		store.EncodeTime(now), int64(from), int64(p.Generation), int64(staleAfter))
+		store.EncodeTime(now), int64(from), int64(p.Generation), int64(staleAfter), int64(p.Seq+1))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}

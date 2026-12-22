@@ -68,6 +68,8 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		Standing: func(context.Context) (search.LogStanding, error) {
 			return search.LogStanding{Current: true}, nil
 		},
+		// NOBODY RESTORED ITS LOG, so nothing of this is asked.
+		Restored: struct{ search.RestoredLog }{},
 		Embedder: embeddings.NewFake(8), Model: "suite-embed",
 		Corpora:  []search.Corpus{oneStaleDocument{}},
 		Now:      func() time.Time { return time.Unix(1_700_000_000, 0).UTC() },

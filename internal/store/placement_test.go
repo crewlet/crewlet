@@ -169,6 +169,13 @@ var nodeEstatePlacements = []placement{
 			"which reanchors it has answered is a fact about its own publisher.",
 	},
 	{
+		Table: "vectors_compared",
+		Why: "The generation of the vectors' log, and the copy of the estate, at " +
+			"which this node's embedding duty last found nothing the log had lost. " +
+			"Which vectors a restored log lost is found by comparing it with this " +
+			"node's own rows.",
+	},
+	{
 		Table: "usage_watermark",
 		Why: "The oldest of this node's own days its usage publisher has not " +
 			"confirmed published whole, which its next start derives again — " +

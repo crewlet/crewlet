@@ -116,6 +116,8 @@ const (
 	StaleKeysStatement     = staleKeysStatement
 	StaleRowsStatement     = staleRowsStatement
 	StoredVectorStatement  = storedVectorStatement
+	OlderRowsStatement     = olderRowsStatement
+	StoredRowStatement     = storedRowStatement
 )
 
 // SetClock times f's passes by now, for the cases that let a pass lapse.
