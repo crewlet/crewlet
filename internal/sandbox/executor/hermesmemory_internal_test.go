@@ -160,7 +160,7 @@ func TestHermesNamesASkillAsItsFrontmatterDoes(t *testing.T) {
 //
 // Mutations, each red: drop Installs from Hermes's row (the installed skill is
 // taken, and the stored file under it restored); name a removed delivered
-// skill by nothing.
+// skill by nothing; keep the digest of one past what a take reads.
 func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 	t.Parallel()
 	skill := sandbox.Skill{Name: "deploy", Description: "how to deploy", Body: "Run make deploy.\n"}
@@ -202,6 +202,30 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 			left[dir+"/notes.md"] != executorkeep.LeftDelivered {
 			t.Errorf("the run's edits to an installed skill are taken as %v, left out %v (%v): want both "+
 				"named delivered", keysOf(changesByPath(take)), left, err)
+		}
+	})
+	t.Run("past what a take reads", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		r, box, home := hermesMemoryBox(t)
+		paths := PathsFor(box)
+		large := sandbox.Skill{Name: "large", Description: "a long one",
+			Body: strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1)}
+		req := sandbox.RunRequest{Skills: []sandbox.Skill{large}, Memory: &sandbox.HarnessMemory{}}
+		files, err := hermesInstalls(req)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("hermesInstalls = %v, %v", keysOf(files), err)
+		}
+		if _, err = r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
+			t.Fatal(err)
+		}
+		for p, content := range files { // the script's copy
+			put(t, home, p, content)
+		}
+		take, err := r.TakeMemory(ctx, box, nil, nil)
+		if err != nil || len(take.Changes) != 0 || !take.LeftOut.Empty() {
+			t.Errorf("an untouched installed skill past a file's bound is taken as %v, left out %v (%v): want neither",
+				keysOf(changesByPath(take)), take.LeftOut, err)
 		}
 	})
 	t.Run("named like one", func(t *testing.T) {

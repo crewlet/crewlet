@@ -279,6 +279,36 @@ func TestARemovalHeldTakesItsRoomBack(t *testing.T) {
 	}
 }
 
+// A STATE FILE THE RECORD HAD NO ROOM FOR HOLDS NOTHING: it is left out as one
+// (state_file), its facts no note's text, and the note the turn removed goes.
+//
+// Mutation: hold removals for whatever crowds the record.
+func TestAStateFileThatCrowdsItsRecordHoldsNoRemoval(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const gone = "memory/gone.md"
+	applyTurn(t, w, turnOf(newTurnID(), memory(gone, nil, some("a note"))))
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	state := index(nil, some(lines.String()))
+	state.StateFile = true
+	files := []executorkeep.FileChange{state, memory(gone, some("a note"), nil)}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	if want := []executorkeep.LeftOut{{Path: state.Path, Why: executorkeep.LeftStateFile}}; !slices.Equal(res.LeftOut.Files, want) {
+		t.Errorf("the apply left out %+v; want %+v", res.LeftOut.Files, want)
+	}
+	if _, ok := fileIn(harnessSet(t, n), gone); ok {
+		t.Error("the note the turn removed is still kept")
+	}
+}
+
 // FILES BESIDE A CAPTURE'S CHANGES ARE HELD TO WHAT A CAPTURE NAMES THERE: at
 // most a set's files, each at a path, with a digest, in a skill the capture
 // changes and not one of its changes. Mutation: drop any of the checks.
