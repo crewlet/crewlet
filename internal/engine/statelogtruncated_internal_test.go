@@ -125,14 +125,11 @@ func TestANodeWhosePeerSaysTheLogDivergedRefusesItsWrites(t *testing.T) {
 // down and never says the log diverged, so only the record now held there tells B
 // that nothing was decided. Let through, B's writes are what A's reanchor discards.
 //
-// ONE ALARM FOR THIS LOG ON EACH NODE meanwhile: B's stays `log_truncated`, a
-// restart of B included, and A, started again, raises `log_stopped` alone. Of this
-// log, because the restore cut others too, and one nothing wrote since ends below
-// A's rows still.
+// ONE ALARM FOR THIS LOG ON EACH NODE meanwhile, since the restore cut others too:
+// B's stays `log_truncated`, over its restart as well, and A's is `log_stopped`.
 //
-// Mutation: ask only whether a record is there, and B's writes come back and its
-// alarm goes once enough was read; ask of the peer found before alone, and its
-// restart does it.
+// Mutation: ask only whether a record is there, or only of the peer found before,
+// and B's writes and alarm go, after enough reads or after its restart.
 func TestReadsDoNotLiftTheRefusalOverAPeerThatIsDown(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
