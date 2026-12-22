@@ -75,10 +75,10 @@
 // SOMETHING CAN BE THERE FOR GOOD, so it leaves too. What took a SIGKILL starts
 // nothing more, and is left once nothing new was found for the bound. What
 // refuses one may start others for as long as it lives, so once one has refused
-// for the bound its own hold nobody: those below it in a listing, those that
-// refuse too, and those that take their SIGKILL. A process found gone by its
-// signal, its parent unknown, still does: that is what a chain looks like, and
-// what one given up on starts through another that exits at once can too.
+// for the bound its own hold nobody: those below it in a listing, and those that
+// refuse too. What it starts through another that exits at once has no parent
+// that says so, and looks like a chain, which does hold it. So beside one that
+// refuses a chain has twelve bounds, a minute for a job, and is then left.
 //
 // /proc CAN HIDE A CHILD: mounted with hidepid, it has no record of another
 // user's process, or of one that forbids reading it. The kernel lists it as a

@@ -3354,7 +3354,8 @@ command's own teardown at work. It exits once nothing is left, or once it can en
 no more of what is: a process that was sent `SIGKILL` a whole grace ago and is
 still there, one that has refused the signal for as long, with whatever that goes
 on starting, or one that the kernel says is there and no listing has named for a
-whole grace. It says what it left on stderr and, with `--left`, writes it to a new
+whole grace. Beside one that refuses it goes on for twelve graces at most. It says
+what it left on stderr and, with `--left`, writes it to a new
 file `FILE`: a JSON list with each process's pid, start time (`hidden` where `/proc`
 is mounted to hide its record), program and whether it refused, empty for a process
 it could not name. The engine keeps that file with its own records of the box and

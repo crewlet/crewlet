@@ -132,10 +132,17 @@ type Word struct {
 //     nothing more, refused it at every pass, or is named by no listing;
 //   - one has refused it for wait, and will for good, so something is left
 //     whatever else is ended. Then only what is not that one's, and can be
-//     killed, still holds it ([ending.held]).
+//     killed, still holds it ([ending.held]), for [refusedWaits] at most.
 func EndUntil(ctx context.Context, list func() ([]Listed, error), word Word, grace, wait time.Duration) error {
 	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, word: word}, grace, wait)
 }
+
+// refusedWaits is for how many waits [EndUntil] goes on where some process
+// refuses SIGKILL all the while: a minute at the engine's five seconds. What such
+// a one starts through another that exits at once has no parent that says so, and
+// looks like a chain of the caller's own. A real chain is caught far sooner:
+// 1.7 s was the slowest median measured, by whole listings alone.
+const refusedWaits = 12
 
 // end is [EndUntil] with how a signal is sent handed in.
 func end(ctx context.Context, e ending, grace, wait time.Duration) error {
@@ -205,12 +212,16 @@ type ending struct {
 	// evaded when one that was not was last found and gone by its SIGKILL.
 	theirs map[Running]bool
 	evaded time.Time
+	// refused is when a SIGKILL was last refused, and refusing since when that
+	// has been so, with no wait between that no pass found one in.
+	refused, refusing time.Time
 	// left is whom the last listing named, and err why the last pass could not
 	// list or signal.
 	left []Listed
 	err  error
-	// took is how long the last pass did.
-	took time.Duration
+	// began is when the last pass did, and took how long it lasted.
+	began time.Time
+	took  time.Duration
 }
 
 // ask sends SIGTERM to every process listed, and reports whether there was one.
@@ -232,12 +243,13 @@ func (e *ending) ask() bool {
 // while that finds one, for up to [endScan]: something is forking, and a pause
 // is its next child. True once two listings in a row named nothing.
 func (e *ending) pass(signals ...os.Signal) bool {
-	began := time.Now()
-	defer func() { e.took = time.Since(began) }()
+	e.began, e.err = time.Now(), nil
+	defer func() { e.took = time.Since(e.began) }()
 	for empty := 0; empty < 2; {
 		fresh := e.near(signals)
 		procs, err := e.remaining()
-		if e.err, e.left = err, procs; err != nil {
+		if e.left = procs; err != nil {
+			e.err = errors.Join(e.err, err)
 			return false
 		}
 		if len(procs) == 0 {
@@ -246,7 +258,7 @@ func (e *ending) pass(signals ...os.Signal) bool {
 		}
 		empty = 0
 		e.claim(procs)
-		if !e.tell(procs, signals) && !fresh || time.Since(began) > endScan {
+		if !e.tell(procs, signals) && !fresh || time.Since(e.began) > endScan {
 			return false
 		}
 	}
@@ -299,8 +311,13 @@ func (e *ending) tell(procs []Listed, signals []os.Signal) bool {
 				}
 			}
 			switch {
-			case err == nil || errors.Is(err, fs.ErrPermission):
-				e.killed[p] = err
+			case err == nil:
+				e.killed[p] = nil
+			case errors.Is(err, fs.ErrPermission):
+				e.killed[p], e.refused = err, time.Now()
+				if e.refusing.IsZero() {
+					e.refusing = e.refused
+				}
 			case !errors.Is(err, ErrEnded):
 				e.err = errors.Join(e.err, err)
 			}
@@ -353,8 +370,12 @@ func (e *ending) claim(procs []Listed) {
 // found, or one is given up on and all that is left beside it is its own,
 // refuses too, or was sent SIGKILL wait ago. A chain is none of these: each of
 // its processes is new and gone by its signal, until one takes it and ends it.
+// Where some process has refused for [refusedWaits] nothing holds it.
 func (e *ending) held() bool {
-	if e.past(e.newest) {
+	if e.refused.Before(e.began) && e.past(e.refused) {
+		e.refusing = time.Time{}
+	}
+	if e.past(e.newest) || !e.refusing.IsZero() && time.Since(e.refusing) >= refusedWaits*e.wait {
 		return true
 	}
 	givenUp := func(p Listed) bool { return e.givenUp(p.Running) }
@@ -365,17 +386,20 @@ func (e *ending) held() bool {
 }
 
 // still is what is there wait after the first SIGKILL.
-func (e *ending) still() error {
-	unended := &LeftError{Left: make([]Left, 0, len(e.left)), Wait: e.wait, Err: e.err}
+func (e *ending) still() error { return &LeftError{Left: e.named(), Wait: e.wait, Err: e.err} }
+
+// named is what is left, for a person.
+func (e *ending) named() []Left {
+	named := make([]Left, 0, len(e.left))
 	for _, p := range e.left {
 		refusal, tried := e.killed[p.Running]
 		left := Left{Running: p.Running, Sent: tried && refusal == nil, Refused: refusal != nil}
 		if proc, found, err := Inspect(p.PID); err == nil && found && proc.Start == p.Start {
 			left.Program = proc.Program
 		}
-		unended.Left = append(unended.Left, left)
+		named = append(named, left)
 	}
-	return unended
+	return named
 }
 
 // LeftError is what was still running Wait after its first SIGKILL. No Left is

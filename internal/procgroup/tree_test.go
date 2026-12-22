@@ -665,6 +665,10 @@ type job struct {
 	started int
 	gone    chan struct{}
 	act     func(j *job, at time.Duration)
+	// takes is how long a listing does, 0 for a millisecond.
+	takes time.Duration
+	// goesOn is that another process starts as the last one exits.
+	goesOn bool
 }
 
 // start adds a below parent, and answers its pid.
@@ -688,17 +692,17 @@ func (j *job) end(at int) {
 			j.actors[i].Parent = selfPID
 		}
 	}
-	if len(j.actors) == 0 {
+	if len(j.actors) == 0 && !j.goesOn {
 		close(j.gone)
 	}
 }
 
-// nextListing names who runs, a millisecond of the bubble's clock later, and
-// ends the brief.
+// nextListing names who runs, once it has taken its time on the bubble's clock,
+// and ends the brief.
 //
 //fixedwait:bubble
 func (j *job) nextListing() ([]Listed, error) {
-	time.Sleep(time.Millisecond)
+	time.Sleep(max(j.takes, time.Millisecond))
 	if j.at = time.Since(j.began); j.at > time.Minute {
 		panic("a minute on, it is still listed")
 	}
@@ -758,20 +762,21 @@ func once(from time.Duration, start func(j *job)) func(*job, time.Duration) {
 // WHAT NO KILL CAN END IS LEFT, AND NAMED, once staying ends nothing more: wait
 // after the last process found that was not there before, or, once one has
 // refused SIGKILL for wait, as soon as nothing is left that is not its own and
-// can be killed. What it goes on starting holds nobody, whoever that runs as;
-// a chain beside it does, and so does a child of sudo in its first wait.
+// can be killed. What it goes on starting holds nobody, whoever that runs as; a
+// chain beside it does, for [refusedWaits], and a child of sudo in its first wait.
 //
 // Mutation: count one gone before its signal as nothing new, and the chain is
 // left; hold a refusal for one still to be sent, let each new refuser have a wait
 // of its own beside one given up on, or drop the claim of what descends from it,
-// and it never ends; give up on a refusal at once, and sudo's child is left.
+// and it never ends; give up on a refusal at once, and sudo's child is left. Drop
+// [refusedWaits], or count it from one long gone.
 func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 	t.Parallel()
 	const wait, forever = 2 * time.Second, time.Hour
 	chained := func(until time.Duration) func(*job, time.Duration) {
 		last := false
 		return func(j *job, at time.Duration) {
-			if at < until {
+			if j.goesOn = at < until; j.goesOn {
 				j.start(selfPID, actor{brief: true})
 			} else if !last {
 				last = true
@@ -786,6 +791,8 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 		// after is when it is over, 0 for a job it ends whole; late is how much
 		// longer than that it may take.
 		after, late time.Duration
+		// takes is how long each listing does.
+		takes time.Duration
 	}{
 		"the kernel does not take it": {first: actor{stuck: true}, after: wait},
 		"it refuses":                  {first: actor{refuses: forever}, after: wait},
@@ -797,6 +804,11 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 			first: actor{stuck: true}, act: chained(5 * time.Second), after: 5*time.Second + wait},
 		"a chain runs beside one that refuses": {
 			first: actor{refuses: forever}, act: chained(5 * time.Second), after: 5*time.Second + wait},
+		"a chain goes on long after one refused": {
+			first: actor{refuses: wait / 2}, act: chained((refusedWaits + 2) * wait)},
+		"every listing finds one started through one that exits at once": {
+			first: actor{refuses: forever}, after: refusedWaits * wait, late: wait / 2, takes: endScan * 6 / 5,
+			act: every(0, forever, func(j *job) { j.start(selfPID, actor{}) })},
 		"it starts processes that refuse too": {
 			first: actor{refuses: forever}, after: wait,
 			act: every(100*time.Millisecond, forever, func(j *job) { j.start(firstPID, actor{refuses: forever}) })},
@@ -818,7 +830,7 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				j := &job{began: time.Now(), gone: make(chan struct{}), act: tc.act}
+				j := &job{began: time.Now(), gone: make(chan struct{}), act: tc.act, takes: tc.takes}
 				j.start(selfPID, tc.first)
 				first := j.actors[0].Running
 				err := end(t.Context(), ending{list: j.nextListing, send: j.signal, alive: j.alive, word: Word{Gone: j.gone}}, 0, wait)
@@ -842,6 +854,53 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A CHAIN THAT REFUSES IS LEFT TOO: each of its processes is another user's, and
+// starts the next before it has refused for wait, so none is ever given up on.
+//
+// Mutation: count [refusedWaits] from one given up on, and it never ends.
+func TestEndUntilLeavesAChainThatRefuses(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait, forever = 2 * time.Second, time.Hour
+		j := &job{began: time.Now(), gone: make(chan struct{})}
+		j.act = every(wait/2, forever, func(j *job) {
+			j.start(selfPID, actor{refuses: forever})
+			if len(j.actors) > 1 {
+				j.end(0)
+			}
+		})
+		err := end(t.Context(), ending{list: j.nextListing, send: j.signal, alive: j.alive, word: Word{Gone: j.gone}}, 0, wait)
+		unended, _ := errors.AsType[*LeftError](err)
+		if unended == nil || len(unended.Left) != 1 || !unended.Left[0].Refused {
+			t.Fatalf("EndUntil = %v, want the last of the chain left as one that refused", err)
+		}
+		if took := time.Since(j.began); took < refusedWaits*wait || took > refusedWaits*wait+3*endScan {
+			t.Errorf("it was left after %v, want %v", took, refusedWaits*wait)
+		}
+	})
+}
+
+// WHY ONE COULD NOT BE SIGNALLED IS SAID, though the fast listing had asked
+// first: the whole one that follows it does not ask again.
+//
+// Mutation: go by the whole listing's failures alone.
+func TestWhyAChildCouldNotBeSignalledIsSaid(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		child := func() ([]Listed, error) { return listed(Running{PID: firstPID, Start: "boot:1"}), nil }
+		failed := errors.New("no descriptor is left")
+		err := end(t.Context(), ending{
+			list:  child,
+			send:  func(Running, os.Signal) error { return failed },
+			alive: func(Running) (bool, error) { return true, nil },
+			word:  Word{Near: child},
+		}, 0, time.Second)
+		if !errors.Is(err, failed) || !strings.Contains(err.Error(), "was sent no SIGKILL") {
+			t.Fatalf("EndUntil = %v, want it to say why no signal was sent", err)
+		}
+	})
 }
 
 // WHAT NOTHING NAMES HOLDS NOBODY FOR EVER: the kernel says a process is there,

@@ -54,8 +54,9 @@
 // SIGKILL, which can start nothing; one that has refused the signal for as long,
 // another user's (a daemon started through sudo), with what that goes on
 // starting; or one the kernel says is there and nothing has named for a whole
-// grace. It names them on stderr, which in a box is /dev/null, and in the file it
-// was given ([Argv]), which the engine logs: no sweep of the engine's finds
+// grace. Beside one that refuses it goes on for twelve graces at most, whatever
+// is still found. It names them on stderr, which in a box is /dev/null, and in the
+// file it was given ([Argv]), which the engine logs: no sweep of the engine's finds
 // another user's process, whose environment it may not read. On macOS another
 // user's process is not in its listings, and is left with nothing said.
 //
