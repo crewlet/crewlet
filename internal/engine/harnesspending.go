@@ -3,11 +3,12 @@ package engine
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -30,22 +31,24 @@ import (
 // under its take's own operation, so the second collapses onto the first.
 
 const (
-	// harnessPendingWrite bounds one write of a drain on the executor log, an
-	// estate router attempt's own time.
-	harnessPendingWrite = 15 * time.Second
+	// harnessPendingWrite bounds one write of a drain on the executor log: what
+	// the estate router gives a write on one node (internal/estate's
+	// writeAttempt). A leaf too slow to send a wide capture in it leaves it to
+	// the sweep, whose node holds the estate and sends it nowhere.
+	harnessPendingWrite = 60 * time.Second
 
-	// harnessPendingWait bounds the drain a launch or a take waits for: four
-	// such writes. What it leaves waits for the next.
-	harnessPendingWait = 4 * harnessPendingWrite
+	// harnessPendingWait bounds the drain a launch or a take waits for, one such
+	// write: a person waits on a launch. What it leaves waits for the next.
+	harnessPendingWait = harnessPendingWrite
 
 	// harnessPendingSweep bounds the maintenance sweep's drain of every seat's.
 	// No launch waits on it, so it has room to copy a database of the most a set
 	// holds (128 MiB) at a megabyte a second and to drain other seats beside it.
 	harnessPendingSweep = 5 * time.Minute
 
-	// harnessPendingFile is what a take keeps of its own time to file what it
-	// could not apply: one write of the drain's.
-	harnessPendingFile = harnessPendingWrite
+	// harnessPendingAsk bounds the coordination store's answer to a listing, and
+	// to a filing beside the time its bytes take ([harnessPendingFiling]).
+	harnessPendingAsk = 15 * time.Second
 
 	// harnessPendingRekey is the age past which a drain copies a waiting
 	// database to a fresh key before it applies the entry. A row may name a key
@@ -56,15 +59,32 @@ const (
 	// The bound on what the company's captures store together: a day of every
 	// agent seat's every turn writing memory, 32 captures of 84 KiB (Claude
 	// Code's full index and a 4 KB note, sealed), never under what eight seats at
-	// their own bound hold, nor past a quarter of [objectsCoordinationFloor].
+	// their own bound hold. A RECORD UNDER THE QUEUE'S OWN CEILING at the most: a
+	// broker of several members counts a rewritten record before it lets the old
+	// one go, and [harnessPending.freshKeys] rewrites one.
 	harnessPendingSeatShare = 32 * 84 << 10
 	harnessPendingLeast     = 64 << 20
-	harnessPendingMost      = objectsCoordinationFloor / 4
+	harnessPendingMost      = coord.HarnessPendingMaxBytes - coord.MaxHarnessPendingBytes
 )
 
 // harnessPendingBound is the bound of a company of seats agent seats.
 func harnessPendingBound(seats int) int64 {
 	return min(max(int64(seats)*harnessPendingSeatShare, harnessPendingLeast), harnessPendingMost)
+}
+
+// harnessPendingFiling is what a take keeps of its own time to file c, which it
+// could not apply: the store's answers and c's sealed bytes at the pace the
+// slowest link is allowed. No more than half of what a take has
+// (internal/sandbox's memoryTakeWait), at the widest record.
+func harnessPendingFiling(c sandbox.MemoryCapture) time.Duration {
+	size := int64(coord.MaxHarnessPendingHeadBytes)
+	for _, f := range c.Changes {
+		if f.Captured != nil {
+			size += int64(base64.StdEncoding.EncodedLen(len(*f.Captured)))
+		}
+	}
+	size = min(size, coord.MaxHarnessPendingBytes)
+	return harnessPendingAsk + time.Duration(size*int64(objstore.MiBPace)/objstore.MiB)
 }
 
 // harnessPendingSettles is the run's row a drain settles
@@ -82,20 +102,23 @@ type harnessPending struct {
 	cipher func() secrets.Cipher
 	writes harnessMemoryWrites
 
-	// seats is how many agent seats the company runs, and room refuses a record
-	// of size bytes the broker's volume has no room for beside what else it
-	// keeps, by why. Either failing refuses the record.
+	// seats is how many agent seats the company runs, which its bound follows
+	// ([harnessPendingBound]).
 	seats func() int
-	room  func(ctx context.Context, size int64) error
 
 	// filing is held from the measure of what waits to the write beside it, so
-	// two takes of one node never both pass a bound one of them fills.
-	filing *sync.Mutex
+	// two takes of one node never both pass a bound one of them fills. Takes of
+	// two nodes can, by a record each, which the bounds have room for.
+	filing *ctxGate
+
+	// swept is where the last sweep stopped.
+	swept *harnessSweepTurn
 }
 
 // pendingBody is an entry's body: the capture as its take handed it to be
 // applied. Its paths and digests are readable, as the entry's head states its
-// databases'; every content is sealed.
+// databases', and so is the start of each entry a file was merged from
+// ([executorkeep.EntryDigest]); every content is sealed.
 type pendingBody struct {
 	Provenance executorkeep.TurnProvenance `json:"provenance"`
 	MintedAt   time.Time                   `json:"minted_at"`
@@ -185,7 +208,8 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 		if change.Sealed != nil {
 			plain, err := cipher.Decrypt(*change.Sealed, pendingAAD(p.ID, f.Path))
 			if err != nil {
-				// A KEY DROPPED IS FOR GOOD: no node opens it again.
+				// DAMAGE, NOT A KEY THIS NODE LACKS: [harnessPending.open] asked
+				// the ring for every key first, so no node opens it.
 				return sandbox.MemoryCapture{}, fmt.Errorf("%w: %q: %w", errPendingUnreadable, f.Path, err)
 			}
 			f.Captured = &plain
@@ -199,6 +223,10 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 // reads.
 var errPendingUnreadable = errors.New("engine: the waiting harness memory does not open")
 
+// errPendingNotHere is an entry another node may read though this one cannot: a
+// newer build's, or one sealed under a key this node's ring does not hold yet.
+var errPendingNotHere = errors.New("engine: this node does not read the waiting harness memory")
+
 // errPendingRefused is a capture that may not wait: a bound is reached or
 // unknown.
 var errPendingRefused = errors.New("engine: the capture may not wait")
@@ -207,8 +235,11 @@ var errPendingRefused = errors.New("engine: the capture may not wait")
 // REFUSED at every bound, never the oldest dropped: what waits is applied in
 // the order it was taken, and each later one was made on the one before.
 func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryCapture) error {
-	p.filing.Lock()
-	defer p.filing.Unlock()
+	leave, err := p.filing.enter(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: this node's other takes were still filing: %w", errPendingRefused, err)
+	}
+	defer leave()
 	heads, err := p.waiting(ctx, c.Handle, c.Harness)
 	if err != nil {
 		return err
@@ -236,12 +267,15 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 		return err
 	}
 	size := int64(len(head) + len(entry.Body))
+	// THE SEAT'S BOUND IS ON BODIES, all a head states of what already waits
+	// ([coord.HarnessPendingHead.Bytes]); the company's counts heads too.
+	stored += len(entry.Body)
 	switch {
 	case len(heads) >= coord.MaxHarnessPendingCaptures:
 		return fmt.Errorf("%w: %d of the seat's wait, the most that may", errPendingRefused, len(heads))
-	case int64(stored)+size > coord.MaxHarnessPendingSeatBytes:
+	case stored > coord.MaxHarnessPendingSeatBytes:
 		return fmt.Errorf("%w: the seat's would hold %d bytes, past the %d they may", errPendingRefused,
-			int64(stored)+size, coord.MaxHarnessPendingSeatBytes)
+			stored, coord.MaxHarnessPendingSeatBytes)
 	}
 	held, err := p.store.HarnessPendingBytes(ctx)
 	if err != nil {
@@ -251,13 +285,14 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 		return fmt.Errorf("%w: the company's would hold %d bytes, past the %d they may", errPendingRefused,
 			held+size, bound)
 	}
-	if err = p.room(ctx, size); err != nil {
-		return fmt.Errorf("%w: %w", errPendingRefused, err)
-	}
-	if _, err = p.store.CreateHarnessPending(ctx, entry); err != nil {
+	_, err = p.store.CreateHarnessPending(ctx, entry)
+	if err != nil && !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
 		// IT MAY HAVE BEEN FILED: asked again under the same id, a filed one
 		// answers that it was.
 		_, err = p.store.CreateHarnessPending(ctx, entry)
+	}
+	if errors.Is(err, coord.ErrNoHarnessPendingRoom) {
+		return fmt.Errorf("%w: %w", errPendingRefused, err)
 	}
 	return err
 }
@@ -274,22 +309,27 @@ func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]
 		return nil, nil
 	}
 	// ON TIME OF ITS OWN: the drain's may be what ran out.
-	listing, stop := context.WithTimeout(context.WithoutCancel(ctx), harnessPendingFile)
+	listing, stop := context.WithTimeout(context.WithoutCancel(ctx), harnessPendingAsk)
 	defer stop()
 	ahead, err := p.waiting(listing, c.Handle, c.Harness)
 	if err != nil {
 		return nil, err
 	}
-	return ahead, behind
+	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it.
+	own := p.writes.OpID(c)
+	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool { return h.ID.OpID == own }), behind
 }
 
-// waiting is the heads of handle's captures of harness, oldest first.
+// waiting is the heads of handle's captures of harness, oldest first. A RECORD
+// THAT DOES NOT READ IS NOT AMONG THEM: no node ever applies it, so counted it
+// would hold every later capture of the seat behind it. The sweep names it
+// ([harnessPending.sweep]).
 func (p harnessPending) waiting(ctx context.Context, handle, harness string) ([]coord.HarnessPendingHead, error) {
-	heads, err := p.store.SeatHarnessPendingHeads(ctx, handle)
+	listing, err := p.store.ListHarnessPending(ctx, handle)
 	if err != nil {
 		return nil, fmt.Errorf("engine: list the harness memory that waits for %s: %w", handle, err)
 	}
-	return slices.DeleteFunc(heads, func(h coord.HarnessPendingHead) bool { return h.ID.Harness != harness }), nil
+	return slices.DeleteFunc(listing.Heads, func(h coord.HarnessPendingHead) bool { return h.ID.Harness != harness }), nil
 }
 
 // pendingEnd is what became of an entry, as its run's row is told it: what the
@@ -338,26 +378,21 @@ func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead)
 		return pendingEnd{}, fmt.Errorf("not every node applying the executor log reads harness files: %s",
 			cmp.Or(readers.below, readers.unread))
 	}
-	if minted, ok := statelog.OpMintedAt(h.ID.OpID); ok && p.writes.now().Sub(minted) > statelog.MintHorizon {
-		return p.drop(ctx, h, nil, "it waited past the operation ledger's horizon")
-	}
-	if !h.Readable() {
-		return pendingEnd{}, fmt.Errorf("it is of record version %d, and this build reads %d", h.V,
-			coord.HarnessPendingVersion)
-	}
-	entry, found, err := p.store.HarnessPending(ctx, h.ID)
+	minted, ok := statelog.OpMintedAt(h.ID.OpID)
+	expired := ok && p.writes.now().Sub(minted) > statelog.MintHorizon
+	const past = "it waited past the operation ledger's horizon"
+	entry, c, found, err := p.open(ctx, h)
 	switch {
+	case errors.Is(err, errPendingUnreadable):
+		return p.drop(ctx, h, nil, err.Error())
+	case expired && errors.Is(err, errPendingNotHere):
+		return p.drop(ctx, h, nil, fmt.Sprintf("%s, and its files cannot be named: %v", past, err))
 	case err != nil:
 		return pendingEnd{}, err
 	case !found:
 		return pendingEnd{elsewhere: true}, nil
-	}
-	c, err := openPending(p.cipher(), entry)
-	switch {
-	case errors.Is(err, errPendingUnreadable):
-		return p.drop(ctx, h, nil, err.Error())
-	case err != nil:
-		return pendingEnd{}, err
+	case expired:
+		return p.drop(ctx, entry.HarnessPendingHead, &c, past)
 	}
 	if c, err = p.freshKeys(ctx, &entry, c); err != nil {
 		return pendingEnd{}, err
@@ -367,6 +402,7 @@ func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead)
 	res, err := p.writes.apply(writing, c, true)
 	switch {
 	case errors.Is(err, executordomain.ErrSeatRemoved):
+		warnDropped(ctx, h, err.Error())
 		left := leftAs(c, executorkeep.LeftUnapplied)
 		return pendingEnd{left: &left, version: entry.Version}, nil
 	case errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
@@ -377,11 +413,39 @@ func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead)
 	return pendingEnd{left: &res.LeftOut, version: entry.Version}, nil
 }
 
+// open is the entry h heads and the capture it holds, found false where another
+// node ended it. [errPendingNotHere] is one a node of another build or ring may
+// read, so it is said before the body is opened: a value this ring lacks the key
+// of fails to open exactly as a damaged one does ([secrets.ErrDecrypt]).
+func (p harnessPending) open(ctx context.Context, h coord.HarnessPendingHead) (_ coord.HarnessPending,
+	_ sandbox.MemoryCapture, found bool, _ error) {
+
+	var none sandbox.MemoryCapture
+	if !h.Readable() {
+		return coord.HarnessPending{}, none, false, fmt.Errorf("%w: it is of record version %d, and this build reads %d",
+			errPendingNotHere, h.V, coord.HarnessPendingVersion)
+	}
+	cipher := p.cipher()
+	if cipher == nil {
+		return coord.HarnessPending{}, none, false, fmt.Errorf("%w: %w", errPendingNotHere, secrets.ErrNoKeyring)
+	}
+	if i := slices.IndexFunc(h.Keys, func(id string) bool { return !cipher.Holds(id) }); i >= 0 {
+		return coord.HarnessPending{}, none, false, fmt.Errorf("%w: it is sealed under key %q, which is not among this "+
+			"node's secrets.keys", errPendingNotHere, h.Keys[i])
+	}
+	entry, found, err := p.store.HarnessPending(ctx, h.ID)
+	if err != nil || !found {
+		return entry, none, false, err
+	}
+	c, err := openPending(cipher, entry)
+	return entry, c, true, err
+}
+
 // freshKeys is c with each database whose object is past [harnessPendingRekey]
-// copied to one of a key minted now, written into its entry before it is
-// answered, so the collector keeps what the row will name. One whose object is
-// gone or does not open is left out as [executorkeep.LeftUnapplied], and the
-// rest of c applies without it.
+// copied to one of a key minted now, written into its entry as each is copied:
+// the collector then keeps what the row will name, and one that fails costs none
+// copied before it. One whose object is gone or does not open is left out as
+// [executorkeep.LeftUnapplied], and the rest of c applies without it.
 func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPending, c sandbox.MemoryCapture) (
 	sandbox.MemoryCapture, error) {
 
@@ -401,7 +465,7 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 	left := executorkeep.LeftOuts{}
 	left.Join(c.LeftOut)
 	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
-	for _, f := range c.Changes {
+	for i, f := range c.Changes {
 		if old(f) {
 			fresh, err := copyStore(ctx, objects, c, f)
 			switch {
@@ -414,27 +478,34 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 				return c, fmt.Errorf("copying %q to a fresh key: %w", f.Path, err)
 			}
 			f.Object = &fresh
+			now := c
+			now.LeftOut, now.Changes = left, slices.Concat(kept, []executorkeep.FileChange{f}, c.Changes[i+1:])
+			if err = p.rewrite(ctx, entry, now); err != nil {
+				return c, err
+			}
 		}
 		kept = append(kept, f)
 	}
 	c.Changes, c.LeftOut = kept, left
-	if len(kept) == 0 {
-		return c, nil // nothing the row will name, and an entry changes a file
-	}
+	return c, nil
+}
+
+// rewrite writes c over entry, which then is what was written.
+func (p harnessPending) rewrite(ctx context.Context, entry *coord.HarnessPending, c sandbox.MemoryCapture) error {
 	copied, err := sealPending(p.cipher(), entry.ID, c)
 	if err != nil {
-		return c, err
+		return err
 	}
 	copied.Version = entry.Version
 	head, held, err := p.store.UpdateHarnessPending(ctx, copied)
 	switch {
 	case err != nil:
-		return c, err
+		return err
 	case !held:
-		return c, errors.New("another node changed or ended it meanwhile")
+		return errors.New("another node changed or ended it meanwhile")
 	}
 	entry.HarnessPendingHead, entry.Body = head, copied.Body
-	return c, nil
+	return nil
 }
 
 // copyStore copies the object of c's changed store f to one of a key minted now.
@@ -465,6 +536,8 @@ func leftAs(c sandbox.MemoryCapture, why executorkeep.LeftOutReason) executorkee
 // changes no file and names each, or counts them where c, which did not open,
 // is nil. It yields to the entry's own operation, so one that landed unseen is
 // not unsaid, and one of a seat removed since is refused as that one would be.
+// Where the log refuses what the capture says of itself, it is told the turn and
+// the count alone: a drop refused too would hold up the seat's every later one.
 func (p harnessPending) drop(ctx context.Context, h coord.HarnessPendingHead, c *sandbox.MemoryCapture,
 	why string) (pendingEnd, error) {
 
@@ -473,8 +546,7 @@ func (p harnessPending) drop(ctx context.Context, h coord.HarnessPendingHead, c 
 	if c != nil {
 		left, provenance = leftAs(*c, executorkeep.LeftUnapplied), c.Provenance
 	}
-	log.WarnContext(ctx, "harness_memory_dropped", "seat", h.ID.Handle, "harness", h.ID.Harness, "run", h.Turn,
-		"files", h.Changes, "taken_at", h.ID.TakenAt, "detail", why)
+	warnDropped(ctx, h, why)
 	minted, ok := statelog.OpMintedAt(h.ID.OpID)
 	if !ok {
 		minted = h.ID.TakenAt
@@ -483,13 +555,19 @@ func (p harnessPending) drop(ctx context.Context, h coord.HarnessPendingHead, c 
 	if err != nil {
 		return pendingEnd{}, err
 	}
-	writing, cancel := context.WithTimeout(ctx, harnessPendingWrite)
-	defer cancel()
-	res, err := p.writes.log.ApplyHarnessTurn(writing, executordomain.Call{By: sandboxAuthor,
-		OpID: executordomain.HarnessApplyOpID(at, h.ID.Handle, h.ID.Harness, h.Turn, h.Launch,
-			executorkeep.TakeDropped)},
-		executordomain.HarnessTurn{Handle: h.ID.Handle, Harness: h.ID.Harness, Provenance: provenance,
-			LeftOut: left, Unless: h.ID.OpID, Late: true})
+	tell := func(provenance executorkeep.TurnProvenance, left executorkeep.LeftOuts) (executordomain.HarnessResult, error) {
+		writing, cancel := context.WithTimeout(ctx, harnessPendingWrite)
+		defer cancel()
+		return p.writes.log.ApplyHarnessTurn(writing, executordomain.Call{By: sandboxAuthor,
+			OpID: executordomain.HarnessApplyOpID(at, h.ID.Handle, h.ID.Harness, h.Turn, h.Launch,
+				executorkeep.TakeDropped)},
+			executordomain.HarnessTurn{Handle: h.ID.Handle, Harness: h.ID.Harness, Provenance: provenance,
+				LeftOut: left, Unless: h.ID.OpID, Late: true})
+	}
+	res, err := tell(provenance, left)
+	if c != nil && errors.Is(err, executordomain.ErrInvalid) {
+		res, err = tell(executorkeep.TurnProvenance{Turn: h.Turn}, executorkeep.LeftOuts{More: h.Changes})
+	}
 	switch {
 	case errors.Is(err, executordomain.ErrSeatRemoved):
 	case err != nil:
@@ -505,10 +583,18 @@ func (p harnessPending) drop(ctx context.Context, h coord.HarnessPendingHead, c 
 	return pendingEnd{left: &left, version: h.Version}, nil
 }
 
+// warnDropped says that h never will be applied, and why.
+func warnDropped(ctx context.Context, h coord.HarnessPendingHead, why string) {
+	log.WarnContext(ctx, "harness_memory_dropped", "seat", h.ID.Handle, "harness", h.ID.Harness, "run", h.Turn,
+		"files", h.Changes, "taken_at", h.ID.TakenAt, "detail", why)
+}
+
 // settle says on the run's row what became of h, then removes it. THE LOG, THE
-// ROW, THEN THE ENTRY, each safe to repeat. An entry whose take has not marked
-// the row yet stays, ended, for the next drain: that mark would put
-// [executorkeep.LeftPending] back with nothing left to clear it.
+// ROW, THEN THE ENTRY, each safe to repeat. An entry whose take has not written
+// the row yet stays, ended, for the next drain: that write would put
+// [executorkeep.LeftPending] back with nothing left to clear it. One whose
+// operation the row names has, though it says the take was not made: the store
+// kept an entry it did not answer for.
 func (p harnessPending) settle(ctx context.Context, h coord.HarnessPendingHead, end pendingEnd) error {
 	if end.elsewhere {
 		return nil
@@ -517,7 +603,7 @@ func (p harnessPending) settle(ctx context.Context, h coord.HarnessPendingHead, 
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the run it is of: %w", err)
-	case found && run.LaunchID == h.Launch && !run.Launch.MemoryTaken:
+	case found && run.LaunchID == h.Launch && !run.Launch.MemoryTaken && run.MemoryLeftOut.OpID() != h.ID.OpID:
 		return nil
 	case found:
 		if _, err = p.runs.SettleMemoryTake(ctx, h.Turn, h.ID.OpID, end.settles); err != nil {
@@ -546,15 +632,35 @@ func (e pendingEnd) settles(was executorkeep.LeftOuts) executorkeep.LeftOuts {
 
 // discard ends everything that waits of handle's, a seat being removed: each
 // run's row says its files are [executorkeep.LeftUnapplied], and the log is
-// told nothing, since the seat's rows go with it.
+// told nothing, since the seat's rows go with it. So does a record that does not
+// read, whose run cannot be told.
 func (p harnessPending) discard(ctx context.Context, handle string) error {
-	heads, err := p.store.SeatHarnessPendingHeads(ctx, handle)
+	listing, err := p.store.ListHarnessPending(ctx, handle)
 	if err != nil {
 		return err
 	}
 	var failed []error
-	for _, h := range heads {
+	for _, h := range listing.Heads {
 		failed = append(failed, p.settle(ctx, h, pendingEnd{version: h.Version}))
+	}
+	for _, u := range listing.Unread {
+		_, err := p.store.PurgeUnreadHarnessPending(ctx, u)
+		failed = append(failed, err)
+	}
+	return errors.Join(failed...)
+}
+
+// unread names each record that does not read, and removes one past the
+// operation ledger's horizon, as any other ends there. Its run cannot be told.
+func (p harnessPending) unread(ctx context.Context, records []coord.UnreadHarnessPending) error {
+	var failed []error
+	for _, u := range records {
+		log.ErrorContext(ctx, "harness_memory_unread", "seat", u.ID.Handle, "harness", u.ID.Harness, "key", u.Key,
+			"detail", u.Err.Error())
+		if minted, ok := statelog.OpMintedAt(u.ID.OpID); ok && p.writes.now().Sub(minted) > statelog.MintHorizon {
+			_, err := p.store.PurgeUnreadHarnessPending(ctx, u)
+			failed = append(failed, err)
+		}
 	}
 	return errors.Join(failed...)
 }
@@ -564,29 +670,49 @@ func stillWaits(ctx context.Context, handle, harness string, err error) {
 	log.WarnContext(ctx, "harness_memory_still_waits", "seat", handle, "harness", harness, "detail", err.Error())
 }
 
-// sweep drains every seat's, the set whose oldest has waited longest first,
-// each within half of [harnessPendingSweep] and all within the whole, and
-// answers how many entries went. One set that stays holds up no other.
+// harnessSweepTurn is the sets a node's sweeps have come to since one last came
+// to every set: two that use up a sweep every time never keep it from the rest.
+// Used by the maintenance worker alone, one sweep at a time.
+type harnessSweepTurn struct{ reached map[pendingSet]bool }
+
+// pendingSet is one seat's memory of one harness.
+type pendingSet struct{ handle, harness string }
+
+// sweep drains every seat's, each set within half of [harnessPendingSweep] and
+// all within the whole, and answers how many entries went. THE SETS NO SWEEP
+// CAME TO SINCE THE LAST WHOLE ONE GO FIRST, then the one whose oldest has
+// waited longest. One set that stays holds up no other, nor does a record that
+// does not read, which is named.
 func (p harnessPending) sweep(ctx context.Context) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingSweep)
 	defer cancel()
-	heads, err := p.store.HarnessPendingHeads(ctx)
+	listing, err := p.store.ListHarnessPending(ctx, "")
 	if err != nil {
 		return 0, fmt.Errorf("engine: list the harness memory that waits: %w", err)
 	}
-	slices.SortStableFunc(heads, func(a, b coord.HarnessPendingHead) int { return a.ID.TakenAt.Compare(b.ID.TakenAt) })
-	type set struct{ handle, harness string }
-	seen := map[set]bool{}
-	var failed []error
+	heads := listing.Heads
+	setOf := func(h coord.HarnessPendingHead) pendingSet { return pendingSet{h.ID.Handle, h.ID.Harness} }
+	behind := func(h coord.HarnessPendingHead) int {
+		if p.swept.reached[setOf(h)] {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(heads, func(a, b coord.HarnessPendingHead) int {
+		return cmp.Or(behind(a)-behind(b), a.ID.TakenAt.Compare(b.ID.TakenAt))
+	})
+	seen, whole := map[pendingSet]bool{}, true
+	failed := []error{p.unread(ctx, listing.Unread)}
 	for _, h := range heads {
-		of := set{h.ID.Handle, h.ID.Harness}
+		of := setOf(h)
 		if seen[of] {
 			continue
 		}
-		seen[of] = true
 		if ctx.Err() != nil {
+			whole = false
 			break
 		}
+		seen[of] = true
 		one, stop := context.WithTimeout(ctx, harnessPendingSweep/2)
 		err := p.drain(one, of.handle, of.harness)
 		stop()
@@ -595,14 +721,22 @@ func (p harnessPending) sweep(ctx context.Context) (int64, error) {
 			failed = append(failed, err)
 		}
 	}
-	listing, stop := context.WithTimeout(context.WithoutCancel(ctx), harnessPendingFile)
+	if whole {
+		p.swept.reached = nil
+	} else {
+		if p.swept.reached == nil {
+			p.swept.reached = map[pendingSet]bool{}
+		}
+		maps.Copy(p.swept.reached, seen)
+	}
+	asking, stop := context.WithTimeout(context.WithoutCancel(ctx), harnessPendingAsk)
 	defer stop()
-	after, err := p.store.HarnessPendingHeads(listing)
+	after, err := p.store.ListHarnessPending(asking, "")
 	if err != nil {
 		return 0, errors.Join(append(failed, err)...)
 	}
 	stay := map[coord.HarnessPendingID]bool{}
-	for _, h := range after {
+	for _, h := range after.Heads {
 		stay[h.ID] = true
 	}
 	var gone int64
@@ -643,6 +777,11 @@ type harnessPendingSample struct {
 	oldest time.Time // zero where none waits
 	seat   string
 	used   float64
+
+	// unread is how many records do not read, and unreadSeat the first's seat,
+	// or its key where that names none.
+	unread     int
+	unreadSeat string
 }
 
 // harnessPendingSampleFor is how long a sample stands: two sweeps and a drain,
@@ -652,7 +791,7 @@ const harnessPendingSampleFor = 2*maintenance.Interval + harnessPendingSweep
 // harnessPendingWaits reports whether any harness memory waits, and keeps what
 // the listing shows of it for the gauges and the alarm.
 func (e *Engine) harnessPendingWaits(ctx context.Context) (bool, error) {
-	heads, err := e.backends.Fleet.HarnessPendingHeads(ctx)
+	listing, err := e.backends.Fleet.ListHarnessPending(ctx, "")
 	if err != nil {
 		return false, err
 	}
@@ -660,24 +799,26 @@ func (e *Engine) harnessPendingWaits(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	s := sampleOf(heads)
+	s := sampleOf(listing)
 	s.read, s.bytes, s.bound = time.Now(), stored, harnessPendingBound(seatCount(e.Company()))
 	e.harnessWaiting.Store(&s)
-	return len(heads) > 0, nil
+	return len(listing.Heads)+len(listing.Unread) > 0, nil
 }
 
-// sampleOf is what heads show: how many wait, since when the oldest, and the
-// seat using the most of its own bounds.
-func sampleOf(heads []coord.HarnessPendingHead) harnessPendingSample {
-	type set struct{ handle, harness string }
+// sampleOf is what a listing shows: how many wait, since when the oldest, and the
+// seat using the most of its own bounds, and what of it does not read.
+func sampleOf(listing coord.HarnessPendingListing) harnessPendingSample {
 	type held struct{ captures, bytes int }
-	s := harnessPendingSample{waits: len(heads)}
-	sets := map[set]held{}
-	for _, h := range heads {
+	s := harnessPendingSample{waits: len(listing.Heads), unread: len(listing.Unread)}
+	if s.unread > 0 {
+		s.unreadSeat = cmp.Or(listing.Unread[0].ID.Handle, listing.Unread[0].Key)
+	}
+	sets := map[pendingSet]held{}
+	for _, h := range listing.Heads {
 		if s.oldest.IsZero() || h.ID.TakenAt.Before(s.oldest) {
 			s.oldest = h.ID.TakenAt
 		}
-		of := set{h.ID.Handle, h.ID.Harness}
+		of := pendingSet{h.ID.Handle, h.ID.Harness}
 		now := held{sets[of].captures + 1, sets[of].bytes + h.Bytes}
 		sets[of] = now
 		used := max(float64(now.captures)/coord.MaxHarnessPendingCaptures,
@@ -713,37 +854,11 @@ func (e *Engine) harnessPendingReading(now time.Time, out *statelog.Reading) {
 	}
 	out.HarnessMemoryWaits, out.HarnessMemoryBytes, out.HarnessMemoryMaxBytes = s.waits, s.bytes, s.bound
 	out.HarnessMemoryOldest, out.HarnessMemorySeat, out.HarnessMemorySeatUsed = age, s.seat, s.used
+	out.HarnessMemoryUnread, out.HarnessMemoryUnreadSeat = s.unread, s.unreadSeat
 	if e.metrics != nil {
 		e.metrics.Set(metrics.HarnessMemoryWaiting, float64(s.waits), nil)
 		e.metrics.Set(metrics.HarnessMemoryWaitingBytes, float64(s.bytes), nil)
 		e.metrics.Set(metrics.HarnessMemoryWaitingMaxBytes, float64(s.bound), nil)
 		e.metrics.Set(metrics.HarnessMemoryWaitingAge, age.Seconds(), nil)
 	}
-}
-
-// brokerRoom is the embedded broker's room beside what every stream it keeps
-// reserves or holds ([jetstream.Queue.CoordinationRoom]).
-type brokerRoom interface {
-	CoordinationRoom() (int64, bool, error)
-}
-
-// harnessPendingRoom refuses a record that would leave the broker in this
-// process under three quarters of [objectsCoordinationFloor], the rest of which
-// is these records' own ([harnessPendingMost]). A broker elsewhere says no such
-// figure, and its operator sizes it (docs/guides/deployment.md).
-func (e *Engine) harnessPendingRoom(_ context.Context, size int64) error {
-	broker, ok := e.backends.Queue.(brokerRoom)
-	if !ok {
-		return nil
-	}
-	room, holds, err := broker.CoordinationRoom()
-	switch {
-	case err != nil:
-		return fmt.Errorf("the broker's room could not be read: %w", err)
-	case holds && room-size < objectsCoordinationFloor-harnessPendingMost:
-		return fmt.Errorf("the broker has %s left beside its logs and files, and the coordination records "+
-			"keep %s of it", objstore.SizeWords(max(room, 0)),
-			objstore.SizeWords(objectsCoordinationFloor-harnessPendingMost))
-	}
-	return nil
 }

@@ -34,7 +34,9 @@ type harnessLog struct {
 	seats   map[string]error
 	before  func(executordomain.HarnessTurn)
 	outcome statelog.Outcome
-	yielded bool // answers every turn that yields to another as yielding
+	yielded bool                                   // answers every turn that yields to another as yielding
+	landed  *executorkeep.LeftOuts                 // what the turn yielded to left out
+	judge   func(executordomain.HarnessTurn) error // refuses a turn, or nil
 	turns   []executordomain.HarnessTurn
 	ops     []string
 	weights []int
@@ -52,6 +54,14 @@ func (l *harnessLog) ApplyHarnessTurn(_ context.Context, call executordomain.Cal
 	l.turns, l.ops, l.weights = append(l.turns, t), append(l.ops, call.OpID), append(l.weights, len(raw))
 	res := executordomain.HarnessResult{LeftOut: t.LeftOut, Yielded: l.yielded && t.Unless != ""}
 	res.Outcome = l.outcome
+	if res.Yielded && l.landed != nil {
+		res.LeftOut = *l.landed
+	}
+	if l.judge != nil {
+		if err := l.judge(t); err != nil {
+			return res, err
+		}
+	}
 	switch {
 	case l.refuse != nil && len(t.Files) > 0:
 		return res, l.refuse
@@ -68,6 +78,7 @@ type harnessSeals struct {
 	stores map[string]string
 	refuse error
 	lost   error            // answers every store opened
+	silent string           // the path of a store that does not answer
 	now    func() time.Time // mints a store's key, at random where nil
 }
 
@@ -92,6 +103,9 @@ func (s *harnessSeals) PutHarnessStore(_ context.Context, _, _, path string, r i
 func (s *harnessSeals) OpenHarnessStore(_ context.Context, f executordomain.HarnessFile) (io.ReadCloser, error) {
 	if s.lost != nil {
 		return nil, s.lost
+	}
+	if f.Path == s.silent {
+		return nil, errors.New("the object store does not answer")
 	}
 	return io.NopCloser(strings.NewReader("the store at " + f.Path)), nil
 }

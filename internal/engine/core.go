@@ -170,7 +170,8 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 		return err
 	}
 	c.log = sl
-	// Once every log has its reservation: the queue takes what they leave.
+	// THE QUEUE FOR HARNESS MEMORY AFTER EVERY LOG HAS ITS RESERVATION: it takes
+	// what they leave, or is not kept.
 	if err = e.keepHarnessPending(ctx); err != nil {
 		return err
 	}

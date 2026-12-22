@@ -460,6 +460,7 @@ nothing out itself. A final take that found nothing changed goes on the log only
 where an earlier read of its job had named files. What it costs: where the first
 take ran past the horizon and the second was minted afresh, or a node stops
 between the run's record and the log, the earlier row stands beside the later.
+So it does where no node could apply the second and it may not wait either.
 
 ## Amendment: a capture no node applied waits in the coordination store
 
@@ -474,11 +475,16 @@ excludes two of them: the operation makes the second write the first's. The
 order is the instant of filing, never earlier than what already waits, so one
 node's slow clock does not reorder a seat's captures. An entry that cannot be
 ended holds up those behind it, since each was made on what the one before left.
+A record that does not read is not among them: nothing will ever apply it. While
+a fleet mixes builds, a node of one without this queue takes from the seat
+without looking at it, so its newer text may land first and the older then
+merges over it as any late text does.
 
 **Every end is on the log, then on the run's record, then the entry goes**, and
 each step may be made again. A capture never to be applied is an apply of no
 file naming each, under an operation of its own that yields to the take's: had
-the take landed unseen, saying its files were dropped would be false. An entry
+the take landed unseen, saying its files were dropped would be false. A key the
+node lacks is no such end, since another may hold it. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
 would say for good that something waits.
 

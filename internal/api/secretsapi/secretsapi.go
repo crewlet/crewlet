@@ -233,7 +233,7 @@ type Executor interface {
 // to apply it, sealed under the same keyring: a rotation waits it out, as it
 // waits out the executor sessions.
 type Waiting interface {
-	HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPendingHead, error)
+	ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error)
 }
 
 // Access is the access log's half of a keyring rotation: the SSH commands it
@@ -510,13 +510,15 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	var waiting *WaitingCount
 	if s.waiting != nil {
-		heads, err := s.waiting.HarnessPendingHeads(r.Context())
+		listing, err := s.waiting.ListHarnessPending(r.Context(), "")
 		if err != nil {
 			s.fail(w, r, "count the harness memory that waits", err)
 			return
 		}
 		waiting = &WaitingCount{Values: secrets.KeyCounts{}}
-		for _, h := range heads {
+		// A RECORD THAT DOES NOT READ COUNTS UNDER NO KEY: no node opens it
+		// under any, so dropping one loses nothing of it.
+		for _, h := range listing.Heads {
 			for _, key := range h.Keys {
 				waiting.Values[key]++
 			}

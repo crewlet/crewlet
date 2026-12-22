@@ -645,14 +645,20 @@ func (s seatsHeld) Handles(ctx context.Context, fresh statelog.Freshness) ([]str
 	if err != nil || s.waiting == nil {
 		return held, err
 	}
-	heads, err := s.waiting.store.HarnessPendingHeads(ctx)
+	listing, err := s.waiting.store.ListHarnessPending(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("engine: list the seats whose harness memory waits: %w", err)
 	}
-	for _, h := range heads {
-		if !slices.Contains(held, h.ID.Handle) {
-			held = append(held, h.ID.Handle)
+	add := func(handle string) {
+		if handle != "" && !slices.Contains(held, handle) {
+			held = append(held, handle)
 		}
+	}
+	for _, h := range listing.Heads {
+		add(h.ID.Handle)
+	}
+	for _, u := range listing.Unread {
+		add(u.ID.Handle)
 	}
 	return held, nil
 }

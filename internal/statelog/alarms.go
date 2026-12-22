@@ -105,6 +105,12 @@ const (
 	// six turns that each write some.
 	HarnessMemoryAlarmFraction = 0.8
 
+	// HarnessMemoryAlarmAge is how long harness memory may wait before an
+	// operator is told, however little of it there is. A DAY: the sweep has then
+	// tried it some ninety-five times, longer than a restart or an upgrade
+	// takes, and four weeks are left before it is dropped.
+	HarnessMemoryAlarmAge = 24 * time.Hour
+
 	// WALAlarmBytes is a write-ahead log large enough to say a checkpoint is not
 	// happening: a gibibyte, where the driver's 1 000-frame autocheckpoint keeps
 	// it at megabytes. A copy holds it too, for its whole run (store.DB.Copies):
@@ -307,7 +313,7 @@ const (
 
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
-	KindHarnessMemoryNearLimit    Kind = "harness_memory_near_limit"
+	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 
@@ -597,13 +603,16 @@ type Reading struct {
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
 	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
 	// ...Seat is the seat using the most of its own bound and ...SeatUsed how
-	// much of it, 1 being all. As the maintenance duty's holder last read them:
-	// zero on every other node.
+	// much of it, 1 being all. ...Unread is how many of their records do not read
+	// and ...UnreadSeat the seat of the first. As the maintenance duty's holder
+	// last read them: zero on every other node.
 	HarnessMemoryWaits                        int
 	HarnessMemoryBytes, HarnessMemoryMaxBytes int64
 	HarnessMemoryOldest                       time.Duration
 	HarnessMemorySeat                         string
 	HarnessMemorySeatUsed                     float64
+	HarnessMemoryUnread                       int
+	HarnessMemoryUnreadSeat                   string
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
@@ -1804,25 +1813,33 @@ var table = []rule{
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
 	},
 	{
-		// Either bound at four fifths: a seat's own is what one seat with nobody to
-		// apply its memory meets, the company's what many do.
-		kind:  KindHarnessMemoryNearLimit,
+		// A day old, either bound at four fifths (a seat's own is what one seat
+		// whose memory is not applied meets, the company's what many do), or a
+		// record nobody reads, which no drain ends.
+		kind:  KindHarnessMemoryHeldUp,
 		title: "Saved agent memory is waiting",
-		person: "Memory your agents saved has not been stored yet, and there is little room for more. " +
-			"Check that a server holding the company's data is running.",
+		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
+			"server runs the same version.",
 		fires: func(r Reading) (string, bool) {
+			if r.HarnessMemoryUnread > 0 {
+				return fmt.Sprintf("%d record(s) of harness memory waiting to be applied cannot be read, the "+
+					"first of seat %s", r.HarnessMemoryUnread, r.HarnessMemoryUnreadSeat), true
+			}
 			return fmt.Sprintf("%d run(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
 					"company's %s, and seat %s uses %.0f%% of its own bound",
 					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
 					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed),
-				r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
+				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
+					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
 		},
-		remedy: "Past either bound a run's harness memory is dropped and named on the run. Get a data " +
-			"node serving the executor log: `crewlet fleet` shows which are up and how far each has " +
-			"applied. Mid-upgrade, finish it: nothing is applied while a node reads records older " +
-			"than these. The `harness_memory_still_waits` lines name each seat and why. What waits " +
-			"is applied within a quarter of an hour once it can be.",
+		remedy: "The `harness_memory_still_waits` lines name each seat and why. An upgrade left " +
+			"unfinished: finish it, since nothing is applied while a node reads records older than " +
+			"these. A key it is sealed under that is on some nodes only: give every node the same " +
+			"`secrets.keys`. An executor log that refuses writes has an alarm of its own. What waits is " +
+			"applied within a quarter of an hour once it can be; past a bound, or at 29 days, a run's " +
+			"memory is dropped and named on the run. A record that cannot be read goes only with the " +
+			"seat's harness memory: delete it on the seat's Memory page.",
 	},
 	{
 		kind:  KindObjectsBucketRaiseRefused,

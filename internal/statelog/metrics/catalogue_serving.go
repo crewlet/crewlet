@@ -76,7 +76,7 @@ func servingInstruments() []Instrument {
 		// ---- the harness memory that waits ------------------------------
 		{
 			Name: HarnessMemoryWaiting, Kind: KindGauge, Unit: UnitCount,
-			Shows: "How many runs' harness memory waits for a data node to " +
+			Shows: "How many jobs' harness memory waits for a data node to " +
 				"apply it. Only the maintenance duty's holder reports it, as " +
 				"it does the three beside it, each read every quarter of an " +
 				"hour. Above zero for longer than an upgrade takes, no node " +
@@ -86,20 +86,21 @@ func servingInstruments() []Instrument {
 			Name: HarnessMemoryWaitingBytes, Kind: KindGauge, Unit: UnitBytes,
 			Shows: "What the harness memory that waits stores in the " +
 				"coordination store. Read against " +
-				"`crewlet.harness_memory.waiting.max_bytes`: past it a run's " +
-				"new memory is dropped, and `harness_memory_near_limit` fires " +
+				"`crewlet.harness_memory.waiting.max_bytes`: past it a job's " +
+				"new memory is dropped, and `harness_memory_held_up` fires " +
 				"at four fifths, or where one seat is at four fifths of its " +
 				"own bound.",
 		},
 		{
 			Name: HarnessMemoryWaitingMaxBytes, Kind: KindGauge, Unit: UnitBytes,
 			Shows: "The most that may wait: 2.625 MiB an agent seat, never " +
-				"under 64 MiB nor over 256 MiB.",
+				"under 64 MiB nor over 251 MiB.",
 		},
 		{
 			Name: HarnessMemoryWaitingAge, Kind: KindGauge, Unit: UnitSeconds,
 			Shows: "How long the oldest harness memory that waits has " +
-				"waited, zero where none does. At 29 days it is dropped and " +
+				"waited, zero where none does. At a day " +
+				"`harness_memory_held_up` fires; at 29 days it is dropped and " +
 				"its run says so.",
 		},
 		// ---- artifact uploads and the publish pipeline -------------------
