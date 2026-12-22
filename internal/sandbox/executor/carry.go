@@ -556,6 +556,10 @@ func (r *Runner) boxRelease(ctx context.Context, box sandbox.Sandbox, carries ca
 	return releaseIn(ctx, box, r.harness, carries)
 }
 
+// startsFrom is a [Harness] every start of which in a box, a read of its release
+// too, follows shell of its own.
+type startsFrom interface{ startsFrom(paths Paths) string }
+
 // releaseIn is [Runner.boxRelease] of h, whose carrier is carries.
 func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carrier) (release, silent string, err error) {
 	paths := PathsFor(box)

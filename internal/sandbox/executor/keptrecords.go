@@ -33,18 +33,25 @@ func keptRecords(p Paths) []keptRecord {
 		p.GrokConfigOurs(), p.KimiMCPOurs(), p.MuseServersAdded(), p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(), p.HermesInstalledSkills(),
-		// The sessions the box holds, the plugin enabled in its Hermes, the
-		// login a harness keeps in a database of its own ([CredentialDocument]),
-		// where each harness last kept its memory ([Paths.memoryStated]), and which
-		// of it lies in a checkout ([Paths.memoryCheckouts]).
-		p.SessionDigests(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(), p.HermesEnabled(),
+		// The sessions the box holds, the database its last OpenCode run used,
+		// the login a harness keeps in a database of its own
+		// ([CredentialDocument]), where each harness last kept its memory
+		// ([Paths.memoryStated]), and which of it lies in a checkout
+		// ([Paths.memoryCheckouts]).
+		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
+		p.HermesLastWord(), // what a save dropped
 		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts("*"),
+		// The debug logs the clear could not reach ([qwenDebuggedGone]).
+		p.QwenDebugged(),
 	}
-	out := make([]keptRecord, 0, len(files)+2)
+	out := make([]keptRecord, 0, len(files)+4)
 	for _, f := range files {
 		out = append(out, keptRecord{at: f})
 	}
-	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true})
+	// The box's own Hermes home; a link there is the next script's to make
+	// again ([hermesOwnHome]).
+	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true},
+		keptRecord{at: p.OpenCodeData(), dir: true}, keptRecord{at: p.HermesRunHome(), dir: true})
 }
 
 // keptInShape is the shell, run by the clear once its put-backs and mends have
