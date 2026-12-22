@@ -57,6 +57,9 @@ func TestABackupCoversEveryRegisteredLogAndClearsItsAlarm(t *testing.T) {
 	ctx := t.Context()
 	e := mixedNode(t)
 	r := quietRetention(t, e)
+	// A NODE A DAY OLD, whose logs are owed a backup by now.
+	owed := time.Now().UTC().Add(r.cfg.BackupMaxAge() + time.Hour)
+	r.now = func() time.Time { return owed }
 	r.beat(ctx)
 	if !alarmed(r.Report(ctx), statelog.KindBackupAge) {
 		t.Fatal("a node that has never taken a backup raised no backup_age, so this " +

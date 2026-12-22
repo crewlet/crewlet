@@ -416,9 +416,11 @@ type Reading struct {
 	// BackupMaxAge is a deployment that wants no backup policy, not an alarm.
 	// Per DOMAIN ([ReportInputs.BackupMaxAge]). BackupAge is a pointer for
 	// HeadroomFraction's reason: zero is reassuring (verified this second), nil
-	// is "none ever recorded", and the condition says so in words.
+	// is "none ever recorded", and the condition says so in words. LogAge is how
+	// long the log has existed, nil where unknown: what "none" is judged by.
 	BackupAge    *time.Duration
 	BackupMaxAge time.Duration
+	LogAge       *time.Duration
 
 	// TrimBlockedFor is how long the trim has been unable to advance, and
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
@@ -1074,8 +1076,8 @@ type AlarmDomain struct {
 	// empty. One log wherever Term is set: a held trim's entry carries that
 	// log's own instant and count. Otherwise every log measured identically is
 	// carried once, naming them all, and each surface renders what it is given:
-	// a young fleet's missing backup was printed once per log under a headline
-	// that already said it.
+	// a missing backup was printed once per log under a headline that already
+	// said it.
 	Domains []string `json:"domains"`
 
 	// Detail is these logs' measurement, in the operator's units; under
@@ -1308,18 +1310,23 @@ var table = []rule{
 		// One threshold: the newest backup passing backup_max_age (a second clause
 		// on how long the first had held made a 24-hour policy alarm at 48).
 		// Two states, as no backup at all is not an old one: both fire, the detail
-		// says which, and no age is fabricated for the first.
+		// says which, and no age is fabricated for the first. A LOG YOUNGER THAN
+		// THE POLICY is owed none yet: raised at once, every new company opened on
+		// an alarm its schedule clears within the hour, and a real one reads alike.
 		kind:  KindBackupAge,
 		title: "No recent backup",
 		person: "Without a recent verified backup, " +
 			"data logs are not cleaned up and grow until they refuse changes. " +
-			"Take a backup now.",
+			"Take one now, then see why none ran.",
 		fires: func(r Reading) (string, bool) {
 			if r.BackupMaxAge <= 0 {
 				return "", false
 			}
 			// Worded for one log or many: carried once after all their names.
 			if r.BackupAge == nil {
+				if r.LogAge != nil && *r.LogAge <= r.BackupMaxAge {
+					return "", false
+				}
 				return fmt.Sprintf("no verified backup has been "+
 					"recorded, and the policy asks for one every %s",
 					spoken(r.BackupMaxAge)), true
@@ -1330,7 +1337,10 @@ var table = []rule{
 				*r.BackupAge > r.BackupMaxAge
 		},
 		remedy: "Run `crewlet backup` against any node, whatever its roles, " +
-			"and check whatever was meant to run it; under `backup_floor: " +
+			"then find why none ran: a data node backs itself up unless " +
+			"`backup.enabled` is false, and its log says why it did not " +
+			"(`backup_schedule_skipped`, `backup_schedule_failed`), most often a " +
+			"disk without the room. Under `backup_floor: " +
 			"operator`, acknowledge each named log's off-host copy with " +
 			"`crewlet retention ack -stream <its stream> -position <n> " +
 			"-taken-at <t>`, n being the sequence the copy reaches and t the " +
