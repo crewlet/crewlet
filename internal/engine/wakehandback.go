@@ -235,7 +235,7 @@ func (s *runSteers) seenPast(ctx context.Context, handle string, w steer.Wake) (
 	}
 	at, err := statelog.ParsePosition(w.Seen)
 	if err != nil {
-		// A position nothing reads absorbs nothing, as dispatch reads it.
+		//nolint:nilerr // A position nothing reads absorbs nothing, as dispatch reads it.
 		return false, nil
 	}
 	mark, err := s.seen.Mark(ctx, handle, w.Partition, at.Stream)
