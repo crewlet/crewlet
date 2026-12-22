@@ -25,19 +25,20 @@ func inBox(t *testing.T, box sandbox.Sandbox, shell string) {
 // none. It keeps its arguments, its environment and what it was asked, and
 // exits before any answer as an `exit` file says.
 const qwenPointStandIn = `#!/bin/sh
-printf '%s\n' "$*" > DIR/args
-env > DIR/env
-[ ! -f DIR/exit ] || { printf 'a warning\nno such model\n' >&2; exit "$(cat DIR/exit)"; }
+dir=DIR
+printf '%s\n' "$*" > "$dir/args"
+env > "$dir/env"
+[ ! -f "$dir/exit" ] || { printf 'a warning\nno such model\n' >&2; exit "$(cat "$dir/exit")"; }
 say() {
-	[ -f "DIR/$2" ] || return 0
-	said=$(cat "DIR/$2")
+	[ -f "$dir/$2" ] || return 0
+	said=$(cat "$dir/$2")
 	case "$said" in
 	'refused '*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"%s"}}}\n' "$1" "${said#refused }" ;;
 	*) printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$said" ;;
 	esac
 }
 while read -r line; do
-	printf '%s\n' "$line" >> DIR/asked
+	printf '%s\n' "$line" >> "$dir/asked"
 	case "$line" in
 	*'"initialize"'*) say 1 release ;;
 	*'"session/new"'*) echo 'a line that is no message'; say 2 session ;;
