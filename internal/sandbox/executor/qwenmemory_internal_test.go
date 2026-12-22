@@ -544,13 +544,7 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 			var keys []string
 			for _, run := range []struct{ release, note string }{{tc.from, "first.md"}, {tc.to, "second.md"}} {
 				setQwenRelease(t, paths, run.release)
-				cleared, err := r.clearMemory(ctx, box, paths, req, "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err = r.restoreMemory(ctx, box, paths, req, cleared); err != nil {
-					t.Fatal(err)
-				}
+				qwenLaunch(t, r, box, paths, req)
 				realpath, err := filepath.EvalSymlinks(filepath.Join(paths.Home, sandbox.WorkspaceSubdir))
 				if err != nil {
 					t.Fatal(err)
@@ -594,10 +588,15 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 
 // qwenLaunch launches as a run's launch does: where the box's last run kept
 // its notes read and kept ([Runner.lastStated]), the scopes emptied and the
-// seat's memory restored.
+// seat's memory restored. The box's setup is known, as a real launch's is: a
+// first launch lists it, and a later one carries the last one's record on.
 func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest) {
 	t.Helper()
 	ctx := t.Context()
+	req.MemorySetup = sandbox.MemorySetup{Made: true}
+	if raw, err := os.ReadFile(paths.memoryLaunchRecord()); err == nil {
+		req.MemorySetup = sandbox.MemorySetup{From: memoryLaunchDigest(raw)}
+	}
 	stated, err := r.lastStated(ctx, box, paths)
 	if err != nil {
 		t.Fatal(err)
@@ -796,8 +795,11 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 		{name: "unread at the take", launch: qwenRelease(), take: unread, rekeyed: true},
 		{name: "one release read", launch: qwenKeyNewestRead, take: qwenKeyNewestRead},
 	} {
-		if err := os.RemoveAll(paths.memoryStated(QwenCodeName)); err != nil {
-			t.Fatal(err)
+		// Each case launches where no run showed another place, the last's gone.
+		for _, last := range []string{paths.memoryStated(QwenCodeName), filepath.Join(paths.Home, qwenProjects)} {
+			if err := os.RemoveAll(last); err != nil {
+				t.Fatal(err)
+			}
 		}
 		rec := launch(tc.launch)
 		if rec.Release != releaseOf(tc.launch) {
@@ -1017,7 +1019,8 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	takes("a record that does not read", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed,
-		own: executorkeep.LeftOtherKey, qwenProjects + "/-elsewhere": executorkeep.LeftOtherKey})
+		qwenSkillsDir: executorkeep.LeftSetupUnknown, own: executorkeep.LeftOtherKey,
+		qwenProjects + "/-elsewhere": executorkeep.LeftOtherKey})
 }
 
 // A PRE-RELEASE NAMES THE RELEASE IT BUILDS TOWARD, a bare release or a word
