@@ -3,7 +3,6 @@ package memory
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -61,18 +60,6 @@ func (f *Fleet) writePending(key string, p coord.HarnessPending, head string) (p
 // HarnessPendingHeads is the head of every capture that waits.
 func (f *Fleet) HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPendingHead, error) {
 	listing, err := f.ListHarnessPending(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	return listing.Whole()
-}
-
-// SeatHarnessPendingHeads is the head of every capture of one seat's.
-func (f *Fleet) SeatHarnessPendingHeads(ctx context.Context, handle string) ([]coord.HarnessPendingHead, error) {
-	if handle == "" {
-		return nil, errors.New("coord/memory: a seat's waiting harness memory needs its handle")
-	}
-	listing, err := f.ListHarnessPending(ctx, handle)
 	if err != nil {
 		return nil, err
 	}

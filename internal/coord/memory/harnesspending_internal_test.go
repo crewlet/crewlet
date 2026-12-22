@@ -43,9 +43,6 @@ func TestTheTwinNamesAWaitingCaptureItCannotRead(t *testing.T) {
 	if heads, err := f.HarnessPendingHeads(t.Context()); err == nil {
 		t.Errorf("every head = %d heads, want an error", len(heads))
 	}
-	if heads, err := f.SeatHarnessPendingHeads(t.Context(), whole.ID.Handle); err == nil {
-		t.Errorf("the seat's heads = %d heads, want an error", len(heads))
-	}
 	unread := coord.UnreadHarnessPending{Key: key, Version: held.version}
 	if removed, err := f.PurgeUnreadHarnessPending(t.Context(), unread); err != nil || !removed {
 		t.Errorf("removing the unread record as listed = (%t, %v), want it gone", removed, err)

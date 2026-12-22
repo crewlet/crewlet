@@ -219,13 +219,6 @@ var harnessPendingCases = []fleetCase{{
 		if got := pendingOps(all); err != nil || got != want+" ada2/codex/op-1" {
 			h.t.Errorf("every capture lists as %q (%v), want %q", got, err, want+" ada2/codex/op-1")
 		}
-		one, err := h.f.SeatHarnessPendingHeads(h.ctx, "ada")
-		if got := pendingOps(one); err != nil || got != want {
-			h.t.Errorf("one seat's list as %q (%v), want %q", got, err, want)
-		}
-		if _, err := h.f.SeatHarnessPendingHeads(h.ctx, ""); err == nil {
-			h.t.Error("no seat's captures listed, want a refusal: an empty handle is a caller's mistake")
-		}
 		for handle, want := range map[string]string{"": want + " ada2/codex/op-1", "ada": want, "bo": ""} {
 			listing, err := h.f.ListHarnessPending(h.ctx, handle)
 			if got := pendingOps(listing.Heads); err != nil || got != want || len(listing.Unread) != 0 {
@@ -403,7 +396,7 @@ var harnessPendingCases = []fleetCase{{
 		if got := h.waiting(p.ID); !samePending(got, p) {
 			h.t.Error("the widest record does not read back as it was filed")
 		}
-		if heads, err := h.f.SeatHarnessPendingHeads(h.ctx, p.ID.Handle); err != nil || len(heads) != 1 ||
+		if heads, err := h.f.HarnessPendingHeads(h.ctx); err != nil || len(heads) != 1 ||
 			len(heads[0].Databases) != coord.MaxHarnessPendingDatabases {
 			h.t.Errorf("the widest head lists as %d heads (%v), want one of %d databases", len(heads), err,
 				coord.MaxHarnessPendingDatabases)

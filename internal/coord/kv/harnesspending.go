@@ -149,18 +149,6 @@ func (f *FleetStore) HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPe
 	return listing.Whole()
 }
 
-// SeatHarnessPendingHeads is the head of every capture of one seat's.
-func (f *FleetStore) SeatHarnessPendingHeads(ctx context.Context, handle string) ([]coord.HarnessPendingHead, error) {
-	if handle == "" {
-		return nil, errors.New("coord/kv: a seat's waiting harness memory needs its handle")
-	}
-	listing, err := f.ListHarnessPending(ctx, handle)
-	if err != nil {
-		return nil, err
-	}
-	return listing.Whole()
-}
-
 // ListHarnessPending lists what waits, of one seat's or of every one's: a
 // certified pass of headers alone ([listHeadersUnder]).
 func (f *FleetStore) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {

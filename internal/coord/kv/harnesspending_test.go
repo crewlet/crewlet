@@ -74,9 +74,6 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 			if keys, err := coord.HarnessPendingObjects(t.Context(), f); err == nil {
 				t.Errorf("the collector's read answered %v, want an error", keys)
 			}
-			if heads, err := f.SeatHarnessPendingHeads(t.Context(), "ada"); err == nil {
-				t.Errorf("the seat's listing answered %+v, want an error", heads)
-			}
 			if removed, err := f.PurgeUnreadHarnessPending(t.Context(), unread); err != nil || !removed {
 				t.Errorf("removing the unread record as listed = (%t, %v), want it gone", removed, err)
 			}
@@ -99,10 +96,10 @@ func TestWaitingCapturesListAcrossALeafsLinkWithoutTheirBodies(t *testing.T) {
 		t.Fatalf("file the widest capture = (%v, %v), want filed", created, err)
 	}
 	before := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
-	heads, err := leaf.SeatHarnessPendingHeads(t.Context(), p.ID.Handle)
+	listing, err := leaf.ListHarnessPending(t.Context(), p.ID.Handle)
 	carried := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried - before
-	if err != nil || len(heads) != 1 || heads[0].Bytes != len(p.Body) {
-		t.Fatalf("list what waits across the link = (%d heads, %v), want the one filed", len(heads), err)
+	if err != nil || len(listing.Heads) != 1 || listing.Heads[0].Bytes != len(p.Body) {
+		t.Fatalf("list what waits across the link = (%d heads, %v), want the one filed", len(listing.Heads), err)
 	}
 	if carried >= 2*coord.MaxHarnessPendingHeadBytes {
 		t.Errorf("listing one head carried %d bytes to the leaf: a body crossed", carried)

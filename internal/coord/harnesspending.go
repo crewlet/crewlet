@@ -51,9 +51,6 @@ type HarnessPendings interface {
 	// missing or does not read FAILS the call, never left out: the collector
 	// would delete the objects it names. One listed may be gone by its fetch.
 	HarnessPendingHeads(ctx context.Context) ([]HarnessPendingHead, error)
-	// SeatHarnessPendingHeads is [HarnessPendings.HarnessPendingHeads] of one
-	// seat, across its harnesses.
-	SeatHarnessPendingHeads(ctx context.Context, handle string) ([]HarnessPendingHead, error)
 	// ListHarnessPending is what waits of one seat's, or of every seat's where
 	// handle is empty, with the records it could not read beside the heads it
 	// could: for a reader that works the rest past one of them. An error is a
