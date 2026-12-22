@@ -1253,7 +1253,8 @@ func TestTwoBreakersOfOneDeadLockNeverBothHoldIt(t *testing.T) {
 			t.Parallel()
 			r := newLockRig(t, "a-killed-hold")
 			if killedClaimer {
-				putAt(t, r.k+".lock.a-killed-hold", fmt.Sprintf("a-killed-breaker %d", time.Now().Add(-time.Hour).Unix()))
+				putAt(t, r.k+".lock.a-killed-hold", "a-killed-breaker")
+				aged(t, r.k+".lock.a-killed-hold", time.Hour)
 			}
 			claimed, gaveUp, aIn, bWaits := r.fifo("claimed"), r.fifo("gave-up"), r.fifo("a-in"), r.fifo("b-waits")
 			releaseA, releaseB := r.fifo("release-a"), r.fifo("release-b")
@@ -1496,24 +1497,34 @@ func TestAStalledHoldersReleaseNeverRemovesItsBreakersLock(t *testing.T) {
 }
 
 // A KILLED BREAKER'S CLAIM IS PASSED ONCE IT STOOD: a dead lock whose break a
-// claim names, that claim dated [heldLockBreak] tenths of a second ago (its
+// claim names, that claim made [heldLockBreak] tenths of a second ago (its
 // claimer killed claiming), is broken past it, and the claims go with the
 // take; one a claimer just made is a live breaker's, so the hold waits on and
-// gives up. A claim left empty is passed when found so a second time, a break
-// apart. The date is the claim's own: no stat here reads any time.
+// gives up. Its age is the file system's, whatever the box's own clock says. A
+// claim left empty, or one no stat here reads the time of, is passed when found
+// so a second time, a break apart.
 //
-// Mutations, each red: pass every claim; pass none; date a claim by stat;
-// pass an empty claim at once; never pass one.
+// Mutations, each red: pass every claim; pass none; read now off `date`; pass
+// an empty claim at once; never pass one.
 func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 	t.Parallel()
+	// JUST MADE IS A MINUTE AND A HALF AHEAD, so a row that runs slowly never makes
+	// it an old one.
+	const justMade = -90 * time.Second
+	outs := clocks(t)
 	for _, c := range []struct {
 		name  string
-		age   time.Duration // the claim's; -1: left empty
-		polls int           // where held; 0: it gives up
+		age   time.Duration
+		claim string // what the claim holds
+		out   string // which way the box's clock is out ([clocks]), "unread" for no stat, "" for neither
+		polls int    // where held; 0: it gives up
 	}{
-		{"a claim just made", 0, 0},
-		{"a claim that stood", time.Hour, heldLockBreak},
-		{"a claim left empty", -1, 2 * heldLockBreak},
+		{"a claim just made", justMade, "a-breaker", "", 0},
+		{"a claim just made, the clock ahead", justMade, "a-breaker", "ahead", 0},
+		{"a claim that stood", time.Minute, "a-killed-breaker", "", heldLockBreak},
+		{"a claim that stood, the clock behind", time.Minute, "a-killed-breaker", "behind", heldLockBreak},
+		{"a claim left empty", 0, "", "", 2 * heldLockBreak},
+		{"a claim whose time is not read", time.Minute, "a-killed-breaker", "unread", 2 * heldLockBreak},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1521,15 +1532,14 @@ func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 			s := newSharedBoxes(t, 1, person)
 			lock := s.target + heldShared + ".lock"
 			putAt(t, lock, "a-killed-hold")
-			claim := ""
-			if c.age >= 0 {
-				// DATED AS THE ROW RUNS, never as the table is built: a parallel
-				// row may start long after.
-				claim = fmt.Sprintf("a-killed-breaker %d", time.Now().Add(-c.age).Unix())
-			}
-			putAt(t, lock+".a-killed-hold", claim)
+			putAt(t, lock+".a-killed-hold", c.claim)
+			aged(t, lock+".a-killed-hold", c.age)
 			bin, calls := countingSleep(t, lock, false)
-			writeHostProgram(t, bin+"/stat", []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			if c.out == "unread" {
+				writeHostProgram(t, bin+"/stat", []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			} else if c.out != "" {
+				bin += ":" + outs[c.out]
+			}
 			res, err := s.boxes[0].Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+
 				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(), s.paths[0].Box), sandbox.ExecOptions{})
 			if err == nil && res.ExitCode != 0 {

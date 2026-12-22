@@ -98,11 +98,11 @@ func sharedStands(target string) string {
 // ([heldShared]), made holding the take's token ([heldPut]) and released as
 // its subshell ends while it still holds that token. A lock whose content X
 // (one empty, unread or no name: "-") stood [heldLockBreak] polls is broken by
-// one waiter alone: it claims the break by making "$k.lock.X", holding "<token>
-// <date>" (past a claim C dated as long ago, its claimer killed, "$CLAIM.C":
-// each name new) and renames its token over the lock while it still holds X,
-// so the lock is never absent and a stale breaker finds X gone. A claim no
-// date reads is passed when seen so twice, a break apart. A take whose token
+// one waiter alone: it claims the break by making "$k.lock.X", holding its token
+// (past a claim holding C, made as long ago, its claimer killed, "$CLAIM.C": each
+// name new), and renames its token over the lock while it still holds X, so the
+// lock is never absent and a stale breaker finds X gone. A claim whose age is not
+// read ([heldLockAge]) is passed when seen so twice, a break apart. A take whose token
 // is not written (a full disk) fails at once where no lock stands, naming the
 // write, as one not had in [heldLockGiveUp] polls does, saying failed.
 func heldLock(failed string) string {
@@ -122,12 +122,18 @@ func heldLock(failed string) string {
 
 // heldLockNow is [heldLock] for a look that waits on nobody: it exits, saying
 // nothing, where the lock stands taken or can't be written, but breaks one as
-// old as a lease ([heldLapseSeconds]) beside its own token file, written now
-// ([heldReapBy]): that one's holder was killed.
+// old as a lease ([heldLapseSeconds], [heldLockAge]), whose holder was killed.
 func heldLockNow() string {
-	return heldLockFrom(fmt.Sprintf(`hlc=%d hlb=0 hls=; if [ -e "$k.lock" ]; then { : > "$k.lockn.$hln"; } 2> /dev/null; %s; hrw=$hra; %s; `+
-		`%s; if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d; fi; fi`,
-		heldLockGiveUp, heldTime(`"$k.lockn.$hln"`), heldTime(`"$k.lock"`), heldAge, heldLapseSeconds, heldLockBreak), "exit 0", "exit 0")
+	return heldLockFrom(fmt.Sprintf(`hlc=%d hlb=0 hls=; if [ -e "$k.lock" ]; then %s; `+
+		`if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d; fi; fi`,
+		heldLockGiveUp, heldLockAge(`"$k.lock"`), heldLapseSeconds, heldLockBreak), "exit 0", "exit 0")
+}
+
+// heldLockAge is the shell setting hrg to the age of the lock or a claim of it, at
+// the shell word at, beside the take's own token file, written now ([heldReapBy]);
+// hra is "" where no time of it was read.
+func heldLockAge(at string) string {
+	return `{ : > "$k.lockn.$hln"; } 2> /dev/null; ` + heldTime(`"$k.lockn.$hln"`) + `; hrw=$hra; ` + heldTime(at) + `; ` + heldAge
 }
 
 // heldLockFrom is [heldLock] beginning with its counts as start sets them, and
@@ -139,18 +145,17 @@ func heldLockFrom(start, unwritten, taken string) string {
 		`[ -z "$hlu" ] || [ -e "$k.lock" ] || %[4]s; `+
 		`hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hlr=:$hlr; if [ "$hlr" != "$hls" ]; then hls=$hlr hlb=0; `+
 		`elif [ "$hlb" -ge %[1]d ]; then hlr=${hls#:}; case $hlr in ''|*[!0-9A-Za-z_-]*) hlr=-;; esac; hlw=$k.lock.$hlr hlt=; while :; do `+
-		`if hlput "$hlw" "$hln $(date +%%s)"; then hlt=$hlw; break; fi; `+
-		`hlq=$(cat "$hlw" 2> /dev/null) || hlq=; hlv=${hlq%%%% *} hra=${hlq#* }; [ "$hlv" != "$hlq" ] || hra=; `+
+		`if hlput "$hlw" "$hln"; then hlt=$hlw; break; fi; hlv=$(cat "$hlw" 2> /dev/null) || hlv=; %[5]s; `+
 		`case $hlv in ''|*[!0-9A-Za-z_-]*) hra=;; esac; case $hra in ''|*[!0-9]*) `+
 		`case "|$hle|" in *"|$hlw|"*) hlw=$hlw.-; continue;; esac; hle="$hle|$hlw"; break;; esac; `+
-		`hrw=$(date +%%s); %[5]s; [ "$hrg" -ge %[6]d ] || break; hlw=$hlw.$hlv; done; `+
+		`[ "$hrg" -ge %[6]d ] || break; hlw=$hlw.$hlv; done; `+
 		`if [ -n "$hlt" ]; then hlz=$(cat "$k.lock" 2> /dev/null) || hlz=; [ -f "$k.lock" ] && [ ":$hlz" = "$hls" ] && `+
 		`printf '%%s' "$hln" > "$k.lockn.$hln" && mv -f "$k.lockn.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.lockn.$hln"; fi; `+
 		`hls= hlb=0; continue; fi; `+
 		`[ "$hlc" -lt %[2]d ] || %[8]s; `+
 		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?* "$k.lockn".?*; `+
 		`trap '[ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"' EXIT; trap 'exit 1' HUP INT TERM`,
-		heldLockBreak, heldLockGiveUp, heldLockPoll, unwritten, heldAge, heldLockBreak/10, start, taken)
+		heldLockBreak, heldLockGiveUp, heldLockPoll, unwritten, heldLockAge(`"$hlw"`), heldLockBreak/10, start, taken)
 }
 
 // heldPut is the shell function `hlput FILE TEXT` making FILE, the lock or a
