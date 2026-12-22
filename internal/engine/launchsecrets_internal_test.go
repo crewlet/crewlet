@@ -50,7 +50,7 @@ roles:
 		".ssh/id_ed25519": "${DEPLOY_KEY}",
 		"setup.sh":        "git config user.name the-seats-own-script-line",
 	}}}
-	run := e.runEnvironment(t.Context(), nil, seat, &org.RoleSandbox{Env: map[string]string{
+	run := launchEnvironment(t.Context(), e, nil, seat, &org.RoleSandbox{Env: map[string]string{
 		"HTTPS_PROXY": "http://agent:${PROXY_PASS}@proxy.example.com",
 		"NPM_TOKEN":   "npm-token-written-in-the-document",
 		"NODE_ENV":    "production-settings",
@@ -60,7 +60,7 @@ roles:
 		t.Fatalf("the executor chain: %v", err)
 	}
 	agent := member.Provider.(*harness.Provider)
-	executor := newExecutorRun(agent, run)
+	executor := newExecutorEnv(agent, run)
 	secrets := launchSecrets(agent, run, executor.env)
 
 	for class, want := range map[string]string{

@@ -108,7 +108,7 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 
 				req := continuingBase("t3", frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's")))
 				req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
-				req.Setup = []SetupStep{{Name: "every-box", Commands: []string{step}}}
+				req.Given = gives(Given{Setup: []SetupStep{{Name: "every-box", Commands: []string{step}}}})
 				if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 					t.Fatalf("launching t3: %v", err)
 				}

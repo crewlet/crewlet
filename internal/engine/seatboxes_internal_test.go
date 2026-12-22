@@ -131,7 +131,7 @@ roles:
 				handle, got, want[handle])
 		}
 		var given []string
-		for _, step := range e.runEnvironment(t.Context(), c, seat, seatSandbox(c, handle),
+		for _, step := range launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, handle),
 			manager.DefaultSetup(), nil).setup {
 			given = append(given, step.Name)
 		}

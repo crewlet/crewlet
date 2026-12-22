@@ -520,7 +520,6 @@ type SpecInput struct {
 	// pointer as PauseTTL is).
 	MaxTurns *int
 
-	Env             map[string]string
 	CredentialFiles map[string]string
 	CredentialRules map[string]harnessprofile.FileRule
 }
@@ -548,7 +547,6 @@ func (m *Manager) BuildSpec(in SpecInput) Spec {
 		Harness:         in.Harness,
 		PauseTTLSec:     m.pauseTTL.Seconds(),
 		MaxTurns:        m.maxTurns,
-		Env:             maps.Clone(in.Env),
 		CredentialFiles: maps.Clone(in.CredentialFiles),
 		CredentialRules: maps.Clone(in.CredentialRules),
 	}

@@ -409,13 +409,13 @@ type runEnv struct {
 
 	// defaults is the integrations' box settings no layer above sets, each
 	// resolved: laid beneath the entry's env too, and never judged as a
-	// sign-in ([newExecutorRun]).
+	// sign-in ([newExecutorEnv]).
 	defaults map[string]string
 
 	// credentials is the seat's own integration credentials the engine sets
 	// in its box ([seataccess.BoxSet.Credentials]), each resolved: laid over
 	// every other layer, never judged as a sign-in, and never under a name
-	// the harness signs in by ([newExecutorRun]).
+	// the harness signs in by ([newExecutorEnv]).
 	credentials map[string]string
 
 	// homePaths is each variable naming one of the integrations' box files
@@ -427,7 +427,7 @@ type runEnv struct {
 	// seat's own vendor credentials ([config.Company.SeatCredentialVariables]),
 	// doctl's DIGITALOCEAN_ACCESS_TOKEN set to the seat's sealed token: in the
 	// box like the rest of env, and never judged as a sign-in
-	// ([newExecutorRun]).
+	// ([newExecutorEnv]).
 	tools []string
 
 	// setup is the provider-wide steps then the seat's own, every file's
@@ -437,7 +437,7 @@ type runEnv struct {
 	// secrets is what of env and setup sits in a credential position by
 	// where it came from: every value a reference resolved to — the
 	// engine's own identity facts aside — and every setup file whose body
-	// was one reference whole ([sandbox.LaunchRequest.Secrets],
+	// was one reference whole ([sandbox.Given.Secrets],
 	// [launchSecrets]).
 	secrets []string
 
@@ -522,17 +522,15 @@ func resolvedValues(resolver *config.Resolver, merged map[string]declaredLayer) 
 // precedence is [declaredEnv]'s, resolved here. Gitlet access (ADR-0093) joins
 // the LAUNCH's environment once the store names the job.
 //
-// RESOLVED EXACTLY ONCE, here: Tier B keeps references verbatim, and resolving
-// at load too would mangle a secret containing a literal ${...}. An unresolved
-// reference is a gap unless `optional_keys` lists it (toolcredentials.go); an
+// RESOLVED EXACTLY ONCE, here, over values ([Engine.launchValues]): Tier B keeps
+// references verbatim, and resolving at load too would mangle a literal ${...} in a
+// secret. An unresolved reference is a gap unless `optional_keys` lists it; an
 // identity fact is left out and SAID. NEW MAPS, never the steps' own.
 func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
-	settings *org.RoleSandbox, defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault) runEnv {
+	settings *org.RoleSandbox, defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault,
+	values launchValues) runEnv {
 
-	// THE SEAT'S OWN RESOLUTION, so what it is issued at use is answered
-	// here and nowhere else, good for [runTokenLife]: a run's environment is
-	// fixed when its box starts. See issued.go.
-	resolver, token := e.seatResolver(ctx, c, seat, runTokenLife)
+	resolver, mint := values.env, values.mint
 	setup := boxSetup(defaults, settings)
 
 	// THE LAYERS, each value with what declared it, and the integrations'
@@ -545,10 +543,6 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		}
 	}
 
-	var mint *seatMint
-	if c != nil {
-		mint = &seatMint{kinds: e.mintedFor(c, seat.Handle()), token: token}
-	}
 	gap := refGap{env: resolver, mint: mint}
 	facts := refGap{env: resolver, mint: mint}
 	var mine map[string]string
@@ -2654,67 +2648,12 @@ func sandboxMCP(
 			scoped = append(scoped, name)
 			continue
 		}
-		if !server.IsEnabled() {
-			// OUT OF THE SCOPE TOO, unlike an unknown name: the renderer
-			// would report one the company declares no server under, and
-			// this one is declared and turned off. Not resolved either,
-			// since a value it would need is nobody's concern while off.
-			log.Info("sandbox_mcp_server_off", "seat", seat.Handle(), "server", name,
-				"detail", "the executor is not given this server: the company has "+
-					"turned it off, and an executor launched once it is turned back on "+
-					"is given it")
-			continue
-		}
-		if limit := seat.LimitOn(name); limit.Off {
-			// OUT OF THE SCOPE, as one turned off on its entry is: a limit
-			// on the way down to this seat turns it off, and keeps the
-			// listing for the day it is lifted.
-			log.Info("sandbox_mcp_server_limited", "seat", seat.Handle(), "server", name,
-				"detail", "the executor is not given this server: a limit turns it off for "+
-					"this seat (mcp_limits on the seat or a unit above it), and an executor "+
-					"launched once the limit is lifted is given it")
-			continue
-		}
-		if _, signed := server.SignedBinding(); signed {
-			// OUT OF THE SCOPE: the engine signs each request to it with the
-			// seat's session, which never enters the box. The box's own CLI
-			// reaches the vendor through its credentials file instead.
-			log.Info("sandbox_mcp_server_signed", "seat", seat.Handle(), "server", name,
-				"detail", "the executor is not given this server: the engine signs each request "+
-					"to it with the seat's own session, which never enters the box")
-			continue
-		}
-		if !server.Grants(seat) {
-			// OUT OF THE SCOPE, as one turned off is: declared, and not
-			// this seat's. Admission refuses the listing, so only a stored
-			// revision reaches here.
-			log.Warn("sandbox_mcp_server_not_granted", "seat", seat.Handle(), "server", name,
-				"detail", "the executor is not given this server: it is not granted to "+
-					"this seat (mcp_servers[].access, or the integration lane for a server "+
-					"reading each agent's own credential)")
-			continue
-		}
-		if !server.Tools.AllowsEveryTool() || len(seat.LimitOn(name).Tools) > 0 {
-			// OUT OF THE SCOPE, as one not granted is: a box reaches a
-			// server whole, so a level that holds a tool back, on the
-			// server's entry or in a limit on the way down to this seat,
-			// could not hold there. Admission refuses the listing, so only
-			// a stored revision reaches here.
-			log.Warn("sandbox_mcp_server_levelled", "seat", seat.Handle(), "server", name,
-				"detail", "the executor is not given this server in its box: some of its "+
-					"tools are held back from this agent (mcp_servers[].tools, or mcp_limits on "+
-					"the seat or a unit above it), and a box reaches a server whole; the seat "+
-					"reaches its tools over the bridge, each at its level")
-			continue
-		}
-		if server.OAuth != nil {
-			// A BOX CANNOT RENEW A SIGN-IN: it is handed a server's values
-			// once, at its launch, and admission refuses the listing; one a
-			// stored revision still carries reaches the server through the
-			// bridge instead.
-			log.Warn("sandbox_mcp_server_refused", "seat", seat.Handle(), "server", name,
-				"detail", "the executor is not given this server: it is signed in to with "+
-					"OAuth, and the box reaches its tools through the bridge")
+		if held := boxHolds(server, seat); held != nil {
+			// OUT OF THE SCOPE TOO, unlike an unknown name: the renderer would
+			// report one the company declares no server under, and this one is
+			// declared and not the box's. Not resolved either.
+			log.Log(context.Background(), held.level, held.event, "seat", seat.Handle(), "server", name,
+				"detail", held.detail)
 			continue
 		}
 		values, missing := resolveServer(server, seat.Handle(), "", seat.MCPEnv[name], env, mint)
@@ -2754,26 +2693,75 @@ func sandboxMCP(
 	return sandbox.RenderMCP(servers, scoped), withheld
 }
 
+// serverHeld is why a box is not given a server its seat scopes, as the log
+// says it.
+type serverHeld struct {
+	level         slog.Level
+	event, detail string
+}
+
+// boxHolds is why server, which seat scopes, is kept from its box whatever its
+// values resolve to, or nil where the box may have it.
+func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
+	limit := seat.LimitOn(server.Name)
+	if !server.IsEnabled() {
+		return &serverHeld{slog.LevelInfo, "sandbox_mcp_server_off",
+			"the executor is not given this server: the company has turned it off, and an executor " +
+				"launched once it is turned back on is given it"}
+	}
+	if limit.Off {
+		// A limit on the way down to this seat keeps the listing for the day
+		// it is lifted.
+		return &serverHeld{slog.LevelInfo, "sandbox_mcp_server_limited",
+			"the executor is not given this server: a limit turns it off for this seat (mcp_limits on " +
+				"the seat or a unit above it), and an executor launched once the limit is lifted is given it"}
+	}
+	if _, signed := server.SignedBinding(); signed {
+		// The box's own CLI reaches the vendor through its credentials file
+		// instead.
+		return &serverHeld{slog.LevelInfo, "sandbox_mcp_server_signed",
+			"the executor is not given this server: the engine signs each request to it with the seat's " +
+				"own session, which never enters the box"}
+	}
+	if !server.Grants(seat) {
+		// Admission refuses the listing, so only a stored revision reaches here.
+		return &serverHeld{slog.LevelWarn, "sandbox_mcp_server_not_granted",
+			"the executor is not given this server: it is not granted to this seat " +
+				"(mcp_servers[].access, or the integration lane for a server reading each agent's own credential)"}
+	}
+	if !server.Tools.AllowsEveryTool() || len(limit.Tools) > 0 {
+		// A box reaches a server whole, so a level that holds a tool back, on
+		// the server's entry or in a limit on the way down to this seat, could
+		// not hold there. Only a stored revision, as above.
+		return &serverHeld{slog.LevelWarn, "sandbox_mcp_server_levelled",
+			"the executor is not given this server in its box: some of its tools are held back from this " +
+				"agent (mcp_servers[].tools, or mcp_limits on the seat or a unit above it), and a box " +
+				"reaches a server whole; the seat reaches its tools over the bridge, each at its level"}
+	}
+	if server.OAuth != nil {
+		// A BOX CANNOT RENEW A SIGN-IN: it is handed a server's values once, at
+		// its launch. Only a stored revision, as above.
+		return &serverHeld{slog.LevelWarn, "sandbox_mcp_server_refused",
+			"the executor is not given this server: it is signed in to with OAuth, and the box reaches " +
+				"its tools through the bridge"}
+	}
+	return nil
+}
+
 // boxServers is the scoped MCP surface one executor's box is given
-// ([sandboxMCP]), with every server withheld for its seat credentials judged
-// against the integrations minting them and said, at the level its story
-// earns — the seat's own child's ([Engine.withheldForCredentials]): waiting
-// for provisioning is info, and the rest a warning, since the run goes ahead
-// without the server either way.
+// ([sandboxMCP]), over the same values as the run's own environment
+// ([Engine.launchValues]). Every server withheld for its credentials is said,
+// at the level its story earns, as the seat's own child's is
+// ([Engine.withheldForCredentials]): waiting for provisioning is info, and the
+// rest a warning, since the run goes ahead without the server either way.
 //
-// WHAT STARTS IT DIFFERS from a seat's own child, and the sentence says so:
-// nothing restarts a box's servers, so a server withheld from this run is
-// offered to the first launch after what it waits for arrives
-// ([credentialMissing.arrival]): the seal reaching this node, or the step an
-// issuer waits on, such as the agent's GitHub App being installed.
+// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
+// says so: a server withheld from this run is offered to the first launch after
+// what it waits for arrives ([credentialMissing.arrival]).
 func (e *Engine) boxServers(
-	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox,
+	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
 ) map[string]sandbox.MCPServer {
-	// THE SAME TOKEN LIFE AS THE RUN'S OWN ENVIRONMENT: a server rendered
-	// into the box is started there once, with whatever it is handed now.
-	env, token := e.seatResolver(ctx, c, seat, runTokenLife)
-	servers, withheld := sandboxMCP(env, c, seat, settings,
-		&seatMint{kinds: e.mintedFor(c, seat.Handle()), token: token})
+	servers, withheld := sandboxMCP(values.env, c, seat, settings, values.mint)
 	// A SERVER A TOOL OF WHICH CHANGED is not the box's either (ADR-0078):
 	// the run's facts at launch, not the configuration's, so outside
 	// sandboxMCP, which decides from the revision alone.
@@ -4323,8 +4311,9 @@ func (e *Engine) SeatHeldBySandbox(handle string) bool {
 	return held
 }
 
-// executorRun is what one coding box is handed to reach a model: the model, the
-// credential files the backend seeds, and the whole run environment.
+// executorRun is what one coding box is handed to reach a model beside its
+// environment ([executorEnv]): the model and the credential files the backend
+// seeds.
 //
 // THREE things reach the box, differently on purpose: the MODEL, as the entry's
 // runs on this host name it; the ENTRY'S ENVIRONMENT (its env and sign-in),
@@ -4340,17 +4329,54 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
-	env       map[string]string
 
 	// logins is, by its path under the box's home, each login file the box is
 	// seeded with: its engine-host source and the rule it is seeded and written
 	// back by, kept together so neither is ever handed without the other
 	// ([executorRun.files], [executorRun.fileRules]).
 	logins map[string]boxLogin
+}
+
+// newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
+// member the launch picked ([agentLauncher.member]): what the entry alone
+// decides, which no wait of the launch changes.
+//
+// THE PICKED MEMBER, never a second resolution of the chain: the runner IS
+// that member's harness, so a launch that fell back past the head gets the
+// fallback's model, env and login.
+func newExecutorRun(agent *harness.Provider) executorRun {
+	// THE MODEL IS HANDED IN THE HARNESS'S OWN GRAMMAR (OpenCode's
+	// `<provider>/<model>`, Claude Code's alias), as every other phase's run on
+	// the entry gets it. No provider of the engine's declaring: a declared one
+	// would shadow the vendor or base URL the entry's own calls reach.
+	profile := agent.Profile()
+	run := executorRun{
+		model:     agent.ModelArgument(),
+		effort:    agent.Effort(),
+		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
+		workflows: agent.Workflows(),
+	}
+	rules := agent.SandboxCredentialRules()
+	for rel, source := range agent.SandboxCredentials() {
+		run.addLogin(rel, source, rules[rel])
+	}
+	// A LOGIN THE HARNESS KEEPS IN ITS OWN DATABASE travels as the document its
+	// export printed, mapped where the runner imports it from — the runner's
+	// path, not the profile's, because the runner is what reads it
+	// ([executor.Paths.CredentialDocument]).
+	if doc := agent.SandboxCredentialDocument(); doc != "" {
+		run.addLogin(executor.CredentialDocument, doc, agent.SandboxCredentialDocumentRule())
+	}
+	return run
+}
+
+// executorEnv is the environment of a box run on one entry, over the seat's.
+type executorEnv struct {
+	env map[string]string
 
 	// homePaths is the variables naming the integrations' box files, each to
 	// its path under the box's home, which the launch joins onto the box's
-	// own beneath env ([sandbox.LaunchRequest.HomePaths]). Never a sign-in.
+	// own beneath env ([sandbox.Given.HomePaths]). Never a sign-in.
 	homePaths map[string]string
 
 	// withheld is the seat's integration credentials kept out of env because
@@ -4358,20 +4384,10 @@ type executorRun struct {
 	withheld []string
 }
 
-// newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
-// member the launch picked ([agentLauncher.member]), over seat, the environment
-// the seat's config assembled ([Engine.runEnvironment]), with the integrations'
-// box settings beneath everything and their credentials over it.
-//
-// THE PICKED MEMBER, never a second resolution of the chain: the runner IS
-// that member's harness, so a launch that fell back past the head gets the
-// fallback's model, env and login.
-func newExecutorRun(agent *harness.Provider, seat runEnv) executorRun {
-	// THE MODEL IS HANDED IN THE HARNESS'S OWN GRAMMAR (OpenCode's
-	// `<provider>/<model>`, Claude Code's alias), as every other phase's run on
-	// the entry gets it. No provider of the engine's declaring: a declared one
-	// would shadow the vendor or base URL the entry's own calls reach.
-	//
+// newExecutorEnv is the [executorEnv] of a box run on agent over seat, the
+// environment the seat's config assembled ([Engine.runEnvironment]), with the
+// integrations' box settings beneath everything and their credentials over it.
+func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 	// THE SEAT'S OWN VENDOR CREDENTIALS IN ITS BOX ARE A TOOL'S, NEVER A
 	// SIGN-IN ([config.Company.SeatCredentialVariables]): they win a name over the
 	// entry's but never decide its env or sign-in names, since a tool token
@@ -4388,34 +4404,17 @@ func newExecutorRun(agent *harness.Provider, seat runEnv) executorRun {
 	// sign-in too, and withheld under a name the harness signs in by, where
 	// the agent's tool token would become its model's credential.
 	credentials := integrationsOwn(agent, seat.credentials)
-	env := underlay(underlay(maps.Clone(seat.env), entry), integrationsOwn(agent, seat.defaults))
-	maps.Copy(env, credentials)
-	profile := agent.Profile()
-	run := executorRun{
-		model:     agent.ModelArgument(),
-		effort:    agent.Effort(),
-		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
-		workflows: agent.Workflows(),
-		env:       env,
+	out := executorEnv{
+		env:       underlay(underlay(maps.Clone(seat.env), entry), integrationsOwn(agent, seat.defaults)),
 		homePaths: integrationsOwn(agent, seat.homePaths),
 	}
-	rules := agent.SandboxCredentialRules()
-	for rel, source := range agent.SandboxCredentials() {
-		run.addLogin(rel, source, rules[rel])
-	}
+	maps.Copy(out.env, credentials)
 	for _, name := range slices.Sorted(maps.Keys(seat.credentials)) {
 		if _, kept := credentials[name]; !kept {
-			run.withheld = append(run.withheld, name)
+			out.withheld = append(out.withheld, name)
 		}
 	}
-	// A LOGIN THE HARNESS KEEPS IN ITS OWN DATABASE travels as the document its
-	// export printed, mapped where the runner imports it from — the runner's
-	// path, not the profile's, because the runner is what reads it
-	// ([executor.Paths.CredentialDocument]).
-	if doc := agent.SandboxCredentialDocument(); doc != "" {
-		run.addLogin(executor.CredentialDocument, doc, agent.SandboxCredentialDocumentRule())
-	}
-	return run
+	return out
 }
 
 // boxLogin is one login file of an [executorRun]: its engine-host source and
@@ -4475,7 +4474,7 @@ func integrationsOwn(agent *harness.Provider, vars map[string]string) map[string
 
 // launchSecrets is every value a launch's run environment hands its box out of
 // a credential position, for the scrub of its session
-// ([sandbox.LaunchRequest.Secrets]): what its references resolved to and its
+// ([sandbox.Given.Secrets]): what its references resolved to and its
 // setup files that are one reference whole (runEnv's secrets), and the value of
 // every variable of env — the run environment the box is handed, the entry's
 // beneath the seat's — whose name says it carries a credential

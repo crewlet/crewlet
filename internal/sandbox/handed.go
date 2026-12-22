@@ -127,7 +127,7 @@ const (
 )
 
 // handedSecrets is what req hands its box out of a credential position: what
-// [LaunchRequest.Secrets] names (every `${...}` it resolved, every variable whose
+// [Given.Secrets] names (every `${...}` it resolved, every variable whose
 // name says credential, the entry's sign-in, and the Gitlet credential the launch
 // writes into the box, [LaunchEnv.GitAccess]), every MCP server's env, headers and
 // resolved references, the strings of each seeded login, and the run's export
@@ -145,12 +145,12 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			}
 		}
 	}
-	add(req.Secrets...)
+	add(req.given.Secrets...)
 	if _, token, ok := strings.Cut(env[otelBoxEndpointVar], otelTokenPath); ok {
 		add(token)
 	}
-	for _, name := range slices.Sorted(maps.Keys(req.MCPServers)) {
-		server := req.MCPServers[name]
+	for _, name := range slices.Sorted(maps.Keys(req.given.MCPServers)) {
+		server := req.given.MCPServers[name]
 		for _, key := range slices.Sorted(maps.Keys(server.Env)) {
 			add(server.Env[key])
 		}
@@ -169,7 +169,7 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			add(loginValues(raw)...)
 		}
 	}
-	handed.Values = dedupe(withoutServerNames(values, req.MCPServers))
+	handed.Values = dedupe(withoutServerNames(values, req.given.MCPServers))
 	return handed
 }
 

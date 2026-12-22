@@ -956,7 +956,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		// THE TURN'S OWN SESSION OR BOX goes on instead ([Coordinator.continueBase]).
 		return keptTake{reason: executorkeep.BoxUnkept}
 	}
-	steps, rest := splitCredentials(req.Setup)
+	steps, rest := splitCredentials(req.given.Setup)
 	key, prefix, keyErr := keeper.SetupKey(ctx, req.Spec, rest)
 	if keyErr == nil {
 		made := launchKey{key: key}
