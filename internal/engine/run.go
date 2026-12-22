@@ -713,6 +713,12 @@ type Engine struct {
 	// readers may rely on a later read.
 	core atomic.Pointer[core]
 
+	// snapshots is the snapshot loop ([Engine.startSnapshots]), which the state
+	// log's stop ends and the teardown joins last ([Engine.waitSnapshots]). On
+	// the engine, not the core, so a boot that failed before publishing its core
+	// joins it too.
+	snapshots sync.WaitGroup
+
 	// native is the half of this node's durable state only a company can say
 	// anything about: the tracker's and knowledge base's read and write sides
 	// over the core's logs, the lexical index and the change feeds. Nil before
@@ -3345,7 +3351,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.runSteers.waitSettles()
 	e.stopIssueSender()
 	e.stopPlatformMail()
-	// Then the core, last thing standing (see stopNative above).
+	// Then the core, last thing standing (see stopNative above) but for a
+	// snapshot's copy still running ([Engine.waitSnapshots], below).
 	e.stopCore()
 	if e.node != nil {
 		e.node.Stop(ctx)
@@ -3387,6 +3394,10 @@ func (e *Engine) teardown(ctx context.Context) {
 	// buffer, and before the broker closes under the last batch.
 	e.stopCustody(ctx)
 	e.stopWatchingDataNodes()
+	// The snapshot loop last, whose copy cannot be cut: everything a kill in that
+	// wait would lose has gone by now. Before backends.Close, whose store the
+	// copy reads and whose broker a take counts the fleet over.
+	e.waitSnapshots(ctx)
 	if e.ownsBackends {
 		e.backends.Close(ctx)
 	}
