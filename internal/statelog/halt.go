@@ -94,7 +94,8 @@ const unrepaired = ". While that record is what is wrong, no crewlet command end
 // that each re-anchored a log can adopt from neither, and a node that is down is
 // not in the count of whose rows reach furthest.
 const reanchorOnOne = "Start every data node first, since what only a stopped one holds would be lost, then " +
-	"choose ONE and re-anchor every such log on it: two that each re-anchor one can adopt from neither. Run there "
+	"choose ONE and re-anchor every such log on it: every other data node then replaces its whole database with " +
+	"that one's, and two that each re-anchor one can adopt from neither. Run there "
 
 // reanchorOwn stands for it on a log that claims no identity
 // ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
