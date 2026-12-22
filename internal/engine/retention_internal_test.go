@@ -33,123 +33,120 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// probe answers a sequence's stored instant from a table, and reports which
-// sequences the search actually asked about.
+// probe is a log of stored instants, less what is gone, and counts what was asked of it.
+// searched, when set, is what its search looks through in place of stored: a leader just
+// replaced.
 type probe struct {
-	stored map[uint64]time.Time
-	gone   map[uint64]bool
-	fail   error
-	asked  []uint64
+	stored   map[uint64]time.Time
+	searched map[uint64]time.Time
+	gone     map[uint64]bool
+	fail     error
+	asked    int
 }
 
-func (p *probe) at(seq uint64) (time.Time, bool, error) {
-	p.asked = append(p.asked, seq)
-	if p.fail != nil {
-		return time.Time{}, false, p.fail
-	}
-	if p.gone[seq] {
-		return time.Time{}, false, nil
+func (p *probe) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	p.asked++
+	if p.fail != nil || p.gone[seq] {
+		return "", nil, time.Time{}, false, p.fail
 	}
 	stored, held := p.stored[seq]
-	return stored, held, nil
+	return "", nil, stored, held, nil
 }
 
-// TestTheAgeFloorNeverLetsTheTrimPassARecordInsideTheWindow: `min_age` is a
-// FLOOR on trimming, so every record younger than it is at or above the
-// answer. Read as a ceiling on retention, it trims exactly the records it was
-// set to keep.
-func TestTheAgeFloorNeverLetsTheTrimPassARecordInsideTheWindow(t *testing.T) {
+func (p *probe) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	p.asked++
+	if p.fail != nil {
+		return 0, time.Time{}, false, p.fail
+	}
+	in := p.stored
+	if p.searched != nil {
+		in = p.searched
+	}
+	var oldest uint64
+	for seq, stored := range in {
+		if !p.gone[seq] && !stored.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
+			oldest = seq
+		}
+	}
+	return oldest, in[oldest], oldest > 0, nil
+}
+
+// THE TRIM NEVER PASSES A RECORD INSIDE THE WINDOW: `min_age` is a floor on trimming, so
+// every record younger than it, one exactly that old included, is at or above the answer.
+// A gap says nothing of an age: on a log that keeps one record a subject it is where one
+// was replaced, among the young as well as the old. An empty log has nothing to keep, and
+// must not block a fresh company's trim.
+//
+// Mutations: bisect by sequence with a gap read as old, and young records go; stop at a
+// gap, and a trimmed log never trims again; answer the first record, and nothing goes.
+func TestTheAgeFloorIsTheFirstRecordInsideTheWindow(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	cutoff := base.Add(50 * time.Minute)
-
 	stored := map[uint64]time.Time{}
 	for seq := uint64(1); seq <= 100; seq++ {
 		stored[seq] = base.Add(time.Duration(seq) * time.Minute)
 	}
-	p := &probe{stored: stored}
-
-	got, err := ageFloorOf(1, 100, 100, cutoff, p.at)
-	if err != nil {
-		t.Fatalf("ageFloorOf: %v", err)
-	}
-	// Record 50 sits exactly on the cutoff: its age has just reached
-	// `min_age`, so it is inside the window and kept. 1..49 may go.
-	if got != 50 {
-		t.Fatalf("age floor = %d, want 50 — the trim would %s", got,
-			map[bool]string{true: "delete a record inside min_age",
-				false: "keep records it is allowed to remove"}[got > 50])
-	}
-	for seq := got; seq <= 100; seq++ {
-		if stored[seq].Before(cutoff) {
-			t.Fatalf("record %d is older than the cutoff and is at or above the "+
-				"floor %d — the floor must be the FIRST record to keep", seq, got)
+	gaps := func(spans ...[2]uint64) map[uint64]bool {
+		gone := map[uint64]bool{}
+		for _, span := range spans {
+			for seq := span[0]; seq <= span[1]; seq++ {
+				gone[seq] = true
+			}
 		}
+		return gone
 	}
-	// A binary search, not a walk: a walk costs a broker round trip per
-	// record on every tick.
-	if len(p.asked) > 10 {
-		t.Fatalf("the search probed %d sequences over a span of 100 — it is "+
-			"walking rather than bisecting", len(p.asked))
+	for name, c := range map[string]struct {
+		gone map[uint64]bool
+		// cutoff is the minute the window begins at, which that record was stored at.
+		cutoff int
+		want   uint64
+	}{
+		"a whole log":                        {cutoff: 50, want: 50},
+		"a gap among the old":                {gone: gaps([2]uint64{20, 40}), cutoff: 50, want: 50},
+		"a gap among the young":              {gone: gaps([2]uint64{40, 90}), cutoff: 30, want: 30},
+		"a gap across the cutoff":            {gone: gaps([2]uint64{40, 60}), cutoff: 50, want: 61},
+		"replaced throughout":                {gone: gaps([2]uint64{3, 29}, [2]uint64{32, 70}, [2]uint64{75, 99}), cutoff: 30, want: 30},
+		"every record inside the window":     {cutoff: 0, want: 1},
+		"every record older than the window": {cutoff: 200, want: 101},
+		"an empty log":                       {gone: gaps([2]uint64{1, 100}), cutoff: 50, want: 101},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &probe{stored: stored, gone: c.gone}
+			stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 100, Messages: 100 - uint64(len(c.gone))}
+			got, err := firstSince(t.Context(), p, stats, base.Add(time.Duration(c.cutoff)*time.Minute))
+			if err != nil || got != c.want {
+				t.Errorf("the age term keeps from %d (%v), want %d", got, err, c.want)
+			}
+			if p.asked > 2 {
+				t.Errorf("finding it took %d reads, want at most 2", p.asked)
+			}
+		})
 	}
 }
 
-// TestTheAgeFloorReadsATrimmedHoleAsOldRatherThanAsMissing: a log purged below
-// its own floor has holes in the range the search bisects. A hole read as "not
-// older" stops the search inside it, so the trim never advances past the hole
-// and the log grows for ever with no term reporting a block.
-func TestTheAgeFloorReadsATrimmedHoleAsOldRatherThanAsMissing(t *testing.T) {
+// AN AGE NOBODY COULD READ IS NO FLOOR: the trim deletes by the answer. A broker that does
+// not answer is one case, and the other is a leader the cluster has just replaced, whose
+// "nothing so new" leaves out the newest records.
+//
+// Mutation: take "none" as it comes, and every record inside the window may go.
+func TestAnAgeThatWasNotReadIsNoFloor(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	cutoff := base.Add(50 * time.Minute)
-
-	stored := map[uint64]time.Time{}
-	gone := map[uint64]bool{}
-	for seq := uint64(1); seq <= 100; seq++ {
-		if seq >= 20 && seq <= 40 {
-			gone[seq] = true
-			continue
+	old := map[uint64]time.Time{1: base, 2: base.Add(time.Minute)}
+	stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 3, Messages: 3}
+	down := errors.New("the leader did not answer")
+	for name, c := range map[string]struct {
+		log *probe
+		is  error
+	}{
+		"a broker that does not answer":     {log: &probe{fail: down}, is: down},
+		"a leader that lacks the log's end": {log: &probe{stored: old}},
+		"a search behind the log's own end": {log: &probe{stored: map[uint64]time.Time{1: base, 2: base.Add(time.Minute), 3: base.Add(3 * time.Hour)}, searched: old}},
+	} {
+		if got, err := firstSince(t.Context(), c.log, stats, base.Add(time.Hour)); err == nil || c.is != nil && !errors.Is(err, c.is) {
+			t.Errorf("%s: the age term keeps from %d (%v), want an error", name, got, err)
 		}
-		stored[seq] = base.Add(time.Duration(seq) * time.Minute)
-	}
-	got, err := ageFloorOf(1, 100, 79, cutoff, (&probe{stored: stored, gone: gone}).at)
-	if err != nil {
-		t.Fatalf("ageFloorOf: %v", err)
-	}
-	if got != 50 {
-		t.Fatalf("age floor = %d over a log with a purged hole, want 50: a hole "+
-			"read as young stops the search inside it and the trim never "+
-			"advances past it", got)
-	}
-}
-
-// TestAnEmptyLogsAgeTermPermitsEverythingRatherThanBlocking: a log with no
-// records has none older than the floor, and a term answering zero would
-// deadlock a fresh company's trim on a log with nothing to trim.
-func TestAnEmptyLogsAgeTermPermitsEverythingRatherThanBlocking(t *testing.T) {
-	t.Parallel()
-	got, err := ageFloorOf(0, 0, 0, time.Now(), func(uint64) (time.Time, bool, error) {
-		t.Fatal("an empty log was probed")
-		return time.Time{}, false, nil
-	})
-	if err != nil {
-		t.Fatalf("ageFloorOf: %v", err)
-	}
-	if got != 1 {
-		t.Fatalf("an empty log's age floor is %d, want 1 (its head plus one)", got)
-	}
-}
-
-// TestAnUnreadableProbeRefusesRatherThanGuessingAFloor is the third value: a
-// broker that could not answer is not a log whose records are all young, and a
-// floor guessed from a failed probe is one the trim deletes against.
-func TestAnUnreadableProbeRefusesRatherThanGuessingAFloor(t *testing.T) {
-	t.Parallel()
-	want := errors.New("broker unreachable")
-	if _, err := ageFloorOf(1, 100, 100, time.Now(),
-		(&probe{fail: want}).at); !errors.Is(err, want) {
-		t.Fatalf("err = %v, want the probe's own failure — a guessed floor here "+
-			"deletes records against a log nobody could read", err)
 	}
 }
 

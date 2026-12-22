@@ -528,7 +528,7 @@ func (in TrimInputs) feed() Term {
 // they permit and publishes what it concluded.
 //
 // FIFTEEN MINUTES: a tick costs a handful of round trips per domain (a stream
-// info, a register listing, at most a binary search for the age floor), and
+// info, a register listing, one or two reads for the age floor), and
 // buys a cleared term (a backup landing, a node catching up) freeing disk
 // within a quarter hour rather than at the next restart.
 //

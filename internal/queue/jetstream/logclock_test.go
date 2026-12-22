@@ -48,6 +48,17 @@ func TestTheLogsClockIsTheOneItsRecordsAreStampedOn(t *testing.T) {
 			read, stamp, stated.Created, stated.State.LastTime)
 	}
 
+	// AND ITS FIRST RECORD IS AS OLD AS THAT CLOCK SAYS, zero where it holds none.
+	stated.State.FirstTime = stamp.Add(-4 * time.Hour)
+	for _, held := range []uint64{0, 3} {
+		stated.State.Msgs = held
+		answer(stated)
+		stats, err := log.Stats(ctx)
+		if want := time.Duration(min(held, 1)) * 4 * time.Hour; err != nil || stats.OldestAge != want {
+			t.Fatalf("a log of %d records says its first is %s old (%v), want %s", held, stats.OldestAge, err, want)
+		}
+	}
+
 	unstamped := stated
 	unstamped.TimeStamp = time.Time{}
 	answer(unstamped)

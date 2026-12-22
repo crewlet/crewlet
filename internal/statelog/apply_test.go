@@ -195,6 +195,10 @@ type probeFetch struct {
 	log map[uint64]statelog.Message
 	end *uint64
 
+	// answer, when set, is the record [probeFetch.Since] answers whatever it was
+	// asked for, as a leader replaced a moment ago can.
+	answer uint64
+
 	// withhold is how many queued records every fetch keeps back while
 	// Pending still counts them: a consumer at its in-flight ceiling.
 	withhold int
@@ -363,6 +367,9 @@ func (f *probeFetch) Bounds(context.Context) (uint64, uint64, error) {
 func (f *probeFetch) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if m, held := f.log[f.answer]; held {
+		return f.answer, m.StoredAt, true, nil
+	}
 	var oldest uint64
 	for seq, m := range f.log {
 		if !m.StoredAt.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
