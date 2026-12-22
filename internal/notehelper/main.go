@@ -72,13 +72,6 @@
 // where it did not, so killing the helper never leaves a turn without its
 // bound.
 //
-// # Joined before the turn
-//
-// -joined names a file the helper writes once it has joined the harness's
-// session, so a script can start the turn after it. A turn started after the
-// join is learnt from its own notice; one under way is learnt only from the
-// harness's list of turns, which for Codex can lack it ([appServer.listed]).
-//
 // # Skill loads
 //
 // With -skills-env, -skills-dir and a -skill-digest per skill the helper
@@ -369,10 +362,15 @@ var adapters = map[string]func(ctx context.Context, f flags, p pacing, ev events
 type flags struct {
 	adapter, socket, threadFile, notesEnv string
 	stepCap                               int
-	capMarker, joined                     string
+	capMarker                             string
 	interruptOnce                         bool
 	skillsEnv, skillsDir                  string
 	digests                               digestFlag
+	// joined is the file written once the helper has joined the harness's
+	// session, for a script that starts the turn after it: a turn started then
+	// is learnt from its own notice, one under way only from the harness's
+	// list of turns, which for Codex can lack it ([appServer.listed]).
+	joined string
 	// skills is the run's skills as -skills-dir and -skill-digest name them,
 	// set before the adapter opens: no flag of its own.
 	skills skillSet
@@ -539,7 +537,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 	defer h.close()
 	if f.joined != "" {
-		if err := os.WriteFile(f.joined, nil, 0o600); err != nil {
+		if err = os.WriteFile(f.joined, nil, 0o600); err != nil {
 			logger.Printf("saying the helper has joined, at -joined %s: %v", f.joined, err)
 			return exitError
 		}
