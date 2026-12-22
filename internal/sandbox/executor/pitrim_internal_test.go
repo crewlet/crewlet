@@ -27,6 +27,7 @@ const (
 type piTrimEntry struct {
 	Type       string `json:"type"`
 	ID         string `json:"id"`
+	ParentID   string `json:"parentId"`
 	CustomType string `json:"customType"`
 	FirstKept  string `json:"firstKeptEntryId"`
 	Message    struct {
@@ -50,12 +51,34 @@ func piReadOffTheBranch(e piTrimEntry) bool {
 	return false
 }
 
+// piActiveBranch is the lines of entries a 1.6.0 resume walks, by index: from
+// the last entry that decoded up by parentId to the one naming none, false
+// where a parent named is not there.
+func piActiveBranch(entries []piTrimEntry) (map[int]bool, bool) {
+	at, last := map[string]int{}, 0
+	for i, e := range entries {
+		if i > 0 && e.Type != "" {
+			at[e.ID], last = i, i
+		}
+	}
+	branch := map[int]bool{}
+	for i := last; i > 0; {
+		branch[i] = true
+		if entries[i].ParentID == "" {
+			return branch, true
+		}
+		i = at[entries[i].ParentID]
+	}
+	return nil, false
+}
+
 // piResumeLoads is what a 1.6.0 resume of record loads, read as the
-// measurement read it (each line decoded): its header; before the newest
-// compaction's firstKept line, each line [piReadOffTheBranch] in order, its
-// own parentId set onto the one kept before it (the first onto null); the
-// firstKept line set onto the last of them; and every line after it as
-// written. record whole where there is no such line, or nothing to leave out.
+// measurement read it (each line decoded, one torn passed over): its header; of
+// the active branch before the newest compaction's firstKept line, each line
+// [piReadOffTheBranch] in order, its own parentId set onto the one kept before
+// it (the first onto null); the firstKept line set onto the last of them; and
+// every line after it as written. record whole where that branch holds no such
+// compaction or line, or nothing is left out.
 func piResumeLoads(t *testing.T, record []byte) []byte {
 	t.Helper()
 	lines := bytes.SplitAfter(record, []byte("\n"))
@@ -64,22 +87,23 @@ func piResumeLoads(t *testing.T, record []byte) []byte {
 	compaction := -1
 	for i, line := range lines {
 		if err := json.Unmarshal(line, &entries[i]); err != nil {
-			t.Fatalf("line %d does not decode: %v", i+1, err)
+			entries[i] = piTrimEntry{}
 		}
 		if entries[i].Type == "compaction" {
 			compaction = i
 		}
 	}
-	if compaction < 0 {
+	branch, whole := piActiveBranch(entries)
+	if !whole || !branch[compaction] {
 		return record
 	}
 	kept := slices.IndexFunc(entries[1:], func(e piTrimEntry) bool { return e.ID == entries[compaction].FirstKept }) + 1
-	if kept < 1 || kept > compaction {
+	if kept < 1 || kept > compaction || !branch[kept] {
 		return record
 	}
 	out, parent, left := slices.Clone(lines[0]), "null", 0
 	for i := 1; i < kept; i++ {
-		if !piReadOffTheBranch(entries[i]) {
+		if !branch[i] || !piReadOffTheBranch(entries[i]) {
 			left++
 			continue
 		}
@@ -144,6 +168,15 @@ func piFixtureEdit(t *testing.T, record []byte, line, old, repl string) []byte {
 	return bytes.Join(lines, nil)
 }
 
+// through is 1 to n, in order.
+func through(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i + 1
+	}
+	return out
+}
+
 // piFixtureLines is the fixture name's lines numbered, from 1, in order.
 func piFixtureLines(t *testing.T, name string, numbers ...int) []byte {
 	t.Helper()
@@ -153,6 +186,32 @@ func piFixtureLines(t *testing.T, name string, numbers ...int) []byte {
 		out = append(out, lines[n-1]...)
 	}
 	return out
+}
+
+// piTreeLine is a session line of kind under id, its parent parent, holding rest
+// after its own members.
+func piTreeLine(kind, id, parent, rest string) []byte {
+	return fmt.Appendf(nil, `{"type":%q,"id":%q,"parentId":%q,"timestamp":"2026-11-24T23:59:59.000Z",%s}`+"\n", kind, id,
+		parent, rest)
+}
+
+// piMovedTree is record gone on after its tree was moved back to the entry
+// to: the branch's summary and a new brief, as `ctx.navigateTree` with a
+// summary and the next prompt write them.
+func piMovedTree(record []byte, to string) []byte {
+	return slices.Concat(record, piTreeLine("branch_summary", "aaaa0001", to, `"fromId":"root","summary":"the branch left"`),
+		piTreeLine("message", "aaaa0002", "aaaa0001", `"message":{"role":"user","content":[{"type":"text","text":"go on"}]}`))
+}
+
+// piInserted is record with line put in after the line that starts with after.
+func piInserted(t *testing.T, record []byte, after string, line []byte) []byte {
+	t.Helper()
+	at := bytes.Index(record, []byte("\n"+after))
+	if at < 0 {
+		t.Fatalf("no line starts with %.80q", after)
+	}
+	at += 1 + bytes.IndexByte(record[at+1:], '\n') + 1
+	return slices.Concat(record[:at], line, record[at:])
 }
 
 // piPackRun packs record as session piTrimSession's file in a box of its own
@@ -195,12 +254,13 @@ var piMeasuredCuts = map[string]int{"compacted-twice.session.jsonl": 23535, "com
 // file is what the measured resume reads of it ([piResumeLoads]), on the
 // recorded sessions the measured cut byte for byte, and the pack says what it
 // kept beside the archive. A payload spelling a line's own members (an id, a
-// parentId, a firstKeptEntryId) moves nothing.
+// parentId, a firstKeptEntryId) moves nothing, nor does a branch left behind.
 //
 // Mutation: keep a line of another kind or drop one read off the branch, leave
 // a kept line's link or the firstKept line's as it was, cut at the oldest
-// compaction, read an id, a link or a firstKept inside a payload, or match a
-// custom entry's own members short of its end, and a case goes red.
+// compaction, read an id, a link or a firstKept inside a payload, match a
+// custom entry's own members short of its end, keep a setting off the active
+// branch, or walk from a torn line, and a case goes red.
 func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 	t.Parallel()
 	twice, custom := piFixture(t, "compacted-twice.session.jsonl"), piFixture(t, "compacted-custom.session.jsonl")
@@ -220,6 +280,12 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 	}
 	alone := piFixtureEdit(t, piFixtureLines(t, "compacted-twice.session.jsonl", 1, 5, 6, 13, 14),
 		`{"type":"compaction","id":"971d3a16"`, `"firstKeptEntryId":"66bd5c9b"`, `"firstKeptEntryId":"c4c6fcf4"`)
+	alone = piFixtureEdit(t, alone, `{"type":"message","id":"3795d494"`, `"parentId":"750be3dc"`, `"parentId":null`)
+	alone = piFixtureEdit(t, alone, `{"type":"compaction","id":"971d3a16"`, `"parentId":"c5053e79"`,
+		`"parentId":"c4c6fcf4"`)
+	abandoned := piInserted(t, twice, `{"type":"message","id":"3795d494"`, slices.Concat(
+		piTreeLine("thinking_level_change", "dddd0001", "3795d494", `"thinkingLevel":"xhigh"`),
+		piTreeLine("message", "dddd0002", "dddd0001", `"message":{"role":"system","content":"another branch's"}`)))
 	for name, record := range map[string][]byte{
 		"compacted.session.jsonl":        piFixture(t, "compacted.session.jsonl"),
 		"compacted-twice.session.jsonl":  twice,
@@ -229,7 +295,11 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 			`"firstKeptEntryId":"48dd5b15"`, `"firstKeptEntryId":"62b23581"`),
 		"a firstKept that is its compaction": piFixtureEdit(t, twice, `{"type":"compaction","id":"c6ea41c9"`,
 			`"firstKeptEntryId":"59dd48fa"`, `"firstKeptEntryId":"c6ea41c9"`),
-		"nothing kept before the firstKept": alone,
+		"nothing kept before the firstKept":        alone,
+		"a tree moved to after the compaction":     piMovedTree(twice, "09571dce"),
+		"settings on a branch left before the cut": abandoned,
+		"a torn last line naming an earlier parent": append(slices.Clone(twice),
+			`{"type":"message","id":"eeee0001","parentId":"c4c6fcf4","timestamp":"t","message":{"ro`+"\n"...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -256,14 +326,15 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 // A PI PACK WITH NOTHING TO TRIM AT IS PACKED WHOLE: a file with no
 // compaction, one whose newest compaction's firstKept line is not there or
 // comes after it, one holding compactions only inside a payload, one with a
-// line before the firstKept one of a shape 1.6.0 does not write (members out
-// of order, a custom entry its own members do not end), one whose header is
-// no v3 session's, and one with nothing before the firstKept line to leave out
-// keep every line, and no word says otherwise.
+// line before the firstKept one of a shape 1.6.0 does not write, one whose
+// header is no v3 session's, one with nothing before the firstKept line to
+// leave out, and one whose active branch lacks the compaction or its firstKept
+// line, or is broken, keep every line, and no word says otherwise.
 //
 // Mutation: cut past a firstKept not found or after its compaction, match a
 // compaction anywhere in a line, cut past a line of unknown shape, skip the
-// header's check, or cut where nothing is left out, and a case goes red.
+// header's check, cut where nothing is left out, take the file's newest
+// compaction for the branch's, or cut a broken branch, and a case goes red.
 func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 	t.Parallel()
 	twice := piFixture(t, "compacted-twice.session.jsonl")
@@ -290,8 +361,21 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 			`"timestamp":"2026-11-24T23:59:29.402Z"}`, `"timestamp":"2026-11-24T23:59:29.402Z","more":1}`),
 		"a header of another version": piFixtureEdit(t, twice, `{"type":"session",`, `"version":3,`,
 			`"version":2,`),
-		"nothing to leave out": piFixtureEdit(t, piFixtureLines(t, "compacted-twice.session.jsonl", 1, 2, 3, 4, 5, 13),
-			`{"type":"compaction","id":"971d3a16"`, `"firstKeptEntryId":"66bd5c9b"`, `"firstKeptEntryId":"3795d494"`),
+		"nothing to leave out": piFixtureEdit(t, piFixtureEdit(t,
+			piFixtureLines(t, "compacted-twice.session.jsonl", 1, 2, 3, 4, 5, 13), `{"type":"compaction","id":"971d3a16"`,
+			`"firstKeptEntryId":"66bd5c9b"`, `"firstKeptEntryId":"3795d494"`), `{"type":"compaction","id":"971d3a16"`,
+			`"parentId":"c5053e79"`, `"parentId":"3795d494"`),
+		"a tree moved to before the compaction":                    piMovedTree(twice, "c4c6fcf4"),
+		"a tree moved to between the firstKept and the compaction": piMovedTree(twice, "11f97959"),
+		"a firstKept on a branch left behind": piFixtureEdit(t, piInserted(t, twice, `{"type":"message","id":"d46b8b61"`,
+			piTreeLine("message", "bbbb0001", "12eacbf3", `"message":{"role":"user","content":"left"}`)), newest,
+			`"firstKeptEntryId":"59dd48fa"`, `"firstKeptEntryId":"bbbb0001"`),
+		"a parent missing after the compaction": append(piFixtureLines(t, "compacted-twice.session.jsonl", through(22)...),
+			piFixtureLines(t, "compacted-twice.session.jsonl", 24)...),
+		"a parent missing before the firstKept": append(piFixtureLines(t, "compacted-twice.session.jsonl", through(6)...),
+			piFixtureLines(t, "compacted-twice.session.jsonl", through(24)[7:]...)...),
+		"a last line of another shape": append(slices.Clone(twice),
+			`{"id":"cccc0001","type":"message","parentId":"c4c6fcf4","timestamp":"t"}`+"\n"...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

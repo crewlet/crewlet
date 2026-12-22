@@ -10,18 +10,18 @@ import (
 // release a session continues on ([piSupported]).
 func (Pi) trimRelease() string { return piSupported() }
 
-// piTrimAwk is the cut [Pi.trimRecord] runs over the session file twice: the
-// first pass reads each line's own id and the newest compaction's
-// firstKeptEntryId; the second prints the header, then before the firstKept
-// line only the lines 1.6.0 reads off the branch there (its model and thinking
-// level changes, its system messages and a router model's state), each linked
-// onto the one kept before it (the first onto null), then the firstKept line
-// linked onto the last of them, and every line after it as written. A line's
-// own id and parentId are read where 1.6.0 writes them (second, or third from
-// the end for a custom entry), never inside its payload. It fails where the
-// header is no v3 session's, there is no compaction, its firstKept line is not
-// at or before it, a line up to it is of a shape 1.6.0 does not write, or
-// nothing would be left out.
+// piTrimAwk is the cut [Pi.trimRecord] runs over the session file twice. The
+// first pass reads each line's own id and parentId, where 1.6.0 writes them and
+// never inside a payload, and the newest compaction. The second walks the
+// active branch as pi does, from the last line to the root (walk), and prints
+// the header; of the branch's lines before the compaction's firstKept one, the
+// kinds 1.6.0 reads there (keep), each linked onto the one kept before it; the
+// firstKept line linked onto the last of them; and every line after it as
+// written. It fails where the compaction or its firstKept line is not on that
+// branch (a tree moved to before them resumes what the cut would leave out),
+// the branch does not reach its root, the header is no v3 session's, a line up
+// to the firstKept one is of a shape 1.6.0 does not write, or nothing would be
+// left out.
 var piTrimAwk = `function shape(l) {
   if (l ~ /^[{]"type":"custom(_message)?",/) {
     if (!match(l, /,"id":"[0-9a-f-]+","parentId":(null|"[0-9a-f-]+"),"timestamp":"[^"]*"[}]$/)) return 0
@@ -38,19 +38,25 @@ function keep(l) {
   if (l ~ /^[{]"type":"(model_change|thinking_level_change)",/) return 1
   if (l ~ /^[{]"type":"message","id":"[0-9a-f-]+","parentId":(null|"[0-9a-f-]+"),"timestamp":"[^"]*","message":[{]"role":"system",/) return 1
   return index(l, "{\"type\":\"custom\",\"customType\":\"pi.virtual-model-state\",") == 1 }
+function walk(i) {
+  if (i == "") return 0
+  while (i != "") { if (!(i in par) || (i in on)) return 0; on[i] = 1; i = par[i] }
+  return 1 }
 BEGIN { h = "{\"type\":\"session\",\"version\":3,\"id\":\""; c = "{\"type\":\"compaction\",\"id\":\""
   f = "\"firstKeptEntryId\":\""; p = "null" }
 NR == FNR { if (FNR == 1) hd = (index($0, h) == 1)
-  else if (!shape($0)) { if (!bad) bad = FNR }
+  else if (substr($0, length($0)) != "}") { if (!bad) bad = FNR }
+  else if (!shape($0)) { if (!bad) bad = FNR; last = "" }
   else { if (!(id in at)) at[id] = FNR
-    if (index($0, c) == 1) { cn = FNR; fk = ""; i = index($0, f)
+    last = id; par[id] = (substr($0, ps, 1) == "\"") ? substr($0, ps + 1, pl - 2) : ""
+    if (index($0, c) == 1) { cn = FNR; cid = id; fk = ""; i = index($0, f)
       if (i) { fk = substr($0, i + length(f)); fk = substr(fk, 1, index(fk, "\"") - 1) } } }
   next }
 FNR == 1 { k = (fk ~ /^[0-9a-f-]+$/ && (fk in at)) ? at[fk] : 0
-  ok = hd && k && k <= cn && (!bad || bad > k)
+  ok = hd && k && k <= cn && (!bad || bad > k) && walk(last) && (cid in on) && (fk in on)
   if (!ok) exit
   print; next }
-FNR < k { if (keep($0)) { print point($0, p); p = "\"" id "\"" } else cut++; next }
+FNR < k { if (keep($0) && shape($0) && (id in on)) { print point($0, p); p = "\"" id "\"" } else cut++; next }
 FNR == k { print point($0, p); next }
 { print }
 END { exit !(ok && cut > 0) }`
