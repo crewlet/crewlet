@@ -80,6 +80,13 @@ func (r searchingRunner) SessionSearch(_ *HarnessMemory, continuing string, now 
 
 func (searchingRunner) TakesSearched(archive SessionArchive) bool { return archive.Version != "0.1.0" }
 
+func (r searchingRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom,
+	time.Time) (map[string]time.Time, error) {
+	return r.learned, nil
+}
+
+var _ SessionSearcher = searchingRunner{}
+
 // searchedWorld is a seat's log of seven sessions of the searching harness,
 // newest first, one under another entry, one of a release no box restores, one
 // the launch continues, one at the whole plaintext budget, one stating no size
