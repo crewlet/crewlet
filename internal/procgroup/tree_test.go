@@ -509,9 +509,10 @@ func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
 					word: Word{Gone: make(chan struct{})},
 				}, 0, wait)
 				took, want := time.Since(c.began), tc.chained+wait
-				if err == nil || !strings.Contains(err.Error(), "still there 2s after SIGKILL (pid 900") ||
+				unended, _ := errors.AsType[*LeftError](err)
+				if unended == nil || !slices.Equal(unended.Left, []Left{{Running: stuck, Refused: tc.refuses}}) ||
 					errors.Is(err, syscall.EPERM) != tc.refuses {
-					t.Fatalf("EndUntil = %v, want pid %d named and why", err, stuck.PID)
+					t.Fatalf("EndUntil = %v, want pid %d alone named, and why", err, stuck.PID)
 				}
 				if took < want-endScan || took > want+2*endScan {
 					t.Errorf("it was left after %v, want %v", took, want)

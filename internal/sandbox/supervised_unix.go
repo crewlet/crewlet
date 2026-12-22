@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,12 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
-// supervised is argv started under a job's supervisor (go doc
+// supervised is argv started under box l's supervisor (go doc
 // ./internal/jobsupervisor), which takes argv's place as the job's recorded
 // process. It stays at the engine's OOM priority, argv raising its own
 // ([oomFirst]): the kernel takes the job before what ends the job.
-func supervised(argv []string) []string {
-	return jobsupervisor.Argv(SelfExe(), JobStopGrace, argv)
+func supervised(l boxLayout, argv []string) []string {
+	return jobsupervisor.Argv(SelfExe(), JobStopGrace, l.leftFile(), argv)
 }
 
 // supervisorStartWait is how long a supervisor has to say its job runs. One
@@ -277,6 +278,27 @@ func signalBelow(l boxLayout, what string, sig syscall.Signal) {
 func endMarked(ctx context.Context, l boxLayout, grace time.Duration) {
 	logUnended(l.id, procgroup.End(ctx, func() ([]procgroup.Running, error) { return markedIn(l) },
 		grace, JobStopGrace))
+}
+
+// logLeft says what the supervisor of the box's job exited beside, which it
+// wrote to [boxLayout.leftFile], and removes that. NAMED, NEVER ACTED ON: a
+// direct job can write there too, so nothing is signalled by it, and its words
+// are printed as [procgroup.NameLeft] prints a stranger's.
+func logLeft(l boxLayout) {
+	raw, err := readRecord(l, leftRecord)
+	if absent(err) {
+		return
+	}
+	var left []procgroup.Left
+	if err == nil {
+		err = json.Unmarshal(raw, &left)
+	}
+	if err != nil {
+		err = fmt.Errorf("what the job's supervisor left running could not be read: %w", err)
+	} else {
+		err = fmt.Errorf("the job's supervisor left %d processes it could not end (%s)", len(left), procgroup.NameLeft(left))
+	}
+	logUnended(l.id, errors.Join(err, removeRecord(l, leftRecord)))
 }
 
 // logUnended says that a box's processes could not all be ended, nil nothing.

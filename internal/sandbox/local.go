@@ -301,6 +301,10 @@ func (l boxLayout) runFile() string { return filepath.Join(l.records(), runRecor
 // through it is read back from it.
 func (l boxLayout) startFile() string { return filepath.Join(l.records(), startRecord) }
 
+// leftFile is where a direct job's supervisor names the processes it could not
+// end ([logLeft]).
+func (l boxLayout) leftFile() string { return filepath.Join(l.records(), leftRecord) }
+
 // witnessFile records the engine process that last saw the box's job running,
 // which is how a job its engine's restart killed is told from one that ended
 // ([jobEnd]).
@@ -316,6 +320,7 @@ const (
 	envRecord         = "env" // with a name drawn per exec ([containerBox.envArgs])
 	witnessRecord     = "witness"
 	startRecord       = "job.start"
+	leftRecord        = "job.left"
 )
 
 // seededCredential is one login file a box was seeded with, as the box's
@@ -949,12 +954,12 @@ func containerJobStart(l boxLayout, pid int) jobStart {
 // which ends every process the job started. Where none does (no supervisor on
 // this platform, or the job killed it), by the group alone ([endGroup]): what
 // left that group is found by the box's mark, at its keep and its release
-// ([endMarked]).
+// ([endMarked]). What a supervisor could not end is said then too ([logLeft]).
 func killJobGroup(ctx context.Context, l boxLayout) {
-	if endSupervised(ctx, l) {
-		return
+	if !endSupervised(ctx, l) {
+		endGroup(ctx, l, time.Now())
 	}
-	endGroup(ctx, l, time.Now())
+	logLeft(l)
 }
 
 // endGroup ends the box's job group from here, timed from asked, when the job
@@ -1583,6 +1588,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		// for a later reclaim.
 		awaitJobExit(ctx, layout)
 		endMarked(ctx, layout, 0)
+		logLeft(layout)
 	}
 	// A teardown like any other: the box may hold a login the run refreshed,
 	// and collecting it needs no resume. Nothing in the box runs after SIGKILL or

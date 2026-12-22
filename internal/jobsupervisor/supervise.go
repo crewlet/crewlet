@@ -4,6 +4,7 @@ package jobsupervisor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +25,7 @@ import (
 const Memory = 10 << 20
 
 // supervise is [Run] for a parsed command.
-func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
+func supervise(grace time.Duration, left string, argv []string, stderr io.Writer) error {
 	// FIRST, since it may start this process over ([gather]). Refused, the
 	// command still runs and ends with its group, and whoever started this hears
 	// of it ([Report.Await]).
@@ -67,10 +68,34 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
 	}
-	return endLeft(context.Background(), func() ([]procgroup.Running, error) {
+	return record(left, endLeft(context.Background(), func() ([]procgroup.Running, error) {
 		return procgroup.Under(procgroup.Running(self))
-	}, near, none, grace, stderr)
+	}, near, none, grace, stderr))
 }
+
+// record writes what err says was left to the file at path ([Argv]), and
+// answers err. A NEW FILE OR NONE: a direct job can write beside it, and a named
+// pipe put there would hold this process, and so the job, open for ever.
+func record(path string, err error) error {
+	unended, ok := errors.AsType[*procgroup.LeftError](err)
+	if !ok || path == "" {
+		return err
+	}
+	raw, failed := json.Marshal(unended.Left)
+	if failed != nil {
+		return errors.Join(err, failed)
+	}
+	file, failed := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // its starter's own path
+	if failed != nil {
+		return errors.Join(err, failed)
+	}
+	_, failed = file.Write(raw)
+	return errors.Join(err, failed, file.Close())
+}
+
+// endUntil is [procgroup.EndUntil], but in a case that needs something left: an
+// unprivileged process has none that refuses it SIGKILL.
+var endUntil = procgroup.EndUntil
 
 // endLeft ends what list names below this process, and near some of it sooner
 // ([procgroup.Word]), given grace, until none closes ([procgroup.EndUntil]): no
@@ -82,7 +107,7 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 // this process gone, what is left of its job is nobody's.
 func endLeft(ctx context.Context, list, near func() ([]procgroup.Running, error), none <-chan struct{},
 	grace time.Duration, stderr io.Writer) error {
-	return procgroup.EndUntil(ctx, func() ([]procgroup.Running, error) {
+	return endUntil(ctx, func() ([]procgroup.Running, error) {
 		select {
 		case <-none:
 			if orphansComeBack {

@@ -4,9 +4,11 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -135,7 +137,7 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	t.Parallel()
 	box := mustCreate(t, newDirect(t), Spec{})
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	argv := jobsupervisor.Argv(SelfExe(), time.Hour, []string{"/bin/sh", "-c",
+	argv := jobsupervisor.Argv(SelfExe(), time.Hour, "", []string{"/bin/sh", "-c",
 		"trap '' TERM; echo $$ > " + pidFile + "; " + staying})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 	// Its own words, a crash's included, are the case's.
@@ -199,7 +201,7 @@ func TestAKillEndsWhatItsKilledSupervisorFreed(t *testing.T) {
 	}
 	server := readPID(t, served)
 	// A supervisor that gives an hour, as [TestAKillDoesNotRestOnTheSupervisorItAsked]'s.
-	argv := jobsupervisor.Argv(SelfExe(), time.Hour, []string{"/bin/sh", "-c",
+	argv := jobsupervisor.Argv(SelfExe(), time.Hour, "", []string{"/bin/sh", "-c",
 		detachedIn(freed, "trap '' TERM; "+staying)})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 	cmd.Env, cmd.Stderr = append(os.Environ(), BoxMarkVar+"="+box.ID()), os.Stderr
@@ -232,6 +234,81 @@ func TestAKillEndsWhatItsKilledSupervisorFreed(t *testing.T) {
 		t.Error("a process its supervisor freed was left running by the kill")
 	}
 	requireRunning(t, server, "a setup step's server after a kill of its box's job")
+}
+
+// WHAT A SUPERVISOR COULD NOT END REACHES THE ENGINE'S LOG, once, at whatever the
+// engine does next with the box: the supervisor's own words go to /dev/null. The
+// job can write that file too, so it is named and no more: each word cut, and
+// the process it names left alone.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: drop the read from one of the four, and that case says nothing; keep
+// the file, and the box's release says it again; print the name uncut, and the
+// whole of it is in the log.
+func TestWhatASupervisorLeftIsLoggedOnce(t *testing.T) {
+	for name, act := range map[string]func(*testing.T, *Local, Sandbox, string) error{
+		"at its job's kill": func(t *testing.T, _ *Local, box Sandbox, handle string) error {
+			return box.KillJob(t.Context(), handle)
+		},
+		"at the next job's start": func(t *testing.T, _ *Local, box Sandbox, _ string) error {
+			_, err := box.StartBackground(t.Context(), "exit 0", ExecOptions{})
+			return err
+		},
+		"at the box's release": func(t *testing.T, _ *Local, box Sandbox, _ string) error {
+			return box.Close(t.Context())
+		},
+		"at the box's reclaim": func(t *testing.T, local *Local, box Sandbox, _ string) error {
+			return local.Kill(t.Context(), box.ID())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := newDirect(t)
+			box := mustCreate(t, local, Spec{})
+			l := layoutOf(t, box)
+			if argv := supervised(l, []string{"/bin/sh"}); !slices.Contains(argv, l.leftFile()) {
+				t.Fatalf("a supervisor is started as %q, want it given %s", argv, l.leftFile())
+			}
+			handle, err := box.StartBackground(t.Context(), "exit 0", ExecOptions{})
+			if err != nil {
+				t.Fatalf("StartBackground: %v", err)
+			}
+			waitFor(t, 10*time.Second, func() bool { _, running := jobSupervisor(l); return !running }, "the job never ended")
+			stranger := exec.CommandContext(t.Context(), "/bin/sh", "-c", staying)
+			if err := stranger.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stranger.Process.Kill(); _ = stranger.Wait() })
+			id, err := procgroup.Identify(stranger.Process.Pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal([]procgroup.Left{{Running: procgroup.Running(id),
+				Program: strings.Repeat("n", 100), Refused: true}})
+			if err == nil {
+				err = writeRecord(l, leftRecord, raw)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			logs := captureLogs(t)
+			if err := act(t, local, box, handle); err != nil {
+				t.Fatal(err)
+			}
+			said := logs.String()
+			if strings.Count(said, "local_sandbox_processes_left") != 1 || !strings.Contains(said, box.ID()) ||
+				!strings.Contains(said, "pid "+strconv.Itoa(id.PID)+" ") || !strings.Contains(said, "refused SIGKILL") {
+				t.Errorf("the engine logged %q, want pid %d of box %s, once, as one that refused", said, id.PID, box.ID())
+			}
+			if strings.Contains(said, strings.Repeat("n", 65)) {
+				t.Errorf("the engine logged %q, want the name cut", said)
+			}
+			requireRunning(t, id.PID, "a process the file named")
+			if _, err := readRecord(l, leftRecord); !absent(err) {
+				t.Errorf("the file is still there once it was said (%v)", err)
+			}
+		})
+	}
 }
 
 // A KILL ENDS WHAT A SUPERVISOR THAT WENT AT ONCE LEFT: the box's recorded

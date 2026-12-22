@@ -1,6 +1,7 @@
 // Package jobsupervisor is the process a `direct` box's job runs under:
-// `crewlet job-supervisor <grace> <command...>`, this same binary, which starts
-// the command as its child and, once it is over, ends everything it left.
+// `crewlet job-supervisor [--left FILE] <grace> <command...>`, this same binary,
+// which starts the command as its child and, once it is over, ends everything it
+// left.
 //
 // # Why a process, and not the engine
 //
@@ -48,10 +49,13 @@
 // only after it has killed what it finds below it.
 //
 // It holds the job open, however long, while it finds a process it has sent no
-// SIGKILL: gone, it would leave that to nobody. What it leaves, naming it, is
-// what it can do no more about: a process still there a whole grace after its
-// SIGKILL, which can start nothing, or one that refuses the signal, another
-// user's (a daemon started through sudo).
+// SIGKILL: gone, it would leave that to nobody. What it leaves is what it can do
+// no more about: a process still there a whole grace after its SIGKILL, which
+// can start nothing, or one that has refused the signal for as long, another
+// user's (a daemon started through sudo). It names them on stderr, which in a
+// box is /dev/null, and in the file it was given ([Argv]), which the engine
+// logs: no sweep of the engine's finds another user's process, whose
+// environment it may not read.
 //
 // # It says how its job started
 //
@@ -97,25 +101,40 @@ import (
 // engine ([DispatchIfSupervisor]).
 const Command = "job-supervisor"
 
+// leftFlag names the file for what a supervisor leaves ([Argv]).
+const leftFlag = "--left"
+
 // Argv is the command that supervises argv: exe is this binary, and grace is
 // what each process argv leaves behind is given between SIGTERM and SIGKILL.
-func Argv(exe string, grace time.Duration, argv []string) []string {
-	return append([]string{exe, Command, grace.String()}, argv...)
+// What it could not end it writes to the file left, "" for nowhere, as JSON of
+// [procgroup.Left]: written only where there is something, and never over a file
+// that is there.
+func Argv(exe string, grace time.Duration, left string, argv []string) []string {
+	full := []string{exe, Command}
+	if left != "" {
+		full = append(full, leftFlag, left)
+	}
+	return append(append(full, grace.String()), argv...)
 }
 
-// Run supervises the command in args, `<grace> <command...>`, and returns once
-// nothing it started is running. The command's own result is not reported: a
-// job writes its result to its box's files, which is all its reader reads.
+// Run supervises the command in args, `[--left FILE] <grace> <command...>`, and
+// returns once nothing it started is running. The command's own result is not
+// reported: a job writes its result to its box's files, which is all its reader
+// reads.
 func Run(args []string, stderr io.Writer) error {
+	var left string
+	if len(args) > 1 && args[0] == leftFlag {
+		left, args = args[1], args[2:]
+	}
 	if len(args) < 2 {
-		fmt.Fprintf(stderr, "usage: crewlet %s <grace> <command...>\n", Command)
+		fmt.Fprintf(stderr, "usage: crewlet %s [%s FILE] <grace> <command...>\n", Command, leftFlag)
 		return errors.New("job-supervisor: expects a grace and the command to run")
 	}
 	grace, err := time.ParseDuration(args[0])
 	if err != nil || grace <= 0 {
 		return fmt.Errorf("job-supervisor: %q is not a grace: want a duration such as 5s", args[0])
 	}
-	return supervise(grace, args[1:], stderr)
+	return supervise(grace, left, args[1:], stderr)
 }
 
 // DispatchIfSupervisor runs this process as a supervisor when it was started as

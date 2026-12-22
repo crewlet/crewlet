@@ -325,7 +325,7 @@ Usage:
                               on their own scripts or against a candidate model
   crewlet mcp-relay SOCKET    Not for people: the MCP server a seat's harness
                               starts, relaying its stdio to the engine's tools
-  crewlet job-supervisor GRACE COMMAND...
+  crewlet job-supervisor [--left FILE] GRACE COMMAND...
                               Not for people: what a direct box's job runs under,
                               ending with it every process it started
   crewlet speech prepare -dir DIR

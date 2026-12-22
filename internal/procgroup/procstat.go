@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// parseProcStat reads the four things this package takes from a Linux
+// parseProcStat reads the five things this package takes from a Linux
 // /proc/<pid>/stat line: whether the process has exited, its parent, which
-// process group it belongs to, and when it started.
+// process group it belongs to, when it started, and its program's name.
 //
 // Portable, so the parse runs on every platform the suite runs on.
 //
@@ -59,11 +59,14 @@ func parseProcStat(stat, boot string) (Process, error) {
 	case "Z":
 		exited = threads <= 1
 	}
+	_, program, _ := strings.Cut(stat[:strings.LastIndexByte(stat, ')')], "(")
 	return Process{
 		Start:  StartTime(boot + ":" + ticks),
 		Parent: parent,
 		Group:  group,
 		Zombie: exited,
+
+		Program: program,
 	}, nil
 }
 

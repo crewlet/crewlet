@@ -285,21 +285,60 @@ func (e *ending) still(wait time.Duration) error {
 	case len(e.left) == 0:
 		return fmt.Errorf("procgroup: a process is still there %v after SIGKILL, though no listing names it", wait)
 	}
-	why := e.err
-	named := make([]string, 0, namedLeft)
-	for i, p := range e.left {
-		why = cmp.Or(why, e.killed[p])
-		if i < namedLeft {
-			named = append(named, strconv.Itoa(p.PID))
+	unended := &LeftError{Wait: wait, Err: e.err}
+	for _, p := range e.left {
+		left := Left{Running: p, Refused: e.killed[p] != nil}
+		if proc, found, err := Inspect(p.PID); err == nil && found && proc.Start == p.Start {
+			left.Program = proc.Program
 		}
+		unended.Left = append(unended.Left, left)
+		unended.Err = cmp.Or(unended.Err, e.killed[p])
 	}
-	return fmt.Errorf("procgroup: %d processes are still there %v after SIGKILL (pid %s): %w", len(e.left), wait,
-		strings.Join(named, ", "), cmp.Or(why, errors.New("the kernel has not taken them yet")))
+	unended.Err = cmp.Or(unended.Err, errors.New("the kernel has not taken them yet"))
+	return unended
 }
 
-// namedLeft is how many pids [ending.still] names: enough to look one up, in a
+// LeftError is what was still running Wait after its first SIGKILL, and why.
+type LeftError struct {
+	Left []Left
+	Wait time.Duration
+	Err  error
+}
+
+func (e *LeftError) Error() string {
+	return fmt.Sprintf("procgroup: %d processes are still there %v after SIGKILL (%s): %v",
+		len(e.Left), e.Wait, NameLeft(e.Left), e.Err)
+}
+
+func (e *LeftError) Unwrap() error { return e.Err }
+
+// Left is one process [End] or [EndUntil] left running.
+type Left struct {
+	Running
+	// Program is [Process.Program], "" where it was gone by then.
+	Program string
+	// Refused is that it refused SIGKILL. One that did not was sent it.
+	Refused bool
+}
+
+// namedLeft is how many processes [NameLeft] names: enough to look one up, in a
 // line a person reads.
 const namedLeft = 10
+
+// NameLeft names the first of left, for a line a person reads. Every word is
+// quoted and cut: a process names itself, and a list read back from a file a
+// job can write is the job's.
+func NameLeft(left []Left) string {
+	named := make([]string, 0, namedLeft)
+	for _, p := range left[:min(len(left), namedLeft)] {
+		how := "was sent SIGKILL"
+		if p.Refused {
+			how = "refused SIGKILL"
+		}
+		named = append(named, fmt.Sprintf("pid %d %.64q, started %.64q, %s", p.PID, p.Program, p.Start, how))
+	}
+	return strings.Join(named, "; ")
+}
 
 // remaining is who is listed, and who was signalled and has not exited.
 func (e *ending) remaining() ([]Running, error) {
