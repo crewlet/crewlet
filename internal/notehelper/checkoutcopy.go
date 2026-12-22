@@ -95,6 +95,10 @@ func (s *copyStaging) beside() (string, error) {
 	return beside, nil
 }
 
+// dropStaging removes a staging directory once it is empty, so never one holding
+// another firing's copy, nor a file that stands in its place.
+func dropStaging(staging string) { _ = syscall.Rmdir(staging) }
+
 // otherFilesystemError is a copy no one rename can move into place: the
 // run's skills directory is on another filesystem than its staging directory
 // (a skills directory that is a mount point of its own). The skill is left out,
@@ -505,10 +509,10 @@ func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging
 					err, spec.Copied, uerr)
 			}
 		}
-		_ = os.Remove(staging)
+		dropStaging(staging)
 		return handedSkill{}, err
 	}
-	_ = os.Remove(staging) // emptied; never one holding another firing's copy
+	dropStaging(staging)
 	if spec.held != nil {
 		spec.held.add(key, final)
 	}

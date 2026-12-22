@@ -945,7 +945,7 @@ func (h *heldCopies) retake(ctx context.Context, r copyRecord, staging string) e
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(built); _ = os.Remove(staging) }()
+	defer func() { _ = os.RemoveAll(built); dropStaging(staging) }()
 	if err = buildCopy(built, plan.items, plan.renamed); err != nil {
 		return err
 	}

@@ -738,8 +738,8 @@ func TestOneFiringsCopiesAreBound(t *testing.T) {
 // name with its SKILL.md renamed, and no staging is left (that a name is
 // listed before its copy is written: TestACopyThatNeverLandsIsTakenOffTheList).
 //
-// Mutation: leave a copy never built listed, build it in place, or keep the
-// staging, and a check goes red.
+// Mutation: leave a copy never built listed, build it in place, keep the
+// staging, or take out a file that stands in its place, and a check goes red.
 func TestACopyIsListedBeforeItIsWrittenAndAppearsWhole(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/one/SKILL.md": "---\nname: one\n---\n",
@@ -764,7 +764,7 @@ func TestACopyIsListedBeforeItIsWrittenAndAppearsWhole(t *testing.T) {
 		}
 	}
 	if err := os.Remove(staging); err != nil {
-		t.Fatal(err)
+		t.Fatalf("what stood in the staging directory's place is gone: %v", err)
 	}
 	r.launchSaying(t)
 	if got := read(t, r.skills+"/repo:one/SKILL.md") + read(t, r.skills+"/repo:one/a"); got != "---\nname: \"repo:one\"\n---\nA" {

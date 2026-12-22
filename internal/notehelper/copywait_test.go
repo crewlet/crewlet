@@ -26,6 +26,7 @@ func newWaitRig(t *testing.T, files map[string]string) waitRig {
 	if err := errors.Join(os.MkdirAll(r.state, 0o700), os.MkdirAll(r.skills, 0o700)); err != nil {
 		t.Fatal(err)
 	}
+	writeAt(t, filepath.Join(r.state, "handed"), "") // as the launch leaves it
 	real, err := filepath.EvalSymlinks(r.skills)
 	if err != nil {
 		t.Fatal(err)
