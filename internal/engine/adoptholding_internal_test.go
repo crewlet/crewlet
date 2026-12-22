@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -304,5 +305,52 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 	}
 	if got := taskState(t, eb, "t-1"); got != d.before {
 		t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
+	}
+}
+
+// THE NAMES ARE SWEPT BY WHAT A TRIM WAS LICENSED TO REMOVE. A blocked tick licenses
+// nothing and still publishes a floor, where the log starts, and the node it's blocked for
+// can be the very one that asks for its newest record.
+//
+// Mutations: sweep to the floor; sweep the record at the bound too.
+func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
+	t.Parallel()
+	e, back, running := trimmedTracker(t)
+	var last uint64
+	for i := range 3 {
+		last = appendEviction(t, running, fmt.Sprintf("op-evict-%d", i), fmt.Sprintf("node-%d", i))
+	}
+	waitUntil(t, 20*time.Second, "the node to apply them", func() bool { return trackerAt(e).Seq >= last })
+	name := running.domain.Name()
+	names := func() int {
+		t.Helper()
+		return countRows(t, e, `SELECT COUNT(*) FROM statelog_consumed WHERE stream = ?`, running.spec.Name)
+	}
+	sweep := func(when string, floor coord.TrimFloor) {
+		t.Helper()
+		floor.Domain, floor.Generation, floor.At, floor.By = name, trackerAt(e).Generation, time.Now().UTC(), "node-a"
+		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
+			t.Fatalf("%s: publish the floor: %v", when, err)
+		}
+		if _, err := e.core.Load().log.consumedNames()[name](t.Context()); err != nil {
+			t.Fatalf("%s: sweep: %v", when, err)
+		}
+	}
+	if held := names(); held != 3 {
+		t.Fatalf("the rows name %d records, want the 3 evictions: the premise fails", held)
+	}
+	sweep("blocked", coord.TrimFloor{Floor: last + 1, BlockedBy: string(statelog.TermApplied)})
+	if held := names(); held != 3 {
+		t.Errorf("after a blocked tick whose floor is past them all the rows name %d records, want all 3", held)
+	}
+	sweep("up to the last", coord.TrimFloor{TrimTo: last, Floor: last})
+	if held := names(); held != 2 {
+		t.Errorf("after a trim up to the last record the rows name %d records, want it and the one before", held)
+	}
+	sweep("past the last", coord.TrimFloor{TrimTo: last + 1, Floor: last + 1})
+	newest, found, err := statelog.NewestConsumed(t.Context(), e.backends.Store.Replicated().Reader(), running.domain)
+	if err != nil || !found || newest.Seq != last || names() != 1 {
+		t.Errorf("after a trim past them all the rows name %d records, the newest %+v (%v), want the one at %d",
+			names(), newest, err, last)
 	}
 }
