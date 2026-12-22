@@ -33,6 +33,7 @@ type harnessLog struct {
 	refuse  error // answers every turn that changes a file
 	seats   map[string]error
 	before  func(executordomain.HarnessTurn)
+	within  func(context.Context)
 	outcome statelog.Outcome
 	yielded bool                                   // answers every turn that yields to another as yielding
 	landed  *executorkeep.LeftOuts                 // what the turn yielded to left out
@@ -42,11 +43,14 @@ type harnessLog struct {
 	weights []int
 }
 
-func (l *harnessLog) ApplyHarnessTurn(_ context.Context, call executordomain.Call,
+func (l *harnessLog) ApplyHarnessTurn(ctx context.Context, call executordomain.Call,
 	t executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
 	raw, err := json.Marshal(t)
 	if err != nil {
 		return executordomain.HarnessResult{}, err
+	}
+	if l.within != nil {
+		l.within(ctx)
 	}
 	if l.before != nil {
 		l.before(t)

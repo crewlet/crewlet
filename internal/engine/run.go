@@ -1078,7 +1078,7 @@ type Engine struct {
 	// ([harnessPending.file]).
 	harnessFiling ctxGate
 
-	// harnessSwept is where the sweep of what waits last stopped
+	// harnessSwept is when a sweep last came to each set of what waits
 	// ([harnessPending.sweep]).
 	harnessSwept harnessSweepTurn
 

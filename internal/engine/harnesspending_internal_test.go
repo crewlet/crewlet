@@ -473,8 +473,9 @@ func (s newerPendings) ListHarnessPending(ctx context.Context, handle string) (c
 // not read, until it is removed.
 type unreadPendings struct {
 	coord.HarnessPendings
-	op   string
-	gone bool
+	op    string
+	taken time.Time
+	gone  bool
 }
 
 func (s *unreadPendings) PurgeUnreadHarnessPending(_ context.Context, u coord.UnreadHarnessPending) (bool, error) {
@@ -486,7 +487,8 @@ func (s *unreadPendings) ListHarnessPending(ctx context.Context, handle string) 
 	listing, err := s.HarnessPendings.ListHarnessPending(ctx, handle)
 	if !s.gone && (handle == "" || handle == "ana") {
 		listing.Unread = append(listing.Unread, coord.UnreadHarnessPending{Key: "k", Version: 1,
-			ID: coord.HarnessPendingID{Handle: "ana", Harness: "claude-code", OpID: s.op}, Err: errors.New("no head")})
+			ID:  coord.HarnessPendingID{Handle: "ana", Harness: "claude-code", TakenAt: s.taken, OpID: s.op},
+			Err: errors.New("no head")})
 	}
 	return listing, err
 }
@@ -497,9 +499,7 @@ func (s *unreadPendings) ListHarnessPending(ctx context.Context, handle string) 
 func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
-	damaged := capturedOf(1, 10)
-	damaged.MintedAt = r.now // of today, so no sweep removes it yet
-	r.store = &unreadPendings{HarnessPendings: r.fleet, op: r.writes.OpID(damaged)}
+	r.store = &unreadPendings{HarnessPendings: r.fleet, op: "op-1", taken: r.now} // of today, so it stays
 	for _, handle := range []string{"ana", "ben"} {
 		c := capturedOf(1, 10)
 		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, "t-"+handle, "l", r.now
@@ -518,8 +518,10 @@ func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 
 // A RECORD THAT DOES NOT READ GOES A DAY AFTER ITS CAPTURE OR WITH ITS SEAT, and at
 // once where its key does not say when it was taken, since the collector deletes
-// nothing while it is there. Mutations, each red: remove it at the first sweep;
-// keep it past the day; keep one of no age; leave it when its seat goes.
+// nothing while it is there. The day is from its take, however long before that
+// its job was launched. Mutations, each red: remove it at the first sweep; keep it
+// past the day; count the day from the launch; keep one of no age; leave it when
+// its seat goes.
 func TestARecordThatDoesNotReadGoesInADayOrWithItsSeat(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -536,11 +538,11 @@ func TestARecordThatDoesNotReadGoesInADayOrWithItsSeat(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
-			at := capturedOf(1, 10)
-			at.MintedAt = r.now
-			store := &unreadPendings{HarnessPendings: r.fleet}
+			job := capturedOf(1, 10)
+			job.MintedAt = r.now.Add(-48 * time.Hour)
+			store := &unreadPendings{HarnessPendings: r.fleet, op: r.writes.OpID(job)}
 			if !c.ageless {
-				store.op = r.writes.OpID(at)
+				store.taken = r.now
 			}
 			r.store = store
 			if err := c.end(r); err != nil || store.gone != c.gone {
@@ -1085,6 +1087,176 @@ func TestTheNextSweepStartsWhereTheLastStopped(t *testing.T) {
 			t.Fatalf("a sweep came to %v, want %v", tried, want)
 		}
 	}
+}
+
+// EVERY SET'S TURN COMES, HOWEVER MANY USE UP A SWEEP: with three that do and one
+// filed after the second, each sweep comes to the two left longest, and a set
+// that no longer waits is forgotten. Mutations: once each has had a turn, start
+// with the oldest again; keep a set that went.
+func TestEverySetsTurnComesHoweverManyUseUpASweep(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	file := func(handle string) {
+		t.Helper()
+		r.now = r.now.Add(time.Second)
+		c := capturedOf(1, 10)
+		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, "t-"+handle, "l", r.now
+		if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, handle := range []string{"ana", "ben", "cy"} {
+		file(handle)
+	}
+	r.log.err = errNoNodeServes
+	for n, want := range [][]string{{"ana", "ben"}, {"cy", "ana"}, {"dee", "ben"}, {"ana", "cy"}, {"ben", "dee"},
+		{"ana", "cy"}} {
+		if n == 2 {
+			file("dee")
+		}
+		var tried []string
+		ctx, spent := context.WithCancel(t.Context())
+		r.log.before = func(turn executordomain.HarnessTurn) {
+			if tried = append(tried, turn.Handle); len(tried) == 2 {
+				spent()
+			}
+		}
+		_, _ = r.sweep(ctx)
+		spent()
+		if !slices.Equal(tried, want) {
+			t.Fatalf("sweep %d came to %v, want %v", n+1, tried, want)
+		}
+	}
+	if err := r.discard(t.Context(), "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _ = r.sweep(t.Context()); len(r.swept.came) != 3 {
+		t.Errorf("the sweeps remember %v, want the three sets that wait", r.swept.came)
+	}
+}
+
+// A NODE THAT IS STOPPING COUNTS NOTHING: a sweep its stop ended asks the store no
+// more, since the stop waits for the sweep and not for a listing beside it.
+// Mutation: count on time of its own.
+func TestAStoppedSweepAsksTheStoreNoMore(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = errNoNodeServes
+	r.take(r.run("t1"))
+	store := &countedPendings{HarnessPendings: r.fleet}
+	r.store = store
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	r.log.before = func(executordomain.HarnessTurn) { stop(); store.after = true }
+	if gone, err := r.sweep(ctx); gone != 0 || !errors.Is(err, errNoNodeServes) || store.listed != 0 {
+		t.Errorf("a stopped sweep ended %d, %v and listed %d more times, want none, why it stopped and no more",
+			gone, err, store.listed)
+	}
+}
+
+// countedPendings counts the listings asked for once after is set.
+type countedPendings struct {
+	coord.HarnessPendings
+	after  bool
+	listed int
+}
+
+func (s *countedPendings) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+	if s.after {
+		s.listed++
+	}
+	return s.HarnessPendings.ListHarnessPending(ctx, handle)
+}
+
+// WHERE THE COMPANY KEEPS NO QUEUE A TAKE HAS ALL ITS TIME TO APPLY, none of it set
+// aside for a filing that would be refused, and what no node applies is
+// unapplied. A store that does not say may keep one, so there the time is set
+// aside. Mutations: set it aside either way; take no answer for no queue.
+func TestATakeSetsTimeAsideOnlyWhereAQueueIsKept(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		set   func(*pendingRig)
+		aside bool
+	}{
+		"a queue":      {set: func(*pendingRig) {}, aside: true},
+		"no queue":     {set: func(r *pendingRig) { r.fleet.HoldHarnessPending(0) }},
+		"nothing said": {set: func(r *pendingRig) { r.store = silentPendings{r.fleet} }, aside: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			c.set(r)
+			r.log.err = errNoNodeServes
+			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+			defer cancel()
+			whole, _ := ctx.Deadline()
+			aside := false
+			r.log.within = func(ctx context.Context) {
+				by, _ := ctx.Deadline()
+				aside = !by.Equal(whole)
+			}
+			left, _, waits := r.queued().ApplyMemory(ctx, r.run("t1"))
+			if aside != c.aside || waits != c.aside {
+				t.Errorf("time set aside %t and waiting %t, want both %t; left out %+v", aside, waits, c.aside, left.Files)
+			}
+			if !c.aside && (len(left.Files) != 1 || left.Files[0].Why != executorkeep.LeftUnapplied) {
+				t.Errorf("with no queue it left out %+v, want its file unapplied", left.Files)
+			}
+		})
+	}
+}
+
+// silentPendings does not say whether the company keeps a queue.
+type silentPendings struct{ coord.HarnessPendings }
+
+func (silentPendings) KeepsHarnessPending(context.Context) (bool, error) {
+	return false, coord.ErrUnavailable
+}
+
+// AN ENTRY IS JUDGED BY WHAT WAS READ, NOT BY WHAT WAS LISTED: one another node
+// wrote again meanwhile, under a key this node lacks, is left for a node that has
+// it, and its run still says it waits. Mutation: judge the listing alone.
+func TestAnEntryMovedToAnotherKeyMeanwhileIsLeftWaiting(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = errNoNodeServes
+	r.take(r.run("t1"))
+	r.log.err, r.log.ops = nil, nil
+	r.store = &movedPendings{HarnessPendings: r.fleet, move: func() {
+		peer := *r.harnessPending
+		peer.store, peer.cipher = r.fleet, func() secrets.Cipher { return valueRing(t, "k2") }
+		entry, _, err := r.fleet.HarnessPending(t.Context(), r.heads()[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := openPending(valueRing(t, "k1"), entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = peer.rewrite(t.Context(), &entry, c); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := r.drains(); !errors.Is(err, errPendingNotHere) || len(r.log.ops) != 0 || len(r.heads()) != 1 {
+		t.Errorf("the drain answered %v, told the log %v and left %d, want it not here, nothing and one", err,
+			r.log.ops, len(r.heads()))
+	}
+	if said := r.says("t1"); said["t1.md"] != executorkeep.LeftPending {
+		t.Errorf("its run says %v, want that it waits", said)
+	}
+}
+
+// movedPendings runs move between a listing and the read of an entry.
+type movedPendings struct {
+	coord.HarnessPendings
+	move func()
+}
+
+func (s *movedPendings) HarnessPending(ctx context.Context, id coord.HarnessPendingID) (coord.HarnessPending, bool,
+	error) {
+
+	s.move()
+	return s.HarnessPendings.HarnessPending(ctx, id)
 }
 
 // THE ALARM READS THE FULLEST SEAT AND THE OLDEST, and nothing once the sample

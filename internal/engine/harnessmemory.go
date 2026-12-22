@@ -249,7 +249,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 			"files", len(c.Changes), "detail", err.Error())
 		return leftAs(c, executorkeep.LeftUnapplied), "", false
 	}
-	waits := w.pending != nil && c.State == executorkeep.TakeFinal
+	waits := w.pending != nil && c.State == executorkeep.TakeFinal && w.pending.kept(ctx)
 	applying, cancel := ctx, context.CancelFunc(func() {})
 	if waits {
 		applying, cancel = withoutLast(ctx, harnessPendingFiling(c))
