@@ -114,4 +114,6 @@ with --secret-env-vars GIT_CONFIG_GLOBAL: the enum the same; the model's shell a
   path in none
 without the flag: the extension holds it; SIGTERM to Copilot from the extension's onSessionStart, left unanswered:
   exit 143, no model request
+the next launch of that session, with no GIT_CONFIG_GLOBAL: new or resumed, it answers, enum user only; a new session
+  deleted (sessions.bulkDelete) before the signal: exit 1, its directory gone, and the next launch starts it new
 git commands Copilot's own process ran: remote -v, rev-parse, symbolic-ref, branch, status, diff; no fetch, push or ls-remote
