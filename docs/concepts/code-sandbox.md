@@ -3584,9 +3584,9 @@ in with last reported. The answer is one of three:
 beside.** It is [set aside](#how-a-coding-task-runs) on the inbox, and a person
 who wrote it is told which of the two it waits for. Each time one of the seat's
 runs ends or parks while another works, the seat is asked again; once every run
-that was working as it was first weighed has stopped, it starts unasked. That
-holds for one a run read meanwhile and handed back, too. A writer's newer message
-in a conversation is weighed together with their waiting one, never ahead of it. A
+that was working as it was first weighed has stopped, it starts unasked, even
+where a run read it meanwhile and handed it back. A writer's newer message in a
+conversation is weighed together with their waiting one, never ahead of it. A
 revision that sets the seat back to `fixed` starts what waits at once.
 
 Work the seat let start is not weighed again if it comes back, as when its
