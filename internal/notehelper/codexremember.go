@@ -32,23 +32,29 @@ type rememberConfig struct {
 const rememberMaxBytes = 1 << 20
 
 // remembered is what codex-remember says on stdout, one line of JSON: how
-// many threads the memory holds, how many Codex answered for, why each it
-// refused was, and Whole, that Codex was asked for every one and answered for
-// at least one. NOT WHOLE IS A MEMORY CODEX IS ABOUT TO DROP THREADS OF THAT
-// NOBODY REFUSED, so nothing of it is taken back.
+// many threads the memory holds, how many Codex answered for and how many it
+// refused, why the first was, what stopped the asking short, and Whole, that
+// Codex was asked for every one and answered for at least one. NOT WHOLE IS A
+// MEMORY CODEX MAY DROP THREADS OF THAT NOBODY REFUSED, so the run's take
+// keeps nothing of it (internal/sandbox/executor's codexThreadsKept).
 type remembered struct {
-	Threads  int               `json:"threads"`
-	Answered int               `json:"answered"`
-	Refused  map[string]string `json:"refused,omitempty"`
-	Whole    bool              `json:"whole"`
+	Threads  int    `json:"threads"`
+	Answered int    `json:"answered"`
+	Refused  int    `json:"refused"`
+	Refusal  string `json:"refusal,omitempty"`
+	Stopped  string `json:"stopped,omitempty"`
+	Whole    bool   `json:"whole"`
 }
 
 // runCodexRemember is codex-remember: exit 0 where the memory is whole
 // ([remembered]), 1 where it is not or cannot be told, saying why.
 func runCodexRemember(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	got, err := codexRemember(ctx, f.config)
-	if err == nil && !got.Whole {
-		err = errors.New("codex refused every one")
+	switch {
+	case err != nil:
+		got.Stopped = err.Error()
+	case !got.Whole:
+		err = errors.New("codex refused every one: " + got.Refusal)
 	}
 	if werr := json.NewEncoder(stdout).Encode(got); err == nil {
 		err = werr
@@ -95,10 +101,9 @@ func codexRemember(ctx context.Context, config string) (remembered, error) {
 	for _, id := range threads {
 		answer, err := a.call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": false})
 		if refusal := (*rpcError)(nil); errors.As(err, &refusal) {
-			if got.Refused == nil {
-				got.Refused = map[string]string{}
+			if got.Refused++; got.Refusal == "" {
+				got.Refusal = refusal.Error()
 			}
-			got.Refused[id] = refusal.Error()
 			continue
 		}
 		if err != nil {

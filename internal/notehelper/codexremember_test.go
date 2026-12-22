@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // CODEX IS ASKED FOR EACH THREAD ITS MEMORY IS OF, one at a time and in order.
@@ -18,8 +18,8 @@ import (
 // leaves the memory not whole, saying how many had answered.
 //
 // Mutations, each red: stop at the first refusal, take an answer unread, call
-// a memory whole that nobody answered for, bound each answer and not the step,
-// or drop a refusal's reason.
+// a memory whole that nobody answered for, or drop a refusal's reason or what
+// stopped the asking.
 func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 	t.Parallel()
 	refused := &rpcError{Code: -32600, Message: "thread not loaded"}
@@ -29,20 +29,19 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 		refuse  []string // the threads refused
 		other   string   // the thread answered with another's id
 		silent  string   // the thread never answered
+		stopped bool     // the asking stops short of the rest, saying why
 		want    remembered
 		asked   []string
 	}{
 		{name: "every one answered", threads: "a\nb\nc\n", asked: []string{"a", "b", "c"},
 			want: remembered{Threads: 3, Answered: 3, Whole: true}},
 		{name: "one refused", threads: "a\nb\nc\n", refuse: []string{"a"}, asked: []string{"a", "b", "c"},
-			want: remembered{Threads: 3, Answered: 2, Whole: true,
-				Refused: map[string]string{"a": "-32600 thread not loaded"}}},
+			want: remembered{Threads: 3, Answered: 2, Refused: 1, Refusal: "-32600 thread not loaded", Whole: true}},
 		{name: "none answered", threads: "a\nb\n", refuse: []string{"a", "b"}, asked: []string{"a", "b"},
-			want: remembered{Threads: 2, Refused: map[string]string{"a": "-32600 thread not loaded",
-				"b": "-32600 thread not loaded"}}},
-		{name: "another thread's answer", threads: "a\nb\nc\n", other: "b", asked: []string{"a", "b"},
+			want: remembered{Threads: 2, Refused: 2, Refusal: "-32600 thread not loaded"}},
+		{name: "another thread's answer", threads: "a\nb\nc\n", other: "b", asked: []string{"a", "b"}, stopped: true,
 			want: remembered{Threads: 3, Answered: 1}},
-		{name: "no answer in time", threads: "a\nb\nc\n", silent: "b", asked: []string{"a", "b"},
+		{name: "no answer in time", threads: "a\nb\nc\n", silent: "b", asked: []string{"a", "b"}, stopped: true,
 			want: remembered{Threads: 3, Answered: 1}},
 		{name: "a memory of no thread", want: remembered{Whole: true}},
 	} {
@@ -95,8 +94,10 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 				t.Errorf("exit %d (one-shot %v), want %d; stderr %s", code, once, want, errs.String())
 			}
 			var got remembered
-			if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, c.want) {
-				t.Errorf("it said %s (%v), want %+v", out.String(), err, c.want)
+			err := json.Unmarshal(out.Bytes(), &got)
+			stopped := got.Stopped
+			if got.Stopped = ""; err != nil || got != c.want || c.stopped != (stopped != "") {
+				t.Errorf("it said %s (%v), want %+v, stopped short %v", out.String(), err, c.want, c.stopped)
 			}
 			if !slices.Equal(asked.all(), c.asked) {
 				t.Errorf("Codex was asked for %q, want %q", asked.all(), c.asked)
@@ -105,5 +106,38 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 				t.Errorf("stderr holds %q for a memory whole %v", said, c.want.Whole)
 			}
 		})
+	}
+}
+
+// THE BOUND IS THE STEP'S, NOT AN ANSWER'S: a run waits for all of it before
+// it starts, so a Codex slow for every thread is stopped once the step's time
+// is up, however short of it each answer was.
+//
+// Mutation, red: bound each answer alone.
+func TestTheStepIsBoundedHoweverManyThreadsAreAsked(t *testing.T) {
+	t.Parallel()
+	socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+		if method != "thread/read" {
+			return map[string]any{}, nil
+		}
+		var p struct {
+			ThreadID string `json:"threadId"`
+		}
+		_ = json.Unmarshal(params, &p)
+		time.Sleep(time.Second) //fixedwait:simulated a Codex slow for every thread
+		return map[string]any{"thread": map[string]any{"id": p.ThreadID}}, nil
+	})
+	dir := t.TempDir()
+	threads, config := filepath.Join(dir, "threads"), filepath.Join(dir, "remember.json")
+	raw, _ := json.Marshal(rememberConfig{Socket: socket, Wait: 3, Threads: threads})
+	for p, content := range map[string]string{threads: "a\nb\nc\nd\ne\nf\n", config: string(raw)} {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := codexRemember(t.Context(), config)
+	if err == nil || got.Whole || got.Answered >= got.Threads {
+		t.Errorf("a step past its bound came to %+v (%v), want it stopped short of its %d threads", got, err,
+			got.Threads)
 	}
 }
