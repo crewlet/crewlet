@@ -1010,7 +1010,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	// hook hands a checkout cloned during the run ([museNestedCommand]); a box
 	// with none starts without it, unless notes or loads need the helper.
 	nested := true
-	if err := writeNoteHelper(ctx, box, paths.MuseNoteHelper()); errors.Is(err, errNoHelperBuild) &&
+	if err = writeNoteHelper(ctx, box, paths.MuseNoteHelper()); errors.Is(err, errNoHelperBuild) &&
 		!req.Steer.Set() && !req.SkillLoads.Set() && req.Hold == "" {
 		nested = false
 	} else if err != nil {

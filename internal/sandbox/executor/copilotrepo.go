@@ -128,7 +128,7 @@ func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	}
 	said := strings.Split(res.Stdout, "\x00")
 	var config []byte
-	changed := false
+	var changed bool
 	if !slices.Contains(said, "shared") {
 		config, changed, err = copilottrust.Set(login, copilottrust.Kept(listed, copilottrust.Run{Workspace: work, Person: person}))
 	} else {
