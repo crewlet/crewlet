@@ -87,9 +87,10 @@ func TestALaunchReadsGitletBeforeItSealsItsHolds(t *testing.T) {
 			if call, ok := n.(*ast.CallExpr); ok {
 				switch name := call.Fun.(type) {
 				case *ast.Ident:
-					if name.Name == "launchHolds" {
+					switch name.Name {
+					case "launchHolds":
 						sealed = call.Pos()
-					} else if name.Name == "CodeToolDeps" {
+					case "CodeToolDeps":
 						reads = append(reads, call.Pos())
 					}
 				case *ast.SelectorExpr:
