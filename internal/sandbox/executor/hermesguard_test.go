@@ -246,6 +246,42 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
+// A config.yaml THAT LINKS TO A FILE THAT IS NOT THERE IS NONE, as Hermes reads
+// it, so a box home that keeps one runs; a home of the run's own is refused by
+// the copy and the linked home's file, both named, where that file switches the
+// run's plugin off.
+//
+// Mutations, each red: take such a link for a file that cannot be read; name the
+// copy alone.
+func TestAHermesConfigurationIsReadWhereItsLinkLeads(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	runner, box := hermesGuardBox(t)
+	plant(t, box, map[string]string{".hermes/.env": ""})
+	if err := os.Symlink("../dotfiles/hermes.yaml", box.Home()+"/.hermes/config.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+		t.Errorf("a config.yaml that links to no file: the run failed: %s", res.Error)
+	}
+
+	runner, box = hermesGuardBox(t)
+	out := filepath.Join(t.TempDir(), "hermes.yaml")
+	if err := os.WriteFile(out, []byte(`{"plugins": {"disabled": ["crewlet-runner"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, box, map[string]string{".hermes/.env": ""})
+	at := box.Home() + "/.hermes/config.yaml"
+	if err := os.Symlink(out, at); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+	want := executor.PathsFor(box).HermesRunHome() + "/config.yaml (a copy of " + at + "): its plugins.disabled names crewlet-runner"
+	if res.Success || !strings.Contains(res.Error, want) {
+		t.Errorf("a linked config.yaml that disables the runner's plugin: the run answered %v, %q; want it refused with %q", res.Success, res.Error, want)
+	}
+}
+
 // THE RUNNER'S PLUGIN IS ENABLED IN THE RUN'S OWN config.yaml, NEVER IN THE
 // LINKED HOME'S, and again once that file changed and the copy was made anew, or
 // the guard would refuse every run after it.

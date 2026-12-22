@@ -651,12 +651,12 @@ func ownGatewayAsked(t *testing.T, linked, files, moved map[string]string, env [
 }
 
 // A RUN WHOSE OWN GATEWAY WOULD CONNECT A CHAT PLATFORM ALL THE SAME IS REFUSED,
-// naming it and each setting it comes from, a file's key or a variable's name
-// and place, never a value: here with a managed scope that states none off, as
+// naming it and each setting it comes from, a file's key, the linked home's with
+// the copy of it, or a variable's name and place, never a value: here with a managed scope that states none off, as
 // on a release that read the statement no more. In a home in the box it is no
 // reason.
 //
-// Mutations, each red: drop the look; name no setting; give a block's or a
+// Mutations, each red: drop the look; name no setting, or the copy alone; give a block's or a
 // variable's value; name every variable of the environment.
 func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
 	t.Parallel()
@@ -666,7 +666,7 @@ func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
 		said  string
 	}{
 		"a file's key": {files: map[string]string{"config.yaml": `{"platforms": {"telegram": {"enabled": true, "token": "s3cret"}}}`},
-			said: "telegram (platforms.telegram.enabled in <home>/config.yaml)"},
+			said: "telegram (platforms.telegram.enabled in <home>/config.yaml (a copy of <linked>/config.yaml))"},
 		"a variable in .env": {files: map[string]string{"config.yaml": `{}`, ".env": "TELEGRAM_BOT_TOKEN=s3cret\n"},
 			said: "telegram (TELEGRAM_BOT_TOKEN in <home>/.env)"},
 		"a variable of the run": {files: map[string]string{"config.yaml": `{}`}, env: []string{"SLACK_BOT_TOKEN=s3cret"},

@@ -1251,6 +1251,14 @@ def put(path, data):
 OWN_HOME = "CREWLET_HERMES_OWN_HOME"
 
 
+def home_file(path):
+    """path, a configuration file of the run's Hermes home, as a refusal names it: with the linked home's file where it
+    is a copy of one, where a person changes what every later run reads."""
+    linked = os.environ.get(OWN_HOME)
+    source = os.path.join(linked, "config.yaml") if linked else ""
+    return "%s (a copy of %s)" % (path, source) if source and os.path.exists(source) else str(path)
+
+
 def toolset_names(value):
     """A configuration value's names, read as Hermes reads one (parse_config_string_list): a list, one name, or the
     list `hermes config set` writes as a string."""
@@ -1478,7 +1486,7 @@ def servers(staged_path, guarded):
             continue
         why = []
         if isinstance(home, dict) and name in home:
-            why.append("%s declares it" % get_config_path())
+            why.append("%s declares it" % home_file(get_config_path()))
         if isinstance(system, dict) and name in system and system_dir is not None:
             why.append("%s declares it" % (system_dir / "config.yaml"))
         if name in owners:
@@ -1499,14 +1507,19 @@ LAUNCH_SWITCHES = {"safe_mode": "without its MCP servers and plugins",
 
 def unreadable(path):
     """Why the box's configuration file at path cannot be read whole, or None: there but no regular file, not
-    readable, or not YAML (where Hermes's yaml is at hand), which Hermes would load as empty, without a word."""
-    if not os.path.lexists(path):
+    readable, or not YAML (where Hermes's yaml is at hand), which Hermes would load as empty, without a word. A link
+    to a file that is not there is none, as Hermes reads it; one that cannot be followed is there."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
         return None
+    except OSError:
+        pass
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
-        return "%s is there but cannot be read (%s), so Hermes would run without it (fix or remove it)" % (path, e)
+        return "%s is there but cannot be read (%s), so Hermes would run without it (fix or remove it)" % (home_file(path), e)
     try:
         import yaml
     except ImportError:
@@ -1514,7 +1527,7 @@ def unreadable(path):
     try:
         yaml.safe_load(text)
     except yaml.YAMLError as e:
-        return "%s does not read as YAML (%s), so Hermes would run without it (fix it)" % (path, str(e).replace("\n", " "))
+        return "%s does not read as YAML (%s), so Hermes would run without it (fix it)" % (home_file(path), str(e).replace("\n", " "))
     return None
 
 
@@ -1524,7 +1537,7 @@ def box_layers():
     from hermes_cli import managed_scope
     from hermes_cli.config import get_config_path, read_raw_config
     run_scope = os.environ.get("HERMES_MANAGED_DIR", "")
-    layers = [(str(get_config_path()), read_raw_config())]
+    layers = [(home_file(get_config_path()), read_raw_config())]
     os.environ.pop("HERMES_MANAGED_DIR", None)
     box_dir = managed_scope.get_managed_dir()
     if box_dir is not None:
