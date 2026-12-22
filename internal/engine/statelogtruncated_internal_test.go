@@ -125,8 +125,10 @@ func TestANodeWhosePeerSaysTheLogDivergedRefusesItsWrites(t *testing.T) {
 // down and never says the log diverged, so only the record now held there tells B
 // that nothing was decided. Let through, B's writes are what A's reanchor discards.
 //
-// ONE CAUSE, ONE ALARM ON EACH NODE meanwhile: B's stays `log_truncated`, a restart
-// of B included, and A, started again, raises `log_stopped` alone.
+// ONE ALARM FOR THIS LOG ON EACH NODE meanwhile: B's stays `log_truncated`, a
+// restart of B included, and A, started again, raises `log_stopped` alone. Of this
+// log, because the restore cut others too, and one nothing wrote since ends below
+// A's rows still.
 //
 // Mutation: ask only whether a record is there, and B's writes come back and its
 // alarm goes once enough was read; ask of the peer found before alone, and its
@@ -143,8 +145,9 @@ func TestReadsDoNotLiftTheRefusalOverAPeerThatIsDown(t *testing.T) {
 		r := quietRetention(t, e)
 		later := time.Now().Add(statelog.StallGrace + statelog.AlarmInterval)
 		r.now = func() time.Time { return later }
-		if rep := r.Report(t.Context()); !alarmed(rep, want) || alarmed(rep, not) {
-			t.Errorf("%s raised %+v, want %s and no %s", r.nodeID, rep.Alarms, want, not)
+		rep := r.Report(t.Context())
+		if log := (worklet.Domain{}).Name(); !alarmedOver(rep, want, log) || alarmedOver(rep, not, log) {
+			t.Errorf("%s raised %+v, want %s over %s and no %s", r.nodeID, rep.Alarms, want, log, not)
 		}
 	}
 	s := eb.core.Load().log
@@ -356,6 +359,10 @@ func TestAFindingIsAskedAboutPastAnAnswerFromBeforeIt(t *testing.T) {
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
+	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "gone-1"); err != nil ||
+		res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("a write: %+v, %v", res, err)
+	}
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the log: %v", err)
