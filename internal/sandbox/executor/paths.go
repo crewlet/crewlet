@@ -917,8 +917,8 @@
 //
 // # Where a run compacts is its harness's to say
 //
-// No run but Codex's is pinned to a window; where one compacts is asked of its
-// harness, in its box (ADR-2950; claudepoint.go, opencodepoint.go).
+// No run is pinned to a window; its harness is asked, in its box (ADR-2950;
+// claudepoint.go, codexpoint.go, opencodepoint.go).
 //
 // # An OpenCode continuation's first request, judged in its box
 //

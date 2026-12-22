@@ -15,7 +15,7 @@ import (
 // compacts whatever the brief and no reading is asked; the same capture under
 // a bounded count is asked once, each call keyed by its place.
 //
-// Mutation: ask a reading under compactsWhatever, or key Qwen Code's calls by
+// Mutation: ask a reading of a count with no bound, or key Qwen Code's calls by
 // anything but their place, and a case goes red.
 func TestAQwenCountThatMayMaskAsksNoReading(t *testing.T) {
 	t.Parallel()
@@ -27,7 +27,7 @@ func TestAQwenCountThatMayMaskAsksNoReading(t *testing.T) {
 		"a bounded count":       {far, 1},
 	} {
 		basis := openCodeKept
-		basis.Harness, basis.Release, basis.Count, basis.CountProvider = executor.QwenCodeName, "0.28.4",
+		basis.Harness, basis.Release, basis.Count, basis.CountAnchor = executor.QwenCodeName, "0.28.4",
 			tc.count, ""
 		reads := &reading{byContent: true}
 		lostRelaunchWith(t, buildOpts{reads: reads}, basis, nil, runner.Resume{BasisRestart: new(""),

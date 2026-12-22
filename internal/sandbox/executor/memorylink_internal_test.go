@@ -1,0 +1,936 @@
+package executor
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// linkedStore is one directory a registered runner carries as the seat's
+// memory, with two files the seat holds in it.
+type linkedStore struct {
+	runner *Runner
+	row    memoryStore
+	scope  memoryScope
+	files  [2]string // stored paths
+
+	// stands is a scope no clear empties, a shared one in the workspace: a
+	// link there outlives every launch.
+	stands bool
+}
+
+// storesBox is a box in which every store has its directory: Qwen Code names
+// its projects' one by the release the box's own prints ([qwenProjectKey]).
+func storesBox(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	_, box, _ := memoryBox(t)
+	setQwenRelease(t, PathsFor(box), qwenRelease())
+	return box
+}
+
+// linkedStores is every directory scope of every on row of the harness memory
+// table, so a harness added later is covered with no edit here. A scope none
+// of the shapes below fits fails the test: give it one.
+func linkedStores(t *testing.T) map[string]linkedStore {
+	t.Helper()
+	box := storesBox(t)
+	paths := PathsFor(box)
+	out := map[string]linkedStore{}
+	for _, h := range Registered() {
+		row, on := memoryOf(h.Name())
+		if !on {
+			continue
+		}
+		for _, sc := range row.Scopes {
+			if sc.File {
+				continue // one path, never a directory: TestAFileScopeIsOneFileAtEverySite
+			}
+			s := linkedStore{runner: New(h), row: row, scope: sc}
+			s.stands = sc.Shared && !slices.ContainsFunc(sharedListScopes(paths, row),
+				func(l memoryListScope) bool { return l.stored == sc.stored() })
+			for _, names := range [][2]string{{"deploy/SKILL.md", "deploy/notes.md"}, {"first.md", "second.md"}} {
+				a, b := path.Join(sc.stored(), names[0]), path.Join(sc.stored(), names[1])
+				_, inA := row.scopeOf(paths, a)
+				_, inB := row.scopeOf(paths, b)
+				if s.files[0] == "" && inA && inB && (sc.Kind == executorkeep.FileSkill) == strings.HasPrefix(names[0], "deploy/") {
+					s.files = [2]string{a, b}
+				}
+			}
+			if s.files[0] == "" {
+				t.Fatalf("%s's scope %s takes none of the files this test stores: add a shape it carries", h.Name(), sc.stored())
+			}
+			out[h.Name()+" "+sc.stored()] = s
+		}
+	}
+	return out
+}
+
+// memory is the seat's stored set: the store's two files.
+func (s linkedStore) memory() *sandbox.HarnessMemory {
+	first := "the first note\n"
+	if s.scope.Kind == executorkeep.FileSkill {
+		first = hermesSkill("deploy")
+	}
+	return memoryOfFiles(sandbox.HarnessMemoryFile{Path: s.files[0], Content: first},
+		sandbox.HarnessMemoryFile{Path: s.files[1], Content: "the second note\n"})
+}
+
+// dir is the store's directory on the host, where box's last launch placed it.
+func (s linkedStore) dir(t *testing.T, box sandbox.Sandbox) string {
+	t.Helper()
+	paths := PathsFor(box)
+	rel, ok := s.scope.inBox(readLaunchRecord(t, box).Places)
+	if !ok {
+		t.Fatalf("the launch placed %s nowhere", s.scope.stored())
+	}
+	return path.Join(s.row.Root(paths), rel)
+}
+
+// under is a stored file's path below the store's directory.
+func (s linkedStore) under(file string) string {
+	return strings.TrimPrefix(file, s.scope.stored()+"/")
+}
+
+// The places a case's link leads.
+const (
+	leadsHome    = "a directory in the home"
+	leadsBeyond  = "a directory beyond the home"
+	leadsNowhere = "nothing"
+	leadsClosed  = "a directory the box cannot enter"
+)
+
+var linkLeads = []string{leadsHome, leadsBeyond, leadsNowhere, leadsClosed}
+
+// leadTarget is where a case's link leads, outside every memory directory.
+func leadTarget(t *testing.T, box sandbox.Sandbox, lead string) string {
+	t.Helper()
+	if lead == leadsBeyond {
+		return filepath.Join(t.TempDir(), "mem")
+	}
+	return filepath.Join(PathsFor(box).Home, "dotfiles", "mem")
+}
+
+// closeDir takes away the modes of dir, a directory or a file, until open is
+// called or the test ends.
+func closeDir(t *testing.T, dir string) (open func()) {
+	t.Helper()
+	fi, err := os.Stat(dir)
+	if err == nil {
+		err = os.Chmod(dir, 0o000)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	open = func() { _ = os.Chmod(dir, fi.Mode()) }
+	t.Cleanup(open)
+	return open
+}
+
+// moveBehindLink moves dir to target and leaves a link to it in its place.
+func moveBehindLink(t *testing.T, dir, target string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, target); err != nil {
+		t.Fatal(err)
+	}
+	link(t, target, dir)
+}
+
+// theOwnFile is a person's own file in the directory a link leads to.
+const theOwnFile, theOwnText = "a-persons-own.txt", "a person's own\n"
+
+// A MEMORY DIRECTORY THE RUN MADE A LINK IS READ THROUGH IT, AND ONE THAT
+// CANNOT BE READ LOSES NOTHING: over every store of the harness memory table, a
+// take reads the files behind the scope's own link, or changes nothing and
+// names it unlisted. The next launch replaces the link and restores the seat's
+// files, touching nothing it led to; one no clear lists is left out.
+//
+// Mutations, each red: list with no -H; end a scope whose link leads nowhere,
+// or whose directory will not open; report no unlisted scope; let the clear's
+// listing enter the link, or miss a dangling one; restore into a link.
+func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
+	t.Parallel()
+	const secret = "sk-test-handed-to-the-job-0123456789"
+	for name, s := range linkedStores(t) {
+		for _, lead := range linkLeads {
+			t.Run(name+"/"+lead, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				mem := s.memory()
+				first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+				dir, target := s.dir(t, box), leadTarget(t, box, lead)
+				moveBehindLink(t, dir, target)
+				put(t, target, theOwnFile, theOwnText)
+				edited := "the second note\nand a token " + secret + "\n"
+				put(t, target, s.under(s.files[1]), edited)
+				open := func() {}
+				switch lead {
+				case leadsNowhere:
+					if err := os.RemoveAll(target); err != nil {
+						t.Fatal(err)
+					}
+				case leadsClosed:
+					open = closeDir(t, target)
+				}
+
+				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret})
+				if err != nil {
+					t.Fatal(err)
+				}
+				changes := changesByPath(take)
+				for p, c := range changes {
+					if c.Removed() {
+						t.Errorf("the take hands back %s as removed: the seat loses it", p)
+					}
+				}
+				why := leftByPath(take)[s.scope.stored()]
+				if lead == leadsNowhere || lead == leadsClosed {
+					if len(changes) != 0 || why != executorkeep.LeftUnlisted {
+						t.Errorf("the take changes %v and names the scope %q, want none and %q", keysOf(changes), why,
+							executorkeep.LeftUnlisted)
+					}
+				} else {
+					c, ok := changes[s.files[1]]
+					switch {
+					case why != "":
+						t.Errorf("the take names the scope %q, want it read through its link", why)
+					case !ok || c.Captured == nil || c.Base == nil:
+						t.Errorf("the take hands back %v, want the run's change of %s with its base", keysOf(changes), s.files[1])
+					case strings.Contains(*c.Captured, secret) || !strings.Contains(*c.Captured, "and a token"):
+						t.Errorf("the change behind the link was captured as %q, want it scrubbed", *c.Captured)
+					}
+					if _, ok := changes[s.files[0]]; ok {
+						t.Errorf("the take hands back %s, which the run did not change", s.files[0])
+					}
+				}
+
+				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
+				open()
+				fi, err := os.Lstat(dir)
+				if err != nil || fi.IsDir() == s.stands {
+					t.Fatalf("the memory directory after the next launch is %v (%v), want one of its own: %v", fi, err, !s.stands)
+				}
+				for i, f := range s.files {
+					if got := readBoxFile(dir, s.under(f)); !s.stands && got != mem.Files[i].Content {
+						t.Errorf("the next launch left %s reading %q, want the seat's", f, got)
+					}
+				}
+				if lead != leadsNowhere {
+					for rel, want := range map[string]string{theOwnFile: theOwnText, s.under(s.files[1]): edited} {
+						if got := readBoxFile(target, rel); got != want {
+							t.Errorf("behind the link, %s reads %q after the next launch, want %q", rel, got, want)
+						}
+					}
+				}
+				left := map[string]executorkeep.LeftOutReason{}
+				if s.stands {
+					left[s.scope.stored()] = executorkeep.LeftPlaceUnusable
+				}
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 ||
+					!maps.Equal(leftByPath(take), left) {
+					t.Errorf("a take after the next launch hands back %v and leaves out %v (%v), want nothing and %v",
+						keysOf(changesByPath(take)), take.LeftOut.Files, err, left)
+				}
+			})
+		}
+	}
+}
+
+// A LINK MADE BEFORE THE LAUNCH COSTS NEITHER THE SEAT NOR THE PERSON A FILE:
+// a launch replaces a private scope's link with a directory of its own and
+// takes from there; a shared scope's link stands and the scope is neither
+// restored nor taken, at the box's next launch too: its setup is unknown, or,
+// where no clear lists it, its place unusable. What the link led to is never
+// touched, nor taken for the seat's, and nothing stored is called removed.
+//
+// Mutations, each red: list a setup's dangling link as an empty scope; restore
+// into a scope still a link.
+func TestALinkMadeBeforeTheLaunchCostsNoFile(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		for _, lead := range linkLeads {
+			t.Run(name+"/"+lead, func(t *testing.T) {
+				t.Parallel()
+				// WHERE THE LAUNCH PLACES THE SCOPE is learned from a launch in the
+				// same box, emptied after it, a placed scope's directory being
+				// named after the box's own path.
+				box := storesBox(t)
+				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+				dir, target := s.dir(t, box), leadTarget(t, box, lead)
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(PathsFor(box).memoryLaunchRecord()); err != nil {
+					t.Fatal(err)
+				}
+				link(t, target, dir)
+				open := func() {}
+				if lead != leadsNowhere {
+					put(t, target, theOwnFile, theOwnText)
+					put(t, target, s.under(s.files[0]), "a person's of the same name\n")
+				}
+				if lead == leadsClosed {
+					open = closeDir(t, target)
+				}
+				mem, src := s.memory(), sandbox.MemorySetup{Made: true}
+				for i := range 2 {
+					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, mem, src)}
+					fi, err := os.Lstat(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if linked := fi.Mode()&os.ModeSymlink != 0; linked != s.scope.Shared {
+						t.Errorf("after launch %d the directory is %v, want a link still only for a shared scope", i, fi.Mode())
+					}
+					take, err := s.runner.TakeMemory(t.Context(), box, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					why := leftByPath(take)[s.scope.stored()]
+					var want executorkeep.LeftOutReason
+					if s.scope.Shared {
+						want = executorkeep.LeftSetupUnknown
+					}
+					if s.stands {
+						want = executorkeep.LeftPlaceUnusable
+					}
+					if why != want || len(take.Changes) != 0 {
+						t.Errorf("take %d changes %v and names the scope %q, want none and %q", i,
+							keysOf(changesByPath(take)), why, want)
+					}
+				}
+				open()
+				if lead == leadsNowhere {
+					return
+				}
+				for rel, want := range map[string]string{theOwnFile: theOwnText,
+					s.under(s.files[0]): "a person's of the same name\n"} {
+					if got := readBoxFile(target, rel); got != want {
+						t.Errorf("behind the link, %s reads %q after two launches, want %q", rel, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// WHAT LIES BEHIND A SCOPE'S LINK IS TAKEN AS WHAT LIES IN A DIRECTORY IS: a
+// take of the same files answers the same through the link as without it, a
+// file past the bound, a link below the scope and a removal named alike, and a
+// tree past what a listing reads leaves the scope unlisted, no file removed.
+//
+// Mutations, each red: list the scope with no -H; follow every link (-L).
+func TestTheBoundsHoldBehindAMemoryDirectorysLink(t *testing.T) {
+	t.Parallel()
+	const secret = "sk-test-handed-to-the-job-0123456789"
+	for _, large := range []bool{false, true} {
+		t.Run("a tree past the listing "+strconv.FormatBool(large), func(t *testing.T) {
+			t.Parallel()
+			answers := map[bool]sandbox.MemoryTake{}
+			for _, linked := range []bool{false, true} {
+				r, box, dir := memoryBox(t)
+				launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"},
+					sandbox.HarnessMemoryFile{Path: cm + "gone.md", Content: "gone\n"}))
+				put(t, dir, "a.md", "a, token "+secret+"\n")
+				put(t, dir, "huge.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+				if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
+					t.Fatal(err)
+				}
+				elsewhere := t.TempDir()
+				put(t, elsewhere, "beyond.md", "BEHIND-A-LINK-BELOW\n")
+				link(t, elsewhere, filepath.Join(dir, "below"))
+				if large {
+					fillMemory(t, filepath.Join(dir, "refs"), memoryListingMaxBytes>>20)
+				}
+				if linked {
+					moveBehindLink(t, dir, filepath.Join(PathsFor(box).Home, "dotfiles", "mem"))
+				}
+				take, err := r.TakeMemory(t.Context(), box, []string{secret})
+				if err != nil {
+					t.Fatal(err)
+				}
+				take.Launch = "" // the box's own
+				answers[linked] = take
+			}
+			got, left := changesByPath(answers[true]), leftByPath(answers[true])
+			if large {
+				if c, ok := got[cm+"gone.md"]; ok || left[claudeAutoMemoryStored] != executorkeep.LeftUnlisted {
+					t.Errorf("past the listing's bound the take hands back %+v and names the scope %q", c, left[claudeAutoMemoryStored])
+				}
+				return // which files a cut listing reached is the walk's own order
+			}
+			if !reflect.DeepEqual(answers[true], answers[false]) {
+				t.Errorf("the take through the link differs from the directory's:\n%+v\n%+v", answers[true], answers[false])
+			}
+			switch {
+			case left[cm+"huge.md"] != executorkeep.LeftTooLarge, left[cm+"below"] != executorkeep.LeftBadPath, len(left) != 2:
+				t.Errorf("behind the link the take leaves out %v, want the file past the bound and the link below", left)
+			case len(got) != 2 || !got[cm+"gone.md"].Removed() || got[cm+"a.md"].Captured == nil ||
+				strings.Contains(*got[cm+"a.md"].Captured, secret):
+				t.Errorf("behind the link the take hands back %v", keysOf(got))
+			}
+		})
+	}
+}
+
+// A KEYED STORE IS READ THROUGH A LINK ABOVE IT AS THROUGH NONE: where the
+// directory a harness names its keyed one in is the link, the seat's files are
+// still taken and another working directory's is still named
+// [executorkeep.LeftOtherKey], never passed over in silence.
+//
+// Mutation, red: list the directories beside the key with no -H.
+func TestATakeNamesTheOtherKeysBehindALink(t *testing.T) {
+	t.Parallel()
+	keyed := 0
+	for name, s := range linkedStores(t) {
+		if s.scope.Key == nil {
+			continue
+		}
+		keyed++
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := storesBox(t)
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			parent := path.Dir(s.dir(t, box))
+			put(t, parent, "another-key/note.md", "another's\n")
+			moveBehindLink(t, parent, leadTarget(t, box, leadsHome))
+			take, err := s.runner.TakeMemory(t.Context(), box, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]executorkeep.LeftOutReason{s.scope.Dir + "/another-key": executorkeep.LeftOtherKey}
+			if left := leftByPath(take); len(take.Changes) != 0 || !maps.Equal(left, want) {
+				t.Errorf("the take changes %v and leaves out %v, want none and %v", keysOf(changesByPath(take)), left, want)
+			}
+		})
+	}
+	if keyed == 0 {
+		t.Error("no registered runner keeps a keyed store, so nothing above was checked")
+	}
+}
+
+// boxShellsAndTools is every shell a box may run scripts under with this
+// machine's tools, and busybox's with its own first on PATH, as an Alpine box
+// has them.
+func boxShellsAndTools(t *testing.T) []shellHere {
+	t.Helper()
+	shells := boxShellsHere(t)
+	busybox := prereqtest.OnPath(t, "busybox", "Alpine's boxes run their scripts under it", "install busybox, as ci.yml does")
+	applets, err := exec.CommandContext(t.Context(), busybox, "--list").Output()
+	if err != nil {
+		t.Fatalf("listing busybox's applets: %v", err)
+	}
+	tools := t.TempDir()
+	for applet := range strings.FieldsSeq(string(applets)) {
+		link(t, busybox, filepath.Join(tools, applet))
+	}
+	return append(shells, shellHere{name: "busybox-tools",
+		argv: []string{"env", "PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH"), busybox, "sh"}})
+}
+
+// EVERY SHELL AND EVERY find A BOX MAY HAVE READS A LINKED DIRECTORY ALIKE:
+// under each shell with this machine's tools, and under busybox's with its own
+// find and readlink first on PATH, as an Alpine box has them, a take enters the
+// scope's link and leaves a dangling one unlisted, and the launch after it
+// names where each led.
+//
+// NOT PARALLEL: it reads the process's log, which parallel cases write to.
+//
+// Mutations, each red: log no link; log one a shared scope keeps; name a
+// placed scope's new place alone; run the clear's removal through the link.
+func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			r, plain, _ := memoryBox(t)
+			box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
+			paths := PathsFor(box)
+			settings := func(dir string) {
+				put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/`+dir+`"}`)
+			}
+			settings("notes")
+			mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"},
+				sandbox.HarnessMemoryFile{Path: claudeUserAgentStored + "/r/MEMORY.md", Content: "r\n"})
+			launchClaudeMemory(t, r, box, mem)
+			// The old place a link with a newline in where it leads, the new one a
+			// link already, the agents' memory a dangling one.
+			notes, moved := filepath.Join(paths.Home, "notes"), filepath.Join(paths.Home, "dot\nfiles", "mem")
+			moveBehindLink(t, notes, moved)
+			put(t, moved, "a.md", "a, changed\n")
+			agents := filepath.Join(paths.Home, claudeUserAgentStored)
+			if err := os.RemoveAll(agents); err != nil {
+				t.Fatal(err)
+			}
+			link(t, "nowhere", agents)
+			newer, theirs := filepath.Join(paths.Home, "newer"), filepath.Join(paths.Home, "theirs")
+			put(t, theirs, theOwnFile, theOwnText)
+			link(t, theirs, newer)
+
+			take, err := r.TakeMemory(t.Context(), box, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, left := changesByPath(take), leftByPath(take)
+			if c := changes[cm+"a.md"]; len(changes) != 1 || c.Captured == nil || *c.Captured != "a, changed\n" ||
+				!maps.Equal(left, map[string]executorkeep.LeftOutReason{claudeUserAgentStored: executorkeep.LeftUnlisted}) {
+				t.Errorf("the take hands back %v and leaves out %v", keysOf(changes), left)
+			}
+
+			logs.Reset()
+			settings("newer")
+			launchClaudeMemory(t, r, box, mem)
+			led := map[string]string{}
+			for line := range strings.Lines(logs.String()) {
+				var l struct{ Msg, Event, Link, Target string }
+				if err := json.Unmarshal([]byte(line), &l); err != nil {
+					t.Fatal(err)
+				}
+				if l.Link != "" {
+					if _, twice := led[l.Link]; twice {
+						t.Errorf("%s was logged twice", l.Link)
+					}
+					led[l.Link] = l.Target
+				}
+			}
+			if want := map[string]string{notes: moved, newer: theirs, agents: "nowhere"}; !maps.Equal(led, want) {
+				t.Errorf("the launch logged the links %q, want %q", led, want)
+			}
+			if readBoxFile(theirs, theOwnFile) != theOwnText || readBoxFile(moved, "a.md") != "a, changed\n" {
+				t.Error("the launch touched what a link led to")
+			}
+			if readBoxFile(newer, "a.md") != "a\n" || readBoxFile(agents, "r/MEMORY.md") != "r\n" {
+				t.Error("the launch did not restore the seat's memory in the links' places")
+			}
+		})
+	}
+}
+
+// WHAT HIDES OR DISPLACES A MEMORY DIRECTORY DELETES NOTHING IN IT: over every
+// store, where a file stands in its place, or a file, a link leading nowhere or
+// a closed directory where the one it lies in was, a take changes nothing and
+// names the scope unlisted. The box's next launch goes on, restoring the seat's
+// files or leaving the scope out; left out, its take leaves it out too, whatever
+// the run made there, and a new box has every file back. A directory above that
+// is plainly gone took the memory with it, and the take says so.
+//
+// Mutations, each red: end a scope hidden from above; end every scope of a root
+// so hidden; end one a file stands for; restore into a hidden scope; take a
+// scope its launch left out.
+func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
+	t.Parallel()
+	const gone, aFile, fileItself = "gone above", "a file above", "a file in its place"
+	for name, s := range linkedStores(t) {
+		for _, lead := range []string{leadsNowhere, leadsClosed, gone, aFile, fileItself} {
+			t.Run(name+"/"+lead, func(t *testing.T) {
+				t.Parallel()
+				box, mem := storesBox(t), s.memory()
+				first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+				dir := s.dir(t, box)
+				at, open := path.Dir(dir), func() {}
+				if lead == fileItself {
+					at = dir
+				}
+				if lead == leadsClosed {
+					open = closeDir(t, at)
+				} else if err := os.RemoveAll(at); err != nil {
+					t.Fatal(err)
+				}
+				switch lead {
+				case leadsNowhere:
+					link(t, leadTarget(t, box, lead), at)
+				case aFile, fileItself:
+					put(t, path.Dir(at), path.Base(at), "not a directory\n")
+				}
+				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				why := leftByPath(take)[s.scope.stored()]
+				if lead == gone {
+					if len(take.Changes) != 2 || !take.Changes[0].Removed() || !take.Changes[1].Removed() || why != "" {
+						t.Errorf("the take changes %v and names the scope %q, want both files removed",
+							keysOf(changesByPath(take)), why)
+					}
+					return
+				}
+				if len(take.Changes) != 0 || why != executorkeep.LeftUnlisted {
+					t.Errorf("the take changes %v and names the scope %q, want none and %q",
+						keysOf(changesByPath(take)), why, executorkeep.LeftUnlisted)
+				}
+
+				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
+				restored := s.holds(dir, mem)
+				if lead == fileItself && restored == s.scope.Shared {
+					t.Errorf("the next launch restored the seat's files: %v, want it only where the scope is no shared one", restored)
+				}
+				if !restored {
+					open()
+					if fi, err := os.Lstat(at); err == nil && !fi.IsDir() {
+						if err := os.Remove(at); err != nil {
+							t.Fatal(err)
+						}
+					}
+					put(t, dir, s.under(s.files[1]), "what this run made there\n")
+				}
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil {
+					t.Fatal(err)
+				}
+				if why := leftByPath(take)[s.scope.stored()]; len(take.Changes) != 0 || (why == "") != restored {
+					t.Errorf("the take after the next launch changes %v and names the scope %q, the launch having restored it: %v",
+						keysOf(changesByPath(take)), why, restored)
+				}
+
+				other := storesBox(t)
+				launchMemory(t, s.runner, other, mem, sandbox.MemorySetup{Made: true})
+				if !s.holds(s.dir(t, other), mem) {
+					t.Error("a launch in a new box did not restore the seat's files")
+				}
+			})
+		}
+	}
+}
+
+// holds reports whether dir on the host holds the store's two files of mem.
+func (s linkedStore) holds(dir string, mem *sandbox.HarnessMemory) bool {
+	return readBoxFile(dir, s.under(s.files[0])) == mem.Files[0].Content &&
+		readBoxFile(dir, s.under(s.files[1])) == mem.Files[1].Content
+}
+
+// belowStore is what a store holds for a link below it: sub, the directory
+// closest under the scope, with a file at its top and one deeper; and beside it
+// a file a run changes and one it deletes. Each a path below the scope.
+type belowStore struct{ sub, deeper, top, deep, beside, old string }
+
+var (
+	belowSkills = belowStore{sub: "deploy", deeper: "deploy/refs", top: "deploy/SKILL.md", deep: "deploy/refs/notes.md",
+		beside: "other/SKILL.md", old: "old/SKILL.md"}
+	belowNotes = belowStore{sub: "topic", deeper: "topic/deeper", top: "topic/a.md", deep: "topic/deeper/b.md",
+		beside: "c.md", old: "old/d.md"}
+)
+
+// below is the store's shape for links below it and the seat's set in it,
+// false for a store that carries no directory below its own.
+func (s linkedStore) below(paths Paths) (belowStore, *sandbox.HarnessMemory, bool) {
+	b := belowNotes
+	if s.scope.Kind == executorkeep.FileSkill {
+		b = belowSkills
+	}
+	mem := &sandbox.HarnessMemory{}
+	for _, f := range []string{b.top, b.deep, b.beside, b.old} {
+		p := s.scope.stored() + "/" + f
+		if _, in := s.row.scopeOf(paths, p); !in {
+			return belowStore{}, nil, false
+		}
+		content := "the seat's " + f + "\n"
+		if path.Base(f) == executorkeep.SkillFile {
+			content = hermesSkill(path.Dir(f))
+		}
+		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: p, Content: content})
+	}
+	return b, mem, true
+}
+
+// A LINK BELOW A MEMORY DIRECTORY DELETES NOTHING BEHIND IT AND IS NEVER
+// ENTERED: over every store that carries directories, a take keeps what the seat
+// holds behind it as it was, a skill whole where any part of it is, and still
+// takes the rest: a file changed beside it, a directory deleted. A file made a
+// link is kept too. The next launch restores each in a place of its own and
+// writes nothing through the link.
+//
+// Mutations, each red: judge what is behind a link as deleted; keep every file
+// of the scope; take the rest of a skill half of which is; let a clear keep a
+// link as a file the harness seeded.
+func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
+	t.Parallel()
+	skills, notes := 0, 0
+	for name, s := range linkedStores(t) {
+		b, mem, ok := s.below(PathsFor(storesBox(t)))
+		if !ok {
+			continue
+		}
+		skill := s.scope.Kind == executorkeep.FileSkill
+		if skill {
+			skills++
+		} else {
+			notes++
+		}
+		for _, at := range []string{b.sub, b.deeper, b.beside} {
+			for _, lead := range linkLeads {
+				t.Run(name+"/"+at+"/"+lead, func(t *testing.T) {
+					t.Parallel()
+					box := storesBox(t)
+					first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+					dir, target := s.dir(t, box), leadTarget(t, box, lead)
+					for _, f := range []string{b.top, b.beside} {
+						put(t, dir, f, readBoxFile(dir, f)+"changed by the run\n")
+					}
+					if err := os.RemoveAll(filepath.Join(dir, path.Dir(b.old))); err != nil {
+						t.Fatal(err)
+					}
+					moveBehindLink(t, filepath.Join(dir, at), target)
+					behind := treeOf(t, target)
+					open := func() {}
+					switch lead {
+					case leadsNowhere:
+						if err := os.RemoveAll(target); err != nil {
+							t.Fatal(err)
+						}
+					case leadsClosed:
+						open = closeDir(t, target)
+					}
+
+					take, err := s.runner.TakeMemory(t.Context(), box, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					scope := s.scope.stored() + "/"
+					want, left := map[string]bool{scope + b.old: true}, map[string]executorkeep.LeftOutReason{}
+					switch {
+					case at == b.beside && skill:
+						want[scope+b.top], left[scope+path.Dir(at)] = false, executorkeep.LeftUnlisted
+					case at == b.beside:
+						want[scope+b.top], left[scope+at] = false, executorkeep.LeftBadPath
+					case skill:
+						want[scope+b.beside], left[scope+b.sub] = false, executorkeep.LeftUnlisted
+					default:
+						want[scope+b.beside], left[scope+at] = false, executorkeep.LeftUnlisted
+						if at == b.deeper {
+							want[scope+b.top] = false
+						}
+					}
+					got := map[string]bool{}
+					for p, c := range changesByPath(take) {
+						got[p] = c.Removed()
+					}
+					if !maps.Equal(got, want) || !maps.Equal(leftByPath(take), left) {
+						t.Errorf("the take changes %v (true for removed) and leaves out %v, want %v and %v", got,
+							leftByPath(take), want, left)
+					}
+
+					launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
+					open()
+					if lead != leadsNowhere {
+						if now := treeOf(t, target); !maps.Equal(now, behind) {
+							t.Errorf("behind the link the next launch left %q, want %q", now, behind)
+						}
+					}
+					fi, err := os.Lstat(filepath.Join(dir, at))
+					if linked := err == nil && fi.Mode()&os.ModeSymlink != 0; linked != s.stands {
+						t.Errorf("after the next launch a link stands there: %v (%v), want %v", linked, err, s.stands)
+					}
+					for _, f := range mem.Files {
+						if got := readBoxFile(dir, s.under(f.Path)); !s.stands && got != f.Content {
+							t.Errorf("the next launch left %s reading %q, want the seat's", f.Path, got)
+						}
+					}
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil); err != nil || len(take.Changes) != 0 {
+						t.Errorf("a take after the next launch changes %v (%v), want nothing", keysOf(changesByPath(take)), err)
+					}
+				})
+			}
+		}
+	}
+	if skills == 0 || notes == 0 {
+		t.Errorf("%d skill stores and %d note stores carry a directory, want some of each", skills, notes)
+	}
+}
+
+// A LINK THE LAUNCH FOUND BELOW A SCOPE NO CLEAR EMPTIES KEEPS WHAT IT HIDES
+// OUT OF THE RUN: nothing is restored through it, and where the run then puts a
+// directory of its own in its place, the files there are no change to the
+// seat's, which stand. A box writes through a relative link that stays in its
+// home, and fails the write, and so the launch, at any other.
+//
+// Mutations, each red: restore through a link; take what lies where one stood.
+func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
+	t.Parallel()
+	stood := 0
+	for name, s := range linkedStores(t) {
+		b, mem, ok := s.below(PathsFor(storesBox(t)))
+		if !ok || !s.stands {
+			continue
+		}
+		stood++
+		for _, kind := range []string{"an absolute link", "a relative link"} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				dir := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
+				target := leadTarget(t, box, leadsHome)
+				put(t, target, theOwnFile, theOwnText)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				to := target
+				if kind == "a relative link" {
+					rel, err := filepath.Rel(dir, target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					to = rel
+				}
+				link(t, to, filepath.Join(dir, b.sub))
+				before := treeOf(t, target)
+				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+				if got := treeOf(t, target); !maps.Equal(got, before) {
+					t.Errorf("the launch wrote through the link: %v", keysOf(got))
+				}
+				if err := os.Remove(filepath.Join(dir, b.sub)); err != nil {
+					t.Fatal(err)
+				}
+				put(t, dir, b.top, hermesSkill("deploy")+"the run's own\n")
+				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]executorkeep.LeftOutReason{s.scope.stored() + "/" + b.top: executorkeep.LeftDelivered}
+				if len(take.Changes) != 0 || !maps.Equal(leftByPath(take), want) {
+					t.Errorf("the take changes %v and leaves out %v, want none and %v", keysOf(changesByPath(take)),
+						leftByPath(take), want)
+				}
+			})
+		}
+	}
+	if stood == 0 {
+		t.Error("no store outlives a clear, so nothing above was checked")
+	}
+}
+
+// THE BOX STOPS WRITING A SCOPE AT ITS BOUND, under every shell: a scope past
+// it leaves the listing no longer than its bound and is named unlisted, and one
+// listed before or after it is taken whole. Of the scope past it the files read
+// are taken where it is a directory, none where a link leads to it, nor of a
+// linked tree of more files than a take enters.
+//
+// Mutations, each red: drop the bound in the box; keep a linked scope's cut
+// part; enter a tree of any number of files.
+func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
+	t.Parallel()
+	many := t.TempDir()
+	for i := range memoryLinkedMaxFiles {
+		put(t, many, "note-"+strconv.Itoa(i)+".md", "n\n")
+	}
+	most := filepath.Join(t.TempDir(), "most")
+	link(t, many, most)
+	shells := boxShellsAndTools(t)
+	few := func(sh shellHere) bool {
+		return exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c",
+			memoryFew()+`few "$1"`, "_", most)...).Run() == nil
+	}
+	for _, sh := range shells {
+		if !few(sh) {
+			t.Errorf("%s: a linked tree of %d files is refused, want it entered", sh.name, memoryLinkedMaxFiles)
+		}
+	}
+	put(t, many, "one-more.md", "n\n")
+	notes, agents := cm+"a.md", claudeUserAgentStored+"/r/MEMORY.md"
+	for _, sh := range shells {
+		for _, big := range []string{notes, agents} {
+			for _, tree := range []string{"a directory", "a link", "a link to many files"} {
+				t.Run(sh.name+"/"+big+"/"+tree, func(t *testing.T) {
+					t.Parallel()
+					r, plain, _ := memoryBox(t)
+					box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
+					paths := PathsFor(box)
+					launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: notes, Content: "a\n"},
+						sandbox.HarnessMemoryFile{Path: agents, Content: "r\n"}))
+					dirs := map[string]string{notes: paths.claudeMemoryDir(), agents: filepath.Join(paths.Home, claudeUserAgentStored)}
+					scopes := map[string]string{notes: claudeAutoMemoryStored, agents: claudeUserAgentStored}
+					small := notes
+					if big == notes {
+						small = agents
+					}
+					put(t, dirs[small], strings.TrimPrefix(small, scopes[small]+"/"), "changed\n")
+					switch tree {
+					case "a link to many files":
+						if err := os.RemoveAll(dirs[big]); err != nil {
+							t.Fatal(err)
+						}
+						link(t, many, dirs[big])
+					default:
+						fillMemory(t, filepath.Join(dirs[big], "refs"), memoryListingMaxBytes>>20+2)
+						if tree == "a link" {
+							moveBehindLink(t, dirs[big], filepath.Join(paths.Home, "dotfiles", "mem"))
+						}
+					}
+					take, err := r.TakeMemory(t.Context(), box, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					fi, err := os.Stat(paths.memoryListing())
+					if err != nil || fi.Size() > memoryListingMaxBytes+4096 {
+						t.Errorf("the listing in the box is %d bytes (%v), want one scope's bound and a small one's", fi.Size(), err)
+					}
+					inBig := 0
+					changes := changesByPath(take)
+					for p, c := range changes {
+						if c.Removed() {
+							t.Errorf("the take hands back %s as removed", p)
+						}
+						if within(p, scopes[big]) {
+							inBig++
+						}
+					}
+					if (inBig > 0) != (tree == "a directory") {
+						t.Errorf("the take hands back %d files of the scope past the bound", inBig)
+					}
+					if c := changes[small]; c.Captured == nil || *c.Captured != "changed\n" {
+						t.Errorf("the take hands back %v, want the other scope's change", keysOf(changes))
+					}
+					if left := leftByPath(take); left[scopes[big]] != executorkeep.LeftUnlisted || left[scopes[small]] != "" {
+						t.Errorf("the take leaves out %v, want the scope past the bound alone unlisted", left)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A SETUP LISTED WHOLE IS READ BACK WHOLE: a clear's read of the setup's files
+// holds what a listing of every shared scope of a row may, its content under
+// names as long again, and a take's of linked trees ends inside its command's
+// time at the 5 ms a file's record costs.
+//
+// Mutation: give a row a third shared scope, or double the files' bound.
+func TestTheMemoryListingsBoundsHoldEveryRow(t *testing.T) {
+	t.Parallel()
+	paths := Paths{Home: "/h"}
+	for _, h := range Registered() {
+		row, on := memoryOf(h.Name())
+		if !on {
+			continue
+		}
+		if n := len(sharedListScopes(paths, row)); 2*n*memoryListingMaxBytes > memorySetupReadMaxBytes {
+			t.Errorf("%s has %d shared scopes, whose listing a clear's read of %d bytes does not hold", h.Name(), n,
+				memorySetupReadMaxBytes)
+		}
+		if d := time.Duration(len(row.Scopes)*memoryLinkedMaxFiles) * 5 * time.Millisecond; d >= sandbox.ControlTimeout {
+			t.Errorf("%s's %d scopes, each a link, take %s to list, past the command's %s", h.Name(), len(row.Scopes), d,
+				sandbox.ControlTimeout)
+		}
+	}
+}

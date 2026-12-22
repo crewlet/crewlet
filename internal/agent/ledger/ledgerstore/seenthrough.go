@@ -21,15 +21,14 @@ func NewMemorySeenThrough() *SeenThrough {
 }
 
 // Mark is the position handle's turns read conversation through on stream, zero
-// where none. FAILS OPEN: an unreadable mark is none, so nothing is absorbed.
-func (s *SeenThrough) Mark(ctx context.Context, handle, conversation, stream string) statelog.Position {
+// where none, or why it could not be read: dispatch then absorbs nothing, and a
+// hand-back is not accepted.
+func (s *SeenThrough) Mark(ctx context.Context, handle, conversation, stream string) (statelog.Position, error) {
 	raw, _, err := s.marks.SeenThrough(ctx, handle, markKey(conversation, stream))
 	if err != nil {
-		log.WarnContext(ctx, "seen_through_unreadable", "seat", handle, "error", err,
-			"detail", "absorbing nothing, so a wake already read may start a turn")
-		return statelog.Position{}
+		return statelog.Position{}, err
 	}
-	return parsedMark(raw)
+	return parsedMark(raw), nil
 }
 
 // Advance moves the mark on at's log to at where at is past it; a mark another

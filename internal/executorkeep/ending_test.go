@@ -133,6 +133,92 @@ func TestAnEndingsSpentSessionsAreBounded(t *testing.T) {
 	}
 }
 
+// AN ENDING'S FURTHER SURFACES ARE REFUSED PAST THEIR BOUNDS, NEVER CUT: a
+// surface dropped is a party the next turn is never told was waiting.
+// Mutation: drop the count, empty, size, escaping or UTF-8 check from
+// checkWord, plainWord or surfacesWithin and a case goes red.
+func TestAnEndingsFurtherSurfacesAreBounded(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		surfaces []string
+		ok       bool
+		// within is what Within says, which holds sizes alone, as it does
+		// DeliveredTo's: the write's Validate is what refuses bad UTF-8.
+		within bool
+	}{
+		"none":                        {ok: true, within: true},
+		"at the most":                 {surfaces: slices.Repeat([]string{"jira"}, DeliveredMaxSurfaces-1), ok: true, within: true},
+		"one past":                    {surfaces: slices.Repeat([]string{"jira"}, DeliveredMaxSurfaces)},
+		"an empty surface":            {surfaces: []string{""}},
+		"a surface at its bound":      {surfaces: []string{strings.Repeat("s", WordMaxBytes)}, ok: true, within: true},
+		"a surface past its bound":    {surfaces: []string{strings.Repeat("s", WordMaxBytes+1)}},
+		"a surface that is not UTF-8": {surfaces: []string{"jira-\xff"}, within: true},
+		// A BYTE JSON ESCAPES costs the record six: refused at the write and
+		// out of bounds at the applier, which sizes the record by them.
+		"a surface JSON escapes":      {surfaces: []string{"<jira>"}},
+		"a surface holding a quote":   {surfaces: []string{`ji"ra`}},
+		"a surface holding a control": {surfaces: []string{"ji\tra"}},
+		"a surface holding U+2028":    {surfaces: []string{"ji\u2028ra"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := Ending{Outcome: OutcomeCompleted, DeliveredTo: "slack", DeliveredAlso: tc.surfaces}
+			err := e.Validate()
+			if (err == nil) != tc.ok {
+				t.Errorf("Validate = %v, want ok %v", err, tc.ok)
+			}
+			if err != nil && len(tc.surfaces) == 1 && !strings.Contains(err.Error(), "delivered_also") {
+				t.Errorf("Validate = %v, want it to name delivered_also", err)
+			}
+			if e.Within() != tc.within {
+				t.Errorf("Within = %v, want %v", e.Within(), tc.within)
+			}
+			if got := e.Fit().DeliveredAlso; !slices.Equal(got, tc.surfaces) {
+				t.Errorf("Fit changed the surfaces to %q: a surface cut names another", got)
+			}
+		})
+	}
+}
+
+// THE SURFACE A REPLY WENT TO IS HELD TO THE FURTHER SURFACES' RULE, so the two
+// cannot drift: a word of 1 to WordMaxBytes bytes of UTF-8 that JSON writes as
+// itself, or none where nobody waited. Refused at the write naming the field,
+// out of bounds at the applier but for UTF-8, which the write alone refuses.
+// Mutation: hold DeliveredTo to its size alone, in Validate or surfacesWithin,
+// and an escaping case goes red.
+func TestAnEndingsDeliveredToIsHeldToTheSurfaceRule(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		surface    string
+		ok, within bool
+	}{
+		"none":                        {ok: true, within: true},
+		"a surface":                   {surface: "slack", ok: true, within: true},
+		"a surface at its bound":      {surface: strings.Repeat("s", WordMaxBytes), ok: true, within: true},
+		"a surface past its bound":    {surface: strings.Repeat("s", WordMaxBytes+1)},
+		"a surface that is not UTF-8": {surface: "jira-\xff", within: true},
+		"a surface JSON escapes":      {surface: "<jira>"},
+		"a surface holding a quote":   {surface: `ji"ra`},
+		"a surface holding a control": {surface: "ji\tra"},
+		"a surface holding U+2028":    {surface: "ji\u2028ra"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := Ending{Outcome: OutcomeCompleted, DeliveredTo: tc.surface}
+			err := e.Validate()
+			if (err == nil) != tc.ok {
+				t.Errorf("Validate = %v, want ok %v", err, tc.ok)
+			}
+			if err != nil && !strings.Contains(err.Error(), "delivered_to") {
+				t.Errorf("Validate = %v, want it to name delivered_to", err)
+			}
+			if e.Within() != tc.within {
+				t.Errorf("Within = %v, want %v", e.Within(), tc.within)
+			}
+		})
+	}
+}
+
 // A SPENT SESSION'S WHY SAYS HOW IT WAS SPENT, never both causes: the log keeps
 // the loss, so a reader is told the one that happened.
 // Mutation: word SpentWhy without its loss and a case goes red.
@@ -269,5 +355,49 @@ func TestALaterPlaceIsALaterLaunchsOrALaterCaptureOfIt(t *testing.T) {
 			t.Errorf("%s: (%d, %d) after (%d, %d) is %v, want %v", name, c.p.LaunchSeq, c.p.CaptureSeq,
 				c.o.LaunchSeq, c.o.CaptureSeq, got, c.after)
 		}
+	}
+}
+
+// EVERY ENGINE WORD ON AN ENDING WRITES AS ITSELF: the decision and each loss
+// and instead are code constants, so one JSON escapes is
+// refused by Validate and Within alike, and the end record's bound counts each
+// at its bytes (internal/executordomain.MaxRecordBytes).
+//
+// Mutation: hold wordWithin, or the decision, to size and UTF-8 alone, and a
+// case goes red.
+func TestEveryEngineWordOnAnEndingWritesAsItself(t *testing.T) {
+	t.Parallel()
+	place := CapturePlace{LaunchSeq: 1, CaptureSeq: 1}
+	for name, with := range map[string]func(e *Ending, word string){
+		"decision": func(e *Ending, w string) { e.Decision = w },
+		"an unkept capture's loss": func(e *Ending, w string) {
+			e.Unkept = &Unkept{Loss: Loss(w), LaunchSeq: place.LaunchSeq, CaptureSeq: place.CaptureSeq}
+		},
+		"a spent session's loss": func(e *Ending, w string) {
+			e.SpentSessions = []SpentSession{{Session: "s-1", Loss: Loss(w)}}
+		},
+		"a session not continued's loss": func(e *Ending, w string) {
+			e.NotContinued = []NotContinued{{Loss: Loss(w), Instead: InsteadFresh}}
+		},
+		"what the run did instead": func(e *Ending, w string) {
+			e.NotContinued = []NotContinued{{Loss: LossBoxLost, Instead: Instead(w)}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plain := Ending{Outcome: OutcomeCompleted}
+			with(&plain, "context_exhausted")
+			if err := plain.Validate(); err != nil || !plain.Within() {
+				t.Errorf("a plain word: Validate = %v, Within = %v, want both to take it", err, plain.Within())
+			}
+			for _, word := range []string{"<lost>", `lo"st`, "lo\u2028st"} {
+				escaped := Ending{Outcome: OutcomeCompleted}
+				with(&escaped, word)
+				if escaped.Validate() == nil || escaped.Within() {
+					t.Errorf("%q: Validate = %v, Within = %v, want both to refuse it", word,
+						escaped.Validate(), escaped.Within())
+				}
+			}
+		})
 	}
 }

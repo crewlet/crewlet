@@ -103,7 +103,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"ACountLandsWhereTheEndIsAlreadyRecorded", testACountLandsWhereTheEndIsAlreadyRecorded},
 		{"TheNextRequestIsNeverCarried", testTheNextRequestIsNeverCarried},
 		{"AHarnessEndWritesTheNextRequest", testAHarnessEndWritesTheNextRequest},
-		{"AHarnessEndWritesTheCountsProvider", testAHarnessEndWritesTheCountsProvider},
+		{"AHarnessEndWritesTheCountsAnchor", testAHarnessEndWritesTheCountsAnchor},
 		{"TheCopysWriterIsHandedToTheRelaunchAndNeverCarried", testTheCopysWriterIsHandedToTheRelaunchAndNeverCarried},
 		{"ALaunchRecordsWhatTheBriefItHandedLeftOut", testALaunchRecordsWhatTheBriefItHandedLeftOut},
 		{"TheTurnsLeadsAreKeptBesideItsRowAndOutliveEveryRelaunch", testTheTurnsLeadsAreKeptBesideItsRowAndOutliveEveryRelaunch},

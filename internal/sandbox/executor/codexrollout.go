@@ -122,7 +122,16 @@ type codexRollout struct {
 	// the order they began ([codexRollout.Usage]).
 	spawned []codexSpawnedUsage
 	torn    bool
+	// outOfRoom says the newest turn that failed did so because the session no
+	// longer fits its model ([codexOutOfRoom]).
+	outOfRoom bool
 }
+
+// codexOutOfRoom is the kind Codex gives the error of a turn whose session no
+// longer fits its model, whether the provider refused the turn's own request or
+// the summary's before it: a later launch of the session meets the same refusal
+// (measured on 0.171.0).
+const codexOutOfRoom = `"context_window_exceeded"`
 
 // codexSpawnedUsage is what one turn of a sub-agent's thread spent, and the
 // turn of the root thread it ran under (`root_turn_id`).
@@ -265,6 +274,12 @@ type (
 			ModelContextWindow int64 `json:"model_context_window"`
 		} `json:"info"`
 		RateLimits *codexRateLimitsWire `json:"rate_limits"`
+		Error      *codexErrorWire      `json:"error"`
+	}
+	// codexErrorWire is how a turn failed, by its kind: a word, or an object
+	// named by one.
+	codexErrorWire struct {
+		Kind json.RawMessage `json:"codex_error_info"`
 	}
 	codexRateLimitsWire struct {
 		LimitID   string           `json:"limit_id"`
@@ -407,18 +422,29 @@ func (r *codexRollout) take(line codexLine, at codexTurnsAt) {
 		r.turns = append(r.turns, codexTurnUsage{TurnID: rec.TurnID, Tokens: *rec.Turn})
 	case "event_msg":
 		var ev codexEventWire
-		if wireDecode(line.Payload, &ev) != nil || ev.Type != "token_count" {
+		if wireDecode(line.Payload, &ev) != nil {
 			return
 		}
-		if ev.Info != nil && ev.Info.ModelContextWindow > 0 {
-			r.contextWindow = ev.Info.ModelContextWindow
+		switch ev.Type {
+		case "token_count":
+			r.count(ev)
+		case "task_complete":
+			r.outOfRoom = ev.Error != nil && string(ev.Error.Kind) == codexOutOfRoom
 		}
-		if rl := ev.RateLimits; rl != nil {
-			r.hasLimits = true
-			r.limits = codexLimits{LimitID: rl.LimitID, Primary: rl.Primary.window(), Secondary: rl.Secondary.window()}
-			if rl.PlanType != nil {
-				r.limits.PlanType = *rl.PlanType
-			}
+	}
+}
+
+// count reads a token_count: the window Codex held the model to, and the plan's
+// limits where it states any.
+func (r *codexRollout) count(ev codexEventWire) {
+	if ev.Info != nil && ev.Info.ModelContextWindow > 0 {
+		r.contextWindow = ev.Info.ModelContextWindow
+	}
+	if rl := ev.RateLimits; rl != nil {
+		r.hasLimits = true
+		r.limits = codexLimits{LimitID: rl.LimitID, Primary: rl.Primary.window(), Secondary: rl.Secondary.window()}
+		if rl.PlanType != nil {
+			r.limits.PlanType = *rl.PlanType
 		}
 	}
 }

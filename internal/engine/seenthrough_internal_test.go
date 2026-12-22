@@ -102,7 +102,7 @@ func TestAStateNoticeATurnOnItsItemReadPastStartsNoTurn(t *testing.T) {
 		personMention("t-1", "c-1"), 40, "swe")); got != 1 {
 		t.Fatalf("the person's mention ran %d turns, want one", got)
 	}
-	if mark := seat.d.SeenThrough.Mark(t.Context(), "swe", worklet.ItemConversation("t-1"),
+	if mark, _ := seat.d.SeenThrough.Mark(t.Context(), "swe", worklet.ItemConversation("t-1"),
 		"tracker"); mark != trackerAt(40) {
 		t.Fatalf("the completed turn marked t-1's conversation at %v, want %v", mark, trackerAt(40))
 	}
@@ -194,7 +194,7 @@ func TestAPickupMovesItsItemsSeenThroughMark(t *testing.T) {
 	if got := seat.drain(t, picked); got != 1 {
 		t.Fatalf("the pickup ran %d turns, want one", got)
 	}
-	if mark := seat.d.SeenThrough.Mark(t.Context(), "swe", worklet.ItemConversation("t-1"),
+	if mark, _ := seat.d.SeenThrough.Mark(t.Context(), "swe", worklet.ItemConversation("t-1"),
 		"tracker"); mark != trackerAt(40) {
 		t.Fatalf("the pickup's turn marked t-1 at %v, want the change its key names %v", mark, trackerAt(40))
 	}

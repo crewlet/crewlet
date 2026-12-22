@@ -549,12 +549,13 @@ const (
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
 // event's own type first in its payload): a turn's context or spend, a token
-// count or an aborted turn. Matched at the line's head, never anywhere in it,
-// so no other line that quotes one in its text reaches the result's
-// whole-line read ([readCodexRollout]): an MCP call's end whose structured
-// content names one runs past its bound beside an image.
-const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
-	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
+// count, an aborted turn, or a turn's end with an error, by that key of its own
+// (a text that quotes one has its quotes escaped). Matched at the line's head,
+// never anywhere in it, so no other line that quotes one in its text reaches the
+// result's whole-line read ([readCodexRollout]): an MCP call's end whose
+// structured content names one runs past its bound beside an image.
+const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
+	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|task_complete".*,"error":[{]))`
 
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply
@@ -690,9 +691,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 // artifactFiles is what a Codex run leaves in its box beside the session it
 // continues: its staged configurations with their tokens (config.toml is the
 // home's, put back as the run ends), the socket, the thread, the helper, its
-// routes and its renew config, the server's output. No directory: its skills
-// sit in CODEX_HOME's own skill root beside the home's, and the next Codex run
-// removes the run's ([writeCodexSkills]).
+// routes and its renew config, the server's output.
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
@@ -704,3 +703,8 @@ func (Codex) artifactFiles(p Paths) []string {
 		// the earlier run's start ([codexRunFrom]).
 		p.CodexRunStart(), p.CodexRunStart() + ".next"}
 }
+
+// artifactDirs is the directory a Codex run's launch leaves in its box. Never
+// its skills': they sit in CODEX_HOME's own skill root beside the home's, and
+// the next Codex run removes the run's ([writeCodexSkills]).
+func (Codex) artifactDirs(p Paths) []string { return []string{p.CodexPoint()} }

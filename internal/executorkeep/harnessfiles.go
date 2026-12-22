@@ -385,14 +385,16 @@ const (
 	LeftStillRunning LeftOutReason = "still_running"
 
 	// LeftUnkeyed is a memory directory its harness names after the box's
-	// working directory, by a rule measured for characters or a length that
-	// directory's path does not keep to: the directory the harness used is not
-	// known, so it is neither restored nor taken, and the stored copy stands.
+	// working directory, by a rule measured for characters, a length or
+	// releases that directory's path or the box's harness does not keep to:
+	// the directory the harness used is not known, so it is neither restored
+	// nor taken, and the stored copy stands.
 	LeftUnkeyed LeftOutReason = "unkeyed"
 
 	// LeftOtherKey is a memory directory its harness named after a working
 	// directory other than the box's own: not the one the seat's memory is
-	// restored into, so not the seat's.
+	// restored into, so not the seat's. Where the scope is left out too, as
+	// unkeyed say, which of them is the box's own is not known.
 	LeftOtherKey LeftOutReason = "other_key"
 
 	// LeftInCheckout is a memory directory inside a repository's checkout:
@@ -410,9 +412,12 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
-	// LeftUnlisted is a memory directory holding more than one listing of the
-	// box reads: at a launch it is neither restored nor taken, at a take the
-	// files the listing did reach are taken, and no file is read as deleted.
+	// LeftUnlisted is a memory directory, or a skill in one, a listing of the
+	// box did not read whole: it holds more than a listing reads, the box
+	// cannot enter it, a link or a file stands where it was, or one of those
+	// hides it from above. At a launch it is neither restored nor taken. At a
+	// take the files the listing did reach are taken, none of a skill or of a
+	// directory past the bound behind a link, and no file is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside

@@ -507,8 +507,8 @@ func TestALaunchReadsWhatItPlacesMemoryByAsTheHarnessStarts(t *testing.T) {
 				return []memorySettingsFile{{Path: p.Home + "/managed.d/*.json"},
 					{Path: ".claude/settings.json", InStart: true}, {Path: p.Home + "/missing.json"}}
 			}}}
-	req := sandbox.RunRequest{Env: map[string]string{"SET_HERE": "a value", "SET_EMPTY": ""}}
-	f, err := readMemoryFacts(t.Context(), box, paths, row, req, "")
+	env := map[string]string{"SET_HERE": "a value", "SET_EMPTY": ""}
+	f, err := readMemoryFacts(t.Context(), box, paths, row, env, "")
 	if err != nil {
 		t.Fatal(err)
 	}

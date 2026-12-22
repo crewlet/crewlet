@@ -27,22 +27,20 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
-// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its compaction point,
-// its standing
+// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its standing
 // instructions as `developer_instructions` (the developer message after
 // Codex's own prompt, which it keeps), and its MCP servers, every value a TOML
 // basic string, array or inline table and every key quoted ([tomlString]).
+// NOTHING OF WHERE CODEX COMPACTS, which it settles by its model, a person's
+// own configuration included ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
 // drops a server it cannot reach without a word and runs on with no tools,
 // where `required` fails the run naming it; they are offered on every request,
 // never behind Codex's tool search, where the model saw none (measured).
 // Every server's calls are approved unasked and made at once, as the codex
 // profile measured.
-func codexConfigTOML(servers map[string]sandbox.MCPServer, system, model string) string {
+func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
-	// THE COMPACTION POINT PINNED where the engine judges a continuation
-	// ([codexCompactLimit]).
-	fmt.Fprintf(&b, "model_auto_compact_token_limit = %d\n", codexCompactLimit(model))
 	if system != "" {
 		fmt.Fprintf(&b, "developer_instructions = %s\n", tomlString(system))
 	}
@@ -266,7 +264,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system, req.Model))
+	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system))
 	if err != nil {
 		return "", err
 	}
@@ -287,7 +285,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system, req.Model)); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system)); err != nil {
 			return "", err
 		}
 	}

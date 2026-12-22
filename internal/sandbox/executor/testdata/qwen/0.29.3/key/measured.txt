@@ -1,0 +1,9 @@
+# qwen code 0.29.3, the last release keying by the sanitized path alone. none: as on 0.28.4.
+# realpath<TAB>directory, split at the line's last tab: the directory under ~/.qwen-memory/projects/ a real
+# run of the release made, started by the run's helper in the realpath with managed memory on and
+# QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace; Real.Target entered through a symlink, repo holding a .git.
+/tmp/probe/home/workspace	-tmp-probe-home-workspace
+/tmp/probe/keys/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq	-tmp-probe-keys-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+/tmp/probe/keys/smile😀x	-tmp-probe-keys-smile--x
+/tmp/probe/keys/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt	none
+/tmp/probe/keys/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb	-tmp-probe-keys-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

@@ -3,17 +3,14 @@ package sandbox
 import "slices"
 
 // WHAT ITS HARNESS COUNTS A SESSION AT BEFORE ITS NEXT REQUEST
-// ([ResumedCount]). Before every request, a resumed run's first included,
-// Claude Code compares its count with its window less its reply reserve and a
-// 13,000-token buffer, and there COMPACTS the session to a summary (2.1.310,
-// 2.1.322); OpenCode and Qwen Code by rules of their own, judged in the box
-// (boxpoint.go). The engine's floor continues a session whose next request and
-// brief fit the window less 20,000 tokens, so what it counts as held may be
-// gone. So the count is bounded FROM ABOVE wherever a copy is read whole
-// ([SessionCapture.ResumedCount], [LaunchRecord.ResumedCount]), a continuation
-// not proven whole told as cut off (internal/agent/runner's firstRequest);
-// what the bound cannot see is a [CountMark]. NEVER CARRIED: a carried count
-// could under-state a grown copy.
+// ([ResumedCount]). Before a request, a resumed run's first included, a harness
+// compares its count of the session with a point of its own, which its box says
+// (boxpoint.go), and there COMPACTS the session to a summary: what a brief
+// counts as held may be gone. So the count is bounded FROM ABOVE wherever a
+// copy is read whole ([SessionCapture.ResumedCount],
+// [LaunchRecord.ResumedCount]), a continuation not proven whole told as cut off
+// (internal/agent/runner's firstRequest); what the bound cannot see is a
+// [CountMark]. NEVER CARRIED: a carried count could under-state a grown copy.
 
 // CountMark is why a [ResumedCount] holds no bound: what a whole read of the
 // main thread could not bound by its bytes, or why it was not read whole. Every
@@ -32,8 +29,8 @@ const (
 	// not read in: none named, or one below internal/sandbox/executor's
 	// claudeCountFloor (2.1.310); or an OpenCode session from a release outside
 	// the set its rules were read in (internal/sandbox/executor's
-	// openCodeCountRead), or none named; or a Qwen Code session from any
-	// release but the one measured.
+	// openCodeCountRead), or none named; or a Codex or Qwen Code session from
+	// any release but the one measured.
 	CountRelease CountMark = "release"
 	// CountPrecompact is a session holding a saved compaction Claude Code swaps
 	// in for a summary where its threshold fires
@@ -43,7 +40,8 @@ const (
 	// CountCompacted is a thread whose last main compact boundary has no
 	// counted reply after it: the segment the compaction preserved sits before
 	// the boundary, off the chain the count reads, yet the harness sends it;
-	// or a Qwen Code compression whose figure or history does not read.
+	// or a Codex compaction Codex stated no figure after; or a Qwen Code
+	// compression whose figure or history does not read.
 	CountCompacted CountMark = "compacted"
 	// CountMasked is a Qwen Code session whose tool answers may reach the size
 	// past which its first request clears the oldest. Each is replaced by a
@@ -52,7 +50,8 @@ const (
 	CountMasked CountMark = "masked"
 	// CountUnanchored is an OpenCode session with no counted reply since its
 	// start or its newest completed compaction: OpenCode then estimates the
-	// system prompt, the tools and every message, which no export holds.
+	// system prompt, the tools and every message, which no export holds; or a
+	// Codex session whose rollout states no figure.
 	CountUnanchored CountMark = "unanchored"
 	// CountUsage is a reply since the last boundary whose usage does not read
 	// as Claude Code counts it, or one with no usage and no message id; or a
@@ -70,8 +69,10 @@ const (
 	// Claude Code counts at a flat 2,000 tokens, unbounded by its bytes; or any
 	// other file in an OpenCode session after its counted reply (a person's
 	// message's files, a tool's answer that is no text), whose estimate is not
-	// its bytes; or twenty tool-answer images in a Qwen Code session, which
-	// its first request compacts at whatever its count.
+	// its bytes; or an image or audio in what a Codex session's figure leaves
+	// out, which Codex estimates by its pixels or length; or twenty tool-answer
+	// images in a Qwen Code session, which its first request compacts at
+	// whatever its count.
 	CountMedia CountMark = "media"
 )
 
@@ -98,24 +99,24 @@ const maxCountMarkBytes = 32
 // identity, and its count is [CountUnread].
 const RestartIDMaxBytes = 36
 
-// MaxCountProviderBytes is the longest provider a count names beside it
-// ([SessionCapture.CountProvider], [LaunchRecord.CountProvider]): sixty-four
+// MaxCountAnchorBytes is the longest anchor a count names beside it
+// ([SessionCapture.CountAnchor], [LaunchRecord.CountAnchor]): sixty-four
 // bytes, a provider id OpenCode reads from a configuration key (`anthropic`,
 // `openrouter`, a company's own name for a local server) with room to spare.
-const MaxCountProviderBytes = 64
+const MaxCountAnchorBytes = 64
 
-// ValidCountProvider reports whether p is a provider a record may carry beside
-// a count: none (""), or at most [MaxCountProviderBytes] bytes, each printable
+// ValidCountAnchor reports whether a is an anchor a record may carry beside
+// a count: none (""), or at most [MaxCountAnchorBytes] bytes, each printable
 // ASCII but the five encoding/json escapes (`"`, `\`, `<`, `>` and `&`), so the
 // record writes it as itself and the row's model of its widest record
-// (TestTheWholeRowFitsItsBudget) is exact. A provider that is none of these is
+// (TestTheWholeRowFitsItsBudget) is exact. An anchor that is none of these is
 // none a reader of the session keeps: its count is [CountUnread].
-func ValidCountProvider(p string) bool {
-	if len(p) > MaxCountProviderBytes {
+func ValidCountAnchor(a string) bool {
+	if len(a) > MaxCountAnchorBytes {
 		return false
 	}
-	for i := 0; i < len(p); i++ {
-		switch c := p[i]; {
+	for i := 0; i < len(a); i++ {
+		switch c := a[i]; {
 		case c < 0x20 || c > 0x7e, c == '"', c == '\\', c == '<', c == '>', c == '&':
 			return false
 		}
@@ -123,23 +124,18 @@ func ValidCountProvider(p string) bool {
 	return true
 }
 
-// ResumedCount is at least what Claude Code counts a resumed session at before
-// the brief and the resume's own attachments, read whole off its main thread
-// (internal/sandbox/executor's resumedReading), or what OpenCode counts a
-// session at before its next request, read whole off its export (its
-// openCodeCountReading), or why no bound could be read; the window the run that
-// left the copy reported ([Result.ReportedWindow]); and the thread's newest
-// restart. CLOSED: a later build adds a key beside it on its record
+// ResumedCount is at least what its harness counts a session at before its next
+// request, without the brief and what the box hands over beside it, read whole
+// off the session's own record by its runner (internal/sandbox/executor: Claude
+// Code's resumedReading, OpenCode's openCodeCountReading, Codex's codexCounting,
+// Qwen Code's qwenCounting), or why no bound could be read; and the thread's
+// newest restart. CLOSED: a later build adds a key beside it on its record
 // (wirekeys.go's other way), never a field, so it carries no Extra.
 type ResumedCount struct {
 	// Tokens is the bound; 0 where Mark says there is none.
 	Tokens int64 `json:"tokens,omitempty"`
 	// Mark is what the bound could not see, "" where Tokens is one.
 	Mark CountMark `json:"mark,omitempty"`
-	// Window is the window the run that left the copy reported, 0 for none. It
-	// only ever lowers the window a continuation is judged under where the
-	// engine pins one ([ExecutorWindow.SendsWhole]).
-	Window int64 `json:"window,omitempty"`
 	// Restart is the uuid of the main thread's newest record where the session
 	// its resume hands its model starts over (the line layer's restart rule; of
 	// an OpenCode session, its newest compaction message's id, openCodeRestart),
@@ -178,9 +174,8 @@ func (c *ResumedCount) Restarted() (string, bool) {
 // Worse is the count a continuation of c's or o's copy, whichever its harness
 // resumes, is judged by: none where either is none, since either may be
 // resumed; else the first mark in precedence, since a mark is no bound; else
-// the larger bound, beside the smaller window either reported. The restart is
-// c's: of a capture and the copy in its job's box, the capture names the
-// restart the launch is compared with.
+// the larger bound. The restart is c's: of a capture and the copy in its job's
+// box, the capture names the restart the launch is compared with.
 func (c *ResumedCount) Worse(o *ResumedCount) *ResumedCount {
 	if c == nil || o == nil {
 		return nil
@@ -191,9 +186,6 @@ func (c *ResumedCount) Worse(o *ResumedCount) *ResumedCount {
 		out.Tokens, out.Mark = 0, firstMark(c.Mark, o.Mark)
 	default:
 		out.Tokens = max(c.Tokens, o.Tokens)
-	}
-	if o.Window > 0 && (out.Window <= 0 || o.Window < out.Window) {
-		out.Window = o.Window
 	}
 	return &out
 }
@@ -238,22 +230,21 @@ func (c *ResumedCount) bounded() *ResumedCount {
 	return &out
 }
 
-// provided is c as a record carries it beside provider, the provider of the
-// reply it is anchored on ([ResumedCount.bounded]), and that provider: a
-// provider no record may carry ([ValidCountProvider]) is none, and the count
-// beside it [CountUnread], its identity with it, as a reader of the session
-// writes a count whose provider does not read; nil for no count, whatever
-// provider is.
-func (c *ResumedCount) provided(provider string) (*ResumedCount, string) {
+// anchored is c as a record carries it beside anchor ([ResumedCount.bounded]),
+// and that anchor: one no record may carry ([ValidCountAnchor]) is none, and the
+// count beside it [CountUnread], its identity with it, as a reader of the
+// session writes a count whose anchor does not read; nil for no count, whatever
+// anchor is.
+func (c *ResumedCount) anchored(anchor string) (*ResumedCount, string) {
 	if c == nil {
 		return nil, ""
 	}
 	out := c.bounded()
-	if !ValidCountProvider(provider) {
+	if !ValidCountAnchor(anchor) {
 		out.Tokens, out.Mark, out.Restart = 0, CountUnread, nil
 		return out, ""
 	}
-	return out, provider
+	return out, anchor
 }
 
 // same reports whether c and o say the same of a session's count, a nil one
@@ -267,7 +258,7 @@ func (c *ResumedCount) same(o *ResumedCount) bool {
 	case c.Restart != nil && *c.Restart != *o.Restart:
 		return false
 	}
-	return c.Tokens == o.Tokens && c.Mark == o.Mark && c.Window == o.Window
+	return c.Tokens == o.Tokens && c.Mark == o.Mark
 }
 
 // RestartedSince reports whether a session whose thread last restarted at

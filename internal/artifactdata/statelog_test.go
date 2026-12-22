@@ -30,7 +30,6 @@ func TestTheDatastoreDomainIsACertifiedDomain(t *testing.T) {
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0044).
 			Encode:     encodeSuiteRecord,
-			Fields:     artifactdata.VersionedFields(),
 			Kinds:      kindNames(),
 			Rows:       artifactdata.NewRows,
 			Write:      suiteWrite,

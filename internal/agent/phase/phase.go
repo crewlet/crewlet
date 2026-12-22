@@ -16,6 +16,8 @@
 // balancer's pick ([Registry.Chain], internal/providers/llm/fleet).
 package phase
 
+import "slices"
+
 // Phase names one pass of the turn engine.
 type Phase string
 
@@ -76,18 +78,17 @@ func ReviewDecisions() []Decision {
 	return []Decision{Done, SelfIterate, Failed}
 }
 
-// Valid reports whether d is one of the four this package defines.
+// Decisions are the four this package defines: every word a turn may end on.
+func Decisions() []Decision {
+	// Returned fresh, as [ReviewDecisions] is.
+	return []Decision{Done, SelfIterate, Failed, Skipped}
+}
+
+// Valid reports whether d is one of [Decisions].
 //
 // EMPTY IS NOT VALID here, unlike the tool-choice and transport enums: every
 // producer of a Decision has concluded something, and the absent-field default
 // belongs where the wire shape is decoded — [runner] reads a missing review
 // decision as Done, for a reason it states — not in a predicate that would let
 // an unset field travel as if it meant something.
-func (d Decision) Valid() bool {
-	switch d {
-	case Done, SelfIterate, Failed, Skipped:
-		return true
-	default:
-		return false
-	}
-}
+func (d Decision) Valid() bool { return slices.Contains(Decisions(), d) }
