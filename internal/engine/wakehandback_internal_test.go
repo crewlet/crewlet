@@ -691,13 +691,23 @@ func asideOf(ev *events.Event) steer.Wake {
 }
 
 // unjoinedDrops is every way dispatch drops a delivery no run's read joined: its
-// conversation read past it by a claim of a later message, its chat message
-// answered in its thread by a later turn, and either mark of a running turn's
-// triage.
+// conversation read past it by a claim of a later message, its own key recorded
+// by its own turn or by the run it answered, its chat message answered in its
+// thread by a later turn, and either mark of a running turn's triage.
 var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
 	"its conversation read past it": func(t *testing.T, r *routerRig, _ *events.Event) {
 		later := asideOf(r.publish(t, "lead", "chat:C1", "and one more thing", 8, false))
 		r.runs.claim(t.Context(), identityOfRun(mustRow(t, r.store, "run-1")), []steer.Wake{later})
+	},
+	"worked by its own turn": func(t *testing.T, r *routerRig, ev *events.Event) {
+		if err := r.ledger.Record(t.Context(), "swe", deliveryKeys(ev)[0], "", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"taken as another run's answer": func(t *testing.T, r *routerRig, ev *events.Event) {
+		if err := r.ledger.Record(t.Context(), "swe", deliveryKeys(ev)[0], "run-2", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
 	},
 	"answered in its thread": func(t *testing.T, r *routerRig, ev *events.Event) {
 		keys := deliveryKeys(ev)
@@ -709,12 +719,12 @@ var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
 		}
 	},
 	"filed as a steer note": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.runs.took(t.Context(), "swe", "run-1", steeredKey, asideOf(ev)); err != nil {
+		if err := r.runs.took(t.Context(), "swe", "run-2", steeredKey, asideOf(ev)); err != nil {
 			t.Fatal(err)
 		}
 	},
 	"absorbed by triage": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.runs.took(t.Context(), "swe", "run-1", absorbedKey, asideOf(ev)); err != nil {
+		if err := r.runs.took(t.Context(), "swe", "run-2", absorbedKey, asideOf(ev)); err != nil {
 			t.Fatal(err)
 		}
 	},
@@ -814,6 +824,43 @@ func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A CLAIM DOES NOT HIDE AN EARLIER DROP: the run's read is confirmed only after
+// dispatch dropped the delivery, so its join lands beside the key that dropped
+// it, which another turn wrote. But for a conversation read past the message: a
+// claim moves that mark itself, and a message it absorbs asks nothing.
+//
+// Mutation: look at the keys of unjoined deliveries alone, and every case is
+// taken.
+func TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack(t *testing.T) {
+	t.Parallel()
+	for name, drop := range unjoinedDrops {
+		if name == "its conversation read past it" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			ev := r.asideInChat(t)
+			aside := r.serveAside(t, ev)
+			drop(t, r, ev)
+			d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
+			if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 0 {
+				t.Fatal("dispatch kept the delivery, so the case drops nothing")
+			}
+			r.runs.claim(ctx, identityOfRun(mustRow(t, r.store, "run-1")), []steer.Wake{aside})
+			if by := r.marks(t, joinedKey(aside.ID))[joinedKey(aside.ID)]; by != "run-1" {
+				t.Fatalf("the claim recorded the join by %q, want run-1", by)
+			}
+			err := r.runs.handBack(ctx, "run-1", r.job, []string{aside.ID})
+			var refused *sandbox.WakeRefused
+			if !errors.As(err, &refused) || refused.Wakes[aside.ID] != sandbox.HandBackDeliveryGone {
+				t.Errorf("handing back a message dropped before its claim = %v, want it refused", err)
+			}
+		})
 	}
 }
 

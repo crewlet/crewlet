@@ -122,11 +122,11 @@ func (s *runSteers) handBack(ctx context.Context, turnID, launch string, ids []s
 	return nil
 }
 
-// markHandedBack records [handedBackKey] by every delivery of each of wakes, which
-// the run hands back, detail its turn, and refuses those the marks, read back,
-// show gone ([runSteers.deliveryGone]). A mark another run's hand-back made stands, and
-// starts the same one turn. A mark the ledger did not take, or does not show,
-// is an error.
+// markHandedBack records [handedBackKey] by every delivery of each of wakes,
+// which the run hands back, detail its turn, and refuses those the marks, read
+// back, show gone ([runSteers.deliveryGone]). A mark another run's hand-back
+// made stands, and starts the same one turn. A mark the ledger did not take, or
+// does not show, is an error.
 func (s *runSteers) markHandedBack(ctx context.Context, ident runIdentity, wakes []steer.Wake) error {
 	if s.completions == nil {
 		return nil
@@ -206,19 +206,20 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 
 // dropped reports whether a delivery of w has left the seat's inbox, or will
 // with no turn, as the marks by and its conversation read past it say. One a
-// run joined is dropped where dispatch recorded so ([Dispatcher.dropJoined]) or
-// its own turn ran (a key that names no turn, [Dispatcher.recordWorked]). One
-// none did is dropped by any key [Dispatcher.dropWorked] drops it by.
+// run joined is dropped where dispatch recorded so ([Dispatcher.dropJoined]);
+// one any other turn's key names is dropped by that key ([Dispatcher.dropWorked]),
+// joined or not: a claim writes its join and its keys with one turn id, so a key
+// with another was there before it, and its drop left no record. The
+// conversation's mark drops only an unjoined one: a claim moves that mark itself.
 func dropped(by map[string]string, past bool, w steer.Wake) bool {
-	recorded := func(key string) bool { _, ok := by[key]; return ok }
-	settled := func(key string) bool { turn, ok := by[key]; return ok && turn == "" }
 	for _, t := range w.Triggers {
-		own := workkey.Derive([]string{t})
-		if by[handedBackKey(t)] == droppedAsJoined || settled(own) || settled(handedBackWorkedKey(t)) {
-			return true
-		}
-		if !recorded(joinedKey(t)) && (past || recorded(own) || recorded(steeredKey(t)) ||
-			recorded(absorbedKey(t)) || slices.ContainsFunc(w.Keys, recorded)) {
+		joinedBy, joined := by[joinedKey(t)]
+		another := func(key string) bool { turn, ok := by[key]; return ok && (!joined || turn != joinedBy) }
+		worked, ranOwn := by[handedBackWorkedKey(t)]
+		switch {
+		case by[handedBackKey(t)] == droppedAsJoined, ranOwn && worked == "", past && !joined,
+			another(workkey.Derive([]string{t})), another(steeredKey(t)), another(absorbedKey(t)),
+			slices.ContainsFunc(w.Keys, another):
 			return true
 		}
 	}
