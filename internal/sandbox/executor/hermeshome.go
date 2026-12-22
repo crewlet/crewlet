@@ -71,18 +71,37 @@ func hermesOwnHome(paths Paths) string {
 // login in place of the company's ([hermesSignInSaid]).
 const hermesSignIn = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
 
+// hermesNotGiven opens what a run says whose Hermes home is the box's own and which
+// has not all of the company's Hermes login ([hermesSignInSaid]).
+const hermesNotGiven = "not given to the run, of the login the company set for the seat: "
+
 // hermesSignInSaid is the part of a run's script that says whose sign-in the run
 // uses, in its record too (`unchecked`, [hermesCarryRun]): where the box is meant to
 // hold the company's Hermes login and its Hermes home itself is a link out of it,
 // since the engine writes no login through that link and a setup step that made it
 // took the place of one written before. THE SCRIPT SAYS IT, NOT THE SEED'S LOG: the
 // seed runs before the setup steps, and fails only where the link stood already.
+//
+// In a home of the box's own, where a file of that login is a link, it names each
+// file the run was not given and what is there: a login is written whole or not at
+// all, so those the box lacks too. NEVER WHOSE SIGN-IN WINS, which what the files
+// hold decides.
 func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
 	home := paths.HermesHome() + "/"
-	if !slices.ContainsFunc(req.Logins, func(rel string) bool { return strings.HasPrefix(paths.Home+"/"+rel, home) }) {
+	logins := slices.DeleteFunc(slices.Clone(req.Logins),
+		func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, home) })
+	if len(logins) == 0 {
 		return ""
 	}
-	return `[ "$hhin" != 1 ] || unchecked ` + shellword.Quote(hermesSignIn) + "\n"
+	return strings.NewReplacer("%SIGNIN%", shellword.Quote(hermesSignIn), "%NOT%", shellword.Quote(hermesNotGiven),
+		"%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins)).Replace(`if [ "$hhin" = 1 ]; then unchecked %SIGNIN%; else hhl= hhk=
+  for hhf in %LOGINS%; do
+    if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="$hhl${hhl:+, }$hhf (a link there leads elsewhere, and Hermes finds what stands where it leads)"
+    elif [ ! -e %BOX%/"$hhf" ]; then hhk="$hhk, $hhf (not in this box)"; fi
+  done
+  [ -z "$hhl" ] || unchecked %NOT%"$hhl$hhk"
+fi
+`)
 }
 
 // startsFrom has a read of the box's release run in the home its runs have

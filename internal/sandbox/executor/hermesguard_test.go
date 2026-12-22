@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -929,25 +930,40 @@ func hermesConfigIn(t *testing.T, box sandbox.Sandbox, linked bool, config strin
 // is a link out of the box, and the box was meant to hold the company's Hermes login.
 // Its record says it once, and its error stream, naming neither home nor login; a run
 // handed no Hermes login says nothing, nor does one whose Hermes home is the box's
-// own, its session store alone a link out of it.
+// own, its session store alone a link out of it. Where a file of that login alone is
+// a link, it names the files the run was not given and what is there, and never whose
+// sign-in it uses.
 //
 // Mutations, each red: say it of every linked home; of every run with a login; of
-// any login handed; where only a file of the home leads out; on the error stream alone.
+// any login handed; where only a file of the home leads out; on the error stream
+// alone; name no file, or not those the box lacks, or those of a login all there.
 func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 	t.Parallel()
 	const says = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+	const notGiven = "not given to the run, of the login the company set for the seat: "
+	const link = " (a link there leads elsewhere, and Hermes finds what stands where it leads)"
 	login := []string{".hermes/.env", ".hermes/auth.json"}
 	for name, tc := range map[string]struct {
-		home   bool // the Hermes home is a link out of the box
-		store  bool // its state.db alone is
+		home   bool     // the Hermes home is a link out of the box
+		store  bool     // its state.db alone is
+		links  []string // files of the login that are
+		holds  []string // files of the login the box has
 		logins []string
 		says   int
+		names  string // the files not given, "" for nothing said
 	}{
 		"a linked home and a company login": {home: true, logins: login, says: 1},
 		"a linked home and no login":        {home: true},
 		"a linked home, another's login":    {home: true, logins: []string{".codex/auth.json"}},
 		"the box's own home":                {logins: login},
 		"the box's own home, its store out": {store: true, logins: login},
+		"its .env a link": {links: login[:1], logins: login,
+			names: ".hermes/.env" + link + ", .hermes/auth.json (not in this box)"},
+		"its auth.json a link": {links: login[1:], logins: login,
+			names: ".hermes/auth.json" + link + ", .hermes/.env (not in this box)"},
+		"its .env a link, the rest there": {links: login[:1], holds: login[1:], logins: login, names: ".hermes/.env" + link},
+		"both links":                      {links: login, logins: login, names: ".hermes/.env" + link + ", .hermes/auth.json" + link},
+		"its .env a link and no login":    {links: login[:1]},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -958,11 +974,22 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			person := t.TempDir()
+			for _, rel := range tc.links {
+				at := filepath.Join(person, filepath.Base(rel))
+				if err := errors.Join(os.WriteFile(at, []byte(map[string]string{".env": "THEIRS=1\n", "auth.json": "{}"}[filepath.Base(rel)]),
+					0o600), os.Symlink(at, filepath.Join(box.Home(), rel))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, rel := range tc.holds {
+				plant(t, box, map[string]string{rel: "{}"})
+			}
 			res, errs, record := hermesGuardedWith(t, runner, box, tc.logins)
 			if !res.Success {
 				t.Fatalf("the run failed: %s", res.Error)
 			}
-			if fi, err := os.Lstat(executor.PathsFor(box).HermesRunHome()); err != nil || fi.IsDir() != (tc.home || tc.store) {
+			if fi, err := os.Lstat(executor.PathsFor(box).HermesRunHome()); err != nil || fi.IsDir() != (tc.home || tc.store || slices.Contains(tc.links, login[0])) {
 				t.Fatalf("the run's own Hermes home is %v (%v), so this case shows nothing", fi, err)
 			}
 			if got := strings.Count(record, says); got != tc.says {
@@ -970,6 +997,12 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 			}
 			if got := strings.Count(errs, says); got != tc.says {
 				t.Errorf("the run's error stream says it %d times, want %d:\n%s", got, tc.says, errs)
+			}
+			for where, said := range map[string]string{"record": record, "error stream": errs} {
+				if tc.names == "" && strings.Contains(said, notGiven) ||
+					tc.names != "" && strings.Count(said, notGiven+tc.names) != 1 {
+					t.Errorf("the run's %s does not name the files not given as %q once:\n%s", where, tc.names, said)
+				}
 			}
 		})
 	}
