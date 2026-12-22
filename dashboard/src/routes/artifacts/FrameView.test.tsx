@@ -144,7 +144,7 @@ test("a refusal asking again cannot change offers no Try again", async () => {
 
 // AN ENGINE WITHOUT THE PAGE'S RUNTIME says so itself: the page could say nothing.
 test("an engine without the page's runtime is told in its own words", async () => {
-  const detail = "this engine was built without the page runtime version 1 runs on";
+  const detail = "this engine was built without the page runtime; an operator installs a release";
   vi.mocked(mintFrame).mockRejectedValue(
     new RestError(409, { error: "artifact_runtime_missing", detail }, null, true),
   );

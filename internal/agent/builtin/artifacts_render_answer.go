@@ -376,13 +376,9 @@ func (t *renderArtifact) answer(ctx context.Context, turn *turnctx.Turn, c artif
 	if link := art.link(h.ID); link != "" {
 		out["url"] = link
 	}
-	switch {
-	case v.Contract == "":
-		out["runtime"] = "none: the version pins no runtime contract"
-	case rep.Runtime:
+	out["runtime"] = "never said hello: window.crewlet calls wait for ever"
+	if rep.Runtime {
 		out["runtime"] = "said hello to its host"
-	default:
-		out["runtime"] = "never said hello: window.crewlet calls wait for ever"
 	}
 	shots, where := t.shots(ctx, turn, h, v, rep.Shots)
 	out["shots"] = shots

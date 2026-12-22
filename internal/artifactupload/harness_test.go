@@ -244,7 +244,8 @@ type options struct {
 	// loseAsset makes the domain land the first asset and lose its answer.
 	loseAsset bool
 
-	// runtimes is the embedded runtime tree, one contract, 1.0.0, where nil.
+	// runtimes is the embedded runtime tree, the engine's own contract alone
+	// where nil.
 	runtimes fstest.MapFS
 }
 
@@ -324,7 +325,7 @@ func newHarness(t *testing.T, o options) *harness {
 	h.domain = newDomainNode(t, h.clock)
 	h.cdn = newFakeCDN(t)
 	if o.runtimes == nil {
-		o.runtimes = fstest.MapFS{"1.0.0/runtime.js": {Data: []byte("//")}}
+		o.runtimes = fstest.MapFS{artifacts.RuntimeContract + "/runtime.js": {Data: []byte("//")}}
 	}
 	runtimes, err := artifactupload.ReleasesIn(o.runtimes)
 	if err != nil {

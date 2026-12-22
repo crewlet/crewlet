@@ -7,29 +7,39 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/static"
 )
 
-// THE EMBEDDED ARTIFACT TREE SERVES WHAT THE DASHBOARD BUILDS.
-//
-// The artifact origin serves the page runtime from `artifacts/runtime/<contract>/`,
-// out of this package's embed, and the upload pipeline pins every new version to
-// the newest contract embedded (artifactupload.ReleasesIn). So an engine built
-// from one source and a runtime from another would leave the bridge telling a
-// page one contract while the origin serves another. This reads the contract the
-// source declares and holds the embed to it.
-func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
+// THE ENGINE AND THE DASHBOARD NAME ONE CONTRACT. The build writes the runtime
+// of the contract the dashboard's source declares, and the engine publishes on
+// its own constant and tells an operator from it whether the runtime is missing
+// or the node is old, so a source that moved one alone would refuse every page
+// with the wrong advice.
+func TestTheEngineAndTheDashboardNameOneContract(t *testing.T) {
 	t.Parallel()
 	contract, err := clientsource.Scalar(clientsource.Tree(t), "RUNTIME_CONTRACT")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if contract != artifacts.RuntimeContract {
+		t.Fatalf("the dashboard's source builds page runtime contract %s (RUNTIME_CONTRACT) and "+
+			"artifacts.RuntimeContract is %s: move the two together", contract, artifacts.RuntimeContract)
+	}
+}
+
+// THE EMBEDDED ARTIFACT TREE SERVES WHAT THE DASHBOARD BUILDS: the origin serves
+// the page runtime from `artifacts/runtime/<contract>/`, out of this embed, so a
+// built engine holds the contract it publishes on, and none newer.
+func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
+	t.Parallel()
+	contract := artifacts.RuntimeContract
 	if _, err := fs.Stat(static.FS(), "artifacts/runtime/"+contract+"/runtime.js"); err != nil {
-		prereqtest.Missing(t, "no build of page runtime contract "+contract+", which the dashboard's "+
-			"source declares, is embedded, and this case reads it", "run `make dashboard`")
+		prereqtest.Missing(t, "no build of page runtime contract "+contract+", this source's own, "+
+			"is embedded, and this case reads it", "run `make dashboard`")
 	}
 	runtimes, err := fs.Sub(static.FS(), "artifacts/runtime")
 	if err != nil {
@@ -40,8 +50,7 @@ func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if latest := set.Latest(); latest != contract {
-		t.Errorf("a new version would pin contract %s, the newest embedded, and the "+
-			"dashboard's bridge speaks %s", latest, contract)
+		t.Errorf("the newest contract embedded is %s, and a new version pins %s", latest, contract)
 	}
 }
 

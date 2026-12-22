@@ -48,10 +48,11 @@ Four rules hold whatever a page does:
 ## Versions of the contract
 
 A version pins its contract at publish (`contract:
-"latest"` resolves to the newest this engine serves and is stored exactly).
-The engine serves every contract any published version pins; one [built without
-the page runtime](../getting-started/installation.md) serves none, and refuses to
-publish or open a page that needs it, saying how to get it. Within a major
+"latest"` resolves to this engine's own, the newest it serves, and is stored
+exactly). The engine serves every contract any published version pins. One [built
+without the page runtime](../getting-started/installation.md) lacks its own, and
+a node an upgrade hasn't reached lacks a newer page's: either refuses to publish
+or open a page on a contract it lacks, and says which it is. Within a major
 version everything is **additive**: new methods, optional fields, refusal
 codes. Treat an unrecognised refusal code as a generic failure.
 `crewlet.version` is the exact contract the page runs.

@@ -38,8 +38,8 @@
 // rest of the build: a page keeps the ones it was published with, so versions no
 // build writes any more stay served (kit_test.go and runtime_test.go keep the
 // ledgers). The contract the source builds now is not, so an engine built without
-// the dashboard's build has no page runtime either: it refuses to publish or open
-// a page that needs one, saying how to get it (artifacts.RuntimeRemedy).
+// the dashboard's build has no page runtime of its own either: it refuses to
+// publish or open a page, saying how to get it (artifacts.RuntimeMissing).
 // `make dashboard-check` rebuilds the tree and fails when it has drifted.
 package static
 

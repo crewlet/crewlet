@@ -266,10 +266,6 @@ type Config struct {
 	// the host paints around the frame, as the dashboard does.
 	KitVersion string
 
-	// Contract is the runtime contract the host tells a page, the newest
-	// the build serves, as the dashboard's host does.
-	Contract string
-
 	// Now is the clock; nil is UTC wall time.
 	Now func() time.Time
 }
@@ -285,7 +281,6 @@ type Renderer struct {
 	lineages  *lineages
 	dashboard string
 	kit       string
-	contract  string
 	now       func() time.Time
 	slots     chan struct{}
 }
@@ -322,7 +317,7 @@ func New(c Config) (*Renderer, error) {
 		browser: strings.TrimSpace(c.BrowserURL), client: c.Client, frames: frames,
 		origins: c.Origins, handler: h, assets: c.Serve.Artifacts, lineages: l,
 		dashboard: strings.TrimRight(strings.TrimSpace(c.Dashboard), "/"),
-		kit:       c.KitVersion, contract: c.Contract, now: now,
+		kit:       c.KitVersion, now: now,
 		slots: make(chan struct{}, artifacts.RenderConcurrency),
 	}, nil
 }
@@ -365,7 +360,12 @@ func (r *Renderer) Render(ctx context.Context, req Request) (Report, error) {
 		Until: r.frames.Clock().DeadlineIn(artifacts.RenderTimeout), Head: req.Head, Version: req.Version,
 		Document: req.Page, Granted: req.Version.Capabilities,
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, artifactserve.ErrRuntimeMissing):
+		// THE NODE'S CONDITION, no bound of the request: another request
+		// is refused the same.
+		return Report{}, err
+	case err != nil:
 		return Report{}, fmt.Errorf("%w: %w", ErrRequest, err)
 	}
 	run, err := r.open(ctx, req, frame)

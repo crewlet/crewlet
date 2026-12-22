@@ -3,6 +3,7 @@ package artifactrender_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"slices"
 	"strings"
@@ -185,7 +186,7 @@ func newRig(t *testing.T, chrome string, mode artifacts.OriginMode, external str
 			Capabilities: caps, Status: artifactsdomain.StatusLive, AccessEpoch: 1},
 		version: artifactsdomain.Version{
 			VersionSummary: artifactsdomain.VersionSummary{Artifact: id, Number: 1,
-				Entry: "index.html", Contract: "1.0.0", Capabilities: caps},
+				Entry: "index.html", Contract: artifacts.RuntimeContract, Capabilities: caps},
 			Manifest: artifacts.Manifest{Entry: "index.html", Files: entries},
 		},
 	}
@@ -201,7 +202,7 @@ func newRig(t *testing.T, chrome string, mode artifacts.OriginMode, external str
 	ep := chromiumtest.LaunchPort(t, chrome)
 	r, err := artifactrender.New(artifactrender.Config{
 		BrowserURL: ep.HTTP, Client: httpx.Client(0), Tickets: tickets, Origins: origins,
-		Dashboard: dashboard, KitVersion: kit, Contract: "1.0.0",
+		Dashboard: dashboard, KitVersion: kit,
 		Serve: artifactserve.Deps{Artifacts: e, Objects: store, Chart: chart{}, Local: local{},
 			Embedded: tree},
 	})
@@ -313,6 +314,19 @@ func TestARenderReportsATokenTheKitDoesNotDefine(t *testing.T) {
 		}
 		if g.admitted == 0 {
 			t.Fatal("no document was decided again through the request's admission")
+		}
+	})
+}
+
+// A PAGE THIS NODE HOLDS NO RUNTIME FOR is the node's condition, never a bound
+// of the request, which a caller would answer by changing its request.
+func TestARenderWithoutThePagesRuntimeIsNoFaultOfTheRequest(t *testing.T) {
+	chromiumtest.Each(t, func(t *testing.T, chrome string) {
+		g := newRig(t, chrome, artifacts.OriginPerArtifact, template)
+		g.request.Version.Contract = "999.0.0"
+		if _, err := g.renderer.Render(t.Context(), g.request); !errors.Is(err, artifactserve.ErrRuntimeMissing) ||
+			errors.Is(err, artifactrender.ErrRequest) {
+			t.Fatalf("a page on a newer contract answered %v", err)
 		}
 	})
 }

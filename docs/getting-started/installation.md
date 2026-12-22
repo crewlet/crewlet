@@ -129,8 +129,8 @@ The dashboard, and the page runtime an [artifact](../reference/artifact-runtime.
 | `go install …@main` or `@<sha>`, `go build` in a checkout | no, unless `make dashboard` ran in that checkout |
 
 A binary without them serves, at the dashboard's address, a page saying how to
-get one that has them, and refuses to publish or open an artifact page that needs
-the runtime, saying the same. Its API and everything else work the same.
+get one that has them, and refuses to publish or open an artifact page or design,
+saying the same. Its API and everything else work the same.
 
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless

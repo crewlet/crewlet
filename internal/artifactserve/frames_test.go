@@ -148,40 +148,58 @@ func TestAPreviewsFrameIsShortLivedAndDrawsOnly(t *testing.T) {
 }
 
 // TestNoFrameWithoutTheRuntimeItsPageRunsOn: an engine whose binary does not
-// hold the version's contract (built without the runtime, both trees such a
-// build embeds, or holding another contract) mints no frame and says what is
-// missing and how to get it; a version pinning none is framed all the same.
+// hold the version's contract mints no frame and says which of the three it is.
+// Built without its runtime: both trees such a build embeds, and one that still
+// holds an older contract, which is committed. Older than the page: a node the
+// upgrade has not reached. And the page opens as soon as the engine has it.
 func TestNoFrameWithoutTheRuntimeItsPageRunsOn(t *testing.T) {
 	t.Parallel()
+	const own, newer, older = artifacts.RuntimeContract, "999.0.0", "0.9.0"
+	file := func(contract string) string { return "runtime/" + contract + "/runtime.js" }
 	r := newRig(t)
-	request := artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
-		Head: r.reads.head, Version: r.reads.versions[2]}
-	plain := request
-	plain.Version.Contract = ""
-	for name, tree := range map[string]fstest.MapFS{
-		"no directory":        {},
-		"only its gitignore":  {"runtime/.gitignore": {}},
-		"another contract":    {"runtime/2.0.0/runtime.js": {}},
-		"a contract, no file": {"runtime/1.0.0/THIRD_PARTY_NOTICES.txt": {}},
-	} {
+	ask := func(name string, tree fstest.MapFS, contract string) error {
 		frames, err := artifactserve.NewFrames(r.tickets, r.origins, tree)
 		if err != nil {
 			t.Fatalf("%s: NewFrames: %v", name, err)
 		}
+		request := artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
+			Head: r.reads.head, Version: r.reads.versions[2]}
+		request.Version.Contract = contract
 		_, err = frames.For(request)
-		if !errors.Is(err, artifactserve.ErrRuntimeMissing) ||
-			!strings.Contains(err.Error(), "contract 1.0.0") ||
-			!strings.Contains(err.Error(), artifacts.RuntimeRemedy) {
-			t.Errorf("%s: a page on contract 1.0.0 answered %v", name, err)
-		}
-		if _, err := frames.For(plain); err != nil {
-			t.Errorf("%s: a page running on no runtime was refused: %v", name, err)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		tree     fstest.MapFS
+		contract string
+		says     string
+	}{
+		"no directory":                 {fstest.MapFS{}, own, "built without the page runtime"},
+		"only its gitignore":           {fstest.MapFS{"runtime/.gitignore": {}}, own, "built without the page runtime"},
+		"an older contract, committed": {fstest.MapFS{file(older): {}}, own, "built without the page runtime"},
+		"a contract, no file": {fstest.MapFS{"runtime/" + own + "/THIRD_PARTY_NOTICES.txt": {}}, own,
+			"built without the page runtime"},
+		"a newer page":         {fstest.MapFS{file(own): {}}, newer, "upgrades this node"},
+		"an older page":        {fstest.MapFS{file(own): {}}, older, "does not carry it"},
+		"no contract":          {fstest.MapFS{file(own): {}}, "", "no page runtime contract"},
+		"a contract of a path": {fstest.MapFS{file(own): {}}, "../runtime/" + own, "no page runtime contract"},
+	} {
+		if err := ask(name, tc.tree, tc.contract); !errors.Is(err, artifactserve.ErrRuntimeMissing) ||
+			!strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: a page on contract %q answered %v, want one that says %q", name, tc.contract, err, tc.says)
 		}
 	}
-	odd := request
-	odd.Version.Contract = "../runtime/1.0.0"
-	if _, err := r.frames.For(odd); !errors.Is(err, artifactserve.ErrRuntimeMissing) {
-		t.Errorf("a contract that is no exact version answered %v", err)
+	for name, tree := range map[string]fstest.MapFS{
+		"its own":                      {file(own): {}},
+		"an older page, not built":     {file(older): {}},
+		"an older page beside its own": {file(own): {}, file(older): {}},
+	} {
+		contract := own
+		if strings.HasPrefix(name, "an older") {
+			contract = older
+		}
+		if err := ask(name, tree, contract); err != nil {
+			t.Errorf("%s: a page whose runtime the engine holds was refused: %v", name, err)
+		}
 	}
 	if _, err := artifactserve.NewFrames(r.tickets, r.origins, nil); err == nil {
 		t.Error("frames were built over no embedded tree, so none could say a runtime is missing")

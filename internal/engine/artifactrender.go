@@ -66,16 +66,12 @@ func (e *Engine) buildRenderer() (*artifactrender.Renderer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: the embedded artifact tree: %w", err)
 	}
-	runtimes, err := embeddedReleases(static.FS(), runtimeTree)
-	if err != nil {
-		return nil, err
-	}
 	r, err := artifactrender.New(artifactrender.Config{
 		BrowserURL: boot.Artifacts.Render.BrowserURL, Client: httpx.Client(0),
 		Tickets: tickets, Origins: origins, Dashboard: boot.API.ExternalBase(),
 		Serve: artifactserve.Deps{Artifacts: reads, Objects: e.Objects(),
 			Chart: ChartAuthorityOf(e), Local: e, Embedded: tree},
-		KitVersion: kitVersion(), Contract: runtimes.Latest(),
+		KitVersion: kitVersion(),
 	})
 	if err != nil {
 		return nil, err

@@ -282,15 +282,6 @@ const NoncePlaceholder = "__CREWLET_NONCE_03252d69b9fa46508ca1f9ade71be8ee__"
 // publish linter reads a page's links against it, so both take it from here.
 const KitPrefix = "/_crewlet/kit/"
 
-// RuntimeRemedy is how an engine whose binary holds no page runtime gets one,
-// said wherever a page is refused for want of it: at its publish
-// (internal/artifactupload) and as it is opened (internal/artifactserve). The
-// runtime is build output no commit on main carries (package static), so a
-// plain `go build` embeds none.
-const RuntimeRemedy = "an operator installs a release, which carries it (an archive, the image " +
-	"`ghcr.io/crewlet/crewlet`, or `go install github.com/crewlet/crewlet/cmd/crewlet@latest`), " +
-	"or builds the engine in a checkout with `make crewlet`"
-
 // The two kit files that make a page follow its reader's appearance. The
 // stylesheet carries the light and dark palettes, keyed on the root element's
 // data-theme attribute (and on prefers-color-scheme where none is set); the

@@ -1066,9 +1066,10 @@ const (
 	// itself (a doc, a native sheet), which runs no author code and is never opened
 	// on the artifact origin. 409.
 	CodeArtifactNotFramed Code = "artifact_not_framed"
-	// CodeArtifactRuntimeMissing is a frame asked for a page whose runtime this
-	// engine's binary does not hold: it was built without one, or is older than the
-	// engine that published the page. 409: the detail says how to get it.
+	// CodeArtifactRuntimeMissing is a page published or opened on an engine whose
+	// binary does not hold the page's runtime: it was built without one, or is older
+	// than the engine that published the page. 409: the detail says which, and what
+	// an operator does.
 	CodeArtifactRuntimeMissing Code = "artifact_runtime_missing"
 
 	// CodeFolderNotFound is a folder a write names (a parent, a destination) that
@@ -1709,9 +1710,8 @@ var codes = map[Code]string{
 		"`api.artifacts.external_url`.",
 	CodeArtifactNotFramed: "This artifact is shown here directly rather than " +
 		"opened as a page.",
-	CodeArtifactRuntimeMissing: "This engine was built without what this page " +
-		"runs on, so it can't open the page. An operator installs a release, " +
-		"or builds the engine with `make crewlet`.",
+	CodeArtifactRuntimeMissing: "This engine doesn't have what this page runs " +
+		"on. The detail says why, and what an operator does about it.",
 	CodeFolderNotFound: "There is no such folder, or it is not one you can see.",
 	CodeFolderNameTaken: "A folder there already has that name. Choose another " +
 		"name, or rename the one the detail names.",

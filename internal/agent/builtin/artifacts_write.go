@@ -670,6 +670,12 @@ func publishFailure(ctx context.Context, tool string, c artifactCaller, err erro
 			"refused that: the object store has no room left for %s, so nothing was "+
 			"published. Making the call again is refused the same until %s — say so, "+
 			"and say the version was not published.", tool, full.Path, full.Remedy))
+	case errors.Is(err, artifactupload.ErrRuntimeMissing):
+		// The deployment's to mend, as a full store is: no argument of the
+		// call would land it.
+		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("%s: %s. Nothing was "+
+			"published, and making the call again is refused the same: say so, and tell "+
+			"whoever runs this deployment.", tool, said))
 	case errors.As(err, &pending):
 		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s refused that: %s",
 			tool, said))

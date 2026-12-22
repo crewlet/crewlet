@@ -8,11 +8,13 @@ import (
 	"testing/fstest"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifacts/canvasformat"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
+	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -24,16 +26,16 @@ const page = `<!doctype html><html><head><meta name="viewport" content="width=de
 
 // A CREATE RUNS THE WHOLE PIPELINE: the page is linted (a nonce placeholder on
 // every script, the CDN file copied into the version and the page pointing at
-// the copy), its policy recorded on its entry, its text indexed, and the newest
-// runtime pinned.
+// the copy), its policy recorded on its entry, its text indexed, and the
+// engine's own runtime pinned.
 func TestACreateLintsCopiesAndPins(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
 	c := h.person("ada", h.opKey("create"))
 	got := h.create(c, map[string]string{"index.html": page, "app.css": "body { margin: 0 }"})
 	v := h.version(got.Artifact, 1)
-	if v.Contract != "1.0.0" {
-		t.Errorf("the version pins %q, want the newest runtime", v.Contract)
+	if v.Contract != artifacts.RuntimeContract {
+		t.Errorf("the version pins %q, want the engine's own runtime", v.Contract)
 	}
 	stored := h.file(v, "index.html")
 	if strings.Count(stored, artifacts.NoncePlaceholder) != 2 {
@@ -179,8 +181,9 @@ func TestAPublishOnAMovedHeadIsRefusedWithTheLiveVersion(t *testing.T) {
 	}
 }
 
-// THE RUNTIME CONTRACT IS RESOLVED AT PUBLISH: latest to the newest served, an
-// exact one this build does not serve refused, and a document kind pins none.
+// THE RUNTIME CONTRACT IS RESOLVED AT PUBLISH: latest to the engine's own, an
+// exact one this build does not serve refused as the author's to change, and a
+// document kind pins none.
 func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
@@ -191,6 +194,13 @@ func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	})
 	if !errors.Is(err, artifactupload.ErrContractUnknown) {
 		t.Fatalf("an unknown contract answered %v", err)
+	}
+	_, _, err = h.svc.Create(t.Context(), h.person("ada", h.opKey("odd")), artifactupload.CreateRequest{
+		Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+		Contract: "1.0", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+	})
+	if !errors.Is(err, artifactupload.ErrContractUnknown) || !strings.Contains(err.Error(), "exact version") {
+		t.Fatalf("a contract that is no exact version answered %v", err)
 	}
 	_, _, err = h.svc.Create(t.Context(), h.person("ada", h.opKey("md")), artifactupload.CreateRequest{
 		Kind: artifacts.KindDoc, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "a.md",
@@ -221,48 +231,85 @@ func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	}
 }
 
-// AN ENGINE BUILT WITHOUT THE PAGE RUNTIME REFUSES WHAT NEEDS ONE, saying what is
-// missing and how to get it, and publishes the rest. Both trees such an engine
-// embeds: no directory of a contract, and the .gitignore alone.
-func TestAnEngineWithoutThePageRuntimeRefusesOnlyWhatNeedsIt(t *testing.T) {
+// NO PAGE IS PUBLISHED WHOSE RUNTIME THIS ENGINE DOES NOT HOLD, one declaring
+// nothing included: it would be stored and never shown. The refusal is the
+// deployment's (ErrRuntimeMissing), stores nothing, and leaves a document
+// publishing. Every tree an engine built without its runtime embeds: no
+// directory of a contract, the .gitignore alone, and an older contract, which is
+// committed and which `latest` must never pin in silence.
+func TestAnEngineWithoutThePageRuntimeRefusesEveryPage(t *testing.T) {
 	t.Parallel()
 	for name, tree := range map[string]fstest.MapFS{
 		"no directory":       {},
 		"only its gitignore": {".gitignore": {Data: []byte("/1.0.0/\n")}},
+		"an older contract":  {"0.9.0/runtime.js": {Data: []byte("//")}},
 	} {
 		h := newHarness(t, options{runtimes: tree})
-		page := artifactupload.CreateRequest{
-			Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
-			Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
-		}
-		needs := func(op, why string, change func(*artifactupload.CreateRequest)) {
-			req := page
+		for what, change := range map[string]func(*artifactupload.CreateRequest){
+			"a page declaring nothing": func(*artifactupload.CreateRequest) {},
+			"a page declaring db": func(r *artifactupload.CreateRequest) {
+				r.Capabilities = []artifacts.Capability{artifacts.CapabilityDB}
+			},
+			"latest":           func(r *artifactupload.CreateRequest) { r.Contract = artifactupload.LatestContract },
+			"its own, by name": func(r *artifactupload.CreateRequest) { r.Contract = artifacts.RuntimeContract },
+			"a newer, by name": func(r *artifactupload.CreateRequest) { r.Contract = "999.0.0" },
+			"a design's boards": func(r *artifactupload.CreateRequest) {
+				r.Kind, r.Entry, r.Files, r.Starter = artifacts.KindDesign, "", nil, true
+				r.Layout = &canvasformat.Layout{Boards: []canvasformat.LayoutBoard{{Title: "Home", W: 1440, H: 1024}}}
+			},
+		} {
+			req := artifactupload.CreateRequest{
+				Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+				Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+			}
 			change(&req)
-			_, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey(op)), req)
-			if !errors.Is(err, artifactupload.ErrContractUnknown) {
-				t.Fatalf("%s: a page needing the runtime answered %v", name, err)
-			}
-			for _, want := range []string{"built without the page runtime", why, artifacts.RuntimeRemedy} {
-				if said := artifactupload.Sentence(err); !strings.Contains(said, want) {
-					t.Errorf("%s: the refusal does not say %q: %s", name, want, said)
-				}
+			_, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("page")), req)
+			if !errors.Is(err, artifactupload.ErrRuntimeMissing) ||
+				!strings.Contains(err.Error(), "built without the page runtime") {
+				t.Errorf("%s: %s answered %v", name, what, err)
 			}
 		}
-		needs("caps", "declares db", func(r *artifactupload.CreateRequest) {
-			r.Capabilities = []artifacts.Capability{artifacts.CapabilityDB}
+		if n := len(h.stored()) + len(h.named()); n != 0 {
+			t.Errorf("%s: the refused pages left %d objects", name, n)
+		}
+		// THE DEPLOYMENT'S REFUSAL, so it spends the publish objective's
+		// budget, as a full store's does.
+		for _, e := range h.judged.take() {
+			if e != (judgedEvent{objectives.PublishSuccess, false}) {
+				t.Errorf("%s: a refused page was judged %+v", name, e)
+			}
+		}
+		doc, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("doc")), artifactupload.CreateRequest{
+			Kind: artifacts.KindDoc, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "a.md",
+			Files: []artifactupload.FileSpec{{Path: "a.md", Inline: []byte("# Notes on the plan")}},
 		})
-		needs("latest", "asks for contract latest", func(r *artifactupload.CreateRequest) {
-			r.Contract = artifactupload.LatestContract
-		})
-		needs("exact", "asks for contract 1.0.0", func(r *artifactupload.CreateRequest) { r.Contract = "1.0.0" })
+		if err != nil || doc.Number != 1 {
+			t.Errorf("%s: a doc, which runs no runtime, answered version %d, %v", name, doc.Number, err)
+		}
+	}
+}
 
-		got, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("plain")), page)
-		if err != nil {
-			t.Fatalf("%s: a page needing no runtime answered %v", name, err)
-		}
-		if v := h.version(got.Artifact, 1); v.Contract != "" {
-			t.Errorf("%s: a page published with no runtime pins %q", name, v.Contract)
-		}
+// A CONTRACT THE ENGINE STILL HOLDS IS PUBLISHED ON, built or not: an older
+// one named exactly, and the one an artifact already pins.
+func TestAnOlderContractTheEngineHoldsIsStillPublishedOn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{runtimes: fstest.MapFS{"0.9.0/runtime.js": {Data: []byte("//")}}})
+	got, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("create")), artifactupload.CreateRequest{
+		Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+		Contract: "0.9.0", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("next")), artifactupload.PublishRequest{
+		Artifact: got.Artifact, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>y</p>")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := h.version(got.Artifact, next.Number); v.Contract != "0.9.0" {
+		t.Errorf("the next version pins %q, want the contract the artifact is on", v.Contract)
 	}
 }
 

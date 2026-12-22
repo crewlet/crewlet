@@ -31,10 +31,10 @@ var ErrNotServed = errors.New("artifactserve: this artifact is not opened in a f
 
 // ErrRuntimeMissing reports a version whose page runs on a page runtime this
 // engine's binary does not hold: an engine built without one, or a node older
-// than the one that published it. Refused as the frame is minted, where the
-// reader is shown why: the host tears down a page that never says hello, so the
-// page itself could say nothing.
-var ErrRuntimeMissing = errors.New("artifactserve: this engine was built without the page runtime")
+// than the one that published it ([artifacts.RuntimeMissing]). Refused as the
+// frame is minted, where the reader is shown why: the host tears down a page
+// that never says hello, so the page itself could say nothing.
+var ErrRuntimeMissing = errors.New("artifactserve: the page can't be opened here")
 
 // ErrNoDocument reports a frame whose document is not a page of the version:
 // a design's frame names no artboard, or names a path the version does not
@@ -153,9 +153,9 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	case strings.TrimSpace(v.Entry) == "":
 		return artifacts.Frame{}, fmt.Errorf("%w: version %d names no entry", ErrNotServed,
 			v.Number)
-	case v.Contract != "" && !holdsRuntime(f.embedded, v.Contract):
-		return artifacts.Frame{}, fmt.Errorf("%w version %d runs on (contract %s): %s",
-			ErrRuntimeMissing, v.Number, v.Contract, artifacts.RuntimeRemedy)
+	case !holdsRuntime(f.embedded, v.Contract):
+		return artifacts.Frame{}, fmt.Errorf("%w: %s", ErrRuntimeMissing, artifacts.RuntimeMissing(
+			v.Contract, holdsRuntime(f.embedded, artifacts.RuntimeContract)))
 	}
 	doc, err := frameDocument(head.Kind, v, r.Document)
 	if err != nil {
