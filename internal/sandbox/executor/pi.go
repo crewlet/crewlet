@@ -240,18 +240,19 @@ piheader() { printf '{"type":"session","version":3,"id":"%s","timestamp":"%s","c
 const piConversation = `{"type":"message"`
 
 // piWholeProgram exits 0 where pi would continue the session file its first
-// argument names, under the id its second gives, with nothing lost, and
+// argument names, under the id its second gives, with no message lost, and
 // [piDamaged] where it would not: its first line that parses is not that
 // session's header, or a parent is missing on the way from its last entry to the
-// root, where pi stops without a word and hands the model only what follows
-// (measured on 1.11.0). PAST WHAT THE NEWEST COMPACTION KEPT no message is lost,
-// but pi takes its tools from the system messages it reaches (1.6.0's code), so
-// a break there is damage once one was reached; the thinking level alone falls
-// back to the box's default. READ AS PI READS IT, by JSON.parse, lines ending at
-// a newline alone and one that does not parse passed over: a torn last line, an
-// unknown type and a later version continue. Any other exit is no answer.
+// root, where pi stops without a word. NO MESSAGE IS LOST above the file's first
+// one, the system message holding the whole prompt, nor past what the newest
+// compaction kept; but there pi takes its tools from the system messages it still
+// reaches (1.6.0's code), so the session's are printed for `--tools`: the
+// compaction's own, as every later one changed them. READ AS PI READS IT, by
+// JSON.parse, lines ending at a newline alone and one that does not parse passed
+// over. Any other exit is no answer.
 const piWholeProgram = `const fs = require("fs"), [, file, id] = process.argv, up = new Map()
-let head, last
+let head, last, first
+const names = (tools) => (Array.isArray(tools) ? tools : []).map((tool) => String(tool?.name))
 const entry = (line) => {
   const text = line.toString()
   let e
@@ -260,8 +261,11 @@ const entry = (line) => {
   if (head === undefined) head = e
   else if (e.type !== "session") {
     last = e.id
-    up.set(e.id, { parent: e.parentId, system: e.type === "message" && e.message?.role === "system",
-      kept: e.type === "compaction" ? e.firstKeptEntryId ?? null : undefined })
+    const message = e.type === "message", said = message && e.message?.role === "system" ? e.message : undefined
+    if (message) first ??= { id: e.id, whole: said?.sections?.preamble !== undefined && said.toolsAdded !== undefined }
+    up.set(e.id, { parent: e.parentId, system: said && { added: names(said.toolsAdded), removed: names(said.toolsRemoved) },
+      ...(e.type === "compaction" && { kept: e.firstKeptEntryId ?? null,
+        tools: e.systemMessage && names(e.systemMessage.toolsAdded) }) })
   }
 }
 const fd = fs.openSync(file, "r"), piece = Buffer.alloc(1 << 20)
@@ -277,17 +281,32 @@ for (let n; (n = fs.readSync(fd, piece, 0, piece.length, null)) > 0;) {
 }
 entry(Buffer.concat(parts))
 let whole = head !== undefined && head.type === "session" && head.id === id && up.has(last)
-let kept, reached = false, system = false
+let kept, tools, system = false, reached = false, begun = false
+const later = []
 for (let at = last; whole && at !== null;) {
   const e = up.get(at)
   if (!e || e.seen) {
-    whole = !e && reached && !system
+    whole = !e && (begun || (reached && (tools !== undefined || !system)))
+    if (whole && !begun && tools) {
+      const active = new Set(tools)
+      for (const { added, removed } of later.reverse()) {
+        for (const name of removed) active.delete(name)
+        for (const name of added) active.add(name)
+      }
+      // Named alone and exactly, as pi takes them: a comma ends a name.
+      whole = [...active].every((name) => /^[^\s,*]+$/.test(name))
+      process.stdout.write([...active].map((name) => "+" + name).join(","))
+    }
     break
   }
   e.seen = true
-  system ||= e.system
-  if (kept === undefined) kept = e.kept
+  if (e.system) {
+    system = true
+    if (kept === undefined) later.push(e.system)
+  }
+  if (kept === undefined) ({ kept, tools } = e)
   reached ||= kept !== undefined && at === kept
+  begun ||= first?.whole && at === first.id
   at = e.parent
 }
 process.exitCode = whole ? 0 : 40`
@@ -301,10 +320,15 @@ const piDamaged = 40
 // damaged is given up.
 const piUnchecked = "the Pi session it continues was not checked for damage: this box's node could not read it"
 
-// piEarlier is what it says where a damaged copy gave way to an archive that
-// does not end as it does: the model is not told what the archive lacks.
-const piEarlier = "this box's copy of the Pi session was damaged, so the run continues from one saved in an earlier run, " +
-	"and what the session did after that may be missing"
+// piEarlier and piBehind are what it says where one of the box's copy and the
+// archive carried to it is damaged and gives way to the other, which does not end
+// as it does: the model is not told what the one continued lacks.
+const (
+	piEarlier = "this box's copy of the Pi session was damaged, so the run continues from one saved in an earlier run, " +
+		"and what the session did after that may be missing"
+	piBehind = "the archive of the Pi session carried to this box was damaged, so the run continues from this box's own " +
+		"copy, and what the session did after that may be missing"
+)
 
 // piNotASession opens the one line pi prints on its error stream, before the
 // file's path, where the file `--session` names has no valid header: exit 1, no
@@ -330,8 +354,8 @@ func (Pi) refusedResume(stderr string) string {
 // [claudeSessionGate]: the box's copy is continued unless a carried archive
 // holds what it does not; that archive is restored once it holds the session
 // with a conversation in it, its digest recorded; else the minted session
-// starts, its file a header alone, and says why. NEITHER IS CONTINUED DAMAGED
-// ([piWholeProgram]): a copy that is gives way to the archive ([piEarlier]).
+// starts, its file a header alone, and says why. ONE READ TO BE DAMAGED GIVES WAY
+// TO THE OTHER ([piWholeProgram], [piEarlier], [piBehind]).
 //
 // A RESTORED FILE NAMES THIS BOX'S WORKING DIRECTORY in its header, written
 // again: pi continues a session only where its header says it was. NO LINE IS
@@ -362,9 +386,13 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	carried := q(paths.SessionCarried())
 	from := q(staged + "/in/.pi/sessions/" + session.ID + ".jsonl")
 	line(`piwhole() {`)
-	line(`  node -e %s "$1" "$s" < /dev/null > /dev/null 2>&1`, q(piWholeProgram))
-	line(`  case $? in 0) ;; %d) return 1;; *) u=%s;; esac`, piDamaged, q(piUnchecked))
+	line(`  u=`)
+	line(`  %s`, piWhole("a", `"$1"`))
+	line(`  case $? in 0) ;; %d) return 1;; *) u=%s a=;; esac`, piDamaged, q(piUnchecked))
 	line(`}`)
+	// Whether the session's file here and the archive's end in one line: then
+	// neither held anything after the other.
+	line(`pisame() { [ "$(tail -n 1 "$f" | cksum)" = "$(tail -n 1 %s | cksum)" ]; }`, from)
 	line(`pirestore() {`)
 	line(`  rm -rf %s && mkdir -p %s %s || return 1`, q(staged), q(staged+"/in"), q(paths.PiSessions()))
 	line(`  tar -xzf %s -C %s < /dev/null > /dev/null 2>&1 || return 1`, carried, q(staged+"/in"))
@@ -375,32 +403,36 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 		q(`"id":"`+session.ID+`"`))
 	line(`  if ! head -n 1 %s | grep -qF "\"cwd\":\"$pd\"}"; then { piheader "$s" && tail -n +2 %s; } > %s.next && mv -f %s.next %s || return 1; fi`,
 		from, from, from, from, from)
-	// A damaged copy with the archive's own last line held nothing after it.
-	line(`  [ -z "$m" ] || [ "$(tail -n 1 "$f" | cksum)" = "$(tail -n 1 %s | cksum)" ] || o=1`, from)
+	line(`  [ -z "$m" ] || pisame || o=%s`, q(piEarlier))
 	// THE BOX'S OWN COPY GOES only now, once the archive is known to hold a
 	// conversation.
 	line(`  mv -f %s "$f"`, from)
 	line(`}`)
-	line(`s=%s k=yes w= u= h= d= x= m= e= o= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
+	line(`s=%s k=yes w= u= a= h= b= d= x= m= e= o= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
 	// EXACTLY THE SUPPORTED RELEASE, the box's and the writer's of the copy
 	// it holds; a carried archive's writer was judged before the launch
 	// ([Pi.Continues]).
 	line(`[ "$n" = %s ] || w="this box runs Pi ${n:-$v},"%s`, piSupported(), q(supported))
 	line(`if [ -z "$w" ] && grep -qF %s "$f" 2> /dev/null; then h=1; x=$(cat "$f.release" 2> /dev/null) || x=; [ "$x" = %s ] || h=; fi`,
 		q(piConversation), piSupported())
-	line(`if [ -n "$h" ] && ! piwhole "$f"; then h= x= m='its copy in this box is damaged, and '; fi`)
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
 		line(`if [ -n "$h" ] && [ -s %s ]; then h=; fi`, carried)
 	} else {
-		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
+		// Its copy, b, stands by where the archive holds what it does not.
+		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h= b=1; fi`,
 			q(paths.SessionDigests()))
 	}
+	damaged := `m='its copy in this box is damaged, and '`
+	line(`if [ -n "$h" ] && ! piwhole "$f"; then h= x= %s; fi`, damaged)
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
 	line(`  if [ ! -s %s ] && [ -n "$x" ]; then w="its copy in this box was written by Pi $x,"%s`, carried, q(supported))
 	line(`  elif [ ! -s %s ]; then w="${m:-it is not in this box, and }no archive of it was carried here"`, carried)
 	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w="${m}this box has no tar and gzip to restore its archive with"`)
-	line(`  elif ! pirestore; then w="$m${e:-its archive could not be restored}"`)
+	line(`  elif ! pirestore; then`)
+	line(`    w="${e:-its archive could not be restored}"`)
+	line(`    if [ -n "$e" ] && [ -n "$b" ]; then if piwhole "$f"; then w=; pisame || o=%s; else %s; fi; fi`, q(piBehind), damaged)
+	line(`    [ -z "$w" ] || w="$m$w"`)
 	// Continued only once its digest is recorded and read back, for
 	// [claudeSessionGate]'s reason.
 	line(`  elif ! { %s; }; then w=%s`, recordDigest(paths, "s"), q(restoreDigestUnrecorded))
@@ -409,14 +441,15 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`fi`)
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
-	line(`  [ -z "$o" ] || u="$u${u:+; }"%s`, q(piEarlier))
+	line(`  [ -z "$o" ] || u="$u${u:+; }$o"`)
 	line(`  [ -z "$u" ] || printf 'crewlet: %%s\n' "$u" >&2`)
 	line(`  set -- "$@" --session "$f"`)
+	line(`  [ -z "$a" ] || set -- "$@" --tools "$a"`)
 	if rewired {
 		line(`  rm -f %s`, q(paths.PiExtensionFresh()))
 	}
 	line(`else`)
-	line(`  s=%s k=no f=%s`, q(session.Fresh), q(paths.PiSessionFile(session.Fresh)))
+	line(`  s=%s k=no u= f=%s`, q(session.Fresh), q(paths.PiSessionFile(session.Fresh)))
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Pi session "+
 		session.ID+", and starts a new session, "+session.Fresh+", instead: "))
 	start("  ")
@@ -432,6 +465,13 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`fi`)
 	release()
 	return b.String()
+}
+
+// piWhole runs [piWholeProgram] over file, a shell word, for the session s names,
+// what it prints in the variable into. Inside braces, so a shell that says a
+// child was killed, naming the whole program, says it to nobody.
+func piWhole(into, file string) string {
+	return fmt.Sprintf(`{ %s=$(node -e %s %s "$s" < /dev/null); } 2> /dev/null`, into, shellword.Quote(piWholeProgram), file)
 }
 
 // piArchiveFormat is the layout a Pi run packs its session in ([piPack]) and

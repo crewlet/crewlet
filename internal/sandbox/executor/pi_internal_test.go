@@ -295,17 +295,16 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 }
 
 // A PI SESSION IS CONTINUED ONLY WHERE PI READS ALL OF IT, the box's own copy
-// as much as a carried archive's: one whose header pi refuses, or whose way from
-// its last entry to its root is broken, gives way to the archive carried, which
-// the run says unless both end alike, and else to a fresh session that says why.
-// What pi passes over without losing the rest is no damage: a torn last line, an
-// unknown type, a message of no shape, a later version, a break before what the
-// newest compaction kept with no system message after it.
+// as much as a carried archive's: one whose header pi refuses, or that lost a
+// message on the way from its last entry to its root, gives way to the other,
+// which the run says unless both end alike, and else to a fresh session that says
+// why. What loses no message is no damage, a break past the first of them or past
+// what the newest compaction kept included, whose tools the run then names.
 //
 // Mutation: check one copy, the header or the chain alone, or the header by its
-// id's text; take a break before what was kept for damage always or never, or one
-// after it for none; start at a line that does not parse; say an earlier archive
-// never or always, or in place of what was not checked: a case goes red.
+// id's text; take a break past what was kept, or above the first message, for
+// damage, or any other for none; name no tools, or the compaction's own alone;
+// start at a line that does not parse; say an earlier copy never or always: red.
 func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
@@ -362,10 +361,10 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		}
 		return paths
 	}
-	continues := func(t *testing.T, paths Paths, want []byte, says string) {
+	continues := func(t *testing.T, paths Paths, want []byte, says string, args ...string) {
 		t.Helper()
 		got, said := piGateUnder(t, os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
-		if !slices.Equal(got, []string{id, "yes", "", "--session", paths.PiSessionFile(id)}) || said != says {
+		if !slices.Equal(got, append([]string{id, "yes", "", "--session", paths.PiSessionFile(id)}, args...)) || said != says {
 			t.Fatalf("the gate settled %q and says %q, want the session continued and %q", got, said, says)
 		}
 		held, err := os.ReadFile(paths.PiSessionFile(id))
@@ -396,10 +395,12 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		"a line missing":                                       edited(whole, 7, gone),
 		"a last entry whose parent is missing":                 edited(whole, 15, replaced(`"parentId":"1737cce8"`, `"parentId":"deadbeef"`)),
 		"a line missing between a compaction and what it kept": edited(twice, 20, gone),
-		// NO WORD IS LOST HERE, but the run's tools are: the first system
-		// message, which declared them, is out of reach and a later one is not.
-		"a line missing before what a compaction kept, a system message after it": slices.Concat(edited(twice, 7, gone),
-			piTreeLine("message", "cccc0001", "6e891265", `"message":{"role":"system","content":"a later text"}`)),
+		"the first message missing":                            edited(whole, 5, gone),
+		// The file's first message is a system message here, a later one's.
+		"every line up to a later system message missing": slices.Concat(whole[:bytes.IndexByte(whole, '\n')+1],
+			piTreeLine("message", "cccc0001", "deadbeef", `"message":{"role":"system","content":"","sections":{"cwd":"c"}}`)),
+		"tools pi cannot be named": slices.Concat(edited(twice, 7, gone), piTreeLine("message", "cccc0001", "6e891265",
+			`"message":{"role":"system","content":"","toolsAdded":[{"name":"a,b"}]}`)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -412,25 +413,59 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 			later := piTreeLine("message", "cccc0002", "01011f0d", `"message":{"role":"user","content":"since then"}`)
 			continues(t, box(t, slices.Concat(damaged, later), whole, true), whole, piEarlier)
 			fresh(t, box(t, nil, damaged, false), "its archive is damaged")
+			// THE ARCHIVE DAMAGED and the box's own copy whole.
+			if says != "" {
+				says = piBehind
+			}
+			continues(t, box(t, whole, damaged, false), whole, says)
 			fresh(t, box(t, damaged, damaged, false), "its copy in this box is damaged, and its archive is damaged")
 		})
 	}
 	for name, read := range map[string][]byte{
-		"whole":                    whole,
-		"compacted twice":          twice,
-		"a torn last line":         whole[:len(whole)-100],
-		"a torn line, ended":       edited(whole, 15, half),
-		"an entry of unknown type": edited(whole, 7, replaced(`{"type":"message"`, `{"type":"later"`)),
-		"a message of no shape":    edited(whole, 7, replaced(`"message":{`, `"message":null,"was":{`)),
-		"a header of version 99":   edited(whole, 1, replaced(`"version":3`, `"version":99`)),
-		"a line missing before what a compaction kept": edited(twice, 7, gone),
-		"a tree moved back":                            piMovedTree(twice, "c4c6fcf4"),
-		"a separator inside a text":                    edited(whole, 7, replaced(`"message":{`, `"was":"`+"\u2028"+`","message":{`)),
+		"whole":                     whole,
+		"compacted twice":           twice,
+		"a torn last line":          whole[:len(whole)-100],
+		"a torn line, ended":        edited(whole, 15, half),
+		"an entry of unknown type":  edited(whole, 7, replaced(`{"type":"message"`, `{"type":"later"`)),
+		"a message of no shape":     edited(whole, 7, replaced(`"message":{`, `"message":null,"was":{`)),
+		"a header of version 99":    edited(whole, 1, replaced(`"version":3`, `"version":99`)),
+		"a tree moved back":         piMovedTree(twice, "c4c6fcf4"),
+		"a separator inside a text": edited(whole, 7, replaced(`"message":{`, `"was":"`+"\u2028"+`","message":{`)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			continues(t, box(t, read, nil, false), read, "")
 			continues(t, box(t, nil, read, false), read, "")
+		})
+	}
+	// NO MESSAGE LOST: above the file's first message nothing pi sends, and before
+	// what a compaction kept only tools, those the session had at its end.
+	later := func(message string) []byte {
+		return piTreeLine("message", "cccc0001", "6e891265", `"message":{"role":"system","content":""`+message+`}`)
+	}
+	for name, c := range map[string]struct {
+		read  []byte
+		tools string
+	}{
+		"the first line after the header missing": {read: edited(whole, 2, gone)},
+		"the thinking level missing":              {read: edited(whole, 3, gone)},
+		"an extension's first entry missing":      {read: edited(whole, 4, gone)},
+		"the first line of a compacted session":   {read: edited(twice, 2, gone)},
+		"before what a compaction kept":           {read: edited(twice, 7, gone), tools: "+read,+bash,+edit,+write"},
+		"a later prompt": {read: slices.Concat(edited(twice, 7, gone), later(`,"sections":{"cwd":"c"}`)),
+			tools: "+read,+bash,+edit,+write"},
+		"a tool taken away and one added since": {read: slices.Concat(edited(twice, 7, gone),
+			later(`,"toolsRemoved":[{"name":"bash"}],"toolsAdded":[{"name":"mcp__crewlet__late_tool"}]`)),
+			tools: "+read,+edit,+write,+mcp__crewlet__late_tool"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var args []string
+			if c.tools != "" {
+				args = []string{"--tools", c.tools}
+			}
+			continues(t, box(t, c.read, nil, false), c.read, "", args...)
+			continues(t, box(t, nil, c.read, false), c.read, "", args...)
 		})
 	}
 	// THREE ANSWERS: a check that could not be made gives up no session.
@@ -443,13 +478,30 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		if len(got) != 5 || got[0] != id || got[1] != "yes" || unchecked != piUnchecked {
 			t.Fatalf("the gate settled %q, unchecked %q; want the session continued and said unchecked", got, unchecked)
 		}
-		// The box's copy damaged and the archive not read: both are said.
+		// One damaged and the other not read: both are said, whichever it is.
+		again := slices.Concat(whole, piTreeLine("message", "cccc0003", "01011f0d", `"message":{}`))
 		writeHostProgram(t, filepath.Join(bin, "node"), fmt.Appendf(nil, "#!/bin/sh\n[ ! -e %[1]s ] || exit 1\n: > %[1]s\nexit %[2]d\n",
 			shellword.Quote(filepath.Join(bin, "asked")), piDamaged), 0o700)
-		paths = box(t, slices.Concat(whole, piTreeLine("message", "cccc0003", "01011f0d", `"message":{}`)), whole, false)
+		for before, says := range map[bool]string{true: piEarlier, false: piBehind} {
+			if err := os.RemoveAll(filepath.Join(bin, "asked")); err != nil {
+				t.Fatal(err)
+			}
+			paths = box(t, again, whole, before)
+			got, unchecked = piGateUnder(t, bin+":"+os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
+			if len(got) != 5 || got[0] != id || got[1] != "yes" || unchecked != piUnchecked+"; "+says {
+				t.Fatalf("the gate settled %q, unchecked %q; want the other continued and both said", got, unchecked)
+			}
+		}
+		// A session not continued was not left unchecked: its archive's digest
+		// cannot be recorded here.
+		writeHostProgram(t, filepath.Join(bin, "node"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+		paths = box(t, nil, whole, false)
+		if err := os.MkdirAll(paths.SessionDigests(), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		got, unchecked = piGateUnder(t, bin+":"+os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
-		if len(got) != 5 || got[0] != id || got[1] != "yes" || unchecked != piUnchecked+"; "+piEarlier {
-			t.Fatalf("the gate settled %q, unchecked %q; want the archive continued and both said", got, unchecked)
+		if len(got) != 5 || got[1] != "no" || unchecked != "" {
+			t.Fatalf("the gate settled %q, unchecked %q; want a fresh session and nothing said of it", got, unchecked)
 		}
 	})
 }
