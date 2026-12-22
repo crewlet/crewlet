@@ -50,10 +50,11 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 
 // mailCarriesOn carries every run of listed parked in a meet, and not yet
 // carried on, on with the mail evs: each run whose conversation evs are of, or
-// which one of evs relates to ([Engine.relatedRuns], over work, what each of listed worked on). Other mail ends a wait in
-// a meet, held or parked; the mail itself waits aside for the job that carries
-// the run on, whose router files it as a note. It answers the parked run it
-// carried on that the mail waits behind, if there is one.
+// which one of evs relates to ([Engine.relatedRuns], over work, what each of
+// listed worked on). Other mail ends a wait in a meet, held or parked; the mail
+// itself waits aside for the job that carries the run on, whose router files it
+// as a note. It answers the parked run it carried on that the mail waits behind,
+// if there is one.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool) {
 

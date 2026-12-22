@@ -231,8 +231,9 @@ func keepsKeys(run PendingRun, status string) bool {
 
 // seatRefusalLocked is why handle's seat starts turn's run of conversation now,
 // nil where it does: the conversation worked by another of its runs, named
-// first since only that run's leaving lifts it, or every slot held or reserved. The refusal names what to wait on and wraps
-// [ErrSeatFull] or [ErrConversationBusy]. Under mu.
+// first since only that run's leaving lifts it, or every slot held or reserved.
+// The refusal names what to wait on and wraps [ErrSeatFull] or
+// [ErrConversationBusy]. Under mu.
 func (c *Coordinator) seatRefusalLocked(turn, handle, conversation string) *TurnRefused {
 	limit := c.capOf(handle)
 	if c.busyBesideLocked(handle, conversation, turn) {
