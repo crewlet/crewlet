@@ -1574,15 +1574,27 @@ def plugon(plugin):
     Never `hermes plugins enable`, which has Hermes's package manager settle the install's environment and can build
     another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a start counts none (read in
     0.23.3, 0.23.4 and 1.0.0)."""
-    from hermes_cli.config import get_config_path
-    from hermes_yaml import safe_load
-    from utils import atomic_write_text
-    path = Path(get_config_path())
-    why = unreadable(str(path))
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    why = unreadable(path)
     if why:
         return "refused " + why
+    by_hand = "(add %s to the list plugins.enabled there by hand)" % plugin
+    try:
+        from hermes_cli.config import read_user_config_raw
+        section = read_user_config_raw().get("plugins")
+        if isinstance(section, dict) and isinstance(section.get("enabled"), list) and plugin in section["enabled"]:
+            return "ok"
+    except ImportError as e:  # nor could it be told once the name is there
+        return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
+    except Exception as e:
+        return "refused %s does not read as YAML (%s) (fix it)" % (home_file(path), str(e).replace("\n", " "))
+    try:
+        from hermes_yaml import safe_load
+        from utils import atomic_write_text
+    except ImportError as e:
+        return "refused %s cannot be edited by this Hermes Agent's own code: %s %s" % (home_file(path), e, by_hand)
     text = ""
-    if path.exists():
+    if os.path.exists(path):
         with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
             text = f.read()
     config = safe_load(text)
@@ -1591,29 +1603,27 @@ def plugon(plugin):
     section = {} if section is None else section
     held = section.get("enabled") if isinstance(section, dict) else section
     held = [] if held is None else held
-    if not isinstance(held, list):
-        return "refused the plugins.enabled of %s is no list of names, so Hermes loads no plugin by it (fix it)" % home_file(path)
-    if plugin in held:
-        return "ok"
-    config["plugins"] = dict(section, enabled=[plugin] + held)
+    if not isinstance(config, dict) or not isinstance(section, dict) or not isinstance(held, list):
+        return "refused the plugins.enabled of %s is no list, so Hermes loads no plugin by it (write it as `enabled: [one, two]`)" % (
+            home_file(path))
     try:
         edited = enabled_in(text, plugin)
-        alone = as_told(safe_load(edited)) == as_told(config)
+        alone = as_told(safe_load(edited)) == as_told(dict(config, plugins=dict(section, enabled=[plugin] + held)))
     except Exception:
         alone = False  # no such place, or a file that no longer reads
     if not alone:
-        return "refused %s cannot take %s in its plugins.enabled without another change (add it there yourself)" % (
-            home_file(path), plugin)
+        return "refused %s cannot take %s in its plugins.enabled without another change %s" % (home_file(path), plugin, by_hand)
     os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
-    atomic_write_text(path, edited, preserve_mode=True, create_mode=0o600)
+    atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
     return "ok"
 
 
-def as_told(value):
-    """value as a file tells it, for a comparison: a map in any order, true apart from 1, a not-a-number like itself."""
-    if isinstance(value, dict):
-        return "map", sorted((repr(k), as_told(v)) for k, v in value.items())
-    return ("list", [as_told(v) for v in value]) if isinstance(value, list) else repr(value)
+def as_told(config):
+    """config for a comparison: true apart from 1, a not-a-number like itself, and every order held but where the
+    plugins stand and that section's own."""
+    rest = dict(config)
+    section = rest.pop("plugins")
+    return repr(rest), sorted((repr(key), repr(value)) for key, value in section.items())
 
 
 def enabled_in(text, plugin):
