@@ -95,7 +95,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 	}
 	if res.ExitCode != 0 {
 		return fmt.Errorf("executor: holding the run's skills in %s: exit %d: %s", dir, res.ExitCode,
-			strings.TrimPrefix(firstLine(res.Stderr, transcriptDetailLimit), "crewlet: "))
+			strings.TrimPrefix(firstLine(res.Stderr, heldDetailLimit), "crewlet: "))
 	}
 	logHoldSaid(ctx, "skills", dir, res.Stderr)
 	stands := map[string]bool{}

@@ -46,6 +46,12 @@ const (
 // put-back of the file drops it: the last to leave removes them.
 const heldShared = ".crewlet-shared"
 
+// heldDetailLimit bounds what a hold's or a put-back's shell said as its launch
+// fails, in bytes: its line names a file or two, each path at most 4,096 bytes
+// on Linux, and ends in what to do, which a readable line's bound
+// ([transcriptDetailLimit]) cut off.
+const heldDetailLimit = 9 << 10
+
 // heldLockPoll, heldLockBreak and heldLockGiveUp pace a wait for a shared
 // hold's lock, polled every tenth of a second. What holds it does a few
 // copies of one file, so a lock whose holder (its content) has not changed in
@@ -364,7 +370,7 @@ func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) 
 	}
 	res, err := box.Exec(ctx, holdHomeShell(live, held, box.ID()), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("executor: holding the box home's own %s: %w", live, err)

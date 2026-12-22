@@ -126,10 +126,11 @@ func TestABoxWhoseSkillRecordsAreLostTakesItsSkillOver(t *testing.T) {
 
 // A REFUSED LAUNCH LEAVES NOTHING OF ITS SKILLS, judged at the function itself
 // so no later put-back hides it: refused at its last skill, it has written
-// none, holds none and leaves no directory it made.
+// none, holds none and leaves no directory it made. However long the paths it
+// names, it says to its end what to do.
 //
-// Mutation: drop the release from a refused write, or write each skill as it is
-// judged.
+// Mutation: drop the release from a refused write, write each skill as it is
+// judged, or cut what is said at a readable line's bound.
 func TestARefusedLaunchLeavesNothingOfItsSkills(t *testing.T) {
 	t.Parallel()
 	shared, boxes, paths := skillBoxes(t)
@@ -140,7 +141,8 @@ func TestARefusedLaunchLeavesNothingOfItsSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := write(1, runSkill{"crewlet:review", []byte("review\n")}, runSkill{"crewlet:deploy", []byte("release\n")})
-	if err == nil || !strings.Contains(err.Error(), "crewlet:deploy/SKILL.md is in use by another run") {
+	if err == nil || !strings.Contains(err.Error(), "crewlet:deploy/SKILL.md is in use by another run") ||
+		!strings.HasSuffix(err.Error(), "launch it again once that run has ended") {
 		t.Fatalf("the launch was not refused for the skill in use: %v", err)
 	}
 	left, err := os.ReadDir(shared)
