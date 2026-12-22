@@ -294,9 +294,9 @@ var allowed = []Allowance{
 
 	// -----------------------------------------------------------------
 	// Environment: a container runtime (imagetest.Require), to build a test
-	// image or run a real sshd. Like the container mode's case above, these do
-	// not skip in CI, whose runners have docker; each entry covers a
-	// workstation without docker or podman. An entry names the case, never one
+	// image, pull one or run a real sshd. These cannot skip in CI: on a GitHub
+	// runner Require fails the case instead. Each entry covers a workstation
+	// without docker or podman. An entry names the case, never one
 	// of its images: a case that runs a server per image skips before its
 	// per-image subtests (sshdtest.Require, which calls imagetest's), since a
 	// skip is matched to its entry by the test's exact name.
