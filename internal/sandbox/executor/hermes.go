@@ -372,11 +372,11 @@ func (Hermes) Output(paths Paths) Output {
 // each provider's base_url_env_var in PROVIDER_REGISTRY (1.0 dropped Gemini's);
 // those its code reads apart (OpenRouter's, a custom endpoint's, the Codex,
 // Nous, Qwen and xAI logins', a local Ollama's, Bedrock's region and profile,
-// Vertex's project and region, and the provider its configuration leaves
-// open); and those the SDKs it calls read for a cloud client (Anthropic's,
-// OpenAI's, boto3's, google-auth's). ANTHROPIC_BASE_URL was measured routing a
-// run (code-sandbox.md, "Hermes Agent"); its carry gate also holds a continued
-// session to the route it froze.
+// Vertex's project and region, the provider its configuration leaves open); and
+// those the SDKs it calls read for a cloud client (Anthropic's, OpenAI's,
+// boto3's, google-auth's), but for Anthropic's client for Vertex, which it never
+// makes. ANTHROPIC_BASE_URL was measured routing a run (code-sandbox.md, "Hermes
+// Agent"); its carry gate also holds a continued session to the route it froze.
 var hermesRouting = routes(roleEndpoint,
 	"ACTUAL_BASE_URL", "AI_GATEWAY_BASE_URL", "ALIBABA_CODING_PLAN_BASE_URL",
 	"ALIBABA_CODING_PLAN_CN_BASE_URL", "ANTHROPIC_BASE_URL", "ARCEE_BASE_URL", "AZURE_FOUNDRY_BASE_URL", "BEDROCK_BASE_URL",
