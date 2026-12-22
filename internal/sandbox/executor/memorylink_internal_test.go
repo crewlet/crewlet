@@ -762,7 +762,8 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 // A LINK THE LAUNCH FOUND BELOW A SCOPE NO CLEAR EMPTIES KEEPS WHAT IT HIDES
 // OUT OF THE RUN: nothing is restored through it, and where the run then puts a
 // directory of its own in its place, the files there are no change to the
-// seat's, which stand.
+// seat's, which stand. A box writes through a relative link that stays in its
+// home, and fails the write, and so the launch, at any other.
 //
 // Mutations, each red: restore through a link; take what lies where one stood.
 func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
@@ -774,35 +775,45 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 			continue
 		}
 		stood++
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			box := storesBox(t)
-			dir := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
-			target := leadTarget(t, box, leadsHome)
-			put(t, target, theOwnFile, theOwnText)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			link(t, target, filepath.Join(dir, b.sub))
-			before := treeOf(t, target)
-			launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
-			if got := treeOf(t, target); !maps.Equal(got, before) {
-				t.Errorf("the launch wrote through the link: %v", keysOf(got))
-			}
-			if err := os.Remove(filepath.Join(dir, b.sub)); err != nil {
-				t.Fatal(err)
-			}
-			put(t, dir, b.top, hermesSkill("deploy")+"the run's own\n")
-			take, err := s.runner.TakeMemory(t.Context(), box, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := map[string]executorkeep.LeftOutReason{s.scope.stored() + "/" + b.top: executorkeep.LeftDelivered}
-			if len(take.Changes) != 0 || !maps.Equal(leftByPath(take), want) {
-				t.Errorf("the take changes %v and leaves out %v, want none and %v", keysOf(changesByPath(take)),
-					leftByPath(take), want)
-			}
-		})
+		for _, kind := range []string{"an absolute link", "a relative link"} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				dir := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
+				target := leadTarget(t, box, leadsHome)
+				put(t, target, theOwnFile, theOwnText)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				to := target
+				if kind == "a relative link" {
+					rel, err := filepath.Rel(dir, target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					to = rel
+				}
+				link(t, to, filepath.Join(dir, b.sub))
+				before := treeOf(t, target)
+				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+				if got := treeOf(t, target); !maps.Equal(got, before) {
+					t.Errorf("the launch wrote through the link: %v", keysOf(got))
+				}
+				if err := os.Remove(filepath.Join(dir, b.sub)); err != nil {
+					t.Fatal(err)
+				}
+				put(t, dir, b.top, hermesSkill("deploy")+"the run's own\n")
+				take, err := s.runner.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]executorkeep.LeftOutReason{s.scope.stored() + "/" + b.top: executorkeep.LeftDelivered}
+				if len(take.Changes) != 0 || !maps.Equal(leftByPath(take), want) {
+					t.Errorf("the take changes %v and leaves out %v, want none and %v", keysOf(changesByPath(take)),
+						leftByPath(take), want)
+				}
+			})
+		}
 	}
 	if stood == 0 {
 		t.Error("no store outlives a clear, so nothing above was checked")
