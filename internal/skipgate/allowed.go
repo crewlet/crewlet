@@ -140,6 +140,13 @@ var allowed = []Allowance{
 		When:    Always,
 		Why:     "WITHOUT ROWID is not available on this driver. No schema here depends on it.",
 	},
+	{
+		Package: "internal/store",
+		Test:    "TestCapabilityMatrix/CopyStops",
+		When:    Always,
+		Why: "A cancelled VACUUM INTO runs to its end on this driver, which has no " +
+			"interrupt, so store.DB.Close waits for a running copy instead of cutting it.",
+	},
 
 	// -----------------------------------------------------------------
 	// Re-entry guards, not gaps. Each names a test that only means anything

@@ -15,9 +15,9 @@ import (
 
 // pointAt is a box's point at tokens, the engine's own pair's 170,000 where
 // the cases say nothing else: OpenCode 2.3.2's on a 200,000-token limit,
-// anchored on its provider as OpenCode's is.
+// anchored on the launch's provider as OpenCode's is.
 func pointAt(tokens int64) BoxPoint {
-	return BoxPoint{Release: "2.3.2", Tokens: tokens, Charge: 4, Anchored: true}
+	return BoxPoint{Release: "2.3.2", Tokens: tokens, Charge: 4, Anchor: "stub"}
 }
 
 // briefOf is a brief of n bytes.
@@ -52,44 +52,54 @@ func TestOpenCodeSendsWholeStrictlyBelowThePoint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			count := &ResumedCount{Tokens: tc.bound}
-			if got := tc.point.SendsWhole(count, "stub", "stub", brief); got != tc.want {
+			if got := tc.point.SendsWhole(count, "stub", brief); got != tc.want {
 				t.Errorf("SendsWhole(bound %d, brief of 8,001 bytes) at %+v = %v, want %v", tc.bound, tc.point,
 					got, tc.want)
 			}
 		})
 	}
-	if got := Charge(4).Tokens(8001); got != 2001 {
-		t.Errorf("8,001 bytes at four a token = %d, want 2001", got)
+}
+
+// A CHARGE ROUNDS UP and counts nothing of nothing.
+//
+// Mutation: round down, or charge a negative size, and a case goes red.
+func TestAChargeRoundsUp(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		charge Charge
+		n      int64
+		want   int64
+	}{{2, 10, 5}, {2, 11, 6}, {4, 8001, 2001}, {4, 1, 1}, {4, 0, 0}, {4, -3, 0}, {0, 10, 0}} {
+		if got := c.charge.Tokens(c.n); got != c.want {
+			t.Errorf("%d bytes at %d a token is %d, want %d", c.n, c.charge, got, c.want)
+		}
 	}
 }
 
-// ANOTHER PROVIDER'S COUNT IS NO BOUND. OpenCode anchors its count on a reply
+// ANOTHER ANCHOR'S COUNT IS NO BOUND. OpenCode anchors its count on a reply
 // of the run's current provider alone, so a count anchored on another
-// provider's reply, or on a provider nobody recorded, bounds nothing: it may
+// provider's reply, or on an anchor nobody recorded, bounds nothing: it may
 // compact, however far under the point. A count with no bound (a mark, none
 // at all) is the same.
 //
-// Mutation: drop the provider comparison, or read "" as matching, and a case
+// Mutation: drop the anchor's comparison, or read "" as matching, and a case
 // goes red.
-func TestAnotherProvidersCountIsNoBound(t *testing.T) {
+func TestAnotherAnchorsCountIsNoBound(t *testing.T) {
 	t.Parallel()
 	point := pointAt(170000)
 	for _, tc := range []struct {
-		name               string
-		count              *ResumedCount
-		counted, launching string
-		want               bool
+		name   string
+		count  *ResumedCount
+		anchor string
+		want   bool
 	}{
-		{name: "the launch's own provider", count: &ResumedCount{Tokens: 1000}, counted: "stub",
-			launching: "stub", want: true},
-		{name: "another provider's reply", count: &ResumedCount{Tokens: 1000}, counted: "anthropic",
-			launching: "stub"},
-		{name: "no provider recorded", count: &ResumedCount{Tokens: 1000}, launching: "stub"},
-		{name: "a marked count", count: &ResumedCount{Tokens: 1000, Mark: CountUnanchored}, counted: "stub",
-			launching: "stub"},
-		{name: "no count", counted: "stub", launching: "stub"},
+		{name: "the point's own anchor", count: &ResumedCount{Tokens: 1000}, anchor: "stub", want: true},
+		{name: "another anchor", count: &ResumedCount{Tokens: 1000}, anchor: "anthropic"},
+		{name: "no anchor recorded", count: &ResumedCount{Tokens: 1000}},
+		{name: "a marked count", count: &ResumedCount{Tokens: 1000, Mark: CountUnanchored}, anchor: "stub"},
+		{name: "no count", anchor: "stub"},
 	} {
-		if got := point.SendsWhole(tc.count, tc.counted, tc.launching, "brief"); got != tc.want {
+		if got := point.SendsWhole(tc.count, tc.anchor, "brief"); got != tc.want {
 			t.Errorf("%s: SendsWhole = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -106,7 +116,7 @@ func opencodeKept(t *testing.T, interrupted bool, version string) (*coordRig, Pe
 	req.Session.Exact = nil
 	req.Session.Summarized = &SummarizedTelling{Brief: summarizedSameBox, Replaced: summarizedNewBox,
 		Told: toldAsSummary}
-	req.Session.Count, req.Session.CountProvider = &ResumedCount{Tokens: 100000}, "stub"
+	req.Session.Count, req.Session.CountAnchor = &ResumedCount{Tokens: 100000}, "stub"
 	return rig, opened, req
 }
 
@@ -193,7 +203,7 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 		req.Model = "stub/model"
 		req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
 			Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
-			Count: &ResumedCount{Tokens: 100000}, CountProvider: "stub"}
+			Count: &ResumedCount{Tokens: 100000}, CountAnchor: "stub"}
 		opened := PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchSeq: 2, Prior: PriorBox{Writer: "2.3.2"}}
 		got := rig.coordinator.continueSession(t.Context(), req, opened, NewFakeSandbox("box-1"), rig.runner,
 			true, false)
@@ -265,12 +275,12 @@ func TestWhatTheBoxHandsOverBesideTheBriefIsCharged(t *testing.T) {
 	t.Parallel()
 	count := &ResumedCount{Tokens: 160000}
 	brief := briefOf(4000)
-	if !pointAt(170000).SendsWhole(count, "stub", "stub", brief) {
+	if !pointAt(170000).SendsWhole(count, "stub", brief) {
 		t.Fatal("a session 9,000 tokens under its point is not sent whole")
 	}
 	point := pointAt(170000)
 	point.BoxBytes = 4 * 9000
-	if point.SendsWhole(count, "stub", "stub", brief) {
+	if point.SendsWhole(count, "stub", brief) {
 		t.Error("a session whose box hands 9,000 tokens over beside the brief is sent whole")
 	}
 }
@@ -312,7 +322,7 @@ func TestAFailedReadHandsTheSummarizedBrief(t *testing.T) {
 		req.Model = "stub/model"
 		req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
 			Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
-			Count: &ResumedCount{Tokens: 1000}, CountProvider: "stub"}
+			Count: &ResumedCount{Tokens: 1000}, CountAnchor: "stub"}
 		// UNDER THE ENTRY ITS JOB RAN UNDER, which a runner wrapped to its
 		// interface alone, with no route of its own measured, holds it to.
 		req.Entry = "entry-a"
@@ -401,26 +411,27 @@ func TestASummarizedTellIsBounded(t *testing.T) {
 	}
 }
 
-// AN UNANCHORED POINT IGNORES THE PROVIDER: a Qwen Code count names no
-// provider and is that harness's whatever the launch's model, so it is judged
-// against the point with none named; an anchored point (OpenCode's) still
-// bounds nothing by a count of no provider.
+// AN UNANCHORED POINT IGNORES THE COUNT'S ANCHOR: a Qwen Code count names
+// none and is that harness's whatever the launch's model, so it is judged
+// against the point whatever is named beside it; an anchored point
+// (OpenCode's) still bounds nothing by a count of no anchor.
 //
-// Mutation: keep the provider check for every point, and the first row goes
-// red; drop it for an anchored one, and the second does.
-func TestAnUnanchoredPointIgnoresTheProvider(t *testing.T) {
+// Mutation: compare the anchors at every point, and the first row goes red;
+// at none, and the second does.
+func TestAnUnanchoredPointIgnoresTheCountsAnchor(t *testing.T) {
 	t.Parallel()
 	count := &ResumedCount{Tokens: 1000}
 	for name, tc := range map[string]struct {
-		point BoxPoint
-		want  bool
+		point  BoxPoint
+		anchor string
+		want   bool
 	}{
-		"unanchored": {point: BoxPoint{Tokens: 167000, Charge: 1}, want: true},
-		"anchored":   {point: BoxPoint{Tokens: 167000, Charge: 1, Anchored: true}},
+		"unanchored": {point: BoxPoint{Tokens: 167000, Charge: 1}, anchor: "anthropic", want: true},
+		"anchored":   {point: BoxPoint{Tokens: 167000, Charge: 1, Anchor: "anthropic"}},
 	} {
-		if got := tc.point.SendsWhole(count, "", "anthropic", "Continue."); got != tc.want {
-			t.Errorf("%s: a count of 1,000 tokens naming no provider sends whole at %+v: %v, want %v", name,
-				tc.point, got, tc.want)
+		if got := tc.point.SendsWhole(count, tc.anchor, "Continue."); got != tc.want {
+			t.Errorf("%s: a count of 1,000 tokens anchored on %q sends whole at %+v: %v, want %v", name,
+				tc.anchor, tc.point, got, tc.want)
 		}
 	}
 }

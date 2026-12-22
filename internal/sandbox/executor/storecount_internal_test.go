@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -132,40 +133,51 @@ func running(t *testing.T, pid int) bool {
 // a bound on a failure only, which a passing run never waits out.
 const endsWithin = 10 * time.Second
 
-// A CLAUDE CODE THAT NEVER ANSWERS WHERE IT COMPACTS ENDS IN ITS BOX AT THE
-// BOUND, and leaves no point: an exec's timeout would leave it running there. The
-// box's exec is given far longer, so its return before then is the bound's doing.
-// Mutation: ask without the bound, and the exec answers its own timeout.
-func TestAClaudeCodeThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
+// A HARNESS THAT NEVER ANSWERS WHERE IT COMPACTS ENDS IN ITS BOX AT THE BOUND,
+// and leaves no point: an exec's timeout would leave it running there. The box's
+// exec is given far longer, so its return before then is the bound's doing.
+// Mutation: ask either without the bound, and the exec answers its own timeout.
+func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 	t.Parallel()
-	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	box, err := local.Create(t.Context(), sandbox.Spec{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = box.Close(t.Context()) })
-	if err = NewClaudeCode().Install(t.Context(), box); err != nil {
-		t.Fatal(err)
-	}
-	pids := t.TempDir() + "/pids"
-	WriteHostProgram(t, PathsFor(box).BinDir()+"/claude", "#!/bin/sh\necho $$ > "+shellword.Quote(pids)+
-		"\nexec sleep 1000000\n")
-	point, err := claudePointWithin(t.Context(), box, sandbox.PointAsk{}, time.Second)
-	if err != nil || point.Mark != sandbox.PointUnread || strings.Contains(point.Why, "124") {
-		t.Fatalf("the point reads %+v, %v; want it unread, by the bound", point, err)
-	}
-	raw, err := os.ReadFile(pids)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if running(t, pid) {
-		t.Errorf("the Claude Code asked, process %d, outlived the question's bound", pid)
+	for program, c := range map[string]struct {
+		runner *Runner
+		ask    func(context.Context, sandbox.Sandbox, sandbox.PointAsk, time.Duration) (sandbox.BoxPoint, error)
+	}{
+		"claude": {NewClaudeCode(), claudePointWithin},
+		"codex":  {NewCodex(), codexPointWithin},
+	} {
+		t.Run(program, func(t *testing.T) {
+			t.Parallel()
+			local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			box, err := local.Create(t.Context(), sandbox.Spec{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = box.Close(t.Context()) })
+			if err = c.runner.Install(t.Context(), box); err != nil {
+				t.Fatal(err)
+			}
+			pids := t.TempDir() + "/pids"
+			WriteHostProgram(t, PathsFor(box).BinDir()+"/"+program, "#!/bin/sh\necho $$ > "+shellword.Quote(pids)+
+				"\nexec sleep 1000000\n")
+			point, err := c.ask(t.Context(), box, sandbox.PointAsk{}, time.Second)
+			if err != nil || point.Mark != sandbox.PointUnread || strings.Contains(point.Why, "124") {
+				t.Fatalf("the point reads %+v, %v; want it unread, by the bound", point, err)
+			}
+			raw, err := os.ReadFile(pids)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if running(t, pid) {
+				t.Errorf("the %s asked, process %d, outlived the question's bound", program, pid)
+			}
+		})
 	}
 }

@@ -10,85 +10,50 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
-	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// THE PROBE JUDGES UNDER THE LEAST WINDOW THE CHAIN IS PINNED TO: the launch picks
-// its member only as it launches, so a continuation's telling is judged under the
-// least window the engine pins any of the chain's members to, Known only where
-// every one's model is. A harness that keeps its model's own window is no part of
-// it, and a chain of no other has none.
+// EVERY BASIS THE PROBE ANSWERS SAYS WHAT A SESSION OF EACH HARNESS IS JUDGED
+// BY, whatever branch answered it: the in-place path is judged where no kept
+// session is continued, and a harness the basis does not name is told as held
+// whatever its brief. And a node with no sandbox runtime answers no verdict,
+// never a panic on the manager it does not have.
 //
-// Mutation: take the first member's window, or count a harness that keeps its
-// own in, and a case goes red.
-func TestTheProbeJudgesUnderTheLeastWindowTheChainIsPinnedTo(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		members []chainMember
-		want    sandbox.ExecutorWindow
-	}{
-		"gpt-6.2-sol, then gpt-6-sol": {members: []chainMember{
-			{key: "a", agent: "codex", model: "gpt-6.2-sol"},
-			{key: "b", agent: "codex", model: "gpt-6-sol"}},
-			want: sandbox.ExecutorWindow{Tokens: 272_000, Known: true}},
-		"harnesses that keep their own, then gpt-6.2-sol": {members: []chainMember{
-			{key: "cc", agent: "claude-code", model: "claude-haiku-4-5"},
-			{key: "oc", agent: "opencode", model: "anthropic/claude-sonnet-5"},
-			{key: "a", agent: "codex", model: "gpt-6.2-sol"}},
-			want: sandbox.ExecutorWindow{Tokens: 500_000, Known: true}},
-		"a model this build does not know": {members: []chainMember{
-			{key: "a", agent: "codex", model: "gpt-6.2-sol"},
-			{key: "b", agent: "codex", model: "gpt-golden"}},
-			want: sandbox.ExecutorWindow{Tokens: 500_000}},
-		"none pinned": {members: []chainMember{{key: "a", agent: "claude-code", model: "opus"}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			c, seat := chainCompany(t, tc.members...)
-			e, _ := launchRigRestoring(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
-				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
-			}), &keptLog{rows: map[string]executordomain.Session{}, archives: map[string][]byte{}})
-			if got := launcherOn(e, c, seat, "t1").continuationWindow(); !sameWindow(got, tc.want) {
-				t.Errorf("the probe's window is %+v, want %+v", got, tc.want)
-			}
-		})
-	}
-}
-
-// EVERY BASIS THE PROBE ANSWERS CARRIES THE WINDOW, whatever branch answered it:
-// the in-place path is judged by it where no kept session is continued; and a
-// node with no sandbox runtime answers an unknown window, never a panic on the
-// manager it does not have.
-//
-// Mutation: set the window on the kept branch alone, or ask a chain with no
-// manager, and a case goes red.
-func TestEveryBasisTheProbeAnswersCarriesTheWindow(t *testing.T) {
+// Mutation: set it on the kept branch alone, leave a harness out, or ask a
+// chain with no manager, and a case goes red.
+func TestEveryBasisTheProbeAnswersSaysWhatASessionIsJudgedBy(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-golden"},
 		chainMember{key: "cx", agent: "codex", model: "gpt-6-sol"})
-	pinned := sandbox.ExecutorWindow{Tokens: 272_000, Known: true}
+	judged := func(branch string, got runner.SessionBasis) {
+		t.Helper()
+		for _, name := range executor.Names() {
+			if traits, ok := got.Traits[name]; !ok || traits != executor.SessionTraits(name) {
+				t.Errorf("%s says a session of %s is judged by %+v (named: %v), want %+v", branch, name, traits, ok,
+					executor.SessionTraits(name))
+			}
+		}
+	}
 	noRuntime := launcherOn(&Engine{}, c, seat, "t1").ProbeSession(t.Context())
-	if noRuntime.Window != (sandbox.ExecutorWindow{}) || noRuntime.NotContinued != nil {
-		t.Errorf("a node with no sandbox runtime answers %+v, want an unknown window and no verdict: "+
-			"nothing there could be continued", noRuntime)
+	if noRuntime.Continues() || noRuntime.NotContinued != nil {
+		t.Errorf("a node with no sandbox runtime answers %+v, want no verdict: nothing there could be continued",
+			noRuntime)
 	}
+	judged("a node with no sandbox runtime", noRuntime)
 	k := newKeptLaunchOn(t, c, seat, 40000, 0, 0, nil, keptCutOff)
-	if got := k.l.ProbeSession(k.ctx); !got.Continues() || !sameWindow(got.Window, pinned) ||
-		got.Traits[executor.ClaudeCodeName].FirstRequest != harnessprofile.FirstRequestBox {
-		t.Errorf("the kept branch answers %+v, want the chain's window", got)
+	kept := k.l.ProbeSession(k.ctx)
+	if !kept.Continues() {
+		t.Errorf("the kept branch answers %+v, want the session continued", kept)
 	}
-	nothingKept := launcherOn(k.e, k.l.company, k.l.seat, "t-nothing-kept")
-	if got := nothingKept.ProbeSession(k.ctx); got.Continues() || !sameWindow(got.Window, pinned) ||
-		got.Traits[executor.CodexName].FirstRequest != harnessprofile.FirstRequestWindow {
-		t.Errorf("a turn that kept nothing answers %+v, want the chain's window beside why", got)
+	judged("the kept branch", kept)
+	nothingKept := launcherOn(k.e, k.l.company, k.l.seat, "t-nothing-kept").ProbeSession(k.ctx)
+	if nothingKept.Continues() {
+		t.Errorf("a turn that kept nothing answers %+v, want none continued", nothingKept)
 	}
+	judged("a turn that kept nothing", nothingKept)
 }
 
 // A PROBE OF A CAPTURE PASSES ITS COUNT: what the capture's take counted its
@@ -97,11 +62,10 @@ func TestEveryBasisTheProbeAnswersCarriesTheWindow(t *testing.T) {
 // Mutation: leave the count off the basis, and this goes red.
 func TestAProbeOfACapturePassesItsCount(t *testing.T) {
 	t.Parallel()
-	count := &sandbox.ResumedCount{Tokens: 42_000, Window: 200_000, Restart: new("u-1")}
+	count := &sandbox.ResumedCount{Tokens: 42_000, Restart: new("u-1")}
 	k := newKeptLaunchCounted(t, 40000, 0, 0, count)
 	got := k.l.ProbeSession(k.ctx).Count
-	if got == nil || got.Tokens != count.Tokens || got.Window != count.Window || got.Restart == nil ||
-		*got.Restart != "u-1" {
+	if got == nil || got.Tokens != count.Tokens || got.Restart == nil || *got.Restart != "u-1" {
 		t.Errorf("the probe passes the count %+v, want the capture's %+v", got, count)
 	}
 }
@@ -263,7 +227,3 @@ func TestACapturedSessionIsJudgedByItsCapturesCount(t *testing.T) {
 		})
 	}
 }
-
-// sameWindow reports whether a and b are the same window, equally known: what a
-// case states of a window, not its runner's headroom.
-func sameWindow(a, b sandbox.ExecutorWindow) bool { return a.Tokens == b.Tokens && a.Known == b.Known }

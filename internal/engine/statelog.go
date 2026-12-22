@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -321,6 +322,7 @@ type stateLog struct {
 	// donor) run under, and stop ends them. Held rather than re-derived: a
 	// goroutine started under the caller's context is one stop cannot end,
 	// and the wait then blocks for ever (package doc, "The core runtime").
+	// done is every one of them but the snapshot loop ([Engine.snapshots]).
 	run  context.Context
 	stop context.CancelFunc
 	done sync.WaitGroup
@@ -500,8 +502,8 @@ const RejoinRetryCeiling = 5 * time.Minute
 var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 
 // errJoinUnable reports a runtime join that ended on a fault of this node's own
-// before anything was installed ([statelog.ErrJoinerFault]). Retried like
-// [errNoDonor]; separate so the retry's line says whose fault it was.
+// before anything was installed ([statelog.ErrJoinerFault]), which it wraps.
+// Retried like [errNoDonor]; separate so the retry's line says whose fault it was.
 var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
 	"snapshot, for a fault of its own")
 
@@ -652,6 +654,17 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	provisionCtx, cancelProvision := context.WithTimeout(ctx, host.Clustered().SequenceBudget())
 	defer cancelProvision()
 
+	// What this build reads on each log, before an applier runs and before
+	// the node claims presence: started under a newer build's id, it would
+	// otherwise apply while its record still says the newer's fields. Inside
+	// the ceiling, so a store that does not answer adds nothing to the time a
+	// boot is given.
+	if err = s.recordReads(provisionCtx, s.writeReads(host.Clustered().Timing())); err != nil {
+		s.Stop()
+		return nil, fmt.Errorf("engine: record which fields this node's build reads "+
+			"before it applies a record, %w", err)
+	}
+
 	// The estate's file first: the join below asks each log's rows where they
 	// stand, and an estate that is not open answers nothing.
 	if err = s.reopenEstate(ctx); err != nil {
@@ -667,10 +680,11 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 
 	// Adopt before any applier runs: a join replaces the replicated file,
 	// which needs no transaction holding it open (an applier mid-batch would
-	// write into an unnamed inode). Each runner is built after this.
-	if _, _, err := e.join(ctx, s, logs); err != nil {
+	// write into an unnamed inode). Each runner is built after this. A fault of
+	// this node's own ([joinUnable]) is no failure of the boot: `join` logged it.
+	if outcome, _, joinErr := e.join(ctx, s, logs); joinErr != nil && outcome != joinUnable {
 		s.Stop()
-		return nil, err
+		return nil, joinErr
 	}
 
 	// A second ceiling over the consumer creates: the join transfers a
@@ -727,7 +741,8 @@ func (s *stateLog) startLog(ctx, consumerCtx context.Context, host domainHost,
 	return s.start(ctx, consumerCtx, host, domain, appendTo)
 }
 
-// Stop ends every loop this node started and waits for them. The appliers are
+// Stop ends every loop this node started and waits for them, but for the
+// snapshot loop, which [Engine.waitSnapshots] joins. The appliers are
 // halted last, after [stateLog.done] drains: a runtime rejoin is in that group
 // and relaunches them on its way out ([Engine.rejoin]), so halting first let a
 // Stop mid-rejoin return with a relaunched set running against a store its
@@ -2050,7 +2065,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"refused it; it comes up on the history it has, as when nobody "+
 				"could donate, and asks again on a widening interval, meeting the "+
 				"same fault until what the error names is fixed")
-		return joinUnable, want, nil
+		return joinUnable, want, err
 	case err != nil:
 		return "", statelog.OfferRequest{}, fmt.Errorf("engine: this node cannot "+
 			"replay its way to the fleet on %s and the join failed: %w",
@@ -2085,7 +2100,8 @@ const (
 
 	// joinUnable: this node is behind and could not adopt, for a fault of
 	// its own before anything was installed ([statelog.ErrJoinerFault]).
-	// Rows untouched, so it stands where [joinNoDonor] leaves a node.
+	// Rows untouched, so it stands where [joinNoDonor] leaves a node. The one
+	// answer with an error beside it: the fault.
 	joinUnable joinOutcome = "unable"
 )
 
@@ -2213,6 +2229,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 
 	outcome, want, err := e.join(ctx, s, s.openLogs())
 	switch {
+	case outcome == joinUnable:
+		// Nothing was installed and the live file never replaced, so nothing
+		// is announced: as [joinNoDonor], and the retry widens.
+		return fmt.Errorf("%w: %w", errJoinUnable, err)
 	case err != nil:
 		// Only a join that may have put another file in place, or left none
 		// open, announces the rows replaced: [statelog.ErrEstateNotRestored].
@@ -2224,10 +2244,6 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		return err
 	case outcome == joinNoDonor:
 		return errNoDonor
-	case outcome == joinUnable:
-		// Nothing was installed and the live file never replaced, so nothing
-		// is announced: as [joinNoDonor], and the retry widens.
-		return errJoinUnable
 	}
 	// Against the instant the join judged the artefact by, not a fresh read
 	// that could fail and leave a runner keyed to the replaced history.
@@ -2912,11 +2928,34 @@ func (e *Engine) startSnapshots(ctx context.Context, boot *config.Bootstrap, s *
 	if snapErr != nil {
 		return
 	}
-	s.done.Add(1)
-	go func() {
-		defer s.done.Done()
+	e.snapshots.Go(func() {
 		e.snapshotLoop(s, snapshotter, root, snapshotWaitsFor(interval))
+	})
+}
+
+// waitSnapshots returns once the snapshot loop, which the state log's stop
+// ended, has returned. The store cannot cut a copy, so that is as long as the
+// copy it is in takes: it says so as often as the store's close does.
+func (e *Engine) waitSnapshots(ctx context.Context) {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		e.snapshots.Wait()
 	}()
+	began := time.Now()
+	tick := time.NewTicker(store.CloseWaitReport)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ended:
+			return
+		case <-tick.C:
+			log.WarnContext(ctx, "statelog_snapshot_stop_waiting",
+				"waited", time.Since(began).String(),
+				"detail", "the stop goes on once the snapshot still copying the "+
+					"replicated estate has ended; a node killed now loses only that copy")
+		}
+	}
 }
 
 // donorDeps is this node's donor: it answers every request with its newest
@@ -2983,6 +3022,11 @@ func (e *Engine) snapshotLoop(s *stateLog, snap snapshotTaker,
 			return
 		}
 		m, err := snap.Take(ctx)
+		if err != nil && ctx.Err() != nil {
+			// The stop's doing, not a fault of the node's, and nobody is left
+			// to tell: the heartbeat that would publish it has ended.
+			return
+		}
 		// The register is told every tick, taken or skipped: that row is the
 		// only place the fleet sees this node's artefact (the trim's snapshot
 		// term counts donors from it).
@@ -3601,21 +3645,129 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// the stamp-to-ack it carries bounds (fleetclock.go).
 	at, ack := s.clock.stamp()
 	row.At, row.AckWithin = at.UTC(), ack
-	if err := s.fleet.PutPositions(ctx, row); err != nil {
-		if ctx.Err() != nil {
-			return
-		}
+	unpublished := s.fleet.PutPositions(ctx, row)
+	switch {
+	case unpublished == nil:
+		s.clock.wrote(at)
+	case ctx.Err() != nil:
+		return
+	default:
 		log.WarnContext(ctx, "statelog_position_not_published",
-			"node", s.nodeID, "error", err.Error(),
+			"node", s.nodeID, "error", unpublished.Error(),
 			"detail", "the trim cannot see this node until it publishes again, "+
 				"so it may delete records this node still needs; the next "+
 				"heartbeat retries")
-		return
 	}
-	s.clock.wrote(at)
+	// Behind the row, so a store slow to answer never holds the position back,
+	// and whether or not the row landed: a row refused beat after beat leaves
+	// no lost record of these unwritten.
+	if err := s.recordReads(ctx, s.repairReads); err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_reads_not_recorded",
+			"node", s.nodeID, "error", err.Error(),
+			"detail", "whether the coordination store still holds which record fields this "+
+				"node reads could not be settled this beat; the next heartbeat retries")
+	}
 	// A row the trim now counts releases the pin an adoption held for exactly
 	// this moment, once written.
-	s.releaseCountedTail(ctx, tail, row)
+	if unpublished == nil {
+		s.releaseCountedTail(ctx, tail, row)
+	}
+}
+
+// recordReads runs record, which puts this node's record of which fields its
+// build reads on one log ([coord.RecordReads]), for every log: at boot
+// ([stateLog.writeReads]) and on every heartbeat ([stateLog.repairReads]).
+//
+// The logs at once, so a slow store holds the caller for one record's time. One
+// failure is returned, the first in the register's order, with how many logs it
+// stands for: a store that does not answer fails every log alike.
+func (s *stateLog) recordReads(ctx context.Context, record func(context.Context, statelog.Domain) error) error {
+	domains := registeredDomains()
+	failed := make([]error, len(domains))
+	var wg sync.WaitGroup
+	for i, domain := range domains {
+		wg.Go(func() {
+			failed[i] = record(ctx, domain)
+		})
+	}
+	wg.Wait()
+	var first error
+	var of string
+	count := 0
+	for i, err := range failed {
+		if err == nil {
+			continue
+		}
+		if first == nil {
+			first, of = err, domains[i].Name()
+		}
+		count++
+	}
+	if first == nil {
+		return nil
+	}
+	return fmt.Errorf("on %d of %d logs, %s first: %w", count, len(domains), of, first)
+}
+
+// writeReads is the boot's record of one log, WRITTEN WITHOUT READING FIRST: a
+// put an earlier process of this node sent and never heard of can commit after
+// a read that found nothing to repair, and leave another build's names standing
+// while this one applies. A write comes after it.
+//
+// Asked again at timing's cadence, until ctx ends, while nobody answers
+// ([bootPut]): the client gives up on a stream with no leader within a second,
+// and a rolling upgrade restarts the broker's members as each node boots. That
+// can be the whole window, so a slow one says so ([jsprovision.WhenSlow]).
+func (s *stateLog) writeReads(timing jsprovision.Timing) func(context.Context, statelog.Domain) error {
+	return func(ctx context.Context, domain statelog.Domain) error {
+		stop := jsprovision.WhenSlow(ctx, func(after time.Duration) {
+			log.WarnContext(ctx, "statelog_reads_record_slow",
+				"node", s.nodeID, "domain", domain.Name(), "waited", after,
+				"detail", "this node is recording which of this log's record fields its "+
+					"build reads, before it applies a record, and the coordination store "+
+					"has not answered; the boot asks again until it does or its bring-up "+
+					"window ends")
+		})
+		defer stop()
+		return timing.Ask(ctx, func(ctx context.Context) error {
+			return bootPut(s.fleet.PutRecordReads(ctx, s.readsOn(domain)))
+		}, nil)
+	}
+}
+
+// repairReads is a heartbeat's record of one log, written where the store holds
+// none or holds another build's, so a register lost or remade under a running
+// fleet says it again with no restart. ONE READ A LOG A BEAT when nothing is
+// wrong: this node's own row still standing says nothing of a record beside it.
+//
+// A store that did not answer the read is not written to; a record that no
+// longer decodes is replaced.
+func (s *stateLog) repairReads(ctx context.Context, domain statelog.Domain) error {
+	reads := s.readsOn(domain)
+	held, said, err := s.fleet.RecordReadsOf(ctx, reads.Log, s.nodeID)
+	if errors.Is(err, coord.ErrUnavailable) {
+		return err
+	}
+	if err == nil && said && held.Says(reads.Fields) {
+		return nil
+	}
+	return s.fleet.PutRecordReads(ctx, reads)
+}
+
+// readsOn is what this node's build reads on one log.
+func (s *stateLog) readsOn(domain statelog.Domain) coord.RecordReads {
+	return coord.RecordReads{Log: domain.Name(), NodeID: s.nodeID, Fields: domain.RecordFields().Names()}
+}
+
+// bootPut is a boot's put to the coordination store, whose buckets this node
+// opened as it started: "no response from stream" is then a stream with no
+// leader ([jsprovision.Unheard]), which an election ends, and never a stream
+// that is not there.
+func bootPut(err error) error {
+	if errors.Is(err, natsjs.ErrNoStreamResponse) {
+		return jsprovision.Unheard(err)
+	}
+	return err
 }
 
 // positionGauges publishes each domain's progress on the beat the register row

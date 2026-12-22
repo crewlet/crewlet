@@ -74,6 +74,7 @@ import { plainText } from "~/lib/markdownText.ts";
 import { lossWords } from "~/lib/sessionLoss.ts";
 import { reveal } from "~/lib/scroller.ts";
 import { useClient } from "~/lib/store-hooks.ts";
+import { andList } from "~/lib/words.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor, type QueryResult } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
@@ -795,6 +796,9 @@ export function continuableWords(row: ExecutorSessionRow): string {
  */
 export function SessionAccount({ row }: { row: ExecutorSessionRow }) {
   const ending = row.ending;
+  const owedOn = [ending?.delivered_to ?? "", ...(ending?.delivered_also ?? [])].filter(
+    (s) => s !== "",
+  );
   const unkept = ending?.unkept ? ending.unkept.reason.replace(/\.\s*$/, "") : "";
   const note = row.kept_note ? noteSentence(row.kept_note) : "";
   return (
@@ -828,15 +832,16 @@ export function SessionAccount({ row }: { row: ExecutorSessionRow }) {
       <p className="t-caption">{continuableWords(row)}</p>
       {ending?.delivered && (
         <p className="t-caption">
-          Its reply was delivered{ending.delivered_to ? ` on ${ending.delivered_to}` : ""}.
+          Its reply was delivered{owedOn.length > 0 ? ` on ${andList(owedOn)}` : ""}.
         </p>
       )}
       {ending && !ending.delivered && ending.delivery_unknown && (
         <p className="t-caption">Whether its reply reached anybody is not known.</p>
       )}
-      {ending && !ending.delivered && !ending.delivery_unknown && ending.delivered_to && (
+      {ending && !ending.delivered && !ending.delivery_unknown && owedOn.length > 0 && (
         <p className="t-caption">
-          Its reply did not reach the party waiting on {ending.delivered_to}.
+          Its reply did not reach {owedOn.length > 1 ? "each party" : "the party"} waiting on{" "}
+          {andList(owedOn)}.
         </p>
       )}
       {ending?.unkept && !note && (

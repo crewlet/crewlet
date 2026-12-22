@@ -578,7 +578,7 @@ func (e *Engine) fileSteer(ctx context.Context, handle string, b *steerBurst, me
 		}
 		delete(memo.unanswered, key)
 	}
-	text, took := steerText(wakes)
+	text, took := steerText(wakes[:oneAnswer(wakes)])
 	wakes = wakes[:took]
 	if strings.TrimSpace(text) == "" {
 		for _, w := range wakes {
@@ -588,18 +588,12 @@ func (e *Engine) fileSteer(ctx context.Context, handle string, b *steerBurst, me
 		return
 	}
 	ids := make([]string, 0, len(wakes))
-	owes := turn.NoReply()
 	for _, w := range wakes {
 		ids = append(ids, w.ID)
-		if owed := turn.ParseReply(w.Owes); w.Owes != "" && owed.Valid() {
-			owes = strongerReply(owes, owed)
-		}
 	}
 	note := steer.Note{ID: uuid.NewSHA1(steerNoteNamespace, []byte(run.TurnID+"/"+strings.Join(ids, "/"))).String(),
 		Text: text, By: b.lead, ByKind: iam.ActorHuman, At: wakes[len(wakes)-1].At}
-	if owes.Awaited() {
-		note.Owes = owes.String()
-	}
+	note.Owes = burstOwes(wakes)
 	filed, err := e.runSteers.File(ctx, run.TurnID, note)
 	if err != nil {
 		memo.unanswered[key] = ids
@@ -752,4 +746,36 @@ func (e *Engine) noteTriaged(ctx context.Context, handle string, run sandbox.Pen
 	}
 	log.InfoContext(ctx, "seat_wake_triaged", "seat", handle, "turn_id", run.TurnID, "job", run.LaunchID,
 		"wake_id", wakeID, "decision", string(v.decision), "reason", v.reason)
+}
+
+// burstOwes is what a note filed from wakes owes, as [steer.Note.Owes] holds
+// it: the answer they owe ([oneAnswer] holds them to one), "" for none.
+func burstOwes(wakes []steer.Wake) string {
+	if reply := owedBy(wakes); reply.Awaited() {
+		return reply.String()
+	}
+	return ""
+}
+
+// oneAnswer is how many of wakes, oldest first, one note holds owing at most
+// [steer.MaxNoteAnswers]: up to the first wake that would owe another surface
+// or item, which waits for the next note. Never none: one wake owes one answer.
+func oneAnswer(wakes []steer.Wake) int {
+	for n := 1; n < len(wakes); n++ {
+		if len(owedBy(wakes[:n+1]).Owed()) > steer.MaxNoteAnswers {
+			return n
+		}
+	}
+	return len(wakes)
+}
+
+// owedBy is every answer wakes owe, one per surface or item ([turn.Reply.With]).
+func owedBy(wakes []steer.Wake) turn.Reply {
+	reply := turn.NoReply()
+	for _, w := range wakes {
+		if owed := turn.ParseReply(w.Owes); w.Owes != "" && owed.Valid() {
+			reply = reply.With(owed)
+		}
+	}
+	return reply
 }

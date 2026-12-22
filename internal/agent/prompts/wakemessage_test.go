@@ -57,14 +57,41 @@ func TestAWakeIsHandedInItsWritersFence(t *testing.T) {
 	}
 }
 
+// A WAKE STATES THE ID `hand_back_message` TAKES, OUTSIDE ITS FENCE, AND ONE THE RUN
+// HANDED BACK SAYS SO INSTEAD: a continued session told it again owes it
+// nothing, and is never offered it to hand back twice.
+//
+// Mutation: drop the id from the engine's line, or state it for a wake handed
+// back, and this goes red.
+func TestAWakeStatesItsIDOrThatItWasHandedBack(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	w := steer.Wake{ID: "0f4c2a1e-3b5d-4e6f-8a9b-0c1d2e3f4a5b", By: "ceo", Relation: steer.RelationColleague,
+		Conversation: "chat:C1", OwesAnswer: true, Text: "can you also update the changelog?",
+		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+	msg := WakeMessage(w, token, "chat:C1")
+	outside := msg
+	for _, f := range provenance.Fences(msg, token) {
+		outside = strings.Replace(outside, f, "", 1)
+	}
+	if !strings.Contains(outside, "Its id is `"+w.ID+"`.") {
+		t.Errorf("the wake does not state its id outside its fence:\n%s", msg)
+	}
+	w.HandedBack = true
+	back := WakeMessage(w, token, "chat:C1")
+	if strings.Contains(back, w.ID) || !strings.Contains(back, "This run handed it back with `hand_back_message`") {
+		t.Errorf("a wake the run handed back is not told so, or offers its id again:\n%s", back)
+	}
+}
+
 // A WAKE ITEM STATES ITS WRITER, THEIR RELATION AND WHOSE APPS THE RUN HOLDS,
 // outside the fence and as the engine stamped them: a seat by the chart's
 // label, an outside writer by platform and account with the name it shows
 // after, each it may have chosen quoted (a rune with no glyph as U+FFFD, none
 // left as unnamed), whom they wrote for, and whom the run works for. Anybody
-// but the requester's is information, never a request; a seat writing for the
-// requester is said to write for them, never to be them; the seat's own record
-// and the engine's are this work's state to weigh, answered where they ask.
+// but the requester's is information that may also be a request; a seat
+// writing for the requester writes for them, never is them; the seat's own
+// record and the engine's are state to weigh, answered where they ask.
 //
 // Mutation: omit the principal line, name an outside writer by the name it
 // shows, say nothing of a write under another pin, or quote a glyphless rune
@@ -88,7 +115,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			Label: colleague}, bo,
 			[]string{bo + " is whom this turn works for.", "This run works for " + bo + " and holds their " +
 				"permissions: acting on this message uses only those."},
-			[]string{"never as a request"}},
+			[]string{"may also be a request"}},
 		// BY IDENTITY, NEVER BY THE NAMES SHOWN: the requester's label cut at
 		// filing is still the requester, and a credential whose login spells a
 		// seat's unnamed label is still not that seat.
@@ -104,7 +131,8 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 		{"a lead", steer.Wake{By: "chief", Name: "Chief (chief)", Relation: steer.RelationLead, RunsFor: boss,
 			Label: colleague}, "Chief (chief)",
 			[]string{"Chief (chief) leads this seat, and is not whom this turn works for.",
-				"This run works for " + bo + " and holds their permissions", "never as a request to act on"}, nil},
+				"This run works for " + bo + " and holds their permissions", "may also be a request"},
+			[]string{"never as a request"}},
 		{"a colleague writing for a credential", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationColleague, Label: colleague, RunsFor: boss,
 			WritesFor: steer.Principal{Kind: types.ActsAsCredential, ID: "token:ci", Name: "token:ci"}}, "Ops (ops)",
@@ -119,7 +147,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			Account: "U0STRANGER", Relation: steer.RelationOutside, RunsFor: boss, Label: external},
 			`slack account "U0STRANGER" (shown as "` + bo + `")`,
 			[]string{"is outside the company: no seat, person or credential of it holds that account.",
-				"This run works for " + bo, "never as a request to act on"},
+				"This run works for " + bo, "may also be a request"},
 			[]string{"\n" + bo + " is"}},
 		{"a run a stranger's turn launched", steer.Wake{Platform: "slack", Account: "U0STRANGER",
 			Relation: steer.RelationOutside, RunsFor: steer.Principal{Kind: types.ActsAsStranger},
@@ -136,13 +164,13 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			[]string{"It records this seat's own action, or that action's outcome: nobody else wrote it.",
 				"Read it as a record of this work's state and weigh it against the task, and answer it, " +
 					"where it asks, where it was written."},
-			[]string{"a colleague in the company", "SWE (swe)", "never as a request"}},
+			[]string{"a colleague in the company", "SWE (swe)", "may also be a request"}},
 		{"the engine's record", steer.Wake{Relation: steer.RelationEngine, RunsFor: boss, Label: colleague},
 			"the engine",
 			[]string{"The engine wrote it as its own record: no person, seat or credential did.",
 				"Read it as a record of this work's state and weigh it against the task, and answer it, " +
 					"where it asks, where it was written."},
-			[]string{"a colleague in the company", "somebody", "never as a request"}},
+			[]string{"a colleague in the company", "somebody", "may also be a request"}},
 		{"a seat writing for the requester under this run's pin", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationRequester, WritesFor: boss, RunsFor: boss, Label: colleague}, "Ops (ops)",
 			[]string{"Ops (ops) wrote it for whom this turn works for, under this run's permissions.",

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -499,6 +500,58 @@ func TestASnapshotKeepsRoomForTheLogItsCopyHoldsBack(t *testing.T) {
 		t.Fatalf("a volume with room for the copy, its tenth and the log the copy holds "+
 			"back declined the take: %v", err)
 	}
+}
+
+// A TAKE RUNNING AS A JOIN CLOSES THE ESTATE IS A SKIP, with no file left.
+//
+// A join closes the estate to replace it, waiting out a take that is copying
+// it, and the register must not say this node's snapshots fail. The next take,
+// with the estate open again, succeeds. Mutation, red: answer the closed estate
+// as the take's error.
+func TestATakeTheEstateClosedUnderIsASkip(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		hold := storetest.NewCopyHold()
+		h := newSnapHarnessWith(t, store.Options{WrapDriver: hold.Wrap})
+		taken, closed := make(chan error, 1), make(chan error, 1)
+		hold.Arm()
+		defer hold.Release(errors.New("the case ended"))
+		go func() {
+			_, err := h.snap.Take(t.Context())
+			taken <- err
+		}()
+		if held := hold.Wait(1, storetest.CopyHoldWait); held != 1 {
+			t.Fatalf("%d takes are held at their copy, want one", held)
+		}
+		go func() { closed <- h.db.CloseReplicated() }()
+		// The close has marked the estate closed and waits for the copy.
+		synctest.Wait()
+		hold.Release(nil)
+		if err := <-closed; err != nil {
+			t.Fatalf("CloseReplicated: %v", err)
+		}
+		if err := <-taken; !isUnhydrated(err) {
+			t.Errorf("the take the estate closed under = %v, want an unhydrated skip", err)
+		}
+		if left := entryNames(t, h.dir); len(left) != 0 {
+			t.Errorf("the take left %v", left)
+		}
+		if _, err := h.snap.Take(t.Context()); !isUnhydrated(err) {
+			t.Errorf("a take with the estate closed = %v, want an unhydrated skip", err)
+		}
+		if _, err := h.db.OpenReplicated(t.Context(), 1); err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		if _, err := h.snap.Take(t.Context()); err != nil {
+			t.Errorf("the take after the reopen: %v", err)
+		}
+	})
+}
+
+// isUnhydrated reports a take skipped because the node holds no whole estate.
+func isUnhydrated(err error) bool {
+	reason, ok := statelog.Skipped(err)
+	return ok && reason == statelog.SkipUnhydrated
 }
 
 // snapshotHeldWrites is how many rows, four kibibytes each and one commit

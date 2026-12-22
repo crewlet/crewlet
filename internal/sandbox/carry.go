@@ -591,11 +591,11 @@ type TakenSession struct {
 	// nil count from it is none.
 	Count func() *ResumedCount
 
-	// CountProvider is the provider of the reply an OpenCode count is
-	// anchored on, off the same read, once Body has been read to its end
-	// ([SessionCapture.CountProvider]): "" for a Claude Code count and where
-	// no reply anchored one. Nil from a taker that names none.
-	CountProvider func() string
+	// CountAnchor is what the reply the count rests on was made under, off the
+	// same read, once Body has been read to its end
+	// ([SessionCapture.CountAnchor]): "" where it needs none or none was read.
+	// Nil from a taker that names none.
+	CountAnchor func() string
 
 	// RunLines is the run start's line count ([RunStart.Lines]) once Body has
 	// been read to its end: Archive.Prefix's Lines where the archive's chat

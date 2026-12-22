@@ -1,6 +1,7 @@
-# qwen code 0.28.4 under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace: the directory under ~/.qwen/projects/ a
-# cwd's memory gets: realpath<TAB>directory, split at the line's last tab; none where the key passed 255 bytes
-# and the session failed (ENAMETOOLONG). s0-qwen15 and s0-qwen16; Real.Target was a symlink's target.
+# qwen code 0.28.4. none: a key past 255 bytes, where it made no key directory and recorded no chat.
+# realpath<TAB>directory, split at the line's last tab: the directory under ~/.qwen-memory/projects/ a real
+# run of the release made, started by the run's helper in the realpath with managed memory on and
+# QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace; Real.Target entered through a symlink, repo holding a .git.
 /tmp/probe/home/workspace	-tmp-probe-home-workspace
 /tmp/probe/keys/plain	-tmp-probe-keys-plain
 /tmp/probe/keys/A.B_c d+e@f	-tmp-probe-keys-A-B-c-d-e-f
@@ -16,3 +17,8 @@
 /tmp/probe/keys/tab	x	-tmp-probe-keys-tab-x
 /tmp/probe/keys/sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss	-tmp-probe-keys-sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
 /tmp/probe/keys/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt	none
+/tmp/probe/keys/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-tmp-probe-keys-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+/tmp/probe/keys/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb	-tmp-probe-keys-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+/tmp/probe/keys/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc😀	-tmp-probe-keys-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc--
+/tmp/probe/keys/éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé	-tmp-probe-keys---------------------------------------------------------------------------------------------------------------
+/tmp/probe/keys/uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww	none

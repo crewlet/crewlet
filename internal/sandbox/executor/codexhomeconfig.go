@@ -51,8 +51,7 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 // the run's over it ([codexConfigTOML]), as a person's session loads the home's
 // MCP servers, profiles and hook trust. The run's servers replace any of the
 // home's by the same name; the run's standing instructions follow the home's
-// own, both kept; its compaction point replaces the home's, being where the
-// engine judges a continuation. A home with none is the run's alone, as written.
+// own, both kept. A home with none is the run's alone, as written.
 func codexConfigOver(home, run string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		return run, nil

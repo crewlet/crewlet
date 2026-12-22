@@ -1362,17 +1362,16 @@ type SessionContinuation struct {
 	// ([Coordinator.continueKept]).
 	Exact *ExactTelling
 
-	// Summarized is the briefs told as a session that may be a summary, where
-	// the session's first request is the launch's to judge in its box (an
-	// OpenCode session whose count has a bound): handed where the box's point
-	// does not prove the brief the launch would hand sends the session whole
-	// ([BoxPoint.SendsWhole]). Nil where the runner judged the first
-	// request itself. Count and CountProvider are what that is judged by: the
-	// count the runner judged the kept path by, and the provider of the reply it
-	// is anchored on.
-	Summarized    *SummarizedTelling
-	Count         *ResumedCount
-	CountProvider string
+	// Summarized is the briefs told as a session that may be a summary, beside
+	// the held telling Brief and Replaced are, where the session's count has a
+	// bound ([ResumedCount.Bound]): handed where the box's point does not prove
+	// the brief the launch would hand sends the session whole
+	// ([BoxPoint.SendsWhole]). Nil where it has none, Brief and Replaced then
+	// that telling. Count and CountAnchor are what the box is judged by: the
+	// kept path's count and its anchor.
+	Summarized  *SummarizedTelling
+	Count       *ResumedCount
+	CountAnchor string
 
 	// Unheld is the briefs for a box whose harness answers a release whose
 	// resume this build did not read ([CarryCheck.ResumeRead]); nil where they
@@ -1738,7 +1737,7 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			// copy's writer, whether or not the company keeps captures
 			// ([PriorBox.Writer]).
 			if continued.Summarized != "" {
-				judge := &boxJudge{path: "in_place", count: continued.Count, provider: continued.CountProvider,
+				judge := &boxJudge{path: "in_place", count: continued.Count, anchor: continued.CountAnchor,
 					ask: PointAsk{Writer: opened.Prior.Writer}}
 				if !c.sendsWhole(ctx, req, box, runner, judge, continued.Brief) {
 					launch.brief, launch.told, launch.summarized = continued.Summarized, continued.SummarizedTold, true
@@ -1934,7 +1933,7 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 	// which tells all that either does.
 	var judge *boxJudge
 	if want.Summarized != nil {
-		judge = &boxJudge{path: "kept", count: want.Count, provider: want.CountProvider,
+		judge = &boxJudge{path: "kept", count: want.Count, anchor: want.CountAnchor,
 			ask: PointAsk{Writer: archive.Version}}
 	}
 	// held is brief where it may be handed, else the summarized brief for
@@ -2098,15 +2097,15 @@ const exactMayCompact = "its harness may compact the session in this box before 
 
 // boxJudge is how a launch judges, in its box, whether a session it
 // continues reaches its first request whole ([BoxPoint.SendsWhole]): the
-// path (`kept` or `in_place`), the count and the anchoring reply's provider,
-// the ask, and the point, read at most once.
+// path (`kept` or `in_place`), the count and its anchor, the ask, and the
+// point, read at most once.
 type boxJudge struct {
-	path     string
-	count    *ResumedCount
-	provider string
-	ask      PointAsk
-	read     bool
-	point    BoxPoint
+	path   string
+	count  *ResumedCount
+	anchor string
+	ask    PointAsk
+	read   bool
+	point  BoxPoint
 }
 
 // sendsWhole reports whether the session j judges reaches its first request
@@ -2120,8 +2119,7 @@ func (c *Coordinator) sendsWhole(ctx context.Context, req LaunchRequest, box San
 		j.ask.Model, j.ask.Env = req.Model, withHomePaths(req.Spec.Env, req, box)
 		j.point = readPoint(ctx, box, runner, j.ask)
 	}
-	provider, _ := ModelProvider(req.Model)
-	return j.point.SendsWhole(j.count, j.provider, provider, brief)
+	return j.point.SendsWhole(j.count, j.anchor, brief)
 }
 
 // readPoint is box's point as runner reads it ([PointReader]), no
@@ -2150,8 +2148,8 @@ func (c *Coordinator) mayCompact(ctx context.Context, req LaunchRequest, j *boxJ
 	}
 	log.InfoContext(ctx, "executor_session_may_compact", "turn_id", req.Turn.TurnID,
 		"agent", req.Turn.AgentHandle, "path", j.path, "bound", bound, "mark", string(mark),
-		"provider", j.provider, "model", req.Model, "release", j.point.Release, "point", j.point.Tokens,
-		"never", j.point.Never, "point_mark", string(j.point.Mark), "detail", j.point.Why,
+		"anchor", j.anchor, "model", req.Model, "release", j.point.Release, "point", j.point.Tokens,
+		"point_anchor", j.point.Anchor, "never", j.point.Never, "point_mark", string(j.point.Mark), "detail", j.point.Why,
 		"box_tokens", j.point.Charge.Tokens(j.point.BoxBytes), "brief_tokens", j.point.Charge.Tokens(int64(len(brief))),
 		"outcome", mayCompactOutcome)
 }

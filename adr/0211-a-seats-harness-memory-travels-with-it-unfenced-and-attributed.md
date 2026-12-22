@@ -204,21 +204,42 @@ only under the box's home, outside the workspace and every directory any
 runner declares it loads from (`homeLoads`, every runner held to declaring
 one), in the box on its physical path, never through a link, below a file or
 inside a checkout. Only markdown notes no runner loads by name go there, never
-an executable file, and a take there carries back only such notes. A place it
-cannot empty or make is refused, never the launch; so is the
-launch's own directory it cannot empty, that scope left out.
+an executable file, and a take there carries back only such notes; and, where
+the place is another directory of a keyed scope, the state its harness's row
+declares carried and never loaded. A place it cannot empty or make is refused,
+never the launch; so is the launch's own directory it cannot empty, that scope
+left out.
 
 The first run in a box whose harness moved the memory starts without the
 seat's memory. What it adds is kept: its take carries each note at the place
 its init line names whose status changed no earlier than the launch's record
 (a run cannot set that time), as an addition only. Its changes to notes the
 seat already held are not kept, and the seat's version stands
-(`held_by_seat`). A note the launch left out of its restore that the run
-writes again can overwrite the seat's, as two boxes adding one path can; a
-place on a mount whose times come from another clock may be judged wrongly;
-a file the box's setup writes there in the launch's own second is taken as
-the run's; and a box with no `stat`, or one that will not time the launch's
-record, takes none (`place_untimed`).
+(`held_by_seat`). A directory its harness names after the box's path (Qwen
+Code's project notes) is one per start directory, so the launch restores it
+at the place instead of where it predicted, two copies leaving the take unable
+to tell which the run wrote. Its harness says nothing, so what the run wrote
+does: where it wrote in the launch's own directory, its notes are there, and
+any other is a harness started elsewhere in the box, never taken
+(`other_key`). Where it left that one alone, a directory under the scope the
+launch did not make, the scope having been emptied, is the place only where
+the harness may have keyed otherwise than the launch: no measured rule placed
+the launch's, or the harness was updated under the run, its release at the take
+another. Under one measured release it is a harness started elsewhere, as it is
+where the take reads no release. Of several, the one a measured rule names for
+the box, else none; after an update to a measured release, that one alone. A
+launch on a measured release places by its rule, whatever an earlier run
+showed. A write is a status changed after the second of the launch's record,
+or anything not as the launch restored it: the restore itself mostly lies in
+that second. A clock stepped back between the two reads as a write, so that
+run's own directory is named and not taken. Each directory not taken is named,
+the scope left out or not.
+A note the launch left out of its restore that the run writes again can
+overwrite the seat's, as two boxes adding one path can; a place on a mount
+whose times come from another clock may be judged wrongly; a file the box's
+setup writes there in the launch's own second is taken as the run's; and a box
+with no `stat`, or one that will not time the launch's record, takes none
+(`place_untimed`).
 
 Defence in depth, not a gap: a harness or a box image that loads a markdown
 file from a home directory no runner declares (a shell's `~/.bashrc.d/`, an

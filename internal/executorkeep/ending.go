@@ -3,6 +3,7 @@ package executorkeep
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/redact"
@@ -62,9 +63,17 @@ type Ending struct {
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
-	// backend, a tracker, `meet` for a colleague in a meet).
+	// backend, a tracker, `meet` for a colleague in a meet), a word JSON
+	// writes as itself ([plainWord]).
 	Delivered   bool   `json:"delivered,omitempty"`
 	DeliveredTo string `json:"delivered_to,omitempty"`
+
+	// DeliveredAlso is every further surface the reply was owed on, beside
+	// DeliveredTo, each held to DeliveredTo's rule: a turn owing several
+	// writers names them all, and Delivered says whether every one was
+	// answered. Its own key, which an older build never reads into
+	// DeliveredTo (internal/executordomain, 24).
+	DeliveredAlso []string `json:"delivered_also,omitempty"`
 
 	// DeliveryUnknown says the engine cannot tell whether the reply went:
 	// the turn's record of its calls is incomplete — calls were elided from
@@ -209,7 +218,8 @@ func (p CapturePlace) After(o CapturePlace) bool {
 }
 
 // Validate refuses an ending the engine could not mean: an unknown outcome,
-// an engine word past [WordMaxBytes] or not UTF-8, an unkept capture or a last
+// an engine word or a surface that is not a [plainWord] of UTF-8
+// ([checkWord]), an unkept capture or a last
 // word placed before the first capture, a spent session outside its bounds.
 // Prose is not refused here; [Ending.Fit] cuts it. The error names the field
 // and what is wrong with it; the executor log's writer answers it as its own
@@ -218,12 +228,15 @@ func (e Ending) Validate() error {
 	if !e.Outcome.Valid() {
 		return fmt.Errorf("the ending's outcome %q is not one of %s", e.Outcome, words.Or(Outcomes))
 	}
+	if e.Decision != "" {
+		if err := checkWord("decision", e.Decision); err != nil {
+			return err
+		}
+	}
 	for _, word := range []struct {
 		field, value string
 		max          int
 	}{
-		{"decision", e.Decision, WordMaxBytes},
-		{"delivered_to", e.DeliveredTo, WordMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
 		{"kept_on", e.KeptOn, NodeIDMaxBytes},
 	} {
@@ -233,6 +246,20 @@ func (e Ending) Validate() error {
 		case len(word.value) > word.max:
 			return fmt.Errorf("the ending's %s is %d bytes and the maximum is %d",
 				word.field, len(word.value), word.max)
+		}
+	}
+	if len(e.DeliveredAlso) >= DeliveredMaxSurfaces {
+		return fmt.Errorf("the ending names %d further surfaces a reply was owed on, and it holds at most %d",
+			len(e.DeliveredAlso), DeliveredMaxSurfaces-1)
+	}
+	if e.DeliveredTo != "" {
+		if err := checkWord("delivered_to", e.DeliveredTo); err != nil {
+			return err
+		}
+	}
+	for _, surface := range e.DeliveredAlso {
+		if err := checkWord("delivered_also", surface); err != nil {
+			return err
 		}
 	}
 	prose := []struct{ field, value string }{
@@ -245,8 +272,8 @@ func (e Ending) Validate() error {
 				"is placed from (1, 1)", u.LaunchSeq, u.CaptureSeq)
 		}
 		if !u.Loss.Within() {
-			return fmt.Errorf("the ending's unkept capture's loss %q is not a word of 1 to %d bytes of UTF-8",
-				u.Loss, WordMaxBytes)
+			return fmt.Errorf("the ending's unkept capture's loss %q is not a word of 1 to %d bytes of UTF-8 "+
+				"that JSON writes as itself", u.Loss, WordMaxBytes)
 		}
 		prose = append(prose, struct{ field, value string }{"unkept reason", u.Reason})
 	}
@@ -275,8 +302,8 @@ func (e Ending) Validate() error {
 	}
 	if !e.spentWithin() {
 		return fmt.Errorf("the ending names %d spent sessions, and it holds at most %d, each a valid "+
-			"UTF-8 id of 1 to %d bytes spent by a loss of 1 to %d", len(e.SpentSessions), SpentMaxSessions,
-			SessionIDMaxBytes, WordMaxBytes)
+			"UTF-8 id of 1 to %d bytes spent by a loss word of 1 to %d that JSON writes as itself",
+			len(e.SpentSessions), SpentMaxSessions, SessionIDMaxBytes, WordMaxBytes)
 	}
 	return nil
 }
@@ -350,6 +377,49 @@ func Excerpt(text string, bound int) string {
 	return textcut.Opening(kept, bound)
 }
 
+// surfacesWithin reports whether [Ending.DeliveredTo] and
+// [Ending.DeliveredAlso] are inside their bounds, as [Ending.Validate] holds
+// them: one rule for both ([plainWord]), DeliveredTo empty where nobody waited.
+func (e Ending) surfacesWithin() bool {
+	if (e.DeliveredTo != "" && !plainWord(e.DeliveredTo)) || len(e.DeliveredAlso) >= DeliveredMaxSurfaces {
+		return false
+	}
+	for _, surface := range e.DeliveredAlso {
+		if !plainWord(surface) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkWord is [Ending.Validate]'s refusal of an engine word or a surface the
+// reply was owed on, the one rule they share ([wordWithin]).
+func checkWord(field, word string) error {
+	if !wordWithin(word) {
+		return fmt.Errorf("the ending's %s names %q, which is not a word of 1 to %d bytes of UTF-8 that "+
+			"JSON writes as itself", field, word, WordMaxBytes)
+	}
+	return nil
+}
+
+// plainWord reports whether s is 1 to [WordMaxBytes] bytes, none of which JSON
+// escapes (a control byte, `"`, `\`, `<`, `>`, `&`, U+2028 or U+2029): so an
+// ending's surfaces and engine words cost the end record their bytes rather
+// than six times that, which the record's bound has no room for
+// (internal/executordomain.MaxRecordBytes). Each is a code constant (a
+// source's identifier, a decision, a loss), so none holds one.
+func plainWord(s string) bool {
+	if s == "" || len(s) > WordMaxBytes || strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x20 {
+			return false
+		}
+	}
+	return true
+}
+
 // Within reports whether every field of the ending is inside its bound: what
 // the executor log's applier holds a record to before it writes one through,
 // so a writer that skipped [Ending.Fit] writes nothing rather than an
@@ -357,7 +427,7 @@ func Excerpt(text string, bound int) string {
 // losses were (internal/executordomain's record version 7).
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
-		len(e.Decision) <= WordMaxBytes && len(e.DeliveredTo) <= WordMaxBytes &&
+		(e.Decision == "" || wordWithin(e.Decision)) && e.surfacesWithin() &&
 		len(e.StoppedBy) <= ActorMaxBytes &&
 		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
