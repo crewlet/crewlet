@@ -161,20 +161,17 @@ func TestAQwenRunCompactsWhereItsHarnessSays(t *testing.T) {
 	}
 }
 
-// A QWEN RUN IS ITS HELPER UNDER THE END PROTOCOL, ITS TEXT ADDED TO QWEN
-// CODE'S PROMPT. The script publishes its pid and traps an end before it
-// starts `node <helper> run <config> <session> <new|load>`, its session the
-// one the gate named, so an end request reaches the helper as SIGTERM, which
-// it answers with session/cancel; the run's text names QWEN_SYSTEM_IDENTITY_MD,
-// the channel that keeps Qwen Code's own prompt; its list of models is left to
-// it; the model is OPENAI_MODEL; memory has its own directory, keyed by the
-// workspace.
+// A QWEN RUN IS ITS HELPER UNDER THE END PROTOCOL, ITS TEXT ADDED TO QWEN CODE'S
+// PROMPT. The script traps an end before it starts `node <helper> run <config>
+// <session> <new|load>` on the session the gate named, so an end request reaches
+// the helper as SIGTERM, which it answers with session/cancel. The run's text
+// names QWEN_SYSTEM_IDENTITY_MD, which keeps Qwen Code's own prompt; its list of
+// models is left to it; memory has its own directory, keyed by the workspace.
 //
-// Mutations, each red: start the helper outside launchHarness (no end
-// protocol); leave the session or its mode off its command line; name a
-// session the gate did not; pin QWEN_SYSTEM_MD to a file, which replaces the
-// prompt the identity file keeps; pin QWEN_CODE_MODELS_DEV, which takes Qwen
-// Code off its own list; drop either memory variable.
+// Mutations, each red: start the helper outside launchHarness; leave the session
+// or its mode off its command line; name a session the gate did not; pin
+// QWEN_SYSTEM_MD to a file, which replaces the prompt; pin QWEN_CODE_MODELS_DEV,
+// which takes Qwen Code off its own list; drop either memory variable.
 func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	t.Parallel()
 	q := executor.QwenCode{}

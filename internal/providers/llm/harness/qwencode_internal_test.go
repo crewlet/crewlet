@@ -213,19 +213,16 @@ func TestQwenCodeKeepsNothingFromOneCallForTheNext(t *testing.T) {
 }
 
 // NOTHING ABOVE THE CALL'S DIRECTORY CONFIGURES IT, AND NOTHING BUT THE CALL LEAVES THE
-// MACHINE. Qwen Code reads `.qwen/.env`, else `.env`, from the first directory that has
-// one on the walk from its working directory to the root (the engine's `.git` file does
-// not stop it) and applies every variable the environment leaves unset: measured on both
-// builds, an `.env` between a checkout and the state directory set QWEN_SYSTEM_MD for a
-// seat's call, replacing its system prompt with a file of the checkout's. A `.qwen/.env`
+// MACHINE. Qwen Code reads the first `.qwen/.env`, else `.env`, on the walk from its
+// working directory to the root (the engine's `.git` file does not stop it) and applies
+// each variable the environment leaves unset: one between a checkout and the state
+// directory replaced a seat's system prompt with a file of the checkout's. A `.qwen/.env`
 // in the call's own directory is the first the walk meets.
 //
-// The other switches keep the harness to the one connection the call is for (usage
-// statistics and update checks each opened their own, and the catalogue's refresh goes
-// with the first) and stop it starting a process that holds the host awake, reading hooks
-// or listing skills. The harness's own list of models is left to it: the variable that
-// turns the catalogue off drops that list too, and a model in it runs in a fifth of its
-// window.
+// The switches keep the harness to the one connection the call is for (usage statistics
+// and update checks open their own) and stop it holding the host awake, reading hooks or
+// listing skills. Its list of models is left to it: the variable that turns the
+// catalogue off drops that list too, and a model in it runs in a fifth of its window.
 func TestQwenCodeIsConfiguredByTheCallAlone(t *testing.T) {
 	t.Parallel()
 	doc := qwenSettings(t)
