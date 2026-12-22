@@ -47,6 +47,15 @@ func (p Paths) memoryLaunchRecord() string { return p.WorkDir() + "/harness-memo
 // a line, and the place it restored the scope to as well, a second line.
 func (p Paths) memoryAnnounced() string { return p.WorkDir() + "/harness-memory-dir" }
 
+// memoryCheckouts is where a box keeps, per harness, each scope, stored, a
+// launch in it found in a repository's checkout ([Runner.checkoutScopes]): under
+// a name no launch clears, so neither one that did not read the seat's memory,
+// which keeps no record, nor another harness's forgets whose files they are. It
+// goes with the box, and nothing removes it earlier.
+func (p Paths) memoryCheckouts(harness string) string {
+	return p.WorkDir() + "/harness-memory-checkouts-" + harness
+}
+
 // memoryListing is where a listing of a box's memory scopes is staged for its
 // read ([memoryListCommand]).
 func (p Paths) memoryListing() string { return p.WorkDir() + "/harness-memory-listing" }
@@ -144,9 +153,9 @@ type memoryLaunch struct {
 	Unlisted []string `json:"unlisted,omitempty"`
 
 	// InCheckout is each scope, stored, the launch found in a repository's
-	// checkout, or that the box's launch before it had: the repository's files,
-	// so a take leaves it out ([executorkeep.LeftInCheckout]) and the box's next
-	// launch neither empties nor restores it, whatever the run did to the `.git`.
+	// checkout, or that an earlier one in the box had ([Paths.memoryCheckouts]):
+	// the repository's files, so a take leaves it out
+	// ([executorkeep.LeftInCheckout]), whatever the run did to the `.git`.
 	InCheckout []string `json:"in_checkout,omitempty"`
 
 	// NotRestored is each store the launch could not write into the box as its
@@ -1057,6 +1066,12 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			setup.Lost[s] = true
 		}
 	}
+	if on {
+		var err error
+		if setup.checkout, err = r.checkoutScopes(ctx, box, paths, row); err != nil {
+			return memoryCleared{}, err
+		}
+	}
 	on = on && req.Memory != nil
 	var prior priorMemory
 	if on {
@@ -1072,7 +1087,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	cmd := clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchFiles()...) + "\n" + homeInsideShell(paths.Home)
 	if on {
 		for i, s := range row.Scopes {
-			if s.Shared || slices.Contains(prior.checkout, s.stored()) {
+			if s.Shared || slices.Contains(setup.checkout, s.stored()) {
 				continue
 			}
 			here := s.at()
@@ -1116,7 +1131,6 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if !on {
 		return setup, nil
 	}
-	setup.checkout = prior.checkout
 	left := map[homeSide][]string{}
 	leave := func(side homeSide, stored string) {
 		if !slices.Contains(setup.uncleared, stored) {
@@ -1220,19 +1234,81 @@ type memoryCleared struct {
 	// ([memoryLaunch.Uncleared]).
 	uncleared []string
 
-	// checkout is each scope, stored, the box's last launch had in a checkout
-	// ([memoryLaunch.InCheckout]).
+	// checkout is each scope, stored, in a checkout at this launch or an earlier
+	// one in the box ([Runner.checkoutScopes]).
 	checkout []string
 }
 
 // priorMemory is where the box's last launch placed row's placed scopes, and
 // the stated places it restored them to as well; and the row as it kept it
-// ([memoryStore.recorded]), and its scopes in a checkout
-// ([memoryLaunch.InCheckout]).
+// ([memoryStore.recorded]).
 type priorMemory struct {
 	places, also map[string]string
 	row          memoryStore
-	checkout     []string
+}
+
+// checkoutScopes is each of row's scopes, stored, whose files are a
+// repository's: one that lies in a checkout now, or that a launch in this box
+// found in one before, a `.git` the run has since removed making nothing there
+// the seat's. EVERY LAUNCH LOOKS, whether or not the seat's memory was read, since
+// its run may be the one to remove it, and what it finds is kept before that run
+// starts ([Paths.memoryCheckouts]). A placed scope is not looked at: its place is
+// judged where the launch chooses it ([Runner.placeMemory]). The file is the run's
+// to break, as the box's other records are: one that does not read is none kept.
+func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) ([]string, error) {
+	at := paths.memoryCheckouts(r.harness.Name())
+	tests := map[string]string{}
+	var stored []string
+	for _, s := range row.Scopes {
+		if dir, fixed := s.inBox(nil); fixed {
+			if test := s.inCheckout(paths, path.Join(row.Root(paths), dir)); test != "" {
+				stored = append(stored, s.stored())
+				tests[s.stored()] = test
+			}
+		}
+	}
+	if len(stored) == 0 {
+		return nil, nil
+	}
+	raw, err := box.ReadFile(ctx, at)
+	if err != nil && !setupRecordRefused(err) {
+		return nil, fmt.Errorf("executor: reading which of the seat's memory lies in a checkout: %w", err)
+	}
+	var kept []string
+	_ = json.Unmarshal(raw, &kept)
+	var in, look []string
+	for _, s := range stored {
+		if slices.Contains(kept, s) {
+			in = append(in, s)
+			continue
+		}
+		look = append(look, "if "+tests[s]+"; then printf '%s\\0' "+shellword.Quote(s)+"; fi")
+	}
+	if len(look) == 0 {
+		return in, nil
+	}
+	res, err := box.Exec(ctx, strings.Join(look, "\n")+"\n:", sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("executor: finding which of the seat's memory lies in a checkout: %w", err)
+	}
+	found := strings.FieldsFunc(res.Stdout, func(c rune) bool { return c == 0 })
+	if len(found) == 0 {
+		return in, nil
+	}
+	in = append(in, found...)
+	if raw, err = json.Marshal(in); err != nil {
+		return nil, err
+	}
+	if err = execOK(ctx, box, clearLaunchFiles(paths.WorkDir(), at), "clearing "+path.Base(at)); err != nil {
+		return nil, err
+	}
+	if err = box.WriteFile(ctx, at, raw); err != nil {
+		return nil, fmt.Errorf("executor: keeping which of the seat's memory lies in a checkout: %w", err)
+	}
+	return in, nil
 }
 
 // memoryLaunchFiles is what a launch's memory setup clears once it has read
@@ -1287,8 +1363,7 @@ func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Pat
 	}
 	row = row.recorded(rec)
 	places, _ := row.recordedPlaces(rec.Places, rec.Left)
-	return priorMemory{places: places, also: row.recordedAlso(paths, rec.Also, places), row: row,
-		checkout: rec.InCheckout}, nil
+	return priorMemory{places: places, also: row.recordedAlso(paths, rec.Also, places), row: row}, nil
 }
 
 // RevertSetup brings a box taken for a next turn, kept or sealed, back to its

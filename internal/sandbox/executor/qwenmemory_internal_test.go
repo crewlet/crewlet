@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -371,20 +372,33 @@ func TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository(t *testing.T) {
 // A REPOSITORY'S NOTES STAY ITS OWN WHEN THE RUN REMOVES ITS `.git`: a launch in
 // a workspace that is a checkout, its `.git` a link that leads nowhere in the box
 // included, records it, so once the run has taken the `.git` away the take still
-// hands back none of the notes there, and the box's next launch neither empties
-// nor restores over them.
+// hands back none of the notes there, and no later launch in the box empties or
+// restores over them: whichever launch found the checkout, one that did not read
+// the seat's memory included, and whatever ran between, another such or another
+// harness.
 //
 // Mutations, each red: leave a launch's record of its scopes in a checkout
-// empty; take what the record names; clear what the last record names; drop it
-// from the next launch's record; judge a `.git` by `[ -e ]` alone.
+// empty; take what the record names; clear what an earlier launch found; keep
+// what was found in the launch's record alone; look only where the memory was
+// read; judge a `.git` by `[ -e ]` alone.
 func TestARepositorysNotesStayItsOwnOnceItsGitIsGone(t *testing.T) {
 	t.Parallel()
-	for name, dangling := range map[string]bool{"a directory": false, "a link leading nowhere": true} {
+	const read, unread, another = "a launch", "one that read no memory", "another harness's"
+	for name, tc := range map[string]struct {
+		dangling bool
+		launches []string // the `.git` goes in the first's run
+	}{
+		"a directory":              {launches: []string{read, read}},
+		"a link leading nowhere":   {dangling: true, launches: []string{read, read}},
+		"the memory unread since":  {launches: []string{read, unread, read, read}},
+		"the memory unread before": {launches: []string{unread, read}},
+		"another harness since":    {launches: []string{read, another, read}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			_, box, _ := memoryBox(t)
-			r, paths := NewQwenCode(), PathsFor(box)
+			r, paths, dangling := NewQwenCode(), PathsFor(box), tc.dangling
 			setQwenRelease(t, paths, qwenKeyNewestRead)
 			theirs := map[string]string{qwenTeamNotes + "/project/theirs.md": "theirs\n",
 				qwenLocalNotes + "/project/theirs.md": "theirs\n", qwenLocalMeta: "{\n  \"theirs\": 1\n}\n",
@@ -402,8 +416,18 @@ func TestARepositorysNotesStayItsOwnOnceItsGitIsGone(t *testing.T) {
 			}
 			req := sandbox.RunRequest{MemorySetup: sandbox.MemorySetup{Made: true}, Memory: &sandbox.HarnessMemory{
 				Files: []sandbox.HarnessMemoryFile{{Path: qwenTeamNotes + "/project/seat.md", Content: "seat\n"}}}}
-			// The second launch is the box's next, in which no `.git` stands.
-			for _, launch := range []string{"the launch", "the box's next launch"} {
+			for i, kind := range tc.launches {
+				launch, req := fmt.Sprintf("launch %d, %s,", i+1, kind), req
+				if kind == another {
+					// Its launch cleared this one's record and left its own.
+					if _, err := writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: ClaudeCodeName}); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if kind == unread {
+					req.Memory = nil
+				}
 				setup, err := r.clearMemory(ctx, box, paths, req, "")
 				if err != nil {
 					t.Fatal(err)
@@ -428,6 +452,9 @@ func TestARepositorysNotesStayItsOwnOnceItsGitIsGone(t *testing.T) {
 				}
 				if got := keysOf(changesByPath(take)); len(got) != 0 {
 					t.Errorf("after %s the take hands back %v, the repository's", launch, got)
+				}
+				if kind == unread {
+					continue // its take has no record to name a scope by
 				}
 				left := leftByPath(take)
 				for _, scope := range []string{qwenTeamNotes, qwenLocalNotes, qwenLocalMeta, qwenLocalBaseline} {

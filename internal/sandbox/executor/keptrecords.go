@@ -12,7 +12,8 @@ import (
 // added to the home, which the clear's put-backs and mends read first
 // ([homeKeeper], [homeMender]); a session's index or digests; a mark that the
 // box's harness was set up once; the box's own login; where each harness last
-// kept its memory; or the box's own setup and bin directories.
+// kept its memory, and which of it is a repository's; or the box's own setup and
+// bin directories.
 // Every other path a run's launch or script writes there is the clear's to
 // remove ([Runner.launchClears], [clearGlobs], [Paths.memoryLaunchFiles]).
 type keptRecord struct {
@@ -34,9 +35,10 @@ func keptRecords(p Paths) []keptRecord {
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(), p.HermesInstalledSkills(),
 		// The sessions the box holds, the plugin enabled in its Hermes, the
 		// login a harness keeps in a database of its own ([CredentialDocument]),
-		// and where each harness last kept its memory ([Paths.memoryStated]).
+		// where each harness last kept its memory ([Paths.memoryStated]), and which
+		// of it lies in a checkout ([Paths.memoryCheckouts]).
 		p.SessionDigests(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(), p.HermesEnabled(),
-		p.CredentialDocument(), p.memoryStated("*"),
+		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts("*"),
 	}
 	out := make([]keptRecord, 0, len(files)+2)
 	for _, f := range files {
