@@ -181,7 +181,7 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 		Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(script), Size: int64(len(script)),
 		Captured: &script})
 	c.Beside = map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}
-	left, as := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+	left, as, _ := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
 	if as != executorkeep.TakeFinal {
 		t.Fatalf("the apply was not taken, leaving %+v out", left)
 	}
@@ -225,7 +225,7 @@ func TestInlineFilesPastTheRequestBudgetAreSealed(t *testing.T) {
 	t.Parallel()
 	log, seals := &harnessLog{}, &harnessSeals{}
 	c := capturedOf(100, executordomain.HarnessInlineMaxBytes)
-	left, as := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+	left, as, _ := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
 	if as != executorkeep.TakeFinal {
 		t.Fatalf("the apply was not taken, leaving %+v out", left)
 	}
@@ -260,7 +260,7 @@ func TestAnApplyNobodyTookIsNamedUnapplied(t *testing.T) {
 		"of no known outcome": writesOver(&harnessLog{outcome: statelog.OutcomeUnknown}, &harnessSeals{},
 			true),
 	} {
-		left, as := w.ApplyMemory(t.Context(), c)
+		left, as, _ := w.ApplyMemory(t.Context(), c)
 		if as != "" {
 			t.Errorf("%s: the apply reads as taken", name)
 		}
@@ -362,7 +362,7 @@ func TestATakeThatIsNotFinalYieldsToTheFinalOne(t *testing.T) {
 		c.LeftOut.Add("memory/behind", executorkeep.LeftUntaken)
 		w.ApplyMemory(t.Context(), c)
 		c.State = state
-		if _, as := w.ApplyMemory(t.Context(), c); as != want {
+		if _, as, _ := w.ApplyMemory(t.Context(), c); as != want {
 			t.Errorf("a %s take beside a final one on the log reads as %q, want %q", state, as, want)
 		}
 		unless := log.ops[0]
@@ -425,7 +425,7 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 			}}}}
 	for name, refuse := range map[string]error{"sealed": nil, "refused": errors.New("the object store is full")} {
 		log, seals := &harnessLog{}, &harnessSeals{refuse: refuse}
-		left, as := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+		left, as, _ := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
 		if as != executorkeep.TakeFinal || len(log.turns) != 1 {
 			t.Fatalf("%s: the apply was taken as %q with %d turns", name, as, len(log.turns))
 		}
@@ -485,7 +485,7 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 		log := &harnessLog{}
 		w := writesOver(log, &harnessSeals{}, true)
 		w.objects = func() (harnessObjects, error) { return nil, errors.New("no object store") }
-		left, as := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
+		left, as, _ := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
 			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref,
 			State: executorkeep.TakeFinal})
 		if as != executorkeep.TakeFinal || len(log.turns) != 1 || !slices.Equal(left.Files,
@@ -559,7 +559,7 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	eventually(t, "every node to say it reads a seat's harness files", func() bool {
 		return e.executorMediaRead(t.Context()).harness.reads
 	})
-	left, as := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
+	left, as, _ := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
 		Harness: take.Harness, Provenance: executorkeep.TurnProvenance{Turn: uuid.NewString()},
 		Changes: take.Changes, Stores: take.Stores, Launch: "launch-1", State: executorkeep.TakeFinal,
 		MintedAt: time.Now()})
@@ -617,7 +617,7 @@ func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
 	const at = "projects/p/dream-baseline.json"
 	big := strings.Repeat("s", executordomain.HarnessInlineMaxBytes+1)
 	log := &harnessLog{}
-	left, as := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
+	left, as, _ := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
 		t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code", State: executorkeep.TakeFinal,
 			Changes: []executorkeep.FileChange{{
 				Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,

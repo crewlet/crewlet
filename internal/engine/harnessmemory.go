@@ -242,12 +242,12 @@ func (w harnessMemoryWrites) OpID(c sandbox.MemoryCapture) string {
 // final one never waits, and yields to it: where the final take's operation is
 // on the log, nothing of c is applied and c reads as that take.
 func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts,
-	executorkeep.TakeState) {
+	executorkeep.TakeState, bool) {
 
-	unapplied := func(err error) (executorkeep.LeftOuts, executorkeep.TakeState) {
+	unapplied := func(err error) (executorkeep.LeftOuts, executorkeep.TakeState, bool) {
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", err.Error())
-		return leftAs(c, executorkeep.LeftUnapplied), ""
+		return leftAs(c, executorkeep.LeftUnapplied), "", false
 	}
 	waits := w.pending != nil && c.State == executorkeep.TakeFinal
 	applying, cancel := ctx, context.CancelFunc(func() {})
@@ -265,9 +265,9 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		res, err := w.apply(applying, c, false)
 		switch {
 		case err == nil && res.Yielded:
-			return res.LeftOut, executorkeep.TakeFinal
+			return res.LeftOut, executorkeep.TakeFinal, false
 		case err == nil:
-			return res.LeftOut, c.State
+			return res.LeftOut, c.State, false
 		case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
 			return unapplied(err)
 		}
@@ -278,7 +278,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	}
 	log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
 		"files", len(c.Changes), "detail", behind.Error())
-	return leftAs(c, executorkeep.LeftPending), c.State
+	return leftAs(c, executorkeep.LeftPending), c.State, true
 }
 
 // withoutLast is ctx ended keep before its own deadline, so what follows it has

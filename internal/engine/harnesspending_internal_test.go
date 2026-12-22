@@ -83,15 +83,22 @@ func (r *pendingRig) row(turn string) sandbox.PendingRun {
 // run's row.
 func (r *pendingRig) take(c sandbox.MemoryCapture) executorkeep.LeftOuts {
 	r.t.Helper()
-	left, as := r.queued().ApplyMemory(r.t.Context(), c)
-	r.record(c, left, as)
+	left, as, waits := r.queued().ApplyMemory(r.t.Context(), c)
+	r.recordAs(c, sandbox.MemoryOutcome{LeftOut: left, Taken: as != "", Waits: waits})
 	return left
 }
 
 func (r *pendingRig) record(c sandbox.MemoryCapture, left executorkeep.LeftOuts, as executorkeep.TakeState) {
 	r.t.Helper()
+	r.recordAs(c, sandbox.MemoryOutcome{LeftOut: left, Taken: as != ""})
+}
+
+// recordAs records came, of the operation c's take is applied under.
+func (r *pendingRig) recordAs(c sandbox.MemoryCapture, came sandbox.MemoryOutcome) {
+	r.t.Helper()
+	came.OpID = r.writes.OpID(c)
 	if _, wrote, err := r.runs.(*sandbox.CoordStore).RecordMemoryTake(r.t.Context(), c.Provenance.Turn, c.Launch,
-		sandbox.MemoryOutcome{LeftOut: left, Taken: as != "", OpID: r.writes.OpID(c)}); err != nil || !wrote {
+		came); err != nil || !wrote {
 		r.t.Fatalf("recording the take of %s: %v, %v", c.Provenance.Turn, wrote, err)
 	}
 }
@@ -404,9 +411,11 @@ func TestABoxReadAgainIsNotBehindItsOwnCapture(t *testing.T) {
 	c.Stores = map[string]*sandbox.HarnessStore{"db.sqlite": {Size: 4, Digest: executorkeep.FileDigest("copy"),
 		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("copy")), nil }}}
 	for range 2 {
-		r.take(c)
-		if said := r.says("t1"); said["db.sqlite"] != executorkeep.LeftPending || len(r.heads()) != 1 {
-			t.Fatalf("its run says %v with %d waiting, want the database to wait and one", said, len(r.heads()))
+		left, _, waits := r.queued().ApplyMemory(t.Context(), c)
+		database := slices.IndexFunc(left.Files, func(f executorkeep.LeftOut) bool { return f.Path == "db.sqlite" })
+		if !waits || database < 0 || left.Files[database].Why != executorkeep.LeftPending || len(r.heads()) != 1 {
+			t.Fatalf("a read came to %+v, waiting %v with %d filed, want the database to wait and one", left, waits,
+				len(r.heads()))
 		}
 	}
 }
@@ -488,7 +497,9 @@ func (s *unreadPendings) ListHarnessPending(ctx context.Context, handle string) 
 func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
-	r.store = &unreadPendings{HarnessPendings: r.fleet}
+	damaged := capturedOf(1, 10)
+	damaged.MintedAt = r.now // of today, so no sweep removes it yet
+	r.store = &unreadPendings{HarnessPendings: r.fleet, op: r.writes.OpID(damaged)}
 	for _, handle := range []string{"ana", "ben"} {
 		c := capturedOf(1, 10)
 		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, "t-"+handle, "l", r.now
@@ -612,6 +623,43 @@ func TestAnAppliedOneStaysUntilItsRunIsTold(t *testing.T) {
 	}
 }
 
+// WHAT NO LATER TRY WOULD LAND NEVER WAITS: a take the log refuses, or no message
+// carries, is named on its run at once.
+//
+// Mutations, each red: file one of either.
+func TestATakeRefusedForGoodNeverWaits(t *testing.T) {
+	t.Parallel()
+	for name, refuse := range map[string]error{
+		"refused":   executordomain.ErrInvalid,
+		"too large": &statelog.Unavailable{Reason: statelog.ReasonRecordTooLarge, Cause: queue.ErrTooLarge},
+	} {
+		r := newPendingRig(t)
+		r.log.refuse = refuse
+		left, as, waits := r.queued().ApplyMemory(t.Context(), r.run("t1"))
+		if want := []executorkeep.LeftOut{{Path: "t1.md", Why: executorkeep.LeftUnapplied}}; as != "" || waits ||
+			!slices.Equal(left.Files, want) || len(r.heads()) != 0 {
+			t.Errorf("%s: it came to %+v, taken as %q, waiting %v with %d filed, want %v and nothing filed", name, left,
+				as, waits, len(r.heads()), want)
+		}
+	}
+}
+
+// A TAKE OF STATE FILES ALONE WAITS AND SAYS SO, though none of them is named
+// [executorkeep.LeftPending]. Mutation: say that a filed take does not wait.
+func TestAWaitingTakeOfStateFilesSaysThatItWaits(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	r.log.err = errNoNodeServes
+	c := r.run("t1")
+	c.Changes[0].StateFile = true
+	left, as, waits := r.queued().ApplyMemory(t.Context(), c)
+	if !waits || as != executorkeep.TakeFinal || len(r.heads()) != 1 || len(left.Files) != 1 ||
+		left.Files[0].Why != executorkeep.LeftStateFile {
+		t.Errorf("it came to %+v, taken as %q, waiting %v with %d filed, want its state file named and it waiting",
+			left, as, waits, len(r.heads()))
+	}
+}
+
 // PAST ANY BOUND THE NEWEST IS THE ONE REFUSED, named on its run, and what
 // waited still does: the seat's captures, the company's bytes, a queue the broker
 // has no room for, and a size that could not be read.
@@ -642,7 +690,7 @@ func TestPastABoundTheNewestIsRefusedByName(t *testing.T) {
 			full(r)
 			before := r.heads()
 			c := r.run("t2")
-			left, as := r.queued().ApplyMemory(t.Context(), c)
+			left, as, _ := r.queued().ApplyMemory(t.Context(), c)
 			if want := []executorkeep.LeftOut{{Path: "t2.md", Why: executorkeep.LeftUnapplied}}; as != "" ||
 				!slices.Equal(left.Files, want) {
 				t.Errorf("the newest came to %+v, taken as %q, want %v and not taken", left, as, want)
@@ -814,12 +862,16 @@ func TestACopyMadeOutlivesTheNextOnesFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.record(c, leftAs(c, executorkeep.LeftPending), executorkeep.TakeFinal)
+	filed := r.heads()[0].FiledAt
 	r.now = r.now.Add(harnessPendingRekey + time.Minute)
 	r.seals.now = func() time.Time { return r.now }
 	r.seals.silent = "b.sqlite"
 	if err := r.drains(); err == nil || len(r.log.turns) != 0 {
 		t.Fatalf("with one uncopied the drain answered %v and told the log %d times, want why and nothing", err,
 			len(r.log.turns))
+	}
+	if at := r.heads()[0].FiledAt; !at.Equal(filed) {
+		t.Errorf("written again it was filed at %v, want %v as before", at, filed)
 	}
 	dbs := r.heads()[0].Databases
 	if len(dbs) != 2 || dbs[0].Object == old || dbs[1].Object != old {
