@@ -246,6 +246,43 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
+// THE RUNNER'S PLUGIN IS ENABLED IN THE RUN'S OWN config.yaml, NEVER IN THE
+// LINKED HOME'S, and again once that file changed and the copy was made anew, or
+// the guard would refuse every run after it.
+//
+// Mutations, each red: link the file in place of the copy; keep the record that
+// the plugin is enabled when the copy is made anew.
+func TestTheRunnersPluginIsEnabledInTheCopyOfALinkedHermesConfiguration(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	runner, box := hermesGuardBox(t)
+	home := filepath.Join(t.TempDir(), "hermes")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, box.Home()+"/.hermes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []string{`{"plugins": {"enabled": ["one"]}}`, `{"plugins": {"enabled": ["two"]}}`} {
+		if err := os.WriteFile(home+"/config.yaml", []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge}); !res.Success {
+			t.Fatalf("with the linked config.yaml %s the run failed: %s", config, res.Error)
+		}
+		if got := boxFileIfAny(home + "/config.yaml"); got != config {
+			t.Errorf("the linked config.yaml reads %s after the run, want it as it was, %s", got, config)
+		}
+		var own struct{ Plugins struct{ Enabled []string } }
+		if err := json.Unmarshal([]byte(boxFile(t, box, executor.PathsFor(box).HermesRunHome()+"/config.yaml")), &own); err != nil {
+			t.Fatal(err)
+		}
+		if got := own.Plugins.Enabled; len(got) != 2 || !strings.Contains(config, got[0]) || got[1] != "crewlet-runner" {
+			t.Errorf("the run's own config.yaml enables %v, want the linked one's and then the runner's", got)
+		}
+	}
+}
+
 // A RUN'S OWN GATEWAY CONNECTS TO NO CHAT PLATFORM, whichever shape of block,
 // `.env` or the environment configures it, a plugin's platform too. In a home in
 // the box a person's platforms are as they configured them. Nothing of it is

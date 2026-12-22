@@ -21,9 +21,10 @@ var (
 
 	// shell-hooks-allowlist.json holds the person's word on each hook config.yaml
 	// names, a hook without it skipped, a guard too; with its lock, or two homes
-	// writing it lose an approval. ESTOP is `hermes pause`, which holds every new
-	// turn (all read in its code).
-	hermesLinkedFiles = []string{"config.yaml", ".env", ".op.env", "SOUL.md", "auth.json", "auth.lock", ".anthropic_oauth.json",
+	// writing it lose an approval; .env.lock is `.env`'s. ESTOP is `hermes
+	// pause`, which holds every new turn (all read in its code). NO config.yaml,
+	// which the run's home has a copy of ([hermesOwnConfig]).
+	hermesLinkedFiles = []string{".env", ".env.lock", ".op.env", "SOUL.md", "auth.json", "auth.lock", ".anthropic_oauth.json",
 		"shell-hooks-allowlist.json", "shell-hooks-allowlist.json.lock", "ESTOP", "memory_store.db"}
 
 	// hermesFoundLinks are linked only where they stand. An account's own install
@@ -46,17 +47,44 @@ var (
 // [Paths.HermesRunHome], so the run has a gateway of its own and its launch
 // never edits the session store the link leads to; what
 // [hermesLinkedDirs] names is linked in, and every plugin there but one of the
-// name of the runner's. `hhown` tells the carry script, which has that gateway
-// connect to no chat platform. Everywhere else that path is a link to it. A box
+// name of the runner's; config.yaml is copied ([hermesOwnConfig]). `hhown` gives
+// the carry script the linked home, and has that gateway connect to no chat
+// platform. Everywhere else that path is a link to it. A box
 // whose Hermes home moved across drops what was kept of the other store; where
 // the link cannot be followed the run is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
-	return homeInsideShell(paths.Home) + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
-		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld()), "%PLUGIN%", hermesPluginName,
+	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
+		"%ENABLED%", q(paths.HermesEnabled()), "%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld())+" "+q(paths.HermesEnabled()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
 }
+
+// hermesOwnConfig keeps the config.yaml of a home of the run's own, A COPY OF THE
+// LINKED HOME'S, in which the runner's plugin is enabled and Hermes saves what
+// the run sets. What it was copied from is kept beside it (hhs): the copy stays,
+// with what was set in it, while the linked home's file reads as that does, and
+// is made anew once it reads otherwise. hhs.next is there from before the old
+// copy goes until the new one stands, so a launch killed between has the next one
+// make it anew; the record that the plugin is enabled goes before the copy it was
+// enabled in. Where the linked home has none, none is made, and one Hermes or the
+// agent made in the box stays; a file behind a directory the box cannot enter is
+// not taken for none.
+const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hhm/config.yaml
+  crocin "$hho"; [ $? != 2 ] || hhno "$hho is a link this box cannot follow"
+  while [ ! -d "$crof" ]; do case $crof in /*/*) crof=${crof%/*} ;; *) crof=/ ;; esac; done
+  [ -x "$crof" ] || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
+  if [ -e "$hho" ]; then
+    [ -f "$hho" ] && hhv=$(cat "$hho" && echo .) || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
+    if [ -e "$hhs.next" ] || [ -L "$hhc" ] || [ ! -f "$hhc" ] || [ "$(cat "$hhs" 2> /dev/null && echo .)" != "$hhv" ]; then
+      ( umask 077; rm -rf "$hhs.next" "$hhc.next" && cat "$hho" > "$hhs.next" && rm -rf %ENABLED% "$hhc" "$hhs" &&
+        cat "$hhs.next" > "$hhc.next" && mv -f "$hhc.next" "$hhc" && mv -f "$hhs.next" "$hhs"
+      ) || hhno "$hho could not be copied to $hhc, the run's own"
+    fi
+  elif [ -e "$hhs" ] || [ -e "$hhs.next" ]; then
+    rm -rf %ENABLED% "$hhc" "$hhs" "$hhs.next" || hhno "$hhc, a copy of $hho, which is gone, could not be removed"
+  fi
+`
 
 const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN% hhown=
 hhno() { echo "crewlet: $1, so the run does not start" >&2; exit 1; }
@@ -75,7 +103,7 @@ else
     [ -d "$hhm/$hhf" ] || ( umask 077; mkdir -p "$hhm/$hhf" ) || hhno "the Hermes home that $hhm links to has no $hhf, which could not be made there"
   done
   for hhf in %DIRS% %FILES%; do hhlink "$hhf"; done
-  hhp=; for hhf in "$hhm"/profiles/*/; do [ ! -d "$hhf" ] || hhp=installs; done
+` + hermesOwnConfig + `  hhp=; for hhf in "$hhm"/profiles/*/; do [ ! -d "$hhf" ] || hhp=installs; done
   hhl=" $(cat "$hhr/.crewlet-linked" 2> /dev/null) " hhk=
   for hhf in %FOUND%; do
     if [ -e "$hhm/$hhf" ] && [ "$hhf" != "$hhp" ]; then hhlink "$hhf"; hhk="$hhk $hhf"; continue; fi
@@ -94,6 +122,6 @@ else
       ln -s "$hhf" "$hhr/plugins/$hhn" || hhno "the plugin $hhf could not be linked into the run's own Hermes home"
     fi
   done
-  HERMES_HOME=$hhr hhown=yes; export HERMES_HOME
+  HERMES_HOME=$hhr hhown=$hhm; export HERMES_HOME
 fi
 `

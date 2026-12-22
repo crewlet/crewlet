@@ -38,7 +38,13 @@ func linkedHermesHome(t *testing.T, files map[string]string) (Paths, string) {
 // it ended.
 func settleHermesHome(t *testing.T, argv []string, paths Paths) (string, string, error) {
 	t.Helper()
-	script := hermesStopGateway(paths, 5*time.Second) + hermesOwnHome(paths) + `printf %s "$HERMES_HOME"`
+	return settleWith(t, argv, paths, hermesOwnHome(paths))
+}
+
+// settleWith is [settleHermesHome] by settle, a rewording of that part.
+func settleWith(t *testing.T, argv []string, paths Paths, settle string) (string, string, error) {
+	t.Helper()
+	script := hermesStopGateway(paths, 5*time.Second) + settle + `printf %s "$HERMES_HOME"`
 	cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), "-c", script)...) //nolint:gosec // the script under test
 	cmd.Env = append(os.Environ(), "HERMES_HOME="+paths.HermesHome())
 	var said strings.Builder
@@ -95,8 +101,8 @@ func TestAHermesHomeLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
 					got = append(got, e.Name())
 				}
 			}
-			want := []string{".anthropic_oauth.json", ".env", ".op.env", "ESTOP", "SOUL.md", "auth.json", "auth.lock",
-				"config.yaml", "hooks", "mcp-tokens", "memories", "memory_store.db", "pending", "plugin-data", "shared",
+			want := []string{".anthropic_oauth.json", ".env", ".env.lock", ".op.env", "ESTOP", "SOUL.md", "auth.json", "auth.lock",
+				"hooks", "mcp-tokens", "memories", "memory_store.db", "pending", "plugin-data", "shared",
 				"shell-hooks-allowlist.json", "shell-hooks-allowlist.json.lock", "skill-bundles", "skills", "skins", "vault"}
 			if !slices.Equal(got, want) {
 				t.Errorf("the run's own home links %v, want %v", got, want)
@@ -178,7 +184,7 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 	for _, sh := range boxShellsAndTools(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			t.Parallel()
-			paths, _ := linkedHermesHome(t, map[string]string{"config.yaml": "the person's\n"})
+			paths, _ := linkedHermesHome(t, map[string]string{".env": "the person's\n"})
 			putAt(t, paths.HermesSessions(), "of another store\n")
 			home, _ := settled(t, sh.argv, paths)
 			if at := readAt(paths.HermesSessions()); at != "" {
@@ -186,16 +192,16 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 			}
 			putAt(t, paths.HermesStateDB(), "the box's store")
 			putAt(t, paths.HermesSessions(), "of the box's store\n")
-			if err := os.Remove(home + "/config.yaml"); err != nil {
+			if err := os.Remove(home + "/.env"); err != nil {
 				t.Fatal(err)
 			}
-			putAt(t, home+"/config.yaml", "a command's\n")
+			putAt(t, home+"/.env", "a command's\n")
 			settled(t, sh.argv, paths)
 			if store, index := readAt(paths.HermesStateDB()), readAt(paths.HermesSessions()); store != "the box's store" || index != "of the box's store\n" {
 				t.Errorf("the box's store reads %q and its index %q after the next launch, want both kept", store, index)
 			}
-			if at := readAt(home + "/config.yaml"); at != "the person's\n" {
-				t.Errorf("the run's config.yaml reads %q, want the linked home's", at)
+			if at := readAt(home + "/.env"); at != "the person's\n" {
+				t.Errorf("the run's .env reads %q, want the linked home's", at)
 			}
 
 			if err := os.Remove(paths.HermesHome()); err != nil {
@@ -210,6 +216,159 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 			}
 			if at := readAt(paths.HermesSessions()); at != "" {
 				t.Errorf("the index of the store that went reads %q, want none", at)
+			}
+		})
+	}
+}
+
+// ownConfig is what stands of the config.yaml of a home of the run's own: it, the
+// record of what it was copied from, and whether the runner's plugin is recorded
+// enabled in it and a copy begun and not done.
+func ownConfig(paths Paths) string {
+	there := func(at string) string {
+		if _, err := os.Lstat(at); err != nil {
+			return "no"
+		}
+		return "yes"
+	}
+	home := paths.HermesRunHome()
+	return "config " + readAt(home+"/config.yaml") + ", of " + readAt(home+"/.crewlet-config") + ", enabled " +
+		there(paths.HermesEnabled()) + ", begun " + there(home+"/.crewlet-config.next")
+}
+
+// A HERMES HOME OF THE RUN'S OWN HAS A config.yaml OF ITS OWN, copied from the
+// linked home's and never a link to it, in a file of the run's user alone: what
+// is set in it stays from run to run while the linked home's reads the same, and
+// once that reads otherwise, a newline at its end included, appears or goes, it
+// is made anew and the runner's plugin no longer recorded as enabled in it. The
+// linked home's file is as it was, and where there is none, a link to one that is
+// not there included, none is made and one made in the box stays.
+//
+// Mutations, each red: link it; copy it at every launch; copy it once; leave the
+// record of the plugin; keep a copy whose file is gone; remove one made in the
+// box; read the linked home's through a shell variable alone.
+func TestARunsOwnHermesHomeKeepsACopyOfTheLinkedConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, person := linkedHermesHome(t, nil)
+			theirs, own := person+"/config.yaml", paths.HermesRunHome()+"/config.yaml"
+			settles := func(when, want string) {
+				t.Helper()
+				before := readAt(theirs)
+				settled(t, sh.argv, paths)
+				if got := ownConfig(paths); got != want {
+					t.Errorf("%s: %q, want %q", when, got, want)
+				}
+				if got := readAt(theirs); got != before {
+					t.Errorf("%s the linked home's reads %q, want it as it was, %q", when, got, before)
+				}
+			}
+			settles("with none there", "config , of , enabled no, begun no")
+			putAt(t, own, "the box's")
+			putAt(t, paths.HermesEnabled(), "")
+			settles("one made in the box", "config the box's, of , enabled yes, begun no")
+			putAt(t, theirs, "a: 1\n\n")
+			settles("once the linked home has one", "config a: 1\n\n, of a: 1\n\n, enabled no, begun no")
+			if fi, err := os.Lstat(own); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+				t.Errorf("the run's config.yaml is %v (%v), want a file of the run's user alone", fi, err)
+			}
+			putAt(t, own, "a: 1\nset: here\n")
+			putAt(t, paths.HermesEnabled(), "")
+			settles("with something set in it", "config a: 1\nset: here\n, of a: 1\n\n, enabled yes, begun no")
+			putAt(t, theirs, "a: 1\n")
+			settles("once the linked home's changed", "config a: 1\n, of a: 1\n, enabled no, begun no")
+			putAt(t, paths.HermesEnabled(), "")
+			if err := os.Remove(theirs); err != nil {
+				t.Fatal(err)
+			}
+			link(t, person+"/gone/config.yaml", theirs)
+			settles("once the linked home's is gone", "config , of , enabled no, begun no")
+		})
+	}
+}
+
+// A LAUNCH KILLED WHILE IT COPIES THE LINKED config.yaml HAS THE NEXT ONE COPY IT
+// ANEW, at whichever step it died, and never leaves the plugin recorded as
+// enabled in a copy it is not enabled in, which would refuse every later run.
+//
+// Mutations, each red: remove the record after the new copy stands; keep no sign
+// of a copy begun.
+func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for _, step := range []string{`cat "$hho" > "$hhs.next"`, `"$hhc" "$hhs" &&`, `cat "$hhs.next" > "$hhc.next"`,
+				`mv -f "$hhc.next" "$hhc"`, `mv -f "$hhs.next" "$hhs"`} {
+				paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "old"})
+				settled(t, sh.argv, paths)
+				putAt(t, paths.HermesRunHome()+"/config.yaml", "old, enabled")
+				putAt(t, paths.HermesEnabled(), "")
+				putAt(t, person+"/config.yaml", "new")
+				whole := hermesOwnHome(paths)
+				done := strings.TrimSuffix(step, " &&")
+				killed := strings.Replace(whole, step, done+` && { kill -9 $$; exit 1; } &&`, 1)
+				if step == done {
+					killed = strings.Replace(whole, step, step+` && { kill -9 $$; exit 1; }`, 1)
+				}
+				if killed == whole {
+					t.Fatalf("the launch has no step %s", step)
+				}
+				if _, _, err := settleWith(t, sh.argv, paths, killed); err == nil {
+					t.Fatalf("the launch killed after %s went on", step)
+				}
+				if at := ownConfig(paths); strings.HasPrefix(at, "config new,") && strings.Contains(at, "enabled yes") {
+					t.Errorf("killed after %s the launch left %q, a new copy whose plugin is recorded enabled", step, at)
+				}
+				settled(t, sh.argv, paths)
+				if got, want := ownConfig(paths), "config new, of new, enabled no, begun no"; got != want {
+					t.Errorf("the launch after one killed at %s leaves %q, want %q", step, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A LINKED config.yaml THE BOX CANNOT READ REFUSES THE RUN, NAMING IT, and what
+// the box's own home keeps stays: a directory in its place, one behind a
+// directory the box cannot enter, a link round to itself. Taken for none, the
+// run would start without the person's settings.
+//
+// Mutation: take a file behind a shut directory for none.
+func TestALinkedHermesConfigurationTheBoxCannotReadRefusesTheRun(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for name, plant := range map[string]func(at string){
+				"a directory": func(at string) { putAt(t, at+"/x", "") },
+				"shut away": func(at string) {
+					shut := t.TempDir() + "/shut"
+					putAt(t, shut+"/config.yaml", "theirs")
+					link(t, shut+"/config.yaml", at)
+					if err := os.Chmod(shut, 0); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(shut, 0o700) }) //nolint:gosec // the test's own directory, opened to be removed
+				},
+				"a link to itself": func(at string) { link(t, at, at) },
+			} {
+				paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "theirs"})
+				settled(t, sh.argv, paths)
+				before := ownConfig(paths)
+				if err := os.Remove(person + "/config.yaml"); err != nil {
+					t.Fatal(err)
+				}
+				plant(person + "/config.yaml")
+				_, said, err := settleHermesHome(t, sh.argv, paths)
+				if err == nil || !strings.Contains(said, paths.HermesHome()+"/config.yaml ") || !strings.Contains(said, "so the run does not start") {
+					t.Errorf("%s: the launch answered %v, saying %q; want it refused naming the file", name, err, said)
+				}
+				if got := ownConfig(paths); got != before {
+					t.Errorf("%s: the refused launch leaves %q, want %q", name, got, before)
+				}
 			}
 		})
 	}
