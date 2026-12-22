@@ -638,7 +638,7 @@ func (d *copilotEvents) started(data copilotData) {
 		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat, command: copilotShellCommand(data),
 			given: copilotCallAgents(data, "write_agent"), read: copilotCallAgents(data, "read_agent")})
 	}
-	d.transcript.call(d.seq, tool, copilotSubject(data.Arguments))
+	d.transcript.call(d.seq, tool, copilotSubject(data.Arguments), data.Arguments)
 }
 
 // completed adds a call's end, and notes a seat tool a hook refused.

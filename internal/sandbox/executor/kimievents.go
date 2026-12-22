@@ -676,7 +676,7 @@ func (d *kimiEvents) given(id, tool string, input json.RawMessage) int {
 	if call.seq == 0 {
 		d.seq++
 		call = museCall{seq: d.seq, tool: firstNonBlank(call.tool, tool, "tool")}
-		d.transcript.call(call.seq, call.tool, kimiSubject(input))
+		d.transcript.call(call.seq, call.tool, kimiSubject(input), input)
 		if open {
 			d.calls.put(id, call)
 		}

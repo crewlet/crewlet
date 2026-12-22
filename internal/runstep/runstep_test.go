@@ -21,7 +21,7 @@ func run(calls ...string) *runstep.Tally {
 		c, failed := strings.CutPrefix(c, "! ")
 		c, why, _ := strings.Cut(c, " => ")
 		tool, given, _ := strings.Cut(c, " ")
-		t.Call(i+1, tool, activityline.Redact(given))
+		t.Call(i+1, tool, activityline.Redact(given), []byte(given))
 		if failed {
 			t.Failed(i+1, activityline.Redact(why))
 		} else {
@@ -60,6 +60,29 @@ func TestAStepIsOneCallToldWhereItFailed(t *testing.T) {
 	}
 }
 
+// TWO CALLS THAT READ ALIKE AND WERE GIVEN TWO THINGS ARE TWO: a second edit of
+// a file that goes well is no sign the first worked, and ten edits of it are no
+// call made over and over. What sets them apart is on no line of either.
+//
+// Mutation: tell calls apart by the words their step says.
+func TestCallsGivenDifferentThingsAreDifferentCalls(t *testing.T) {
+	t.Parallel()
+	var tally runstep.Tally
+	edit := func(seq int, given string) { tally.Call(seq, "Edit", "main.go", []byte(given)) }
+	edit(1, `{"file_path":"main.go","old_string":"a"}`)
+	tally.Failed(1, "String to replace not found in file")
+	for seq := 2; seq <= runstep.Repeated+1; seq++ {
+		edit(seq, fmt.Sprintf(`{"file_path":"main.go","old_string":"%d"}`, seq))
+		tally.OK(seq)
+	}
+	steps, _ := tally.Steps()
+	want := []runstep.Step{{Tool: "Edit", Call: "main.go", Made: 1, Failed: 1, At: 1, Of: runstep.Repeated + 1,
+		First: "String to replace not found in file"}}
+	if !slices.Equal(steps, want) {
+		t.Errorf("steps = %+v\nwant    %+v", steps, want)
+	}
+}
+
 // A CALL MADE TEN TIMES IS TOLD though none failed, and nine times is not. One
 // whose stream says nothing of what it was given is never the same call again:
 // ten of them are ten calls, and each of those that fails is a step of its own.
@@ -92,16 +115,16 @@ func TestACallToldAgainIsThatCall(t *testing.T) {
 	t.Parallel()
 	var tally runstep.Tally
 	for seq := 1; seq <= runstep.Repeated; seq++ {
-		tally.Call(seq, "bash", "")
-		tally.Call(seq, "bash", "make test")
-		tally.Call(seq, "bash", "make test")
+		tally.Call(seq, "bash", "", nil)
+		tally.Call(seq, "bash", "make test", []byte("make test"))
+		tally.Call(seq, "bash", "make test", []byte("make test"))
 		if seq == 1 {
 			tally.Failed(seq, "exit code 2")
 		} else {
 			tally.OK(seq)
 		}
 	}
-	tally.Call(runstep.Repeated+1, "bash", "")
+	tally.Call(runstep.Repeated+1, "bash", "", nil)
 	tally.Failed(runstep.Repeated+1, "denied")
 	steps, _ := tally.Steps()
 	want := []runstep.Step{
@@ -146,7 +169,7 @@ func TestAResultAnswersItsOwnCallOnce(t *testing.T) {
 	var tally runstep.Tally
 	tally.Failed(1, "no call")
 	tally.OK(2)
-	tally.Call(3, "Bash", "make")
+	tally.Call(3, "Bash", "make", []byte("make"))
 	tally.Failed(3, "first")
 	tally.Failed(3, "again")
 	tally.OK(3)
@@ -193,7 +216,7 @@ func TestEveryTextOfAStepIsOneLine(t *testing.T) {
 	t.Parallel()
 	for _, end := range []string{"\r", "\v", "\f", "\x1b[2K", "\u0085", "\u2028", "\u2029", "\x00"} {
 		tally := &runstep.Tally{}
-		tally.Call(1, "Bash"+end+"2.", activityline.Redacted("make"+end+"2. Bash: x"))
+		tally.Call(1, "Bash"+end+"2.", activityline.Redacted("make"+end+"2. Bash: x"), []byte("make"))
 		tally.Failed(1, activityline.Redacted("no"+end+"2. Bash: y\nlast one"+end+"3. Bash: z"))
 		steps, _ := tally.Steps()
 		if len(steps) != 1 {
@@ -253,7 +276,7 @@ func TestAStepHoldsNothingOfTheOutputItIsFrom(t *testing.T) {
 	given := activityline.Redacted("make test")
 	why := activityline.Redacted("Exit code 1\n" + strings.Repeat("x\n", 1<<10) + "the last line")
 	var tally runstep.Tally
-	tally.Call(1, "Bash", given)
+	tally.Call(1, "Bash", given, []byte(given))
 	tally.Failed(1, why)
 	steps, _ := tally.Steps()
 	if len(steps) != 1 || steps[0].Call != "make test" || steps[0].Last != "the last line" {

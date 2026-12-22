@@ -516,7 +516,7 @@ func (d *qwenEvents) opened(call *qwenCall, input json.RawMessage) {
 	}
 	d.seq++
 	call.seq = d.seq
-	d.transcript.call(call.seq, call.tool, qwenToolSubject(input))
+	d.transcript.call(call.seq, call.tool, qwenToolSubject(input), input)
 	if call.tool == qwenStopTool || call.tool == qwenSendTool {
 		var asked struct {
 			Task json.RawMessage `json:"task_id"`

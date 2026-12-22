@@ -387,27 +387,28 @@ type transcriptLines struct {
 }
 
 // call adds the lines of the call numbered seq, of tool with subject, and counts
-// it among the run's steps. A live reading, which counts requests alone, counts
-// no step.
-func (t *transcriptLines) call(seq int, tool, subject string) {
+// it among the run's steps, told from another call by input, the whole of what it
+// was given ([whatGiven]). A live reading, which counts requests alone, counts no
+// step.
+func (t *transcriptLines) call(seq int, tool, subject string, input []byte) {
 	given := activityline.Redact(subject)
 	for _, l := range activityline.Call(seq, tool, given) {
 		t.add(l)
 	}
 	if !t.live {
-		t.steps.Call(seq, tool, given)
+		t.steps.Call(seq, tool, given, whatGiven(tool, input))
 	}
 }
 
 // given adds what the call numbered seq was given, for a harness that says so
 // only with the call's result: its lines, and the step it is one of.
-func (t *transcriptLines) given(seq int, tool, subject string) {
+func (t *transcriptLines) given(seq int, tool, subject string, input []byte) {
 	given := activityline.Redact(subject)
 	for _, l := range activityline.Input(seq, given) {
 		t.add(l)
 	}
 	if !t.live {
-		t.steps.Call(seq, tool, given)
+		t.steps.Call(seq, tool, given, whatGiven(tool, input))
 	}
 }
 

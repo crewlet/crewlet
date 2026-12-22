@@ -515,16 +515,16 @@ func (d *grokEvents) started(e grokEvent) {
 		ToolName  string          `json:"tool_name"`
 		ToolInput json.RawMessage `json:"tool_input"`
 	}
-	subject := compactInput(e.RawInput)
+	subject, given := compactInput(e.RawInput), e.RawInput
 	if tool == "use_tool" && json.Unmarshal(e.RawInput, &input) == nil && input.ToolName != "" {
-		tool, subject = input.ToolName, compactInput(input.ToolInput)
+		tool, subject, given = input.ToolName, compactInput(input.ToolInput), input.ToolInput
 	} else if s := kimiSubject(e.RawInput); s != "" {
 		subject = s
 	}
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(e.ToolCallID, museCall{seq: d.seq, tool: tool})
 	}
-	d.transcript.call(d.seq, tool, subject)
+	d.transcript.call(d.seq, tool, subject, given)
 }
 
 // shell notes the background shell a call's update says it started.

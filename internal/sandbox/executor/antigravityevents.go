@@ -347,10 +347,15 @@ func agySubject(params json.RawMessage) string {
 	return firstNonBlank(ran.CommandLine, kimiSubject(params))
 }
 
+// agyFileAlone is the tools whose stream states the file each call writes and not
+// what it writes there (measured on 1.5.30): no two calls of one are known to be
+// the same ([whatGiven]).
+var agyFileAlone = []string{"edit_file", "write_file"}
+
 // started notes a call's start and adds its line.
 func (d *agyEvents) started(index int, name string, params json.RawMessage) museCall {
 	d.seq++
-	tool, subject := name, agySubject(params)
+	tool, subject, given := name, agySubject(params), params
 	var lazy struct {
 		ServerName string          `json:"ServerName"`
 		ToolName   string          `json:"ToolName"`
@@ -358,17 +363,20 @@ func (d *agyEvents) started(index int, name string, params json.RawMessage) muse
 	}
 	if name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "" {
 		// Arguments as the model wrote them: an object, or a string (measured).
-		tool, subject = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments)
+		tool, subject, given = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments), lazy.Arguments
 		var written string
 		if json.Unmarshal(lazy.Arguments, &written) == nil {
 			subject = written
 		}
 	}
+	if slices.Contains(agyFileAlone, name) {
+		given = nil
+	}
 	call := museCall{seq: d.seq, tool: tool}
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(index, call)
 	}
-	d.transcript.call(d.seq, tool, subject)
+	d.transcript.call(d.seq, tool, subject, given)
 	return call
 }
 

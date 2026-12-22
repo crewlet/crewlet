@@ -390,7 +390,7 @@ func (d *piEvents) started(ev piLine) {
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(ev.ToolCallID, d.seq)
 	}
-	d.transcript.call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args))
+	d.transcript.call(d.seq, firstNonBlank(ev.ToolName, "tool"), piSubject(ev.Args), ev.Args)
 }
 
 // completed adds a call's end.

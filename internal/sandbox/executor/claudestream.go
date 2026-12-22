@@ -551,7 +551,7 @@ func (d *claudeEvents) Line(line []byte) {
 			case "tool_use":
 				d.seq++
 				d.unsaid = d.unsaid || slices.Contains(claudeAskingTools, block.Name)
-				d.transcript.call(d.seq, firstNonBlank(block.Name, "tool"), claudeToolSubject(block))
+				d.transcript.call(d.seq, firstNonBlank(block.Name, "tool"), claudeToolSubject(block), block.Input)
 				if block.ID != "" {
 					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp),
 						command: claudeShellCommand(block), stops: claudeStops(block)})

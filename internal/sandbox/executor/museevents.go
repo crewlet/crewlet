@@ -510,7 +510,7 @@ func (d *museEvents) started(task, tool string) {
 	if d.tasks.len() < maxPendingCalls {
 		d.tasks.put(task, museCall{seq: d.seq, tool: tool})
 	}
-	d.transcript.call(d.seq, tool, "")
+	d.transcript.call(d.seq, tool, "", nil)
 }
 
 // result adds a call's end: `tool.result`'s outcome, its text the reason of
@@ -523,7 +523,7 @@ func (d *museEvents) result(p musePayload) {
 	}
 	var ran museCommand
 	if call.tool == museShell && json.Unmarshal([]byte(p.Text), &ran) == nil && ran.Command != "" {
-		d.transcript.given(call.seq, call.tool, ran.Command)
+		d.transcript.given(call.seq, call.tool, ran.Command, []byte(ran.Command))
 	}
 	if p.Facts.Outcome == "" || p.Facts.Outcome == "success" {
 		d.transcript.exited(call.seq, ran.ExitCode, ran.Output, activityline.Took{})

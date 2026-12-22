@@ -180,7 +180,7 @@ func (d *hermesEvents) Line(line []byte) {
 		d.sayWords()
 		d.seq++
 		d.calls.put(ev.CallID, d.seq)
-		d.transcript.call(d.seq, ev.Name, kimiSubject(ev.Input))
+		d.transcript.call(d.seq, ev.Name, kimiSubject(ev.Input), ev.Input)
 	case "tool_result":
 		if d.subagentAtWork(ev.CallID) {
 			interrupted, limited := hermesEnded(ev.Output)
@@ -191,7 +191,7 @@ func (d *hermesEvents) Line(line []byte) {
 		if !known {
 			d.seq++
 			seq = d.seq
-			d.transcript.call(seq, ev.Name, "")
+			d.transcript.call(seq, ev.Name, "", nil)
 		}
 		var said hermesAnswer
 		_ = json.Unmarshal([]byte(ev.Output), &said)

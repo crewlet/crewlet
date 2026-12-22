@@ -273,7 +273,7 @@ func (d *codexEvents) started(item *codexItem) {
 	}
 	d.seq++
 	d.calls.put(item.ID, d.seq)
-	d.transcript.call(d.seq, codexToolName(item), codexSubject(item))
+	d.transcript.call(d.seq, codexToolName(item), codexSubject(item), codexGiven(item))
 }
 
 // itemCompleted reads a finished item: an agent message's words, a tool's
@@ -301,7 +301,7 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 		if !known {
 			d.seq++
 			seq = d.seq
-			d.transcript.call(seq, codexToolName(item), codexSubject(item))
+			d.transcript.call(seq, codexToolName(item), codexSubject(item), codexGiven(item))
 		}
 		if why := codexItemFailure(item); why != "" {
 			d.transcript.failed(seq, why, activityline.Took{})
@@ -348,6 +348,16 @@ func codexSubject(item *codexItem) string {
 		return strings.Join(paths, " ")
 	}
 	return compactInput(item.Arguments)
+}
+
+// codexGiven is the whole of what a tool item was given: its command, or a
+// server's arguments; nothing for a patch, of which the stream names the paths
+// and not what it changed in them.
+func codexGiven(item *codexItem) []byte {
+	if item.Type == "command_execution" {
+		return []byte(item.Command)
+	}
+	return item.Arguments
 }
 
 // codexItemFailure is why a finished tool item failed, "" for one that did not.

@@ -2616,7 +2616,7 @@ func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	if subject == "" {
 		subject = compactInput(raw)
 	}
-	d.transcript.call(seq, name, subject)
+	d.transcript.call(seq, name, subject, raw)
 
 	state := ev.Part.State
 	var took activityline.Took

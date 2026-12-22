@@ -13,9 +13,11 @@
 // # What a step is
 //
 // ONE CALL, however often it was made: a tool and the whole of what it was
-// given, told apart by a digest of both. A call whose stream does not say what
-// it was given is a step of its own each time, since no two of them are known to
-// be the same. Steps of two jobs are never merged: each says what one run did.
+// given, which its one line here may not hold, told apart by a digest of both.
+// Two edits of a file are two calls, and the second is no sign that the first
+// worked. A call whose stream does not say what it was given is a step of its
+// own each time, since no two of them are known to be the same. Steps of two
+// jobs are never merged: each says what one run did.
 //
 // A step is TOLD where it failed, or where it was made [Repeated] times or
 // more. Of a failure, the first line and the last that says something: most are
@@ -31,8 +33,9 @@
 //
 // The executor's decoders ([Tally]), as each reads its harness's stream, so the
 // transcript's bound hides no step. Every text is redacted WHOLE before it is
-// cut or digested ([activityline.Redacted]), kept to one line and to its bound.
-// They are a tool's words, so anybody's: a reader hands them to a model fenced.
+// cut ([activityline.Redacted]), kept to one line and to its bound; the digest a
+// call is known by never leaves its tally. They are a tool's words, so anybody's:
+// a reader hands them to a model fenced.
 //
 // # Bounds
 //
@@ -157,6 +160,8 @@ type call struct {
 	id          identity
 	seq         int
 	tool, given string
+	// said is whether the stream said what it was given.
+	said bool
 }
 
 type told struct {
@@ -164,13 +169,15 @@ type told struct {
 	Step
 }
 
-// Call counts the call numbered seq, of tool with given. One told again before
-// its result is that call, now with what it was given: a harness may say so only
-// with the result.
-func (t *Tally) Call(seq int, tool string, given activityline.Redacted) {
-	c := call{id: identify(seq, tool, given), seq: seq, tool: toolName(tool), given: line(given.First(LineLimit))}
+// Call counts the call numbered seq, of tool with given, the words its step says,
+// and what, all that tells it from another call of its tool, none where the
+// stream does not say. One told again before its result is that call, now with
+// what it was given: a harness may say so only with the result.
+func (t *Tally) Call(seq int, tool string, given activityline.Redacted, what []byte) {
+	c := call{id: identify(seq, tool, what), seq: seq, tool: toolName(tool), given: line(given.First(LineLimit)),
+		said: len(what) > 0}
 	switch at := t.running(seq); {
-	case at >= 0 && t.open[at].given != "":
+	case at >= 0 && t.open[at].said:
 		return
 	case at >= 0:
 		t.open[at] = c
@@ -178,7 +185,7 @@ func (t *Tally) Call(seq int, tool string, given activityline.Redacted) {
 		t.open = append(t.open, c)
 	}
 	t.made = max(t.made, seq)
-	if given != "" {
+	if c.said {
 		t.count(c)
 	}
 }
@@ -312,12 +319,12 @@ func (t *Tally) makeRoom() {
 }
 
 // identify is what makes a call the same one again.
-func identify(seq int, tool string, given activityline.Redacted) identity {
+func identify(seq int, tool string, what []byte) identity {
 	h := sha256.New()
 	h.Write([]byte(tool))
 	h.Write([]byte{0})
-	h.Write([]byte(given))
-	if given == "" {
+	h.Write(what)
+	if len(what) == 0 {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(seq)))
 	}
 	return identity(h.Sum(nil)[:len(identity{})])
