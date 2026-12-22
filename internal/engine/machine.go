@@ -37,7 +37,11 @@ type machineMeter struct {
 // [coord.ReconcileInterval], the pace the fleet's state is read at: often
 // enough to see a run start and end, and a write of one small row each time.
 func (e *Engine) startMachineMeter(ctx context.Context) {
-	meter := machine.NewMeter(e.machineDirs, e.machineUses)
+	e.measureWith(ctx, machine.NewMeter(e.machineDirs, e.machineUses))
+}
+
+// measureWith is [Engine.startMachineMeter] with a meter of the caller's.
+func (e *Engine) measureWith(ctx context.Context, meter *machine.Meter) {
 	unread := ""
 	e.machine.loop = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
 		reading, moved, err := meter.Read(ctx)
