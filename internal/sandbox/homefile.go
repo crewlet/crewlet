@@ -604,6 +604,9 @@ func (h *HomeFiles) WriteStream(ctx context.Context, p string, content io.Reader
 	if !absent && !linkRefused(err) {
 		return h.stream(ctx, p, content)
 	}
+	if err == nil {
+		err = fmt.Errorf("sandbox: %s was not written: nothing is there yet", h.spell(rel))
+	}
 	target, err := h.resolve(ctx, p, rel, err, true)
 	switch {
 	case err != nil:
