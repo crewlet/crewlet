@@ -465,13 +465,12 @@ func (s *Service) Routes(mux authz.Mux) error {
 // the operator's to read, write or delete, and naming it is the first step to
 // each; an operator does need to see a rotation reach it, so `engine_keys`
 // says how many there are under each keyring key and nothing else.
-// `identity_values` is the same count for the identity estate's sealed values
-// (null where this surface was given no estate, which `crewlet run` never
-// does), `assistant_values` for the Dashboard Assistant's, which a rotation
-// waits out (null where none), `executor_values` for the seats' sealed
-// executor sessions, `waiting_memory_values` for the harness memory that waits
-// to be applied (a run's once under each key that seals part of it), and
-// `access_values` for the recorded SSH commands.
+// The same count, null where this surface was given none: `identity_values`
+// for the identity estate's sealed values, `assistant_values` for the Dashboard
+// Assistant's, `executor_values` for the seats' executor sessions,
+// `waiting_memory_values` for the harness memory that waits to be applied (a
+// run's once under each key sealing part of it), `access_values` for the
+// recorded SSH commands.
 func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	// ONE PASS OF THE BUCKET for the names and the engine's count: each
 	// carries every sealed value across the node's link.
