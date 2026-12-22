@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -42,7 +43,7 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 		return builtin.SeatMemoryRemoved{}, errors.New("this node has no estate router to write the executor log through")
 	}
 	return seatMemoryDelete{
-		writes: e.router.ExecutorWrites(), reads: e.router.ExecutorReads(), now: e.now,
+		writes: e.router.ExecutorWrites(), reads: e.router.ExecutorReads(), now: e.now, with: executor.MemoryGoesWith,
 		readers: func(ctx context.Context) string {
 			return e.executorRecordReaders(ctx, executordomain.HarnessRecordVersion,
 				"a seat's harness files are")
@@ -54,7 +55,7 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 // seatMemoryWrites is the executor log's two deletes: the estate router's.
 type seatMemoryWrites interface {
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-		handle, harness, path string) (executordomain.HarnessResult, error)
+		handle, harness, path, with string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
 }
@@ -71,6 +72,10 @@ type seatMemoryDelete struct {
 	writes seatMemoryWrites
 	reads  seatMemoryReads
 	now    func() time.Time
+
+	// with is the directory of a harness's memory whose files go with the file
+	// at path, "" for none ([executor.MemoryGoesWith]).
+	with func(harness, path string) string
 
 	// readers is why a seat's harness record may not be written yet, "" once
 	// every node the log counts reads it ([Engine.executorRecordReaders]).
@@ -98,13 +103,15 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 		OpID: executordomain.HarnessRemoveOpID(asked, ask, by, t.Handle, t.Harness, t.Path, t.Entry)}
 	var res executordomain.HarnessResult
 	var err error
+	with := ""
 	if t.Entry == "" {
-		res, err = d.writes.RemoveHarnessFile(ctx, call, t.Handle, t.Harness, t.Path)
+		with = d.with(t.Harness, t.Path)
+		res, err = d.writes.RemoveHarnessFile(ctx, call, t.Handle, t.Harness, t.Path, with)
 	} else {
 		res, err = d.writes.RemoveHarnessEntry(ctx, call, t.Handle, t.Harness, t.Path, t.Entry)
 	}
 	out := builtin.SeatMemoryRemoved{Outcome: res.Outcome, Position: res.Position, Recorded: res.Recorded,
-		RecordsKept: res.RecordsKept}
+		RecordsKept: res.RecordsKept, With: with}
 	if errors.Is(err, executordomain.ErrNotFound) {
 		return out, d.notHeld(ctx, t, err)
 	}

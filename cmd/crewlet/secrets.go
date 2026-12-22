@@ -334,6 +334,10 @@ type engineHeld struct {
 	// way; nil where the backend holds none.
 	Executor *executordomain.SealedCount
 
+	// Waiting is the harness memory that waits to be applied, waited out the
+	// same way; nil where the backend counts none.
+	Waiting *secretsapi.WaitingCount
+
 	// Access is the access log's sealed SSH commands, which a rekey moves;
 	// nil where the backend holds none.
 	Access *accessdomain.SealedCount
@@ -1064,8 +1068,9 @@ func rekeySecrets(ctx context.Context, sv *secretTarget, active string,
 // and so keeps the old key on the ring until it is gone: live invitations,
 // because only a re-issue could carry the address again and its own claim
 // refuses one while the invitation is open, the Dashboard Assistant's
-// conversations, which leave only with their retention, and the seats'
-// executor sessions, which leave with their rows.
+// conversations, which leave only with their retention, the seats' executor
+// sessions, which leave with their rows, and the harness memory that waits,
+// which leaves once a node applies it.
 func waitOut(stdout io.Writer, held engineHeld, active string) {
 	if held.Assistant != nil {
 		if n := held.Assistant.Outside(active); n > 0 {
@@ -1083,6 +1088,15 @@ func waitOut(stdout io.Writer, held engineHeld, active string) {
 				"its seat's budget releases it, or once it is untouched for "+
 				"turn_engine.conversation_session.retention_days); dropped sooner, "+
 				"each reads as no session and its next turn starts fresh\n", n)
+		}
+	}
+	if held.Waiting != nil {
+		if n := held.Waiting.Outside(active); n > 0 {
+			fmt.Fprintf(stdout, "the harness memory of %d jobs waits to be applied "+
+				"and is sealed under another key: keep that key on the ring until none "+
+				"waits (a node applies it within a quarter of an hour once one can); "+
+				"dropped sooner, that memory is lost after 29 days without the key, "+
+				"and what its seats learn meanwhile waits behind it\n", n)
 		}
 	}
 	if held.Identity == nil {

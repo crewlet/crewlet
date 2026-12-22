@@ -70,6 +70,14 @@ type Fetcher interface {
 	// path. An error is "not known": it closes the run and never claims the loop
 	// level.
 	Pending(ctx context.Context) (uint64, error)
+
+	// ResumeAt has the next Fetch begin with the first record after `after` and go on
+	// in the log's order, whatever was delivered before it; what was is not delivered
+	// again behind it. Free where nothing was fetched since the consumer was placed there.
+	//
+	// FOR A COMPACTED LOG, whose loop can't tell a record that arrives late from a copy
+	// of one it applied ([Runner.unwind]).
+	ResumeAt(ctx context.Context, after uint64) error
 }
 
 // CheckpointLog is the log read BY POSITION: its two ends and the record at one
@@ -1003,7 +1011,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
-	if recorded.at != at || consumed.IsZero() || !SameRecord(recorded.consumed, consumed) {
+	if !recorded.about(at, consumed) {
 		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
 	}
 	r.mu.Lock()
@@ -1085,10 +1093,20 @@ func compareCheckpoint(ctx context.Context, log CheckpointLog, at Position,
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's ends to verify the "+
 			"record at the checkpoint %s: %w", at.Stream, at, err)
 	}
+	return compareRecord(ctx, log, at, consumed, LogEnds{First: first, Last: last})
+}
+
+// compareRecord is [compareCheckpoint] over ends the caller already read.
+func compareRecord(ctx context.Context, log LogReader, at Position, consumed time.Time,
+	ends LogEnds) (checkpointCheck, time.Time, error) {
+
+	if at.Seq == 0 || consumed.IsZero() {
+		return checkpointSettled, time.Time{}, nil
+	}
 	switch {
-	case pastEnd(at.Seq, last):
+	case pastEnd(at.Seq, ends.Last):
 		return checkpointUnreached, time.Time{}, nil
-	case at.Seq < first:
+	case at.Seq < ends.First:
 		return checkpointSettled, time.Time{}, nil
 	}
 	_, _, held, ok, err := log.At(ctx, at.Seq)
@@ -1287,7 +1305,14 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, failures{} })
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = waits, "", failures{} })
+}
+
+// SnapshotKeptOut records that this node asked for no snapshot, since one replaces
+// every row and only an operator can give up kept ([RowsTheLogLost]).
+func (r *Runner) SnapshotKeptOut(kept []LostRows) {
+	said := LostRowsSaid(kept)
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = StopUndecided, said, failures{} })
 }
 
 // SnapshotUnasked records an ask that failed before anybody answered it, so it
@@ -1304,8 +1329,8 @@ func (r *Runner) SnapshotUnasked() {
 func (r *Runner) SnapshotFound() {
 	r.updatePassed(func(p *passedGeneration) {
 		p.unasked = failures{}
-		if p.waits == StopNoDonor {
-			p.waits = ""
+		if p.waits == StopNoDonor || p.waits == StopUndecided {
+			p.waits, p.kept = "", ""
 		}
 	})
 }
@@ -1639,12 +1664,22 @@ func (r *Runner) Run(ctx context.Context) error {
 		// checkpoint, and deduplicated against another history's records at the
 		// same sequences, mixing two histories undetectably.
 		if doubts := r.doubted(); doubts != trusted {
-			failed := r.unwind(ctx, beside, tail, &buffer)
-			tail, trusted = nil, doubts
+			failed, unplaced := r.unwind(ctx, beside, tail, &buffer)
+			tail = nil
 			if failed != nil {
 				if stopped := r.faulted(ctx, sideBeside, failed); stopped != nil {
 					return stopped
 				}
+			}
+			if unplaced != nil {
+				// NOT TRUSTED YET, so the next pass asks again before it fetches.
+				if stopped := r.faulted(ctx, sideFetch, unplaced); stopped != nil {
+					return stopped
+				}
+			} else {
+				trusted = doubts
+			}
+			if failed != nil || unplaced != nil {
 				pause = r.backOff(ctx, pause)
 				continue
 			}

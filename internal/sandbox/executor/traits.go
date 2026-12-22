@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -229,6 +230,30 @@ type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }
 
+// homeArtifactDirHolder is a harness whose directory in the home holds
+// directories a run may have filled and no record tells from a person's: the
+// clear removes each only where the one it stands in is known to lie in the
+// box's home ([clearHomeDirs]).
+type homeArtifactDirHolder interface {
+	homeArtifactDirs(p Paths) []string
+}
+
+// homeRefuser is a harness that does not run over every home: refuseHome is why
+// not over this box's, nil where it does, and writes nothing there. Asked before
+// anything of the harness's runs or writes in the home ([Runner.refuseHome]).
+type homeRefuser interface {
+	refuseHome(ctx context.Context, box sandbox.Sandbox, paths Paths) error
+}
+
+// refuseHome is why the runner's harness does not run over box's home, nil where
+// it does ([homeRefuser]).
+func (r *Runner) refuseHome(ctx context.Context, box sandbox.Sandbox) error {
+	if h, ok := r.harness.(homeRefuser); ok {
+		return h.refuseHome(ctx, box, PathsFor(box))
+	}
+	return nil
+}
+
 // boxPointHarness is a harness whose box says where it compacts, which only the
 // box can: its model's window and what a person set are the harness's to know.
 type boxPointHarness interface {
@@ -248,6 +273,10 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 		return sandbox.BoxPoint{Mark: sandbox.PointUnread,
 			Why: r.harness.Name() + " compacts at no point its box says"}, nil
 	}
+	// The question starts the harness, and a launch may ask it before [Runner.Start].
+	if err := r.refuseHome(ctx, box); err != nil {
+		return sandbox.BoxPoint{}, err
+	}
 	point, err := h.readBoxPoint(ctx, box, ask)
 	point.Charge = SessionTraits(r.harness.Name()).Charge
 	return point, err
@@ -255,14 +284,48 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 
 // sessionSearcher is a harness that searches the sessions its own store holds
 // beside the one it runs in, which its script takes [sandbox.RunRequest.Searched]
-// into. Optional: a harness that is none is handed none.
-type sessionSearcher interface{ searchesSessions() bool }
+// into: which of them a run searches, and whether it reads one a release writer
+// wrote. Optional: a harness that is none is handed none.
+type sessionSearcher interface {
+	carrier
+	sessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string, now time.Time) sandbox.SessionSearch
+	searchesWriter(writer string) bool
+}
 
-// SearchesSessions reports whether the runner's harness searches its store
-// ([sandbox.SessionSearcher]).
-func (r *Runner) SearchesSessions() bool {
+// SessionSearch is which sessions the runner's harness searches in a run
+// launched now ([sandbox.SessionSearcher]).
+func (r *Runner) SessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string,
+	now time.Time) (sandbox.SessionSearch, bool) {
 	s, ok := r.harness.(sessionSearcher)
-	return ok && s.searchesSessions()
+	if !ok {
+		return sandbox.SessionSearch{}, false
+	}
+	return s.sessionSearch(memory, env, continuing, now), true
+}
+
+// TakesSearched reports whether the runner's harness searches archive
+// ([sandbox.SessionSearcher]): its own, in the format it packs, of a writer it
+// reads.
+func (r *Runner) TakesSearched(archive sandbox.SessionArchive) bool {
+	s, ok := r.harness.(sessionSearcher)
+	return ok && archive.Harness == r.harness.Name() && archive.Format == s.ArchiveFormat() &&
+		s.searchesWriter(archive.Version)
+}
+
+// sessionLearner is a [sessionSearcher] with a use for each session once, which
+// its own memory records. Optional: any other is handed each at every launch.
+type sessionLearner interface {
+	learnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+		since time.Time) (map[string]time.Time, error)
+}
+
+// LearnedSessions implements [sandbox.SessionSearcher].
+func (r *Runner) LearnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+	since time.Time) (map[string]time.Time, error) {
+	if s, ok := r.harness.(sessionLearner); ok {
+		return s.learnedSessions(ctx, mem, room, since)
+	}
+	return nil, nil
 }
 
 var _ sandbox.SessionSearcher = (*Runner)(nil)

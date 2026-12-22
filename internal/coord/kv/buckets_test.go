@@ -33,6 +33,16 @@ func TestEveryBucketHasALifetimeClass(t *testing.T) {
 			"its own regexp rather than the estate")
 	}
 
+	// AND THE ONE BUCKET OPENED APART, which a company may not have
+	// ([pendingBucket]): OpenFleet names it and makes none.
+	if !strings.Contains(text, "harnessPending: &pendingBucket{") {
+		t.Fatal("OpenFleet no longer names the harness pending bucket apart from its table: count it where it went")
+	}
+	fields := []string{"harnessPending"}
+	for _, row := range rows {
+		fields = append(fields, regexp.MustCompile(`&store\.(\w+),`).FindStringSubmatch(row)[1])
+	}
+
 	// (2) THE RATIONALE names each bucket and why its retention is what it
 	// is. An entry missing means a bucket whose lifetime nobody decided.
 	rationale, ok := section(text, "// # Why ", "// Putting two of those in one bucket")
@@ -40,10 +50,9 @@ func TestEveryBucketHasALifetimeClass(t *testing.T) {
 		t.Fatal("the bucket rationale block is gone: it is what makes each " +
 			"retention a decision rather than a default")
 	}
-	for _, row := range rows {
-		field := regexp.MustCompile(`&store\.(\w+),`).FindStringSubmatch(row)[1]
+	for _, field := range fields {
 		if !strings.Contains(rationale, field) {
-			t.Errorf("bucket %q has a row in the open table and no entry in the "+
+			t.Errorf("bucket %q is opened and has no entry in the "+
 				"rationale: every bucket's retention is a decision, and one "+
 				"with no entry is one nobody made", field)
 		}
@@ -74,13 +83,13 @@ func TestEveryBucketHasALifetimeClass(t *testing.T) {
 		if !known {
 			continue
 		}
-		if n != len(rows) {
-			t.Errorf("a comment says %q while the open table has %d rows: "+
+		if n != len(fields) {
+			t.Errorf("a comment says %q while the store opens %d buckets: "+
 				"a reader learning this estate from the doc learns a number "+
-				"the code disagrees with", strings.TrimSpace(m), len(rows))
+				"the code disagrees with", strings.TrimSpace(m), len(fields))
 		}
 	}
-	t.Logf("%d buckets, each with a rationale entry", len(rows))
+	t.Logf("%d buckets, each with a rationale entry", len(fields))
 }
 
 // section returns the text between the first start and the following end.

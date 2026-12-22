@@ -1,5 +1,5 @@
 /**
- * The page runtime end to end: the committed `runtime.js` a page runs,
+ * The page runtime end to end: the built `runtime.js` a page runs,
  * talking over a real port to the real page host and datastore, over an
  * engine held in memory. What a page is promised in
  * `docs/reference/artifact-runtime.md` is held here on the bytes the

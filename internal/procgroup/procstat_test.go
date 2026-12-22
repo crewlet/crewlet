@@ -30,6 +30,9 @@ func TestAStatLineIsReadFromItsLastParenthesis(t *testing.T) {
 	if proc.Zombie {
 		t.Fatal("a sleeping process read as a zombie")
 	}
+	if proc.Program != "my) worker (x)" {
+		t.Fatalf("Program = %q, want the whole name between the outer parentheses", proc.Program)
+	}
 }
 
 func TestAZombieOrReleasedStateReadsAsZombie(t *testing.T) {

@@ -73,7 +73,7 @@ func hermesResumeLoads(t *testing.T, dump string) ([]hermesLine, []int64) {
 		switch {
 		case rows[i].T == "messages" && r["active"] == 0.0 && r["id"].(float64) < newest[r["session_id"]]:
 			cut = append(cut, int64(r["id"].(float64)))
-		case rows[i].T == "state_meta" && settled[r["key"]]:
+		case rows[i].T == "state_meta" && settled[r["name"]]:
 			want = append(want, hermesSlim(t, l))
 		default:
 			want = append(want, hermesLine{line: l})
@@ -322,7 +322,7 @@ func hermesAdmissionEdit(t *testing.T, dump string, edit func(n int, table strin
 		}
 		for n, id := range ids {
 			if row.T == "session_admissions" && row.R["admission_id"] == id ||
-				row.T == "state_meta" && row.R["key"] == "gateway.admission.result.v1."+id {
+				row.T == "state_meta" && row.R["name"] == "gateway.admission.result.v1."+id {
 				edit(n, row.T, row.R)
 			}
 		}
@@ -399,7 +399,7 @@ func TestAHermesTrimSlimsOnlySettledResultsItReads(t *testing.T) {
 		for _, l := range hermesLinesOf(dump) {
 			var row hermesRow
 			if json.Unmarshal([]byte(l), &row) == nil && row.T == "state_meta" {
-				key, _ := row.R["key"].(string)
+				key, _ := row.R["name"].(string)
 				out[strings.TrimPrefix(key, "gateway.admission.result.v1.")] = l
 			}
 		}
@@ -490,11 +490,7 @@ func hermesTitleOf(t *testing.T, dump []byte) string {
 func hermesTrimBox(t *testing.T, dump []byte) (Paths, string) {
 	t.Helper()
 	p := Paths{Home: t.TempDir()}
-	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, p)
 	src := filepath.Join(t.TempDir(), hermesArchiveMember)
 	for path, body := range map[string][]byte{p.HermesCarry(): hermesCarryScript, src: dump} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
@@ -687,9 +683,8 @@ func TestEveryHermesPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewHermes().PackSave(t.Context(), box, "node:1", hermesFixtureTitle); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.ReplaceAll(trimRelVar+"="+shellword.Quote(hermesFloor())+"\n", "'", `'\''`)
-	if execs := box.Execs(); len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, want) {
-		t.Errorf("a save names no release off its record to trim by: %+v", execs)
+	if script, want := packedBy(t, box), trimRelVar+"="+shellword.Quote(hermesFloor())+"\n"; !strings.Contains(script, want) {
+		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }
 

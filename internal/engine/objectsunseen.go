@@ -99,7 +99,8 @@ func foreignLogs(rows []coord.NodePositions, counted map[string]bool, known []st
 // countedOn is every node the fleet counts on at least one log this build
 // registers, from the register's rows and the live data nodes given: each log's
 // [statelog.CountedSet], less the nodes this node's copy of the estate has
-// evicted on that log, past the window on the log's clock as clockOf reads it.
+// evicted on that log, past the window on the log's clock as clockOf reads it, and on
+// a log that carries no evictions, less those evicted on every log that does.
 // ONE READING for [Engine.counted] and [Engine.unseen], so the snapshot loop
 // and the collector never disagree about who the fleet is.
 //
@@ -113,13 +114,26 @@ func (e *Engine) countedOn(ctx context.Context, rows []coord.NodePositions,
 		db = e.backends.Store
 	}
 	counted := map[string]bool{}
+	var logs []statelog.LogEvictions
+	var none []statelog.Domain
 	for _, domain := range registeredDomains() {
-		tombs, _ := logTombstones(ctx, db, domain, 0)
-		var clock coord.LogReading
-		if len(tombs) > 0 {
-			clock = clockOf(ctx, domain.Name())
+		if !domain.ClaimsIdentity() {
+			none = append(none, domain)
+			continue
 		}
-		for _, n := range statelog.CountedSet(clock, reportedPositions(rows, domain.Name()), live, tombs) {
+		on := statelog.LogEvictions{}
+		on.Tombstones, on.Read = logTombstones(ctx, db, domain, 0)
+		if len(on.Tombstones) > 0 {
+			on.Clock = clockOf(ctx, domain.Name())
+		}
+		logs = append(logs, on)
+		for _, n := range statelog.CountedSet(on.Clock, reportedPositions(rows, domain.Name()), live, on.Tombstones) {
+			counted[n.NodeID] = true
+		}
+	}
+	gone := statelog.EvictedFromAll(logs)
+	for _, domain := range none {
+		for _, n := range statelog.CountedLess(reportedPositions(rows, domain.Name()), live, gone) {
 			counted[n.NodeID] = true
 		}
 	}

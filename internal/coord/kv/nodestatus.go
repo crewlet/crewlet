@@ -35,7 +35,7 @@ func (f *FleetStore) PutNodeStatusRow(ctx context.Context, row coord.NodeStatusR
 		return err
 	}
 	if b, ok := f.nodeStatus.(settledBucket); ok {
-		if err := b.carriedBack(row.Key.Key(), row.Value); err != nil {
+		if err := b.carriedBack(row.Key.Key(), len(row.Value)); err != nil {
 			return err
 		}
 	}

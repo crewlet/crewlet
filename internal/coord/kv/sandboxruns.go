@@ -128,11 +128,27 @@ const (
 // are one width whatever they hold, and an epoch's widest is math.MinInt64.
 var widestStanding = coord.StandingOf(uuid.Max, "", math.MinInt64)
 
-// standingHeader is the header stating s, and none for nil.
-func standingHeader(s *coord.RunStanding) nats.Header {
-	if s == nil {
+// standingStated is a run's standing beside its record ([stated]), whose
+// widest [kvHeaderBytes] counts on every write.
+type standingStated coord.RunStanding
+
+func (s standingStated) header() nats.Header {
+	standing := coord.RunStanding(s)
+	return standingHeader(&standing)
+}
+
+func (standingStated) counted() int { return 0 }
+
+// stating is what a write stating standing states, nothing for nil.
+func stating(standing *coord.RunStanding) stated {
+	if standing == nil {
 		return nil
 	}
+	return standingStated(*standing)
+}
+
+// standingHeader is the header stating s.
+func standingHeader(s *coord.RunStanding) nats.Header {
 	return nats.Header{
 		runSeatHeader:   {s.Seat.String()},
 		runHandleHeader: {hex.EncodeToString(s.Handle[:])},
@@ -190,7 +206,7 @@ func (f *FleetStore) CreateSandboxRun(ctx context.Context, turnID string, value 
 	if turnID == "" {
 		return false, errors.New("coord/kv: a sandbox run needs a turn id")
 	}
-	_, err := createKey(ctx, f.js, f.runs, encodeKey(turnID), value, standing)
+	_, err := createKey(ctx, f.js, f.runs, encodeKey(turnID), value, stating(standing))
 	switch {
 	case err == nil:
 		return true, nil
@@ -295,7 +311,7 @@ func (f *FleetStore) updateRun(ctx context.Context, key string, value []byte, re
 		return 0, fmt.Errorf("coord/kv: %s is not a bucket settled where it was opened, so "+
 			"nothing writes a run's standing with its record", f.runs.Bucket())
 	}
-	return h.update(ctx, key, value, revision, standing)
+	return h.update(ctx, key, value, revision, stating(standing))
 }
 
 // ValueCrossing is how long a write of a run's largest value takes to cross

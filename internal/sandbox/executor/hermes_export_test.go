@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,9 @@ import (
 // HermesArchiveFormat is the layout a Hermes run packs its session in.
 const HermesArchiveFormat = hermesArchiveFormat
 
+// HermesFixtureTitle is the title of the captured fixtures' session.
+const HermesFixtureTitle = hermesFixtureTitle
+
 // HermesStandIn is a new directory holding a stand-in of Hermes 0.23.3's
 // launcher and of the modules the run's carry script reads, the box's managed
 // scope at system ([hermesLauncherStandIn]).
@@ -24,6 +29,75 @@ func HermesStandIn(t *testing.T, system string) string {
 	bin := t.TempDir()
 	hermesLauncherIn(t, bin, system)
 	return bin
+}
+
+// HermesHomeInBox makes a Hermes home in the box at p as a run's script leaves
+// it: `.hermes` in the home, the run's own path a link to it ([hermesOwnHome]),
+// which a box's later launch finds there.
+func HermesHomeInBox(t *testing.T, p Paths) {
+	t.Helper()
+	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(p.HermesHome(), p.HermesRunHome()); err != nil && !errors.Is(err, fs.ErrExist) {
+		t.Fatal(err)
+	}
+}
+
+// HermesModules is where each release that moved them keeps the modules a run
+// reads, by where the stand-in of 0.23.3's has them (read in 0.23.4, 0.23.6 and
+// 1.0.8, each function's own code the same).
+var HermesModules = map[string]map[string]string{
+	"0.23.6": {"tools/budget_config.py": "tools/results.py", "tools/mcp_tool_config.py": "tools/mcp/config.py"},
+	"1.0.0":  {"tools/budget_config.py": "tools/results.py", "tools/mcp_tool_config.py": "tools/mcp/transport.py"},
+}
+
+// HermesAt moves the modules of the stand-in in bin to where release keeps them
+// ([HermesModules]). 0.23.6 has 1.0.0's module of the servers' code too, without
+// that code.
+func HermesAt(t *testing.T, bin, release string) {
+	t.Helper()
+	modules, ok := HermesModules[release]
+	if !ok {
+		t.Fatalf("no layout of Hermes %s", release)
+	}
+	for from, to := range modules {
+		to = filepath.Join(bin, "py", to)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(bin, "py", from), to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if release == "0.23.6" {
+		HermesModule(t, bin, "tools/mcp/transport.py", "from tools.mcp import config as _config\n")
+	}
+}
+
+// HermesModule writes src as module of the stand-in in bin.
+func HermesModule(t *testing.T, bin, module, src string) {
+	t.Helper()
+	path := filepath.Join(bin, "py", module)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// HermesRenamed renames name in module of the stand-in in bin, its own uses with
+// it, as a release that renamed it would.
+func HermesRenamed(t *testing.T, bin, module, name string) {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join(bin, "py", module))
+	if err != nil || !bytes.Contains(src, []byte("def "+name+"(")) {
+		t.Fatalf("%s defines no %s (%v)", module, name, err)
+	}
+	HermesModule(t, bin, module, strings.ReplaceAll(string(src), name, "renamed_"+name))
 }
 
 // hermesFixture is one of the captures measured on Hermes Agent release.

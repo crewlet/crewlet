@@ -1796,7 +1796,6 @@ describe("a seat's model pickers offer the fleets, then the models", () => {
     key,
     name,
     is_default,
-    class: members.length ? "Claude Opus" : "",
     harness: members.length ? "claude-code" : "",
     strategy: "balanced",
     threshold_points: 5,

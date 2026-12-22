@@ -166,6 +166,12 @@ const (
 	ObjectsBucketBytes    = "crewlet.objects.bucket.bytes"
 	ObjectsBucketMaxBytes = "crewlet.objects.bucket.max_bytes"
 
+	// The harness memory that waits to be applied, recorded by internal/engine.
+	HarnessMemoryWaiting         = "crewlet.harness_memory.waiting"
+	HarnessMemoryWaitingBytes    = "crewlet.harness_memory.waiting.bytes"
+	HarnessMemoryWaitingMaxBytes = "crewlet.harness_memory.waiting.max_bytes"
+	HarnessMemoryWaitingAge      = "crewlet.harness_memory.waiting.age"
+
 	// Uploads and publishes, recorded by internal/artifactupload.
 	ArtifactsUploadBytes         = "crewlet.artifacts.upload.bytes"
 	ArtifactsUploadReservedBytes = "crewlet.artifacts.upload.reserved_bytes"

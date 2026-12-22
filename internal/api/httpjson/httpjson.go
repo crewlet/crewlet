@@ -759,6 +759,10 @@ const (
 	// destination is the problem (the detail names it), else 500 with the reason in
 	// the log alone.
 	CodeBackupFailed Code = "backup_failed"
+	// CodeBackupNoRoom is a backup a disk had no room for: refused before it
+	// began, or stopped part-way with what it wrote removed. 507, naming how
+	// much was free and, where it is known, how much the backup needs.
+	CodeBackupNoRoom Code = "backup_no_room"
 	// CodeObjectsUnreachable is a backup whose copy named objects the object store
 	// did not answer for. 503 with a Retry-After: it clears when the store answers.
 	// The objects are the log's, never the body's.
@@ -1066,6 +1070,11 @@ const (
 	// itself (a doc, a native sheet), which runs no author code and is never opened
 	// on the artifact origin. 409.
 	CodeArtifactNotFramed Code = "artifact_not_framed"
+	// CodeArtifactRuntimeMissing is a page published or opened on an engine whose
+	// binary does not hold the page's runtime: it was built without one, or is older
+	// than the engine that published the page. 409: the detail says which, and what
+	// an operator does.
+	CodeArtifactRuntimeMissing Code = "artifact_runtime_missing"
 
 	// CodeFolderNotFound is a folder a write names (a parent, a destination) that
 	// does not exist, was removed, or the caller cannot see: one answer for all
@@ -1430,6 +1439,9 @@ var codes = map[Code]string{
 		"so nothing in that directory counts as a backup. If the detail names " +
 		"the destination, choose another; otherwise the reason is in this " +
 		"node's log.",
+	CodeBackupNoRoom: "A disk has no room for this backup, so nothing of it " +
+		"was kept. The hint says which disk and how much it needs; make room " +
+		"there, then take the backup again.",
 	CodeObjectsUnreachable: "The backup did not finish because the object " +
 		"store did not answer for some of the company's files, so nothing in " +
 		"that directory counts as a backup. The hint says where to look; take " +
@@ -1705,6 +1717,8 @@ var codes = map[Code]string{
 		"`api.artifacts.external_url`.",
 	CodeArtifactNotFramed: "This artifact is shown here directly rather than " +
 		"opened as a page.",
+	CodeArtifactRuntimeMissing: "This engine doesn't have what this page runs " +
+		"on. The detail says why, and what an operator does about it.",
 	CodeFolderNotFound: "There is no such folder, or it is not one you can see.",
 	CodeFolderNameTaken: "A folder there already has that name. Choose another " +
 		"name, or rename the one the detail names.",

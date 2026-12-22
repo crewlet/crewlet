@@ -337,6 +337,24 @@ refuses it past the bound. Its widest, every set at its cap, every position at
 watch every node serving sockets keeps waits its raw crossing, 9.3 s at the
 floor. No boot, probe or tick reads the bucket, so no boot window moves.
 
+**The harness pending bucket declares its class**, a capture of a seat's
+harness memory that waits for a node able to apply it. A drain a launch waits
+on reads it whole before it applies it, so it is deciding:
+
+| Class | Bound | Reads |
+|---|---|---|
+| a waiting capture, `harness_pending.<handle>.<harness>.<taken at>.<op id>` | `coord.MaxHarnessPendingBytes`, 5 MiB | deciding (205 s) |
+
+Its writer states its head (the run, the changes it counts, each database's
+change, every object the record names) as one header,
+`Crewlet-Harness-Pending`, in the same conditional message as the body, and a listing reads heads alone, as the
+runs' standing is read. Unlike a standing a head has no one width, so the bound
+counts it beside the body rather than in the header a write carries at most,
+and it is held to 48 KiB, under the 64 KiB the broker keeps of a message's
+headers. One missing or unreadable fails the listing: the object collector
+keeps what heads name, and would delete what an unread one does. Nothing
+at boot reads the bucket, so no boot window moves.
+
 **The secrets bucket declares its class**, a credential's record, one key
 per name. Its reads decide writes a caller waits on (a put keeping a
 write-only mark, a create's lost round, a rekey's re-read, a grant's

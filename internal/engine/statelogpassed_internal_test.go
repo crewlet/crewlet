@@ -105,9 +105,9 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 			"fleet's %d — every donor refuses an artefact from another generation",
 			got, own.Generation+1)
 	}
-	if got := want.Generations[vectorsName]; got != s.Domain(vectorsName).runner.Committed().Generation {
-		t.Fatalf("the join would ask for the vectors at generation %d, want this "+
-			"node's own — a peer ahead there is not a history this node lost", got)
+	if got, asked := want.Generations[vectorsName]; asked {
+		t.Fatalf("the join would ask for the vectors at generation %d, want none named: each "+
+			"node re-anchors its own copy, so a donor at another generation holds the same history", got)
 	}
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
@@ -152,7 +152,7 @@ func TestANodeLeftOnARebuiltLogAdoptsTheReanchoredGeneration(t *testing.T) {
 	// NOTHING BUT THIS CASE APPENDS to the tracker's log from here: a pin of
 	// the collector's landing on the rebuilt log ahead of the peer's record
 	// would be the record the donor's checkpoint sits on.
-	quietTheCollector(t, e)
+	quietTheCollector(e)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
@@ -253,7 +253,7 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	// NOTHING BUT THIS CASE APPENDS to the tracker's log from here, because
 	// the case is a log whose end is the copy's checkpoint with the peer's
 	// generation record right after it.
-	quietTheCollector(t, e)
+	quietTheCollector(e)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x")
@@ -399,8 +399,8 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
 	// the alarm would clear at one ask and fire again at the next.
-	s.snapshotAsked(joinUnable)
-	s.snapshotAsked(joinDonorUnready)
+	s.snapshotAsked(joinUnable, nil)
+	s.snapshotAsked(joinDonorUnready, nil)
 	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
 	}

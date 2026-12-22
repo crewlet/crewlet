@@ -121,16 +121,17 @@ is set, the engine looks nowhere else). It takes only that release's helpers, so
 a binary installed at a commit (`@main`, `@<sha>`) launches no executor: build
 from source or run the image.
 
-The dashboard is part of the binary, but not of every build:
+The dashboard, and the page runtime an [artifact](../reference/artifact-runtime.md) page runs on, are part of the binary, but not of every build:
 
-| Build | Serves the dashboard |
+| Build | Holds both |
 |---|---|
 | `go install …@latest` or `@vX.Y.Z`, a release archive, the image of a release or of `main` | yes |
 | `make crewlet` in a checkout | yes; it builds the dashboard first, with Node.js and npm |
 | `go install …@main` or `@<sha>`, `go build` in a checkout | no, unless `make dashboard` ran in that checkout |
 
-A binary without it serves, at the dashboard's address, a page saying how to get
-one that has it. Its API and everything else work the same.
+A binary without them serves, at the dashboard's address, a page saying how to
+get one that has them, and refuses to publish or open an artifact page or design,
+saying the same. Its API and everything else work the same.
 
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless
