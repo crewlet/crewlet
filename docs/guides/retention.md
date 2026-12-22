@@ -664,7 +664,7 @@ It is also a term of every data node's **startup probe** in a fleet of more than
 
 ## Eviction
 
-An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not.
+An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not. The [Advisor](advisor.md) lists one gone for an hour or more (`fleet.node_gone`).
 
 ```
 crewlet retention evict node-4 -confirm node-4

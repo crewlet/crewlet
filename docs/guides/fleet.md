@@ -678,12 +678,20 @@ need and nothing more.
 
 ### Removing a data node for good
 
-There is nothing to drain for the files. On `nats` the node is a broker member:
-stop it, then remove it from the broker's membership as
-[A member that is gone for good](#a-member-that-is-gone-for-good) describes, and
-the broker re-places its copies of every stream (the files' included) on the
-remaining members, where there are enough. On `s3` it held no object. See
-[Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+There is nothing to drain for the files. Stop the node, then end both things
+that go on counting it:
+
+1. **The broker's membership**, where the node is a member: remove it as
+   [A member that is gone for good](#a-member-that-is-gone-for-good) describes,
+   and the broker re-places its copies of every stream (the files' included, on
+   `nats`) on the remaining members, where there are enough. On `s3` it held no
+   object. See
+   [Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+2. **The state logs**, which keep every change it has not applied until it is
+   [evicted](retention.md#eviction).
+
+The [Advisor](advisor.md) lists a node gone for an hour or more with either left
+to do.
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
