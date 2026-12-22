@@ -69,9 +69,11 @@ func TestPlainRefusesWhatTheSiteRefuses(t *testing.T) {
 	const row = "| a | b |\n|---|---|\n"
 	for _, tc := range []struct{ name, text, says string }{
 		{"nothing", " \n", "empty"},
+		{"a byte order mark", "\ufeff\n", "empty"},
 		{"too much", strings.Repeat("a", maxPageBytes+1), "over"},
 		{"not UTF-8", "a\xffb", "UTF-8"},
 		{"a carriage return", "a\r\nb", "control character"},
+		{"a byte order mark before text", "\ufeff\n[b]: data:c\n", "control character"},
 		{"a tag", row + "| x | <name> |\n", "line 3 holds raw HTML"},
 		{"a tag with attributes", "See <a node> here.", "raw HTML"},
 		{"a closing tag", "a </b> c", "raw HTML"},
@@ -86,6 +88,7 @@ func TestPlainRefusesWhatTheSiteRefuses(t *testing.T) {
 		{"a container directive", "a\n:::note\nb\n:::\n", `the directive ":::note"`},
 		{"a leaf directive", "::name\n", `the directive "::name"`},
 		{"a directive in a list", "- ::name\n", "directive"},
+		{"a directive over an underline", "::name\n---\n", "directive"},
 		{"a directive under a table", row + "| x | y |\n::name\n", `line 4 is the directive "::name"`},
 		{"a diagram", "```mermaid\ngraph\n```\n", "mermaid"},
 		{"another language", "~~~go\nx\n~~~\n", "go"},
@@ -97,6 +100,8 @@ func TestPlainRefusesWhatTheSiteRefuses(t *testing.T) {
 		{"a scheme nothing links to", "a\n\n[b]: data:b\n", "links to"},
 		{"a link to another host", "[a](//example.com)", "links to"},
 		{"a link a browser reads as one", `[a](\\\\example.com)`, "links to"},
+		{"a footnote", "a[^1]\n\n[^1]: <b>\n", "footnote"},
+		{"a footnote of words", "a[^1]\n\n[^1]: two <b> words\n", "footnote"},
 		{"a cell too many", row + "| x | y | <z> |\n", "more cells"},
 	} {
 		if err := plain(tc.text); err == nil || !strings.Contains(err.Error(), tc.says) {
@@ -120,7 +125,7 @@ func TestPlainRefusesWhatTheSiteRefuses(t *testing.T) {
 // under the rules the package doc states, or nil.
 func plain(generated string) error {
 	switch {
-	case strings.TrimSpace(generated) == "":
+	case blank(generated):
 		return errors.New("it is empty")
 	case len(generated) > maxPageBytes:
 		return fmt.Errorf("it is %d bytes, over the %d the site takes", len(generated), maxPageBytes)
@@ -128,9 +133,10 @@ func plain(generated string) error {
 		return errors.New("it is not UTF-8")
 	}
 	if at := strings.IndexFunc(generated, func(r rune) bool {
-		return r != '\t' && r != '\n' && (r < ' ' || r == 0x7f)
+		return r != '\t' && r != '\n' && (r < ' ' || r == 0x7f || r == '\ufeff')
 	}); at >= 0 {
-		return fmt.Errorf("line %d holds the control character %q", lineAt(generated, at), generated[at])
+		r, _ := utf8.DecodeRuneInString(generated[at:])
+		return fmt.Errorf("line %d holds the control character %q", lineAt(generated, at), r)
 	}
 	fence := ""
 	for line := range strings.SplitSeq(generated, "\n") {
@@ -169,11 +175,17 @@ func refused(node ast.Node, source []byte) string {
 	case *ast.Link:
 		return refusedTarget(node.Destination)
 	case *ast.LinkReferenceDefinition:
+		if strings.HasPrefix(string(node.Label), "^") {
+			return "defines a footnote, which this check reads as a link"
+		}
 		return refusedTarget(node.Destination)
-	case *ast.Paragraph, *ast.TextBlock:
+	case *ast.Paragraph, *ast.TextBlock, *ast.Heading: // a heading by its underline
 		for _, line := range node.Lines().Sliced(0, node.Lines().Len()) {
-			if said := string(line.Value(source)); opensDirective(said) {
-				return fmt.Sprintf("starts a paragraph holding the directive %q", strings.TrimSpace(said))
+			switch said := string(line.Value(source)); {
+			case opensDirective(said):
+				return fmt.Sprintf("holds the directive %q", strings.TrimSpace(said))
+			case opensFootnote(said):
+				return "defines a footnote, which this check reads as prose"
 			}
 		}
 	case *extast.TableRow:

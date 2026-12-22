@@ -34,8 +34,10 @@
 // character but tab and newline, raw HTML (a literal `<name>` goes in
 // backticks), an image, a line opening a directive (`::name`), a code fence left
 // open or naming a language but `text`, and a link that is not relative, http,
-// https or mailto. This package's suite holds every page to that: an entry that
-// breaks it is reworded in its catalogue.
+// https or mailto. This package's suite holds every page to that, and refuses two
+// things its parser reads otherwise than the site's: a footnote's definition and a
+// table row wider than its header. An entry that breaks a rule is reworded in its
+// catalogue.
 //
 // The site runs the command with no network, a read-only root and an
 // unprivileged user, so a page is rendered from the build alone: no store, no
@@ -46,9 +48,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -124,12 +128,12 @@ func Find(body string) (Placed, bool, error) {
 		case ok:
 			return Placed{}, false, fmt.Errorf("line %d is a second reference marker, after "+
 				"line %d's: a page holds one", i+1, found.Start+1)
-		case i > 0 && strings.TrimSpace(lines[i-1]) != "":
+		case i > 0 && !blank(lines[i-1]):
 			return Placed{}, false, fmt.Errorf("line %d's reference marker does not start its "+
 				"paragraph: put a blank line above it", i+1)
 		}
 		end := i + 1
-		for end < len(lines) && strings.TrimSpace(lines[end]) != "" {
+		for end < len(lines) && !blank(lines[end]) {
 			end++
 		}
 		if at := blockAfter(lines[i+1 : end]); at >= 0 {
@@ -170,23 +174,30 @@ func markerPage(line string) (string, bool) {
 // marker's words, in any case and spacing. Only a line that opens with the
 // comment: prose may quote a marker.
 func resemblesMarker(line string) bool {
-	comment, ok := strings.CutPrefix(strings.TrimSpace(line), "<!--")
+	comment, ok := strings.CutPrefix(strings.TrimFunc(line, isSpace), "<!--")
 	if !ok {
 		return false
 	}
-	words := strings.Fields(strings.ToLower(comment))
+	words := strings.FieldsFunc(strings.ToLower(comment), isSpace)
 	return len(words) > 1 && words[0] == "crewlet" && strings.HasPrefix(words[1], "reference")
 }
 
+// blank reports whether line holds nothing but space.
+func blank(line string) bool { return strings.TrimFunc(line, isSpace) == "" }
+
+// isSpace is what the site's build counts as space, JavaScript's: a byte order
+// mark is, and U+0085 is not, where [unicode.IsSpace] says the reverse of each.
+func isSpace(r rune) bool { return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r) }
+
 // fenceAfter is the run of backticks or tildes that opened the code fence still
 // open after line, or "": open is the one open before it. A closing fence is the
-// opening one's character, at least as long, with nothing after it, and a
-// backtick fence's info string holds no backtick.
+// opening one's character, at least as long, with nothing after it but spaces or
+// tabs (and a CRLF file's carriage return), and a backtick fence's info string holds no backtick.
 func fenceAfter(open, line string) string {
 	run, info := fenceRun(line)
 	switch {
 	case open != "":
-		if run != "" && run[0] == open[0] && len(run) >= len(open) && strings.TrimSpace(info) == "" {
+		if run != "" && run[0] == open[0] && len(run) >= len(open) && strings.Trim(info, " \t\r") == "" {
 			return ""
 		}
 		return open
@@ -221,7 +232,9 @@ var markdown = sync.OnceValue(func() parser.Parser {
 // blockAfter is the first of lines, a marker's paragraph without the marker,
 // that starts a block of its own, or -1 where they are one paragraph.
 func blockAfter(lines []string) int {
-	if i := slices.IndexFunc(lines, opensDirective); i >= 0 {
+	if i := slices.IndexFunc(lines, func(line string) bool {
+		return opensDirective(line) || opensFootnote(line)
+	}); i >= 0 {
 		return i
 	}
 	page := markdown().Parse(text.NewReader([]byte(strings.Join(lines, "\n"))))
@@ -242,3 +255,9 @@ func blockAfter(lines []string) int {
 func opensDirective(line string) bool {
 	return strings.HasPrefix(strings.TrimLeft(line, " \t"), "::")
 }
+
+var footnoteRE = regexp.MustCompile(`^ {0,3}\[\^[^\]\s]+\]:`)
+
+// opensFootnote reports whether line opens a footnote's definition, `[^1]: …`,
+// which the site's parser knows and [markdown]'s does not.
+func opensFootnote(line string) bool { return footnoteRE.MatchString(line) }
