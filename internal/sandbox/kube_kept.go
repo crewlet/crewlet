@@ -1089,7 +1089,7 @@ for f; do
   printf "%s\n" "$n" | grep -qE -f "$P"
   case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
   [ -L "$f" ] || continue
-  l=$(ls -ld "$f" 2> /dev/null) || fail "a link in $d could not be read"
+  l=$(readlink "$f" 2> /dev/null) || fail "a link in $d could not be read"
   printf "%s\n" "$l" | grep -qE -f "$P"
   case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac
 done' sh "$P" "$H"`) + " || exit 1\n")

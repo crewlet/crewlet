@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox/homecache"
@@ -18,18 +19,18 @@ import (
 // A KEPT HOME LOSES THE SAME FILES WHEREVER ITS BOX RAN: the host's scan
 // ([homecache.Scrub]) and the pod's ([kubeKeepScan], with each kind of tool a box
 // has) each remove every file holding a value as any JSON encoder writes it, in a
-// text or after a NUL byte, one naming it, and one holding an indented key, and
-// leave a value cut short and another key's file.
+// text or after a NUL byte, every link leading to one, one naming it, and one
+// holding an indented key, and leave a value cut short and another key's file.
 //
 // Mutations, each red: look for the values as they are in either scan; for a key's
-// armour; look first without the NULs' ends.
+// armour; look first without the NULs' ends; read a link by ls.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
 	values := []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`, `ends-in-one\`,
 		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[anchor].b*c$(d)|{2}?", "not\xffutf8\xfe8"}
 	secrets := append(slices.Clone(values), begin+"headline0000\nkeyline00001\nkeyline2==\n"+end)
-	files := map[string]string{}
+	files, links := map[string]string{}, map[string]string{}
 	var want []string
 	for i, value := range values {
 		for text := range redacttest.Spellings(value) {
@@ -39,6 +40,10 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 		files[fmt.Sprintf("after-nul-%d", i)] = "SQLite format 3\x00\x01row" + value + "\x00tail"
 		want = append(want, fmt.Sprintf("after-nul-%d", i))
 		files[fmt.Sprintf("clean-%d", i)] = value[:len(value)-1] + "\n"
+		if utf8.ValidString(value) { // not every file system takes another
+			links[fmt.Sprintf("link-%d", i)] = "to/" + value
+			want = append(want, fmt.Sprintf("link-%d", i))
+		}
 	}
 	files["deploy.yaml"] = "key: |\n  headline0000\n  keyline00001\n  keyline2==\n"
 	files["plain-value-0123"] = "x"
@@ -46,6 +51,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	files["clean-key"] = begin + "anotherline0\nanotherline1\n" + end
 	files["clean-nul"] = "\x00plain-value-012\x003\x00\x00"
 	files["clean-words"] = "the box runs a tool\n"
+	links["clean-link"] = "to/plain-value-012"
 	home := func(t *testing.T) string {
 		t.Helper()
 		dir := filepath.Join(t.TempDir(), "home")
@@ -57,13 +63,18 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		for name, to := range links {
+			if err := os.Symlink(to, filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return dir
 	}
 	held := func(t *testing.T, removed []string) {
 		t.Helper()
 		for _, name := range slices.Concat(want, removed) {
 			if in, out := slices.Contains(want, name), slices.Contains(removed, name); in != out {
-				t.Errorf("%s, holding %q: removed %v, want %v", name, files[name], out, in)
+				t.Errorf("%s, holding %q: removed %v, want %v", name, files[name]+links[name], out, in)
 			}
 		}
 	}
