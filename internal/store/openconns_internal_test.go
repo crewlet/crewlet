@@ -127,6 +127,26 @@ type stubConn struct {
 
 func (c *stubConn) Close() error { return nil }
 
+// QueryContext answers which file it is on, the one thing it is asked.
+func (c *stubConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	return &stubRows{}, nil
+}
+
+// stubRows is PRAGMA database_list's answer of a database in memory.
+type stubRows struct{ read bool }
+
+func (*stubRows) Columns() []string { return []string{"seq", "name", "file"} }
+func (*stubRows) Close() error      { return nil }
+
+func (r *stubRows) Next(row []driver.Value) error {
+	if r.read {
+		return io.EOF
+	}
+	r.read = true
+	copy(row, []driver.Value{int64(0), "main", ""})
+	return nil
+}
+
 func (c *stubConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
 	if c.ran++; c.ran == c.failAt {
 		return nil, errStub
@@ -149,7 +169,7 @@ func TestAConnectionThatFailedToOpenIsNotCounted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			o := &openConns{}
-			c := &connector{drv: &beginModeDriver{inner: drv, conns: o}, dsn: "x.db", open: o,
+			c := &connector{drv: &beginModeDriver{inner: drv, conns: o}, path: memoryPath, open: o,
 				session: []string{"one", "two", "three"}}
 			if _, err := c.Connect(t.Context()); !errors.Is(err, errStub) {
 				t.Fatalf("connect = %v, want the driver's refusal", err)

@@ -108,6 +108,8 @@ type launchHost struct {
 	roster func() gitlet.Roster
 	repos  map[string]gitlet.RepoRef
 	refs   map[string]map[string]string // repo id → whole ref → oid
+	// remotes is where each repository stands with other hosts, by its id.
+	remotes map[string]gitlet.RemoteState
 	// commits are the ids a read by object id expands an abbreviation to.
 	commits []string
 	// read, resolved and git are where each kind of read answers; floor is
@@ -147,7 +149,7 @@ func (h *launchHost) judge(name string, asker gitlet.Principal, ceiling string) 
 func (h *launchHost) Read(_ context.Context, q gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if q.Kind != gitlet.ReadRepo {
+	if q.Kind != gitlet.ReadRepo && q.Kind != gitlet.ReadRefs {
 		return gitlet.ReadAnswer{}, fmt.Errorf("%w: a launch read kind %s", gitlet.ErrInvalid, q.Kind)
 	}
 	repo, err := h.judge(q.Repo, q.Asker, q.CeilingSeat)
@@ -155,7 +157,7 @@ func (h *launchHost) Read(_ context.Context, q gitlet.ReadQuery) (gitlet.ReadAns
 		return gitlet.ReadAnswer{}, err
 	}
 	repo.Position = h.read
-	return gitlet.ReadAnswer{Repo: &gitlet.RepoDetail{RepoSummary: gitlet.RepoSummary{RepoRef: repo}},
+	return gitlet.ReadAnswer{Repo: &gitlet.RepoDetail{RepoSummary: gitlet.RepoSummary{RepoRef: repo}, Remotes: h.remotes[repo.ID]},
 		Position: h.read, Level: q.Fresh.Level}, nil
 }
 

@@ -375,6 +375,12 @@ type AgentTurnCompleted struct {
 	// the agent's LLM-history view does not read — so the turn a dashboard
 	// showed had no way to say why it stopped.
 	Failed bool `json:"failed"`
+	// WillRetry is whether the messages that woke a failed turn went back to its
+	// seat's inbox, for a later turn to try. ONLY THIS SAYS THE WORK GOES ON: the
+	// later turn has a turn id of its own and, where newer mail joins them, a work
+	// key of its own too. False on a turn that ended its work, and on a segment
+	// its own turn id completes again, which reads Suspended.
+	WillRetry bool `json:"will_retry"`
 	// Stopped is true when a PERSON ended the turn — a pause that asked to
 	// stop the running turn reached its next round, or ended the executor
 	// the turn was parked on ([ExecutorStopped]) — rather than the turn

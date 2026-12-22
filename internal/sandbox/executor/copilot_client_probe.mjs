@@ -7,7 +7,7 @@
 // only once started ("Client is not connected", row R17a); and
 // `rpc.sessions.bulkDelete({sessionIds})` deletes those sessions (rows R17d,
 // R19w). Reports, one JSON object a line on stdout: `client` (the options),
-// `bulkDelete` (its arguments).
+// `bulkDelete` (its arguments), never answered where PROBE_DELETE_HANGS is set.
 
 const report = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 
@@ -21,6 +21,7 @@ export class CopilotClient {
         bulkDelete: async (args) => {
           if (!this.started) throw new Error("Client is not connected")
           report({ op: "bulkDelete", input: args ?? null })
+          if (process.env.PROBE_DELETE_HANGS) await new Promise(() => {})
           return { freedBytes: Object.fromEntries((args?.sessionIds ?? []).map((id) => [id, 0])) }
         },
       },

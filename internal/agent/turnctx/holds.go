@@ -13,8 +13,8 @@ import (
 //
 // Take runs BEFORE the request it covers, so none reaches a repository the
 // expiry could already be deciding about unheld; one call is one write through
-// the attached writer. A launch takes no key (ADR-0093); it seals the set it
-// reads onto the row it opens ([Holds.Seal]). Kept in memory and, once a run
+// the attached writer. A launch takes any key before it seals the set it reads
+// onto the row it opens ([Holds.Seal]), never after. Kept in memory and, once a run
 // row exists, on it (sandbox.PendingRun.CodeHolds) for a detached run. The set
 // only grows and authorizes nothing; the turn ending is the whole release.
 // Use [NewHolds]; a Take on a nil *Holds is refused, not dropped.

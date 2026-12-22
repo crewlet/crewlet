@@ -776,6 +776,42 @@ func TestAKimiInboxIDIsTheJobsAndTheNotesWithinTheBound(t *testing.T) {
 	}
 }
 
+// A CALL OF KIMI CODE'S IS IN THE TRANSCRIPT FROM THE TIME IT RUNS, named by
+// what it was given: its start comes while the model still writes it, so a line
+// added then named the tool alone, and a person watching a long command read
+// `Bash` and no command. One that never ran, as a hook's veto ends it, is named
+// as it ends.
+//
+// Mutations, each red: add the line at the start; wait for the call's end.
+func TestAKimiCallIsShownWithItsCommandAsItRuns(t *testing.T) {
+	const started = `{"type":"item.started","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"running",` +
+		`"name":"Bash","stage":"input","input_text":"{\"comm"},"agent_id":"main"}`
+	ended := func(how string) string {
+		return `{"type":"item.ended","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"ended",` +
+			`"name":"Bash","input":{"command":"sleep 60"},` + how + `},"agent_id":"main"}`
+	}
+	for _, c := range []struct {
+		lines []string
+		want  string
+	}{
+		{[]string{started}, ""},
+		{[]string{started, `{"type":"item.updated","turn_id":"t_1","item_id":"call_1","set":{"stage":"executing",` +
+			`"input":{"command":"sleep 60"}},"agent_id":"main"}`}, "[tool 1] Bash: sleep 60"},
+		{[]string{started, `{"type":"item.updated","turn_id":"t_1","item_id":"call_1","set":{"stage":"executing",` +
+			`"input":{"command":"sleep 60"}},"agent_id":"main"}`, ended(`"outcome":"completed","output":""`)},
+			"[tool 1] Bash: sleep 60\n[ok 1]"},
+		{[]string{started, ended(`"outcome":"failed","error":"vetoed"`)}, "[tool 1] Bash: sleep 60\n[failed 1] vetoed"},
+	} {
+		dec := Kimi{}.Events()
+		for _, l := range c.lines {
+			dec.Line([]byte(l))
+		}
+		if got := dec.Result().Transcript; got != c.want {
+			t.Errorf("after %q\nthe transcript is %q, want %q", c.lines, got, c.want)
+		}
+	}
+}
+
 // A TURN A HOOK KEPT IS NO TURN OF THE RUN'S WORK: KAP's events for a person's
 // note a hook blocked (2.7.2's own, recorded) are a turn ended `failed`,
 // `blocked`, with the hook's word as its message. The run's outcome and answer

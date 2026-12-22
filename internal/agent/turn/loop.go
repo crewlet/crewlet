@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/runstep"
 )
 
 var log = logging.Get("agent.turn")
@@ -101,6 +102,13 @@ type Work struct {
 	// told.
 	BrowserHolds        []BrowserHold
 	BrowserHoldsDropped int
+
+	// Steps are the steps of the round's run that failed or were made over and
+	// over (internal/runstep), oldest first, and StepsDropped how many more it
+	// had: the one record of what went wrong in the run's own shell and editor,
+	// which its reviewer is told beside its calls.
+	Steps        []runstep.Step
+	StepsDropped int
 
 	// Suspended marks an executor whose run was launched: the work happens
 	// in the run, detached in its box, and this segment of the turn ends

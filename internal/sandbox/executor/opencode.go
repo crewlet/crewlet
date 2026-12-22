@@ -1836,6 +1836,13 @@ type openCodeEvent struct {
 			Metadata struct {
 				Metadata struct {
 					SessionID string `json:"sessionID"`
+					// Exit is what a shell's command exited with, Truncated
+					// whether its output is shown by its end alone, and Status
+					// `running` where the call left it so, as ShellID.
+					Exit      int    `json:"exit"`
+					Truncated bool   `json:"truncated"`
+					Status    string `json:"status"`
+					ShellID   string `json:"shellID"`
 				} `json:"metadata"`
 			} `json:"metadata"`
 			// Time is when the call started and ended, in Unix ms.
@@ -2192,14 +2199,14 @@ func (d *openCodeEvents) Line(line []byte) {
 			d.subagentStarted(id)
 		}
 		d.seq++
-		for _, l := range toolLines(d.seq, ev) {
-			d.transcript.add(l)
-		}
+		d.tool(d.seq, ev)
 	case "error":
 		d.ended = true
 		d.errText = errorText(ev.Error)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
+	case openCodeShellEvent:
+		d.shellEnded(line)
 	case openCodeJobsEvent:
 		// A SUBAGENT AMONG THEM is said by its session's outcome
 		// ([openCodeEvents.settled]).
@@ -2557,7 +2564,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 		Success:       success,
 		DeliveredRefs: deliveredRefs(body),
 	}
-	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	d.transcript.hand(&res)
 	if d.usage != nil {
 		res = d.ownSpend().on(res)
 		res.SessionID = d.usage.Data.ID
@@ -2601,10 +2608,10 @@ func openCodeContextOverflow(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &named) == nil && named.Name == openCodeOverflowError
 }
 
-// toolLines is one tool event's lines ([activityline]): call, input and result
-// at once, as OpenCode reports a call once it has ended. Never the tool's output,
+// tool adds one tool event's lines ([activityline]): call, input and result at
+// once, as OpenCode reports a call once it has ended. Never the tool's output,
 // only a failed call's first line.
-func toolLines(seq int, ev openCodeEvent) []string {
+func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	name := firstNonBlank(ev.Part.Tool, ev.Tool, ev.Name, "tool")
 	raw := ev.Part.State.Input
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
@@ -2617,7 +2624,7 @@ func toolLines(seq int, ev openCodeEvent) []string {
 	if subject == "" {
 		subject = compactInput(raw)
 	}
-	lines := activityline.Call(seq, name, subject)
+	d.transcript.call(seq, name, subject, raw)
 
 	state := ev.Part.State
 	var took activityline.Took
@@ -2630,12 +2637,49 @@ func toolLines(seq int, ev openCodeEvent) []string {
 	}
 	switch {
 	case failure != "":
-		lines = append(lines, activityline.Failed(seq, failure, took))
+		d.transcript.failed(seq, failure, took)
+	case state.Metadata.Metadata.Status == "running" && state.Metadata.Metadata.ShellID != "":
+		// Asked for in the background, or past its time there (2.3.2).
+		d.transcript.left(seq, state.Metadata.Metadata.ShellID)
 	case state.Status == "completed":
-		lines = append(lines, activityline.OK(seq, took))
+		printed := state.Output
+		if printed == openCodeNoOutput {
+			printed = ""
+		}
+		if at := strings.LastIndex(printed, "\n\n[showing lines "); at >= 0 && state.Metadata.Metadata.Truncated {
+			// OpenCode's own words after it: which lines these are, and the file
+			// that holds them all (2.3.2, past 2,000 lines or 50 KB).
+			printed = printed[:at]
+		}
+		d.transcript.exited(seq, state.Metadata.Metadata.Exit, printed, took)
 	}
-	return lines
 }
+
+// shellEnded reads how a shell ended ([openCodeShellEvent]): one a call left
+// running has its call's result.
+func (d *openCodeEvents) shellEnded(line []byte) {
+	var end struct {
+		Shell  string `json:"shell"`
+		Status string `json:"status"`
+		Exit   *int   `json:"exit"`
+	}
+	if json.Unmarshal(line, &end) != nil {
+		return
+	}
+	switch {
+	case end.Status == "timeout":
+		d.transcript.ended(end.Shell, "timed out")
+	case end.Exit != nil:
+		d.transcript.ended(end.Shell, exitFailure(*end.Exit, ""))
+	default:
+		// ENDED BY A SIGNAL, as the model ends its own.
+		d.transcript.cut(end.Shell)
+	}
+}
+
+// openCodeNoOutput is what OpenCode has for what a command printed that printed
+// nothing (measured on 2.3.2).
+const openCodeNoOutput = "(no output)"
 
 // compactInput is a tool's input as compact JSON, for a tool with no subject
 // field of its own; "" for an empty object, no object, or one past
@@ -2718,7 +2762,7 @@ func (OpenCode) notesOffWhy() string {
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
-		p.OpenCodeOver() + ".jobs", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
+		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
 		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }
 

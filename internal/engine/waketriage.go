@@ -178,7 +178,13 @@ func (e *Engine) writesAsLead(ctx context.Context, handle string, run sandbox.Pe
 	if o.login != "" || writes.Kind != types.ActsAsSeat || pinApart(run, o) {
 		return false
 	}
-	leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
+	return e.leadsSeat(ctx, writes.Seat, handle)
+}
+
+// leadsSeat reports whether the seat lead leads handle's on the chart; false
+// where that cannot be read.
+func (e *Engine) leadsSeat(ctx context.Context, lead, handle string) bool {
+	leads, err := ChartAuthorityOf(e).Leads(ctx, lead, handle)
 	return err == nil && leads
 }
 

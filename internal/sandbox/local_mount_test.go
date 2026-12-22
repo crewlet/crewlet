@@ -14,9 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/programtest"
 )
 
 // These cases hold the two silent ways a container box's shared directory
@@ -41,19 +42,13 @@ exit %d
 }
 
 // writeExecutable writes a script a case is about to exec, where no process
-// this one forks can still hold it open. A child forked while os.WriteFile's
-// descriptor is open inherits it until its own exec, and Linux refuses
-// (ETXTBSY) to exec a file held open for writing; under -race this package
-// forks often enough to hit it, and it reads as the code under test being
-// wrong. Holding syscall.ForkLock for reading, which a fork takes for
-// writing, keeps every fork out of that window. Every script this package's
-// cases exec goes through it, the external suite's too ([WriteExecutable]);
-// internal/sandbox/executor writes its stand-ins with cp instead.
+// this one forks can still hold it open ([programtest.WriteFile]). Every script
+// this package's cases exec goes through it, the external suite's too
+// ([WriteExecutable]); internal/sandbox/executor writes its stand-ins with cp
+// instead.
 func writeExecutable(t *testing.T, path, script string) {
 	t.Helper()
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own program, to be run
+	if err := programtest.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -547,10 +542,10 @@ func TestAFakeRuntimeIsExecutableWhenItIsHandedOver(t *testing.T) {
 // writeExecutable, or a fork can make its first exec fail ETXTBSY.
 //
 // Across this package's test files, the external suite's included, it refuses
-// every os.WriteFile, os.OpenFile and os.Chmod outside writeExecutable whose
-// mode has an exec bit, and every mode that is not a literal. It requires
-// writeExecutable's own write to be found, or a reader that recognised
-// nothing would pass on any tree.
+// every os.WriteFile, os.OpenFile and os.Chmod whose mode has an exec bit, and
+// every mode that is not a literal. It requires writeExecutable's own write
+// ([programtest.WriteFile]) to be found, or a reader that recognised nothing
+// would pass on any tree.
 //
 // Mutation: write the paused-container stub with os.WriteFile(…, 0o700)
 // again, and this names the line.
@@ -582,6 +577,9 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 					return true
 				}
 				pkg, ok := sel.X.(*ast.Ident)
+				if ok && helper && pkg.Name == "programtest" && sel.Sel.Name == "WriteFile" {
+					settled++
+				}
 				at, writes := modeAt[sel.Sel.Name]
 				if !ok || pkg.Name != "os" || !writes || len(call.Args) <= at {
 					return true
@@ -598,11 +596,9 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 				case err != nil:
 					t.Errorf("%s: os.%s with a mode this gate cannot read (%v)", where, sel.Sel.Name, err)
 				case mode&0o111 == 0:
-				case helper:
-					settled++
 				default:
-					t.Errorf("%s: os.%s writes an executable outside writeExecutable, so a fork "+
-						"can hold it open at its first exec; write it with writeExecutable",
+					t.Errorf("%s: os.%s writes an executable a fork can hold open at its first "+
+						"exec; write it with writeExecutable",
 						where, sel.Sel.Name)
 				}
 				return true
@@ -610,7 +606,7 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 		}
 	}
 	if settled != 1 {
-		t.Fatalf("found %d executable writes in writeExecutable, want its one os.WriteFile: "+
+		t.Fatalf("found %d executable writes in writeExecutable, want its one programtest.WriteFile: "+
 			"this gate is not reading what it thinks it reads", settled)
 	}
 }

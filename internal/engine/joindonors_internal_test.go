@@ -237,3 +237,92 @@ func joinBroker(t *testing.T) *server.Server {
 	}
 	return ns
 }
+
+// WHETHER SOMEBODY HAS TO ACT IS READ OFF WHAT THE DONORS ANSWERED: a peer that
+// has just re-anchored has no usable artefact for as long as its copy takes, and
+// one that never will has none either.
+//
+// Mutation: read every no-offer as nobody donating, and an ordinary reanchor
+// raises an alarm on every other node; count any decline as a snapshot to come,
+// and a node whose donor cannot take one waits in silence.
+func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
+	t.Parallel()
+	const domain, other, vectors, untouched = "tracker", "knowledge_base", "vectors", "chat"
+	holds := func(generations map[string]uint32) coord.NodePositions {
+		row := coord.NodePositions{NodeID: "holder", Domains: map[string]coord.DomainPosition{}}
+		for name, generation := range generations {
+			row.Domains[name] = coord.DomainPosition{Generation: generation}
+		}
+		return row
+	}
+	needed := map[string]uint32{domain: 2, other: 1, vectors: 3, untouched: 0}
+	holder := func(skip statelog.SkipReason) coord.NodePositions {
+		row := holds(needed)
+		row.SnapshotSkip = string(skip)
+		return row
+	}
+	passed := coord.NodePositions{NodeID: "passed-too",
+		Domains: map[string]coord.DomainPosition{domain: {Generation: 1}, other: {Generation: 1},
+			vectors: {Generation: 3}, untouched: {}}}
+	unready := func(nodes ...string) *statelog.NoOffer { return &statelog.NoOffer{Unready: nodes} }
+	for name, tc := range map[string]struct {
+		none  *statelog.NoOffer
+		rows  []coord.NodePositions
+		waits statelog.StopCause
+	}{
+		"nobody answered": {&statelog.NoOffer{}, []coord.NodePositions{holder("")}, statelog.StopNoDonor},
+		"only a node the reanchor passed as well": {unready("passed-too"),
+			[]coord.NodePositions{holder(""), passed}, statelog.StopNoDonor},
+		// AN ARTEFACT IS TAKEN WHOLE. Two nodes that each re-anchored a log refuse
+		// each other's for good, and so does a node whose own copy of a log every
+		// node re-anchors for itself is at another generation.
+		"a holder behind on another log": {unready("holder"),
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 0, vectors: 3, untouched: 0})}, statelog.StopNoDonor},
+		"a holder at another generation of the vectors": {unready("holder"),
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 4, untouched: 0})}, statelog.StopNoDonor},
+		// ONE NOBODY EVER RE-ANCHORED, whose missing entry reads as generation 0 too.
+		"a holder that does not run one of the logs": {unready("holder"),
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 3})}, statelog.StopNoDonor},
+		"a node the register does not hold": {unready("holder"), nil, statelog.StopNoDonor},
+		"a donor at its transfer limit":     {&statelog.NoOffer{Busy: true}, nil, ""},
+		"an artefact that did not survive": {&statelog.NoOffer{Unfit: true},
+			[]coord.NodePositions{holder("")}, statelog.StopNotInstalled},
+		"one that did not, and a donor at its limit": {&statelog.NoOffer{Unfit: true, Busy: true}, nil, ""},
+
+		"the peer's loop has not said":     {unready("holder"), []coord.NodePositions{holder("")}, ""},
+		"it is catching up":                {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
+		"it is starting":                   {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
+		"it counted nobody to donate to":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
+		"it holds one too young to retake": {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
+		// OF ANOTHER LOG: the reanchor that brought it here dropped the reason it
+		// had before ([stateLog.forgetSkip]).
+		"another of its logs ends below its rows": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipAheadOfLog)}, statelog.StopNoDonor},
+		"another of its logs diverged": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipLogDiverged)}, statelog.StopNoDonor},
+		"its copies fail": {unready("holder"), []coord.NodePositions{holder(statelog.SkipFailed)}, statelog.StopNoDonor},
+		"its volume is full": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipInsufficientSpace)}, statelog.StopNoDonor},
+		"it holds records it cannot decode": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipDeferred)}, statelog.StopNoDonor},
+		"a reason from a newer build": {unready("holder"),
+			[]coord.NodePositions{holder("licence_expired")}, statelog.StopNoDonor},
+	} {
+		need := joinNeed{passed: []string{domain}, rows: tc.rows,
+			want: statelog.OfferRequest{Generations: needed}}
+		if got := need.unanswered(tc.none).waits(); got != tc.waits {
+			t.Errorf("%s: the node waits over %q, want %q", name, got, tc.waits)
+		}
+	}
+	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
+	if got := len(statelog.SkipReasons); got != 9 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 9 judged here", got)
+	}
+	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
+		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)
+	}
+	below := joinNeed{behind: []string{domain}, rows: []coord.NodePositions{holder("")}}
+	if got := below.unanswered(unready("holder")); got != joinNoDonor {
+		t.Errorf("a node no peer re-anchored past ended %q, want %q", got, joinNoDonor)
+	}
+}

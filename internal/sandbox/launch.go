@@ -265,6 +265,10 @@ type LaunchRequest struct {
 	// digest ([RunRequest.RepoConfig]).
 	RepoConfig *RepoConfigTrusts
 
+	// GitHubMirrors is where the run's repositories are push mirrored on
+	// GitHub ([RunRequest.GitHubMirrors]).
+	GitHubMirrors map[string]string
+
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
 	Browser *BrowserLaunch
@@ -1417,8 +1421,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
-		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
-		Placement:  req.Spec.Placement,
+		RepoConfig:    repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		GitHubMirrors: req.GitHubMirrors,
+		Placement:     req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].

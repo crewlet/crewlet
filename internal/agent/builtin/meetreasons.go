@@ -21,6 +21,8 @@ var meetReasons = map[meet.Reason]string{
 	meet.ReasonStopped:          "its run was stopped",
 	meet.ReasonLeft:             "it chose to",
 	meet.ReasonConversationHeld: "a person is holding the conversation its turn would continue",
+	meet.ReasonFinishingWork:    "it chose to finish what it is working on first",
+	meet.ReasonSavingUsage:      "it chose to keep what is left of its usage for what it is working on",
 }
 
 // ReasonSaid is r as a model is told it. Exported for the engine's own

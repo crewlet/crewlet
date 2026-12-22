@@ -67,12 +67,15 @@ func capped(seat, turn string, tokens, rounds int64) advisor.EndedRun {
 }
 
 // A SEAT WHOSE RUNS END ON THEIR ROUND CAP is the owner's to raise: twice in a week, or once at a
-// million tokens, while the cap holds; its records are the turns, costliest first, and its fix
-// raises the seat's cap. Mutation: drop the token floor or count another kind, and a row fails.
+// million tokens, while the cap holds, whether its harness stopped them there or the engine did; its
+// records are the turns, costliest first, and its fix raises the seat's cap. Mutation: drop the token
+// floor, count another kind, or count only the runs a harness stopped, and a row fails.
 func TestARunEndedOnItsCapIsTheOwnersToRaise(t *testing.T) {
 	t.Parallel()
+	past := capped("dev", "t2", 25_500_000, 31)
+	past.Kind = types.ExecutorErrorTurnCapExceeded
 	ev := advisor.Evidence{Runs: []advisor.EndedRun{
-		capped("dev", "t1", 1_000_000, 30), capped("dev", "t2", 25_500_000, 30),
+		capped("dev", "t1", 1_000_000, 30), past,
 		capped("qa", "t3", 100_000, 30),
 		capped("ops", "t4", 2_000_000, 30),
 		{Seat: "qa", Kind: types.ExecutorErrorOutOfMemory},
@@ -329,10 +332,12 @@ func richAnswer(t *testing.T) advisor.Answer {
 		Stops: []advisor.BudgetStop{stop("dev"), stop("qa")},
 		Merges: []advisor.UncheckedMerge{{Request: "1", Repo: "a"}, {Request: "2", Repo: "a"}, {Request: "3", Repo: "a"},
 			{Request: "4", Repo: "b"}, {Request: "5", Repo: "b"}, {Request: "6", Repo: "b"}},
+		Failures: append(failed("request_refused", time.Hour, "dev-3", "qa-2", "dev-1"),
+			failed("oversize", time.Hour, "qa-6", "qa-5", "qa-4")...),
 	}
 	in := advisor.Inputs{Company: company(t, doc), Revision: "r1", Integrations: []integration.State{}}
 	return advisor.ReadWithEvidence(in, advisor.Evidence{Until: monday, Work: ev.Work, Ledger: ev.Ledger,
-		Runs: ev.Runs, Stops: ev.Stops, Merges: ev.Merges})
+		Runs: ev.Runs, Stops: ev.Stops, Merges: ev.Merges, Failures: ev.Failures})
 }
 
 // EVERY CLASS SAYS ONE THING ABOUT EVERY SUBJECT, so a class reads as one row naming them all;
@@ -349,7 +354,7 @@ func TestEveryClassSaysOneThingAboutEverySubject(t *testing.T) {
 		advisor.ClassReviewIdle,
 		advisor.ClassRedeliveredSeen, advisor.ClassSandboxOutOfMemory,
 		advisor.ClassRoundCap, advisor.ClassBudgetStopped, advisor.ClassWorkBottleneck,
-		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks} {
+		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks, advisor.ClassTurnFailed} {
 		found := byClass[class]
 		if len(found) < 2 {
 			t.Errorf("%s: %d findings, want two or more to compare", class, len(found))

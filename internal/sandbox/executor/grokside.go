@@ -262,18 +262,25 @@ func (g *grokDaemon) line(line []byte) {
 	g.spent.output += out
 }
 
-// grokShellMark is the type of the line a run's script adds for each shell the
+// grokShellMark is the type of the line a run's script adds for each command the
 // run left in the background: its task, and how the file Grok keeps its output
-// in, which its start in the stream names, says it ended.
+// in says it ended, `succeeded`, `failed` or `aborted`, with its exit code.
 const grokShellMark = "crewlet.shell"
 
 // grokShells is the part of a run's script that adds the [grokShellMark] lines:
-// Grok stops a shell its run left without a line in the stream or the session's
-// record, and writes `status: aborted` in the shell's file (2.0.15). Before the
-// daemon lines' mark, after which every line is a log's.
+// the stream never says how a command left running ended, nor that Grok stopped
+// it with the run, and the command's file says both, its status above the output
+// and its code below (2.0.15). Its start names the file, but for a command Grok
+// itself moved to the background past the time its call waits, by its number
+// alone. Before the daemon lines' mark, after which every line is a log's.
 func grokShells(paths Paths) string {
-	return fmt.Sprintf(`grep -F '"type":"BackgroundTaskStarted"' %s | sed -n 's/.*"task_id":"\([^" \\]*\)".*"output_file":"\([^"\\]*\)".*/\1 \2/p' | while read -r gi gt; do gs=$(sed -n 's/^status: *\([a-z_]*\).*/\1/p' "$gt" 2> /dev/null | head -n 1); printf '{"type":"%s","task_id":"%%s","status":"%%s"}\n' "$gi" "$gs"; done
-`, shellword.Quote(Grok{}.Output(paths).Stdout), grokShellMark)
+	q := shellword.Quote
+	return fmt.Sprintf(`grep -F '"type":"BackgroundTaskStarted"' %s | sed -n 's/.*"task_id":"\([^" \\]*\)".*"output_file":"\([^"\\]*\)".* task \([0-9][0-9]*\)[ .].*/\1 \3 \2/p' | while read -r gi gk gt; do
+  [ -n "$gt" ] || gt=$(ls -t %s/*/terminals/"$gk".txt 2> /dev/null | head -n 1)
+  gs=$(sed -n '/^status: /{s/^status: *\([a-z_]*\).*/\1/p;q;}' "$gt" 2> /dev/null)
+  case $gs in succeeded | failed) gc=$(tail -n 5 "$gt" 2> /dev/null | sed -n 's/^exit_code: \(-\{0,1\}[0-9][0-9]*\)$/\1/p' | tail -n 1);; *) gc=;; esac
+  printf '{"type":"%s","task_id":"%%s","status":"%%s","exit_code":%%s}\n' "$gi" "$gs" "${gc:-null}"; done
+`, q(Grok{}.Output(paths).Stdout), q(paths.GrokProjects()), grokShellMark)
 }
 
 // grokAgentMark is the type of the line a run's script adds for each sub-agent

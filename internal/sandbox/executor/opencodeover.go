@@ -47,13 +47,19 @@ func openCodeOverOptions(paths Paths, hold string, maxTurns int) map[string]any 
 // engine ended the run, subagents.
 const openCodeJobsEvent = "crewlet.jobs"
 
-// openCodeOver is [overWatch]'s condition and stop for an OpenCode run, and
-// what the script adds after: the plugin says the run is over
-// ([Paths.OpenCodeOver]) and still does as it is taken, the stream holds the
-// main agent's last step, so its answer is printed, and the server lists no job
-// but shells, since another kind tells the plugin nothing — unless the engine
-// told the run to end, whatever still runs. That call is held to bound, in
-// seconds, and ended with the watcher.
+// openCodeShellEvent is the type of the lines the plugin keeps, one for each
+// shell that ended, a foreground command's too, and the run's script adds once
+// its client is gone: `{"type":…,"shell":"sh_…","status":"exited","exit":3}`,
+// no exit for one a signal ended (measured on 2.3.2).
+const openCodeShellEvent = "crewlet.shell"
+
+// openCodeOver is [overWatch]'s condition and stop for an OpenCode run, and what
+// the script adds after, how each shell ended first ([openCodeShellEvent]): the
+// plugin says the run is over ([Paths.OpenCodeOver]) and still does as it is
+// taken, the stream holds the main agent's last step, so its answer is printed,
+// and the server lists no job but shells, since another kind tells the plugin
+// nothing — unless the engine told the run to end, whatever still runs. That call
+// is held to bound, in seconds, and ended with the watcher.
 //
 // THE CLIENT IS KILLED, NEVER ASKED TO END: asked, it stops each shell, and
 // OpenCode tells the main agent of each, one more request whose answer is lost
@@ -62,6 +68,7 @@ const openCodeJobsEvent = "crewlet.jobs"
 func openCodeOver(paths Paths, bound int) (over, stop, after string) {
 	q := shellword.Quote
 	word, taken, jobs := q(paths.OpenCodeOver()), q(paths.OpenCodeOver()+".ended"), q(paths.OpenCodeOver()+".jobs")
+	ends := q(paths.OpenCodeOver() + ".shells")
 	over = fmt.Sprintf(`{ trap 'kill "$oc" 2> /dev/null; unbound; exit' TERM; read -r ov told 2> /dev/null < %[1]s &&
     { [ "$ov" = - ] || grep -F '"type":"step_finish"' %[2]s | grep -qF "\"messageID\":\"$ov\""; } &&
     bounded jobs %[5]d e opencode api --server "$url" experimental.job.list --param sessionID="$sid" --param descendants=true > %[3]s 2> /dev/null &&
@@ -72,7 +79,8 @@ func openCodeOver(paths Paths, bound int) (over, stop, after string) {
 	// that began it for one request, so that is cut too: a nested one by the second
 	// round, the main agent last (measured on 2.3.2, where an interrupt of the idle
 	// main agent alone stops nothing).
-	after = fmt.Sprintf(`if [ -n "$over" ]; then
+	after = fmt.Sprintf(`[ ! -f %[5]s ] || grep '}$' %[5]s
+if [ -n "$over" ]; then
   printf '{"type":"%[1]s","answer":'; tr -d '\n' < %[2]s; printf '}\n'
   subs=$(grep -o '"childSessionID":"ses_[0-9A-Za-z]*"' %[2]s | sed 's/.*:"//; s/"$//')
   if [ -n "$subs" ]; then
@@ -83,6 +91,6 @@ func openCodeOver(paths Paths, bound int) (over, stop, after string) {
   fi
   sed 1d %[3]s; ! grep -q '"type":"error"' %[3]s || code=1
 fi
-`, openCodeJobsEvent, jobs, taken, bound)
+`, openCodeJobsEvent, jobs, taken, bound, ends)
 	return over, `kill -KILL "$harness"`, after
 }

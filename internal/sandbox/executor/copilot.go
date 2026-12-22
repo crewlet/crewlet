@@ -253,7 +253,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
 	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
 	b.WriteString(recordsDue())
-	b.WriteString(copilotAttempts(paths, strings.Join(parts, " ")))
+	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
 	b.WriteString(copilotCapture(paths))
 	line(`exit "$code"`)
@@ -870,6 +870,9 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			settings.Kept = paths.CopilotRepo() + "/kept"
 			settings.Sessions = paths.CopilotHome() + "/" + copilotSessionState
 			settings.Armed = paths.CopilotArmed()
+			if len(req.GitHubMirrors) > 0 {
+				settings.Mapping = copilotMapWatchOf(paths)
+			}
 		}
 		if err := writeCopilotExtension(ctx, box, paths.CopilotExtension()+"/extension.mjs", req.Steer,
 			settings); err != nil {
@@ -967,7 +970,7 @@ func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
 		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
-		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding()}
+		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen()}
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the
@@ -997,7 +1000,7 @@ func (c Copilot) homeRestore(p Paths) string {
 // other extensions staying beside it; and the guard's scratch home, left only
 // where its ask was killed ([Paths.CopilotGuardDir]).
 func (Copilot) artifactDirs(p Paths) []string {
-	return []string{p.CopilotExtension(), p.CopilotGuardDir()}
+	return []string{p.CopilotExtension(), p.CopilotGuardDir(), p.CopilotMirror()}
 }
 
 // notesOffWhy is what switches Copilot's reading of notes off once the guard

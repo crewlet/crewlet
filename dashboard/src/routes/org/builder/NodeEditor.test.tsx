@@ -938,7 +938,7 @@ describe("seat fields", () => {
   });
 
   // THE ADVANCED FACTS ARE FIELDS NOW: the per-phase models on Model, and
-  // placement and the executor box's three numbers on
+  // placement and the executor box's own settings on
   // Advanced. What the builder still does not edit (the box's setup and
   // environment, the tool credentials, the Datadog fallback) is shown with
   // where it is edited instead.
@@ -974,8 +974,27 @@ describe("seat fields", () => {
     expect(section.innerHTML).not.toContain("__redacted__");
   });
 
-  // THE BROWSER STAYS THE DOCUMENT'S: the builder edits only the box's three
-  // numbers, so a block asking for nothing but a browser still has its row.
+  // WHAT THE BUILDER EDITS IS NEVER THE DOCUMENT'S TOO: a box holding only the
+  // settings on this tab has no row sending the reader to the file for them.
+  test("a seat whose box holds only what the builder edits has no setup row", () => {
+    const doc = fixtureCompany();
+    Object.assign(doc.units![0]!.roles![1]!, {
+      sandbox: {
+        pause_ttl_seconds: 0,
+        max_turns: 40,
+        hold_check_seconds: 3600,
+        max_concurrent_runs: 2,
+        concurrency: "auto",
+      },
+    });
+    edit(keyedState(doc), "seat:dev");
+    tab("Advanced");
+    expect(field("Starts another run").textContent).toContain("When the agent decides to");
+    expect(screen.queryByText("Executor box setup")).toBeNull();
+  });
+
+  // THE BROWSER STAYS THE DOCUMENT'S: the builder does not edit it, so a block
+  // asking for nothing but a browser still has its row.
   test("a seat whose box asks only for a browser shows it, and where it is edited", () => {
     const doc = fixtureCompany();
     Object.assign(doc.units![0]!.roles![1]!, { sandbox: { browser: true } });
@@ -1005,6 +1024,7 @@ describe("seat fields", () => {
     type("Rounds per run", "25");
     type("Paused for, in seconds", "0");
     type("Runs at once", "2");
+    choose("Starts another run", "When the agent decides to");
     apply();
     expect(view.state().log.ops).toHaveLength(1);
     const data = seatData(view.state(), "seat:dev");
@@ -1015,6 +1035,7 @@ describe("seat fields", () => {
       max_turns: 25,
       pause_ttl_seconds: 0,
       max_concurrent_runs: 2,
+      concurrency: "auto",
     });
   });
 

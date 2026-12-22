@@ -35,7 +35,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	const id, fresh = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b", "01a1ff62-fbda-7aa2-af57-6c0abeb8e50c"
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
-		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
+		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
@@ -48,8 +48,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"other keys' sizes":                diskSizesCommand([]string{"/home/user/a"}),
 		"a store put in place":             placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
 		"a hash of Hermes's own skills":    hermesSumsCommand(hermesBundledSum, []string{"/home/user/a"}) + "\n" + hermesSumsCommand(hermesHubSum, []string{"/home/user/a"}),
-		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
-		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
+		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d")}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
@@ -195,9 +194,7 @@ func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
 		// lists, then tc.size.
 		fake := "#!/bin/sh\nif [ \"$1\" = -c ] && [ $# -gt 1 ]; then shift; n=1; for f; do echo \"$n $f\"; " +
 			"n=" + tc.size + "; done; exit 0; fi\nexec " + wc + " \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(bin, "wc"), []byte(fake), 0o755); err != nil { //nolint:gosec // the box's stand-in
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, "wc"), []byte(fake), 0o755)
 		script := `PATH=` + bin + `:$PATH; export PATH; set -- a.jsonl b.jsonl; ` + claudeHeldTar(cfg, staged)
 		_, errText, _ := codexShell(t, dir, script)
 		said, _ := os.ReadFile(filepath.Join(staged, "error"))
@@ -251,10 +248,7 @@ func TestADirectoryIsSizedByWhatTheBoxsDuPrints(t *testing.T) {
 			t.Parallel()
 			bin := t.TempDir()
 			if tc.du != "" {
-				body := "#!/bin/sh\n" + tc.du + "\n"
-				if err := os.WriteFile(filepath.Join(bin, "du"), []byte(body), 0o755); err != nil { //nolint:gosec // the box's stand-in
-					t.Fatal(err)
-				}
+				writeHostProgram(t, filepath.Join(bin, "du"), []byte("#!/bin/sh\n"+tc.du+"\n"), 0o700)
 			}
 			_, box, _ := memoryBox(t)
 			got := diskSizes(t.Context(), duOnly{Sandbox: box, bin: bin}, "/h", []string{"p/a\nb", "p/c"})

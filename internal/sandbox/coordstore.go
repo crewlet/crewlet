@@ -270,7 +270,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		switch {
 		case !run.Continues:
 			existing.Round, existing.AnsweredJob = run.LaunchID, ""
-			existing.RoundRefusals, existing.BrowserHolds = nil, nil
+			existing.RoundRefusals, existing.BrowserHolds, existing.RoundSteps = nil, nil, nil
 		case existing.asked():
 			existing.AnsweredJob = existing.LaunchID
 			// A REFUSAL THE ROUND CARRIES ON FROM is kept for the round's
@@ -1194,6 +1194,7 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
 		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
 		run.ParkedSpendGap = q.SpendGap
+		run.RoundSteps = cmp.Or(q.Steps, run.RoundSteps)
 		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
 		// is owed no more ([LaunchRecord.RefusalOwed]).
 		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
@@ -3377,7 +3378,7 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 //
 // THROUGH THE LIVE WRITE ([CoordStore.mutate]): an ending run begins no turn.
 func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry) (bool, error) {
+	carry ResumeCarry, steps *RoundSteps) (bool, error) {
 
 	if !carry.Valid() {
 		return false, fmt.Errorf("sandbox: %q is nothing a resumed turn does with its round; it is one of %s",
@@ -3389,6 +3390,7 @@ func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string,
 			return false
 		}
 		run.Launch.ResumeCarry = carry
+		run.RoundSteps = cmp.Or(steps, run.RoundSteps)
 		return true
 	})
 	return marked, err

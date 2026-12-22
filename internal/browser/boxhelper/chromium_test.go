@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -96,7 +97,7 @@ func TestTheSandboxFailureNamesTheCauseTheBoxShows(t *testing.T) {
 func standInChromium(t *testing.T, box *boxhelpertest.Box, body string) {
 	t.Helper()
 	script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'Chromium 157.0.8103.50'; exit 0; }\n" + body
-	if err := os.WriteFile(filepath.Join(box.Home, "bin", "chromium"), []byte(script), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(box.Home, "bin", "chromium"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -309,7 +310,7 @@ func distributionChromium(t *testing.T, box *boxhelpertest.Box, env boxhelpertes
 	said := "Chromium " + chromiumtest.Version(t, env.Chrome) + " built on Debian 12.2, running on Debian 12.2"
 	script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo " + shellword.Quote(said) + "; exit 0; }\nexec " +
 		shellword.Quote(env.Chrome) + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(box.Home, "bin", "chromium"), []byte(script), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(box.Home, "bin", "chromium"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -378,7 +379,7 @@ func TestTheChromiumIsChosenInTheOrderItsBuildIsTrusted(t *testing.T) {
 func launcher(t *testing.T, box *boxhelpertest.Box, env boxhelpertest.Env) {
 	t.Helper()
 	script := "#!/bin/sh\nexec " + shellword.Quote(env.Chrome) + " --no-sandbox \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(box.Home, "bin", "chromium"), []byte(script), 0o755); err != nil {
+	if err := programtest.WriteFile(filepath.Join(box.Home, "bin", "chromium"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

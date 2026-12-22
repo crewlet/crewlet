@@ -82,3 +82,28 @@ func TestASetOfIdsIsChargedWhatItsIdsHold(t *testing.T) {
 			s.len(), len(plain), got, want)
 	}
 }
+
+// A COUNT HOLDS NOTHING OF ITS RUN'S CALLS, however many it reads: what it
+// decodes is dropped after every read ([countOnly]), and the tally of a run's
+// calls is for the collection that reads its steps, which a count never is.
+//
+// Mutation: tally a live reading's calls ([transcriptLines.call]).
+func TestACountHoldsNothingOfItsRunsCalls(t *testing.T) {
+	t.Parallel()
+	held := func(calls int) int64 {
+		dec := Codex{}.Events()
+		countOnly(dec)
+		for i := range calls {
+			item := fmt.Sprintf(`"id":"item_%[1]d","type":"command_execution","command":"echo %[1]d"`, i)
+			dec.Line([]byte(`{"type":"item.started","item":{` + item + `,"status":"in_progress"}}`))
+			dec.Line([]byte(`{"type":"item.completed","item":{` + item + `,"exit_code":1,"status":"failed"}}`))
+			if len(dec.Entries(false)) != 2 {
+				t.Fatalf("call %d is not two lines of the transcript", i)
+			}
+		}
+		return heldBytes(dec)
+	}
+	if few, many := held(10), held(1000); many != few {
+		t.Errorf("a count holds %d bytes after 10 calls and %d after 1,000, want the same", few, many)
+	}
+}

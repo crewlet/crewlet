@@ -21,6 +21,7 @@ describe("an alarm kind is read as words", () => {
   // is what says the rule reads every one of today's well.
   test.each([
     ["apply_lag", "Apply lag"],
+    ["log_stopped", "Log stopped"],
     ["read_refusals", "Read refusals"],
     ["barrier_slow", "Barrier slow"],
     ["log_headroom", "Log headroom"],
