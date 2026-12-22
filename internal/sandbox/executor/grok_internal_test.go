@@ -246,6 +246,37 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 	}
 }
 
+// A CALL GROK BUILD FAILED ITSELF READS AS FAILED BY ITS WORDS ALONE: the record of a
+// real 2.0.15 run cut off by a signal says its call failed to spawn, with no mark
+// beside it, and a person reading the run must not take it for one that worked.
+//
+// Mutation: mark a result by the record's mark alone.
+func TestAGrokCallFailedInWordsAloneReadsAsFailed(t *testing.T) {
+	t.Parallel()
+	record := grokFixture(t, "signalled.record.jsonl")
+	if bytes.Contains(record, []byte("isError")) {
+		t.Fatal("the record marks its failed call, so its words decide nothing here")
+	}
+	calls := 0
+	for _, e := range grokTranscriptOf(t, museArchive(t, map[string][]byte{"s.jsonl": record})) {
+		if e.Kind != EntryToolCall {
+			continue
+		}
+		calls++
+		if !e.Failed {
+			t.Errorf("the call that failed to spawn reads as %+v, want it failed", e)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("%d calls, want the one that failed", calls)
+	}
+	for _, e := range grokTranscriptOf(t, grokFixture(t, "plain.session.tgz")) {
+		if e.Failed {
+			t.Errorf("entry %+v is marked failed in a run whose call worked", e)
+		}
+	}
+}
+
 // grokNode is a node the helper runs on, as a box's Grok runtime holds one:
 // `<runtime>/<build>/node/bin/node`, a link to the machine's.
 func grokNodeRuntime(t *testing.T) string {
