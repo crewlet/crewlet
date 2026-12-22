@@ -31,7 +31,8 @@ const meetDecideBudget = 30 * time.Second
 // [meetDecideBudget] where one of them decides what it takes on, as the company
 // stands on this node, else nothing.
 func (e *Engine) meetDecideFor(seats []string) time.Duration {
-	if slices.ContainsFunc(seats, e.decidesIntake) {
+	company := e.Company()
+	if slices.ContainsFunc(seats, func(seat string) bool { return decidesIntake(company, seat) }) {
 		return meetDecideBudget
 	}
 	return 0
@@ -44,21 +45,22 @@ func (e *Engine) callHolder(caller sandbox.PendingRun, q meetClaimAsk) meetHolde
 	h := e.meetHolder()
 	h.room = func(ctx context.Context, handle string, call meet.Call) (meet.Reason, error) {
 		why, err := e.seatRoom(ctx, handle, call)
-		wait := time.Duration(q.DecideSeconds) * time.Second
-		if err != nil || why != "" || wait <= 0 || !e.decidesIntake(handle) {
+		// PINNED, as [Engine.takesOn]'s company is.
+		company, wait := e.Company(), time.Duration(q.DecideSeconds)*time.Second
+		if err != nil || why != "" || wait <= 0 || !decidesIntake(company, handle) {
 			return why, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
-		return e.seatTakesCall(ctx, handle, caller, q), nil
+		return e.seatTakesCall(ctx, company, handle, caller, q), nil
 	}
 	return h
 }
 
-// seatTakesCall is what handle's seat does with q, the call caller's run makes:
-// "" where it joins, a seat with no run working and one that decided nothing
-// among them, else why it stays out.
-func (e *Engine) seatTakesCall(ctx context.Context, handle string, caller sandbox.PendingRun,
+// seatTakesCall is what handle's seat, of company, does with q, the call
+// caller's run makes: "" where it joins, a seat with no run working and one that
+// decided nothing among them, else why it stays out.
+func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle string, caller sandbox.PendingRun,
 	q meetClaimAsk) meet.Reason {
 
 	what := slog.String("meet", q.Meet.String())
@@ -73,7 +75,7 @@ func (e *Engine) seatTakesCall(ctx context.Context, handle string, caller sandbo
 	case !e.intakes.asks(handle, working):
 		return meet.ReasonFinishingWork
 	}
-	in := e.intakeOf(ctx, handle, runs, e.sandbox.Load().coordinator.SeatCount(handle).Cap)
+	in := e.intakeOf(ctx, company, handle, runs, e.sandbox.Load().coordinator.SeatCount(handle).Cap)
 	in.Meet = &prompts.IntakeMeet{Caller: caller.AgentHandle, Leads: e.leadsSeat(ctx, caller.AgentHandle, handle),
 		Needed: slices.Contains(q.Needed, handle), For: cmp.Or(caller.Requester, caller.RequesterLogin),
 		Item: itemOf(caller), Summary: q.Summary, Label: types.ColleagueLabel(caller.AgentHandle)}

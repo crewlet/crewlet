@@ -28,14 +28,16 @@ import (
 // waits aside under, the run it waits behind (empty for a served conversation
 // whose run the listing did not name, and for the seat's own choice), the rule
 // its count names, whether that conversation's run is parked waiting on another
-// run (ADR-0176), which its writer is told, and whether it only goes on waiting
-// as it did, with nothing to count or tell. The zero answer starts a turn
-// beside the seat's runs.
+// run (ADR-0176), which its writer is told, whether it only goes on waiting as
+// it did, with nothing to count or tell, and whether a model was asked, which
+// takes long enough for what was read before it to have changed. An answer
+// naming no key starts a turn beside the seat's runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
 	Waits    bool
 	Again    bool
+	Asked    bool
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
@@ -74,10 +76,11 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events.Event, at besideAnswer,
 	reason string) queue.Result {
 
-	if room, known := queue.AsideRoom(ctx); known && room < len(evs) {
-		if d.HoldAside != nil {
-			d.HoldAside(ctx, handle)
-		}
+	full := func() bool {
+		room, known := queue.AsideRoom(ctx)
+		return known && room < len(evs)
+	}
+	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
 		if d.NoteDeferred != nil {
 			d.NoteDeferred(handle)
 		}
@@ -197,9 +200,12 @@ func runWorking(runs []sandbox.PendingRun, conversation string) string {
 	return ""
 }
 
-// noteStarted counts evs as starting a turn beside the seat's runs
-// ([routeStarted]), rule naming what an intake let it start on.
+// noteStarted is [Dispatcher.Started]: evs counted as starting a turn beside the
+// seat's runs ([routeStarted]), rule naming what an intake let it start on.
 func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.Event, rule routeRule) {
+	if rule == "" {
+		return
+	}
 	e.metrics.Add(metrics.SeatWakesRouted, uint64(len(evs)),
 		metrics.Attrs{"outcome": string(routeStarted), "rule": string(rule)})
 	log.DebugContext(ctx, "seat_wake_started", "seat", handle, "wakes", len(evs),

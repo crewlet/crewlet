@@ -3324,11 +3324,11 @@ func (e *Engine) sandboxSeatRuns(handle string) (atCap, awaitsAnswer bool) {
 }
 
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
-// coordinator current when the delivery arrives.
-func (e *Engine) holdAside(ctx context.Context, handle string) {
-	if rt := e.sandbox.Load(); rt != nil {
-		rt.coordinator.HoldForAside(ctx, handle)
-	}
+// coordinator current when the delivery arrives; with none no run holds the
+// seat, and the deferral alone stands.
+func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+	rt := e.sandbox.Load()
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the
@@ -3372,7 +3372,8 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 }
 
 // Readmit hands back the seat's mail set aside under key, freed by turn's run
-// leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both.
+// leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
+// no turn, whoever ended the wait says so ([Engine.handBackIntakes]).
 func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {
@@ -3383,7 +3384,7 @@ func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, e
 	if key == sandbox.AnyRunKey {
 		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
 	}
-	if n > 0 {
+	if n > 0 && turn != "" {
 		log.InfoContext(ctx, "seat_wake_readmitted", "seat", handle, "key", key, "turn_id", turn,
 			"deliveries", n, "detail", detail)
 	}

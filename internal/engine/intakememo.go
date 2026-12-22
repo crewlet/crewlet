@@ -11,19 +11,21 @@ import (
 // until one of the runs stops working, and a meet's call is declined.
 const maxIntakeAsks = 16
 
-// intakeMemo is what each seat's deliveries wait by its own choice on this node
-// (intake.go), so that none is asked about twice beside the same runs, none
-// waits past the runs it was first weighed beside, and a writer's newer message
-// of a conversation never runs before their waiting one. Forgotten as a
-// delivery settles ([Engine.settleWaiting]) and as the node lets the seat go.
+// intakeMemo is what each seat weighed on this node (intake.go), so that no
+// message is asked about twice beside the same runs, none waits past the runs
+// it was first weighed beside, and a writer's newer message of a conversation
+// never runs before their waiting one. KEPT UNTIL THE MESSAGE IS GONE
+// ([Engine.deliveryGone]), taken by a run ([Engine.tookOver]) or let go with its
+// seat, never only until its turn starts: a launch refused hands it back, and
+// weighed anew each time it might wait for good.
 type intakeMemo struct {
 	mu    sync.Mutex
 	seats map[string]*seatIntake
 }
 
-// seatIntake is one seat's: the runs working when it was last weighed, how many
-// decisions it was asked for beside them, each message waiting, and how many
-// ever have.
+// seatIntake is one seat's: the runs working when it was last asked, how many
+// decisions it was asked for beside them, each message it weighed, and how many
+// it ever has.
 type seatIntake struct {
 	working []string
 	asked   int
@@ -31,14 +33,15 @@ type seatIntake struct {
 	kept    int
 }
 
-// intakeWait is one message waiting by its seat's choice: the partition its
-// inbox drains it in ([notify.KeyOf]), its place among the seat's, the runs
-// working when it was first weighed, and those it was last weighed beside, nil
-// for one not weighed yet.
+// intakeWait is one message its seat weighed: the partition its inbox drains it
+// in ([notify.KeyOf]), its place among the seat's, the runs working when it was
+// first weighed, those it was last put off beside, nil for one not decided on,
+// and whether it was let start, which ends its waiting by the seat's choice.
 type intakeWait struct {
 	partition   string
 	place       int
 	first, last []string
+	started     bool
 }
 
 // intakeStep is what a delivery meets before anybody is asked about it.
@@ -48,7 +51,7 @@ const (
 	// intakeAsk: the seat is asked.
 	intakeAsk intakeStep = iota
 	// intakeDue: every run a message of it first waited on has stopped working,
-	// so it starts.
+	// or one was let start before, so it starts.
 	intakeDue
 	// intakeUnchanged: the seat put it off beside these very runs, or an earlier
 	// message of its partition waits, so it goes on waiting.
@@ -62,8 +65,8 @@ const (
 )
 
 // next is the step of handle's delivery of the messages ids, of partition,
-// while working, sorted, is what the seat works on. A step that leaves the
-// delivery waiting records it, and [intakeAsk] counts one decision asked.
+// while working, sorted, is what the seat works on. Every step but [intakeDue]
+// records what it weighed, and [intakeAsk] counts one decision asked.
 func (m *intakeMemo) next(handle string, ids []string, partition string, working []string) intakeStep {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -74,7 +77,7 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 		if !waits {
 			continue
 		}
-		if !slices.ContainsFunc(w.first, func(run string) bool { return slices.Contains(working, run) }) {
+		if w.started || !slices.ContainsFunc(w.first, func(run string) bool { return slices.Contains(working, run) }) {
 			return intakeDue
 		}
 		known++
@@ -94,6 +97,7 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 		s.keep(ids, partition, working, working)
 		return intakeSpent
 	}
+	s.keep(ids, partition, working, nil)
 	s.asked++
 	return intakeAsk
 }
@@ -132,15 +136,15 @@ func (m *intakeMemo) besideLocked(handle string, working []string) *seatIntake {
 // before place, waits.
 func (s *seatIntake) waitsBefore(partition string, place int, ids []string) bool {
 	for id, w := range s.waits {
-		if w.partition == partition && w.place < place && !slices.Contains(ids, id) {
+		if !w.started && w.partition == partition && w.place < place && !slices.Contains(ids, id) {
 			return true
 		}
 	}
 	return false
 }
 
-// keep records ids waiting: beside working since they were first weighed, and
-// last weighed beside last.
+// keep records ids weighed: beside working where they were not before, and last
+// put off beside last.
 func (s *seatIntake) keep(ids []string, partition string, working, last []string) {
 	for _, id := range ids {
 		w, waits := s.waits[id]
@@ -164,7 +168,24 @@ func (m *intakeMemo) wait(handle string, ids []string, partition string, working
 	}
 }
 
-// forget drops ids of handle: they run, or are settled.
+// start records that handle's delivery of ids starts: what the seat weighed of
+// it is not weighed again, and holds none of its conversation back.
+func (m *intakeMemo) start(handle string, ids []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.seats[handle]
+	if s == nil {
+		return
+	}
+	for _, id := range ids {
+		if w, weighed := s.waits[id]; weighed {
+			w.started = true
+			s.waits[id] = w
+		}
+	}
+}
+
+// forget drops ids of handle: they are gone, or a run took them.
 func (m *intakeMemo) forget(handle string, ids []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -189,8 +210,11 @@ func (m *intakeMemo) waiting() []string {
 	defer m.mu.Unlock()
 	var out []string
 	for handle, s := range m.seats {
-		if len(s.waits) > 0 {
-			out = append(out, handle)
+		for _, w := range s.waits {
+			if !w.started {
+				out = append(out, handle)
+				break
+			}
 		}
 	}
 	slices.Sort(out)

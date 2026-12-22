@@ -214,8 +214,7 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	}
 
 	holds.setAside("swe", "a", 1)
-	c.HoldForAside(t.Context(), "swe")
-	if !holds.holding("swe") {
+	if !c.HoldForAside(t.Context(), "swe", func() bool { return true }) || !holds.holding("swe") {
 		t.Fatal("an inbox holding as many aside as it keeps was left open")
 	}
 	if err := enter(c, "t3", "b"); err != nil {
@@ -237,6 +236,40 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	}
 	if !oneHolds.holding("swe") {
 		t.Fatal("at the default cap of one a run left its seat's inbox open")
+	}
+}
+
+// A FULL LIST HOLDS THE INBOX ONLY WHILE IT IS FULL, HOWEVER IT EMPTIES. One with
+// room again as it would be held is left open, and the seat handing back what
+// waits by its own choice ([Coordinator.HandBack]) lifts the hold as a run's
+// leaving does; one that hands nothing back leaves it.
+//
+// Mutation: hold without asking whether the list is still full, or hand back and
+// leave the hold, and the inbox stays held with nothing aside to lift it.
+func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	rig.withCap(2)
+	holds := rig.withHold()
+	c := rig.coordinator
+	if err := enter(c, "t1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if c.HoldForAside(ctx, "swe", func() bool { return false }) || holds.holding("swe") {
+		t.Fatal("an inbox with room again was held for a full list")
+	}
+
+	holds.setAside("swe", AnyRunKey, 2)
+	if !c.HoldForAside(ctx, "swe", func() bool { return true }) || !holds.holding("swe") {
+		t.Fatal("an inbox whose list is full was left open")
+	}
+	if n, err := c.HandBack(ctx, "swe", "chat:none"); n != 0 || err != nil || !holds.holding("swe") {
+		t.Fatalf("handing back nothing = %d, %v and lifted the hold of a full list", n, err)
+	}
+	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 2 || err != nil || holds.holding("swe") {
+		t.Fatalf("handing back what the seat put off = %d, %v, held %v; want both and an open inbox", n, err,
+			holds.holding("swe"))
 	}
 }
 

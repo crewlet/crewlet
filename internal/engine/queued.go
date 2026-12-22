@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -91,6 +92,13 @@ func (e *Engine) seatBusy(handle string) bool {
 // what each was told of why it waited.
 func (e *Engine) settleWaiting(ctx context.Context, handle string, wakes []string) {
 	e.waitsTold.forget(handle, wakes)
-	e.intakes.forget(handle, wakes)
 	e.Status().Dequeue(ctx, handle, wakes)
+}
+
+// deliveryGone is [Dispatcher.Gone]: what this node kept of gone, events that
+// will not come back to handle's seat, let go. Never as their turn starts: a
+// launch refused hands them back, and what they waited for still counts.
+func (e *Engine) deliveryGone(ctx context.Context, handle string, gone []*events.Event) {
+	e.budgetDeliveryGone(ctx, handle, gone)
+	e.intakes.forget(handle, wakeIDsOf(gone))
 }

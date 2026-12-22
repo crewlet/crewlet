@@ -2606,6 +2606,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.Intake == nil {
 		d.Intake = e.intake
 	}
+	if d.Started == nil {
+		d.Started = e.noteStarted
+	}
 	if d.Meet == nil {
 		d.Meet = e.dispatchMeet
 	}
@@ -2663,7 +2666,7 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 		d.DeadLettered = e.reportDeadLetter
 	}
 	if d.Gone == nil {
-		d.Gone = e.budgetDeliveryGone
+		d.Gone = e.deliveryGone
 	}
 	if d.Identify == nil {
 		// Live epoch at the moment of the panic: an apply can remove the seat

@@ -12,6 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
@@ -339,5 +341,41 @@ func TestAGrowthActLapsesADayAfterItWasHeld(t *testing.T) {
 	sweepLapsed(t.Context(), store, answer, sandboxtest.Fleet(func() time.Time { return heldAt.Add(sandbox.HeldLapse) })())
 	if len(answered) != 1 || answered[0] != "t-spend" {
 		t.Fatalf("answered %v at the lapse, want the growth act alone", answered)
+	}
+}
+
+// A DELEGATED REVIEW IS READ WHERE IT WAITS EACH TIME ITS WAKE COMES BACK. A wake
+// set aside for its seat's runs is handed back as the event the last read left
+// it, and by then its delegate may have answered in another turn: it starts none.
+//
+// Mutation: pass a review already read through, and a turn starts on a request
+// that waits on nobody.
+func TestADelegatedReviewIsReadAgainEachTimeItsWakeComesBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fleet := memory.NewFleet()
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
+	heldAt := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	held := sandboxtest.DelegatedParked(t, store, "t-held", []string{"security-a", "security-b"}, heldAt)
+	e := &Engine{backends: &Backends{Fleet: fleet}}
+	wake := []*events.Event{events.New(types.DelegatedReview{AgentHandle: "security-a", Rule: 1,
+		Kind: string(delegated.KindSSHOperate), RequestID: held.ID, HeldTurn: "t-held", HeldLaunch: held.LaunchID,
+		Requester: "swe"}, events.TraceContext{})}
+	for range 2 {
+		wake = e.readDelegatedRequests(ctx, "security-a", wake)
+		if len(wake) != 1 {
+			t.Fatal("a review whose request waits on its delegate was dropped")
+		}
+		if read, ok := events.DataAs[*types.DelegatedReviewRead](wake[0]); !ok || read.Request == nil {
+			t.Fatalf("the wake carries %T, want the review with its request", wake[0].Data)
+		}
+	}
+	if _, ok, err := store.GiveDelegateVerdict(ctx, "t-held", held.LaunchID, held.ID, sandbox.HeldVerdict{
+		By: "security-a", Verdict: string(delegated.Allow), Confidence: string(delegated.High),
+		Reason: "routine restart", At: heldAt.Add(time.Minute)}); err != nil || !ok {
+		t.Fatalf("GiveDelegateVerdict = %v, %v", ok, err)
+	}
+	if left := e.readDelegatedRequests(ctx, "security-a", wake); len(left) != 0 {
+		t.Fatal("a review its delegate had answered came back as work")
 	}
 }
