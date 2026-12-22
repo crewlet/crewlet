@@ -1075,18 +1075,16 @@ const endBegunPoll = 200 * time.Millisecond
 // ([Paths.JobRefused]) and only then reads the script it published: with none,
 // a script that begins later finds itself refused before its harness, so there
 // is nothing to wait for. One published is asked to end by the box's last job
-// ([sandbox.Sandbox.EndJob]), and is ended once it marks its end
-// ([Paths.Done]) within [sandbox.JobKillWait], its harness's stop and the
-// kernel's. One no process of the job any more (its box killed it) is ended.
+// ([sandbox.Sandbox.EndJob]), and is ended once its wrapper marks its end
+// ([Paths.Done]: a [harnessOver] may be followed by the script's next harness)
+// within [sandbox.JobKillWait], its harness's stop and the kernel's. One no
+// process of the job any more (its box killed it) is ended.
 func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
-	q := shellword.Quote
-	read := ": > " + q(paths.JobRefused()) + " || exit 1; if [ -e " + q(paths.Done()) + " ]; then echo done; else cat " +
-		q(paths.JobScript()) + " 2> /dev/null || :; fi"
 	var asked time.Time
 	tick := time.NewTicker(endBegunPoll)
 	defer tick.Stop()
 	for {
-		res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
+		res, err := box.Exec(ctx, refuseJob(paths), sandbox.ExecOptions{})
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 		}
@@ -1121,6 +1119,16 @@ func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths)
 		case <-tick.C:
 		}
 	}
+}
+
+// refuseJob is the shell refusing the job ([Paths.JobRefused]), then printing
+// `done` where its wrapper marked its end ([isDone]), else the script it
+// published ([Paths.JobScript]), else what the marker holds, nothing for a job
+// that published neither.
+func refuseJob(paths Paths) string {
+	q := shellword.Quote
+	return ": > " + q(paths.JobRefused()) + " || exit 1; ebm=$(cat " + q(paths.Done()) + " 2> /dev/null); case $ebm in ''|" +
+		harnessOver + ") cat " + q(paths.JobScript()) + ` 2> /dev/null || printf %s "$ebm";; *) echo done;; esac`
 }
 
 // writeSearched writes each of searched into box, the i-th written at

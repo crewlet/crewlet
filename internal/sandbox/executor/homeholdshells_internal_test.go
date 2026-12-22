@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -168,4 +169,53 @@ func TestAHoldThatCannotMarkNoneSaysSo(t *testing.T) {
 			t.Errorf("the hold exited %d saying %q, want it failed naming %s", code, stderr, none)
 		}
 	})
+}
+
+// A FAILED START TAKES THE WRAPPER'S MARK ALONE FOR ITS JOB'S END: a script
+// that launches its harness again marks the first one over ([harnessOver])
+// while it goes on, so its record is read, to be asked to end. A mark with no
+// script to ask reads as neither ended nor never begun.
+//
+// Mutations, each red: take any mark for the end; read none.
+func TestARefusedJobHasEndedOnlyByItsWrappersMark(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, c := range []struct{ name, marker, script, want string }{
+			{"nothing published", "", "", ""},
+			{"a script published", "", "1 4242\n", "1 4242"},
+			{"a script between two harnesses", harnessOver + "\n", "1 4242\n", "1 4242"},
+			{"the wrapper's mark", "0\n", "1 4242\n", "done"},
+			{"a harness over and no script", harnessOver + "\n", "", harnessOver},
+		} {
+			p := PathsFor(sandbox.NewFakeSandbox("box"))
+			p.Home = t.TempDir()
+			putAt(t, p.WorkDir()+"/any", "")
+			for file, body := range map[string]string{p.Done(): c.marker, p.JobScript(): c.script} {
+				if body != "" {
+					putAt(t, file, body)
+				}
+			}
+			code, out, stderr := saidUnder(t, argv, "", refuseJob(p))
+			if code != 0 || strings.TrimSpace(out) != c.want {
+				t.Errorf("%s: read as %q (exit %d, %q), want %q", c.name, out, code, stderr, c.want)
+			}
+			if _, err := os.Stat(p.JobRefused()); err != nil {
+				t.Errorf("%s: the job was not refused: %v", c.name, err)
+			}
+		}
+	})
+}
+
+// A JOB OVER ITS HARNESS THAT NAMES NO SCRIPT KEEPS THE HOLD: nothing says
+// whether another harness runs, so a start that failed puts nothing back.
+//
+// Mutation: read it as a job that never reached its script.
+func TestAJobWithNoScriptToAskKeepsItsHold(t *testing.T) {
+	t.Parallel()
+	boxes, paths := linkedBoxes(t, 1, t.TempDir()+"/settings.json", false)
+	putAt(t, paths[0].Done(), harnessOver+"\n")
+	err := (&Runner{harness: Copilot{}}).endBegun(context.WithoutCancel(t.Context()), boxes[0], paths[0])
+	if err == nil || !strings.Contains(err.Error(), "names no script to end") {
+		t.Errorf("the job read as ended (%v), want it said that no script could be asked", err)
+	}
 }

@@ -636,12 +636,14 @@ func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptio
 // beganThenFailed is a box whose start fails after its job began: the job's
 // wrapper took its claim and its harness wrote the home's settings.json, then
 // the box lost the job's exec. script, where set, is what the job's script
-// recorded of its end protocol, and end answers an end request.
+// recorded of its end protocol, over a harness of it over and marked so, and
+// end answers an end request.
 type beganThenFailed struct {
 	sandbox.Sandbox
 
 	t      *testing.T
 	script string
+	over   bool
 	end    func(script int) error
 	ended  *[]string
 }
@@ -649,6 +651,11 @@ type beganThenFailed struct {
 func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbox.ExecOptions) (string, error) {
 	p := executor.PathsFor(b.Sandbox)
 	takeJobClaim(ctx, b.t, b.Sandbox)
+	if b.over {
+		if err := os.WriteFile(p.Done(), []byte("harness-over\n"), 0o600); err != nil {
+			b.t.Fatal(err)
+		}
+	}
 	if b.script != "" {
 		if err := os.WriteFile(p.JobScript(), []byte(b.script), 0o600); err != nil {
 			b.t.Fatal(err)
@@ -675,7 +682,8 @@ func (b beganThenFailed) EndJob(_ context.Context, commandID string, script int)
 // within [sandbox.JobKillWait] keeps the hold, saying so, for the next clear.
 //
 // Mutations, each red: put nothing back under a begun job; put back without
-// asking it to end; wait for no end; let a script that begins late go on.
+// asking it to end; wait for no end; let a script that begins late go on; take
+// a harness over, with another to follow, for the job's end.
 func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -683,12 +691,15 @@ func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 		end          func(done string) error
 		putBack      bool
 		asked        bool
+		over         bool
 	}{
-		{"a job its box killed", "1 4242", func(string) error { return sandbox.ErrNotJobProcess }, true, true},
+		{"a job its box killed", "1 4242", func(string) error { return sandbox.ErrNotJobProcess }, true, true, false},
 		{"a job that ends when asked", "1 4242", func(done string) error { return os.WriteFile(done, []byte("0\n"), 0o600) },
-			true, true},
-		{"a job that never reached its script", "", nil, true, false},
-		{"a job that never ends", "1 4242", func(string) error { return nil }, false, true},
+			true, true, false},
+		{"a job between two harnesses", "1 4242", func(done string) error { return os.WriteFile(done, []byte("0\n"), 0o600) },
+			true, true, true},
+		{"a job that never reached its script", "", nil, true, false, false},
+		{"a job that never ends", "1 4242", func(string) error { return nil }, false, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -697,7 +708,7 @@ func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 			paths := executor.PathsFor(box)
 			plant(t, box, map[string]string{".copilot/settings.json": person})
 			var ended []string
-			failing := beganThenFailed{Sandbox: box, t: t, script: c.script, ended: &ended,
+			failing := beganThenFailed{Sandbox: box, t: t, script: c.script, over: c.over, ended: &ended,
 				end: func(int) error { return c.end(paths.Done()) }}
 			_, err := runner.Start(t.Context(), failing, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
 				Steer: loadsSteer})
