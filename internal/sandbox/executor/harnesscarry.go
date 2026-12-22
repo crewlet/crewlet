@@ -1115,8 +1115,8 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	}
 	for _, s := range scopes {
 		dir := q(path.Join(root, s.dir))
-		cmds = append(cmds, `if [ -d `+dir+` ]; then find `+dir+` -depth -mindepth 1 -type d -exec rmdir -- {} + `+
-			`2>/dev/null; fi; :`)
+		cmds = append(cmds, `if [ -d `+dir+` ]; then `+
+			shellword.OverFound(`find `+dir+` -depth -mindepth 1 -type d -print0`, `rmdir --`)+` 2>/dev/null; fi; :`)
 	}
 	if err := execEach(ctx, box, cmds, "emptying the seat's shared memory of what no owner names"); err != nil {
 		return nil, err
