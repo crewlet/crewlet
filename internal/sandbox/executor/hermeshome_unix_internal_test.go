@@ -3,7 +3,9 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -779,6 +781,74 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 				t.Errorf("the run's overlay reads %s (%v), want the toolsets %v off", out, err, tc.want)
 			}
 		})
+	}
+}
+
+// askedBox is a box that keeps the last command it was asked to run and runs none.
+type askedBox struct {
+	sandbox.Sandbox
+
+	home, asked string
+}
+
+func (b *askedBox) Home() string { return b.home }
+
+func (b *askedBox) ReadFile(context.Context, string) ([]byte, error) {
+	return []byte("a-session 0\n"), nil
+}
+
+func (b *askedBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	b.asked = cmd
+	return sandbox.ExecResult{}, errors.New("not run")
+}
+
+// NO `hermes` OF THE ENGINE'S RUNS IN THE HOME A LINK LEADS TO, since any one
+// writes there, `--version` too: a run's script settles its home first, and a
+// save, a read of the session's record and a count of its requests, asked
+// outside the script, run in the home the box's last run had. A Hermes home in
+// the box is the one each runs in.
+//
+// Mutations, each red: read the release before the home is settled; run any of
+// the three under the home the box pins.
+func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{true, false} {
+		sh := boxShellsHere(t)[0]
+		paths := Paths{Home: t.TempDir()}
+		want := paths.HermesHome()
+		if linked {
+			paths, _ = linkedHermesHome(t, nil)
+			want = paths.HermesRunHome()
+		}
+		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		box := &askedBox{home: paths.Home}
+		asked := func(ask func() error) string {
+			t.Helper()
+			if err := ask(); err == nil || box.asked == "" {
+				t.Fatalf("the box was asked %q (%v)", box.asked, err)
+			}
+			return box.asked
+		}
+		bin, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+		writeHostProgram(t, bin+"/hermes", []byte("#!/bin/sh\nprintf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\nexit 1\n"), 0o700)
+		for _, command := range []struct{ name, script string }{
+			{"a run", hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes())},
+			{"a save", hermesOnDemand(paths, "a-session", paths.SessionStaging(), paths.SessionCapture())},
+			{"the record", asked(func() error { _, err := hermesRecordDump(t.Context(), box, "a-session"); return err })},
+			{"the count", asked(func() error { _, _, err := (Hermes{}).storeRequests(t.Context(), box, paths); return err })},
+		} {
+			_ = os.Remove(log)
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", command.script)...) //nolint:gosec // the script under test
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
+			out, _ := cmd.CombinedOutput() // each fails, as its hermes does
+			homes := strings.Fields(readAt(log))
+			if len(homes) == 0 || slices.ContainsFunc(homes, func(home string) bool { return home != want }) {
+				t.Errorf("a home linked out of the box %v, %s: hermes ran in %q, want %s: %s", linked, command.name, homes, want, out)
+			}
+			putAt(t, paths.HermesStateDB(), "a store")
+		}
 	}
 }
 

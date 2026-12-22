@@ -42,7 +42,7 @@ var (
 )
 
 // hermesOwnHome is the part of a run's script that settles the Hermes home it
-// runs in, once the release is read. Where [Paths.HermesHome], or its state.db,
+// runs in, before Hermes runs at all. Where [Paths.HermesHome], or its state.db,
 // config.yaml or .env, is a link out of the box ([homeInsideShell]), that is a
 // home of the box's own at [Paths.HermesRunHome], so the run has a gateway of its
 // own and its launch never edits the session store a link leads to; what
