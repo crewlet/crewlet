@@ -86,9 +86,10 @@ func copilotMap(paths Paths, mirrors map[string]string) string {
 // copilotMapSeen is the shell of one launch attempt's end where its extension
 // found the variable outside Copilot and ended it before its first request
 // (copilot_steer.js, THE MIRROR'S CONFIGURATION SEEN): it says so once, with
-// the release, and starts the run again without the mapping.
+// the release, and starts the run again without the mapping. NEVER ONE THAT WENT
+// ON: a launch that answered did its work, whatever the mark says.
 func copilotMapSeen(paths Paths) string {
-	return fmt.Sprintf(`if [ -z "$endedas" ] && [ -z "$nm" ] && [ -f %s ]; then nm=1; `+
+	return fmt.Sprintf(`if [ -z "$endedas" ] && [ -z "$nm" ] && [ -f %s ] && [ "$code" != 0 ] && ! fresh | grep -qF '"type":"assistant.message"'; then nm=1; `+
 		`printf '{"type":"%s","data":{"mirror":true,"release":"%%s"}}\n' "$mr"; `+
 		`printf 'crewlet: GitHub Copilot CLI %%s does not keep %s from what it starts, so this run is not offered the memory of its repository'"'"'s GitHub mirror\n' "$mr" >&2; `+
 		`continue; fi`+"\n", shellword.Quote(paths.CopilotMapSeen()), copilotRelaunchMark, copilotMapVar)

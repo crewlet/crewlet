@@ -123,6 +123,10 @@ const config = /*crewlet:config*/ null
 // (internal/api/mcpbridge, pollHold), and the same again is room for a relay.
 const pollAbortMs = 20_000
 
+// leavingMs is how long a launch being ended is given no answer: many times the
+// 2 s a deleted launch takes to exit on 1.0.129, for a loaded box.
+const leavingMs = 30_000
+
 // stopAskMs bounds the ask made as the main agent stops. A waiting note is
 // answered at once; an empty ask is held by the route, so this is what every
 // run's end waits when no note waits: one second, a round trip to a relayed
@@ -467,8 +471,9 @@ async function arm({
   // leaveMapped ends this attempt before its first model request, which Copilot
   // holds for this hook: the mark for the script, a new session deleted, and
   // Copilot ended: this process's parent, which the SDK joins the session
-  // through, or 1 where Copilot is gone already. It never answers, so no
-  // request goes while Copilot leaves.
+  // through, or 1 where Copilot is gone already. No answer while Copilot leaves
+  // (leavingMs), so no request goes; one that stays gets it, and the run goes
+  // on as it is, which the script then never starts again.
   const leaveMapped = async () => {
     try {
       writeFileSync(mapSeen, "")
@@ -477,7 +482,7 @@ async function arm({
     }
     if (source === "new") await removeRefused()
     if (process.ppid > 1) process.kill(process.ppid, "SIGTERM")
-    await new Promise((resolve) => setTimeout(resolve, 2 ** 31 - 1))
+    await new Promise((resolve) => setTimeout(resolve, leavingMs))
   }
 
   // unbridged stops the run once for the agent agentId's server under a

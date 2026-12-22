@@ -31,7 +31,7 @@ printf ' %s ' "$*" >> "$s/args"; cat > /dev/null
 : > "$HOME/.crewlet/copilot-armed"
 if [ -e "$HOME/leaky" ] && [ -n "${GIT_CONFIG_GLOBAL-}" ] &&
   grep -qF "\"mapping\":\"GIT_CONFIG_GLOBAL\",\"mapSeen\":\"$HOME/.crewlet/copilot-map-seen\"" "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs"; then
-  : > "$HOME/.crewlet/copilot-map-seen"; kill -TERM $$
+  : > "$HOME/.crewlet/copilot-map-seen"; [ -e "$HOME/stays" ] || kill -TERM $$
 fi
 d="$COPILOT_HOME/session-state/$id"; mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
 [ ! -f "$HOME/probe.sh" ] || sh "$HOME/probe.sh" > "$s/probe" 2>&1
@@ -319,5 +319,20 @@ func TestACopilotReleaseThatLeaksTheMirrorRunsWithoutIt(t *testing.T) {
 	}
 	if res.Text != "done" {
 		t.Errorf("the run answered %q, want the second launch's answer", res.Text)
+	}
+}
+
+// A RUN THAT WENT ON IS NEVER RUN AGAIN: a Copilot that stayed past its
+// extension's signal answers the brief, so the mark starts no second launch.
+//
+// Mutation: start again on the mark alone.
+func TestACopilotRunThatAnsweredPastALeakIsNotRunTwice(t *testing.T) {
+	t.Parallel()
+	r := newMirrorRig(t)
+	plantFile(t, r.box.Home()+"/leaky", "")
+	plantFile(t, r.box.Home()+"/stays", "")
+	r.start(nil)
+	if launches := strings.Fields(r.seen("launches")); len(launches) != 1 {
+		t.Fatalf("the run made the launches %q, want the one that answered", launches)
 	}
 }
