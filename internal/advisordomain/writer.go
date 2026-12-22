@@ -570,6 +570,26 @@ func (w *Writer) ClearAlarm(ctx context.Context, c Call, node, kind, instance st
 		})
 }
 
+// RecordMachines records what some machines did in one minute, once: a part of a
+// minute recorded already answers [ErrExists]. [MachinesOf] makes a minute's records.
+func (w *Writer) RecordMachines(ctx context.Context, c Call, m Machines) (statelog.Result, error) {
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := m.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	return w.write(ctx, c, MachinesSubject(m.Minute, m.Part), ScopeSet{Subject: true}, statelog.PatternCreate,
+		OpMeasure, m, func(tx *sql.Tx) (int64, error) {
+			// ONE MACHINE SAYS FOR ALL OF THEM: a record's rows are written at once.
+			_, position, err := machineRow(ctx, tx, m.Nodes[0].Node, time.Minute, m.Minute)
+			if err != nil || position > 0 {
+				return 0, existsOr(err, "what the machines did at %s was recorded already", m.Minute)
+			}
+			return 0, nil
+		})
+}
+
 // openEpisode reports whether the series holds an open episode.
 func openEpisode(ctx context.Context, tx *sql.Tx, series string) (bool, error) {
 	var n int
@@ -979,6 +999,38 @@ func series(node, kind, instance string) error {
 	return nil
 }
 
+// validate refuses a minute of the machines no rows could be made of.
+func (m Machines) validate() error {
+	switch {
+	case m.Minute.IsZero() || !m.Minute.Equal(m.Minute.Truncate(time.Minute)):
+		return invalid("minute is a minute's start, and %s is not one", m.Minute)
+	case m.Part < 0:
+		return invalid("part counts a minute's records from 0, and is %d", m.Part)
+	case len(m.Kept) == 0 || m.Kept[0].Keep != 0 || m.Kept[len(m.Kept)-1].Span != time.Minute:
+		return invalid("kept begins with the rows the expiry alone removes and ends with those of a minute")
+	case len(m.Nodes) == 0:
+		return invalid("nodes names at least one node")
+	}
+	for i, k := range m.Kept[1:] {
+		if wider := m.Kept[i].Span; k.Span <= 0 || wider <= k.Span || wider%k.Span != 0 {
+			return invalid("kept names each span before those it is made of, and has %s before %s", wider, k.Span)
+		}
+	}
+	for i, n := range m.Nodes {
+		if err := printable("node", n.Node, MaxWordBytes); err != nil {
+			return err
+		}
+		if i > 0 && n.Node <= m.Nodes[i-1].Node {
+			return invalid("nodes names each node once, in the order of their ids, and has %q after %q", n.Node,
+				m.Nodes[i-1].Node)
+		}
+		if n.Did.Readings <= 0 {
+			return invalid("what %s's machine did comes of at least one reading", n.Node)
+		}
+	}
+	return nil
+}
+
 // validate refuses an expiry for day that is not a UTC day's start, or whose
 // span is shorter than its retention.
 func (e Expiry) validate(day time.Time) error {
@@ -993,6 +1045,7 @@ func (e Expiry) validate(day time.Time) error {
 		{"runs_for", e.RunsFor, RunRetention},
 		{"reports_for", e.ReportsFor, ReportRetention},
 		{"alarms_for", e.AlarmsFor, AlarmRetention},
+		{"machines_for", e.MachinesFor, MachineRetention},
 	} {
 		if cut.span < cut.retain {
 			return invalid("%s is %s, and no shorter than %s", cut.field, cut.span, cut.retain)

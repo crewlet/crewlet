@@ -1,8 +1,8 @@
 // Package advisordomain is the state log's record of what the Advisor found and
 // what became of it: each finding's episodes and their history, the Advisor's
-// runs, its weekly reports and the alarm episodes its detectors read, on the
-// `CREWLET_ADVISOR_LOG` stream and applied into every data node's replicated
-// estate.
+// runs, its weekly reports and the alarm episodes its detectors read; and of what
+// each of the fleet's machines did. It is on the `CREWLET_ADVISOR_LOG` stream and
+// applied into every data node's replicated estate.
 //
 // # Who has to agree on it
 //
@@ -25,6 +25,8 @@
 //   - `report`, by ISO week: the week's report, created once.
 //   - `alarm`, by [AlarmSeriesID] of a node, an alarm's kind and its instance:
 //     its episodes, raised and cleared.
+//   - `machines`, by the minute and which part of it: what the machines did in
+//     it, created once.
 //   - `retention`, by UTC day: the day's expiry, created once.
 //
 // The eviction, the generation, the barrier and the trimmed record are the
@@ -38,7 +40,18 @@
 // (a state transition), `explain` (the model's words, bound to one verdict
 // digest) and `release` (a person lifts the key's hold). On a run: `request`
 // and `record`, which also moves each class it ran to done. `write` on a
-// report, `raise` and `clear` on an alarm series, `expire` on a day.
+// report, `raise` and `clear` on an alarm series, `measure` on a minute of the
+// machines, `expire` on a day.
+//
+// # What a machine did
+//
+// One node reads every node's machine (internal/engine's machine history) and
+// writes the fleet's minute, so a machine that died is in the last one it was read
+// in, and the log takes a record a minute rather than one a minute from each node.
+// The applier adds each machine's part ([machine.Summary]) to a row of each span it
+// is kept by ([MachinesKept]), and drops that machine's finer rows once they are
+// older than those are kept. One that has gone is in no record, so its last hours
+// stay as fine as they were until the retention takes them.
 //
 // # Legal moves
 //
@@ -72,11 +85,12 @@
 // One `expire` record a day ([ExpiryFor]), on every node identically: closed
 // episodes and their history after [ClosedRetention] (a key's row stays while
 // it has an episode, a standing hold or an ineffective fix), runs after
-// [RunRetention], reports after [ReportRetention] and cleared alarm episodes
-// after [AlarmRetention], each judged on the log's clock: the applier cuts
-// at the expiry record's broker instant less the span it carries, against the
-// broker instant it stamped each row with, and a zero instant or span cuts
-// nothing. No span is shorter than its retention, and a day is swept once.
+// [RunRetention], reports after [ReportRetention], cleared alarm episodes after
+// [AlarmRetention] and what a machine did after [MachineRetention], each judged
+// on the log's clock: the applier cuts at the expiry record's broker instant
+// less the span it carries, against the broker instant it stamped each row with,
+// and a zero instant or span cuts nothing. No span is shorter than its retention,
+// and a day is swept once.
 //
 // # The applier judges no text
 //
