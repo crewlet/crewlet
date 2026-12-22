@@ -182,8 +182,9 @@ const copilotStaticBlocked = "compaction_static_context_blocked"
 // 1.0.129 (measured). Before a relaunch the refused attempt must be gone, its
 // directory and its store rows (copilot_storecheck.mjs, on the box's node,
 // which must load node:sqlite), else the run fails naming what was found. A
-// resume launches with the sets its session stored and is never relaunched;
-// neither is a run past its first answered request.
+// resume launches with the sets its session stored, and is relaunched only out
+// of the checkout it started in ([copilotStartLeft]); a run past its first
+// answered request never is.
 func copilotAttempts(paths Paths, harness string) string {
 	q := shellword.Quote
 	res := q(paths.Result())
@@ -213,6 +214,7 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`cleared() { if [ -e %s/"$s" ]; then printf '{"type":"%s","data":{"reason":"state","session":"%%s"}}\n' "$s"; return 1; fi; `+
 		`node %s %s "$s"; }`, sessions, copilotRefusedMark, q(paths.CopilotStoreCheck()),
 		q(paths.CopilotHome()+"/session-store.db"))
+	b.WriteString(copilotStartLeft(paths))
 	line(`while :; do`)
 	line(`at=$((at + 1))`)
 	b.WriteString(copilotLaunchCompose(paths, `"$kf" "$ka"`))
@@ -224,7 +226,8 @@ func copilotAttempts(paths Paths, harness string) string {
 	b.WriteString(unwatch)
 	line(`[ -z "$over" ] || printf '%%s\n' '{"type":"%s"}'`, copilotOverEvent)
 	line(`{ [ -z "$endedas" ] && [ "$code" != 0 ] && refused; } || break`)
-	line(`if [ "$k" = yes ]; then %s; break; fi`, refused("resume"))
+	line(`if [ "$k" = yes ]; then if startleft; then printf '{"type":"%s","data":{"resumed":true}}\n'; continue; fi; %s; break; fi`,
+		copilotRelaunchMark, refused("resume"))
 	line(`left=$n; [ "$kv" = -1 ] || left=$kv`)
 	line(`if [ "$left" -le 0 ]; then %s; break; fi`, refused("alone"))
 	// NO RELAUNCH WITHOUT THE EXTENSION'S DELETE: switched off as the guard saw
@@ -247,6 +250,21 @@ func copilotAttempts(paths Paths, harness string) string {
 		`printf '%%s\n' %s >> "$rr/skipped"; fi`, q(paths.CopilotExtensionOff()), q(paths.CopilotExtension()+"/extension.mjs"),
 		q(paths.CopilotArmed()), sizeBelow("el", "ec"), copilotLastRotated("rx"), q(copilotExtensionNotRun))
 	return b.String()
+}
+
+// copilotStartLeft is the shell function startleft: a resume Copilot refused
+// in the checkout it starts in (cs) for its static budget, one cloned or grown
+// since the session was kept, leaves it for the working directory, so what a
+// checkout holds never ends a session it could go on without. It names that
+// checkout not started in in the session's kept names ([copilotKeptSets]), as
+// a new session's relaunch does, so no later resume tries it again; it fails
+// where the run started in none, or in one with no set to leave out. The
+// refused resume left only its brief in the journal, which the next resumes
+// (measured on 1.0.129), so nothing is deleted.
+func copilotStartLeft(paths Paths) string {
+	return fmt.Sprintf(`startleft() { [ -n "$cs" ] && grep -qxF -e "${cs##*/}" %s || return 1; `+
+		`{ [ ! -f "$ks" ] || grep -vxF -e "${cs##*/}" "$ks"; printf '/%%s\n' "${cs##*/}"; } > "$ks.new" && mv -f "$ks.new" "$ks"; }`+"\n",
+		shellword.Quote(Copilot{}.checkoutHome(paths).state+"/sets"))
 }
 
 // copilotExtensionNotRun is the line a run says once where the extension it
