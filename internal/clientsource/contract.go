@@ -511,7 +511,7 @@ var contract = []Entry{
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessLeftOutWhy", ReadUnion,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
-	{"HarnessLeftOutFile", ReadInterface,
+	{"HarnessMemoryWaiting", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessMemoryLeftOut", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},

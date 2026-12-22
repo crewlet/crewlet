@@ -406,8 +406,8 @@ func TestAFinalPassCopiesWhatWasFiledBeforeItsFenceClosed(t *testing.T) {
 	f := newFixture(t, 2)
 	before, after := f.put("a sealed database"), f.put("one filed while the pass copied")
 	f.waits = [][]objstore.Key{{before.Key}}
-	r, err := f.final(func(context.Context) error {
-		if _, err := f.target.Stat(t.Context(), before.Key.Name()); err != nil {
+	r, err := f.final(func(ctx context.Context) error {
+		if _, err := f.target.Stat(ctx, before.Key.Name()); err != nil {
 			t.Errorf("the fence closed before the pass copied what waited: %v", err)
 		}
 		f.waits = [][]objstore.Key{{before.Key, after.Key}}
