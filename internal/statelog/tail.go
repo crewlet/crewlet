@@ -14,9 +14,8 @@ import (
 // log and the question is its NEWEST row-writing record. Framework records
 // (barriers; trimmed records, ADR-0080) write no domain row and carry no
 // operation id, so they are stepped over. "Held": the ledger, which travels in
-// snapshots ([Domain.OpsTable]) so a donor's applies count, has the operation,
-// sequence AND broker instant ([tables.appliedRecord]), or a retained record
-// matches, at any generation up to the rows' ([logRecord.heldBy]). A "no" may be
+// snapshots ([Domain.OpsTable]) so a donor's applies count, or a retained record
+// matches it at any generation up to the rows' ([logRecord.heldBy]). A "no" may be
 // false (lost ledger rows, [TailRecord.LedgerLostBefore]; a gate dropped the
 // record), costing a refusal the operator overrides ([ReanchorGuard.Discard]); no
 // answer skips a record unsaid.
