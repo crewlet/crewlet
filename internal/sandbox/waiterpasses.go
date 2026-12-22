@@ -140,7 +140,7 @@ func (w *Waiter) passesState(ctx context.Context, manager *Manager, run PendingR
 	case nowErr != nil:
 		return "", ""
 	case p.Until.StoodFor(now, 0):
-		return PassCut, passesPastBound
+		return PassCut, p.pastBound()
 	case run.PastDeadline(w.fleet()):
 		return PassCut, "past the turn's wall-clock cap"
 	}

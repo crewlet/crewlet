@@ -32,6 +32,9 @@ type runWrites struct {
 	// or finishing ([Coordinator.waitingRuns]); gone says the latest write
 	// that landed deleted its row.
 	waits, gone bool
+
+	// finishes says the latest write moves the run to [StatusFinishing].
+	finishes bool
 }
 
 // countWrite is one write that moves a run between its seat's sets, from the
@@ -110,7 +113,7 @@ func (c *Coordinator) writingCountLocked(run PendingRun, from, to string) *count
 	if run.ConversationKey != "" {
 		writes.conversation = run.ConversationKey
 	}
-	writes.waits = keepsKeys(run, to)
+	writes.waits, writes.finishes = keepsKeys(run, to), to == StatusFinishing
 	// A MEET'S CLAIM BOUND TO THE RUN is the slot this write takes over,
 	// counted once (meetclaim.go).
 	if w.slot && w.handle != "" && !c.takeMeetClaimLocked(w.handle, w.turn) {

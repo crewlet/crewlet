@@ -32,6 +32,9 @@ type besideDispatcher struct {
 	*Dispatcher
 	asked, ran, holds, sandboxHolds int
 	aside                           [][]*events.Event
+
+	// asideErr is what SetAside answers.
+	asideErr error
 }
 
 func newBesideDispatcher(conds inbox.Conditions,
@@ -50,8 +53,9 @@ func newBesideDispatcher(conds inbox.Conditions,
 			b.asked++
 			return beside(ctx, evs)
 		},
-		SetAside: func(_ context.Context, _ string, _ besideAnswer, evs []*events.Event) {
+		SetAside: func(_ context.Context, _ string, _ besideAnswer, evs []*events.Event) error {
 			b.aside = append(b.aside, evs)
+			return b.asideErr
 		},
 		HoldAside:    func(context.Context, string) { b.holds++ },
 		HoldSandbox:  func(context.Context, string) { b.sandboxHolds++ },
@@ -74,11 +78,12 @@ func personsMessage(conversation string) *events.Event {
 // carried out: a key sets the delivery aside under it and starts nothing; none
 // starts a turn; a store that cannot say defers it; one past what the inbox
 // keeps aside holds the inbox; one whose every wake the routing settled is
-// acknowledged as worked. At the cap the inbox hold stays and the runs are not
-// asked.
+// acknowledged as worked; one whose wait could not be recorded is offered again,
+// never left behind passes nobody told of it. At the cap the inbox hold stays
+// and the runs are not asked.
 //
-// Mutation: start a turn on a keyed answer, or set aside past the room, and
-// this goes red.
+// Mutation: start a turn on a keyed answer, set aside past the room, or set
+// aside whatever SetAside answered, and this goes red.
 func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *testing.T) {
 	t.Parallel()
 	free := inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}
@@ -88,6 +93,7 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 	for name, tc := range map[string]struct {
 		conds   inbox.Conditions
 		beside  func(context.Context, []*events.Event) (besideAnswer, error)
+		err     error
 		room    int
 		outcome queue.Outcome
 		ran     int
@@ -106,10 +112,13 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 			outcome: queue.OutcomeDefer},
 		"past what the inbox keeps aside, the inbox is held": {conds: free, beside: waits, room: 0,
 			outcome: queue.OutcomeDefer, holds: 1},
+		"a wait that could not be recorded defers it": {conds: free, beside: waits, room: queue.MaxAside,
+			err: errors.New("the store did not answer"), outcome: queue.OutcomeDefer, aside: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := newBesideDispatcher(tc.conds, tc.beside)
+			b.asideErr = tc.err
 			ctx := queue.WithAsideRoom(t.Context(), tc.room)
 			got := b.Dispatch(ctx, "swe", []*events.Event{personsMessage("chat:C1")})
 			if got.Outcome != tc.outcome || b.ran != tc.ran || len(b.aside) != tc.aside || b.holds != tc.holds {
@@ -419,12 +428,7 @@ func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
 	ctx := t.Context()
 	r, coordinator := besideRig(t)
 	ran := subscribeBeside(t, r)
-	if err := r.store.SetStatus(ctx, "run-1", sandbox.StatusFinishing, sandbox.Fence{}); err != nil {
-		t.Fatalf("SetStatus: %v", err)
-	}
-	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
-		t.Fatalf("OnStarted: %v", err)
-	}
+	runFinishes(t, r, coordinator)
 	if count := coordinator.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
 		t.Fatalf("the seat counts %+v, want run-1 finishing, waiting and holding no slot", count)
 	}
@@ -438,5 +442,76 @@ func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
 	r.e.waitsTold.mu.Unlock()
 	if why != asideFinishingLine {
 		t.Errorf("the follow-up's writer was told %q, want %q", why, asideFinishingLine)
+	}
+	first := mustRow(t, r.store, "run-1").JobPasses()
+	if !first.ForMail || first.Until.Since(first.Since) >= passesOwnBound {
+		t.Fatalf("the passes read %+v, want their end brought forward for the message", first)
+	}
+	r.post(t, "lead", "chat:C1", "and ping me after", 8)
+	if again := mustRow(t, r.store, "run-1").JobPasses(); !again.Until.Equal(first.Until) {
+		t.Errorf("a second message moved the passes' end from %v to %v", first.Until, again.Until)
+	}
+}
+
+// passesOwnBound is the bound [runFinishes] gives run-1's passes.
+const passesOwnBound = time.Hour
+
+// runFinishes ends run-1's turn while its harness runs its passes, and has the
+// coordinator recount it.
+func runFinishes(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator) {
+	t.Helper()
+	ctx := t.Context()
+	if _, won, err := r.store.MarkFinishing(ctx, "run-1", r.job, []sandbox.HarnessPass{sandbox.PassMemory},
+		passesOwnBound); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if won, err := r.store.MoveToFinishing(ctx, "run-1", decided.Ending.ID); err != nil || !won {
+		t.Fatalf("MoveToFinishing = %v, %v", won, err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+}
+
+// MAIL SET ASIDE WHILE THE RUN WORKED IS JUDGED AGAIN AS ITS PASSES START: one
+// the run never read waits on them alone and hastens them; one it read is
+// worked, and cuts no memory short for a message nobody waits on.
+//
+// Mutations: hand no mail back as the run starts to finish, and the unread one
+// waits out the passes' own bound; hasten before the worked are dropped, and
+// the read one cuts them.
+func TestOnlyUnreadMailHastensAFinishingRunsPasses(t *testing.T) {
+	t.Parallel()
+	for name, read := range map[string]bool{"read": true, "unread": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, coordinator := besideRig(t)
+			ran := subscribeBeside(t, r)
+			r.post(t, "lead", "chat:C1", "use staging, not production", 7)
+			if read {
+				box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+				viewHolds(t, box, 1)
+				taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
+				settled, err := r.store.SettleHook(ctx, "run-1",
+					sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
+			}
+			runFinishes(t, r, coordinator)
+			if got := ran(); len(got) != 0 {
+				t.Fatalf("turns ran on %v in the finishing run's conversation", got)
+			}
+			if p := mustRow(t, r.store, "run-1").JobPasses(); p.ForMail == read {
+				t.Errorf("the passes read %+v, want them hastened %v", p, !read)
+			}
+		})
 	}
 }

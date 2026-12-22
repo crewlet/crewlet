@@ -1118,7 +1118,7 @@ func worstRow(t *testing.T) PendingRun {
 		// and lease, and the answer's spend at the widest counts.
 		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
 			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
-			Over: PassStopped, Why: markup(PassWhyMax), Collected: true,
+			ForMail: true, Over: PassStopped, Why: markup(PassWhyMax), Collected: true,
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,

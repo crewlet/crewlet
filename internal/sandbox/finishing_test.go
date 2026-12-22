@@ -607,10 +607,12 @@ func TestPassesWhoseHostIsGoneAreRecordedLostAndAnnounced(t *testing.T) {
 // done once the job ends, cut at their bound or the turn's deadline, each on
 // the row before executor_passes_over goes out; passes still within both are
 // left running and nothing is announced, and a verdict the store refused is
-// announced only once a later poll writes it.
+// announced only once a later poll writes it. A waiting message leaves them
+// [PassesMailWait], and an end then is said as the message's.
 //
 // Mutation: announce before the verdict lands, time the bound off anything
-// but the row, or skip the deadline, and a case goes red.
+// but the row, skip the deadline, or say a hastened end as their own bound's,
+// and a case goes red.
 func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -620,7 +622,12 @@ func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 		over     PassOutcome
 		why      string
 		endFails bool
+		mail     bool
 	}{
+		{name: "hastened, within the time left", state: JobRunning, after: PassesMailWait - time.Second, mail: true},
+		{name: "hastened, past it", state: JobRunning, after: PassesMailWait + time.Second, mail: true,
+			over: PassCut, why: passesForMail},
+		{name: "hastened, ended sooner", state: JobEnded, mail: true, over: PassDone},
 		{name: "running within both", state: JobRunning, after: 30 * time.Second},
 		{name: "ended", state: JobEnded, over: PassDone},
 		{name: "past their bound", state: JobRunning, after: 2 * time.Minute, over: PassCut, why: passesPastBound},
@@ -640,6 +647,11 @@ func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 				run.Deadline = fleettime.StoredDeadline(rig.now.Add(2 * time.Hour))
 			})
 			finishingOn(t, rig.pending, run.LaunchID, bound)
+			if tc.mail {
+				if won, err := rig.pending.HastenPasses(t.Context(), "t1", run.LaunchID, PassesMailWait); err != nil || !won {
+					t.Fatalf("HastenPasses = %v, %v", won, err)
+				}
+			}
 			state := tc.state
 			rig.polls(&state)
 			rig.now = rig.now.Add(tc.after)

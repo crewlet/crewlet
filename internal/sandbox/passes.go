@@ -144,6 +144,10 @@ type RunPasses struct {
 	Since coord.Stored[coord.InRuns] `json:"since,omitzero"`
 	Until coord.Stored[coord.InRuns] `json:"until,omitzero"`
 
+	// ForMail says Until was brought forward for a message waiting on the run
+	// ([PendingStore.HastenPasses]), so an end at it is said as that.
+	ForMail bool `json:"for_mail,omitempty"`
+
 	// Over is how the passes ended, the row's verdict: done by themselves, or
 	// ended by the engine (their bound, a stop, a loss), with Why its sentence
 	// for it; empty while they run. THE FIRST END STANDS ([PendingStore.EndPasses]).
@@ -166,6 +170,15 @@ type RunPasses struct {
 
 	// Extra is every key of the passes this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// pastBound is the engine's sentence for passes cut at Until: the bound their
+// harness gave them, or the time a waiting message left them.
+func (p RunPasses) pastBound() string {
+	if p.ForMail {
+		return passesForMail
+	}
+	return passesPastBound
 }
 
 // PassCollector is a collection's claim on a job's passes: the coordinator

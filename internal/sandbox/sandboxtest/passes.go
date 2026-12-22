@@ -118,6 +118,59 @@ func testARelaunchAndADeleteWaitForThePassesCollected(t *testing.T, s sandbox.Pe
 	}
 }
 
+// A WAITING MESSAGE BRINGS THE PASSES' BOUND FORWARD, ONCE: only for a run whose
+// turn is over, never later than the bound it had, and never again for a second
+// message, or a conversation with quick writers would put its own mail off.
+func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	hasten := func(turnID, launch string, within time.Duration) bool {
+		t.Helper()
+		won, err := s.HastenPasses(ctx, turnID, launch, within)
+		if err != nil {
+			t.Fatalf("HastenPasses %s: %v", turnID, err)
+		}
+		return won
+	}
+	finishing := func(turnID string) string {
+		t.Helper()
+		launch := mustLaunched(t, s, run(turnID))
+		mustFinishing(t, s, turnID, launch)
+		if hasten(turnID, launch, time.Second) {
+			t.Fatalf("passes were hastened before %s's turn was over", turnID)
+		}
+		ending := decide(t, s, turnID, everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
+		if won, err := s.MoveToFinishing(ctx, turnID, ending); err != nil || !won {
+			t.Fatalf("MoveToFinishing = %v, %v", won, err)
+		}
+		return launch
+	}
+	launch := finishing("t1")
+	before := mustGet(t, s, "t1").JobPasses()
+	if hasten("t1", launch, 2*passBound) || hasten("t1", "another-job", time.Second) {
+		t.Fatal("passes were hastened past their bound, or for another job")
+	}
+	if !hasten("t1", launch, time.Minute) {
+		t.Fatal("the first waiting message did not hasten the passes")
+	}
+	hastened := mustGet(t, s, "t1").JobPasses()
+	if !hastened.ForMail || !hastened.Until.Before(before.Until) || !hastened.Since.Equal(before.Since) {
+		t.Fatalf("the hastened passes read %+v, want their bound alone brought forward from %v", hastened, before.Until)
+	}
+	if hasten("t1", launch, time.Second) {
+		t.Fatal("a second waiting message moved the passes' bound again")
+	}
+	if again := mustGet(t, s, "t1").JobPasses(); !again.Until.Equal(hastened.Until) {
+		t.Fatalf("the bound moved to %v, want %v kept", again.Until, hastened.Until)
+	}
+	launch = finishing("t2")
+	if won, err := s.EndPasses(ctx, "t2", launch, sandbox.PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	if hasten("t2", launch, time.Second) {
+		t.Fatal("passes already over were hastened")
+	}
+}
+
 // AN ENDING WAITS FOR ITS PASSES IN FINISHING, moved once and only while they
 // run; the passes' end stands as the first writer recorded it, and the
 // collection that comes after records its own reading only where none did.

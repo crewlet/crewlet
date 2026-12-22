@@ -32,9 +32,9 @@ type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
 	Waits    bool
-	// Finishing says the conversation's run has ended its turn and its
-	// harness still runs its own passes after it in the box.
-	Finishing bool
+	// Finishing is the job whose harness still runs its own passes after the
+	// turn of Run, which keep the conversation busy; empty where none does.
+	Finishing string
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
@@ -76,7 +76,16 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 			"the seat's inbox holds as many deliveries aside as it keeps"), true
 	}
 	if d.SetAside != nil {
-		d.SetAside(ctx, handle, at, evs)
+		if err := d.SetAside(ctx, handle, at, evs); err != nil {
+			log.WarnContext(ctx, "seat_wake_aside_unrecorded", "seat", handle, "turn_id", at.Run,
+				"error", err.Error(), "detail", "the delivery is deferred and offered again: the run's "+
+					"harness would otherwise keep it waiting to the end of its passes' own bound")
+			if d.NoteDeferred != nil {
+				d.NoteDeferred(handle)
+			}
+			return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: the run's passes could "+
+				"not be told that a message waits on them: %s", handle, err)), true
+		}
 	}
 	return queue.Aside(at.Key, "it waits for the seat's run it relates to"), true
 }
@@ -110,7 +119,10 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	var at besideAnswer
 	if busy {
 		at = besideAnswer{Key: conversation, Run: runWorking(runs, conversation), Rule: ruleConversation,
-			Waits: waitingIn(listed, conversation), Finishing: finishingIn(listed, conversation)}
+			Waits: waitingIn(listed, conversation)}
+		if run, finishing := rt.coordinator.FinishingOn(handle, conversation, listed); finishing {
+			at.Run, at.Finishing = run.TurnID, run.LaunchID
+		}
 	}
 	if len(runs) > 0 {
 		wrote, ok := e.writtenOf(ctx, handle, runs)
@@ -181,14 +193,6 @@ func waitingIn(runs []sandbox.PendingRun, conversation string) bool {
 	})
 }
 
-// finishingIn reports whether a run of runs whose own conversation is
-// conversation is finishing: its turn over, its harness's passes still running.
-func finishingIn(runs []sandbox.PendingRun, conversation string) bool {
-	return slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-		return run.Status == sandbox.StatusFinishing && run.ConversationKey == conversation
-	})
-}
-
 // runWorking is the turn of the run of runs whose own conversation is
 // conversation, empty where none names it (a run that served it).
 func runWorking(runs []sandbox.PendingRun, conversation string) string {
@@ -211,14 +215,29 @@ func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.E
 
 // setAside is [Dispatcher.SetAside]: evs counted and said waiting aside under
 // at, and each person among their writers told why, once ([Engine.tellAside]).
-func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) {
+// Where they wait on a finishing run's passes alone, those are left
+// [sandbox.PassesMailWait] more, first ([sandbox.PendingStore.HastenPasses]):
+// an error is a store that did not take it.
+func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
+	if at.Finishing != "" && e.runSteers != nil {
+		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.PassesMailWait)
+		if err != nil {
+			return err
+		}
+		if hastened {
+			log.InfoContext(ctx, "executor_passes_hastened", "seat", handle, "turn_id", at.Run,
+				"launch_id", at.Finishing, "within", sandbox.PassesMailWait.String(),
+				"detail", "a message waits on the run, whose turn is over; its harness's own passes are "+
+					"cut then, unless they end sooner")
+		}
+	}
 	e.metrics.Add(metrics.SeatWakesRouted, uint64(len(evs)),
 		metrics.Attrs{"outcome": string(routeWaited), "rule": string(at.Rule)})
 	log.InfoContext(ctx, "seat_wake_aside", "seat", handle, "key", at.Key, "turn_id", at.Run,
 		"wake_ids", wakeIDsOf(evs))
 	why := runsAfterLine
 	switch {
-	case at.Finishing:
+	case at.Finishing != "":
 		why = asideFinishingLine
 	case at.Waits:
 		why = asideWaitLine
@@ -228,6 +247,7 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 	for _, ev := range evs {
 		e.tellAside(ctx, handle, ev, why)
 	}
+	return nil
 }
 
 // asideLine is why a wake of a conversation another run works waits, as its

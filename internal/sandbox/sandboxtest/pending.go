@@ -162,6 +162,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"OnlyARunningJobIsMarkedFinishing", testOnlyARunningJobIsMarkedFinishing},
 		{"ARelaunchAndADeleteWaitForThePassesCollected", testARelaunchAndADeleteWaitForThePassesCollected},
 		{"AnEndingWaitsForItsPassesInFinishing", testAnEndingWaitsForItsPassesInFinishing},
+		{"AWaitingMessageHastensPassesOnce", testAWaitingMessageHastensPassesOnce},
 		{"OneCollectionClaimsAJobsPassesAtATime", testOneCollectionClaimsAJobsPassesAtATime},
 		{"AReleaseKeepsWhatItsCollectionCharged", testAReleaseKeepsWhatItsCollectionCharged},
 		{"AMarkListsOnlyNamedPasses", testAMarkListsOnlyNamedPasses},

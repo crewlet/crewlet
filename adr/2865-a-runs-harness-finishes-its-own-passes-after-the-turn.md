@@ -21,6 +21,7 @@
   - `internal/sandbox.TestAJobInItsPassesIsHeldToItsTurnCap`
   - `internal/sandbox.TestTwoNodesCollectingOneJobsPassesChargeAndPublishThemOnce`
   - `internal/sandbox.TestThePassesPollWritesTheirVerdictThenAnnouncesIt`
+  - `internal/engine.TestOnlyUnreadMailHastensAFinishingRunsPasses`
   - `internal/sandbox.TestAPassesCollectionWhoseRecordFailsHandsItsChargeBack`
   - `internal/sandbox.TestACollectionWhoseClaimWasTakenOverIsBusyAndHandsItsChargeBack`
 - **Tag-status:** unreleased
@@ -77,6 +78,13 @@ read ends it. A colleague's
 `wait_for_run` is answered from the end the turn owes as it ends, never held for
 the passes.
 
+**A waiting message brings their end forward, once.** The conversation's next
+turn needs the box, so its message waits; the first one the run never read
+leaves the passes 30 seconds, by moving their bound on the row, which the box's
+node reads as it reads the harness's own. A later message, or the seat's next
+holder, moves nothing. Mail that waited while the run worked is judged again as
+the run comes to finishing, so a message the run read cuts nothing.
+
 **How a pause and its kin end them.** A pause that stops running work stops
 them; a pause that does not lets them run to their bound. Retiring the seat,
 the turn's cap and its deadline cut them. A seat moving to another node goes
@@ -93,6 +101,12 @@ turn; killed, the seat forgets what it learned.
 
 **Hold the slot until they end.** The seat could start no other conversation
 while a box saves notes, and the cap would count work nobody asked for.
+
+**End them as a message comes.** A conversation with quick replies would never
+have its memory saved: every reply would cut the turn before it. Thirty seconds
+is a judgement, not a measurement.
+
+**Let the message wait them out.** Minutes, on work that is not the writer's.
 
 ## Consequences
 

@@ -1865,6 +1865,28 @@ func (s *CoordStore) MoveToFinishing(ctx context.Context, turnID, ending string)
 	return won, err
 }
 
+// HastenPasses brings a finishing run's passes' bound forward for a waiting
+// message. See the contract on [PendingStore].
+func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+	now, err := s.RunsNow(ctx)
+	if err != nil {
+		return false, fmt.Errorf("sandbox: reading the clock run %s's passes are hastened by: %w", turnID, err)
+	}
+	until := coord.StoredOn[coord.InRuns](now.Shown().Add(within))
+	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		if p == nil || run.LaunchID != launch || run.Status != StatusFinishing || p.ForMail ||
+			p.Over != "" || p.Collected || !until.Before(p.Until) {
+			return false
+		}
+		next := *p
+		next.Until, next.ForMail = until, true
+		run.Passes = &next
+		return true
+	})
+	return won, err
+}
+
 // EndPasses records the engine's end of a job's passes. See the contract on
 // [PendingStore].
 func (s *CoordStore) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,

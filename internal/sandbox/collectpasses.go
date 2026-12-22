@@ -91,6 +91,17 @@ func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun) error
 // passesPastBound is the engine's sentence for passes cut at their bound.
 const passesPastBound = "past the bound its harness gave them"
 
+// passesForMail is the engine's sentence for passes cut for a message that
+// waited on them [PassesMailWait]: no failure of theirs.
+const passesForMail = "a message was waiting for the run"
+
+// PassesMailWait is how long a job's passes go on once a message waits on them
+// ([PendingStore.HastenPasses]). NOT AT ONCE: every quick reply would cut the
+// turn before it off from its memory. THIRTY SECONDS is a judgement, not
+// measured: a wait a person puts up with, against the two minutes Qwen Code
+// gives one extraction and the five it gives a dream.
+const PassesMailWait = 30 * time.Second
+
 // passesAt is what a relaunch's frame found of passes it collects with no
 // verdict on the row ([Coordinator.framePasses]): past their bound, and past
 // the time to end them and the host grace after it (giveUp).
@@ -185,7 +196,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 		switch {
 		case collection.Over != "":
 		case at.pastBound:
-			collection.Over, collection.Why = PassCut, passesPastBound
+			collection.Over, collection.Why = PassCut, p.pastBound()
 		default:
 			collection.Over = PassDone
 		}

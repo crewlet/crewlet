@@ -1915,6 +1915,13 @@ func (s *refusingStore) MoveToFinishing(ctx context.Context, turnID, ending stri
 	return s.inner.MoveToFinishing(ctx, turnID, ending)
 }
 
+func (s *refusingStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+	if s.called("HastenPasses") {
+		return false, errRefusedCall
+	}
+	return s.inner.HastenPasses(ctx, turnID, launch, within)
+}
+
 func (s *refusingStore) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,
 	why string) (bool, error) {
 	if s.called("EndPasses") {
