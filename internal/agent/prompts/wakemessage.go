@@ -38,6 +38,9 @@ const wakeNameMax = steer.MaxNameRunes
 // corrects the task nor stands as the later word.
 func WakeMessage(w steer.Wake, b provenance.Boundary, conversation string) string {
 	writer := WakeWriter(w, b)
+	if w.Happened != nil {
+		return eventMessage(w, b, writer)
+	}
 	if w.InAMeet() {
 		return meetMessage(w, b, writer)
 	}
@@ -91,6 +94,46 @@ func wakePlace(w steer.Wake, b provenance.Boundary) string {
 			"in shows which."
 	}
 	return said
+}
+
+// eventMessage is w, an event about the run's work ([steer.Wake.Happened]), as
+// [WakeMessage] hands it over: the engine's sentence on what happened, what it
+// names a line each and quoted, who did it, and the words it carries, if any,
+// inside their fence. NOBODY IS SAID TO HAVE WRITTEN IT: whoever closed an issue
+// need not have written the description it carries, whose fence names its writer.
+func eventMessage(w steer.Wake, b provenance.Boundary, writer string) string {
+	said := []string{w.Happened.Did}
+	for _, f := range w.Happened.Facts {
+		said = append(said, "- "+f.Label+": "+cmp.Or(provenance.Quoted(b, f.Value, types.MaxFactRunes), "unnamed"))
+	}
+	if left := w.Happened.Left; left > 0 {
+		said = append(said, "- and "+strconv.Itoa(left)+" more, left out here: read them where it happened")
+	}
+	line := ""
+	if w.Relation != steer.RelationEngine && (w.Relation != steer.RelationOutside || w.Account != "" || w.Name != "") {
+		// NOBODY IS NAMED where nobody did it: an alarm clearing, a monitor's alert.
+		line = "Done by " + wakeActor(w, b) + ". "
+	}
+	line += "Read it as a record of this work's state and weigh it against the task."
+	if w.OwesAnswer {
+		line += " It asks for an answer, given where it happened."
+	}
+	if holds := runsFor(w.RunsFor, b); holds != "" {
+		line += " " + holds
+	}
+	for _, r := range w.Earlier {
+		line += " " + earlierRead(EarlierRun{Turn: r.Turn, Outcome: r.Outcome, StoppedBy: r.StoppedBy},
+			"this message", b)
+	}
+	said = append(said, line+" "+wakeHandle(w))
+	if w.Text != "" {
+		carries := "The text it carries:"
+		if w.Cut > 0 {
+			carries = "The text it carries, " + strconv.Itoa(w.Cut) + " characters of it left out:"
+		}
+		said = append(said, "", carries, provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text))
+	}
+	return carried(WakeHeadOpen + writer + WakeHeadClose + "\n" + strings.Join(said, "\n"))
 }
 
 // wakeHandle is the sentence naming w by the id `hand_back_message` takes, or,
@@ -205,7 +248,18 @@ func runsFor(p steer.Principal, b provenance.Boundary) string {
 // outside writer leads with their platform and account, the name they chose
 // after it, each it may have chosen quoted ([quotedName]). The seat's own
 // record and the engine's name no person.
+//
+// AN EVENT'S IS THE ENGINE, which states it: whoever caused it is named beneath
+// ([eventMessage]), as having done it.
 func WakeWriter(w steer.Wake, b provenance.Boundary) string {
+	if w.Happened != nil {
+		return "the engine"
+	}
+	return wakeActor(w, b)
+}
+
+// wakeActor is who wrote w, or did what it tells of, as the engine names them.
+func wakeActor(w steer.Wake, b provenance.Boundary) string {
 	switch {
 	case w.Relation == steer.RelationSelf:
 		return "this seat"

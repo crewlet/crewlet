@@ -531,6 +531,12 @@ type Wake struct {
 	// order, "" and 0 for a wake from no meet.
 	Meet string
 	Seq  int
+
+	// Happened is what happened, where the wake is an event rather than a
+	// message somebody wrote ([types.ExternalNotification.Happened]), nil for a
+	// message. Text is then what the event carries of somebody's words, a
+	// review's or an item's description, or "" for none.
+	Happened *types.NotificationEvent
 }
 
 // MaxNameRunes bounds a wake's writer's name and account as filed

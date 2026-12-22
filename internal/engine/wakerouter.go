@@ -145,7 +145,7 @@ func refusalRule(err error) (routeRule, bool) {
 // Why a wake stays on the inbox ([routeOf]), as seat_wake_left_queued says it.
 const (
 	stayKind      = "kind"       // not a ledgered type, or one answered on its own channel
-	stayNoComment = "no_comment" // no comment by its source's word, so more than its words happened
+	stayUnsaid    = "unsaid"     // no comment, and its source states nothing of what happened
 	stayBurst     = "burst"      // several messages merged, where a wake states one writer
 	stayScheduled = "scheduled"  // a schedule's fire, its own instance
 	stayWorked    = "worked"     // the completion ledger records it worked
@@ -245,10 +245,10 @@ type runWork struct {
 }
 
 // routeOf is the runs of runs wake ev, from o, is for, in their order, or why
-// it is for none. EVERY COMMENT ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT
-// (ADR-3065), as its source declares one ([types.ExternalNotification.Comment]),
-// and nothing else is: a run is handed words, so an event that is more than its
-// words runs as its own turn. runs is EVERY RUN THE SEAT HAS LISTED, one that
+// it is for none. EVERY COMMENT ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT, AND
+// EVERY EVENT ITS SOURCE STATES (ADR-3065, [comments], [happened]). What a source
+// says nothing of runs as its own turn: the run would be handed words and not
+// told what happened. runs is EVERY RUN THE SEAT HAS LISTED, one that
 // takes no message now among them, so a comment about that one's work is never
 // read as being about none ([aboutRuns]). worked says the completion ledger
 // records one of ev's keys worked.
@@ -269,8 +269,8 @@ func routeOf(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked b
 		return nil, stayBurst
 	case worked:
 		return nil, stayWorked
-	case !comments(ev):
-		return nil, stayNoComment
+	case !tells(ev):
+		return nil, stayUnsaid
 	}
 	if out := aboutRuns(runs, ev, o, work, lead); len(out) > 0 {
 		return out, ""
@@ -292,6 +292,21 @@ func relates(ev *events.Event, o wakeOrigin) bool {
 func comments(ev *events.Event) bool {
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	return ok && n != nil && n.Comment != nil
+}
+
+// tells reports whether a run handed ev learns all of what happened from it.
+func tells(ev *events.Event) bool { return comments(ev) || happened(ev) }
+
+// happened reports whether ev's source states what happened
+// ([types.ExternalNotification.Happened]).
+func happened(ev *events.Event) bool { return happeningOf(ev) != nil }
+
+// happeningOf is what ev's source states happened, nil where it states nothing.
+func happeningOf(ev *events.Event) *types.NotificationEvent {
+	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
+		return n.Happened
+	}
+	return nil
 }
 
 // aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]) and
@@ -547,7 +562,16 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	parties := e.liveParties()
 	ask := turnAskFor(e.notifyPrompts(), parties, handle, []*events.Event{ev})
 	label := ask.Label()
-	if label == nil {
+	what, text := happeningOf(ev), ask.Text()
+	switch {
+	case what != nil:
+		// ITS SUBJECT IS A FACT IT STATES, so only the words it carries are fenced.
+		if text = ""; label == nil {
+			label = new(provenance.Label)
+		} else {
+			text = ask[0].Text
+		}
+	case label == nil:
 		return steer.Wake{}, false
 	}
 	by, kind := o.requester, iam.ActorAgent
@@ -577,9 +601,9 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		owes = reply.String()
 	}
 	// WHAT IT WAS WRITTEN ON IS NOT ITS WRITER'S WORDS, so neither the item's title
-	// nor the place joins the text its fence holds.
-	title, on, unplaced, text := "", "", false, ask.Text()
-	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
+	// nor the place joins the text its fence holds. An event states both itself.
+	title, on, unplaced := "", "", false
+	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil && what == nil {
 		title, text = ask[0].Lead, ask[0].Text
 		if n.Comment != nil {
 			on, unplaced = n.Comment.On, n.Comment.Unplaced
@@ -596,7 +620,7 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		Conversation: o.conversation, Partition: notify.KeyOfAll([]*events.Event{ev}), Label: *label,
 		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev),
 		Title: nameCut(title), On: provenance.Shortened(on, provenance.MaxPlaceRunes), Unplaced: unplaced,
-		Text: text, Message: message,
+		Text: text, Message: message, Happened: what,
 	}, true
 }
 

@@ -160,7 +160,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			if len(about) == 0 {
 				continue
 			}
-			if comments(ev) {
+			if tells(ev) {
 				read, _ := e.routeWake(ctx, handle, listed, ev, nil, route.memo, work)
 				answered = read && answered
 			}
@@ -205,7 +205,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 }
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
-// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event that is no comment, or
+// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event its source does not state, or
 // about a run that takes no message now, still never starts a second turn on
 // work a run is on. work is what each run worked on, by turn ([Engine.workOf]).
 func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,

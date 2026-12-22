@@ -109,9 +109,9 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			false, stayScheduled},
 		{"a wake the ledger worked", woken, wake, here, true, stayWorked},
 		{"an event that is no comment", woken, events.New(types.ExternalNotification{Body: "closed"},
-			events.TraceContext{}), here, false, stayNoComment},
+			events.TraceContext{}), here, false, stayUnsaid},
 		{"an assignment", woken, events.New(types.TaskAssigned{TaskID: "t-1"}, events.TraceContext{}), here, false,
-			stayNoComment},
+			stayUnsaid},
 		{"no item on either side", bare, wake, wakeOrigin{conversation: "chat:C2"}, false, stayOtherWork},
 		{"an empty item on either side", sandbox.PendingRun{TurnID: "run-1", WorkItem: &types.WorkItem{}}, wake,
 			wakeOrigin{conversation: "chat:C2", item: &types.WorkItem{}}, false, stayOtherWork},
@@ -182,7 +182,7 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 	} {
 		stays := stayOtherWork
 		if tc.ev == assigned {
-			stays = stayNoComment
+			stays = stayUnsaid
 		}
 		to, why := routeOf(tc.runs, tc.ev, tc.o, false, nil, tc.lead)
 		switch {

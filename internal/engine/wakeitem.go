@@ -88,6 +88,8 @@ type wakeSealBody struct {
 	Earlier      []steer.EarlierRun `json:"earlier"`
 	Meet         string             `json:"meet"`
 	Seq          int                `json:"seq"`
+
+	Happened *types.NotificationEvent `json:"happened,omitempty"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.
@@ -120,7 +122,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq,
+			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, Happened: w.Happened,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -176,7 +178,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq,
+		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, Happened: body.Happened,
 		HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
 }
 
@@ -245,9 +247,10 @@ func roomOfWake(w steer.Wake) sandbox.WakeRoom {
 }
 
 // redirects reports whether w is the word of whom its run works for or of who
-// leads its seat, which is shown before anybody else's.
+// leads its seat, which is shown before anybody else's. AN EVENT NEVER IS, whoever
+// caused it: one push can fail ten checks.
 func redirects(w steer.Wake) bool {
-	return w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead
+	return w.Happened == nil && (w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead)
 }
 
 // maxWakeItemUnits is the most UTF-16 units one wake item's message may take

@@ -432,13 +432,13 @@ func TestACommentTheRecordDidNotAnswerForIsOfferedAgain(t *testing.T) {
 	}
 }
 
-// BELOW THE CAP, AN EVENT ABOUT A RUN'S WORK THAT IS NO COMMENT WAITS ON THE RUN AND
-// IS NOT HANDED TO IT: a turn of its own beside the run would be a second one on
-// the same work.
+// BELOW THE CAP, AN EVENT ABOUT A RUN'S WORK WAITS ON THE RUN, HANDED TO IT WHERE ITS
+// SOURCE STATES WHAT HAPPENED and never otherwise: a turn of its own beside the
+// run would be a second one on the same work.
 //
-// Mutation: hand the run what is no comment, or start its turn beside the run, and
-// this goes red.
-func TestAnEventAboutARunsWorkThatIsNoCommentWaitsOnIt(t *testing.T) {
+// Mutation: hand the run an unstated event, keep a stated one from it, or start
+// either's turn beside the run, and this goes red.
+func TestAnEventAboutARunsWorkWaitsOnItAndIsHandedOverWhereStated(t *testing.T) {
 	t.Parallel()
 	r, _ := besideRig(t)
 	ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "review",
@@ -450,6 +450,16 @@ func TestAnEventAboutARunsWorkThatIsNoCommentWaitsOnIt(t *testing.T) {
 	}
 	if got := r.filed(t); len(got) != 0 {
 		t.Errorf("the run was handed %v, want the review left to its own turn", got)
+	}
+	stated := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "review",
+		Sender: "ceo", Body: "rename the flag", Addressed: true,
+		Happened: notify.Happening("A reviewer asked for changes on your change.")}, events.TraceContext{})
+	stated.Payload = ev.Payload
+	if at, err := r.e.beside(t.Context(), "swe", []*events.Event{stated}); err != nil || at.Key == "" {
+		t.Errorf("the stated review waits on %+v, %v, want the run", at, err)
+	}
+	if got := r.filed(t); !slices.Equal(got, []string{stated.ID.String()}) {
+		t.Errorf("the run was handed %v, want the stated review", got)
 	}
 }
 
