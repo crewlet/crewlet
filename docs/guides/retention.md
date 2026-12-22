@@ -121,7 +121,9 @@ and never while the log's clock cannot be read.
 Every age the trim judges on a log is on that log's clock, read once a tick
 after its state: the records' stored instants and the tombstones are its
 broker's. A log whose clock cannot be read is neither published nor purged that
-tick, as when its state cannot be. A backup is no log's stamp: the node that
+tick, as when its state cannot be. Where the log answers those but not how old its
+records are, `age_floor` is unreadable and blocks the trim, with the broker's
+answer in the term. A backup is no log's stamp: the node that
 takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
 it there, at the latest the fleet's time can be, so no node whose beat has
 measured its clock trims on a copy older than `backup_max_age`, whichever way
@@ -222,7 +224,8 @@ hold:
 - **and** the log holds records older than `min_age`, which the age term would
   release and the blocked trim is keeping. This is read from the log (the age
   term's sequence against the log's first), so a young or empty log stays silent
-  however long the block lasts.
+  however long the block lasts. Where the `age_floor` term itself could not be
+  read, every record the log holds counts.
 
 Its detail names the log, the blocking term and up to how many records it keeps:
 exactly that many on a strict log, at most that many on a compacted one (the

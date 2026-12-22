@@ -2785,16 +2785,18 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	return need, nil
 }
 
-// lacksRemoved reports rows that lack a record the log no longer holds, which only
-// a peer's snapshot brings back. One predicate for the join and the heartbeat that
-// requests one, for [passedByAReanchor]'s reason. [statelog.Replayable] spells the
-// zero cases: a never-written stream reports 0, a purge-emptied one one past its last.
+// lacksRemoved reports rows that lack a record the log no longer holds, which only a
+// peer's snapshot brings back ([statelog.Replayable] spells the zero cases).
 //
-// ON A LOG EACH NODE RE-ANCHORS FOR ITSELF, rows on a deleted stream have applied
-// nothing of this one, whatever their number says, so they lack what was removed of it
-// ([publishedFloors.removed]) or may have aged out. Never by where it starts: that also rises
-// where a record was replaced, which a reanchor misses nothing of, and these rows may
-// be the only ones left of a day or a vector.
+// ON A LOG EACH NODE RE-ANCHORS FOR ITSELF, rows on a deleted stream have applied nothing
+// of this one, so they lack what was removed of it ([publishedFloors.removed]) or may have
+// aged out. Never by where it starts: a replaced record raises that too, and a reanchor
+// misses nothing of it.
+//
+// AGE NEEDS NO RULE OF ITS OWN on the same stream: once the newest record these rows
+// consumed is past the limit, all they consumed is, so where the log starts says what they
+// lack. Unseen is only a restored log whose aged records end exactly at the next one here,
+// which nothing tells from a log these rows are whole on.
 func lacksRemoved(domain statelog.Domain, at statelog.Position, keyed time.Time, stats jetstream.LogStats,
 	removed uint64, now time.Time) bool {
 

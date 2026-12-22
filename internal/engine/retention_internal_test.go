@@ -582,6 +582,47 @@ func TestTheNewestRecordATickRemovesIsFound(t *testing.T) {
 	}
 }
 
+// A TICK THAT CANNOT FIND WHAT IT WOULD REMOVE IS BLOCKED, by the age term and with the
+// broker's answer, so its row starts the clock `trim_blocked` reads: an error alone left
+// the row as it was, and a log nobody trims any more would raise nothing.
+//
+// Mutations: go on without the instant, and the purge hides a restored log; ask it of a
+// log that claims an identity, or where nothing is removed, and each tick reads for nothing.
+func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
+	t.Parallel()
+	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, EachOwn: true, AgeFloor: 40, HasBackupFloor: true, BackupFloor: 90,
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 90}
+	permitted := statelog.Trim(in.Terms())
+	if permitted.Blocked() || permitted.To != 40 {
+		t.Fatalf("the premise: the terms permit removing below %d (%s: %s), want 40", permitted.To, permitted.BlockedBy, permitted.Detail)
+	}
+	at := time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)
+	var asked []uint64
+	answer := func(err error) func(uint64) (time.Time, error) {
+		asked = nil
+		return func(to uint64) (time.Time, error) {
+			asked = append(asked, to)
+			return at, err
+		}
+	}
+	ends := statelog.LogEnds{First: 1, Last: 90}
+	if d, newest := decideTrim(in, ends, answer(nil)); d.Blocked() || d.To != 40 || !newest.Equal(at) || !slices.Equal(asked, []uint64{40}) {
+		t.Errorf("it removes below %d, the newest of %s, asked for %v; want 40, %s, once", d.To, newest, asked, at)
+	}
+	d, newest := decideTrim(in, ends, answer(errors.New("the leader did not answer")))
+	if d.BlockedBy != statelog.TermAgeFloor || d.To != 0 || !newest.IsZero() ||
+		!strings.Contains(d.Detail, "the leader did not answer") {
+		t.Errorf("unanswered, it removes below %d, blocked by %q: %q; want nothing, by %s and with the answer",
+			d.To, d.BlockedBy, d.Detail, statelog.TermAgeFloor)
+	}
+	if d, _ := decideTrim(in, statelog.LogEnds{First: 40, Last: 90}, answer(errors.New("down"))); d.Blocked() || asked != nil {
+		t.Errorf("with nothing to remove it asked for %v and is blocked by %q", asked, d.BlockedBy)
+	}
+	if d, newest := decideTrim(in, ends, nil); d.To != 40 || !newest.IsZero() {
+		t.Errorf("on a log that claims an identity it removes below %d and names %s", d.To, newest)
+	}
+}
+
 // logMade is when the log of a case that publishes a row by hand was created: every row
 // names its stream.
 var logMade = time.Date(2031, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -709,7 +750,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, logMade, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -754,7 +795,7 @@ func TestATrimStoppedBeforeItsPurgeHasSaidWhatItRemoves(t *testing.T) {
 	if _, err := r.apply(ctx, running.log, running.domain, running.runner.Committed().Generation, statelog.TrimDecision{
 		To:    stats.LastSeq,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: stats.LastSeq, Known: true}},
-	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt,
+	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, time.Time{},
 		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}}); err == nil {
 		t.Fatal("the premise: a tick stopped after its row was written purged all the same")
 	}
@@ -785,7 +826,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, logMade, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}

@@ -891,13 +891,21 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	in.FeedAckFloor, in.HasFeed, in.FeedReadable = r.feedTerm(ctx, running)
 	in.AgeFloor, err = r.ageFloor(ctx, running.log, stats, r.cfg.MinAge(), clock)
 	if err != nil {
-		return statelog.Position{}, fmt.Errorf("find the age floor: %w", err)
+		in.AgeUnread = err.Error()
 	}
 
-	decision := statelog.Trim(in.Terms())
+	ends := statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}
+	var find func(to uint64) (time.Time, error)
+	if !running.domain.ClaimsIdentity() {
+		find = func(to uint64) (time.Time, error) {
+			// THE LOG'S CLOCK, which stamped them: under one behind it the search ends early.
+			return newestBelow(ctx, running.log.Since, to, clock.At())
+		}
+	}
+	decision, newest := decideTrim(in, ends, find)
 	r.gauges(name, statelog.ReservationOf(running.domain), stats, decision, shared)
-	first, err := r.apply(ctx, running.log, running.domain, generation, decision,
-		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, shared)
+	first, err := r.apply(ctx, running.log, running.domain, generation, decision, ends,
+		stats.CreatedAt, newest, shared)
 	if err != nil {
 		return statelog.Position{}, err
 	}
@@ -1061,20 +1069,9 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 // `behind` meanwhile ([statelog.FloorReplaying]). It answers the log's first
 // surviving sequence, the floor [retention.sweepAnchors] removes below.
 func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, domain statelog.Domain,
-	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time,
+	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, created, newest time.Time,
 	shared fleetInputs) (uint64, error) {
 
-	var newest time.Time
-	if removes(decision, ends) && !domain.ClaimsIdentity() {
-		// THE LOG'S CLOCK, which stamped them: under one behind it the search ends early.
-		now, err := stream.Clock(ctx)
-		if err == nil {
-			newest, err = newestBelow(ctx, stream.Since, decision.To, now)
-		}
-		if err != nil {
-			return 0, fmt.Errorf("find the newest record below %d: %w", decision.To, err)
-		}
-	}
 	if err := r.publish(ctx, domain, generation, decision, ends, created, newest, shared); err != nil {
 		return 0, err
 	}
@@ -1124,6 +1121,25 @@ func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, t
 // starts below what it permits.
 func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 	return !decision.Blocked() && decision.To > ends.First
+}
+
+// decideTrim is what a tick may remove by in's terms, and the instant of the newest of it as
+// find answers for the point they permit ([newestBelow]; nil on a log that claims an
+// identity). ONE IT CANNOT FIND BLOCKS as the age term, published like any block: a purge
+// whose row did not say it would hide a restored log from the rows it was trimmed past.
+func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
+	find func(to uint64) (time.Time, error)) (statelog.TrimDecision, time.Time) {
+
+	decision := statelog.Trim(in.Terms())
+	if find == nil || !removes(decision, ends) {
+		return decision, time.Time{}
+	}
+	newest, err := find(decision.To)
+	if err != nil {
+		in.AgeUnread = fmt.Sprintf("the newest record below %d was not found: %v", decision.To, err)
+		return statelog.Trim(in.Terms()), time.Time{}
+	}
+	return decision, newest
 }
 
 // newestBelow is the broker's instant of the newest record held below to, zero where

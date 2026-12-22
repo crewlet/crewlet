@@ -432,10 +432,18 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if err != nil {
 		t.Fatalf("read %s's floor: %v", name, err)
 	}
+	now, err := running.log.Clock(t.Context())
+	if err != nil {
+		t.Fatalf("read %s's clock: %v", name, err)
+	}
+	newest, err := newestBelow(t.Context(), running.log.Since, to, now)
+	if err != nil {
+		t.Fatalf("find the newest record of %s below %d: %v", name, to, err)
+	}
 	r := &retention{fleet: back.Fleet, nodeID: "node-trim"}
 	if first, err := r.apply(t.Context(), running.log, running.domain, at.Generation, statelog.TrimDecision{
 		To: to, Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt,
+	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, newest,
 		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
 		t.Fatalf("trim %s below %d: %d, %v", name, to, first, err)
 	}
