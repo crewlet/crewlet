@@ -273,7 +273,6 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 		var sent []sentAt
 		left := []Running{{PID: 1001, Start: "boot:1"}}
 		err := end(t.Context(), ending{
-			told: map[Running]bool{}, sent: map[Running]bool{},
 			alive: func(r Running) (bool, error) { return slices.Contains(left, r), nil },
 			list: func() ([]Running, error) {
 				if time.Since(began) >= time.Second && len(left) == 1 {
@@ -316,7 +315,7 @@ func TestEndUntilListsOnUntilTheKernelSaysNothingIsLeft(t *testing.T) {
 		hidden, alive, listings := Running{PID: 1001, Start: "boot:1"}, true, 0
 		var sent []sentAt
 		err := end(t.Context(), ending{
-			told: map[Running]bool{}, sent: map[Running]bool{}, gone: gone,
+			word:  Word{Gone: gone},
 			alive: func(Running) (bool, error) { return alive, nil },
 			list: func() ([]Running, error) {
 				if listings++; listings <= 3 || !alive {
@@ -340,20 +339,239 @@ func TestEndUntilListsOnUntilTheKernelSaysNothingIsLeft(t *testing.T) {
 	})
 }
 
-// WHAT THE KERNEL STILL HAS IS SAID, after the bound, though no listing names
-// it: a supervisor whose wait has not answered ECHILD does not read as done.
+// chain is a job whose every process has started the next and exited by the
+// time the listing that named it returns: what a loaded host makes by luck,
+// made every time. held stops that, so that a listing holds the one running.
+type chain struct {
+	began   time.Time
+	held    time.Duration
+	link    Running
+	running bool
+}
+
+func newChain(held time.Duration) *chain {
+	return &chain{began: time.Now(), held: held, link: Running{PID: 1001, Start: "boot:1"}, running: true}
+}
+
+// listedLate names the process running, a millisecond of the bubble's clock later.
 //
-// Mutation: go by the listings in the kill, and it reads as ended at once.
-func TestEndUntilSaysWhatNoListingNamesIsStillThere(t *testing.T) {
+//fixedwait:bubble
+func (c *chain) listedLate() []Running {
+	time.Sleep(time.Millisecond)
+	if !c.running {
+		return nil
+	}
+	named := c.link
+	if time.Since(c.began) < c.held {
+		c.link.PID++
+	}
+	return []Running{named}
+}
+
+// kill ends the chain where r is the process running.
+func (c *chain) kill(r Running) error {
+	if !c.running || r != c.link {
+		return ErrEnded
+	}
+	c.running = false
+	return nil
+}
+
+func (c *chain) alive(r Running) (bool, error) { return c.running && r == c.link, nil }
+
+// A CHAIN IS ENDED HOWEVER LONG IT TAKES, never left running at the bound: for
+// three waits every process a listing names is gone before its SIGKILL. What is
+// still there after the first is said once.
+//
+// Mutation: answer at wait, as [End] does, and the chain is left running.
+func TestEndUntilOutlastsAChainNoListingHolds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait = time.Second
+		c, gone := newChain(3*wait), make(chan struct{})
+		var said []string
+		err := end(t.Context(), ending{
+			alive: c.alive,
+			list:  func() ([]Running, error) { return c.listedLate(), nil },
+			send: func(r Running, _ os.Signal) error {
+				err := c.kill(r)
+				if err == nil {
+					close(gone)
+				}
+				return err
+			},
+			word: Word{Gone: gone, Still: func(left error) { said = append(said, left.Error()) }},
+		}, 0, wait)
+		if err != nil || c.running {
+			t.Fatalf("EndUntil = %v with the chain running %v, want it ended", err, c.running)
+		}
+		if len(said) != 1 || !strings.Contains(said[0], "still there 1s after SIGKILL") {
+			t.Errorf("it said %q, want once what was there after %v", said, wait)
+		}
+	})
+}
+
+// WHAT IS SEEN SOONER IS KILLED SOONER: a chain the listings never hold ends on
+// the first kill, by the fast listing asked before each. In the grace that one
+// is not asked: SIGTERM goes to a whole listing.
+//
+// Mutation: leave the fast listing out, and the chain is there at the bound.
+func TestAKillAsksTheFastListingFirst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const grace, wait = time.Second, time.Second
+		c, gone := newChain(time.Hour), make(chan struct{})
+		err := end(t.Context(), ending{
+			alive: c.alive,
+			list:  func() ([]Running, error) { return c.listedLate(), nil },
+			send: func(r Running, sig os.Signal) error {
+				if sig != syscall.SIGKILL {
+					return nil
+				}
+				err := c.kill(r)
+				if err == nil {
+					close(gone)
+				}
+				return err
+			},
+			word: Word{Gone: gone,
+				Near: func() ([]Running, error) {
+					if time.Since(c.began) < grace {
+						t.Error("the fast listing was asked inside the grace")
+					}
+					if !c.running {
+						return nil, nil
+					}
+					return []Running{c.link}, nil
+				},
+				Still: func(left error) { t.Errorf("past the bound: %v", left) },
+			},
+		}, grace, wait)
+		if err != nil || c.running {
+			t.Fatalf("EndUntil = %v with the chain running %v, want it ended", err, c.running)
+		}
+	})
+}
+
+// WHAT NO KILL CAN END IS LEFT, AND NAMED, wait after the last process found
+// that had been sent none: one sent SIGKILL that the kernel does not take, and
+// one that refuses it, whatever it goes on starting. A chain beside the first
+// is no such process, so it is not left with it.
+//
+// Mutation: count one gone before its signal as nothing new, and the chain is
+// left; hold a refusal for one still to be sent, and the second never ends.
+func TestEndUntilLeavesOnlyWhatNoKillCanEnd(t *testing.T) {
+	t.Parallel()
+	const wait = 2 * time.Second
+	stuck := Running{PID: 900, Start: "boot:9"}
+	refusal := fmt.Errorf("signalling: %w", syscall.EPERM)
+	for name, tc := range map[string]struct {
+		// refuses is stuck refusing the signal, and starts it starting a process
+		// that refuses it too, a new one to every listing.
+		refuses, starts bool
+		// chained is how long a chain runs beside stuck.
+		chained time.Duration
+	}{
+		"the kernel does not take it":              {},
+		"it refuses the signal":                    {refuses: true},
+		"it refuses, and starts another each time": {refuses: true, starts: true},
+		"a chain runs beside it for a while":       {chained: 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c, started := newChain(time.Hour), 2000
+				err := end(t.Context(), ending{
+					list: func() ([]Running, error) {
+						listed := []Running{stuck}
+						if time.Since(c.began) < tc.chained {
+							return append(listed, c.listedLate()...), nil
+						}
+						time.Sleep(time.Millisecond)
+						if tc.starts {
+							started++
+							listed = append(listed, Running{PID: started, Start: "boot:9"})
+						}
+						return listed, nil
+					},
+					alive: func(r Running) (bool, error) { return r == stuck, nil },
+					send: func(r Running, _ os.Signal) error {
+						switch {
+						case tc.refuses:
+							return refusal
+						case r == stuck:
+							return nil
+						}
+						return c.kill(r)
+					},
+					word: Word{Gone: make(chan struct{})},
+				}, 0, wait)
+				took, want := time.Since(c.began), tc.chained+wait
+				if err == nil || !strings.Contains(err.Error(), "still there 2s after SIGKILL (pid 900") ||
+					errors.Is(err, syscall.EPERM) != tc.refuses {
+					t.Fatalf("EndUntil = %v, want pid %d named and why", err, stuck.PID)
+				}
+				if took < want-endScan || took > want+2*endScan {
+					t.Errorf("it was left after %v, want %v", took, want)
+				}
+			})
+		})
+	}
+}
+
+// NOTHING LISTED IS NOT NOTHING LEFT, however long: what the kernel says is
+// there is said once, at the bound, and ended once a listing names it.
+//
+// Mutation: give up on what no listing names, and it is left running.
+func TestEndUntilGoesOnForWhatNoListingNames(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const wait = 3 * time.Second
-		began := time.Now()
-		err := EndUntil(t.Context(), func() ([]Running, error) { return nil, nil }, make(chan struct{}), 0, wait)
-		if err == nil || !strings.Contains(err.Error(), "no listing names it") {
-			t.Fatalf("EndUntil = %v, want the process no listing named said", err)
+		began, gone, running := time.Now(), make(chan struct{}), true
+		var said []string
+		err := end(t.Context(), ending{
+			alive: func(Running) (bool, error) { return running, nil },
+			list: func() ([]Running, error) {
+				if !running || time.Since(began) < 2*wait {
+					return nil, nil
+				}
+				return []Running{{PID: 1001, Start: "boot:1"}}, nil
+			},
+			send: func(Running, os.Signal) error {
+				running = false
+				close(gone)
+				return nil
+			},
+			word: Word{Gone: gone, Still: func(left error) { said = append(said, left.Error()) }},
+		}, 0, wait)
+		if err != nil || running {
+			t.Fatalf("EndUntil = %v with the process running %v, want it ended", err, running)
 		}
-		if took := time.Since(began); took != wait {
+		if len(said) != 1 || !strings.Contains(said[0], "no listing names it") {
+			t.Errorf("it said %q, want once that no listing names what is there", said)
+		}
+	})
+}
+
+// END IS OVER AT ITS BOUND whatever is still starting: its caller waits on it,
+// and a chain that is new to every listing is no reason to list for ever.
+//
+// Mutation: list again at once for as long as a listing finds somebody new, and
+// it never answers.
+func TestEndIsOverAtItsBoundBesideAChain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait = time.Second
+		c := newChain(time.Hour)
+		err := end(t.Context(), ending{
+			alive: c.alive,
+			list:  func() ([]Running, error) { return c.listedLate(), nil },
+			send:  func(r Running, _ os.Signal) error { return c.kill(r) },
+		}, 0, wait)
+		if err == nil || !strings.Contains(err.Error(), "1 processes are still there 1s after SIGKILL") {
+			t.Fatalf("End = %v, want the chain said to be there", err)
+		}
+		if took := time.Since(c.began); took > wait+2*endScan {
 			t.Errorf("it gave up after %v, want %v", took, wait)
 		}
 	})
@@ -369,7 +587,6 @@ func TestEndWaitsForWhatItSignalledPastTheListing(t *testing.T) {
 		const dying = time.Second
 		began, listed := time.Now(), []Running{{PID: 1001, Start: "boot:1"}}
 		err := end(t.Context(), ending{
-			told: map[Running]bool{}, sent: map[Running]bool{},
 			list:  func() ([]Running, error) { return listed, nil },
 			send:  func(Running, os.Signal) error { listed = nil; return nil },
 			alive: func(Running) (bool, error) { return time.Since(began) < dying, nil },
@@ -389,7 +606,6 @@ func TestEndWithNoGraceOnlyKills(t *testing.T) {
 	var sent []os.Signal
 	left := []Running{{PID: 1001, Start: "boot:1"}}
 	err := end(t.Context(), ending{
-		told: map[Running]bool{}, sent: map[Running]bool{},
 		alive: func(r Running) (bool, error) { return slices.Contains(left, r), nil },
 		list:  func() ([]Running, error) { return left, nil },
 		send: func(_ Running, sig os.Signal) error {

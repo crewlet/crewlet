@@ -34,7 +34,7 @@
 // records are its own, and the job is over when it exits. It starts the command
 // in that same group with the streams and environment it was given, reaps
 // whatever dies below it, and ends what is left ([procgroup.EndUntil]: SIGTERM,
-// the grace, SIGKILL, and the grace again for the kernel) when either happens:
+// the grace, SIGKILL until nothing is) when either happens:
 //
 //   - the command ends, however it ends, the engine running or not;
 //   - it is sent SIGTERM, which is how the engine ends a job before its time.
@@ -45,7 +45,13 @@
 // faster than /proc is read can slip past every listing. On macOS ECHILD says
 // only that its own children are gone, and the listings, read until they settle,
 // say the rest. No other signal ends it but SIGKILL, which the engine sends
-// only once nothing is left below it.
+// only after it has killed what it finds below it.
+//
+// It holds the job open, however long, while it finds a process it has sent no
+// SIGKILL: gone, it would leave that to nobody. What it leaves, naming it, is
+// what it can do no more about: a process still there a whole grace after its
+// SIGKILL, which can start nothing, or one that refuses the signal, another
+// user's (a daemon started through sudo).
 //
 // # It says how its job started
 //
@@ -63,9 +69,10 @@
 // A direct job runs as the engine's own user, so it can kill its supervisor,
 // and what it had already detached is then nobody's. The box's environment
 // marks every process started in it, and the engine looks for the mark when the
-// box is kept or released (internal/sandbox). A run that kills its supervisor
-// AND clears its processes' environment leaves them running: `direct` is no
-// isolation boundary, and docs/concepts/code-sandbox.md says so.
+// box is kept or released, and as soon as it has killed a supervisor itself
+// (internal/sandbox). A run that kills its supervisor AND clears its processes'
+// environment leaves them running: `direct` is no isolation boundary, and
+// docs/concepts/code-sandbox.md says so.
 //
 // # It reads nothing but its argument
 //

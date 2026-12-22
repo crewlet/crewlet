@@ -947,7 +947,7 @@ func containerJobStart(l boxLayout, pid int) jobStart {
 // killJobGroup ends a direct box's job and leaves the box and its files
 // ([Sandbox.KillJob]): through its supervisor where one runs ([endSupervised]),
 // which ends every process the job started. Where none does (no supervisor on
-// this platform, or the job killed it), by the group alone ([endGroup]). What
+// this platform, or the job killed it), by the group alone ([endGroup]): what
 // left that group is found by the box's mark, at its keep and its release
 // ([endMarked]).
 func killJobGroup(ctx context.Context, l boxLayout) {

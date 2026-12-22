@@ -182,6 +182,58 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	}
 }
 
+// WHAT ITS KILLED SUPERVISOR FREED IS ENDED AT ONCE, found by the box's mark: a
+// chain whose every process starts the next and exits can slip past the kill of
+// what is below the supervisor, which is handed in here and ends nobody. A
+// setup step's server, below no supervisor, runs on for the box's next job.
+//
+// Mutation: drop the sweep, and the job's process is left running; sweep every
+// marked process, and the server goes with it.
+func TestAKillEndsWhatItsKilledSupervisorFreed(t *testing.T) {
+	t.Parallel()
+	box, dir := newSetUp(t, newDirect(t)), t.TempDir()
+	served, freed := filepath.Join(dir, "server"), filepath.Join(dir, "freed")
+	res, err := box.Exec(t.Context(), detachedIn(served, staying), ExecOptions{})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("the setup step: %v (exit %d, %s)", err, res.ExitCode, res.Stderr)
+	}
+	server := readPID(t, served)
+	// A supervisor that gives an hour, as [TestAKillDoesNotRestOnTheSupervisorItAsked]'s.
+	argv := jobsupervisor.Argv(SelfExe(), time.Hour, []string{"/bin/sh", "-c",
+		detachedIn(freed, "trap '' TERM; "+staying)})
+	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+	cmd.Env, cmd.Stderr = append(os.Environ(), BoxMarkVar+"="+box.ID()), os.Stderr
+	procgroup.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	leader, err := procgroup.Identify(cmd.Process.Pid)
+	if err == nil {
+		err = recordLeader(layoutOf(t, box), leader)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := readPID(t, freed)
+
+	inBubble(t, func(t *testing.T) {
+		if !endSupervisedBy(t.Context(), layoutOf(t, box), func(context.Context, boxLayout, time.Duration) {}) {
+			t.Error("the kill found no supervisor running")
+		}
+	})
+	if !killSent(t, leader.PID) {
+		t.Fatal("the supervisor was left running by the kill")
+	}
+	t.Logf("its supervisor ended: %v", <-waited)
+	if !killSent(t, job) {
+		_ = syscall.Kill(job, syscall.SIGKILL)
+		t.Error("a process its supervisor freed was left running by the kill")
+	}
+	requireRunning(t, server, "a setup step's server after a kill of its box's job")
+}
+
 // A KILL ENDS WHAT A SUPERVISOR THAT WENT AT ONCE LEFT: the box's recorded
 // leader is no supervisor, so SIGTERM ends it alone and its member runs on, as
 // a job runs on below a supervisor that died or misjudged what was left. The

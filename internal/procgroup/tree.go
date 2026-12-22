@@ -80,24 +80,41 @@ const endScan = 50 * time.Millisecond
 // grace, never the kill. An error is what the kernel had not taken wait after
 // the first SIGKILL, with why where that is known.
 func End(ctx context.Context, list func() ([]Running, error), grace, wait time.Duration) error {
-	return EndUntil(ctx, list, nil, grace, wait)
+	return EndUntil(ctx, list, Word{}, grace, wait)
 }
 
-// EndUntil is [End] for a caller the kernel tells when what it waits on is
-// gone, which closes gone then: a child subreaper's wait answers ECHILD once
-// nothing descends from it, and any process's once its own children are gone.
-// Until then empty listings do not end it, since a process can fork and exit
-// faster than a listing reads the table: it lists on, asking and killing what
-// it finds as [End] does, and says so wait after its SIGKILL. A nil gone leaves
-// it to the listings.
-func EndUntil(ctx context.Context, list func() ([]Running, error), gone <-chan struct{},
-	grace, wait time.Duration) error {
-	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, gone: gone,
-		told: map[Running]bool{}, sent: map[Running]bool{}}, grace, wait)
+// Word is what [EndUntil]'s caller knows of its processes beside the listings.
+type Word struct {
+	// Gone closes on the kernel's word that nothing is left: a child subreaper's
+	// wait answers ECHILD once nothing descends from it, and any process's once
+	// its own children are gone. Nil leaves it to the listings.
+	Gone <-chan struct{}
+	// Near, where it is not nil, lists some of what list does in far less time
+	// ([Children]): asked before each listing of the kill, for a process that has
+	// started the next and exited by the time the whole table is read.
+	Near func() ([]Running, error)
+	// Still, where it is not nil, is told once what is there wait after the
+	// first SIGKILL, when EndUntil goes on.
+	Still func(error)
 }
 
-// end is [End] with how a signal is sent handed in.
+// EndUntil is [End] for a caller with the kernel's [Word] that nothing is left.
+// Until it comes, empty listings end nothing, since a process can fork and exit
+// faster than a listing reads the table, and neither does wait: while a process
+// is found that was sent no SIGKILL yet, EndUntil goes on killing.
+//
+// WAIT ENDS IT ONLY BESIDE WHAT NO KILL CAN END, and the error names it: every
+// process left was sent SIGKILL and is still there, or refused it, and none was
+// found for wait that had not been. The first starts nothing more: a fork fails
+// in a process with a SIGKILL pending, which is why it is safe to leave. The
+// second is another user's, and may; staying would end it no sooner.
+func EndUntil(ctx context.Context, list func() ([]Running, error), word Word, grace, wait time.Duration) error {
+	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, word: word}, grace, wait)
+}
+
+// end is [EndUntil] with how a signal is sent handed in.
 func end(ctx context.Context, e ending, grace, wait time.Duration) error {
+	e.told, e.sent, e.killed = map[Running]bool{}, map[Running]bool{}, map[Running]error{}
 	tick := time.NewTicker(endScan)
 	defer tick.Stop()
 	if grace > 0 {
@@ -119,22 +136,22 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 			}
 		}
 	}
-	limit := time.NewTimer(wait)
-	defer limit.Stop()
 	clear(e.told)
+	began, said := time.Now(), false
 	for !e.pass(syscall.SIGKILL) || !e.over() {
-		select {
-		case <-limit.C:
-			if e.left == 0 && e.err == nil {
-				return fmt.Errorf("procgroup: a process is still there %v after SIGKILL, though no listing names it", wait)
+		if time.Since(began) >= wait {
+			if e.word.Gone == nil || e.held(wait) {
+				return e.still(wait)
 			}
-			return fmt.Errorf("procgroup: %d processes are still there %v after SIGKILL: %w", e.left, wait,
-				cmp.Or(e.err, errors.New("the kernel has not taken them yet")))
-		case <-tick.C:
-			// Sent again: a process is listed until it has gone, and the kernel
-			// takes a second SIGKILL as the first.
-			clear(e.told)
+			if !said && e.word.Still != nil {
+				e.word.Still(e.still(wait))
+			}
+			said = true
 		}
+		<-tick.C
+		// Sent again: a process is listed until it has gone, and the kernel
+		// takes a second SIGKILL as the first.
+		clear(e.told)
 	}
 	return nil
 }
@@ -144,17 +161,21 @@ type ending struct {
 	list  func() ([]Running, error)
 	send  func(Running, os.Signal) error
 	alive func(Running) (bool, error)
-	// gone closes on the caller's word ([EndUntil]), nil where the listings say.
-	gone <-chan struct{}
-	// told is who the signals of this stage have been sent to.
+	word  Word
+	// told is who the signals of this pass have been sent to.
 	told map[Running]bool
 	// sent is who any signal has been sent to. One is left until it has exited,
 	// listed or not: a process the kernel is taking down loses its environment
 	// before it is gone, and its files after that.
 	sent map[Running]bool
-	// left is how many the last listing named, and err why the last pass could
-	// not list or signal.
-	left int
+	// killed is who was sent SIGKILL, nil, or refused it, with the refusal.
+	killed map[Running]error
+	// newest is when a process was last found that had not been sent SIGKILL and
+	// did not refuse it, one gone by the time it was sent included.
+	newest time.Time
+	// left is whom the last listing named, and err why the last pass could not
+	// list or signal.
+	left []Running
 	err  error
 }
 
@@ -174,52 +195,109 @@ func (e *ending) ask() bool {
 }
 
 // pass signals every process listed and not yet told, and lists again at once
-// while that finds one: something is forking, and a pause is its next child.
-// True once two listings in a row named nothing.
+// while that finds one, for up to [endScan]: something is forking, and a pause
+// is its next child. True once two listings in a row named nothing.
 func (e *ending) pass(signals ...os.Signal) bool {
+	until := time.Now().Add(endScan)
 	for empty := 0; empty < 2; {
+		fresh := false
+		if e.word.Near != nil && len(signals) > 0 {
+			// Its failure is no news: the whole listing says what is there.
+			near, _ := e.word.Near()
+			fresh = e.tell(near, signals)
+		}
 		procs, err := e.remaining()
-		if e.err = err; err != nil {
+		if e.err, e.left = err, procs; err != nil {
 			return false
 		}
-		e.left = len(procs)
 		if len(procs) == 0 {
 			empty++
 			continue
 		}
 		empty = 0
-		fresh := false
-		for _, p := range procs {
-			if e.told[p] {
-				continue
-			}
-			fresh, e.told[p] = true, true
-			for _, sig := range signals {
-				e.sent[p] = true
-				if err := e.send(p, sig); err != nil && !errors.Is(err, ErrEnded) {
-					e.err = errors.Join(e.err, err)
-				}
-			}
-		}
-		if !fresh {
+		if !e.tell(procs, signals) && !fresh || time.Now().After(until) {
 			return false
 		}
 	}
 	return true
 }
 
+// tell sends signals to each of procs not yet told, and reports whether there
+// was one.
+func (e *ending) tell(procs []Running, signals []os.Signal) bool {
+	fresh := false
+	for _, p := range procs {
+		if e.told[p] {
+			continue
+		}
+		fresh, e.told[p] = true, true
+		for _, sig := range signals {
+			e.sent[p] = true
+			err := e.send(p, sig)
+			refused := errors.Is(err, fs.ErrPermission)
+			if before, tried := e.killed[p]; !refused && (!tried || before != nil) {
+				e.newest = time.Now()
+			}
+			switch {
+			case err == nil || refused:
+				e.killed[p] = err
+			case !errors.Is(err, ErrEnded):
+				e.err = errors.Join(e.err, err)
+			}
+		}
+	}
+	return fresh
+}
+
 // over reports whether the caller's word, where it has one, has come.
 func (e *ending) over() bool {
-	if e.gone == nil {
+	if e.word.Gone == nil {
 		return true
 	}
 	select {
-	case <-e.gone:
+	case <-e.word.Gone:
 		return true
 	default:
 		return false
 	}
 }
+
+// held reports whether everything left is past ending: each was sent SIGKILL or
+// refused it, and nothing new to send it to was found for wait.
+func (e *ending) held(wait time.Duration) bool {
+	if e.err != nil || len(e.left) == 0 || time.Since(e.newest) < wait {
+		return false
+	}
+	return !slices.ContainsFunc(e.left, func(p Running) bool {
+		_, tried := e.killed[p]
+		return !tried
+	})
+}
+
+// still says what is there wait after the first SIGKILL, and why where that is
+// known.
+func (e *ending) still(wait time.Duration) error {
+	switch {
+	case len(e.left) == 0 && e.err != nil:
+		return fmt.Errorf("procgroup: what is still there %v after SIGKILL could not be listed: %w", wait, e.err)
+	case len(e.left) == 0:
+		return fmt.Errorf("procgroup: a process is still there %v after SIGKILL, though no listing names it", wait)
+	}
+	why := e.err
+	named := make([]string, 0, namedLeft)
+	for i, p := range e.left {
+		why = cmp.Or(why, e.killed[p])
+		if i < namedLeft {
+			named = append(named, strconv.Itoa(p.PID))
+		}
+	}
+	return fmt.Errorf("procgroup: %d processes are still there %v after SIGKILL (pid %s): %w", len(e.left), wait,
+		strings.Join(named, ", "), cmp.Or(why, errors.New("the kernel has not taken them yet")))
+}
+
+// namedLeft is how many pids [ending.still] names: enough to look one up, in a
+// line a person reads.
+const namedLeft = 10
 
 // remaining is who is listed, and who was signalled and has not exited.
 func (e *ending) remaining() ([]Running, error) {
@@ -237,6 +315,7 @@ func (e *ending) remaining() ([]Running, error) {
 		}
 		if !alive {
 			delete(e.sent, p)
+			delete(e.killed, p)
 			continue
 		}
 		procs = append(procs, p)

@@ -18,6 +18,10 @@ import (
 // XNU gives it to launchd, whoever its ancestors are.
 const orphansComeBack = false
 
+// near is nothing: an orphan is no child of this process here, and one read of
+// the kernel's table lists them all.
+var near func() ([]procgroup.Running, error)
+
 // startedOver is this process's name once it made itself responsible for
 // itself ([gather]), so one the kernel did not make so starts over once.
 const startedOver = "crewlet-job-supervisor"

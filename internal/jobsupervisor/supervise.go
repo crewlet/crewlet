@@ -69,15 +69,19 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	}
 	return endLeft(context.Background(), func() ([]procgroup.Running, error) {
 		return procgroup.Under(procgroup.Running(self))
-	}, none, grace)
+	}, near, none, grace, stderr)
 }
 
-// endLeft ends what list names below this process, given grace, until none
-// closes ([procgroup.EndUntil]): no child is left. Where orphans come back
-// ([orphansComeBack]) that is the kernel's word that nothing is, which listings
-// only approach; elsewhere the listings say the rest.
-func endLeft(ctx context.Context, list func() ([]procgroup.Running, error), none <-chan struct{},
-	grace time.Duration) error {
+// endLeft ends what list names below this process, and near some of it sooner
+// ([procgroup.Word]), given grace, until none closes ([procgroup.EndUntil]): no
+// child is left. Where orphans come back ([orphansComeBack]) that is the
+// kernel's word that nothing is, which listings only approach; elsewhere the
+// listings say the rest.
+//
+// IT OUTLASTS THE GRACE while a process is found that was sent no SIGKILL:
+// this process gone, what is left of its job is nobody's.
+func endLeft(ctx context.Context, list, near func() ([]procgroup.Running, error), none <-chan struct{},
+	grace time.Duration, stderr io.Writer) error {
 	return procgroup.EndUntil(ctx, func() ([]procgroup.Running, error) {
 		select {
 		case <-none:
@@ -88,7 +92,9 @@ func endLeft(ctx context.Context, list func() ([]procgroup.Running, error), none
 		default:
 		}
 		return list()
-	}, none, grace, grace)
+	}, procgroup.Word{Gone: none, Near: near, Still: func(left error) {
+		fmt.Fprintf(stderr, "crewlet %s: %v; it goes on until the job is over\n", Command, left)
+	}}, grace, grace)
 }
 
 // reap waits on every child, the command and each orphan handed to this
