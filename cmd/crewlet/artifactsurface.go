@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 
 	"github.com/crewlet/crewlet/internal/api/artifactsapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/static"
 )
 
 // THE ARTIFACTS SURFACE'S WIRING: its routes and its read questions over the
@@ -70,7 +72,11 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 		if err != nil {
 			return nil, nil, fmt.Errorf("api: the artifact frames: %w", err)
 		}
-		frames, err := artifactserve.NewFrames(tickets, origins)
+		embedded, err := fs.Sub(static.FS(), "artifacts")
+		if err != nil {
+			return nil, nil, fmt.Errorf("api: the embedded artifact tree: %w", err)
+		}
+		frames, err := artifactserve.NewFrames(tickets, origins, embedded)
 		if err != nil {
 			return nil, nil, fmt.Errorf("api: the artifact frames: %w", err)
 		}

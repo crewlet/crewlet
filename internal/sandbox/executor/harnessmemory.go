@@ -839,6 +839,8 @@ var harnessMemory = map[string]memoryStore{
 			{Dir: qwenProjects, Kind: executorkeep.FileMemory, Key: qwenProjectKey},
 			// A file: its lock, user-memory-consolidation.lock, lies beside it.
 			{Dir: qwenUserMeta, Kind: executorkeep.FileMemory, File: true},
+			// Crewlet's own: what the seat's dreams were handed.
+			{Dir: qwenDreamFile, Kind: executorkeep.FileMemory, File: true},
 			// Shared: a box's setup may leave project skills here too.
 			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		// The release keys the project scope ([qwenProjectKey]), and where the run
@@ -878,9 +880,9 @@ var harnessMemory = map[string]memoryStore{
 		// prepareDreamBaseline). Of two dreams at once the first applied's stands
 		// beside the later's meta.json, and the next reads some notes again.
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta},
+			qwenUserMeta, qwenDreamFile},
 		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta},
+			qwenUserMeta, qwenDreamFile},
 		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
 		// and the workspace's settings ([qwenDefaults]). Structured recall and
@@ -938,7 +940,8 @@ var harnessMemory = map[string]memoryStore{
 			"writing .qwen/skills/auto-skill-<name>/SKILL.md under the working directory, unconfirmed, after 20 " +
 			"tool calls, the dream after five sessions since its last, or on 0.30.9 fewer where its notes need " +
 			"compacting (its capacity dream), each measured on 0.30.9 too " +
-			"(testdata/qwen/<release>/dream/measured.json); " +
+			"(testdata/qwen/<release>/dream/measured.json), and over sessions other boxes wrote on 0.31.0 " +
+			"(dream/earlier.json); " +
 			"the defaults tier under the home's and the workspace's (the same); read from both bundles: " +
 			"enableManagedAutoDream defaulting on, enableAutoSkill off and autoSkillConfirm on " +
 			"(DEFAULT_QWEN_MEMORY_SETTINGS), the skill name its frontmatter's (parseSkillContent), the loader's " +

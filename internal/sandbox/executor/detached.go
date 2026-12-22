@@ -1250,9 +1250,9 @@ func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
 	if len(req.Searched) == 0 {
 		return nil
 	}
-	carries, ok := r.harness.(carrier)
+	carries, ok := r.harness.(sessionSearcher)
 	switch {
-	case !r.SearchesSessions() || !ok:
+	case !ok:
 		return fmt.Errorf("executor: %s searches no other session, and this run was handed some", r.harness.Name())
 	case len(req.Searched) > executorkeep.SearchedMaxSessions:
 		return fmt.Errorf("executor: this run was handed %d other sessions to search, past the %d one is handed",
