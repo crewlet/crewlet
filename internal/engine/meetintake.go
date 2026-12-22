@@ -18,10 +18,11 @@ import (
 // seat: its answer takes a model's time, and a slot claimed meanwhile would be
 // held for a call that may not go on, by a seat that may since have been paused.
 // The caller's run sits through the answer, so every such seat is asked at once
-// and for a bounded time. One that stays out is declined for the reason it
-// chose, in the engine's words; one that joins, or decides nothing in time, is
-// then called as any seat is. The start, and a later message of the meet, go by
-// the seat's room alone: it said it joins.
+// and for a bounded time. The call is then claimed of every seat, and there one
+// that said it stays out is declined for the reason it chose, in the engine's
+// words, while a run it was asked beside still works ([meetHolder.keptOut]). The
+// start, and a later message of the meet, go by the seat's room alone: it said it
+// joins.
 
 // meetDecideBudget is how long a called seat has to decide: THIRTY SECONDS, three
 // times the slow end of a harness's cold start and a one-word answer (3-10 s,
@@ -42,57 +43,83 @@ func (e *Engine) decidingSeats(asked []meetAsked) []meetAsked {
 	return out
 }
 
-// whoStaysOut is each seat of q, about the call caller's run makes, that stays out
-// of it by its own choice, and why, all asked at once for q's time. Nothing is
-// claimed, and a seat that something else settles is not asked: the call answers
-// it.
-func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk) []meetSeatAnswer {
+// meetStaysOut is why one seat stays out of a call, as it stood when the seats that
+// decide were asked: Beside is the turns of the runs it worked on then.
+type meetStaysOut struct {
+	Seat   string      `json:"seat"`
+	Why    meet.Reason `json:"why"`
+	Beside []string    `json:"beside,omitempty"`
+}
+
+// whoStaysOut is each seat of q that decides what it takes on and stays out of the
+// call caller's run makes, all asked at once for q's time. Nothing is claimed.
+func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk) []meetStaysOut {
 	ctx, cancel := context.WithTimeout(ctx, q.decides())
 	defer cancel()
 	// PINNED, as [Engine.takesOn]'s company is.
 	company, holder := e.Company(), e.meetHolder(ctx, q.Meet, caller)
-	var asked []string
+	var said []meetStaysOut
 	for _, seat := range q.Seats {
-		if _, settled := holder.standing(ctx, seat); !settled && decidesIntake(company, seat) {
-			asked = append(asked, seat)
+		if decidesIntake(company, seat) {
+			said = append(said, meetStaysOut{Seat: seat})
 		}
 	}
-	whys := make([]meet.Reason, len(asked))
-	atOnce(ctx, len(asked), func(i int) { whys[i] = e.seatStaysOut(ctx, company, asked[i], caller, q) })
-	var out []meetSeatAnswer
-	for i, why := range whys {
-		if why != "" {
-			out = append(out, declined(asked[i], why))
-		}
-	}
-	return out
+	atOnce(ctx, len(said), func(i int) { said[i].Why, said[i].Beside = holder.staysOut(ctx, company, said[i].Seat, q) })
+	return slices.DeleteFunc(said, func(s meetStaysOut) bool { return s.Why == "" })
 }
 
-// seatStaysOut is why handle's seat, of company, stays out of the call q is about,
-// which caller's run makes: "" where it joins, a seat with no run working and one
-// that decided nothing among them.
-func (e *Engine) seatStaysOut(ctx context.Context, company *Company, handle string, caller sandbox.PendingRun,
-	q meetClaimAsk) meet.Reason {
+// staysOut is why handle's seat, of company, stays out of the call q is about, and
+// the turns it works on: "" where it joins, a seat with no run working and one that
+// decided nothing among them. A WORKING SEAT SOMETHING ELSE SETTLES IS NOT ASKED:
+// its cap or a pause keeps it out as its own word does, and its run on the work
+// joins.
+func (h meetHolder) staysOut(ctx context.Context, company *Company, handle string,
+	q meetClaimAsk) (why meet.Reason, beside []string) {
 
-	what := slog.String("meet", q.Meet.String())
+	e, what := h.e, slog.String("meet", q.Meet.String())
 	runs, err := e.workingRuns(ctx, handle)
 	working := turnsOf(runs)
 	switch {
 	case err != nil:
 		e.noteIntake(ctx, handle, what, working, "", "", err)
-		return ""
+		return "", nil
 	case len(working) == 0:
-		return ""
-	case !e.intakes.asks(handle, working):
-		return meet.ReasonFinishingWork
+		return "", nil
 	}
-	in := e.intakeOf(ctx, company, handle, runs, e.sandbox.Load().coordinator.SeatCount(handle).Cap)
-	in.Meet = &prompts.IntakeMeet{Caller: caller.AgentHandle, Leads: e.leadsSeat(ctx, caller.AgentHandle, handle),
-		Needed: slices.Contains(q.Needed, handle), For: cmp.Or(caller.Requester, caller.RequesterLogin),
-		Item: itemOf(caller), Summary: q.Summary, Label: types.ColleagueLabel(caller.AgentHandle)}
+	if answer, settled := h.standing(ctx, handle); settled {
+		return answer.Reason, working
+	}
+	if !e.intakes.asks(handle, working) {
+		return meet.ReasonFinishingWork, working
+	}
+	in := e.intakeOf(ctx, company, handle, runs, h.rt.coordinator.SeatCount(handle).Cap)
+	in.Meet = &prompts.IntakeMeet{Caller: h.caller.AgentHandle, Leads: e.leadsSeat(ctx, h.caller.AgentHandle, handle),
+		Needed: slices.Contains(q.Needed, handle), For: cmp.Or(h.caller.Requester, h.caller.RequesterLogin),
+		Item: itemOf(h.caller), Summary: q.Summary, Label: types.ColleagueLabel(h.caller.AgentHandle)}
 	decision, reason, err := e.askIntake(ctx, handle, in)
 	e.noteIntake(ctx, handle, what, working, decision, reason, err)
-	return decision.declines()
+	return decision.declines(), working
+}
+
+// keptOut is why seat stays out of the call by what is said of it, "" where nothing
+// is, or where a revision has since left the seat no choice. IT STANDS WHILE ONE OF
+// THE RUNS IT WAS SAID BESIDE STILL WORKS: with none left the seat has nothing to
+// finish, and work it had put off would start now. So it does where its runs
+// cannot be read.
+func (h meetHolder) keptOut(ctx context.Context, seat string, said []meetStaysOut) meet.Reason {
+	i := slices.IndexFunc(said, func(s meetStaysOut) bool { return s.Seat == seat })
+	if i < 0 || !decidesIntake(h.e.Company(), seat) {
+		return ""
+	}
+	runs, err := h.e.workingRuns(ctx, seat)
+	if err == nil && !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
+		return slices.Contains(said[i].Beside, run.TurnID)
+	}) {
+		log.InfoContext(ctx, "meet_seat_free_since", "seat", seat, "meet", h.id.String(), "reason", string(said[i].Why),
+			"detail", "every run the seat stayed out for has stopped, so its room answers the call")
+		return ""
+	}
+	return said[i].Why
 }
 
 // declines is why a called seat that decided d stays out: "" where it joins, as

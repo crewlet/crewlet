@@ -141,7 +141,7 @@ func (e *Engine) bindMeetClaim(ctx context.Context, rt *sandboxRuntime, m meet.M
 	if err != nil {
 		return meetBound{why: meet.ReasonUnavailable}
 	}
-	switch answer := e.meetHolder(ctx, m.ID, caller).decide(ctx, []string{handle})[0]; answer.State {
+	switch answer := e.meetHolder(ctx, m.ID, caller).decide(ctx, []string{handle}, nil)[0]; answer.State {
 	case meet.StateCalled:
 		release, err := rt.coordinator.BindMeetClaim(answer.Claim, runID)
 		if err != nil {

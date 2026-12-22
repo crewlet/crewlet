@@ -26,11 +26,11 @@ var meetClaimRing = recordseal.OneKey("k1", "the meet claim cases' fleet key mat
 func meetClaimHolder(t *testing.T, owner string, decided *atomic.Int32) *meetClaims {
 	t.Helper()
 	c, err := newMeetClaims(meetClaimRing, owner,
-		func(_ context.Context, q meetClaimAsk) ([]meetSeatAnswer, error) {
+		func(_ context.Context, q meetClaimAsk) (meetClaimReply, error) {
 			decided.Add(1)
-			out := make([]meetSeatAnswer, 0, len(q.Seats))
+			var out meetClaimReply
 			for _, seat := range q.Seats {
-				out = append(out, meetSeatAnswer{Seat: seat, State: meet.StateCalled, Claim: uuid.New()})
+				out.Seats = append(out.Seats, meetSeatAnswer{Seat: seat, State: meet.StateCalled, Claim: uuid.New()})
 			}
 			return out, nil
 		},
