@@ -1834,8 +1834,10 @@ func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		times, seq, n uint64
+		inFlight      int
 		lost          bool
 	}{
+		"one in flight at the open":         {times: 2, seq: 1, n: 2, inFlight: 1, lost: true},
 		"the record handed over":            {times: 2, seq: 1, n: 2},
 		"handed over twice":                 {times: 3, seq: 1, n: 3},
 		"the first of two handed over":      {times: 2, seq: 1, n: 3, lost: true},
@@ -1845,7 +1847,7 @@ func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p, _ := scriptedPuller()
-			p.countFrom(&jetstream.ConsumerInfo{})
+			p.countFrom(&jetstream.ConsumerInfo{NumAckPending: tc.inFlight})
 			delivery(p, tc.times, tc.seq, tc.n)
 			if got := errors.Is(p.failure, jsapi.ErrDeliveryLost); got != tc.lost {
 				t.Errorf("a first delivery of record %d, its %dth, counted %d: lost %v (%v), want %v",
@@ -1856,6 +1858,74 @@ func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
 			delivery(p, 2, tc.seq+1, tc.n+2)
 			if !errors.Is(p.failure, jsapi.ErrDeliveryLost) {
 				t.Errorf("a gap behind the first delivery was read past (%v)", p.failure)
+			}
+		})
+	}
+}
+
+// TWO RECORDS HANDED OVER COST THEIR READER ONE FAILED FETCH, then every record arrives,
+// well inside the ack window: with the reader kept, as a strict log's loop goes on, and
+// with it put back at its checkpoint, as the loop of a log with gaps does.
+//
+// Mutation: hand the count back with the records, and every fetch fails anew.
+func TestAReaderSettlesAfterTwoRecordsHandedOver(t *testing.T) {
+	t.Parallel()
+	for name, putBack := range map[string]bool{"a strict log": false, "a log with gaps": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openDomain(t, "CREWLET_TWO_LOG", "crewlet.two.log")
+			first, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			p := standLong(t, first)
+			second, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
+			if err != nil {
+				t.Fatalf("open the successor: %v", err)
+			}
+			appendN(t, log, "crewlet.two.log.task", 2)
+			waitUntil(t, "the first handle to hold both records", func() bool {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return len(p.buffered) == 2
+			})
+			first.Close()
+			appendN(t, log, "crewlet.two.log.task", 1)
+
+			failed, got := 0, []uint64{}
+			for deadline := time.Now().Add(20 * time.Second); len(got) < 3; {
+				if !time.Now().Before(deadline) { //fixedwait:measure a poll's own deadline
+					t.Fatalf("%v arrived, want 1 to 3", got)
+				}
+				msgs, fetchErr := second.Fetch(t.Context(), 3, 0, time.Second)
+				if fetchErr != nil {
+					if !errors.Is(fetchErr, jsapi.ErrDeliveryLost) {
+						t.Fatalf("fetch: %v", fetchErr)
+					}
+					if failed++; putBack {
+						// WHERE THE LOOP STANDS: nothing arrived before the failure.
+						if err := second.ResumeAt(t.Context(), 0); err != nil {
+							t.Fatalf("ResumeAt: %v", err)
+						}
+						got = got[:0]
+					}
+					continue
+				}
+				for _, m := range msgs {
+					if err := m.Ack(); err != nil {
+						t.Fatalf("ack %d: %v", m.Seq, err)
+					}
+					got = append(got, m.Seq)
+				}
+			}
+			if failed != 1 {
+				t.Errorf("%d fetches failed, want one", failed)
+			}
+			if !putBack {
+				slices.Sort(got) // a strict log's loop puts them in order
+			}
+			if !slices.Equal(got, []uint64{1, 2, 3}) {
+				t.Errorf("the successor was handed %v, want each of 1 to 3 once", got)
 			}
 		})
 	}

@@ -101,7 +101,7 @@ type puller struct {
 	// open. A step past it is a delivery that never reached this client
 	// ([jsapi.ErrDeliveryLost]), as a reconnect loses what was on the wire, which the
 	// broker sends again only once its ack window ends, behind everything newer.
-	// begun is one having arrived ([puller.lostBefore]).
+	// begun is one having arrived, or been in flight at the open ([puller.lostBefore]).
 	counting, begun bool
 	arrived         uint64
 	// owner hands back the records of an attachment's pull (mailbox.go): those
@@ -170,6 +170,9 @@ func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
 		return
 	}
 	p.counting, p.arrived = true, info.Delivered.Consumer
+	// A record in flight already was delivered before the count, so its earlier
+	// deliveries would explain a gap they are not in.
+	p.begun = info.NumAckPending > 0
 }
 
 // lostBefore is the consumer having counted deliveries before this one that never
