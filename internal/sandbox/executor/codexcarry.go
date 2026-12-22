@@ -9,14 +9,14 @@ import (
 )
 
 // A CODEX SESSION CARRIED BETWEEN BOXES is its rollout alone (codexrollout.go):
-// a resume needs nothing else of CODEX_HOME, finds the file where the box's
-// Codex last had it or, in a box that never did, by its name ([codexRestore]),
-// and continues it in another cwd (measured on 0.171.0). So the archive is a gzipped tar of ONE member, laid out as Claude
-// Code's is ([archiveTar]): the scrub rewrites a `.jsonl` member line by line,
-// as it does a Claude transcript. A pack copies the rollout's whole lines only,
-// never a line Codex is still writing; the rollout is append-only, so a copy
-// beside a working Codex is a prefix of the session and needs no lock
-// ([Codex.PackSave]).
+// a resume continues it in a CODEX_HOME that never held it, and in another cwd
+// (measured on 0.171.0), and one that did opens it where its own database says
+// it is ([codexRestore]). So the archive is a gzipped tar of ONE member, laid
+// out as Claude Code's is ([archiveTar]): the scrub rewrites a `.jsonl` member
+// line by line, as it does a Claude transcript. A pack copies the rollout's
+// whole lines only, never a line Codex is still writing; the rollout is
+// append-only, so a copy beside a working Codex is a prefix of the session and
+// needs no lock ([Codex.PackSave]).
 
 // The capabilities the carry gives [Codex], held at compile time.
 var (
@@ -191,9 +191,9 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
 	repack := fmt.Sprintf(`tar -czf %s -C %s %s < /dev/null > /dev/null 2>> %s`, capture, in, member, errs)
 	line(`pf= pm= pn=0 pz= zw=`)
-	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
+	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "%s$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
 		q(paths.CodexSessions()), q(paths.CodexNoteHelper()), q(codexCompressedNoHelper),
-		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()))
+		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()), codexRolloutHead)
 	line(`if [ -n "$pf" ]; then %s; fi`, codexMemberOf())
 	line(`if [ -n "$pm" ] && [ -f "$pf" ] && [ ! -L "$pf" ]; then pn=$(wc -l < "$pf" 2> /dev/null | tr -d ' '); fi`)
 	line(`if %s; then`, sizePast("pn", 0))
@@ -311,6 +311,12 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`  rf=$(%s)`, codexRolloutPath(paths, session.ID))
 	line(`  %s`, tornCut())
 	line(`  [ -z "$rf" ] || torn "$rf"`)
+	// A COPY A PERSON MOVED IS LEFT WHERE THEY PUT IT, and the path Codex gave
+	// it becomes a link to it, since the box's Codex opens the path its own
+	// database names ([codexReplaced]). One that cannot be made is passed over:
+	// that database may name the copy where it is.
+	line(`  pf=$rf; %s`, codexMemberOf())
+	line(`  if [ -n "$pm" ] && [ ! -e %[1]s/"$pm" ]; then pm=%[1]s/$pm; { mkdir -p "${pm%%/*}" && ln -sf "$rf" "$pm"; } 2> /dev/null || :; fi`, q(paths.CodexSessions()))
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
 	// first turn recorded, whatever config.toml or thread/resume now says
@@ -378,13 +384,12 @@ func codexIndented(lines string) string {
 }
 
 // codexRestore is the restore of a carried archive of thread: unpacked in
-// staging, its one member required to be a plain file, every other rollout of
-// the thread under sessions/ removed, compressed ones too (a resume takes the
-// first it finds, and a dated `.zst` before the restored one: measured on
-// 0.171.0), and the member moved to its own path LAST, so a box that holds it
-// holds it whole. THE PATH IS THE ONE CODEX GAVE IT: a box that ran the thread
-// names that path in Codex's own state database, and Codex refuses a paginated
-// thread whose row names a file that is gone rather than look for another.
+// staging, its one member required to be a plain file, the directory it goes to
+// made, every rollout of the thread under sessions/ removed, compressed ones and
+// links too, and the member moved to its own path LAST, so a box that holds it
+// holds it whole and one that cannot make its directory keeps the copy it had.
+// THE PATH IS THE ONE CODEX GAVE IT, and each one a copy was at becomes a link to
+// it ([codexReplaced]).
 func codexRestore(paths Paths, thread string) string {
 	q := shellword.Quote
 	in := q(paths.SessionStaging() + "/in")
@@ -396,10 +401,21 @@ func codexRestore(paths Paths, thread string) string {
 		"pm= && for pf in " + in + "/" + codexRolloutDays + name +
 			`; do if [ -f "$pf" ] && [ ! -L "$pf" ]; then pm=${pf#` + in + `/}; fi; done`,
 		`[ -n "$pm" ]`,
-		shellword.OverFound("find "+q(paths.CodexSessions())+" -type f \\( -name "+q("rollout-*-"+thread+".jsonl")+
-			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "rm -f"),
 		"pf=" + q(paths.CodexSessions()) + `/"$pm"`,
 		`mkdir -p "${pf%/*}"`,
+		shellword.OverFound("find "+q(paths.CodexSessions())+" \\( -type f -o -type l \\) \\( -name "+q("rollout-*-"+thread+".jsonl")+
+			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "sh -c "+q(codexReplaced)+` _ "$pf"`),
 		"mv " + in + `/"$pm" "$pf"`,
 	}, " && ")
 }
+
+// codexReplaced removes each rollout after its first argument, the path one is
+// restored to, and leaves a link to it there, under the plain name where the
+// rollout was compressed. THE BOX'S CODEX OPENS THE PATH ITS OWN DATABASE NAMES,
+// and refuses a paginated thread whose file is gone from it rather than look
+// for another: the path Codex gave the file or, where Codex first saw it in a
+// directory of the person's own, that one, which no name tells. Codex opens a
+// link its database names, and its search, list and compression pass links over
+// (read: 0.171.0, 0.179.0), as every reader here does (`-type f`), so the
+// thread stays one file. An earlier link is made anew, so none is left stale.
+const codexReplaced = `to=$1; shift; for f; do at=${f%.zst}; rm -f "$f" && { [ "$at" = "$to" ] || ln -sf "$to" "$at"; } || exit 1; done`

@@ -72,6 +72,13 @@
 // where it did not, so killing the helper never leaves a turn without its
 // bound.
 //
+// # Joined before the turn
+//
+// -joined names a file the helper writes once it has joined the harness's
+// session, so a script can start the turn after it. A turn started after the
+// join is learnt from its own notice; one under way is learnt only from the
+// harness's list of turns, which for Codex can lack it ([appServer.listed]).
+//
 // # Skill loads
 //
 // With -skills-env, -skills-dir and a -skill-digest per skill the helper
@@ -362,7 +369,7 @@ var adapters = map[string]func(ctx context.Context, f flags, p pacing, ev events
 type flags struct {
 	adapter, socket, threadFile, notesEnv string
 	stepCap                               int
-	capMarker                             string
+	capMarker, joined                     string
 	interruptOnce                         bool
 	skillsEnv, skillsDir                  string
 	digests                               digestFlag
@@ -450,6 +457,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	set.StringVar(&f.notesEnv, "notes-env", "", "the environment variable holding the bridge's notes route")
 	set.IntVar(&f.stepCap, "step-cap", 0, "end the run at this many model responses, over all its turns (0: no cap)")
 	set.StringVar(&f.capMarker, "cap-marker", "", "the file written, before the interrupt, when the step cap ends a turn")
+	set.StringVar(&f.joined, "joined", "", "the file written once the helper has joined the harness's session")
 	set.BoolVar(&f.interruptOnce, "interrupt-once", false, "interrupt the turn in flight, if any, and exit")
 	set.StringVar(&f.skillsEnv, "skills-env", "", "the environment variable holding the bridge's skill route")
 	set.StringVar(&f.skillsDir, "skills-dir", "", "the directory of the run's skills, one directory per skill holding its SKILL.md")
@@ -530,6 +538,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		return exitError
 	}
 	defer h.close()
+	if f.joined != "" {
+		if err := os.WriteFile(f.joined, nil, 0o600); err != nil {
+			logger.Printf("saying the helper has joined, at -joined %s: %v", f.joined, err)
+			return exitError
+		}
+	}
 	work, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	if capped != nil {
