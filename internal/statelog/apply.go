@@ -73,11 +73,10 @@ type Fetcher interface {
 	Pending(ctx context.Context) (uint64, error)
 
 	// ResumeAt has the next Fetch begin with the first record after `after` and go on
-	// in the log's order, whatever was delivered before it; what was is not delivered
-	// again behind it. Free where nothing was fetched since the consumer was placed there.
-	//
-	// FOR A COMPACTED LOG, whose loop can't tell a record that arrives late from a copy
-	// of one it applied ([Runner.unwind]).
+	// in the log's order, whatever was delivered before it, and whether or not the
+	// broker still holds the consumer; what was is not delivered again behind it.
+	// Asked at every loop's start and after every failed fetch ([Runner.unwind]), so
+	// it leaves alone a consumer that stands there already.
 	ResumeAt(ctx context.Context, after uint64) error
 }
 
@@ -1764,8 +1763,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		} else if committed && r.recoveredOn(ctx, sideBeside) {
 			pause = 0
 		}
-		// A doubt since the loop last trusted what it holds: everything in hand, the
-		// reorder buffer and the transaction beside goes back to the broker ([Runner.unwind]).
+		// A doubt since the loop last trusted what it holds: everything in hand, in the
+		// reorder buffer and beside is dropped, and the log read again from the
+		// checkpoint ([Runner.unwind]).
 		// Kept, it would be applied past a verification that compared only the
 		// checkpoint, and deduplicated against another history's records at the
 		// same sequences, mixing two histories undetectably.

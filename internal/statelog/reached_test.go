@@ -319,7 +319,7 @@ func TestNoReadWaitsOnACommitThatWritesNoRow(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	n := running(newWiredNodeWith(t, soloBroker(t, js.Config{SyncAlways: true}), "node-r",
-		store.Options{WrapDriver: hold.Wrap}))
+		wiredOptions{store: store.Options{WrapDriver: hold.Wrap}}))
 	ctx, cancel := context.WithTimeout(t.Context(), wiredOpBudget)
 	defer cancel()
 	const writes = 3
@@ -398,7 +398,7 @@ func TestAReadPastAnotherNodesBarrierIsServed(t *testing.T) {
 	t.Parallel()
 	q := soloBroker(t, js.Config{SyncAlways: true})
 	hold := storetest.HoldCommits(t)
-	a := running(newWiredNodeWith(t, q, "node-a", store.Options{WrapDriver: hold.Wrap}))
+	a := running(newWiredNodeWith(t, q, "node-a", wiredOptions{store: store.Options{WrapDriver: hold.Wrap}}))
 	b := running(newWiredNode(t, q, "node-b"))
 	ctx, cancel := context.WithTimeout(t.Context(), wiredOpBudget)
 	defer cancel()

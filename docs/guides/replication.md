@@ -445,14 +445,19 @@ the rows is deleted and created again at the checkpoint. Each rebuild is logged 
 
 A clean restart logs none of these.
 
-**The vector and usage logs have gaps**, since they keep one record a subject, so an
-applier cannot tell that one is still missing: a record delivered late, behind newer
-ones, would be taken for a copy and its row never written. So on these two the reader
-is also put back at the checkpoint, without a restart, each time the applier starts
-again or gives up what it held (`statelog_apply_unwound`). On every log a fetch fails
-at a delivery that is not the next the reader counted: one before it never arrived, as
-when the connection dropped under it, or the reader was made anew behind the node.
-`statelog_apply_retrying` names it, and the fetch is retried.
+**A running node holds its reader to the checkpoint too**, on every log: each time a
+fetch fails and each time the applier starts again. The broker may count as delivered
+a record the node never received, as when the connection dropped or the reader's leader
+moved while it was on its way, and sends it again only after the ack window. Until then
+the node's rows would stand still; on the vector and usage logs, which keep one record a
+subject and so have gaps, it would arrive behind newer ones, be taken for a copy, and its
+row never be written. A reader standing at the checkpoint with nothing in flight is left
+alone; any other, and one the broker no longer holds, is made anew there, retried until
+the broker answers.
+
+A fetch also fails at a delivery that is not the next the reader counted: one before it
+never arrived, or the reader was made anew behind the node. `statelog_apply_retrying`
+names the failure.
 
 A node below the trim floor is not ahead of its rows either, although its reader
 reports records past the checkpoint as read: the broker moves a reader over the
@@ -1052,7 +1057,7 @@ Every line the state log writes about its own work carries `component=statelog`,
 | `statelog_apply_retrying` | `WARN` | The applier hit a failure it retries in place. Written once, when the run starts. |
 | `statelog_apply_faulted` | `ERROR` | The failure outlived the retry budget (30 seconds): this node's rows stop moving, its reads refuse and it takes its copy of that domain out of service (that domain's operations go to the other data nodes; its seats stay) until a retry succeeds. Written once per run, when it crosses the budget. Meanwhile the node's status and every refused read name the current error, and `crewlet.statelog.apply.retries` counts the attempts. |
 | `statelog_apply_recovered` | `INFO` | The run is over, with how long it lasted (`after`) and the last error: every part that failed has succeeded again (a fetch answered, a checkpoint verification settled, the checkpoint transaction committed), or a transaction of the loop's own committed, which ends the run whatever failed. A commit beside the loop does not end a run a failed fetch began. A later failure starts a new run, written again from `statelog_apply_retrying`. |
-| `statelog_apply_unwound` | `INFO` | The applier gave up, unapplied, every record held past its checkpoint (`records`; `position` is the checkpoint), because the log may since be another history: a fetch failed, or the log's end was read below what the node held. They go back to the broker, which redelivers them; on the vector and usage logs the reader goes back to the checkpoint instead, and is handed them again from there. The record at the checkpoint is compared with the log's before anything past it applies, so a broker restored from an older copy stops the domain with `statelog_log_diverged` instead of applying two histories into one copy. |
+| `statelog_apply_unwound` | `INFO` | The applier gave up, unapplied, every record held past its checkpoint (`records`; `position` is the checkpoint), because the log may since be another history: a fetch failed, or the log's end was read below what the node held. The log's reader goes back to the checkpoint, and the node is handed them again from there. The record at the checkpoint is compared with the log's before anything past it applies, so a broker restored from an older copy stops the domain with `statelog_log_diverged` instead of applying two histories into one copy. |
 | `statelog_release_failed` | `WARN` | Records given back could not be handed to the broker (`records`, the first at `position`), so it redelivers them only after their 30-second acknowledgement window, and a strict log waits behind them. |
 | `statelog_applier_stopped` | `ERROR` | The applier stopped for good (a gate this build cannot read, a hole that will not close, a recreated stream, a record from a generation this node never entered), naming the stream, the position its rows froze at and why. Every read of that domain refuses and the node takes its copy out of service: its operations go to the other data nodes, its seats stay; a domain that gates seat admission (the tracker, the knowledge base, chat) admits a new seat only on a data node whose copies of each are sound. Resumed by a build that can read what this one could not, at its next boot; for a recreated stream by [`crewlet retention reanchor`](retention.md#re-anchoring-a-recreated-or-restored-log) of that stream, in place with no restart; for a log a peer re-anchored by the snapshot this node [adopts on its own](retention.md#a-node-a-peer-re-anchored-past). No command ends a stop at a record that fails its signature under a key this node holds the right material for, at one whose envelope no build can read, or at one the broker lost: every restart and every other data node meets it again, and deleting the log loses everything written after it. Written once per stop. Every stop raises the `log_stopped` [alarm](../reference/alarms.md), which says what to check first, but two this node repairs itself: a log a peer re-anchored, unless the snapshot this node asks for [needs somebody](retention.md#a-node-a-peer-re-anchored-past), and a recreated stream while no heartbeat has confirmed it (a confirmed one waits for that reanchor). |
 | `statelog_adopted` | `INFO` | The node replaced its replicated database with a peer's snapshot, naming the donor, the artefact's `sha256` (the donor's `statelog_snapshot_sent` carries the same) and when it was taken (`taken_at`), which is how old the installed history is. |

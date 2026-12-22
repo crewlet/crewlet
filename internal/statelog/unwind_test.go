@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// WHAT A LOOP HOLDS PAST ITS CHECKPOINT WHEN ITS LOG MAY HAVE MOVED IS GIVEN
-// BACK, NEVER MIXED IN.
+// WHAT A LOOP HOLDS PAST ITS CHECKPOINT WHEN ITS LOG MAY HAVE MOVED IS DROPPED
+// AND READ AGAIN, NEVER MIXED IN.
 //
 // A broker restored under a running node (a crashed R1 log on interval fsync,
 // a copy brought back) ends below what the node was handed, and its next
@@ -222,11 +223,9 @@ func TestATailTheBudgetSplitIsGivenBackAtAFailedFetch(t *testing.T) {
 				seq, got[seq], want, got)
 		}
 	}
-	for _, seq := range []uint64{5, 6} {
-		if h.fetch.releaseCount(seq) == 0 {
-			t.Errorf("the old history's record at %d was never handed back — it waits "+
-				"out an ack window on a healthy broker", seq)
-		}
+	if got := h.fetch.placements(); !slices.Equal(got, []uint64{4}) {
+		t.Errorf("the reader was put back at %v, want at the checkpoint, 4, once — the two "+
+			"the loop dropped wait out an ack window on a healthy broker", got)
 	}
 }
 
@@ -374,8 +373,9 @@ func TestABarrierWaitingBesideTheLoopAtADoubtIsGivenBack(t *testing.T) {
 	if got := rowsByHistory(t, h, 7); got[6] != "restored" || got[7] != "restored" {
 		t.Errorf("the rows at 6 and 7 are %v, want the restored log's", got)
 	}
-	if h.fetch.releaseCount(6) == 0 {
-		t.Error("the old history's barrier at 6 was never handed back")
+	if got := h.fetch.placements(); !slices.Equal(got, []uint64{5}) {
+		t.Errorf("the reader was put back at %v, want once, at 5, the checkpoint the held "+
+			"commit left", got)
 	}
 }
 

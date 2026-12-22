@@ -188,6 +188,10 @@ type probeFetch struct {
 	behind   bool
 	unplaced int
 
+	// placed is every position the loop put its reader back at, the start of a
+	// loop over a reader nothing was fetched from aside ([statelog.Fetcher]).
+	placed []uint64
+
 	// log is every record offered, by sequence; a later offer REPLACES the
 	// earlier, as a broker restored from an older copy and written past a
 	// node's rows looks to that node. end, when set, is the last sequence
@@ -462,6 +466,7 @@ func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 		f.unplaced--
 		return errors.New("the probe broker did not place the consumer")
 	}
+	f.placed = append(f.placed, after)
 	f.queue, f.redeliver = nil, nil
 	for _, seq := range slices.Sorted(maps.Keys(f.log)) {
 		if seq > after {
@@ -483,6 +488,13 @@ func (f *probeFetch) releaseCount(seq uint64) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.released[seq]
+}
+
+// placements is every position the loop put its reader back at.
+func (f *probeFetch) placements() []uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.placed)
 }
 
 // fail makes the broker answer its next n fetches with an error.
