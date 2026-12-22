@@ -452,7 +452,7 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		return slices.Sorted(maps.Keys(config))
 	}
 	plain := []string{"agents", "copied", "firingLimit", "first", "importInstructions", "instructions", "limit",
-		"nestedSkillsOnly", "reserved", "skillDirs", "skillSep", "skills", "state"}
+		"nestedSkillsOnly", "reserved", "skillDirs", "skillSep", "skills", "staging", "state"}
 	for name, c := range map[string]struct {
 		home  checkoutHome
 		spec  checkoutSpec
@@ -465,6 +465,9 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		want := plain
 		if c.gated {
 			want = slices.Sorted(slices.Values(append(slices.Clone(plain), "budget", "gated")))
+		}
+		if name != "pi" { // whose copies are in a directory of the run's own
+			want = slices.Sorted(slices.Values(append(slices.Clone(want), "share")))
 		}
 		if got := keys(c.home, c.spec); !slices.Equal(got, want) {
 			t.Errorf("%s: the launch config's keys are %q, want %q", name, got, want)

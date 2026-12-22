@@ -747,7 +747,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	putAt(t, p.memorySetupCopy(), "a run's\n")
-	putAt(t, p.HermesInstalledSkills(), "")
+	putAt(t, p.HermesPolicy("an-earlier-session"), "")
 	putAt(t, p.BinDir()+"/tool", "#!/bin/sh\n")
 	if err := os.Chmod(p.BinDir(), 0); err != nil {
 		t.Fatal(err)
@@ -766,7 +766,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 	if raw, err := os.ReadFile(p.Home + "/elsewhere"); err != nil || string(raw) != "a run's\n" {
 		t.Errorf("the clear changed what the link led to: %q, %v", raw, err)
 	}
-	if _, err := os.Stat(p.HermesInstalledSkills()); err != nil {
+	if _, err := os.Stat(p.HermesPolicy("an-earlier-session")); err != nil {
 		t.Errorf("a whole record is gone after the clear: %v", err)
 	}
 	if _, err := os.Stat(p.BinDir() + "/tool"); err != nil {

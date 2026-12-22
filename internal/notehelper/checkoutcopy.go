@@ -23,9 +23,9 @@ import (
 // replaces nothing ([renameNoReplace]); one that never lands comes off the
 // list. A firing killed at any point leaves the final name absent or
 // complete, and nothing the next launch does not remove (its gate removes
-// every listed name, the state and the sibling staging). A checkout's skills
-// are planned before it is claimed, and one whose skills do not fit what is
-// left waits for a firing with room ([handCheckouts]).
+// every listed name, the state and the sibling staging). In a directory other
+// runs may share a copy is held, not listed (copyshare.go). A checkout's skills
+// are planned before its claim, and wait for a firing with room for them.
 
 // stagingDir is the directory under a run's checkout state a copy is built
 // in, outside every skills directory and every harness's own: Grok Build
@@ -34,21 +34,27 @@ import (
 // or Hermes 0.23.4) lists or loads one here (measured). The state and the
 // skills directory are both under the box's one home (a host directory, or one
 // bind mount in a container), so the one rename stays on one filesystem;
-// where they are not, [siblingStaging].
+// where they are not, a sibling staging.
 const stagingDir = "staging"
 
-// siblingStaging is the directory beside the skills directory's real path a
-// copy is built in where the run's state is on another filesystem than the
-// skills (a skills directory, or its harness's home, mounted or linked onto
-// another one): outside the skills directory, so on its filesystem but where
-// none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and Claude
-// Code 2.1.310 lists or loads it (measured). Only a skills directory that is
-// a mount point of its own is then on another filesystem than its parent:
-// [otherFilesystemError].
-const siblingStaging = ".crewlet-staging-skills"
+// A SIBLING STAGING (checkoutSpec.Staging) is the directory beside the skills
+// directory's real path a copy is built in where the run's state is on another
+// filesystem than the skills (a skills directory, or its harness's home,
+// mounted or linked onto another one): on the skills' filesystem but outside
+// them, where none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and
+// Claude Code 2.1.310 lists or loads it (measured). Runs of several boxes may
+// share the skills directory, so each builds in one named for its own box.
+// Only a skills directory that is a mount point of its own is then on another
+// filesystem than its parent: [otherFilesystemError].
+
+// stagingRecord, after the state's path, names the file holding the sibling
+// staging's path, which the run's script touches while it lives
+// (internal/sandbox/executor's heldRefresh), so no other run takes it for a
+// dead one's.
+const stagingRecord = ".staging"
 
 // onOneFilesystem reports whether a and b are on one filesystem, by their
-// devices; a test stands in for it to build in [siblingStaging].
+// devices; a test stands in for it to build in a sibling staging.
 var onOneFilesystem = func(a, b os.FileInfo) bool {
 	as, aok := a.Sys().(*syscall.Stat_t)
 	bs, bok := b.Sys().(*syscall.Stat_t)
@@ -56,23 +62,31 @@ var onOneFilesystem = func(a, b os.FileInfo) bool {
 }
 
 // stagingFor is where a firing under state builds its copies for the skills
-// directory skills, made where the home has none: state/[stagingDir], or
-// [siblingStaging] where the state is on another filesystem than the skills.
-func stagingFor(state, skills string) string {
+// directory spec.Skills, made where the home has none: state/[stagingDir], or,
+// where the state is on another filesystem than the skills, the sibling
+// staging, recorded ([stagingRecord]) before anything is built in it.
+func stagingFor(state string, spec checkoutSpec) (string, error) {
 	inState := filepath.Join(state, stagingDir)
-	if err := os.MkdirAll(skills, 0o700); err != nil {
-		return inState
+	if spec.Skills == "" || spec.Staging == "" {
+		return inState, nil
 	}
-	real, err := filepath.EvalSymlinks(skills)
+	if err := os.MkdirAll(spec.Skills, 0o700); err != nil {
+		return inState, nil //nolint:nilerr // the copy meets it too, and says so
+	}
+	real, err := filepath.EvalSymlinks(spec.Skills)
 	if err != nil {
-		return inState
+		return inState, nil //nolint:nilerr // likewise
 	}
 	ri, rerr := os.Stat(real)
 	si, serr := os.Stat(state)
 	if rerr != nil || serr != nil || onOneFilesystem(ri, si) {
-		return inState
+		return inState, nil
 	}
-	return filepath.Join(filepath.Dir(real), siblingStaging)
+	beside := filepath.Join(filepath.Dir(real), spec.Staging)
+	if err = os.WriteFile(state+stagingRecord, []byte(beside+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("recording %s, where its copy would be built: %w", beside, err)
+	}
+	return beside, nil
 }
 
 // otherFilesystemError is a copy no one rename can move into place: the
@@ -166,13 +180,14 @@ func skillName(tag, dir string, sep skillSep) string {
 
 // plannedSkill is a checkout's skill as planned: its directory, the name it is
 // listed under, its renamed SKILL.md and description, its entries and their
-// bytes, and the entries left out of it.
+// bytes, the entries left out of it, and whether it is a command file.
 type plannedSkill struct {
 	src, name, description string
 	renamed                []byte
 	items                  []copyItem
 	bytes                  int64
 	notes                  []string
+	command                bool
 }
 
 // skillDir is a directory under one of a checkout's skill directories that
@@ -367,7 +382,7 @@ func planEntry(d skillDir, realRoot, name string, bare, unnamed bool) (plannedSk
 	if !ok {
 		return plannedSkill{}, cost, errNoFrontmatter
 	}
-	p := plannedSkill{src: src, name: name, description: description, renamed: renamed}
+	p := plannedSkill{src: src, name: name, description: description, renamed: renamed, command: d.command}
 	if d.command {
 		p.bytes, cost.entries = int64(len(raw)), 1
 		return p, cost, nil
@@ -392,7 +407,7 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 	if rule, ok := listingRules[spec.ListedAs]; ok {
 		listed, key = rule.shown(p.name), rule.key(p.name)
 	}
-	if spec.Copied != "" {
+	if spec.Copied != "" && spec.copies == nil {
 		if err := appendLines(spec.Copied, []string{p.name}); err != nil {
 			return handedSkill{}, fmt.Errorf("listing it for removal: %w", err)
 		}
@@ -402,8 +417,16 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 	if err == nil {
 		err = os.MkdirAll(spec.Skills, 0o700)
 	}
+	var list copyList
+	if err == nil && spec.copies != nil {
+		list, err = markCopy(built)
+	}
 	if err == nil {
-		err = renameCopy(built, final)
+		if spec.copies != nil {
+			err = spec.copies.land(built, p.name, list)
+		} else {
+			err = renameCopy(built, final)
+		}
 		switch {
 		case errors.Is(err, syscall.EXDEV):
 			err = &otherFilesystemError{skills: spec.Skills, staging: staging}
@@ -415,7 +438,7 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 		_ = os.RemoveAll(built)
 		// A COPY THAT NEVER LANDED IS NOT THE RUN'S: its name comes off the
 		// list, or the run's end would remove whatever is put there later.
-		if spec.Copied != "" {
+		if spec.Copied != "" && spec.copies == nil {
 			if uerr := unlistCopy(spec.Copied, p.name); uerr != nil {
 				err = fmt.Errorf("%w; and its name could not be taken off %s, whose entry the run's end removes: %w",
 					err, spec.Copied, uerr)
@@ -430,7 +453,7 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 	for _, note := range p.notes {
 		said.say("the skill %s is copied without %s", p.src, note)
 	}
-	return handedSkill{name: listed, description: p.description, path: filepath.Join(final, "SKILL.md")}, nil
+	return handedSkill{name: listed, description: p.description, path: filepath.Join(final, "SKILL.md"), lines: list.lines}, nil
 }
 
 // copyItem is one entry of a skill's copy: its path relative to the skill,
@@ -505,6 +528,10 @@ func (w *copyWalk) plan(dir, rel string, depth int, on []os.FileInfo) ([]copyIte
 	for _, e := range entries {
 		w.entries++
 		path, at := filepath.Join(dir, e.Name()), filepath.Join(rel, e.Name())
+		if at == copyMark || strings.Contains(e.Name(), "\n") {
+			w.notes = append(w.notes, fmt.Sprintf("%q, a name no copy keeps", at))
+			continue
+		}
 		real, err := filepath.EvalSymlinks(path)
 		switch {
 		case err != nil:

@@ -270,16 +270,16 @@ func hermesSkillOf(p string, names map[string]string) (string, bool) {
 }
 
 // hermesInstalls implements [memoryStore.Installs] for Hermes: each of the
-// run's skills, which its script copies into `skills/<listed name>/` after
-// the restore ([hermesInstall]).
+// run's skills, which its launch writes as `skills/<listed name>/SKILL.md`
+// ([writeRunSkills]).
 func hermesInstalls(req sandbox.RunRequest) (map[string]string, error) {
-	out := map[string]string{}
-	for _, sk := range req.Skills {
-		file, err := skillFile(sk.Listed(), sk.Description, sk.Body)
-		if err != nil {
-			return nil, err
-		}
-		out[path.Join(hermesSkillsDir, hermesSkillDir(sk), "SKILL.md")] = string(file)
+	skills, err := runSkillFiles(req.Skills)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(skills))
+	for _, s := range skills {
+		out[path.Join(hermesSkillsDir, s.name, executorkeep.SkillFile)] = string(s.file)
 	}
 	return out, nil
 }

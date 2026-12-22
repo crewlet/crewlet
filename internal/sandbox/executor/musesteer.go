@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A Muse Code run takes its notes through HOOKS of a plugin of its own
@@ -199,24 +198,14 @@ func musePluginManifest(helper, config string, notes, skills bool, nested, ask [
 }
 
 // writeMuseSkills writes each of a run's skills as `<skills>/<listed
-// name>/SKILL.md` ([Paths.MuseSkills]), after removing every skill an earlier
-// run wrote there (`crewlet:*`), so a reused box lists only this run's beside
-// the home's own.
+// name>/SKILL.md` ([Paths.MuseSkills]), beside the home's own
+// ([writeRunSkills]).
 func writeMuseSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.Skill, paths Paths) error {
-	if _, err := box.Exec(ctx, "rm -rf "+shellword.Quote(paths.MuseSkills())+"/"+
-		shellword.Quote(sandbox.SkillNamespace+":")+"*", sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: removing an earlier run's Muse Code skills: %w", err)
+	files, err := runSkillFiles(skills)
+	if err != nil {
+		return err
 	}
-	for _, s := range skills {
-		file, err := skillFile(s.Listed(), s.Description, s.Body)
-		if err != nil {
-			return err
-		}
-		if err = box.WriteFile(ctx, paths.MuseSkills()+"/"+s.Listed()+"/SKILL.md", file); err != nil {
-			return fmt.Errorf("executor: writing the run's skill %q: %w", s.Listed(), err)
-		}
-	}
-	return nil
+	return writeRunSkills(ctx, box, paths, files, paths.MuseSkills(), paths.MuseSkillHeld)
 }
 
 // notesOffWhy is what switches a Muse Code run's reading of notes off: a

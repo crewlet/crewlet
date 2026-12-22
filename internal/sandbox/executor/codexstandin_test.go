@@ -323,13 +323,15 @@ func standInStatuses(record string) []map[string]any {
 // record/clone-src names a directory it is copied to record/clone-dst, and
 // the PostToolUse hook the server was declared runs twice, as Codex runs it
 // after a tool call, its answers in record/nested-1 and nested-2; then the
-// run's skills as the turn sees them are kept in record/skills.
+// run's skills as the turn sees them are kept in record/skills, in place of
+// those the server started on; the directory may be a link, so its entries are
+// copied, never it.
 const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
     cp -R "$(cat "$rec/clone-src")" "$(cat "$rec/clone-dst")"
     hc=$(sed -n 's/^hooks\.PostToolUse=.*command="\([^"]*\)".*/\1/p' "$rec/server-argv")
     for i in 1 2; do printf '%s\n' '{"hook_event_name":"PostToolUse","tool_name":"exec_command"}' | sh -c "$hc" > "$rec/nested-$i" 2> "$rec/nested-$i.err"; done
   fi
-  cp -R "${CODEX_HOME:-$HOME/.codex}/skills" "$rec/skills" 2> /dev/null || :`
+  rm -rf "$rec/skills"; cp -R "${CODEX_HOME:-$HOME/.codex}/skills/." "$rec/skills" 2> /dev/null || :`
 
 // codexStandInThread is the thread the stand-in `codex exec` reports for a
 // session it starts.
@@ -375,7 +377,7 @@ case "$1" in
 --version) echo 'codex-cli %[2]s'; exit 0;;
 app-server)
   printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
-  cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null
+  cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; rm -rf "$rec/skills"; cp -R "$CODEX_HOME/skills/." "$rec/skills" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null
   for a; do case "$a" in unix://*) s=${a#unix://};; esac; done; echo "$$" > "$rec/server-pid"
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)

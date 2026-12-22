@@ -726,7 +726,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
-		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
+		p.CountRecord(), p.CountRecord() + ".next", p.Over(), p.RunSkillsUnchanged(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
 		// under a read of it still under way, which then joins two jobs'
@@ -738,7 +738,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	for i := range executorkeep.SearchedMaxSessions {
 		files = append(files, p.SessionSearched(i))
 	}
-	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
+	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging(), p.RunSkillsStaged()}
 	for _, h := range Registered() {
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)

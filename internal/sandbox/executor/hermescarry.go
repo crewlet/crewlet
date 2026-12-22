@@ -486,8 +486,9 @@ func hermesCarryAlone(paths Paths) string {
 
 // hermesCarryAsk runs args of `hcarry` as an exec of its own, on the Hermes the
 // run was launched with: in a login shell, whose profile may name the one an
-// installer put in the home, the box's own bin directory first ([withBoxBin]).
-// An exec's own PATH may hold none, or another. [hermesCarryAnswer] reads it.
+// installer put in the home, the box's own bin directory first ([withBoxBin]),
+// and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
+// none, or another. [hermesCarryAnswer] reads it.
 func hermesCarryAsk(paths Paths, args string) string {
 	return "sh -lc " + shellword.Quote("PATH="+shellword.Quote(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
 		hermesCarryAlone(paths)+"hcarry "+args)

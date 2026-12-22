@@ -32,8 +32,10 @@ func keptRecords(p Paths) []keptRecord {
 		// What a run added to the home, taken out by name ([homeKeeper]).
 		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
-		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(), p.HermesInstalledSkills(),
+		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(),
 		p.CopilotTrustAdded(),
+		// What stood where a run wrote its skills, each a held file ([releaseRunSkills]).
+		p.CodexSkillHeld("*"), p.GrokSkillHeld("*"), p.HermesSkillHeld("*"), p.MuseSkillHeld("*"),
 		// The sessions the box holds, the database its last OpenCode run used,
 		// the login a harness keeps in a database of its own
 		// ([CredentialDocument]), where each harness last kept its memory
@@ -44,6 +46,13 @@ func keptRecords(p Paths) []keptRecord {
 		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts("*"),
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),
+	}
+	// A run's hold of the skills directory its copies are in ([releaseCopies]).
+	for _, f := range []string{p.ClaudeRepoSkills(), p.CodexRepoSkills(), p.CopilotRepoSkills(), p.GrokCheckoutCopied(),
+		p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(), p.MuseCheckoutCopied(), p.QwenCheckoutSkills()} {
+		for _, record := range copyRecords {
+			files = append(files, f+record)
+		}
 	}
 	out := make([]keptRecord, 0, len(files)+4)
 	for _, f := range files {
