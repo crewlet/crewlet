@@ -369,6 +369,47 @@ func TestATrimCountsAcrossTheGenerationsOfOneStream(t *testing.T) {
 	}
 }
 
+// A POSITION ON ANOTHER HISTORY IS UNKNOWN, NOT LOW: a node that was down while its log
+// was built anew left a number the new log has grown past, and counted as real it lets
+// the trim remove what that node has yet to read. The row says so by its stream's
+// instant, or by the divergence it found, on every log alike.
+//
+// Mutation: judge the number and the generation alone, and the trim advances to 300.
+func TestAPositionOnAnotherHistoryBlocksTheTrim(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 3, 1, 9, 0, 0, 1_500, time.UTC)
+	for name, tc := range map[string]struct {
+		node  statelog.NodePosition
+		knows bool
+	}{
+		"on the deleted stream":              {node: statelog.NodePosition{StreamCreatedAt: live.Add(-time.Hour)}},
+		"on another record than the log's":   {node: statelog.NodePosition{StreamCreatedAt: live, LogDiverged: true}},
+		"on this stream, to the microsecond": {node: statelog.NodePosition{StreamCreatedAt: live.Truncate(time.Microsecond)}, knows: true},
+		"counted before its first report":    {node: statelog.NodePosition{}, knows: true},
+	} {
+		for _, own := range []bool{true, false} {
+			in := baseInputs()
+			in.EachOwn, in.LogEnd, in.StreamCreatedAt = own, 9_000, live
+			for i := range in.Counted {
+				in.Counted[i].StreamCreatedAt = live
+			}
+			tc.node.NodeID, tc.node.Generation = "down", in.Generation
+			if name != "counted before its first report" {
+				tc.node.Seq = 300
+			}
+			in.Counted = append(in.Counted, tc.node)
+			terms := in.Terms()
+			applied := terms[slices.IndexFunc(terms, func(t statelog.Term) bool { return t.Name == statelog.TermApplied })]
+			if applied.Known != tc.knows || !tc.knows && !strings.Contains(applied.Detail, "down's last reported position is at 300") {
+				t.Errorf("%s (each node's own copy: %t): %+v, want known: %t", name, own, applied, tc.knows)
+			}
+			if d := statelog.Trim(terms); !tc.knows && !d.Blocked() {
+				t.Errorf("%s (each node's own copy: %t): the trim goes to %d, want it blocked", name, own, d.To)
+			}
+		}
+	}
+}
+
 // A HOLD WATCHED UNRENEWED PAST ITS BOUND IS IGNORED, because a crashed
 // adopter must not pin the log for the life of the deployment.
 func TestACrashedAdoptersHoldDoesNotPinTheLogForEver(t *testing.T) {

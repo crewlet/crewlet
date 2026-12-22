@@ -899,8 +899,9 @@ func termState(t Term) TermState {
 func (in ReportInputs) remedy(name TermName) string {
 	switch name {
 	case TermApplied:
-		return "A counted node is behind the rest. Bring it back, or evict it " +
-			"with `crewlet retention evict` once you know it is not coming."
+		return "A counted node is behind the rest, or its last position is on another history " +
+			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
+			"know it is not coming."
 	case TermMinHold:
 		return "A live hold pins the log's tail: a backup or a joining node is " +
 			"running, or a crashed one is still heartbeating. It clears itself " +

@@ -127,6 +127,12 @@ it there, at the latest the fleet's time can be, so no node whose beat has
 measured its clock trims on a copy older than `backup_max_age`, whichever way
 that clock runs.
 
+A position a node reported **on another history** than the log's (its row names a
+stream that was deleted, or says the log diverged) is unknown rather than low, and
+blocks the trim: the log can have grown past that number since, and the node has yet
+to read what it holds. The trim goes on once that node re-anchors, adopts a snapshot
+or is evicted.
+
 A node **at boot** is counted by neither until its first position lands, which
 it publishes as its logs start, before it takes a presence lease; until then the
 position an earlier run left stands for it, or nothing if it never ran. A node

@@ -180,6 +180,12 @@ type NodePosition struct {
 	Generation uint32
 	Seq        uint64
 
+	// StreamCreatedAt is the creation instant of the stream Seq was counted on, and
+	// LogDiverged that the log holds another record there
+	// ([coord.DomainPosition]): either way Seq is none of this log's.
+	StreamCreatedAt time.Time
+	LogDiverged     bool
+
 	// SnapshotSeq is its newest VERIFIED local snapshot's position, and
 	// HasSnapshot is false when it holds none.
 	SnapshotSeq uint64
@@ -276,6 +282,9 @@ type TrimInputs struct {
 	// See [TrimInputs.unplaced].
 	EachOwn bool
 	LogEnd  uint64
+
+	// StreamCreatedAt is the live stream's creation instant ([TrimInputs.elsewhere]).
+	StreamCreatedAt time.Time
 }
 
 // unplaced is why a sequence somebody reported at generation is none of this
@@ -294,6 +303,21 @@ func (in TrimInputs) unplaced(generation uint32, seq uint64) string {
 			"no longer exists", generation, in.Generation)
 	}
 	return ""
+}
+
+// elsewhere is why the position a node reported is on another history than this log,
+// and empty for one that is on it. Neither the number nor the generation shows it: a
+// log built anew grows past the position a node that was down left on the deleted one,
+// and the trim would remove what that node has yet to read.
+func (in TrimInputs) elsewhere(n NodePosition) string {
+	switch {
+	case n.LogDiverged:
+		return fmt.Sprintf("is at %d, where this log holds another record than the one it applied", n.Seq)
+	case IdentityOf(n.StreamCreatedAt, in.StreamCreatedAt, true) == StreamRecreated:
+		return fmt.Sprintf("is at %d of a stream created %s, and this log's was created %s", n.Seq,
+			ConfirmationOf(n.StreamCreatedAt), ConfirmationOf(in.StreamCreatedAt))
+	}
+	return in.unplaced(n.Generation, n.Seq)
 }
 
 // Terms evaluates the six from what was read.
@@ -322,9 +346,12 @@ func (in TrimInputs) applied() Term {
 	lowest := SeqUnbounded
 	var who string
 	for _, n := range in.Counted {
-		if why := in.unplaced(n.Generation, n.Seq); why != "" {
-			// UNKNOWN, NOT OLD, whichever sequence it names.
-			return Term{Name: TermApplied, Detail: n.NodeID + "'s last reported position " + why}
+		if why := in.elsewhere(n); why != "" {
+			// UNKNOWN, NOT OLD, whichever sequence it names. Only the node or its
+			// eviction ends it, so the detail says both.
+			return Term{Name: TermApplied, Detail: fmt.Sprintf("%s's last reported position %s. Start it, and "+
+				"re-anchor it if it asks for that, or evict it once you know it is gone "+
+				"(`crewlet retention evict %s -confirm %s`)", n.NodeID, why, n.NodeID, n.NodeID)}
 		}
 		if n.Seq < lowest {
 			lowest, who = n.Seq, n.NodeID

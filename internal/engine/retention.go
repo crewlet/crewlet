@@ -873,6 +873,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		CountedUnknown:  shared.holdersUnknown,
 		HoldsReadable:   true,
 		BackupMaxAge:    r.cfg.BackupMaxAge(),
+		StreamCreatedAt: stats.CreatedAt,
 		HoldStale:       statelog.TrimHoldStale,
 		EachOwn:         !running.domain.ClaimsIdentity(),
 		LogEnd:          stats.LastSeq,
@@ -1226,6 +1227,7 @@ func reportedPositions(rows []coord.NodePositions, domain string) []statelog.Nod
 			// POSITION ZERO. Counting it would pin every domain at
 			// the floor of the fleet's least-configured node.
 			continue
+			StreamCreatedAt: at.StreamCreatedAt, LogDiverged: at.LogDiverged,
 		}
 		out = append(out, statelog.NodePosition{
 			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq,
