@@ -3704,19 +3704,23 @@ type putReads func(ctx context.Context, r coord.RecordReads) error
 // leader within a second, and a rolling upgrade restarts the broker's members as
 // each node boots, so a plain put would refuse a boot over an election. The
 // repeat is the same fact, since only this node writes its record.
-//
-// NO RESPONSE IS AN ELECTION HERE ([jsprovision.Unheard]): the read that found
-// the record wanting was the same stream's leader answering.
 func (s *stateLog) putReadsAsking(timing jsprovision.Timing) putReads {
 	return func(ctx context.Context, r coord.RecordReads) error {
 		return timing.Ask(ctx, func(ctx context.Context) error {
-			err := s.fleet.PutRecordReads(ctx, r)
-			if errors.Is(err, natsjs.ErrNoStreamResponse) {
-				return jsprovision.Unheard(err)
-			}
-			return err
+			return bootPut(s.fleet.PutRecordReads(ctx, r))
 		}, nil)
 	}
+}
+
+// bootPut is a boot's put to the coordination store, whose buckets this node
+// opened as it started: "no response from stream" is then a stream with no
+// leader ([jsprovision.Unheard]), which an election ends, and never a stream
+// that is not there.
+func bootPut(err error) error {
+	if errors.Is(err, natsjs.ErrNoStreamResponse) {
+		return jsprovision.Unheard(err)
+	}
+	return err
 }
 
 // positionGauges publishes each domain's progress on the beat the register row
