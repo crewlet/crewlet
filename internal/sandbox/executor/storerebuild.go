@@ -1073,7 +1073,7 @@ func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 		return handOver(out), err
 	case []byte:
 		// The driver's bytes, which the scrub may not write.
-		return scrubStoreValue(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
+		return scrubStoreBlob(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
 	}
 	return v, nil
 }
@@ -1159,75 +1159,39 @@ func ownMarker(b []byte) bool {
 	return true
 }
 
-// scrubStoreValue is one value of a store scrubbed at its own length: every
+// scrubStoreValue is one text of a store scrubbed at its own length: every
 // engine value taken out, then every shape of a secret redacted, as a text's
 // are ([scrubber], redact), each marker from the store's own ([storeMarkers]).
-// A value's length is its record's layout, and a blob's (a protobuf's frames)
-// its own, so nothing moves. Its redaction writes through a set of buffers
-// lent by buffers and given back: a stream's own are sized to its stages'
-// bounds, whose allocation took most of a small row's rebuild. v is the
-// caller's own copy, which the scrub writes over.
+// A value's length is its record's layout, so nothing moves. Its redaction
+// writes through a set of buffers lent by buffers and given back: a stream's
+// own are sized to its stages' bounds, whose allocation took most of a small
+// row's rebuild. v is the caller's own copy, which the scrub writes over.
 func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
-	out := v
-	if s.values != nil {
-		for at, escaped := 0, false; at < len(out); {
-			matched := s.values.Match(out[at:], escaped)
-			if matched == 0 {
-				escaped = out[at] == '\\' && !escaped
-				at++
-				continue
-			}
-			escaped = false
-			copy(out[at:], marks.fit(out[at:at+matched]))
-			at += matched
-		}
-	}
-	pieces := &storePieces{in: out, out: make([]byte, 0, len(out)), marks: marks}
-	set, err := buffers.Take(ctx)
-	if err != nil {
+	takeStoreValues(v, s, marks)
+	pieces := &storePieces{in: v, out: make([]byte, 0, len(v)), marks: marks}
+	if err := pieces.redact(ctx, buffers); err != nil {
 		return nil, err
-	}
-	stream := redact.NewPieceStream(pieces)
-	stream.Resume(set)
-	defer stream.Park()
-	_, err = stream.Write(out)
-	if cerr := stream.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errRedaction, err)
-	}
-	if len(pieces.out) != len(v) {
-		return nil, fmt.Errorf("%w: a store's value scrubbed to %d bytes of its %d", errRedaction, len(pieces.out),
-			len(v))
 	}
 	return pieces.out, nil
 }
 
-// storePieces writes a redaction's pieces ([redact.PieceWriter]) of in, each
-// marker the store's own for the text it stands for.
-type storePieces struct {
-	in, out []byte
-	marks   *storeMarkers
-}
-
-// WritePiece writes text, or for a marker the store's marker for what it
-// replaced.
-func (p *storePieces) WritePiece(text []byte, from, to int, marker bool) error {
-	if !marker {
-		p.out = append(p.out, text...)
-		return nil
+// takeStoreValues writes over each engine value v holds with its marker.
+func takeStoreValues(v []byte, s scrubber, marks *storeMarkers) {
+	if s.values == nil {
+		return
 	}
-	if from < 0 || to > len(p.in) || from > to {
-		return fmt.Errorf("executor: a redaction marked %d..%d of a value of %d bytes", from, to, len(p.in))
+	for at, escaped := 0, false; at < len(v); {
+		matched := s.values.Match(v[at:], escaped)
+		if matched == 0 {
+			escaped = v[at] == '\\' && !escaped
+			at++
+			continue
+		}
+		escaped = false
+		copy(v[at:], marks.fit(v[at:at+matched]))
+		at += matched
 	}
-	if stretch := p.in[from:to]; ownMarker(stretch) {
-		p.out = append(p.out, stretch...)
-	} else {
-		p.out = append(p.out, p.marks.fit(stretch)...)
-	}
-	return nil
 }
 
 // windowBytes is the length of the stretches of each engine value the check
