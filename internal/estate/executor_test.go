@@ -561,7 +561,9 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Unloaded: true, Binary: true, StateFile: true}},
 		LeftOut: harnessLeftOuts(),
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
-		Unless:  "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
+		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),
+			With: []string{"summaries"}}},
+		Unless: "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -1003,6 +1005,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	turn := harnessTurnOf("claude-code")
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
+	whole(t, "the case's store its files are kept with", turn.Together[0])
 	whole(t, "the case's file change", turn.Files[0])
 	whole(t, "the case's file base", *turn.Files[0].Base)
 	whole(t, "the case's base entry", turn.Files[0].Base.Entries[0])
