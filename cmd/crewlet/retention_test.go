@@ -893,8 +893,17 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 	node := newFakeRetentionNode(t)
 	base := bootstrapForURL(t, node.server.URL)
 
-	if _, _, err := cli(t, "retention", "evict", "node-4", base); err == nil {
+	_, stderr, err := cli(t, "retention", "evict", "node-4", base)
+	if err == nil {
 		t.Error("an eviction with no confirmation was accepted")
+	}
+	// WHAT IT GIVES UP IS SAID BEFORE IT IS CONFIRMED, and a readmission gives up nothing.
+	if !strings.Contains(stderr, rowsGivenUp) {
+		t.Errorf("the unconfirmed eviction never says whose rows it gives up:\n%s", stderr)
+	}
+	if _, stderr, err := cli(t, "retention", "readmit", "node-4", base); err == nil ||
+		strings.Contains(stderr, rowsGivenUp) {
+		t.Errorf("an unconfirmed readmission = %v, saying:\n%s", err, stderr)
 	}
 	if _, _, err := cli(t, "retention", "evict", "node-4", base,
 		"-confirm", "node-5"); err == nil {
@@ -915,6 +924,9 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 	// the node stays counted reads the unchanged floor as a failed gesture.
 	if !strings.Contains(stdout, "stays COUNTED") {
 		t.Errorf("the eviction never says the node stays counted:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, rowsGivenUp) {
+		t.Errorf("the eviction never says whose rows it gave up:\n%s", stdout)
 	}
 	// AND THE WATERMARK IT PROMISES IS PRINTED — a read of the node's
 	// answer that failed used to print nothing, silently.

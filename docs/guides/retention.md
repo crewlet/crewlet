@@ -550,7 +550,7 @@ against 7 days.
 A node below the log (its next record is deleted) cannot replay. It fetches a peer's snapshot of the replicated estate, verifies it and adopts it wholesale. It closes its own file first, which waits out a snapshot or backup already copying it; from then until the adopted file opens, a peer answers for every replicated domain on the node. A node only below the published trim floor, while the log still holds what it lacks, replays instead and needs none of this.
 
 **A snapshot is a copy of the replicated estate's file**, never of the node's own. It is taken on `snapshot_interval`, and judged for free space against the file's size and the write-ahead log the copy holds back while it runs.
-Every data node takes and offers its own, whether or not it may write the estate: an evicted machine, back with its files, keeps applying its logs and may hold the only copy a joiner can fetch.
+Every data node takes and offers its own, whether or not it may write the estate: an evicted machine, back with its files, keeps applying its logs and may hold the only copy a joiner can fetch. That lasts until it takes another node's snapshot itself ([Eviction](#eviction)).
 
 A declined take is retried, not left for an interval:
 
@@ -678,6 +678,8 @@ An absent node pins the `applied` term for ever: its position never advances, so
 ```
 crewlet retention evict node-4 -confirm node-4
 ```
+
+**It can give up rows only that node holds.** Back with its files, or readmitted, the node takes a peer's snapshot where a [peer re-anchored past it](#a-node-a-peer-re-anchored-past), over rows that reanchor did not know of too, and the snapshot replaces its whole database. Until a peer offers one it keeps every row. The usage days its own event log holds it publishes again afterwards.
 
 It also stops an absent node's position counting anywhere else: an evicted node's row, and any trim floor it published, counts toward neither the generation the fleet is on nor a reanchor's guards, which releases a fleet stranded by a node that re-anchored and then vanished ([a node a peer re-anchored past](#a-node-a-peer-re-anchored-past)). The row itself stays for the life of the deployment: a readmission is judged by it, and a node id can be readmitted whenever it is evicted. The register therefore holds one row per node id ever configured (a machine rebuilt under its old id writes over its old row; only an id retired for good leaves one behind). The node's **backup** does not stay: once the eviction has taken effect on every log that counts nodes, the trim's next tick forgets the node's newest backup point, so under `backup_floor: engine` no log is trimmed against a copy on a host the fleet has let go, and [`GET /backups`](../reference/api-endpoints.md#get-backups) stops listing it. A log that copy alone covered blocks on the `backup_floor` term, and raises `backup_age`, until a live node backs up; a node readmitted later records its next backup afresh.
 
