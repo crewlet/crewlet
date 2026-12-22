@@ -377,8 +377,8 @@ type limitGate interface {
 	limitExit(code int) bool
 }
 
-// windowReporter is a decoder that reads off its run's stream the least context
-// window the run's harness reported holding a model to
+// windowReporter is a decoder that reads off its run's stream the context
+// window the run's harness reported holding its model to
 // ([sandbox.Result.ReportedWindow]): Claude Code's off its result lines
 // ([claudeEvents.reportedWindow]).
 type windowReporter interface {
@@ -1746,9 +1746,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// replaces the stream's result, as Claude Code's does.
 	if out.Events {
 		result.LastRequest = r.lastRequest(ctx, request)
-		// And the least window the run reported, here for the same reason: a
-		// continuation of the copy is judged under it where it is less than the
-		// engine's own reading of the model's window.
+		// And the window the run reported, here for the same reason: the
+		// collected record states it, and a continuation of the copy is judged
+		// under it where it is less than the window the engine pins.
 		result.ReportedWindow = window
 		result.Limits = limits
 		result.SubagentGap = subagents
@@ -2454,7 +2454,7 @@ type decodedStream struct {
 	last    streamLast
 	spent   *runSpend
 	request contextRead
-	// window is the least context window the run reported ([windowReporter]).
+	// window is the context window the run reported ([windowReporter]).
 	window int64
 	// limits is the run's last limit report line ([limitReporter]).
 	limits string

@@ -69,9 +69,9 @@ func (p Paths) ClaudeHooksOff() string { return p.WorkDir() + "/claude-hooks-off
 func (p Paths) ClaudeHooksOffBy() string { return p.WorkDir() + "/claude-hooks-off-by" }
 
 // ClaudeSettingsPinned is [Paths.ClaudeSettings]'s pinned copy: the same
-// settings with the compaction point and a resume's load pinned besides
-// ([claudeSettingsPin]), which the run's script names in that file's place on
-// a release that takes the pin ([claudePinGate]). Beside it, for its reason.
+// settings with the run's pins as their `env` ([claudeSettingsPin]), which the
+// run's script names in that file's place on a release that takes the pin
+// ([claudePinGate]). Beside it, for its reason.
 func (p Paths) ClaudeSettingsPinned() string { return p.WorkDir() + "/claude-settings-pinned.json" }
 
 // ClaudeNotesSettingsPinned is [Paths.ClaudeNotesSettings]'s pinned copy

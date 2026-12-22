@@ -7,9 +7,9 @@ import (
 )
 
 // WHETHER A CONTINUATION'S FIRST REQUEST SENDS ITS SESSION WHOLE, for a
-// harness whose point its box sets (OpenCode, Qwen Code): decided
-// by the launch, in the box it gets, off that box's own point; the package doc
-// says why the runner cannot decide it.
+// harness whose point its box says (every one but Codex): decided by the
+// launch, in the box it gets, off that box's own point; the package doc says
+// why the runner cannot decide it.
 
 // PointMark is why a box's point could not be read for a launch, "" where it
 // was ([BoxPoint.Mark]). Every mark is read as a session that may compact
@@ -52,10 +52,11 @@ const (
 	// PointNoLimit is a model whose limit reads as zero with compaction on:
 	// only the provider's refusal compacts it, at a size nothing here knows.
 	PointNoLimit PointMark = "nolimit"
-	// PointSettings is a Qwen Code box whose settings, `.env` files,
-	// environment or sign-in can move the point, its window or what the first
-	// request masks or clears: found by the key's name in the source's raw
-	// bytes, never parsed, so a false find only tells more.
+	// PointSettings is a box whose own settings, environment or sign-in move
+	// where its harness compacts by a rule this build does not read: a Qwen
+	// Code box's, found by the key's name in each source's raw bytes, never
+	// parsed, so a false find only tells more; a Claude Code box's, where a
+	// variable moves it off the point it states.
 	PointSettings PointMark = "settings"
 )
 
@@ -83,18 +84,18 @@ type BoxPoint struct {
 	// provider is the launch's; unset, a count names no provider and is
 	// judged whatever the launch's.
 	Anchored bool
-	// Never says the box's configuration turns compaction off
-	// (`compaction.auto: false`), which skips every reason but a manual one,
-	// the provider's refusal included: the session is sent whole whatever
-	// its count.
+	// Never says the box's configuration turns compaction off (OpenCode's
+	// `compaction.auto: false`, Claude Code's `autoCompactEnabled`), which
+	// skips every reason but a manual one, the provider's refusal included:
+	// the session is sent whole whatever its count.
 	Never bool
 	// Mark is why there is no point, "" where there is one.
 	Mark PointMark
 	// Why says Mark in a sentence, redacted.
 	Why string
 	// BoxBytes is what the box hands over beside the brief before the first
-	// request, in bytes: Qwen Code's dated reminder; 0 for OpenCode, whose
-	// re-import hands over none.
+	// request, in bytes: Qwen Code's dated reminder, a Claude Code turn's
+	// attachments; 0 for OpenCode, whose re-import hands over none.
 	BoxBytes int64
 	// Plugins is the plugins a box document names, by package, and the
 	// entries of every plugin folder the read listed, by path: never a

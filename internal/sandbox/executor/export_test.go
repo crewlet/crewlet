@@ -411,6 +411,10 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 
 func QwenPoint(model string) int64 { return qwenPoint(model) }
 
+// ClaudeBoxBytes is the most a resumed Claude Code run adds to its session
+// beside its brief before its first request ([claudeBoxBytes]).
+const ClaudeBoxBytes = claudeBoxBytes
+
 // QwenReminderBytes is the bytes a Qwen Code box point hands over beside the
 // brief at least: its dated reminder ([qwenReminderBytes]).
 const QwenReminderBytes = qwenReminderBytes

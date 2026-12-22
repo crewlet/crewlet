@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -552,61 +550,43 @@ func boxHas(t *testing.T, box sandbox.Sandbox, path string) bool {
 	return res.ExitCode == 0
 }
 
-// A CONTINUED CLAUDE CODE SESSION RUNS UNDER THE ENGINE'S WINDOW: it compacts
-// at the Claude Code runner's PinnedWindow less the harness's headroom whatever the seat
-// set (its own window, DISABLE_AUTO_COMPACT, DISABLE_COMPACT,
-// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE), so no
-// request carries more or compacts where the engine does not reckon. Its
-// settings' `env` block, the whole pin, holds the same window with both
-// overrides and a resume's switches blank, against a repository's own
-// settings (TestAResumeUnsetsWhatMovesWhatItHandsItsModel).
+// A CLAUDE CODE RUN COMPACTS WHERE THE HARNESS AND ITS OWN SETTINGS SAY, on a
+// fresh run and a continued one: what the seat's environment says of it reaches
+// the harness as set, and nothing the engine starts the run with says anything
+// of it, so a model this build has never heard of runs in its whole window.
 //
-// Mutation: drop the window from the pins or a variable from the unsets, or
-// hand 2.1.310 the settings without the pin, and the harness's environment or
-// its settings show it.
-func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
+// Mutation: pin a window, or unset or blank any one of the variables, in the
+// wrapper or in the settings, and it goes red.
+func TestAClaudeRunCompactsWhereItsHarnessSays(t *testing.T) {
 	t.Parallel()
-	runner, box := sessionBox(t, "2.1.310")
-	seat := map[string]string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
+	seat := map[string]string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000",
 		"DISABLE_AUTO_COMPACT": "1", "DISABLE_COMPACT": "1", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50",
 		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "60000"}
-	const model = "claude-haiku-4-5"
-	_, ran := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", Env: seat, Model: model})
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID, Env: seat,
-		Model: model})
-	if !res.Continued {
-		t.Fatalf("the run did not continue its session:\n%s", boxFile(t, box, paths(box).Err()))
-	}
-	env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n")
-	if want := "CLAUDE_CODE_AUTO_COMPACT_WINDOW=" + strconv.Itoa(executor.NewClaudeCode().PinnedWindow(model)); !slices.Contains(env, want) {
-		t.Errorf("the harness's environment lacks %s, the seat's own value replaced", want)
-	}
-	for _, off := range []string{"DISABLE_AUTO_COMPACT=", "DISABLE_COMPACT=", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=",
-		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE="} {
-		if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, off) }) {
-			t.Errorf("the harness's environment keeps %s, which switches its compaction off or moves its point", off)
+	for name, set := range map[string]map[string]string{"a seat that says": seat, "a seat that says nothing": nil} {
+		runner, box := sessionBox(t, "2.1.310")
+		const model = "claude-of-next-year-1"
+		_, ran := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", Env: set, Model: model})
+		for _, run := range []string{"fresh", "continued"} {
+			if run == "continued" {
+				_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID, Env: set,
+					Model: model})
+				if !res.Continued {
+					t.Fatalf("%s: the run did not continue its session:\n%s", name, boxFile(t, box, paths(box).Err()))
+				}
+			}
+			env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n")
+			named := after(strings.Split(strings.TrimSpace(boxFile(t, box, box.Home()+"/argv")), "\n"), "--settings")
+			settings := boxFile(t, box, named)
+			for variable, value := range seat {
+				held := slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, variable+"=") })
+				if set == nil && held || set != nil && !slices.Contains(env, variable+"="+value) {
+					t.Errorf("%s, a %s run: the harness's environment holds %s other than the seat set it", name, run, variable)
+				}
+				if strings.Contains(settings, variable) {
+					t.Errorf("%s, a %s run: the settings the harness was handed name %s:\n%s", name, run, variable, settings)
+				}
+			}
 		}
-	}
-	named := after(strings.Split(strings.TrimSpace(boxFile(t, box, box.Home()+"/argv")), "\n"), "--settings")
-	var settings struct {
-		Env map[string]string `json:"env"`
-	}
-	if err := json.Unmarshal([]byte(boxFile(t, box, named)), &settings); err != nil {
-		t.Fatalf("the settings the harness was handed, %q, do not read: %v", named, err)
-	}
-	if want := map[string]string{
-		"CLAUDE_CODE_AUTO_COMPACT_WINDOW":      strconv.Itoa(executor.NewClaudeCode().PinnedWindow(model)),
-		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":      "",
-		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE":  "",
-		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
-		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
-		"DISABLE_AUTOUPDATER":                  "1",
-		"CLAUDE_CODE_DISABLE_WORKFLOWS":        "1",
-		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
-	}; !maps.Equal(settings.Env, want) {
-		got, _ := json.Marshal(settings.Env)
-		t.Errorf("the settings the harness was handed, %q, hold env %s, want the window pinned and both "+
-			"overrides and both of a resume's switches blank, over a repository's own", named, got)
 	}
 }
 

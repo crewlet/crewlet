@@ -114,15 +114,8 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := defaultPacing
-	p.callBound = time.Duration(c.Wait) * time.Second
-	conn, err := dialSocket(ctx, c.Socket, p)
+	a, err := askAppServer(ctx, c.Socket, c.Wait)
 	if err != nil {
-		return nil, err
-	}
-	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{}, nil)
-	if err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	defer a.close()
@@ -158,6 +151,23 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 		cursor = *page.NextCursor
 	}
 	return bridgeRefusals(c.Bridges, read, listed), nil
+}
+
+// askAppServer opens a session with the app-server at socket for a step the
+// run waits on before its thread starts, each answer bounded by wait seconds.
+func askAppServer(ctx context.Context, socket string, wait int) (*appServer, error) {
+	p := defaultPacing
+	p.callBound = time.Duration(wait) * time.Second
+	conn, err := dialSocket(ctx, socket, p)
+	if err != nil {
+		return nil, err
+	}
+	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{}, nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return a, nil
 }
 
 // codexClean is name as Codex 0.171.0 cleans a namespace or a tool's name

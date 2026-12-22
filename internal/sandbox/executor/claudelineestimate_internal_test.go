@@ -35,86 +35,86 @@ type leMessageCase struct {
 }
 
 // leMessageCases is every rule of a message's estimate, each worked by hand:
-// a length L at three and four characters a token is Math.round(L/3) and
-// Math.round(L/4), rounded per element.
+// a length L at three characters a token is Math.round(L/3), rounded per
+// element.
 var leMessageCases = []leMessageCase{
-	{"a string content of 5 units", leUser(`"abcde"`, ""), threadEstimate{2, 1}},
+	{"a string content of 5 units", leUser(`"abcde"`, ""), 2},
 	{"two text blocks of one unit each, each rounded to none",
-		ctAssistant("", ctUUID(2), `[{"type":"text","text":"a"},{"type":"text","text":"a"}]`), threadEstimate{0, 0}},
+		ctAssistant("", ctUUID(2), `[{"type":"text","text":"a"},{"type":"text","text":"a"}]`), 0},
 	{"a text block of 8 units", ctAssistant("", ctUUID(2), `[{"type":"text","text":"abcdefgh"}]`),
-		threadEstimate{3, 2}},
+		3},
 	{"thinking at its text, the signature not charged",
 		ctAssistant("", ctUUID(2), `[{"type":"thinking","thinking":"abcdef","signature":"sigsigsigsigsig"}]`),
-		threadEstimate{2, 2}},
+		2},
 	{"redacted thinking at its data",
-		ctAssistant("", ctUUID(2), `[{"type":"redacted_thinking","data":"abcdefghijk"}]`), threadEstimate{4, 3}},
+		ctAssistant("", ctUUID(2), `[{"type":"redacted_thinking","data":"abcdefghijk"}]`), 4},
 	{"a call at its name and its input as written (4 + 16)",
 		ctAssistant("", ctUUID(2), `[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]`),
-		threadEstimate{7, 5}},
+		7},
 	{"a call whose input is null at {} (4 + 2)",
 		ctAssistant("", ctUUID(2), `[{"type":"tool_use","id":"toolu_1","name":"Read","input":null}]`),
-		threadEstimate{2, 2}},
+		2},
 	{"a result at its string", leUser(`[{"type":"tool_result","tool_use_id":"toolu_1","content":"hello world"}]`, ""),
-		threadEstimate{4, 3}},
+		4},
 	{"a result's strings each rounded to none",
-		leUser(`[{"type":"tool_result","tool_use_id":"toolu_1","content":["a","a"]}]`, ""), threadEstimate{0, 0}},
+		leUser(`[{"type":"tool_result","tool_use_id":"toolu_1","content":["a","a"]}]`, ""), 0},
 	{"a result's text and image",
 		leUser(`[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"abcd"},`+
 			`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}]`, ""),
-		threadEstimate{2001, 2001}},
+		2001},
 	{"a result inside a result, by the rules again",
 		leUser(`[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"tool_result","content":"abcdef"}]}]`,
-			""), threadEstimate{2, 2}},
+			""), 2},
 	{"a text document titled .JSONL at two characters a token",
 		leUser(`[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"abcdefgh"},`+
-			`"title":"notes.JSONL"}]`, ""), threadEstimate{4, 4}},
+			`"title":"notes.JSONL"}]`, ""), 4},
 	{"a text document titled json, its own last part",
 		leUser(`[{"type":"document","source":{"type":"text","data":"abcdefgh"},"title":"json"}]`, ""),
-		threadEstimate{4, 4}},
+		4},
 	{"a text document titled .txt at the model's rate",
 		leUser(`[{"type":"document","source":{"type":"text","data":"abcdefgh"},"title":"notes.txt"}]`, ""),
-		threadEstimate{3, 2}},
+		3},
 	{"a text document whose title's last part is not json",
 		leUser(`[{"type":"document","source":{"type":"text","data":"abcdefgh"},"title":"a.json.txt"}]`, ""),
-		threadEstimate{3, 2}},
+		3},
 	{"a text document with no title",
-		leUser(`[{"type":"document","source":{"type":"text","data":"abcdefgh"}}]`, ""), threadEstimate{3, 2}},
+		leUser(`[{"type":"document","source":{"type":"text","data":"abcdefgh"}}]`, ""), 3},
 	{"a PDF document flat",
 		leUser(`[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBE"}}]`, ""),
-		threadEstimate{2000, 2000}},
+		2000},
 	{"a content document's string",
-		leUser(`[{"type":"document","source":{"type":"content","content":"abcdef"}}]`, ""), threadEstimate{2, 2}},
+		leUser(`[{"type":"document","source":{"type":"content","content":"abcdef"}}]`, ""), 2},
 	{"a content document's list, its objects alone",
 		leUser(`[{"type":"document","source":{"type":"content","content":["zzzzzzzzzzzz",`+
-			`{"type":"text","text":"abcdef"}]}}]`, ""), threadEstimate{2, 2}},
+			`{"type":"text","text":"abcdef"}]}}]`, ""), 2},
 	{"a content document of neither, flat",
-		leUser(`[{"type":"document","source":{"type":"content","content":7}}]`, ""), threadEstimate{2000, 2000}},
+		leUser(`[{"type":"document","source":{"type":"content","content":7}}]`, ""), 2000},
 	{"an image flat", leUser(`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]`,
-		""), threadEstimate{2000, 2000}},
+		""), 2000},
 	{"a block of another type at its JSON as written (75 units)",
 		ctAssistant("", ctUUID(2), `[{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}]`),
-		threadEstimate{25, 19}},
+		25},
 	{"a malformed call inside a block of another type, charged at the block's JSON (59 units)",
-		leUser(`[{"type":"mystery","content":[{"type":"tool_use","name":7}]}]`, ""), threadEstimate{20, 15}},
+		leUser(`[{"type":"mystery","content":[{"type":"tool_use","name":7}]}]`, ""), 20},
 	{"a task delivery's image beside the content",
 		leUser(`"abc"`, `"taskDelivery":{"result":{"content":[{"type":"image"},{"type":"text","text":"x"}]}},`),
-		threadEstimate{2001, 2001}},
+		2001},
 	{"a task delivery's snapshot's images in place of its own result's",
 		leUser(`"abc"`, `"taskDelivery":{"mcpTaskSnapshot":{"result":{"content":[{"type":"image"},{"type":"image"}]}},`+
-			`"result":{"content":[{"type":"image"}]}},`), threadEstimate{4001, 4001}},
+			`"result":{"content":[{"type":"image"}]}},`), 4001},
 	{"an empty content charges no task delivery's image",
-		leUser(`""`, `"taskDelivery":{"result":{"content":[{"type":"image"}]}},`), threadEstimate{0, 0}},
+		leUser(`""`, `"taskDelivery":{"result":{"content":[{"type":"image"}]}},`), 0},
 	{"a key written twice by its last value",
 		ctAssistant("", ctUUID(2), `[{"type":"text","text":"abcdefghijklmnopqrstuvwxyz","text":"ab"}]`),
-		threadEstimate{1, 1}},
+		1},
 	{"a record of another type charges nothing",
 		`{"parentUuid":null,"type":"system","subtype":"informational","content":"abcdefgh","uuid":"` + ctUUID(3) +
-			`","timestamp":"` + ctStamp + `"}`, threadEstimate{}},
+			`","timestamp":"` + ctStamp + `"}`, 0},
 }
 
 // A THREAD LINE ESTIMATES ITS CONTENT AS CLAUDE CODE DOES (2.1.322's EX and
 // n7e, its k7o of a record): per element, Math.round(UTF-16 length / n) at
-// three and at four characters a token, each element rounded before the sum;
+// three characters a token, each element rounded before the sum;
 // a text, a thinking block's text, a redacted one's data, a call's name and
 // its input as written, a result's content by the rules again, a JSON-titled
 // text document at two, an image and a document of no text 2,000 flat, any
@@ -146,7 +146,7 @@ func TestAThreadLineEstimatesItsContentAsClaudeCodeDoes(t *testing.T) {
 // 1,800 units is estimated as one of 513.
 func TestAnEstimateCountsUTF16UnitsPastTheSkillNameCap(t *testing.T) {
 	t.Parallel()
-	want := threadEstimate{600, 450}
+	want := threadEstimate(600)
 	for name, content := range map[string]string{
 		"written as itself": `"` + strings.Repeat("€", 600) + strings.Repeat("😀", 600) + `"`,
 		"escaped":           `"` + strings.Repeat(`\u20ac`, 600) + strings.Repeat(`\ud83d\ude00`, 600) + `"`,
@@ -186,40 +186,40 @@ func lePDFRead(pages string) string {
 // leAttachmentCases is every rule of an attachment's estimate.
 var leAttachmentCases = []leAttachmentCase{
 	{"a stored rendering at its content", leAttachment(`{"type":"hook_success","content":"`+
-		strings.Repeat("y", 300)+`"}`, leRendered), threadEstimate{3, 2}, true},
+		strings.Repeat("y", 300)+`"}`, leRendered), 3, true},
 	{"a rendering of two messages, each text block on its own", leAttachment(`{"type":"hook_success"}`,
 		`"rendered":[{"content":"abcdef"},{"content":[{"type":"text","text":"abc"},{"type":"text","text":"abcde"}],`+
-			`"extra":1}],`), threadEstimate{5, 4}, true},
+			`"extra":1}],`), 5, true},
 	{"no rendering stored: rendered again by type", leAttachment(`{"type":"file","filename":"a.go"}`, ""),
-		threadEstimate{}, false},
+		0, false},
 	{"an empty rendered content does not read", leAttachment(`{"type":"hook_success"}`,
-		`"rendered":[{"content":""}],`), threadEstimate{}, false},
+		`"rendered":[{"content":""}],`), 0, false},
 	{"a rendering of no message does not read", leAttachment(`{"type":"hook_success"}`, `"rendered":[],`),
-		threadEstimate{}, false},
+		0, false},
 	{"a rendering holding an image does not read", leAttachment(`{"type":"hook_success"}`,
-		`"rendered":[{"content":[{"type":"image"}]}],`), threadEstimate{}, false},
+		`"rendered":[{"content":[{"type":"image"}]}],`), 0, false},
 	{"a rendering of an empty list does not read", leAttachment(`{"type":"hook_success"}`,
-		`"rendered":[{"content":[]}],`), threadEstimate{}, false},
+		`"rendered":[{"content":[]}],`), 0, false},
 	{"a type rendered as no message, storing none, is nothing", leAttachment(`{"type":"prompt_snapshot",`+
-		`"systemPrompt":"`+strings.Repeat("s", 4000)+`"}`, ""), threadEstimate{}, true},
+		`"systemPrompt":"`+strings.Repeat("s", 4000)+`"}`, ""), 0, true},
 	{"a PDF read at 3,000 a page", leAttachment(`{"type":"message_pdf_reads","reads":[`+lePDFRead("2")+`,`+
-		lePDFRead("1")+`]}`, leRendered), threadEstimate{9000, 9000}, true},
+		lePDFRead("1")+`]}`, leRendered), 9000, true},
 	{"a PDF read whose pages are no count does not read", leAttachment(`{"type":"message_pdf_reads","reads":[`+
-		lePDFRead(`"2"`)+`]}`, ""), threadEstimate{}, false},
+		lePDFRead(`"2"`)+`]}`, ""), 0, false},
 	{"a PDF read of no pages does not read", leAttachment(`{"type":"message_pdf_reads","reads":[`+
-		lePDFRead("0")+`]}`, ""), threadEstimate{}, false},
+		lePDFRead("0")+`]}`, ""), 0, false},
 	{"a PDF read with no reads does not read", leAttachment(`{"type":"message_pdf_reads"}`, ""),
-		threadEstimate{}, false},
+		0, false},
 	{"polled events are rendered again whatever they store", leAttachment(`{"type":"poll_events"}`, leRendered),
-		threadEstimate{}, false},
+		0, false},
 	{"a project's document reads are rendered again whatever they store",
-		leAttachment(`{"type":"project_doc_reads"}`, leRendered), threadEstimate{}, false},
+		leAttachment(`{"type":"project_doc_reads"}`, leRendered), 0, false},
 	{"a queued command's rendering and its task delivery's image", leAttachment(`{"type":"queued_command",`+
 		`"taskDelivery":{"result":{"content":[{"type":"image"}]}}}`, `"rendered":[{"content":"abcd"}],`),
-		threadEstimate{2001, 2001}, true},
+		2001, true},
 	{"an attachment of no type storing no rendering is nothing", leAttachment(`{"text":"abc"}`, ""),
-		threadEstimate{}, true},
-	{"a record of another type is nothing", leUser(`"abcdefgh"`, ""), threadEstimate{}, true},
+		0, true},
+	{"a record of another type is nothing", leUser(`"abcdefgh"`, ""), 0, true},
 }
 
 // AN ATTACHMENT IS ESTIMATED BY ITS RENDERING (2.1.322's k7o, rTe, qLe and
@@ -298,7 +298,7 @@ func TestEveryProducerFillsTheEstimate(t *testing.T) {
 				t.Errorf("%s: %.80s: estimated at %+v (%v), whole %+v (%v)", p.name, raw, got, err, wantMessage,
 					wantErr)
 			}
-			if got.At3 > 0 {
+			if got > 0 {
 				messages++
 			}
 			if _, typeErr := l.AttachmentType(); typeErr != nil {
@@ -309,7 +309,7 @@ func TestEveryProducerFillsTheEstimate(t *testing.T) {
 				t.Errorf("%s: %.80s: its attachment estimated at %+v, read %t (%v), whole %+v, read %t", p.name, raw,
 					gotAttachment, read, err, wantAttachment, wantRead)
 			}
-			if read && gotAttachment.At3 > 0 {
+			if read && gotAttachment > 0 {
 				attachments++
 			}
 		}
@@ -331,32 +331,29 @@ func leWholeEstimate(t *testing.T, raw []byte) (message, attachment threadEstima
 	// reader skips it on the producer's own error.
 	var record map[string]json.RawMessage
 	if !leDecodes(raw, &record) {
-		return threadEstimate{}, threadEstimate{}, true, nil
+		return 0, 0, true, nil
 	}
 	switch leString(record["type"]) {
 	case recordUser, recordAssistant:
 		var m map[string]json.RawMessage
 		if !leDecodes(record["message"], &m) {
-			return threadEstimate{}, threadEstimate{}, true, nil
+			return 0, 0, true, nil
 		}
 		content := m["content"]
 		images := int64(0)
 		if string(content) != `""` {
 			images = leImages(record["taskDelivery"])
 		}
-		for _, n := range []float64{3, 4} {
-			var c int64
-			if c, err = leContent(content, n); err != nil {
-				return threadEstimate{}, threadEstimate{}, true, err
-			}
-			message = leAt(message, n, c+estimateMediaTokens*images)
+		c, err := leContent(content, 3)
+		if err != nil {
+			return 0, 0, true, err
 		}
-		return message, threadEstimate{}, true, nil
+		return threadEstimate(c + estimateMediaTokens*images), 0, true, nil
 	case recordAttachment:
 		attachment, read = leWholeAttachment(record)
-		return threadEstimate{}, attachment, read, nil
+		return 0, attachment, read, nil
 	}
-	return threadEstimate{}, threadEstimate{}, true, nil
+	return 0, 0, true, nil
 }
 
 // leWholeAttachment is an attachment record's estimate by the harness's rules,
@@ -364,14 +361,14 @@ func leWholeEstimate(t *testing.T, raw []byte) (message, attachment threadEstima
 func leWholeAttachment(record map[string]json.RawMessage) (threadEstimate, bool) {
 	var a map[string]json.RawMessage
 	if json.Unmarshal(record["attachment"], &a) != nil || a == nil {
-		return threadEstimate{}, true
+		return 0, true
 	}
 	typ := leString(a["type"])
 	switch typ {
 	case "message_pdf_reads":
 		var reads []map[string]json.RawMessage
 		if json.Unmarshal(a["reads"], &reads) != nil || len(a["reads"]) == 0 || a["reads"][0] != '[' {
-			return threadEstimate{}, false
+			return 0, false
 		}
 		var pages int64
 		for _, r := range reads {
@@ -379,13 +376,13 @@ func leWholeAttachment(record map[string]json.RawMessage) (threadEstimate, bool)
 			p := r["pages"]
 			if r == nil || len(p) == 0 || strings.ContainsAny(string(p), "-.eE\"") || json.Unmarshal(p, &n) != nil ||
 				n < 1 {
-				return threadEstimate{}, false
+				return 0, false
 			}
 			pages += int64(n)
 		}
-		return threadEstimate{pages * 3000, pages * 3000}, true
+		return threadEstimate(pages * 3000), true
 	case "poll_events", "project_doc_reads":
-		return threadEstimate{}, false
+		return 0, false
 	}
 	var rendered []map[string]json.RawMessage
 	shaped := json.Unmarshal(record["rendered"], &rendered) == nil && len(rendered) > 0
@@ -397,9 +394,7 @@ func leWholeAttachment(record map[string]json.RawMessage) (threadEstimate, bool)
 			shaped = false
 		case content[0] == '"':
 			shaped = shaped && leString(content) != ""
-			for _, n := range []float64{3, 4} {
-				e = leAt(e, n, leMC(content, n))
-			}
+			e += threadEstimate(leMC(content, 3))
 		default:
 			var blocks []map[string]json.RawMessage
 			shaped = shaped && json.Unmarshal(content, &blocks) == nil && len(blocks) > 0
@@ -407,38 +402,25 @@ func leWholeAttachment(record map[string]json.RawMessage) (threadEstimate, bool)
 				text := b["text"]
 				shaped = shaped && b != nil && leString(b["type"]) == "text" && len(text) > 0 && text[0] == '"' &&
 					leString(text) != ""
-				for _, n := range []float64{3, 4} {
-					e = leAt(e, n, leMC(text, n))
-				}
+				e += threadEstimate(leMC(text, 3))
 			}
 		}
 	}
 	if shaped {
 		if typ == "queued_command" {
-			images := leImages(a["taskDelivery"])
-			e = threadEstimate{e.At3 + 2000*images, e.At4 + 2000*images}
+			e += threadEstimate(2000 * leImages(a["taskDelivery"]))
 		}
 		return e, true
 	}
 	if a["type"] == nil || slices.Contains([]string{"prompt_snapshot", "prompt_render_point", "deferred_tools_record",
 		"thinking_drop", "credential_org"}, typ) {
-		return threadEstimate{}, true
+		return 0, true
 	}
-	return threadEstimate{}, false
+	return 0, false
 }
 
 // leDecodes reports whether raw decodes whole into v.
 func leDecodes(raw []byte, v any) bool { return json.Unmarshal(raw, v) == nil }
-
-// leAt is e with c added at the rate n.
-func leAt(e threadEstimate, n float64, c int64) threadEstimate {
-	if n == 3 {
-		e.At3 += c
-	} else {
-		e.At4 += c
-	}
-	return e
-}
 
 // leString is raw decoded as a string, "" where it is none.
 func leString(raw json.RawMessage) string {
@@ -631,8 +613,30 @@ func leLine(t testing.TB, record string) threadLine {
 type leHardCase struct {
 	name                    string
 	record                  string
-	want                    threadEstimate
+	want                    leFigure
 	attachment, read, fault bool
+}
+
+// leFigure is what a record charges as written, and with one unit more in the
+// text it counts ([leLonger]). Two lengths, since three units round to one
+// token: a count one too long moves the first figure, one too short the second.
+type leFigure struct{ written, longer threadEstimate }
+
+// leFlat is a charge no text's length moves.
+func leFlat(tokens int64) leFigure { return leFigure{threadEstimate(tokens), threadEstimate(tokens)} }
+
+// leLonger is record with one unit more in the text its case counts: a letter
+// after the ten, one before a call's name, or one at the end of a long text;
+// record itself where it counts none. An x last: a record's directory ends in
+// one too.
+func leLonger(record string) string {
+	for _, at := range [][2]string{{"abcdefghij", "abcdefghijk"}, {`"name":"`, `"name":"_`}, {`😀"`, `😀x"`},
+		{`\ude00"`, `\ude00x"`}, {`x"`, `xx"`}} {
+		if longer := strings.ReplaceAll(record, at[0], at[1]); longer != record {
+			return longer
+		}
+	}
+	return record
 }
 
 // leBlocks is a user record whose message's content is the list of blocks.
@@ -675,21 +679,22 @@ func leRenderedFirst(beside, attachment string) string {
 		`,"type":"attachment","uuid":"` + ctUUID(2) + `","timestamp":"` + ctStamp + `",` + ctTail("2.1.310") + `}`
 }
 
-// leTen and leTwentyTwo are the figures of a text of 10 and of 22 units: a
-// length 10 (mod 12), at which one unit more moves the rate of three and one
-// fewer the rate of four, so a count off by one either way reads otherwise.
+// The figures of a text of 10 and of 22 units, of one of 10 at two units a
+// token, and of 10 units beside images.
 var (
-	leTen        = threadEstimate{3, 3}
-	leTwentyTwo  = threadEstimate{7, 6}
-	leTenHalved  = threadEstimate{5, 5}
-	leImageAnd10 = func(images int64) threadEstimate { return leTen.plus(estimateFlat(2000 * images)) }
+	leTen        = leFigure{3, 4}
+	leTwentyTwo  = leFigure{7, 8}
+	leTenHalved  = leFigure{5, 6}
+	leImageAnd10 = func(images int64) leFigure {
+		return leFigure{threadEstimate(3 + 2000*images), threadEstimate(4 + 2000*images)}
+	}
 )
 
 // leInputs is a call's name and its input's member as written
 // ([leCall]), of each kind an input is written as, and what the call charges.
 var leInputs = []struct {
 	kind, name, input string
-	want              threadEstimate
+	want              leFigure
 }{
 	{"an object with blanks before and inside it (12 + 10)", "abcdefghijkl", `"input":   { "k": 1 }`, leTwentyTwo},
 	{"a string (2 + 8)", "ab", `"input":"abcdef"`, leTen},
@@ -704,7 +709,7 @@ var leInputs = []struct {
 // leHardCases is every hard case, each charging a text of 10 units (22 where
 // a name and an input must both be there) unless it says otherwise.
 func leHardCases() []leHardCase {
-	pdf := func(pages int64) threadEstimate { return estimateFlat(pages * 3000) }
+	pdf := func(pages int64) leFigure { return leFlat(pages * 3000) }
 	var cases []leHardCase
 	// A call as a block, nested as a result's first element (the digest's)
 	// and as an element of a content document's source, its input each kind.
@@ -747,25 +752,25 @@ func leHardCases() []leHardCase {
 		{name: "a nested type turning after its content", record: leBlocks(leResult(
 			`[{"type":"text","content":"abcdefghij","type":"tool_result"}]`)), want: leTen},
 		{name: "a one-unit content, rounded to none, beside an image",
-			record: leUser(`"a"`, `"taskDelivery":{"result":{"content":[{"type":"image"}]}},`), want: estimateFlat(2000)},
+			record: leUser(`"a"`, `"taskDelivery":{"result":{"content":[{"type":"image"}]}},`), want: leFlat(2000)},
 		{name: "a content's first line naming the handback, its rest past a piece unread by any automaton",
 			record: leUser(`"`+claudeToolHandback+`\n`+strings.Repeat("x", 12010-len(claudeToolHandback)-1)+`"`,
-				""), want: estimateUnits(12010)},
+				""), want: leFigure{4003, 4004}},
 		{name: "a text block past a piece, saying something in its first", record: leBlocks(
-			`{"type":"text","text":"a` + strings.Repeat("x", 12009) + `"}`), want: threadEstimate{4003, 3003}},
+			`{"type":"text","text":"a` + strings.Repeat("x", 12009) + `"}`), want: leFigure{4003, 4004}},
 		// 1 + 3,003 × 3 = 9,010 units; its 4,096th byte decoded is an emoji's first.
 		{name: "a text block past a piece, past ASCII", record: leBlocks(
-			`{"type":"text","text":"a` + strings.Repeat("é😀", 3003) + `"}`), want: threadEstimate{3003, 2253}},
+			`{"type":"text","text":"a` + strings.Repeat("é😀", 3003) + `"}`), want: leFigure{3003, 3004}},
 		{name: "a text block past a piece, past ASCII, escaped", record: leBlocks(
 			`{"type":"text","text":"a` + strings.Repeat(`\u00e9\ud83d\ude00`, 3003) + `"}`),
-			want: threadEstimate{3003, 2253}},
+			want: leFigure{3003, 3004}},
 		{name: "a source's data before its type", record: leBlocks(
 			`{"type":"document","source":{"data":"abcdefghij","type":"text"}}`), want: leTen},
 		{name: "a type turning after its source", record: leBlocks(
 			`{"type":"image","source":{"type":"text","data":"abcdefghij"},"type":"document"}`), want: leTen},
 		{name: "a type turning from a document to an image", record: leBlocks(
 			`{"type":"document","source":{"type":"text","data":"abcdefghij"},"type":"image"}`),
-			want: estimateFlat(2000)},
+			want: leFlat(2000)},
 		{name: "a title of an escaped JSON", record: leBlocks(leDocument(`"abcdefghij"`, `,"title":"notes.\u004aSON"`)),
 			want: leTenHalved},
 		{name: "a title of a.JSON", record: leBlocks(leDocument(`"abcdefghij"`, `,"title":"a.JSON"`)),
@@ -881,32 +886,38 @@ func leHardCases() []leHardCase {
 // past a piece; a result's string element; a text a rule reads that is no
 // string none; a title decoded before it is split; each key written twice, a
 // delivery's snapshot and result in either order; a rendering and a PDF
-// read's pages at their edges. Each figure is 10 (mod 12) units ([leTen]).
+// read's pages at their edges; each also one unit longer ([leFigure]).
 //
 // Mutation: start a nested input without what Next took of it, set it where
 // null, or stop a text block at its first piece, and this fails naming it.
 func TestTheEstimateReadsTheHardCasesAsTheHarness(t *testing.T) {
 	t.Parallel()
-	for _, tc := range leHardCases() {
+	check := func(tc leHardCase, record string, want threadEstimate) {
+		t.Helper()
 		for _, p := range leProducers {
-			l, err := p.read([]byte(tc.record))
+			l, err := p.read([]byte(record))
 			if err != nil {
 				t.Errorf("%s: %s reads it as %v", tc.name, p.name, err)
 				continue
 			}
 			if tc.attachment {
 				got, read, err := l.AttachmentEstimate()
-				if err != nil || got != tc.want || read != tc.read {
+				if err != nil || got != want || read != tc.read {
 					t.Errorf("%s: %s estimates it at %+v, read %t (%v); want %+v, read %t", tc.name, p.name, got,
-						read, err, tc.want, tc.read)
+						read, err, want, tc.read)
 				}
 				continue
 			}
-			if got, err := l.Estimate(); (err != nil) != tc.fault || (!tc.fault && got != tc.want) {
+			if got, err := l.Estimate(); (err != nil) != tc.fault || (!tc.fault && got != want) {
 				t.Errorf("%s: %s estimates it at %+v (%v); want %+v, a fault %t", tc.name, p.name, got, err,
-					tc.want, tc.fault)
+					want, tc.fault)
 			}
 		}
+	}
+	for _, tc := range leHardCases() {
+		check(tc, tc.record, tc.want.written)
+		tc.name += ", one unit longer"
+		check(tc, leLonger(tc.record), tc.want.longer)
 	}
 }
 
@@ -948,9 +959,9 @@ func TestAnEstimateNestedPastItsBoundDoesNotRead(t *testing.T) {
 		for _, levels := range []int{estimateNestMax, estimateNestMax + 1} {
 			content := leChain(levels, link)
 			unbounded, err := estimateContent(json.RawMessage(content), 0)
-			if err != nil || unbounded.est != leTen || unbounded.fault.what != "" {
+			if err != nil || unbounded.est != leTen.written || unbounded.fault.what != "" {
 				t.Fatalf("%s to %d levels: the unbounded walk charges %+v (%v), want %+v", link, levels, unbounded,
-					err, leTen)
+					err, leTen.written)
 			}
 			for _, p := range leProducers {
 				l, err := p.read([]byte(leUser(content, "")))
@@ -1078,7 +1089,7 @@ func TestAnEstimatingReaderAllocatesNothingAnElement(t *testing.T) {
 				err error
 			)
 			_, bytes := ownAllocations(func() { l, err = r.Next(t.Context()) })
-			if got, estErr := l.Estimate(); err != nil || estErr != nil || got.At3 == 0 {
+			if got, estErr := l.Estimate(); err != nil || estErr != nil || got == 0 {
 				t.Fatalf("the line reads as %v, estimated at %+v (%v); want a record and its figure", err, got, estErr)
 			}
 			fewest = min(fewest, bytes)

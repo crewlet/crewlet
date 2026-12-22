@@ -120,6 +120,11 @@ is set, the engine looks nowhere else). It takes only that release's helpers, so
 a binary installed at a commit (`@main`, `@<sha>`) launches no executor: build
 from source or run the image.
 
+The dashboard is part of the binary: `go install` at a release tag, every
+release archive and the image carry it, and in a checkout `make crewlet` builds
+it first where its source changed (with Node.js and npm). A binary built without
+it serves, at the dashboard's address, a page saying how to get one that has it.
+
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless
 [Sigstore](https://www.sigstore.dev/) signature beside it

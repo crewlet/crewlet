@@ -142,13 +142,13 @@ func storedSession(row executorkeep.TurnRow) executordomain.Session {
 // session's harness ([agentLauncher.continuedFloor]).
 func (l *agentLauncher) ProbeSession(ctx context.Context) runner.SessionBasis {
 	basis, own := l.probeSession(ctx)
-	// AND THE WINDOW EVERY PATH'S FIRST REQUEST IS JUDGED UNDER, on every basis
-	// whatever branch answered it: the in-place path is judged too, where no
-	// kept session is continued.
+	// AND THE WINDOW A FIRST REQUEST IS JUDGED UNDER WHERE THE ENGINE PINS ONE,
+	// on every basis whatever branch answered it: the in-place path is judged
+	// too, where no kept session is continued.
 	basis.Window = l.continuationWindow()
 	basis.Traits = sessionTraits()
 	// AND THE SUMMARY OF THE SESSION IT DOES NOT CONTINUE, within what its brief
-	// has room for under that window ([agentLauncher.handOver]).
+	// has room for ([agentLauncher.handOver]).
 	basis = l.handOver(ctx, basis, own)
 	if n := basis.NotContinued; n != nil {
 		sayNotContinued(ctx, l.seat.Handle(), l.turn.RunID, *n, "decided", "probe")
@@ -353,15 +353,14 @@ func (l *agentLauncher) sessionHoldings(ctx context.Context, basis runner.Sessio
 	return holdings, nil
 }
 
-// continuationWindow is what the seat's executor chain may hold a continued
-// run to ([runner.SessionBasis.Window]): the least window over every member
-// whose harness compacts by its window, each on its entry's coarse route
-// ([executor.WindowAsk.Exact] unset), since the launch picks its member only as
-// it launches; Known only where every one is known
+// continuationWindow is the least window the engine pins a continued run of the
+// seat's executor chain to ([runner.SessionBasis.Window]), over every member
+// whose harness it pins one for ([executor.Window]), since the launch picks its
+// member only as it launches; Known only where every one is known
 // ([sandbox.ExecutorWindow.Least]). Not Known where the node has no sandbox
-// runtime, the chain cannot be read, or it holds no such member: a
-// continuation is then told as one that may compact, never held whole on a
-// window nobody read.
+// runtime, the chain cannot be read, or it holds no such member: such a
+// harness's continuation is then told as one that may compact, never held
+// whole on a window nobody read.
 func (l *agentLauncher) continuationWindow() sandbox.ExecutorWindow {
 	rt := l.engine.sandbox.Load()
 	manager := l.company.catalogue
@@ -381,9 +380,9 @@ func (l *agentLauncher) continuationWindow() sandbox.ExecutorWindow {
 		if !ok {
 			continue
 		}
-		w, compacts := executor.Window(agent.Harness(), windowAsk(agent, false))
+		w, pinned := executor.Window(agent.Harness(), agent.ModelArgument())
 		switch {
-		case !compacts:
+		case !pinned:
 		case !seen:
 			least, seen = w, true
 		default:

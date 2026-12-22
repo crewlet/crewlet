@@ -94,7 +94,7 @@ func (l Lost) Continuation() string {
 // carried is a run whose round a resume carries on rather than collects: one
 // that asked a person and was answered ([Asked]), one lost with its host
 // ([Lost]), one refused on a sign-in replaced while it ran ([Rotated]), or one
-// whose continued session its provider refused ([Refused]).
+// whose continued session was refused ([Refused]).
 // [Runner.continueAgentRun] relaunches each the same way.
 type carried interface {
 	// session is the harness session a relaunch in the run's own box,

@@ -277,7 +277,7 @@ func TestASessionThatMayHoldItsEarlierRoundsAsASummaryIsToldSo(t *testing.T) {
 			if tc.harness != "" {
 				basis.Harness = tc.harness
 			}
-			brief := lostRelaunchOver(t, basis, tc.history, resume).Session.Brief
+			brief := keptHanded(lostRelaunchOver(t, basis, tc.history, resume).Session).brief
 			if summary := strings.Contains(brief, prompts.MayCompactSession); summary != tc.summary {
 				t.Fatalf("told as one that may be a summary: %t, want %t:\n%s", summary, tc.summary, brief)
 			}

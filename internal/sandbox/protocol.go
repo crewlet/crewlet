@@ -683,14 +683,15 @@ type Result struct {
 	// the copy's lineage.
 	LastRequest RequestMeasure
 
-	// ReportedWindow is the least context window the run's harness reported
-	// holding a model to, over every model the process used (Claude Code's
-	// result lines, `contextWindow` of each model they name), 0 where it
-	// reported none: a run that printed no result, a release that writes no
-	// per-run figures, another harness. It only ever lowers the window a
+	// ReportedWindow is the context window the run's harness reported holding
+	// its model to: Claude Code's main thread's model's, any other's least. 0
+	// where it reported none: a run that printed no result, a release that
+	// writes no per-run figures, a harness that states none. The collected
+	// record states it (types.ExecutorCollected's ContextWindowTokens). Where
+	// the engine pins the run's window, it only ever lowers the one a
 	// continuation of the copy is judged under ([ExecutorWindow.SendsWhole]),
-	// so a figure a box forged adds telling and removes none. Set by a
-	// runner's collection, beside its result.
+	// so a figure a box forged adds telling and removes none. Set by a runner's
+	// collection, beside its result.
 	ReportedWindow int64
 
 	// ResumedCount is what its harness counts the copy of the session the
