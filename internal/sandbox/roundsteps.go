@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/runstep"
@@ -20,8 +21,17 @@ type RoundSteps struct {
 	Job string `json:"job"`
 	// Steps are oldest first, each job's after the job's before it, and Dropped
 	// how many more the jobs had ([runstep.Keep]).
-	Steps   []runstep.Step `json:"steps,omitempty"`
-	Dropped int            `json:"dropped,omitempty"`
+	Steps   []KeptStep `json:"steps,omitempty"`
+	Dropped int        `json:"dropped,omitempty"`
+	// Extra is every key of the section this build does not know (wirekeys.go).
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// KeptStep is one step as the run's record keeps it.
+type KeptStep struct {
+	runstep.Step
+	// Extra is every key of the step this build does not know (wirekeys.go).
+	Extra map[string]json.RawMessage `json:"-"`
 }
 
 // StepsOfRound is the steps of the run's round, oldest first, and how many more
@@ -30,7 +40,10 @@ func (r PendingRun) StepsOfRound() (steps []runstep.Step, dropped int) {
 	if r.RoundSteps == nil || r.RoundSteps.Round != r.Round {
 		return nil, 0
 	}
-	return r.RoundSteps.Steps, r.RoundSteps.Dropped
+	for _, s := range r.RoundSteps.Steps {
+		steps = append(steps, s.Step)
+	}
+	return steps, r.RoundSteps.Dropped
 }
 
 // withSteps is the round's steps with those of the run's job among them, as its
@@ -43,7 +56,15 @@ func (r PendingRun) withSteps(result Result) *RoundSteps {
 	if len(result.Steps) == 0 && result.StepsDropped == 0 || held != nil && held.Job == r.LaunchID {
 		return held
 	}
-	steps, dropped := r.StepsOfRound()
-	kept, over := runstep.Keep(slices.Concat(steps, result.Steps))
-	return &RoundSteps{Round: r.Round, Job: r.LaunchID, Steps: kept, Dropped: dropped + result.StepsDropped + over}
+	next := RoundSteps{Round: r.Round}
+	if held != nil {
+		next = *held
+	}
+	steps := slices.Clone(next.Steps)
+	for _, s := range result.Steps {
+		steps = append(steps, KeptStep{Step: s})
+	}
+	kept, over := runstep.Keep(steps)
+	next.Job, next.Steps, next.Dropped = r.LaunchID, kept, next.Dropped+result.StepsDropped+over
+	return &next
 }

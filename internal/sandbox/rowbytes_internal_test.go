@@ -875,7 +875,10 @@ func worstRow(t *testing.T) PendingRun {
 			steps, over = more, 0
 		}
 	}
-	roundSteps := &RoundSteps{Round: uuid.NewString(), Job: uuid.NewString(), Steps: steps, Dropped: math.MaxInt}
+	roundSteps := &RoundSteps{Round: uuid.NewString(), Job: uuid.NewString(), Dropped: math.MaxInt}
+	for _, s := range steps {
+		roundSteps.Steps = append(roundSteps.Steps, KeptStep{Step: s})
+	}
 	// AND THE WORK ITS AGENT LEFT RUNNING, as much as a hold keeps, each id at its
 	// bound and each shown name at a bounded line's widest.
 	workIDs := make([]string, MaxHeldWork)

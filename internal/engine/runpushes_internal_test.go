@@ -341,7 +341,8 @@ func TestAResumedRecordCarriesTheRunsWholeAccount(t *testing.T) {
 		{Launch: runLaunch, Epoch: 6, Seat: "kim", From: from.Add(time.Hour)}}}
 	steps := []runstep.Step{{Tool: "Bash", Call: "go test ./...", Made: 2, Failed: 2, At: 9, Of: 12,
 		First: "Exit code 1", Last: "FAIL a 0.1s"}}
-	run.RoundSteps = &sandbox.RoundSteps{Round: runLaunch, Job: runLaunch, Steps: steps, Dropped: 4}
+	run.RoundSteps = &sandbox.RoundSteps{Round: runLaunch, Job: runLaunch, Steps: []sandbox.KeptStep{{Step: steps[0]}},
+		Dropped: 4}
 	pushed := []sandbox.PushedRef{{Repo: "web", Ref: "refs/heads/seats/swe/ENG-42", Old: gitlet.ZeroOID,
 		New: oidOf("3"), Pushes: 3}}
 	got := runRecordOf(run, accountOf(sandbox.ResumeRequest{

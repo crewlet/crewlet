@@ -342,11 +342,11 @@ func lastTelling(text string) string {
 }
 
 // Keep is the newest of steps, given oldest first, that one list holds, and how
-// many it leaves out.
-func Keep(steps []Step) (kept []Step, dropped int) {
+// many it leaves out: S is a [Step], or one with what its list writes beside it.
+func Keep[S any](steps []S) (kept []S, dropped int) {
 	from, size := len(steps), 0
 	for from > 0 && len(steps)-from < MaxSteps {
-		// Strings, counts and a flag: it always encodes.
+		// Strings, counts, a flag and what was read as JSON: it always encodes.
 		raw, _ := json.Marshal(steps[from-1])
 		if size += len(raw) + 1; size > MaxListBytes {
 			break

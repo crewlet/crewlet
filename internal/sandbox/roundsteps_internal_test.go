@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,7 +27,7 @@ func TestStepsOfAnotherRoundAreNoneOfThisOnes(t *testing.T) {
 	t.Parallel()
 	job := uuid.NewString()
 	run := PendingRun{TurnID: "t1", LaunchID: job, Round: job, RoundSteps: &RoundSteps{Round: uuid.NewString(),
-		Job: uuid.NewString(), Steps: []runstep.Step{failedStep("before")}, Dropped: 3}}
+		Job: uuid.NewString(), Steps: []KeptStep{{Step: failedStep("before")}}, Dropped: 3}}
 	if steps, dropped := run.StepsOfRound(); steps != nil || dropped != 0 {
 		t.Errorf("a new round reads %+v and %d dropped of the round before", steps, dropped)
 	}
@@ -67,6 +68,56 @@ func TestARoundsStepsAreEachOfItsJobsInOrderAndOnce(t *testing.T) {
 	if steps, dropped := run.StepsOfRound(); !slices.Equal(steps, many) || dropped != 1+5+len(want) {
 		t.Errorf("past a list the round holds %d steps and %d dropped, want the newest job's %d and %d", len(steps),
 			dropped, len(many), 1+5+len(want))
+	}
+}
+
+// A LATER BUILD'S KEYS IN A ROUND'S STEPS RIDE THIS BUILD'S WRITES, of the row as
+// it stands and of one another job's steps join: in a mixed fleet a node of this
+// build writes the row whole, so a key it does not know survives only where its
+// decode kept it, and is weighed in the list's bound.
+//
+// Mutations, each red: drop either codec; start the round's section over for
+// another job; weigh a step without what a later build says of it.
+func TestARoundsStepsKeepALaterBuildsKeysThroughThisBuildsWrites(t *testing.T) {
+	t.Parallel()
+	run := PendingRun{TurnID: "t1", LaunchID: "job-2", Round: "r-1"}
+	raw := `{"round":"r-1","job":"job-1","steps":[{"tool":"Bash","call":"make","made":2,"failed":1,"worked":true,` +
+		`"at":3,"of":9,"first":"exit 1","release":"9.9"}],"dropped":1,"read":"whole"}`
+	if err := json.Unmarshal([]byte(raw), &run.RoundSteps); err != nil {
+		t.Fatal(err)
+	}
+	want := runstep.Step{Tool: "Bash", Call: "make", Made: 2, Failed: 1, Worked: true, At: 3, Of: 9, First: "exit 1"}
+	if steps, dropped := run.StepsOfRound(); !slices.Equal(steps, []runstep.Step{want}) || dropped != 1 {
+		t.Fatalf("the round decodes as %+v and %d dropped, want %+v and 1", steps, dropped, want)
+	}
+	carried := func(held *RoundSteps) (read, release string) {
+		t.Helper()
+		written, err := json.Marshal(held)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back struct {
+			Read  string `json:"read"`
+			Steps []struct {
+				Release string `json:"release"`
+			} `json:"steps"`
+		}
+		if err := json.Unmarshal(written, &back); err != nil {
+			t.Fatal(err)
+		}
+		return back.Read, back.Steps[0].Release
+	}
+	if read, release := carried(run.RoundSteps); read != "whole" || release != "9.9" {
+		t.Errorf("this build writes the section's key as %q and its step's as %q, want both as they were", read, release)
+	}
+	joined := run.withSteps(Result{Steps: []runstep.Step{failedStep("a")}})
+	if read, release := carried(joined); read != "whole" || release != "9.9" || len(joined.Steps) != 2 {
+		t.Errorf("another job's step makes %+v, want it beside the step and the keys that were there", joined)
+	}
+	run.RoundSteps.Steps[0].Extra["release"], _ = json.Marshal(strings.Repeat("9", runstep.MaxListBytes))
+	if joined = run.withSteps(Result{Steps: []runstep.Step{failedStep("a")}}); len(joined.Steps) != 1 || joined.Dropped != 2 {
+		t.Errorf("a step past the list's bound with its keys leaves %d steps and %d dropped, want the newer alone and 2",
+			len(joined.Steps), joined.Dropped)
 	}
 }
 

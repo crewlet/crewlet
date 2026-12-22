@@ -62,7 +62,8 @@ const (
 	// [SessionCapture.Extra] in each capture section, [ConversationBase.Extra] and
 	// its session's and siblings', [RunSteer.Extra] and its notes', their hooks'
 	// serves', the calls those answered, an item's late call or wakes, the notes'
-	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
+	// tellings, [BrowserHolds.Extra] and its holds', and [RoundSteps.Extra], whose
+	// steps' own weigh in their list's bound), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
 	// build moves its own figure out, as each figure taken from it below was.
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].

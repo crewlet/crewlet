@@ -36,8 +36,8 @@ func testTheRoundsStepsRideTheParkAndTheResumeAndLeaveWithTheRound(t *testing.T,
 	steps := func(job string, calls ...string) *sandbox.RoundSteps {
 		out := &sandbox.RoundSteps{Round: round, Job: job, Dropped: 2}
 		for _, call := range calls {
-			out.Steps = append(out.Steps, runstep.Step{Tool: "Bash", Call: call, Made: 3, Failed: 2, Worked: true, At: 7,
-				Of: 9, First: "Exit code 1", Last: "FAIL a <0.1s> & more"})
+			out.Steps = append(out.Steps, sandbox.KeptStep{Step: runstep.Step{Tool: "Bash", Call: call, Made: 3, Failed: 2,
+				Worked: true, At: 7, Of: 9, First: "Exit code 1", Last: "FAIL a <0.1s> & more"}})
 		}
 		return out
 	}
@@ -50,7 +50,8 @@ func testTheRoundsStepsRideTheParkAndTheResumeAndLeaveWithTheRound(t *testing.T,
 			}
 			return
 		}
-		if !slices.Equal(got, want.Steps) || dropped != want.Dropped {
+		same := slices.EqualFunc(got, want.Steps, func(s runstep.Step, kept sandbox.KeptStep) bool { return s == kept.Step })
+		if !same || dropped != want.Dropped {
 			t.Errorf("%s the run holds %+v and %d dropped, want %+v and %d", when, got, dropped, want.Steps, want.Dropped)
 		}
 	}

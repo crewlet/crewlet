@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/runstep"
 )
 
 // A run's record keeps what this build cannot read, at every level that grows.
@@ -422,5 +424,42 @@ func (m *SessionMeasure) UnmarshalJSON(raw []byte) error {
 	}
 	*m = SessionMeasure(p)
 	m.Extra = extra
+	return nil
+}
+
+// MarshalJSON writes the round's steps with the keys a later build added to
+// them.
+func (r RoundSteps) MarshalJSON() ([]byte, error) {
+	type plain RoundSteps
+	return marshalCarrying(plain(r), wireKeys(reflect.TypeFor[RoundSteps]()), r.Extra)
+}
+
+// UnmarshalJSON reads the round's steps and keeps the keys this build does not
+// know.
+func (r *RoundSteps) UnmarshalJSON(raw []byte) error {
+	type plain RoundSteps
+	p := plain(*r)
+	extra, err := unmarshalCarrying(raw, &p, wireKeys(reflect.TypeFor[RoundSteps]()))
+	if err != nil {
+		return err
+	}
+	*r = RoundSteps(p)
+	r.Extra = extra
+	return nil
+}
+
+// MarshalJSON writes the step with the keys a later build added to it.
+func (s KeptStep) MarshalJSON() ([]byte, error) {
+	return marshalCarrying(s.Step, wireKeys(reflect.TypeFor[runstep.Step]()), s.Extra)
+}
+
+// UnmarshalJSON reads the step and keeps the keys this build does not know.
+func (s *KeptStep) UnmarshalJSON(raw []byte) error {
+	step := s.Step
+	extra, err := unmarshalCarrying(raw, &step, wireKeys(reflect.TypeFor[runstep.Step]()))
+	if err != nil {
+		return err
+	}
+	*s = KeptStep{Step: step, Extra: extra}
 	return nil
 }
