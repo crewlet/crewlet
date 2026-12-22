@@ -116,12 +116,11 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files is stamped at: the op's own ([harnessVersion]) or, where it writes an
-// executable, an unloaded or a binary file, that field's
+// executable, an unloaded or a binary file or sizes one left out, that field's
 // ([harnessExecutableVersion], [harnessUnloadedVersion],
-// [harnessBinaryVersion]). Exported for the
-// gate that writes any of them only once every node applying the log reads
-// them all (statelog.Readers), so a rolling upgrade defers none of a seat's
-// records behind one.
+// [harnessBinaryVersion]). Exported for the gate that writes any of them only
+// once every node applying the log reads them all (statelog.Readers), so a
+// rolling upgrade defers none of a seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
 	harnessBinaryVersion)
 
@@ -181,10 +180,12 @@ const followUpVersion = 22
 const harnessUnloadedVersion = 23
 
 // harnessBinaryVersion stamps a record writing a harness file that is a store
-// ([HarnessPut.Binary]), which the apply keeps on the file's row. An older
-// build retains it: applied without it, its row would hold a store as text,
-// which its restore would refuse as not the content the row names and its
-// view would hand a model. Gated as [HarnessRecordVersion] is.
+// ([HarnessPut.Binary]), or naming a left-out file with its size, a text file's
+// included ([executorkeep.LeftOut.Size]), which the apply keeps on their rows.
+// An older build retains it: applied without it, its row would hold a store as
+// text, which its restore would refuse as not the content the row names and its
+// view would hand a model, or a left-out file unsized. Gated as
+// [HarnessRecordVersion] is.
 const harnessBinaryVersion = 24
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
