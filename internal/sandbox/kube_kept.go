@@ -106,11 +106,11 @@ const kubeClaimOrphanAge = kubeStartBudget
 // measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
 // leaves a slower volume room. A home it runs out for is not kept. MEASURED with
 // 40 values on two cores: 200 MiB takes GNU's tools a second and busybox's five,
-// and 10,000 small files each under one, as with 12 private keys. Busybox's take
-// far longer where a value's longest run of letters and digits ([redact.Core]) is
-// there to be read by every pattern: 20 s for 10,000 names with one in each batch
-// and 12 keys, 29 s for 20 MiB of a file holding one that is an ordinary word. So
-// does a file with a NUL at every other byte (UTF-16), 58 s for 200 MiB.
+// and 10,000 small files each under one, as with 12 private keys. Longer where a
+// value's longest run of letters and digits ([redact.Core]) is there, to be read
+// by every pattern: for 10,000 names with one in each batch and 12 keys, 10 s and
+// 20 to 30; for 20 MiB of a file holding one that is an ordinary word, busybox's
+// 29. And busybox's take 58 s for 200 MiB with a NUL at every other byte (UTF-16).
 const kubeKeepScanTimeout = 5 * time.Minute
 
 // kubeHomeWaits are a kept home's waits: a take's ([kubeClaimTakeWait]), a
