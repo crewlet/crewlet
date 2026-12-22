@@ -135,7 +135,9 @@ var offStackCases = map[string]struct {
 // the stack at every depth, so a stale read crashes it where it would otherwise
 // nearly always find the old bytes.
 //
-// Mutations, each red: hand the path on as it is; hand the feature list on so.
+// Mutation, red: hand the path on as it is. An unpadded feature list crashed at
+// none of these depths, so its length is held by
+// [TestEveryStringTheDriverReadsIsTooLongForAStack] alone.
 func TestTheDriverReadsNoStringOffAStack(t *testing.T) {
 	if name := os.Getenv(offStackChild); name != "" {
 		openAtEveryDepth(t, offStackCases[name].path, offStackCases[name].bare)
