@@ -1769,7 +1769,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			uncounted = true
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: reason})
-			if handle.TurnCap > 0 && unheld == "" {
+			// ITS OWN WORD REPLACES what the stream's unread record said of the cap:
+			// both are of the one record, and this names what could not be read.
+			if handle.TurnCap > 0 && (unheld == "" || recordUnheld) {
 				unheld = uncountedCap(handle.TurnCap, reason)
 				var named *uncountedStore
 				if errors.As(err, &named) {
