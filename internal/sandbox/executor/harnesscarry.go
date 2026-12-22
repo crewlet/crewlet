@@ -1257,11 +1257,13 @@ type priorMemory struct {
 // checkoutScopes is each of row's scopes, stored, whose files are a
 // repository's: one that lies in a checkout now, or that a launch in this box
 // found in one before, a `.git` the run has since removed making nothing there
-// the seat's. EVERY LAUNCH LOOKS, whether or not the seat's memory was read, since
-// its run may be the one to remove it, and what it finds is kept before that run
-// starts ([Paths.memoryCheckouts]). A placed scope is not looked at: its place is
-// judged where the launch chooses it ([Runner.placeMemory]). The file is the run's
-// to break, as the box's other records are: one that does not read is none kept.
+// the seat's. EVERY LAUNCH OF ITS HARNESS LOOKS, whether or not the seat's memory
+// was read, since its run may be the one to remove it, and what it finds is kept
+// before that run starts ([Paths.memoryCheckouts]); one another harness's run
+// removed before this harness's first launch is not known. A placed scope is not
+// looked at: its place is judged where the launch chooses it ([Runner.placeMemory]).
+// The file is the run's to break, as the box's other records are: one that does not
+// read is none kept.
 func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) ([]string, error) {
 	at := paths.memoryCheckouts(r.harness.Name())
 	tests := map[string]string{}

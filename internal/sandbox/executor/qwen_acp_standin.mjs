@@ -623,7 +623,9 @@ async function tasks(id) {
       update({ ...call, sessionUpdate: "tool_call_update", status: "completed", rawOutput: "Continued" })
     }
     if (t.text) {
+      request(turnId, "started")
       notice(about, t.text, "background_notification_response")
+      request(turnId, "ended")
       usage()
     }
     if (!t.reason) await cancelArrived

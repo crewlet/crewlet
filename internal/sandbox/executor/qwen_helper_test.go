@@ -1314,8 +1314,9 @@ func TestAQwenRunSaysOnlyItsPassesRunAndHowEachEnded(t *testing.T) {
 // Mutations, each red: wait for none; the time from the turn's end alone; the
 // user's not waited for; wait past the ten, or the characters; leave a first note
 // longer than those, or one that just fits; count front matter, or what the agent
-// made whole, or not what was done before the answer or the wait; take any change
-// as a rewrite; say the memory done with one waiting; wait with the memory off.
+// made whole, or not what was done before the answer or the wait; count anew at a
+// notice's turn; take any change as a rewrite; say the memory done with one
+// waiting; wait with the memory off.
 func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 	t.Parallel()
 	const project, bare = ".qwen-memory/projects/crewlet-workspace/memory/project/", "---\nname: n\ntype: project\n---\n\nA note.\n"
@@ -1349,6 +1350,7 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 		user   []string
 		steps  []qwenMemoryStep
 		config map[string]any
+		left   map[string]any // what the turn leaves in the background (QWEN_FAKE_BACKGROUND)
 		off    bool
 		sent   int
 		ended  string // the memory pass's end, "" for none
@@ -1371,6 +1373,11 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 		"some of a turn's before the wait": {notes: 3, long: []int{25_000, 14_000, 5_000},
 			steps:  append(at("usage", rewrites(0, 1, whole)), rewrites(2500, 2, whole)[1]),
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 2, ended: "done"},
+		"a turn's ten, then a notice's turn": {notes: 12, steps: at("turn", rewrites(0, 10, whole)),
+			left: map[string]any{"launched": []string{"c1"}, "asks": []any{
+				map[string]any{"tasks": []any{qwenTask("agent", "c1", "completed")},
+					"turns": []any{map[string]any{"toolUseId": "c1", "text": "SECOND-ANSWER", "reason": "end_turn"}}}}},
+			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 10},
 		"one the agent made whole": {notes: 3, long: []int{25_000, 20_000, 20_000},
 			steps:  append(at("agent", rewrites(0, 1, whole)), rewrites(2500, 3, whole)[1:]...),
 			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 3, ended: "done"},
@@ -1395,8 +1402,11 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 			}
 			config := map[string]any{"rewriting": map[string]any{"project": stored(tc.notes), "user": tc.user}}
 			maps.Copy(config, tc.config)
-			run, sent := qwenMemoryRun(t, append([]qwenMemoryStep{}, tc.steps...), files, config, "QWEN_CODE_MEMORY_BASE_DIR=<dir>/memory",
-				"QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json")
+			env := []string{"QWEN_CODE_MEMORY_BASE_DIR=<dir>/memory", "QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json"}
+			if tc.left != nil {
+				env = append(env, "QWEN_FAKE_BACKGROUND="+string(mustJSON(t, tc.left)))
+			}
+			run, sent := qwenMemoryRun(t, append([]qwenMemoryStep{}, tc.steps...), files, config, env...)
 			if sent != tc.sent {
 				t.Errorf("Qwen Code's stdin closed once it had rewritten %d notes, want %d", sent, tc.sent)
 			}

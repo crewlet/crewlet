@@ -993,10 +993,13 @@ class Host {
   }
 
   // notesTurn is where structured recall's count for a turn begins: at the start of
-  // the main agent's last request, so taken at each. Qwen Code rewrites from that
-  // request's end on, before it answers the prompt and before the wait (read, 0.30.9's
-  // runManagedAutoMemoryBackgroundTasks), and what was done by then, the agent's in a
-  // tool call or an earlier turn's, counts against none of this one's.
+  // a prompt's last request, so taken at each (clientRequest). Qwen Code rewrites
+  // from that request's end on, before it answers the prompt and before the wait
+  // (read, 0.30.9's runManagedAutoMemoryBackgroundTasks), and what was done by then,
+  // the agent's in a tool call or an earlier prompt's, counts against none of this
+  // one's. NOT AT A NOTICE'S OR A FIRE'S, which start no rewriting. An earlier
+  // prompt's still going then counts against this one's: with more than ten left the
+  // wait may end that many early, and the next run has them rewritten.
   notesTurn() {
     for (const scope of this.notes) {
       scope.files = scope.files.filter((one) => !one.done())
@@ -1230,7 +1233,7 @@ class Host {
       this.hooked(update)
       this.told(update)
       this.memory(life)
-      if (mainRequest(update)) this.notesTurn()
+      if (clientRequest(update)) this.notesTurn()
       const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
       this.updated(update, fired)
