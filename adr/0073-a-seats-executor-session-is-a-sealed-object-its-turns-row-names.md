@@ -1816,7 +1816,8 @@ client drops the gateway's resume answer past its 8 MiB frame, so a session grow
 past it fails every launch with no model request (measured: exit 1, no request).
 The fact is the runner's, read as its measured release says it, never a string
 match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
-on its `DISCONNECTED` error before any request. The collection retires the session
+on its `DISCONNECTED` error before any request, and Pi's runner on its error
+stream's refusal of a session file with no valid header. The collection retires the session
 as `resume_refused`, and only where the run continued one (`Result.Continued`,
 since a harness that refused its resume may never dial the bridge whose token
 says so), and never on a run killed for memory or ended on request, which lost

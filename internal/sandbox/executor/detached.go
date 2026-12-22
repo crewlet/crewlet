@@ -377,6 +377,16 @@ type limitGate interface {
 	limitExit(code int) bool
 }
 
+// resumeRefuser is a harness that refuses a session it is asked to resume on its
+// error stream, where no decoder reads it ([Pi.refusedResume]). Asked only of a
+// run that exited on a failure having shown no request and no words, for
+// [sandbox.Result.ResumeRefused].
+type resumeRefuser interface {
+	// refusedResume is what the run's failure says where the stream's end holds
+	// that refusal as its release was measured to print it, "" where it does not.
+	refusedResume(stderr string) string
+}
+
 // windowReporter is a decoder that reads off its run's stream the context
 // window the run's harness reported holding its model to
 // ([sandbox.Result.ReportedWindow]): Claude Code's off its result lines
@@ -2026,6 +2036,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		tail, tailErr := stderrTail()
 		if tailErr != nil {
 			return sandbox.Result{}, tailErr
+		}
+		if h, ok := r.harness.(resumeRefuser); ok && crashed && !cutOff && requests+undecided == 0 {
+			if why := h.refusedResume(tail.shown); why != "" {
+				result.ResumeRefused, result.Error = true, why
+			}
 		}
 		said = append(said, result.Error, tail.note())
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before
