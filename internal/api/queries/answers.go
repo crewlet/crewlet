@@ -237,6 +237,10 @@ type Sources struct {
 	// without the machines.
 	NodeStatuses NodeStatusReader
 
+	// SeatUses is what each seat's last boxes used, for the fleet's rows; nil says of
+	// none.
+	SeatUses SeatUseLister
+
 	// Builtins is the engine's own tools as this node's revision offers its
 	// seats them ([BuiltinOffer]): `mcp_servers_status`'s built-in groups, and
 	// what each agent is withheld of them, which its `builtin_tools` counts.
