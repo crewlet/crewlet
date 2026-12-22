@@ -1558,7 +1558,7 @@ def unreadable(path):
     import hermes_yaml
     try:
         hermes_yaml.safe_load(text)
-    except hermes_yaml.YAMLError as e:
+    except Exception as e:  # a value that does not convert too: Hermes passes over any
         return misread(path, e) + ", so Hermes would run without it (fix it)"
     return None
 
@@ -1760,7 +1760,6 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.plugins_discovery", "_get_disabled_plugins"), ("hermes_cli.plugins_discovery", "_get_enabled_plugins"),
     ("hermes_cli.skills_config", "get_disabled_skills"), ("hermes_cli.tools_config", "_get_platform_tools"),
     *((MCP_PLACES, name) for name in MCP_NAMES), ("hermes_yaml", "safe_load"),
-    ("hermes_yaml", "YAMLError"),
     ("persistence_assembly", "open_persistence_reader"), ("gateway.session_local_recovery", "display_rows"),
     ("gateway.session_local_recovery", "_live_rows"),
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
@@ -2118,8 +2117,10 @@ def gate(peek_path, out_path, model, bound):
 
 
 def because(e):
-    """A check's failure as the run says it: the exception's name and the first line of its words."""
-    words = (str(e).strip().splitlines() or [""])[0].strip()
+    """A check's failure as the run says it: the exception's name, and the first line of its words where they are about
+    Hermes's code or a file's access. ANY OTHER ERROR'S CAN QUOTE A BOX'S FILE, as one over a value that does not
+    convert does."""
+    words = (str(e).strip().splitlines() or [""])[0].strip() if isinstance(e, (ImportError, AttributeError, OSError)) else ""
     return ("%s: %s" % (type(e).__name__, words) if words else type(e).__name__)[:300]
 
 

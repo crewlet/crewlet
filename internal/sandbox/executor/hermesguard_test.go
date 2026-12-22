@@ -495,20 +495,7 @@ func TestAHermesThatCannotEditItsConfigurationNeedsThePluginNamedInIt(t *testing
 			"(add crewlet-runner to the list plugins.enabled there by hand)",
 	} {
 		runner, box, bin := hermesGuardBoxAt(t)
-		reader, err := os.ReadFile(bin + "/py/hermes_yaml.py")
-		if err != nil {
-			t.Fatal(err)
-		}
-		settings, err := os.ReadFile(bin + "/py/hermes_cli/config.py")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for module, src := range map[string]string{"moved_yaml.py": string(reader), "hermes_yaml.py": "raise ImportError('moved')\n",
-			"hermes_cli/config.py": strings.Replace(string(settings), "import hermes_yaml\n", "import moved_yaml as hermes_yaml\n", 1)} {
-			if err := os.WriteFile(bin+"/py/"+module, []byte(src), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
+		hermesEditorMoved(t, bin)
 		plant(t, box, map[string]string{".hermes/config.yaml": config})
 		_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
 		if res.Success != (says == "") || !strings.Contains(res.Error, says) {
@@ -520,45 +507,54 @@ func TestAHermesThatCannotEditItsConfigurationNeedsThePluginNamedInIt(t *testing
 	}
 }
 
+// hermesEditorMoved moves the YAML reader and editor of the stand-in in bin to a
+// module its configuration alone knows, as a release that renamed it would.
+func hermesEditorMoved(t *testing.T, bin string) {
+	t.Helper()
+	executor.HermesModule(t, bin, "moved_yaml.py", boxFileIfAny(bin+"/py/hermes_yaml.py"))
+	executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('moved')\n")
+	executor.HermesModule(t, bin, "hermes_cli/config.py", strings.Replace(boxFileIfAny(bin+"/py/hermes_cli/config.py"),
+		"import hermes_yaml\n", "import moved_yaml as hermes_yaml\n", 1))
+}
+
 // A REFUSAL OVER A CONFIG.YAML THAT IS NO YAML NAMES THE PLACE, NOT THE TEXT,
-// which can be a key of the person's: neither the line at fault nor the values of
-// a repeated key reach the run's error, its error stream or its session record,
-// at the box's first run and once the plugin is enabled.
+// which can be a key of the person's: neither the line at fault, a repeated key's
+// values nor a value that does not convert reach the run's error, its error stream
+// or its session record, at the box's first run, where Hermes's reader moved, and
+// once the plugin is enabled.
 //
-// Mutation: say the reader's own error in either refusal.
+// Mutation: say the reader's own error in either refusal; pass over an error that
+// is not the reader's own.
 func TestARefusalOverAHermesConfigurationThatIsNoYAMLNamesThePlaceAlone(t *testing.T) {
 	t.Parallel()
 	const kept = "not-for-the-log"
-	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
 	for config, at := range map[string]string{
-		"display: y\nkey: [" + kept + "\n":           "line 2, column 22",
-		"key: " + kept + "\nkey: " + kept + "-too\n": "line 2, column 1",
+		"display: y\nkey: [" + kept + "\n":           " at line 2, column 22",
+		"key: " + kept + "\nkey: " + kept + "-too\n": " at line 2, column 1",
+		"key: !!int " + kept + "\n":                  "",
 	} {
-		for _, enabled := range []bool{false, true} {
-			runner, box, bin := hermesGuardBoxAt(t)
-			// A plain install has no PyYAML: there Hermes's own reader finds the fault.
-			reader := "raise ImportError('no yaml here')\n"
-			if enabled {
-				reader = "from hermes_yaml import YAMLError, safe_load\n"
-			}
-			if err := os.WriteFile(bin+"/py/yaml.py", []byte(reader), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			paths := executor.PathsFor(box)
-			plant(t, box, map[string]string{".hermes/config.yaml": config})
-			if enabled {
-				plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
-			}
-			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
-			if want := "/.hermes/config.yaml does not read as YAML at " + at; res.Success || !strings.Contains(res.Error, want) {
-				t.Errorf("enabled %v: the run answered %v, %q, want it refused with %q", enabled, res.Success, res.Error, want)
-			}
-			for where, said := range map[string]string{"error": res.Error, "error stream": boxFileIfAny(paths.Err()),
-				"session record": boxFileIfAny(paths.SessionRecord())} {
-				if strings.Contains(said, kept) {
-					t.Errorf("enabled %v: the run's %s quotes the file:\n%s", enabled, where, said)
+		for _, when := range []string{"first run", "reader moved", "enabled"} {
+			t.Run(when+at, func(t *testing.T) {
+				t.Parallel()
+				runner, box, bin := hermesGuardBoxAt(t)
+				if when == "reader moved" {
+					hermesEditorMoved(t, bin)
 				}
-			}
+				if when == "enabled" {
+					plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
+				}
+				plant(t, box, map[string]string{".hermes/config.yaml": config})
+				res, errs, _ := hermesGuarded(t, runner, box)
+				if want := "/.hermes/config.yaml does not read as YAML" + at; res.Success || !strings.Contains(res.Error, want) {
+					t.Errorf("the run answered %v, %q, want it refused with %q", res.Success, res.Error, want)
+				}
+				for where, said := range map[string]string{"error": res.Error, "error stream": errs,
+					"session record": boxFileIfAny(executor.PathsFor(box).SessionRecord())} {
+					if strings.Contains(said, kept) {
+						t.Errorf("the run's %s quotes the file:\n%s", where, said)
+					}
+				}
+			})
 		}
 	}
 }
@@ -694,7 +690,8 @@ func TestAHermesRunIsGuardedWhereverItsReleaseKeepsTheServersCode(t *testing.T) 
 // loads is that failure, never read as a move to an older place.
 //
 // Mutation: judge the parts as one, so the first failure ends them; say nothing of
-// a part that failed; pass over any import error; ask only the guard's own names.
+// a part that failed; pass over any import error; ask only the guard's own names;
+// say the words of any error.
 func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 	t.Parallel()
 	const skips = "the box's own configuration was not checked for a server Hermes skips ("
@@ -726,6 +723,11 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 		}, plant: map[string]string{".hermes/.env": "HERMES_SAFE_MODE=1\n"},
 			said:    []string{"was not checked for a launch switch, a server switched off or its tools filtered (ImportError: "},
 			refused: "/.hermes/.env: HERMES_SAFE_MODE=1, which starts Hermes without its MCP servers and plugins"},
+		"a read that fails over what a file holds, never quoted": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
+			executor.HermesModule(t, bin, "hermes_cli/config.py", boxFileIfAny(bin+"/py/hermes_cli/config.py")+
+				"def read_raw_config():\n    raise ValueError('invalid: a value of the file')\n")
+		}, said: []string{"was not checked for a launch switch, a server switched off or its tools filtered (ValueError)"}},
 		"no yaml": {moved: func(t *testing.T, bin string) {
 			executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('no yaml here')\n")
 		}, plant: map[string]string{".hermes/config.yaml": `{"plugins": {"enabled": ["crewlet-runner"]}}`, ".crewlet/hermes-plugin-enabled": ""},

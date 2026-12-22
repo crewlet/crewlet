@@ -541,6 +541,8 @@ def made(kind, text, pos):
     out.lc = Mark(text, pos)
     return out
 def scalar(word):
+    if word.startswith("!!int "):
+        return int(word[6:])
     try:
         return json.loads(word) if word else None
     except ValueError:
@@ -713,7 +715,7 @@ def get_config_path():
 def read_raw_config():
     try:
         return read_user_config_raw()
-    except hermes_yaml.YAMLError:
+    except ValueError:
         return {}
 def read_user_config_raw(config_path=None):
     path = config_path or get_config_path()
