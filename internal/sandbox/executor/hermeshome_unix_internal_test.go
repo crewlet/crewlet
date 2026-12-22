@@ -872,17 +872,16 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 }
 
 // A TOOLSET THE HERMES HOME SWITCHES OFF STAYS OFF ONCE A SAVE DROPPED IT, and the
-// run's record says so: Hermes leaves every key the run's overlay states out of what
-// it saves. One `hermes tools enable` turned on stays on and is named, with what it
-// covers, whatever another platform's list named before, and so does one a list
-// written since leaves out, an empty list too; a key taken out by hand reads as a
-// save's. tools.tool_search.enabled is kept likewise, for a run that states none, and
-// a machine's managed scope stands in place of both.
+// run's record says so: Hermes leaves every key the run's overlay states out of what it
+// saves. One `hermes tools enable` turned on stays on and is named, with what it covers,
+// whatever another platform's list named before, and so does one a list written since
+// leaves out, an empty one too; a key taken out by hand reads as a save's.
+// tools.tool_search.enabled is kept likewise, and a machine's managed scope replaces both.
 //
 // Mutations, each red: keep nothing, or only where the run states a list; take an empty
-// list for none; hold a toolset off that platform_toolsets names since, or let go of
-// one it named before; judge the platforms' lists as one; leave off what one switched
-// on covers; name none that went on, or one the run keeps off; put the box's beside the
+// list for none; hold a toolset off that platform_toolsets names since, or let go of one
+// it named before; judge the platforms' lists as one; leave off what one switched on
+// covers; name none that went on, or one the run keeps off; put the box's beside the
 // machine's.
 func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 	t.Parallel()
