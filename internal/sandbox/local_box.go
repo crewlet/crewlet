@@ -707,6 +707,9 @@ type containerBox struct {
 	container   string
 	env         map[string]string
 	credentials map[string]seededCredential
+	// secrets is what the run of the box was handed ([Spec.Secrets]), on the box
+	// its launch holds: a setup file's landing is judged by it.
+	secrets []string
 	// readCap is as [directBox]'s.
 	readCap int
 }
@@ -1488,8 +1491,10 @@ func (b *containerBox) Close(ctx context.Context) error {
 // it by ([recordedRun]), and a box deleted beside its container is one nothing
 // finds again, since every reclaimer walks the box directories. A removal that
 // timed out is not asked after, which would wait as long again on the runtime
-// that let it.
+// that let it. What the box's credentials left in a mounted volume is emptied
+// first, while the container names its volumes ([containerBox.emptyMounted]).
 func (b *containerBox) remove(ctx context.Context) error {
+	b.emptyMounted(ctx)
 	res, err := runHost(ctx, b.cli.command(0, "rm", "-f", b.container))
 	if err == nil && res.ExitCode == 0 {
 		return nil

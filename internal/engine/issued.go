@@ -342,7 +342,7 @@ func (e *Engine) seatResolver(
 // continuing in a kept box ([sandbox.CoordinatorOptions.Refresh]), which no
 // poll reached while it was paused. A file whose whole body is `${VAR}` is
 // rewritten with the renewed token, REPLACED whole, through a link the person
-// keeps it by ([sandbox.ReplaceHomeFile]), and only where the box's copy
+// keeps it by ([sandbox.ReplaceCredentialFile]), and only where the box's copy
 // differs: asked of the box, never remembered. Each token is handed to record
 // BEFORE any file holds it and written nowhere when record refuses, so every
 // capture of the job's sessions is scrubbed of it; the next poll asks again,
@@ -469,7 +469,7 @@ func (e *Engine) writeTokenFiles(
 			}
 			recorded = true
 		}
-		if err := sandbox.ReplaceHomeFile(ctx, box, path, []byte(value)); err != nil {
+		if err := sandbox.ReplaceCredentialFile(ctx, box, path, []byte(value)); err != nil {
 			// Told ONCE FOR THE FILE: a directory in its place, a link whose
 			// target cannot be written, a read-only directory or a full disk
 			// fails the same way on every poll and nudge for the job's life.

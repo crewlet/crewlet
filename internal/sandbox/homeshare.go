@@ -49,11 +49,22 @@ func ThroughHomeFiles(box Sandbox) Sandbox {
 // through that link ([HomeFiles.WriteFile]), whose target is the person's, so
 // one whose mode grants no write is refused.
 func ReplaceHomeFile(ctx context.Context, box Sandbox, p string, content []byte) error {
-	err := Inner(box).WriteFile(ctx, p, content)
-	if !linkRefused(err) {
-		return err
+	return replaceHomeFile(ctx, box, p, content, false)
+}
+
+// ReplaceCredentialFile is [ReplaceHomeFile] of a file whose content is a
+// credential, so a box whose files beyond its home may outlive the run there
+// records where it lands ([landingBox]). A setup step's file is known for one
+// by the values the box's run was handed.
+func ReplaceCredentialFile(ctx context.Context, box Sandbox, p string, content []byte) error {
+	return replaceHomeFile(ctx, box, p, content, true)
+}
+
+func replaceHomeFile(ctx context.Context, box Sandbox, p string, content []byte, credential bool) error {
+	if h, ok := ThroughHomeFiles(box).(*HomeFiles); ok {
+		return h.replace(ctx, p, content, credential)
 	}
-	return ThroughHomeFiles(box).WriteFile(ctx, p, content)
+	return Inner(box).WriteFile(ctx, p, content)
 }
 
 // ReadHomeFile is p whole, a home file the engine reads outside a run (a

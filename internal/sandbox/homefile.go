@@ -48,6 +48,13 @@ type stagedWrites interface {
 	WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error
 }
 
+// landingBox is a box whose files beyond its home may outlive the run in it: it
+// records where a credential's write lands there before the write, out of the
+// run's reach, for its keep and its end to empty ([containerBox.recordLanding]).
+type landingBox interface {
+	recordLanding(at string, content []byte, credential bool) (refused func(), err error)
+}
+
 // beyondHome is a box that reaches a file beyond its home as its own
 // processes do ([HomeFiles]), which its file contract never does: p absolute,
 // a write staged beside it under the name stage. A box that wraps another
@@ -519,14 +526,52 @@ func (h *HomeFiles) WriteFile(ctx context.Context, p string, content []byte) err
 	}
 	h.writing.Lock()
 	defer h.writing.Unlock()
+	return h.writeFile(ctx, p, content, nil)
+}
+
+// replace is [ReplaceHomeFile] of p. A link's refusal is
+// [HomeFiles.writeFile]'s to follow, and a credential's landing beyond the home
+// the box's to record ([landingBox]).
+func (h *HomeFiles) replace(ctx context.Context, p string, content []byte, credential bool) error {
+	if _, ok := h.linkable(p); !ok {
+		return h.Sandbox.WriteFile(ctx, p, content)
+	}
+	h.writing.Lock()
+	defer h.writing.Unlock()
+	if err := h.Sandbox.WriteFile(ctx, p, content); !linkRefused(err) {
+		return err
+	}
+	var landing func(at string) (func(), error)
+	if box, lands := Inner(h).(landingBox); lands {
+		landing = func(at string) (func(), error) { return box.recordLanding(at, content, credential) }
+	}
+	return h.writeFile(ctx, p, content, landing)
+}
+
+// writeFile is [HomeFiles.WriteFile] with the wrapper's writes held. landing,
+// nil for none, is told the path beyond the home p's links lead to BEFORE the
+// write, and answers what takes that back, nil for nothing to: called only
+// where the box refused the write, so the file there was never replaced.
+func (h *HomeFiles) writeFile(ctx context.Context, p string, content []byte, landing func(string) (func(), error)) error {
 	_, err := homeAccess(ctx, h, p, true, func(at string) (struct{}, error) {
 		return struct{}{}, h.recorded(ctx, at, false, func(stage string) error {
 			return h.staged.WriteFileStaged(ctx, at, content, stage)
 		})
 	}, func(at string) (struct{}, error) {
-		return struct{}{}, h.recorded(ctx, at, true, func(stage string) error {
+		var refused func()
+		if landing != nil {
+			var err error
+			if refused, err = landing(at); err != nil {
+				return struct{}{}, err
+			}
+		}
+		err := h.recorded(ctx, at, true, func(stage string) error {
 			return h.beyond.WriteOutsideStaged(ctx, at, bytes.NewReader(content), stage)
 		})
+		if refused != nil && linkRefused(err) {
+			refused()
+		}
+		return struct{}{}, err
 	})
 	return err
 }

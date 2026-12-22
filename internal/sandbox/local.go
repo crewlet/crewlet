@@ -1413,7 +1413,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	}
 	box := &containerBox{
 		layout: layout, cli: l.cli, container: name,
-		env: spec.Env, credentials: seeded,
+		env: spec.Env, credentials: seeded, secrets: spec.Secrets,
 	}
 	// PROVEN BEFORE THE BOX IS HANDED OUT. Both properties this mode rests
 	// on fail silently and only much later — see verifyMount — so the box is
