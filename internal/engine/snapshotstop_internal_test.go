@@ -125,7 +125,7 @@ func TestATeardownWaitsForASnapshotsCopyLast(t *testing.T) {
 // heldRegister is a register whose positions read, the first thing a take asks,
 // does not return until released, whatever its context says.
 type heldRegister struct {
-	coord.Fleet
+	fleetRegister
 	asked, release chan struct{}
 	answered       atomic.Bool
 }
@@ -143,7 +143,7 @@ func TestAStateLogsStopLeavesItsSnapshotToTheTeardown(t *testing.T) {
 	t.Parallel()
 	e := bootDirectoryNode(t, nil)
 	booted := e.core.Load().log
-	register := &heldRegister{Fleet: booted.fleet,
+	register := &heldRegister{fleetRegister: booted.fleet,
 		asked: make(chan struct{}), release: make(chan struct{})}
 	run, stop := context.WithCancel(t.Context())
 	s := &stateLog{nodeID: booted.nodeID, db: booted.db, logs: booted.logs, fleet: register,
