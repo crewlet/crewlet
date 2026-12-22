@@ -1637,7 +1637,8 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		_, isDelivered := rec.Delivered[f.Path]
 		scope, in := row.scopeOf(paths, f.Path)
 		at, placed := row.toBox(f.Path, placing.places)
-		if (isDelivered || linked(f.Path) || installedIn(rec.Installed, f.Path)) && scope.Kind == executorkeep.FileSkill {
+		// Not one behind a link: a skill scope a link stands in is passed over whole.
+		if (isDelivered || installedIn(rec.Installed, f.Path)) && scope.Kind == executorkeep.FileSkill {
 			rec.skip(f)
 		}
 		if !in || !placed || isDelivered || linked(f.Path) || installedIn(rec.Installed, f.Path) ||
