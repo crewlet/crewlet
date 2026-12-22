@@ -164,6 +164,8 @@ type codexEvents struct {
 	asked codexAsked
 	// memory is that the run keeps a memory of Codex's own.
 	memory bool
+	// memoryUncounted is [codexMemoryUncountedEvent].
+	memoryUncounted bool
 	// lost is the rollout lines that state a response's usage and were not
 	// kept, past the bound, and lostSkipped those past the line bound that
 	// state or may state one ([codexEvents.spendGap]).
@@ -274,6 +276,8 @@ func (d *codexEvents) Line(line []byte) {
 	case codexHelperLostEvent:
 		d.helperLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHelperLostWords))
+	case codexMemoryUncountedEvent:
+		d.memoryUncounted = true
 	case codexHelperEndedEvent:
 		d.transcript.add(activityline.Words(activityline.TagNote, codexHelperEndedWords))
 	}
@@ -533,7 +537,7 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendCut, types.SpendWhyDeliveryFailed
 	case d.noteFailed:
 		return types.SpendCut, types.SpendWhyNoteTurnFailed
-	case d.asked.uncounted(d.threadID, read.Model(), d.memory):
+	case d.memoryUncounted, d.asked.uncounted(d.threadID, read.Model(), d.memory):
 		return types.SpendCut, types.SpendWhyMemoryUncounted
 	}
 	return "", ""

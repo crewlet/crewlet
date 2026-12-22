@@ -91,7 +91,8 @@
 // whatever happened, so a firing never stops the harness; a take the harness
 // never got is told again. A run continuing a Codex session runs it as
 // codex-renew (codexrenew.go; below), then codex-resume (codexresume.go); a
-// Codex run on an API key runs it as codex-sign-in first (codexsignin.go).
+// Codex run on an API key runs it as codex-sign-in first (codexsignin.go), and
+// codex-memories waits for Codex's memory (codexmemories.go).
 //
 // # Checkouts below the working directory
 //
@@ -402,7 +403,8 @@ type flags struct {
 	harness, dir string
 	// codex-settle's: read the run's sub-agents once rather than until none
 	// works, the lines of -rollout an earlier run wrote, and the file holding
-	// the threads it last found undelivered.
+	// the threads it last found undelivered. once is codex-memories' too: look
+	// once rather than until the memory is written.
 	once        bool
 	after       int
 	undelivered string
