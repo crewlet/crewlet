@@ -904,7 +904,8 @@ var harnessMemory = map[string]memoryStore{
 		// helper waits its memory agents out (qwen_helper.mjs, memorySettle).
 		Background: backgroundCounted,
 		CountedBy: "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal); a memory request the " +
-			"run's end cuts off is marked interrupted (qwenEvents.unanswered)",
+			"run's end cuts off is marked interrupted (qwenEvents.unanswered), and a rewrite of a note for structured " +
+			"recall, which no lifecycle tells of, by the helper (qwen_helper.mjs, memorySettle)",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
 			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
 			"working directory's own .qwen/memory, local memory's, whether it is on or off (measured); team memory's " +

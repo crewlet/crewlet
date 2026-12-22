@@ -198,6 +198,13 @@ const reviewAgentPrefix = "managed-skill-"
 // each agent is waited for by how its last request ended (memory).
 const memoryStartMs = 2_000
 
+// notesPerTurn is how many notes of the project's, and of the user's, Qwen Code
+// rewrites for its structured recall as a turn ends (read: 0.30.9's
+// MAX_FILES_PER_RUN), and noteFields the front matter it adds to one that has
+// none of it.
+const notesPerTurn = 10
+const noteFields = ["category", "keywords", "usage_scenarios"]
+
 const [mode, configPath, sessionID, fourth] = process.argv.slice(2)
 
 // ---- the skill hook -------------------------------------------------------
@@ -274,6 +281,14 @@ class Host {
     this.memoryAgents = new Map()
     this.marked = 0
     this.memoryWaiting = false
+    // notes is the notes structured recall is to rewrite, the project's and the
+    // user's, while they still wait (rewriting), and notesAt when the last was
+    // done; remembering is set where the turn ended with any, and notesCut where
+    // the run did.
+    this.notes = []
+    this.notesAt = 0
+    this.notesCut = false
+    this.remembering = false
     // settling is set while the run waits on them, and nudge ends one wait.
     this.settling = false
     this.nudge = () => {}
@@ -316,6 +331,7 @@ class Host {
     // and it exits.
     const env = defaultsEnv(this.config)
     this.memoryBound = memoryBoundMs(this.config, env)
+    this.notes = notesWaiting(this.config, env)
     this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env })
     this.exited = new Promise((resolve) => {
       this.child.on("exit", (code, signal) => resolve({ code, signal }))
@@ -930,8 +946,9 @@ class Host {
   // reads the answer while they work; where none starts within memoryStartMs
   // there is none, and the run ends as one with no passes does. An agent whose
   // request ended before the wait counts while its quiet time runs: it may be
-  // waiting to send it again. How each pass ended is recorded once the wait is
-  // over.
+  // waiting to send it again. Notes still to be rewritten are waited for beside
+  // them, as a pass of memory's (rewriting). How each pass ended is recorded once
+  // the wait is over.
   async memorySettle(code) {
     this.memoryWaiting = true
     const bound = this.memoryBound
@@ -941,20 +958,55 @@ class Host {
     for (const [agent, { at, ms }] of [...this.memoryAgents]) {
       if (!working.has(agent) && from - at >= ms) this.memoryAgents.delete(agent)
     }
+    this.rewriting(from)
+    for (const scope of this.notes) scope.left = Math.min(notesPerTurn, scope.files.length)
+    this.notes = this.notes.filter((scope) => scope.left > 0)
+    this.notesAt = from
+    this.remembering = this.notes.length > 0
     while (!this.stopping && !this.outputClosed) {
       const now = Date.now()
       this.markFinishing(code, deadline - now)
-      const left = this.memoryAgents.size > 0 ? this.memoryLeft(now) : from + memoryStartMs - now
+      const rewriting = this.rewriting(now)
+      const left = Math.max(rewriting, this.memoryAgents.size > 0 ? this.memoryLeft(now) : from + memoryStartMs - now)
       if (left <= 0) break
       if (now >= deadline) {
         process.stderr.write(`crewlet: Qwen Code's memory agents were still at work after ${bound / 1000}s; ` +
           "the run ended without them\n")
         break
       }
-      await this.pause(Math.min(left, deadline - now))
+      await this.pause(Math.min(left, deadline - now, rewriting > 0 ? taskPollMs : Infinity))
     }
     this.memoryWaiting = false
+    this.rewriting(Date.now())
+    if (this.notes.length > 0) {
+      // A REWRITE STILL OUT IS COUNTED NOWHERE, in no lifecycle and no usage file,
+      // so the run says its spend may be short of one (requestended.go,
+      // unansweredMark).
+      this.notesCut = true
+      this.out({ type: "crewlet.request_unanswered" })
+      process.stderr.write("crewlet: the run ended with notes Qwen Code's structured recall had still to rewrite, " +
+        `none done for ${Math.round((Date.now() - this.notesAt) / 1000)}s: ` +
+        this.notes.flatMap((scope) => scope.files.map((one) => one.file)).join(", ") + "\n")
+    }
     this.recordPasses()
+  }
+
+  // rewriting drops each note done from those that wait and is how long until the
+  // next has had its time (config.noteRewriteMs), 0 or less where that is past or
+  // none is waited for. ITS FILE IS ALL THAT TELLS IT: Qwen Code announces no
+  // request of a rewrite and no end of them (measured on 0.28.4 and 0.31.0). A note
+  // it cannot rewrite, its model's answer refused or an anchor of its own used
+  // elsewhere, never changes, and is waited for once a run.
+  rewriting(now) {
+    for (const scope of this.notes) {
+      const waiting = scope.files.filter((one) => !one.done())
+      if (waiting.length === scope.files.length) continue
+      scope.left -= scope.files.length - waiting.length
+      scope.files = waiting
+      this.notesAt = now
+    }
+    this.notes = this.notes.filter((scope) => scope.left > 0 && scope.files.length > 0)
+    return this.notes.length > 0 ? this.notesAt + this.config.noteRewriteMs - now : 0
   }
 
   // memoryLeft is how long until every agent of memory's, or of pass where
@@ -970,9 +1022,10 @@ class Host {
     return left
   }
 
-  // memoryPasses is each pass memory's agents made, once.
+  // memoryPasses is each pass memory's agents made, once, the rewriting of notes
+  // one of memory's.
   memoryPasses() {
-    return [...new Set([...this.memoryAgents.values()].map((one) => one.pass))]
+    return [...new Set([...(this.remembering ? ["memory"] : []), ...[...this.memoryAgents.values()].map((one) => one.pass)])]
   }
 
   // markFinishing writes the finishing marker (passes.go, finishingMarker) as a
@@ -988,12 +1041,13 @@ class Host {
   // recordPasses writes how each marked pass ended (passes.go, passesEnded):
   // done where each of its agents is (memoryLeft), else crashed where Qwen Code
   // went, else cut, by the bound or a signal, whose reason the engine that sent
-  // it has.
+  // it has; memory's is cut where a note still waited too.
   recordPasses() {
     if (this.marked === 0) return
     const now = Date.now()
+    const over = (pass) => this.memoryLeft(now, pass) <= 0 && !(pass === "memory" && this.notesCut)
     writeMarker(this.config.passesEnded, { v: 1, passes: this.memoryPasses().map((pass) => ({ pass,
-      outcome: this.memoryLeft(now, pass) <= 0 ? "done" : this.outputClosed ? "crashed" : "cut" })) })
+      outcome: over(pass) ? "done" : this.outputClosed ? "crashed" : "cut" })) })
   }
 
   // memory follows one request of memory's own agents (memorySettle). AN AGENT
@@ -2141,6 +2195,52 @@ function memoryBoundMs(config, env) {
       : Math.min(2 * Number(minutes) * 60_000 + config.memoryAnswerMs, config.passBoundMs)
   }
   return config.memoryChainMs + config.memoryAnswerMs
+}
+
+// notesWaiting is the notes config.rewriting names, each at its file in this box
+// with what tells it done, by the scope Qwen Code rewrites them in, and none where
+// the run's memory is off. A stored path names the run's memory directory and the
+// project's by names of their own (harnessmemory.go, memoryKeyToken): the box
+// names the first in its environment, and the second is the one directory there.
+function notesWaiting(config, env) {
+  const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH
+  if (system && readSettings(system)?.memory?.enableManagedAutoMemory === false) return []
+  const base = env.QWEN_CODE_MEMORY_BASE_DIR || path.join(os.homedir(), ".qwen-memory")
+  const project = ".qwen-memory/projects/crewlet-workspace/"
+  const files = (stored) => {
+    if (!stored.startsWith(".qwen-memory/")) return [path.join(os.homedir(), stored)]
+    if (!stored.startsWith(project)) return [path.join(base, stored.slice(".qwen-memory/".length))]
+    let keys = []
+    try {
+      keys = fs.readdirSync(path.join(base, "projects"))
+    } catch {
+      // None was restored, so none waits.
+    }
+    return keys.map((key) => path.join(base, "projects", key, stored.slice(project.length)))
+  }
+  return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({ left: Infinity,
+    files: (notes ?? []).flatMap(files).filter((file) => noteText(file) !== null).map((file) => {
+      const was = noteText(file)
+      return { file, done: () => noteDone(was, noteText(file)) }
+    }) })).filter((scope) => scope.files.length > 0)
+}
+
+// noteDone reports whether a note that read was is done being rewritten as it
+// reads now: gone, or changed and with the front matter a rewrite leaves, which
+// tells one from what the run's own agent changed of it.
+function noteDone(was, now) {
+  if (now === null) return true
+  const front = /^---\r?\n([^]*?)\r?\n---/.exec(now)?.[1] ?? ""
+  return now !== was && noteFields.every((field) => new RegExp(`^${field}:`, "m").test(front))
+}
+
+// noteText is the note at file, null for none.
+function noteText(file) {
+  try {
+    return fs.readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
 }
 
 // writeMarker writes body to file, one JSON line, whole or not at all: the

@@ -538,6 +538,11 @@ type qwenHelperConfig struct {
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
 	MemoryChainMs  int64 `json:"memoryChainMs"`
 	MemoryAnswerMs int64 `json:"memoryAnswerMs"`
+	// Rewriting is the notes structured recall is to rewrite ([qwenNotesWaiting]),
+	// which the helper waits for as the turn ends, NoteRewriteMs past the last one
+	// done ([qwenNoteRewrite]).
+	Rewriting     qwenWaiting `json:"rewriting,omitzero"`
+	NoteRewriteMs int64       `json:"noteRewriteMs"`
 	// PassIdleMs and PassRetryMs are how long after an agent's last request it
 	// is taken as done, the request answered ([qwenPassIdle]) or failed
 	// ([qwenPassRetry]); PassBoundMs the most that wait may be ([qwenPassBound])
@@ -575,8 +580,9 @@ const qwenMemoryChain = 7 * time.Minute
 // Code's memory is taken as done, its end being told nowhere. What lies between
 // two is a local tool, 0.36 s at most (measured over 38 runs on 0.28.4 and
 // 0.30.9), or a dream's search of all the sessions a launch hands it, 1.7 s at
-// most over 256 MiB read from disk (measured on 0.28.4 and 0.31.0, a word on
-// every line). The conversation's next message waits this out, so room on a
+// most over 256 MiB read from disk for ONE search a command, each more in it
+// adding its own (measured on 0.28.4 and 0.31.0, a word on every line). The
+// conversation's next message waits this out, so room on a
 // slower box and no more.
 const qwenPassIdle = 5 * time.Second
 
@@ -608,6 +614,14 @@ func (QwenCode) passBound() time.Duration { return qwenPassBound + qwenPassExit 
 // is marked interrupted.
 const qwenMemoryAnswer = 30 * time.Second
 
+// qwenNoteRewrite is how long past the last note structured recall rewrote, or
+// past the turn, the helper waits for the next: one rewrite, whose refused answer
+// Qwen Code asks for once more (read: 0.30.9's runMemoryMetadataMigration), each
+// answer given [qwenMemoryAnswer]. At 8 s a rewrite a run that waited for none got
+// none of three done, in every box again (measured on 0.28.4 and 0.31.0). A note
+// never rewritten costs every turn this once, so it is one rewrite and no more.
+const qwenNoteRewrite = 2 * qwenMemoryAnswer
+
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
@@ -620,6 +634,8 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		Defaults:       paths.QwenSystemDefaults(),
 		MemoryChainMs:  qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs: qwenMemoryAnswer.Milliseconds(),
+		Rewriting:      qwenNotesWaiting(req.Memory, req.Env),
+		NoteRewriteMs:  qwenNoteRewrite.Milliseconds(),
 		PassIdleMs:     qwenPassIdle.Milliseconds(),
 		PassRetryMs:    qwenPassRetry.Milliseconds(),
 		PassBoundMs:    qwenPassBound.Milliseconds(),

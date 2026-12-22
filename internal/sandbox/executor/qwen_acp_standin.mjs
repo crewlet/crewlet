@@ -114,7 +114,9 @@
 //                     ended (phase) under its id, as a session/update's
 //                     executionLifecycle, as 0.28.4 sends its dream's and skill
 //                     review's, its end's outcome `success` unless given; each
-//                     logged as {memory, phase} when sent
+//                     logged as {memory, phase} when sent; a step naming a file
+//                     under the memory's directory writes content there instead, as a rewrite of a note does,
+//                     which Qwen Code announces nothing of
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -399,6 +401,11 @@ async function replay(promptID) {
 async function memory() {
   for (const step of JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]")) {
     await new Promise((resolve) => setTimeout(resolve, step.ms))
+    if (step.file) {
+      fs.writeFileSync(path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file), step.content)
+      log({ memory: step.file })
+      continue
+    }
     log({ memory: step.id, phase: step.phase })
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
       v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,

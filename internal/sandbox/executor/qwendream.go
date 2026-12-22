@@ -129,14 +129,19 @@ var _ sessionSearcher = QwenCode{}
 // passes that mark while it works leaves the dream to the next.
 //
 // NOR WHERE THE RUN GOES ON WITH THE SESSION THAT DREAMED LAST, in which Qwen
-// Code never dreams again (measured on 0.28.4 and 0.31.0), nor where the dream
-// waits for structured recall ([qwenDreamWaits]), unknown where a home's own
-// settings turn that on. Handed some, such a run would hold them back a day from
+// Code never dreams twice running (measured on 0.28.4 and 0.31.0), nor where the dream
+// waits for structured recall ([qwenNotesWaiting]), unknown where a home's own
+// settings turn that on; said before the rest, with how many notes wait, since a
+// number that stays the same is how a note never rewritten is seen. Handed some, such a run would hold them back a day from
 // the conversations whose dream can come; handed none, it writes no record.
 func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, env map[string]string, continuing string,
 	now time.Time) sandbox.SessionSearch {
 	if memory == nil {
 		return sandbox.SessionSearch{None: "the seat's memory was not read, so when Qwen Code's dream last ran is not known"}
+	}
+	if n := len(qwenNotesWaiting(memory, env).Project); n > 0 {
+		return sandbox.SessionSearch{None: fmt.Sprintf("Qwen Code's structured recall is still to rewrite %d of the project's notes, "+
+			"and its dream waits until none is left", n)}
 	}
 	const hours = int(qwenDreamEvery / time.Hour)
 	ran, state := qwenDreamState(memory, env)
@@ -148,10 +153,6 @@ func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, env map[string]stri
 	}
 	if ran.in(continuing) {
 		return sandbox.SessionSearch{None: "the run continues the session Qwen Code's dream last ran in, and it runs in another next"}
-	}
-	if qwenDreamWaits(memory, env) {
-		return sandbox.SessionSearch{None: "Qwen Code's structured recall is still to rewrite some of the project's notes, " +
-			"and its dream waits until none is left"}
 	}
 	// A time ahead of now is no launch's: the file is the run's to rewrite.
 	if h := state.Handed; h != nil && !h.At.After(now) && now.Sub(h.At) < qwenDreamEvery {

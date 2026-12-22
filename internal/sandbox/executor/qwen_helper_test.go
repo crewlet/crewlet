@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -127,6 +128,7 @@ func (b *qwenBridge) read() []string {
 
 // qwenHelperRun is one run of the helper against the stand-in Qwen Code.
 type qwenHelperRun struct {
+	lines  []map[string]any // what it wrote, once finished
 	cmd    *exec.Cmd
 	stdout io.ReadCloser
 	stderr *lockedBuffer
@@ -224,7 +226,7 @@ func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[stri
 	}
 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
 		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
-		"memoryAnswerMs": 0, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
+		"memoryAnswerMs": 0, "noteRewriteMs": 500, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
 		"finishing": run.finishing(), "passesEnded": run.passesEnded()}
 	for k, v := range config {
 		full[k] = v
@@ -282,6 +284,7 @@ func (r *qwenHelperRun) finish(t *testing.T) (lines []map[string]any, code int) 
 	if err != nil && code < 0 {
 		t.Fatalf("the helper: %v", err)
 	}
+	r.lines = lines
 	return lines, code
 }
 
@@ -1199,6 +1202,11 @@ type qwenMemoryStep struct {
 
 	// Outcome is an end's, `success` for "".
 	Outcome string `json:"outcome,omitempty"`
+
+	// File is a note under the run's memory directory the step rewrites instead,
+	// with Content, saying nothing.
+	File    string `json:"file,omitempty"`
+	Content string `json:"content,omitempty"`
 }
 
 // passes is what the helper left of its passes: the finishing marker and the
@@ -1287,6 +1295,99 @@ func TestAQwenRunSaysOnlyItsPassesRunAndHowEachEnded(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.ended) {
 				t.Errorf("the passes ended %v, want %v", got, tc.ended)
+			}
+		})
+	}
+}
+
+// A QWEN RUN WAITS FOR THE NOTES STRUCTURED RECALL REWRITES, WHICH NOTHING BUT
+// THEIR FILES TELLS OF: each one done gives the next its time again, so a model
+// slower than the run's end still gets them all; the answer is out meanwhile, the
+// finishing marker written; and it ends once none is left, or a turn's ten of a
+// scope are done. One never rewritten ends the wait once its time is over, and the
+// run's memory is said cut, since a request the end cut off is counted nowhere.
+// What the run's own agent changes of a note is no rewrite of it.
+//
+// Mutations, each red: wait for none; the time from the turn's end alone; the
+// user's notes not waited for; wait past a turn's ten; take any change as a
+// rewrite; say the memory done with a note still waiting; wait with the run's
+// memory off.
+func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
+	t.Parallel()
+	const project, bare = ".qwen-memory/projects/crewlet-workspace/memory/project/", "---\nname: n\ntype: project\n---\n\nA note.\n"
+	const whole = "---\nname: n\ntype: project\ncategory: tech_stack\nkeywords: [a, b]\nusage_scenarios: [c]\n---\n\nA note.\n"
+	stored := func(n int) (out []string) {
+		for i := range n {
+			out = append(out, project+strconv.Itoa(i)+".md")
+		}
+		return out
+	}
+	rewrites := func(ms, n int, content string) (out []qwenMemoryStep) {
+		for i := range n {
+			out = append(out, qwenMemoryStep{Ms: ms, File: "projects/-a-box/memory/project/" + strconv.Itoa(i) + ".md",
+				Content: content})
+		}
+		return out
+	}
+	userNote := qwenMemoryStep{Ms: 4000, File: "memories/user/u.md", Content: whole}
+	for name, tc := range map[string]struct {
+		notes  int
+		user   []string
+		steps  []qwenMemoryStep
+		config map[string]any
+		off    bool
+		sent   int
+		ended  string // the memory pass's end, "" for none
+	}{
+		"each slower than a run with no pass, all done": {notes: 3, steps: rewrites(2500, 3, whole),
+			config: map[string]any{"noteRewriteMs": 5000}, sent: 3, ended: "done"},
+		"the user's beside the project's": {notes: 1, user: []string{".qwen-memory/memories/user/u.md"},
+			steps:  append(rewrites(100, 1, whole), userNote),
+			config: map[string]any{"noteRewriteMs": 30_000}, sent: 2, ended: "done"},
+		"a turn's ten of eleven": {notes: 11, steps: rewrites(50, 10, whole),
+			config: map[string]any{"noteRewriteMs": 300_000, "memoryChainMs": 50_000}, sent: 10, ended: "done"},
+		"one never rewritten": {notes: 1, sent: 0, ended: "cut"},
+		"changed by the run's agent, never rewritten": {notes: 1, steps: rewrites(100, 1, bare+"More.\n"),
+			config: map[string]any{"noteRewriteMs": 3000}, sent: 1, ended: "cut"},
+		"none waiting":                {},
+		"one waiting, the memory off": {notes: 1, off: true, config: map[string]any{"noteRewriteMs": 300_000}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{"system.json": fmt.Sprintf(`{"memory":{"enableManagedAutoMemory":%v}}`, !tc.off)}
+			for _, at := range stored(tc.notes) {
+				files["memory/projects/-a-box/memory/project/"+filepath.Base(at)] = bare
+			}
+			for _, at := range tc.user {
+				files["memory/"+strings.TrimPrefix(at, ".qwen-memory/")] = bare
+			}
+			config := map[string]any{"rewriting": map[string]any{"project": stored(tc.notes), "user": tc.user}}
+			maps.Copy(config, tc.config)
+			run, sent := qwenMemoryRun(t, append([]qwenMemoryStep{}, tc.steps...), files, config, "QWEN_CODE_MEMORY_BASE_DIR=<dir>/memory",
+				"QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json")
+			if sent != tc.sent {
+				t.Errorf("Qwen Code's stdin closed once it had rewritten %d notes, want %d", sent, tc.sent)
+			}
+			finishing, ended := run.passes(t)
+			if tc.ended == "" {
+				if finishing != nil || ended != nil {
+					t.Errorf("a run that waits for no note left %v and %v, want neither", finishing, ended)
+				}
+				return
+			}
+			if !reflect.DeepEqual(finishing["passes"], []any{"memory"}) || finishing["code"] != 0.0 {
+				t.Errorf("the finishing marker is %v, want the memory's pass over an answer that stands", finishing)
+			}
+			if want := []any{map[string]any{"pass": "memory", "outcome": tc.ended}}; !reflect.DeepEqual(ended["passes"], want) {
+				t.Errorf("the passes ended %v, want %v", ended["passes"], want)
+			}
+			if said := strings.Contains(run.stderr.String(), "had still to rewrite"); said != (tc.ended == "cut") {
+				t.Errorf("that notes were left is said %v, want %v", said, tc.ended == "cut")
+			}
+			if marked := slices.ContainsFunc(run.lines, func(line map[string]any) bool {
+				return string(mustJSON(t, line)) == executor.UnansweredMark
+			}); marked != (tc.ended == "cut") {
+				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
 			}
 		})
 	}
