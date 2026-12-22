@@ -605,7 +605,6 @@ function Section({
   glyph,
   title,
   said,
-  saidTitle,
   end,
   children,
 }: {
@@ -613,7 +612,6 @@ function Section({
   glyph: ReactNode;
   title: string;
   said: ReactNode;
-  saidTitle?: string | undefined;
   end?: ReactNode;
   children?: ReactNode;
 }) {
@@ -626,9 +624,7 @@ function Section({
       <Disc glyph={glyph} tone={sectionTone(section)} />
       <span className="code-merge-box__words">
         <strong className="code-merge-box__title">{title}</strong>
-        <span className="code-merge-box__said" title={saidTitle}>
-          {said}
-        </span>
+        <span className="code-merge-box__said">{said}</span>
       </span>
       {end && (
         <span className="code-merge-box__end">
@@ -736,19 +732,14 @@ function SectionRow({
           section={section}
           glyph={<ScrollTextGlyph size="sm" />}
           title="Its facts are recorded"
-          saidTitle={head.measured_at ? undefined : NOT_KEPT_MEASURED}
           said={
-            head.measured_at ? (
-              <>
-                Revision {change.revision} {touches}, measured{" "}
-                <time dateTime={head.measured_at} title={fmtDateTime(head.measured_at)}>
-                  {ago(head.measured_at, now, { clock: true })}
-                </time>
-                .
-              </>
-            ) : (
-              `Revision ${change.revision} ${touches}.`
-            )
+            <>
+              Revision {change.revision} {touches}, measured{" "}
+              <time dateTime={head.measured_at} title={fmtDateTime(head.measured_at)}>
+                {ago(head.measured_at, now, { clock: true })}
+              </time>
+              .
+            </>
           }
         />
       );
@@ -759,10 +750,6 @@ function SectionRow({
       return <OtherSection change={change} section={section} />;
   }
 }
-
-/** Why a revision's facts carry no time: they were recorded before the engine kept it. */
-export const NOT_KEPT_MEASURED =
-  "When they were measured is not kept for facts recorded before it was.";
 
 /** Up to five reviewers' faces, the reader's ringed, and how many more. */
 function Faces({

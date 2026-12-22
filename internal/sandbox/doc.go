@@ -37,8 +37,8 @@
 // take ([PendingStore.SettleHook]), so a capture's cursor counts only what was
 // confirmed; a verdict the store does not answer is [ErrStoreSilent].
 //
-// Every continuation's first request but Codex's is judged in its box, whose
-// harness alone knows its point: the held telling only where the box's
+// A continuation's first request is judged in its box, whose harness alone
+// knows where it compacts the run's model: the held telling only where that
 // point is read and the count sits below it ([BoxPoint.SendsWhole]), else the
 // summarized one. A session a run starts of its own keeps its task as a
 // [LeadKindFresh] lead. The harness's estimate of a session's next request
@@ -226,10 +226,9 @@
 //
 // # Launching a run
 //
-// The row is written and the box attached BEFORE the job starts: a crash then
-// leaves a box its row or its own record names, never an unnamed one. A launch
-// failing once its row may be written ends that job ([UnopenedLaunchError]): a
-// row left launching is polled and claimed by nothing.
+// The row is written and the box attached BEFORE the job starts, so no crash
+// leaves a box unnamed. A launch failing once its row may be written ends that
+// job ([UnopenedLaunchError]): a row left launching is claimed by nothing.
 //
 // # The seat is held from the row, not from the announcement
 //
@@ -255,9 +254,9 @@
 //
 // # A node's collections
 //
-// A read of a run's box made on this node holds one of its turns for the read
-// alone ([Coordinator.collectionSlot]), since the gate does not admit them all:
-// a completion ended at its deadline and an ending start no turn.
+// A read of a box on this node holds one of its turns for itself
+// ([Coordinator.collectionSlot]): the gate admits no completion ended at its
+// deadline and no ending.
 //
 // # Box host failures
 //
@@ -267,8 +266,9 @@
 //
 // # Box read budget
 //
-// [BoxReadBudget] allows for all the read may do on the host: a slow host must
-// not be taken for a stopped one.
+// [BoxReadBudget] allows for all the read may do: a slow host is not a stopped
+// one. The harness's memory is taken BEFORE the session, whose slow take left it
+// no time, and never from the session's ([Coordinator.memoryContext]).
 //
 // # Collection failures
 //

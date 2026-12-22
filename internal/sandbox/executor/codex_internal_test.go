@@ -177,41 +177,6 @@ func TestEveryCodexConfigValueIsATOMLStringThatReadsBack(t *testing.T) {
 	}
 }
 
-// A CODEX RUN COMPACTS WHERE THE ENGINE JUDGES A CONTINUATION: each model is
-// held to its own raw window from Codex's catalogue (§17.2), an unlisted one to
-// the 272,000 Codex falls back to (§16.4) and unknown; the limit its
-// configuration pins is the point of that window, 90%, and a request carries
-// at most the 95% Codex reports as its model_context_window.
-//
-// Mutation: hold every model to one window, pin another limit, or change the
-// reserve or buffer, and a case goes red.
-func TestACodexRunCompactsWhereTheEngineJudgesIt(t *testing.T) {
-	t.Parallel()
-	for model, tc := range map[string]struct {
-		window int
-		limit  int64
-		known  bool
-	}{
-		"gpt-6.2-sol": {500_000, 450_000, true},
-		"GPT-5.5":     {272_000, 244_800, true},
-		"gpt-test":    {272_000, 244_800, false},
-		"":            {272_000, 244_800, false},
-	} {
-		w := Codex{}.Window(model)
-		if w.Tokens != tc.window || w.Known != tc.known {
-			t.Errorf("%q is held to %d (known %v), want %d (known %v)", model, w.Tokens, w.Known, tc.window,
-				tc.known)
-		}
-		if got := w.Point(int64(w.Tokens)); got != tc.limit || codexCompactLimit(model) != got {
-			t.Errorf("%q: the engine judges compaction at %d and the run pins %d, want both %d", model, got,
-				codexCompactLimit(model), tc.limit)
-		}
-		if shown := int64(tc.window) * 19 / 20; !w.Carries(shown, 0) || w.Carries(shown+1, 0) {
-			t.Errorf("%q carries other than the %d Codex reports it holds a request to", model, shown)
-		}
-	}
-}
-
 // ONLY THE ENGINE'S OWN TOOLS ARE REQUIRED AND ALWAYS OFFERED: a seat's other
 // server failing to start leaves the run its tools, and one Codex deferred
 // behind its tool search would hide the bridge's. Every server's url,
@@ -226,9 +191,8 @@ func TestOnlyTheEnginesOwnCodexServerIsRequired(t *testing.T) {
 		"docs": {Transport: sandbox.TransportHTTP, URL: "https://docs.example.com/mcp",
 			Headers: map[string]string{"Authorization": "Bearer docs-token"}},
 		"local": {Command: "node", Args: []string{"server.js"}, Env: map[string]string{"KEY": "v"}},
-	}, "You are the seat.", "gpt-test")
-	want := `model_auto_compact_token_limit = 244800
-developer_instructions = "You are the seat."
+	}, "You are the seat.")
+	want := `developer_instructions = "You are the seat."
 
 [mcp_servers."crewlet"]
 url = "http://127.0.0.1:7/mcp/run-token"
@@ -552,6 +516,43 @@ func TestAWebDeniedCodexRunHasNoWebTool(t *testing.T) {
 		return strings.Contains(kv, "web_search")
 	}) {
 		t.Errorf("a run that keeps the web sets web search: %q", kept)
+	}
+}
+
+// A KEY'S SIGN-IN STAYS IN ITS SERVER'S MEMORY UNDER EVERY SHELL a box may run:
+// the posture sets the store, as one argument of its own, where the environment
+// holds a key, and adds nothing where it holds none or an empty one.
+//
+// Mutation: drop the setting, set it with no key or for an empty one, or leave
+// it unquoted, and this goes red.
+func TestACodexPostureKeepsAKeyInMemoryUnderEveryShell(t *testing.T) {
+	t.Parallel()
+	script := `set -- ` + strings.Join(codexPosture(sandbox.RunRequest{}), " ") + `; printf '%s\n' "$@"`
+	for _, sh := range boxShellsHere(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			posture := func(env ...string) []string {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the case's own script
+				cmd.Env = append(env, "PATH="+os.Getenv("PATH"))
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the posture under %q: %v", env, err)
+				}
+				return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+			}
+			none := posture()
+			if slices.Contains(none, codexMemoryStore) {
+				t.Errorf("a run with no key keeps its sign-in in memory: %q", none)
+			}
+			if empty := posture(codexKeyEnv + "="); !slices.Equal(empty, none) {
+				t.Errorf("an empty key makes the posture %q, want %q", empty, none)
+			}
+			want := slices.Concat(none, []string{"-c", codexMemoryStore})
+			if keyed := posture(codexKeyEnv + "=a key"); !slices.Equal(keyed, want) {
+				t.Errorf("a key makes the posture %q, want %q", keyed, want)
+			}
+		})
 	}
 }
 

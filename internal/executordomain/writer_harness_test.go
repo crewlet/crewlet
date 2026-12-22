@@ -176,12 +176,12 @@ func mapsEqual(a, b map[string]string) bool {
 	return true
 }
 
-// A PERSON'S DELETE BETWEEN A TURN'S RESTORE AND ITS CAPTURE STICKS, UNLESS THE
-// TURN REWROTE WHAT WAS DELETED: removing a file also drops the index entry
-// naming it, a turn that still holds both as it was given them changes
-// nothing, and a turn that rewrote the file brings it back. Mutation: write
-// every captured file rather than the turn's diff, and the delete is undone.
-func TestADeleteDuringATurnSticksUnlessTheTurnRewroteIt(t *testing.T) {
+// A PERSON'S DELETE BETWEEN A TURN'S RESTORE AND ITS CAPTURE STICKS: removing a
+// file also drops the index entry naming it, a turn that still holds both as it
+// was given them changes nothing, and one that rewrote the file is told its
+// change was left out. Mutation: write every captured file rather than the
+// turn's diff, and the delete is undone.
+func TestADeleteDuringATurnSticks(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
@@ -208,12 +208,14 @@ func TestADeleteDuringATurnSticksUnlessTheTurnRewroteIt(t *testing.T) {
 		t.Errorf("a turn that did not touch the index's deleted entry brought it back: %q", f.Content)
 	}
 
-	rewriting := newTurnID()
-	applyTurn(t, w, turnOf(rewriting, memory("memory/b.md", some("B"), some("B, learned again"))))
-	f, ok := fileIn(harnessSet(t, n), "memory/b.md")
-	if !ok || f.Content != "B, learned again" || len(f.Entries) != 1 || f.Entries[0].Turn != rewriting {
-		t.Errorf("a turn that rewrote the deleted file left it %+v (held %v); want it back as written by %s",
-			f, ok, rewriting)
+	const again = "B, learned again"
+	rewrote := applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", some("B"), some(again))))
+	if f, ok := fileIn(harnessSet(t, n), "memory/b.md"); ok {
+		t.Errorf("a turn that rewrote the deleted file brought it back: %+v", f)
+	}
+	if want := []executorkeep.LeftOut{{Path: "memory/b.md", Why: executorkeep.LeftChangedMeanwhile,
+		Size: int64(len(again))}}; !slices.Equal(rewrote.LeftOut.Files, want) {
+		t.Errorf("a turn that rewrote the deleted file was told %+v was left out, want %+v", rewrote.LeftOut.Files, want)
 	}
 }
 
@@ -918,21 +920,22 @@ func TestAFileLeftOutForTheRecordsRoomEvictsNothing(t *testing.T) {
 	}
 }
 
-// A CROWDED INDEX STILL LOSES THE LINE OF A FILE ITS TURN REMOVED: the turn's
-// own copy of the index is left out (no_room), and the stored copy is written
-// without the removed file's line, so no entry names a file the set no longer
-// keeps, while the rest of the stored copy stays.
+// A CROWDED INDEX STILL LOSES THE LINE OF A FILE THE SET EVICTED: the turn's own
+// copy of the index is left out (no_room), and the stored copy is written
+// without the line of the unloaded file a newer one took the room of, so no
+// entry names a file the set no longer keeps, while the rest of it stays.
 //
 // Mutation: skip a crowded path in the unlink, and the stored index keeps the
-// removed file's line.
-func TestACrowdedIndexStillLosesTheLineOfAFileItsTurnRemoved(t *testing.T) {
+// evicted file's line.
+func TestACrowdedIndexStillLosesTheLineOfAFileTheSetEvicted(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
 	w := harnessWriter(t, n, objects)
-	const stored = "- memory/a.md about a\n- memory/b.md about b\n"
-	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/a.md", nil, some("A")),
-		memory("memory/b.md", nil, some("B"))))
+	const stored = "- memory/old.md about it\n- memory/b.md about b\n"
+	big := strings.Repeat("p", executorkeep.HarnessFileMaxBytes)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/b.md", nil, some("B")),
+		unloadedOf(memory("memory/old.md", nil, some(big)))))
 	// As in the record-room case: 511 keys and b's crowd the index's record.
 	var lines strings.Builder
 	for i := range executorkeep.HarnessSetMaxEntries - 1 {
@@ -940,31 +943,34 @@ func TestACrowdedIndexStillLosesTheLineOfAFileItsTurnRemoved(t *testing.T) {
 	}
 	lines.WriteString("- memory/b.md about b\n")
 	files := []executorkeep.FileChange{index(some(stored), some(lines.String())),
-		memory("memory/a.md", some("A"), nil)}
+		memory("memory/a-new.md", nil, some(big[:len(big)-(64<<10)]))}
 	for i := range 60 {
-		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil,
+			some(strings.Repeat("x", 2<<10))))
 	}
 	res := applyTurn(t, w, turnOf(newTurnID(), files...))
-	if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom}) {
-		t.Fatalf("the apply left out %+v; want MEMORY.md, for the record's room", res.LeftOut.Files)
+	for _, want := range []executorkeep.LeftOut{{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom},
+		{Path: "memory/old.md", Why: executorkeep.LeftEvicted}} {
+		if !slices.Contains(res.LeftOut.Files, want) {
+			t.Fatalf("the apply left out %+v; want %+v", res.LeftOut.Files, want)
+		}
 	}
 	set := harnessSet(t, n)
 	if f, _ := fileIn(set, "MEMORY.md"); f.Content != "- memory/b.md about b\n" {
-		t.Errorf("the stored index is %q after its turn removed memory/a.md; want only b's line", f.Content)
+		t.Errorf("the stored index is %q after the set evicted memory/old.md; want only b's line", f.Content)
 	}
-	if _, ok := fileIn(set, "memory/a.md"); ok {
-		t.Error("the file the turn removed is still kept")
+	if _, ok := fileIn(set, "memory/old.md"); ok {
+		t.Error("the evicted file is still kept")
 	}
 }
 
 // AN INDEX LEFT AS STORED FOR WANT OF ROOM KEEPS EVERY FILE IT NAMES: its
-// change crowds the record, and so does its stored copy unlinked of the file
-// the turn removed, so the copy stays as stored, and that file's removal is
-// left out too (no_room), so no entry names a file the set no longer keeps;
-// the planning ends, by its marks.
+// change crowds the record (no_room), which holds the turn's removals
+// (removal_held), so the copy stays as stored and no entry names a file the
+// set no longer keeps, while the turn's other files are kept.
 //
-// Mutation: forget the stored copy was crowded, and the planning is refused;
-// remove a file such an index names, and it dangles.
+// Mutation: hold no removal for a file the record had no room for, and the
+// removed file's line is lost with what the turn may have moved it into.
 func TestAnIndexLeftAsStoredKeepsEveryFileItNames(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -982,9 +988,10 @@ func TestAnIndexLeftAsStoredKeepsEveryFileItNames(t *testing.T) {
 		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
 	}
 	res := applyTurn(t, w, turnOf(newTurnID(), files...))
-	for _, want := range []string{"MEMORY.md", "memory/a.md"} {
-		if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: want, Why: executorkeep.LeftNoRoom}) {
-			t.Errorf("the apply left out %+v; want %s, for the record's room", res.LeftOut.Files, want)
+	for _, want := range []executorkeep.LeftOut{{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom},
+		{Path: "memory/a.md", Why: executorkeep.LeftRemovalHeld}} {
+		if !slices.Contains(res.LeftOut.Files, want) {
+			t.Errorf("the apply left out %+v; want %+v", res.LeftOut.Files, want)
 		}
 	}
 	set := harnessSet(t, n)

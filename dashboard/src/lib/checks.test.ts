@@ -201,6 +201,7 @@ test("change classes are counted only where a lexer classified something", () =>
     target_oid: B,
     touched: ["a.go", "b.go", "c.go"],
     node: "git-a",
+    measured_at: "2026-10-27T09:38:10Z",
   };
   expect(classCount(undefined)).toBeNull();
   expect(classCount(facts)).toBeNull();

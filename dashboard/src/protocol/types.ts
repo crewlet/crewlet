@@ -989,16 +989,18 @@ export type ExecutorStatus =
 
 /** One executor's durable row, as the `executors` query answers it. */
 /** A file a take of a run's harness memory left out, and why (the engine's
- *  `executorkeep.LeftOutReason`). */
+ *  `executorkeep.LeftOutReason`); `size` is its bytes, null for one nobody
+ *  sized. */
 export interface MemoryLeftOutFile {
   path: string;
   why: string;
+  size: number | null;
 }
 
 /** What a take of a run's harness memory left out: the files named, and how
  *  many more. */
 export interface MemoryLeftOut {
-  files?: MemoryLeftOutFile[];
+  files: MemoryLeftOutFile[];
   more: number;
 }
 
@@ -4693,9 +4695,10 @@ export interface ChatAnswer {
 }
 
 /** What a seat's running turn did with a message it took instead of a turn
- *  of its own: took it into the work (`joined`), or read it there, finding it
- *  asks nothing (`absorbed`). OPEN. */
-export type ChatTakenAs = "joined" | "absorbed" | (string & {});
+ *  of its own: took it into the work (`joined`), read it there, finding it
+ *  asks nothing (`absorbed`), or read it and handed it back to wait for a turn
+ *  of its own, which answers it (`handed_back`, replacing `joined`). OPEN. */
+export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | (string & {});
 
 /** A seat's running turn having taken a message it was reached by, while it
  *  has not answered it. */
@@ -9886,8 +9889,8 @@ export interface CodeRevisionFacts {
   /** The revision's change classes, each a list of places in `touched`; absent where none is classed. */
   classes?: CodeRevisionClasses;
   node: string;
-  /** When its home read them, by its own clock, to the microsecond; absent on facts recorded before the engine kept it. */
-  measured_at?: string;
+  /** When its home read them, by its own clock, to the microsecond. */
+  measured_at: string;
 }
 
 /**

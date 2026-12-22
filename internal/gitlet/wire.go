@@ -348,7 +348,7 @@ type PushRow struct {
 	Introduced      []string      `json:"introduced,omitempty"`
 	IntroducedCount int           `json:"introduced_count,omitempty"`
 	// Offered is an attempt's commits offered ([PushEntry.Offered]); absent on
-	// other rows, uncounted attempts and rows before [OfferedVersion].
+	// other rows, and uncounted attempts.
 	Offered    int       `json:"offered,omitempty"`
 	ReceivedAt time.Time `json:"received_at"`
 }
@@ -1926,8 +1926,7 @@ type CheckDetail struct {
 	Tail string    `json:"tail,omitempty"`
 	// Tests, LogLines and TailCut are its ending's ([CheckFinished]);
 	// TailFirstLine is Tail's first line's number in the whole output
-	// ([TailFirstLine]), 0 where lines were not counted. Each is absent from an
-	// ending before [CheckCountsVersion].
+	// ([TailFirstLine]), 0 where lines were not counted.
 	Tests         *CheckTests    `json:"tests,omitempty"`
 	LogLines      int            `json:"log_lines,omitempty"`
 	TailFirstLine int            `json:"tail_first_line,omitempty"`
@@ -2460,8 +2459,7 @@ type ReviewerRow struct {
 	// nobody).
 	At time.Time `json:"at,omitzero"`
 	// OwnedPaths is the globs a path owner's ask is for (OwnerAsk.Paths),
-	// OwnedPathsOmitted how many more; none on an ask by name or before
-	// [OwnedPathsVersion].
+	// OwnedPathsOmitted how many more; none on an ask by name.
 	OwnedPaths        []string `json:"owned_paths,omitempty"`
 	OwnedPathsOmitted int      `json:"owned_paths_omitted,omitempty"`
 }
@@ -2544,9 +2542,8 @@ type RevisionFactsRow struct {
 	TouchesAll     bool              `json:"touches_all,omitempty"`
 	Classes        RevisionClasses   `json:"classes,omitzero"`
 	Node           string            `json:"node"`
-	// MeasuredAt is when its home read them, by its clock; zero for facts
-	// recorded before [OwnedPathsVersion].
-	MeasuredAt      time.Time         `json:"measured_at,omitzero"`
+	// MeasuredAt is when its home read them, by its clock.
+	MeasuredAt      time.Time         `json:"measured_at"`
 	OwnersDigest    string            `json:"owners_digest"`
 	RequestedOwners []Owner           `json:"requested_owners,omitempty"`
 	SkippedOwners   []SkippedOwner    `json:"skipped_owners,omitempty"`

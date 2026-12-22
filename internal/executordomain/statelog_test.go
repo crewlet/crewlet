@@ -38,7 +38,6 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			// conversations an end served (5); each op on a seat's harness files (16), and an
 			// executable one (20).
 			// A build reading a lower version retains each rather than applies it.
-			Fields:     executordomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
 			Rows:       executordomain.NewRows,
@@ -229,6 +228,19 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.Put[0].Unloaded = true
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Put.Binary":
+		h := harnessOf(id)
+		put := &h.Put[0]
+		put.Path, put.Binary, put.Content = "memory/"+id+".sqlite", true, ""
+		put.Object, put.ObjectHash = objstore.KeyAt(suiteStamped).String(), string(objstore.HashOf([]byte("store-"+id)))
+		put.ObjectSize, put.ContentKey = 8<<10, "k1"
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Size":
+		h := harnessOf(id)
+		h.LeftOut.AddSized("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -310,6 +322,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
 		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}}
+	case "End.Ending.DeliveredAlso":
+		// A TURN THAT OWED TWO WRITERS on two surfaces: an older build retains
+		// the end rather than say the turn owed its first writer alone.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Delivered: true,
+				DeliveredTo: "slack", DeliveredAlso: []string{"jira"}}}
 	case "RecordEnvelope.Op box_archive":
 		// A TURN'S BOX SEALED for its conversation's next turn: an older build
 		// retains the record rather than leave the object named by no row.
@@ -487,20 +506,22 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // APPLY IT WRONG, AND NONE ABOVE HarnessRecordVersion, what their writers'
 // gate asks of every reader: each op at the version that brought it, so a
 // build before them defers the seat's records rather than apply an op it has
-// no case for, one writing an executable file at the bit's version and one
-// writing an unloaded file at HarnessRecordVersion itself, so a build with no
-// column for either never applies it without. Mutations, each red: drop one
-// op's row from the versioned-field table; drop either file's; leave
-// HarnessRecordVersion below the unloaded file's.
+// no case for, one writing an executable or an unloaded file at its bit's
+// version and one writing a store at HarnessRecordVersion itself, so a build
+// with no column for any never applies it without. Mutations, each red: drop
+// one op's row from the versioned-field table; drop any file's; leave
+// HarnessRecordVersion below the store's.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	const ops, executable = 16, 20
+	const ops, executable, unloaded = 16, 20, 23
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemoveEntry): ops,
 		"HarnessFiles.Put.Executable":                                      executable,
-		"HarnessFiles.Put.Unloaded":                                        executordomain.HarnessRecordVersion,
+		"HarnessFiles.Put.Unloaded":                                        unloaded,
+		"HarnessFiles.Put.Binary":                                          executordomain.HarnessRecordVersion,
+		"HarnessFiles.LeftOut.Files.Size":                                  executordomain.HarnessRecordVersion,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -515,8 +536,8 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 				name, env.V, want, executordomain.HarnessRecordVersion)
 		}
 	}
-	if executordomain.HarnessRecordVersion <= executable {
-		t.Errorf("HarnessRecordVersion is %d, where a build with no column for an unloaded file reads it",
+	if executordomain.HarnessRecordVersion <= unloaded {
+		t.Errorf("HarnessRecordVersion is %d, where a build with no column for a store reads it",
 			executordomain.HarnessRecordVersion)
 	}
 }

@@ -142,10 +142,9 @@ func storedSession(row executorkeep.TurnRow) executordomain.Session {
 // session's harness ([agentLauncher.continuedFloor]).
 func (l *agentLauncher) ProbeSession(ctx context.Context) runner.SessionBasis {
 	basis, own := l.probeSession(ctx)
-	// AND THE WINDOW A FIRST REQUEST IS JUDGED UNDER WHERE THE ENGINE PINS ONE,
-	// on every basis whatever branch answered it: the in-place path is judged
-	// too, where no kept session is continued.
-	basis.Window = l.continuationWindow()
+	// AND WHAT A CONTINUED SESSION IS JUDGED BY, on every basis whatever branch
+	// answered it: the in-place path is judged too, where no kept session is
+	// continued.
 	basis.Traits = sessionTraits()
 	// AND THE SUMMARY OF THE SESSION IT DOES NOT CONTINUE, within what its brief
 	// has room for ([agentLauncher.handOver]).
@@ -230,9 +229,9 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// either holds of its node's memory.
 		PlainBytes: captured.PlainBytes, CopyPlain: continued.CopyPlain,
 		// AND WHAT ITS HARNESS COUNTS THE CAPTURE'S SESSION AT, as its take
-		// read its archive whole, with the provider an OpenCode count's reply
-		// was answered by: what the kept path's first request is judged by.
-		Count: captured.ResumedCount, CountProvider: captured.CountProvider,
+		// read its archive whole, with that count's anchor: what the kept
+		// path's first request is judged by.
+		Count: captured.ResumedCount, CountAnchor: captured.CountAnchor,
 		// AND THE READS AT OR BELOW IT THE SESSION HOLDS ONLY AS ITS JOB'S
 		// BRIEF'S COUNT, which the brief continuing it tells.
 		Owed: slices.Clone(captured.Omitted),
@@ -351,45 +350,6 @@ func (l *agentLauncher) sessionHoldings(ctx context.Context, basis runner.Sessio
 			holdings.Kind)
 	}
 	return holdings, nil
-}
-
-// continuationWindow is the least window the engine pins a continued run of the
-// seat's executor chain to ([runner.SessionBasis.Window]), over every member
-// whose harness it pins one for ([executor.Window]), since the launch picks its
-// member only as it launches; Known only where every one is known
-// ([sandbox.ExecutorWindow.Least]). Not Known where the node has no sandbox
-// runtime, the chain cannot be read, or it holds no such member: such a
-// harness's continuation is then told as one that may compact, never held
-// whole on a window nobody read.
-func (l *agentLauncher) continuationWindow() sandbox.ExecutorWindow {
-	rt := l.engine.sandbox.Load()
-	manager := l.company.catalogue
-	if rt == nil || rt.coordinator == nil || manager == nil {
-		return sandbox.ExecutorWindow{}
-	}
-	members, err := executorRunners(l.company, l.seat, manager)
-	if err != nil {
-		return sandbox.ExecutorWindow{}
-	}
-	var (
-		least sandbox.ExecutorWindow
-		seen  bool
-	)
-	for _, m := range members {
-		agent, ok := m.Provider.(*harness.Provider)
-		if !ok {
-			continue
-		}
-		w, pinned := executor.Window(agent.Harness(), agent.ModelArgument())
-		switch {
-		case !pinned:
-		case !seen:
-			least, seen = w, true
-		default:
-			least = least.Least(w)
-		}
-	}
-	return least
 }
 
 // sessionTraits is what a relaunch reads of every harness this build drives
@@ -684,7 +644,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 	}
 	if x := s.Summarized; x != nil {
 		out.Summarized = &sandbox.SummarizedTelling{Brief: x.Brief, Replaced: x.Replaced, Told: x.Told}
-		out.Count, out.CountProvider = s.Count, s.CountProvider
+		out.Count, out.CountAnchor = s.Count, s.CountAnchor
 	}
 	if u := s.Unheld; u != nil {
 		out.Unheld = &sandbox.UnheldTelling{Brief: u.Brief, Replaced: u.Replaced, Told: u.Told}

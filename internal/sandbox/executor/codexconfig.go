@@ -27,22 +27,20 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
-// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its compaction point,
-// its standing
+// codexConfigTOML is a Codex run's [Paths.CodexConfig]: its standing
 // instructions as `developer_instructions` (the developer message after
 // Codex's own prompt, which it keeps), and its MCP servers, every value a TOML
 // basic string, array or inline table and every key quoted ([tomlString]).
+// NOTHING OF WHERE CODEX COMPACTS, which it settles by its model, a person's
+// own configuration included ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
 // drops a server it cannot reach without a word and runs on with no tools,
 // where `required` fails the run naming it; they are offered on every request,
 // never behind Codex's tool search, where the model saw none (measured).
 // Every server's calls are approved unasked and made at once, as the codex
 // profile measured.
-func codexConfigTOML(servers map[string]sandbox.MCPServer, system, model string) string {
+func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
-	// THE COMPACTION POINT PINNED where the engine judges a continuation
-	// ([codexCompactLimit]).
-	fmt.Fprintf(&b, "model_auto_compact_token_limit = %d\n", codexCompactLimit(model))
 	if system != "" {
 		fmt.Fprintf(&b, "developer_instructions = %s\n", tomlString(system))
 	}
@@ -93,7 +91,9 @@ func waitSeconds(d time.Duration) int {
 // tool disabled, over a trusted repository's `.codex/config.toml` (measured
 // on 0.171.0: it otherwise switches them off); and the model's
 // shell inherits the run's environment less [codexShellExcluded], keeping
-// PATH, HOME, GIT_CONFIG_*, the sign-in and the seat's tool credentials.
+// PATH, HOME, GIT_CONFIG_*, the sign-in and the seat's tool credentials. Last,
+// for the shell to decide: an environment holding an API key has the server
+// keep its sign-in in memory ([codexMemoryStore]).
 func codexPosture(req sandbox.RunRequest) []string {
 	set := []string{
 		`sandbox_mode="danger-full-access"`,
@@ -133,11 +133,11 @@ func codexPosture(req sandbox.RunRequest) []string {
 	if req.Effort != "" {
 		set = append(set, "model_reasoning_effort="+tomlString(req.Effort))
 	}
-	out := make([]string, 0, 2*len(set))
+	out := make([]string, 0, 2*len(set)+1)
 	for _, kv := range set {
 		out = append(out, "-c", shellword.Quote(kv))
 	}
-	return out
+	return append(out, "${"+codexKeyEnv+":+-c "+shellword.Quote(codexMemoryStore)+"}")
 }
 
 // codexShellExcluded is what the commands a Codex run's model runs start
@@ -265,7 +265,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
-	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system, req.Model))
+	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system))
 	if err != nil {
 		return "", err
 	}
@@ -286,7 +286,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
-		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system, req.Model)); err != nil {
+		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system)); err != nil {
 			return "", err
 		}
 	}

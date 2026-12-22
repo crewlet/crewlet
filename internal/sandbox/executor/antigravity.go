@@ -17,8 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
-	"github.com/crewlet/crewlet/internal/toolname"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 func init() { Register(AntigravityCLI{}) }
@@ -538,25 +536,10 @@ func agyToolsInstruction(servers []string) string {
 // list of what did not is, how to trust one, and what no trust can cover and
 // why ([repoconfig.Walk]).
 func agyRepoConfigInstruction(paths Paths) string {
-	const head = "## Your repositories' own config\n\n"
-	dirs := make([]words.Said, len(agyRootDirs))
-	for i, d := range agyRootDirs {
-		dirs[i] = words.Said("`" + d + "`")
-	}
-	return head + "A checkout's own config (every file under its " + words.And(dirs) + ": hooks, MCP servers, " +
-		"agents, plugins, rules and skills) loads only at a digest your seat trusts, from the start after you " +
-		"trust it; until then nothing in it runs, and its instructions and skills are handed to you. The rule " +
-		"`" + agyRepoConfigList + "` lists each checkout whose config did not load at this start, and why. To " +
-		"trust one, read its files first, then run `" + paths.AgyNoteHelper() + " -adapter repo-config -harness " +
-		string(repoconfig.AntigravityCLI) + " -dir <checkout>` in the shell and pass what it prints, with why you " +
-		"trust it, to `" + toolname.TrustRepositoryConfig + "`. The digest covers every file as you read it, so " +
-		"a file changed since loads nothing until you trust it again. No trust can cover a config holding a " +
-		"link that is absolute, leaves those directories or follows more than 40 links, a pipe, device or " +
-		"socket, or a path that is not UTF-8, which its digest could not stand for as you read it, nor one past " +
-		fmt.Sprintf("%d files or %d MiB", repoconfig.MaxFiles, repoconfig.MaxBytes>>20) + ", which every start " +
-		"would pay to check. A Gitlet repository you cloned in the shell, under any URL, cannot be trusted until " +
-		"you check it out with `" + toolname.CodeCheckout + "`. A checkout first loaded on a resumed start " +
-		"runs no `SessionStart` hook in this conversation."
+	return repoConfigInstruction(repoconfig.AntigravityCLI, paths.AgyNoteHelper(), "hooks, MCP servers, agents, "+
+		"plugins, rules and skills", "until then nothing in it runs, and its instructions and skills are handed to "+
+		"you. The rule `"+agyRepoConfigList+"` lists each checkout whose config did not load at this start, and why") +
+		" A checkout first loaded on a resumed start runs no `SessionStart` hook in this conversation."
 }
 
 // agyRepoConfigList is the rule the note helper writes naming each checkout

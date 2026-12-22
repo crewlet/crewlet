@@ -42,10 +42,9 @@ func TestTheVectorDomainIsACertifiedDomain(t *testing.T) {
 			// domain writes is in the base format — so there is no record
 			// to carry; the kind this build's successor adds brings a
 			// Carrying case, which the suite refuses to run without.
-			Fields: search.VersionedFields(),
-			Kinds:  suiteKinds(),
-			Rows:   search.NewRows,
-			Write:  suiteWrite,
+			Kinds: suiteKinds(),
+			Rows:  search.NewRows,
+			Write: suiteWrite,
 			// NO READ INDEX: the engine registers no barrier for the
 			// vectors log, which grants no linearizable read.
 			NoBarrier: true,

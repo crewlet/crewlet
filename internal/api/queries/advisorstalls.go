@@ -58,7 +58,7 @@ func (s Sources) endedRuns(ctx context.Context, now time.Time) ([]advisor.EndedR
 	for _, rec := range rows {
 		kind := rec.Tags["error_kind"]
 		seat, charted := chart[rec.AgentID]
-		if !charted || (kind != types.ExecutorErrorOutOfMemory && kind != types.ExecutorErrorMaxTurns) {
+		if !charted || (kind != types.ExecutorErrorOutOfMemory && !advisor.EndedOnCap(kind)) {
 			continue
 		}
 		run := advisor.EndedRun{Seat: seat.handle, Kind: kind, Turn: rec.Tags["turn_id"],

@@ -326,7 +326,7 @@ func TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt(t *testing.T) {
 		t.Errorf("the run's script is told the memory lies at %q, want the setting's", got)
 	}
 	put(t, paths.Home, "notes/a.md", "a, edited\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 	put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"`+outside+`"}`)
 	launchClaudeMemory(t, r, box, mem)
 	put(t, outside, "b.md", "b\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	switch {
 	case err != nil:
 		t.Fatal(err)
@@ -425,7 +425,7 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 				if err := box.WriteFile(t.Context(), paths.Stream(), []byte(c.stream(paths.Home))); err != nil {
 					t.Fatal(err)
 				}
-				take, err := r.TakeMemory(t.Context(), box, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -463,7 +463,7 @@ func TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither(t *testing.T) {
 	if err := box.WriteFile(t.Context(), paths.Stream(), []byte(stream)); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,8 +507,8 @@ func TestALaunchReadsWhatItPlacesMemoryByAsTheHarnessStarts(t *testing.T) {
 				return []memorySettingsFile{{Path: p.Home + "/managed.d/*.json"},
 					{Path: ".claude/settings.json", InStart: true}, {Path: p.Home + "/missing.json"}}
 			}}}
-	req := sandbox.RunRequest{Env: map[string]string{"SET_HERE": "a value", "SET_EMPTY": ""}}
-	f, err := readMemoryFacts(t.Context(), box, paths, row, req, "")
+	env := map[string]string{"SET_HERE": "a value", "SET_EMPTY": ""}
+	f, err := readMemoryFacts(t.Context(), box, paths, row, env, "")
 	if err != nil {
 		t.Fatal(err)
 	}

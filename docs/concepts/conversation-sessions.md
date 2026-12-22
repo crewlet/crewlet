@@ -46,13 +46,14 @@ has the mechanism):
   brief, relaunch reseed, and the brief a continued session gets after its lead)
   carries `## How this conversation's earlier turns
   ended` above `## Task`. For each turn, oldest first: its outcome and its
-  reviewer's last word; whether its reply reached the party waiting and on what
-  surface, or that this is not known; what its reviewer said landed; what blocked
-  it; who stopped it and why; what failed, as the engine recorded it; that its
-  newest session was not kept, and why; and what it was asked. A reply that reached the party waiting is
-  not said again; one that did not may still be owed; everything else a turn did
-  took effect, so follow up rather than redo. It is history, not current state:
-  where it and the task disagree, the task wins.
+  reviewer's last word; whether its reply reached each party waiting and on what
+  surfaces, every one it owed named, or that this is not known; what its
+  reviewer said landed; what blocked it; who stopped it and why; what failed,
+  as the engine recorded it; that its newest session was not kept, and why; and
+  what it was asked. A reply that reached the party waiting is not said again;
+  one that did not may still be owed; everything else a turn did took effect,
+  so follow up rather than redo. It is history, not current state: where it and
+  the task disagree, the task wins.
 - **Where the new turn begins.** A continued session gets a lead first, saying:
   everything above is the conversation through the base's turn and the instant it
   ended (where that turn's end said it went on past the session, up to the instant
@@ -174,6 +175,7 @@ older session instead, which ends before that work."
 | `box_refused` | yes | the box's harness said it does not continue the session, or could not be asked |
 | `restore_failed` | yes | the session's object could not be fetched or read, or the box's restore failed and its script started a session of its own |
 | `box_lost` | yes | the job was lost with its box before any capture of it |
+| `unstated` | yes | the session was not kept and nothing recorded why, which is a bug: the turn still ends |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
 | `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |

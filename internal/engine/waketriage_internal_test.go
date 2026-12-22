@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -166,7 +165,7 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 		{Calls: []llmtest.Call{{Name: prompts.TriageTool,
 			Args: `{"decision":"input","reason":"a fact the release needs"}`}}},
 	}}}}
-	v, err := runTriage(t.Context(), triageDeps{provider: decides, key: "cheap", host: host}, in)
+	v, err := runTriage(t.Context(), decisionDeps{provider: decides, key: "cheap", host: host}, in)
 	if err != nil || v.decision != triageInput || v.reason != "a fact the release needs" {
 		t.Fatalf("the triage decided %+v, %v; want input after its invalid call was refused", v, err)
 	}
@@ -184,7 +183,7 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 	}
 
 	silent := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{{Text: "it is input"}}}}}
-	if _, err := runTriage(t.Context(), triageDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
+	if _, err := runTriage(t.Context(), decisionDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
 		t.Error("a triage whose model called nothing decided something")
 	}
 }
@@ -252,7 +251,7 @@ func TestALeadsBurstIsOneNoteAndPastTheCapItStays(t *testing.T) {
 		t.Fatalf("a lead's steer was filed as wakes %v too", got)
 	}
 	if got, want := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")),
-		ReplyFor([]*events.Event{first}); got != want || !got.Awaited() {
+		ReplyFor([]*events.Event{first}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn holding the lead's note owes %v, want the answer their messages asked for, %v", got, want)
 	}
 	third := r.post(t, "boss", "chat:C9", "and tell the team", 9)
@@ -337,9 +336,9 @@ func personNotes(t *testing.T, r *routerRig) []steer.Note {
 
 // AN INPUT WAKE FROM A LEAD OF THE SEAT JOINS AS INFORMATION, AND ONCE READ IT
 // IS CLAIMED AND BINDS THE TURN. Triaged input, it is filed as a wake item the
-// run is told is somebody else's information and never a request; read by a step,
-// its delivery is skipped joined naming the turn, and the answer it asks for
-// binds the resumed turn as the requester's own wake does (ADR-0109's
+// run is told is somebody else's information that may also be a request; read
+// by a step, its delivery is skipped joined naming the turn, and the answer it
+// asks for binds the resumed turn as the requester's own wake does (ADR-0109's
 // amendment).
 //
 // Mutation: stamp the filed wake as the requester's, or drop its owed answer
@@ -353,21 +352,13 @@ func TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn(t *testing.T) {
 	if got := r.filed(t); !slices.Equal(got, []string{fact.ID.String()}) {
 		t.Fatalf("the record holds wakes %v, want the lead's input", got)
 	}
-	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
-	viewHolds(t, box, 1)
-	read := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
+	read := readByRun(t, r)
 	if !strings.Contains(read, "leads this seat, and is not whom this turn works for") ||
 		!strings.Contains(read, "the customer is on the EU region") {
 		t.Fatalf("the run was not told the wake is another writer's information:\n%s", read)
 	}
-	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job,
-		Held: []string{takeOf(t, read)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 	if got, want := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")),
-		ReplyFor([]*events.Event{fact}); got != want || !got.Awaited() {
+		ReplyFor([]*events.Event{fact}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn whose run read the input owes %v, want its own %v", got, want)
 	}
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
@@ -476,4 +467,29 @@ func newTriageRigFor(t *testing.T, r *routerRig, runs ...llmtest.Run) *routerRig
 	r.e.notify.registry = notify.NewRegistry(chart, nil)
 	r.e.sessions = host
 	return r
+}
+
+// A LEAD'S NOTE OWES ONE ANSWER, AND A BURST OWING TWO IS FILED AS TWO NOTES.
+// The note is cut before the first wake owing another surface, which waits
+// for the next note rather than being folded into this one's obligation or
+// dropped from it; a burst owing nothing owes nothing.
+//
+// Mutation: let a note hold a second answer, or file it owing none, and this
+// goes red.
+func TestALeadsNoteOwesOneAnswerAndABurstOwingTwoIsTwoNotes(t *testing.T) {
+	t.Parallel()
+	burst := []steer.Wake{{Owes: "tool:slack"}, {Owes: ""}, {Owes: "tool:slack"}, {Owes: "tool:jira"}, {Owes: "tool:slack"}}
+	held := oneAnswer(burst)
+	if held != 3 {
+		t.Fatalf("the first note holds %d of the burst, want the 3 before the jira answer", held)
+	}
+	if got := burstOwes(burst[:held]); got != "tool:slack" {
+		t.Errorf("the first note owes %q, want tool:slack", got)
+	}
+	if rest := burst[held:]; oneAnswer(rest) != 1 || burstOwes(rest[:1]) != "tool:jira" {
+		t.Errorf("the next note holds %d owing %q, want the jira wake alone", oneAnswer(rest), burstOwes(rest[:1]))
+	}
+	if got := burstOwes([]steer.Wake{{Owes: ""}, {Owes: "none"}}); got != "" {
+		t.Errorf("a burst owing nothing files a note owing %q, want nothing", got)
+	}
 }

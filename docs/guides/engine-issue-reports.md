@@ -54,14 +54,14 @@ A report is a typed record. One in full:
 {
   "schema": 2,
   "class": "executor.context_exhausted_loop",
-  "fingerprint": "187af670f92bc0b42d0e3346d12f00862c7124faf1fb3a1367c7c495fbfcae3b",
+  "fingerprint": "5f4589b203b76f08d230db1f3e70e728fc4bf3afda9ba7596118a7906b697382",
   "component": "internal/sandbox",
   "site": "internal/sandbox.collectedRecord",
   "engine": {"version": "v0.1.1-0.20261106203610-4fa80e3baf3d", "commit": "4fa80e3baf3d1586ff633771c1961385363c30d8", "go": "go1.27.2", "os": "darwin", "arch": "arm64"},
   "harness": {"name": "claude-code", "version": "2.1.310"},
   "topology": {"nodes": "1", "stream": "embedded", "coordination": "local", "sandbox": "direct"},
   "occurrence": {"count": 3, "first_seen": "2026-11-06T07:00:00Z", "last_seen": "2026-11-06T09:00:00Z"},
-  "facts": {"context_window_tokens": 1000000, "first_request": "box", "session_continued": true, "session_size_bucket": "512KiB-1MiB"}
+  "facts": {"context_window_tokens": 1000000, "session_continued": true, "session_size_bucket": "512KiB-1MiB"}
 }
 ```
 
@@ -103,7 +103,7 @@ No filter is relied on: a report's type has no field that could hold such text. 
 
 | Class | When it is a defect rather than noise |
 |---|---|
-| `executor.context_exhausted_loop` | One seat's executor runs in one conversation failed 3 times in a row within 6 hours because the session no longer fits the model's context. With `session_continued` false the brief or the window is the likelier cause; with it true, a session that ran out was continued anyway. `first_request` is how the engine judges a continued session of the run's coding CLI: by the `window` it pins the run to (Codex) or at the point the CLI states in its `box` (every other). Each pair of the two is its own issue. Other seats in the thread neither add nor reset. `context_window_tokens` is the window the coding CLI reported holding the run to, absent where it reported none or one past 16,777,216 |
+| `executor.context_exhausted_loop` | One seat's executor runs in one conversation failed 3 times in a row within 6 hours because the session no longer fits the model's context. With `session_continued` false the brief or the window is the likelier cause; with it true, a session that ran out was continued anyway. Each of the two is its own issue. Other seats in the thread neither add nor reset. `context_window_tokens` is the window the coding CLI reported holding the run to, absent where it reported none or one past 16,777,216 |
 | `executor.run_stranded` | An executor's run ended with no turn able to resume it, for an engine-invariant reason: its record held no parked state; its turn suspended with no conversation recorded; every attempt to resume a finished job failed for half an hour on an error the engine could not attribute elsewhere; or its parked turn was saved in a format an upgrade retired (`state_retired`). Each reason is its own issue. Other lost runs are the environment's or a person's act; a panic has its own class |
 | `turn.failure_loop` | One seat's turns failed 5 times in a row within an hour at the same function, with an error the engine could not attribute to a provider, credential, budget, box or environment, and that was no panic (reported as `engine.panicked`, never counted here); or a message on a seat's inbox used up its whole delivery budget on such failures, reported at once with `message_lost` set. Each function is its own issue. The function is the one the failure left the engine's code through, as recorded while the error passes; where none recorded it, the report names the class's own site |
 | `queue.dead_lettered` | A message on a seat's inbox used up its whole delivery budget on hand-backs (deliveries returned to the queue rather than run), while no node was draining and every node ran one build. `defer_cause` says why the last was handed back (`seat_moved`, `shedding`, `pause_unread`, `executor_holds`, `hold_refused`, `parked`, `answer_owed` or `draining`); each cause is its own issue |

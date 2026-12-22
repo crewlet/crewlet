@@ -202,7 +202,7 @@ func WeekMetrics(ev Evidence, flow *WeekFlow) ([]Metric, []string) {
 	}
 	values["budget_stops"] = int64(len(ev.Stops))
 	for _, r := range ev.Runs {
-		if r.Kind == types.ExecutorErrorMaxTurns {
+		if EndedOnCap(r.Kind) {
 			values["round_caps"]++
 		}
 	}

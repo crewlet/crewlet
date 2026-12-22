@@ -100,7 +100,7 @@ func TestAStatedPlaceIsRestoredAndTakenThere(t *testing.T) {
 	if err := os.Chmod(filepath.Join(paths.Home, "notes/s.md"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestAStatedPlaceALaunchMayNotUseIsRefused(t *testing.T) {
 			case rec.AlsoRefused[claudeAutoMemoryStored] != alsoRefused{Place: c.place, Why: c.why}:
 				t.Errorf("the record names %v, want %q refused as %q", rec.AlsoRefused, c.place, c.why)
 			}
-			take, err := r.TakeMemory(t.Context(), box, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -277,7 +277,7 @@ func TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut(t *testing.T) {
 	case readBoxFile(paths.Home, ".claude/agent-memory/r/MEMORY.md") != "r\n":
 		t.Errorf("the rest of the seat's memory was not restored")
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing(t *testing.T) {
 	if err := os.Rename(filepath.Join(paths.Home, "elsewhere/in.md"), filepath.Join(paths.Home, "moved/in.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,15 +411,17 @@ func TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing(t *testing.T) {
 // BOX MAY RUN (coreutils', busybox's): a file changed before the launch
 // record's second is not the run's, one changed since is, at any depth, as is
 // one in that second (the record itself); with no record none is; and a box
-// with no stat says so rather than answer none.
+// with no stat says so rather than answer none. The read of what changed after
+// the record names nothing of the record's own second, and a directory a file
+// went from.
 //
-// Mutations, each red: compare strictly; read the modification time; answer
-// none without stat.
+// Mutations, each red: compare strictly, or never; read the modification time;
+// answer none without stat; name no directory.
 func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 	t.Parallel()
-	run := func(t *testing.T, path, record, dir string) string {
+	run := func(t *testing.T, path, command string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "sh", "-c", firstTakeCommand(record, dir))
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", command)
 		cmd.Env = append(os.Environ(), "PATH="+path)
 		out, err := cmd.Output()
 		if err != nil {
@@ -456,26 +458,35 @@ func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := bin + ":" + os.Getenv("PATH")
-			if got, want := run(t, path, at("record"), dir), "./deep/same.md ./moved.md ./record"; got != want {
+			if got, want := run(t, path, firstTakeCommand(at("record"), dir)), "./deep/same.md ./moved.md ./record"; got != want {
 				t.Errorf("the run's files read as %q, want %q", got, want)
 			}
-			if got := run(t, path, at("none"), dir); got != "" {
+			if got := run(t, path, firstTakeCommand(at("none"), dir)); got != "" {
 				t.Errorf("with no record the run's files read as %q, want none", got)
+			}
+			recorded := fileCtime(t, at("record"))
+			tied := t.TempDir()
+			put(t, tied, "deep/same.md", "s\n")
+			put(t, tied, "record", "{}")
+			if fileCtime(t, filepath.Join(tied, "deep/same.md")) == fileCtime(t, filepath.Join(tied, "record")) {
+				if got := run(t, path, changedAfterCommand(filepath.Join(tied, "record"), tied)); got != "" {
+					t.Errorf("in the record's own second %q reads as changed after it, want none", got)
+				}
+			}
+			pastSecond(t, t.TempDir(), max(recorded, fileCtime(t, dir)))
+			if err := os.Remove(at("deep/same.md")); err != nil {
+				t.Fatal(err)
+			}
+			if got := run(t, path, changedAfterCommand(at("record"), dir)); got != "./deep" {
+				t.Errorf("after a removal %q reads as changed after the record, want its directory", got)
 			}
 		})
 	}
 	t.Run("no stat", func(t *testing.T) {
 		t.Parallel()
-		bin := t.TempDir()
-		for _, p := range []string{"sh", "find"} {
-			if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p),
-				filepath.Join(bin, p)); err != nil {
-				t.Fatal(err)
-			}
-		}
 		dir := t.TempDir()
 		put(t, dir, "record", "{}")
-		if got := run(t, bin, filepath.Join(dir, "record"), dir); got != firstTakeUntimed {
+		if got := run(t, os.Getenv("PATH"), withoutStat+firstTakeCommand(filepath.Join(dir, "record"), dir)); got != firstTakeUntimed {
 			t.Errorf("a box with no stat answered %q, want %q", got, firstTakeUntimed)
 		}
 	})
@@ -508,7 +519,7 @@ func TestAFirstTakeChecksThePlaceInTheBox(t *testing.T) {
 			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
 			c.plant(t, home)
 			saidAt(t, box, filepath.Join(home, c.place)+"/")
-			take, err := r.TakeMemory(t.Context(), box, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,7 +546,7 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 	for i := range n {
 		put(t, home, fmt.Sprintf("moved/%s-%d.md", name, i), "x\n")
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}
@@ -553,9 +564,9 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 // stat will not time as no record.
 func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ name, stat string }{
-		{"no stat", ""},
-		{"a stat with no -c", "echo 'stat: unknown option -- c' >&2; exit 1"},
+	for _, c := range []struct{ name, prelude string }{
+		{"no stat", withoutStat},
+		{"a stat with no -c", "stat() { echo 'stat: unknown option -- c' >&2; return 1; }\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -564,19 +575,7 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
 			saidAt(t, box, home+"/moved/")
 			put(t, home, "moved/n.md", "new\n")
-			bin := t.TempDir()
-			sh := prereqtest.OnPath(t, "sh", "every box runs it", "install sh")
-			for _, p := range []string{"sh", "find"} {
-				if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p), filepath.Join(bin, p)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if c.stat != "" {
-				if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!"+sh+"\n"+c.stat+"\n"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, path: bin}, nil)
+			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, prelude: c.prelude}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -588,15 +587,21 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 	}
 }
 
-// noStat is a box whose first-take command runs with only path on its PATH.
+// withoutStat is a prelude under which a [statusCommand] finds no stat: a
+// FUNCTION, which a shell runs ahead of its applets, since a busybox that
+// prefers its own finds its stat whatever PATH holds. That lookup is the
+// command's only use of `command`; any other fails the test.
+const withoutStat = `command() { [ "$*" = '-v stat' ] || echo "unexpected: command $*"; return 1; }` + "\n"
+
+// noStat is a box whose first-take command runs behind prelude.
 type noStat struct {
 	sandbox.Sandbox
-	path string
+	prelude string
 }
 
 func (b noStat) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	if strings.HasPrefix(cmd, "command -v stat") {
-		cmd = "PATH=" + b.path + "; " + cmd
+		cmd = b.prelude + cmd
 	}
 	return b.Sandbox.Exec(ctx, cmd, opts)
 }
@@ -640,7 +645,7 @@ func TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace(t *testing.T) {
 			if readBoxFile(dir, "a.md") != "a\n" {
 				t.Errorf("the launch did not restore the seat's memory")
 			}
-			if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+			if _, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil {
 				t.Errorf("the take failed: %v", err)
 			}
 			if got := readBoxFile("/", c.at(paths)); c.said && got != "~/notes/" {
@@ -663,7 +668,7 @@ func TestATakeKeepsOnlyItsOwnHarnesssPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	saidAt(t, box, "~/elsewhere/")
-	if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+	if _, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range []string{CodexName, ClaudeCodeName} {
@@ -767,7 +772,7 @@ func TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	saidAt(t, box, "~/.claude/keep/")
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -880,9 +885,11 @@ func TestAKeptPlaceTheBoxCannotReachIsNotNoneKept(t *testing.T) {
 // A FIRST TAKE COMPARES TIMES OF ANY DIGITS UNDER EVERY SHELL A BOX MAY RUN:
 // a status change past 2³¹ seconds (2038-01-19) is no earlier than one before
 // it, as a shell of 32-bit integers (mksh) would otherwise wrap it; one of more
-// digits is later, of fewer earlier, and an equal one is the run's.
+// digits is later, of fewer earlier, and an equal one is the run's, but not a
+// change after it.
 //
-// Mutation: compare the two as numbers, and mksh reads 2³¹ as before 2³¹ - 1.
+// Mutations, each red: compare the two as numbers, and mksh reads 2³¹ as before
+// 2³¹ - 1; print an equal one whatever the second argument.
 func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -894,26 +901,52 @@ func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 	for name, at := range times {
 		put(t, dir, name, at)
 	}
-	const want = "./longer ./past ./same"
+	want := map[string]string{"1": "./longer ./past ./same", "0": "./longer ./past"}
 	for _, shell := range []string{"sh", "dash", "bash", "mksh", "busybox"} {
 		argv := []string{prereqtest.OnPath(t, shell, "a box's image may run its scripts under it", "install "+shell+", as ci.yml does")}
 		if shell == "busybox" {
 			argv = append(argv, "sh")
 		}
-		args := append(argv, "-c", standIn+firstTakeEach, "_", "2147483647")
-		for _, name := range slices.Sorted(maps.Keys(times)) {
-			args = append(args, "./"+name)
+		for same, names := range want {
+			args := append(slices.Clone(argv), "-c", standIn+firstTakeEach, "_", "2147483647", same)
+			for _, name := range slices.Sorted(maps.Keys(times)) {
+				args = append(args, "./"+name)
+			}
+			cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+			cmd.Dir = dir
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%s: %v", shell, err)
+			}
+			got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+			slices.Sort(got)
+			if strings.Join(got, " ") != names {
+				t.Errorf("%s, an equal time as %s, took %q, want %q", shell, same, got, names)
+			}
 		}
-		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
-		cmd.Dir = dir
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%s: %v", shell, err)
+	}
+}
+
+// A STATED PLACE BESIDE A KEYED SCOPE CARRIES WHAT ITS ROW DECLARES THERE, a
+// store and the harness's state as well as its notes; one it does not declare,
+// or an executable, is restored and taken at the launch's own place alone.
+//
+// Mutations, each red: carry markdown alone; carry every file; carry an
+// executable.
+func TestAStatedPlaceCarriesWhatAKeyedScopesRowDeclares(t *testing.T) {
+	t.Parallel()
+	row := memoryStore{Root: func(p Paths) string { return p.Home }, Stores: []string{"projects/*/state.sqlite"},
+		Unloaded: []string{"projects/*/state.sqlite", "projects/*/meta.json"}}
+	keyed := memoryScope{Dir: "projects", Kind: executorkeep.FileMemory,
+		Key: func(memoryFacts) (string, bool) { return "here", true }}
+	paths := Paths{Home: "/home/user"}
+	for name, want := range map[string]bool{"state.sqlite": true, "meta.json": true, "memory/a.md": true,
+		"other.sqlite": false, "run.sh": false} {
+		if got := row.alsoCarries(paths, keyed, "projects/there", keyed.stored()+"/"+name, false, homeLoads{}); got != want {
+			t.Errorf("%s is carried at the stated place: %v, want %v", name, got, want)
 		}
-		got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-		slices.Sort(got)
-		if strings.Join(got, " ") != want {
-			t.Errorf("%s took %q, want %q", shell, got, want)
-		}
+	}
+	if row.alsoCarries(paths, keyed, "projects/there", keyed.stored()+"/state.sqlite", true, homeLoads{}) {
+		t.Error("an executable is carried at the stated place")
 	}
 }

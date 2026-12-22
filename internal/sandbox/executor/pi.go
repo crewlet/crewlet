@@ -664,10 +664,9 @@ const piChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a Pi session, each value the one that
 // never under-counts its next request, since pi compacts at a share of a model
-// window it reads from its own catalogue, which this build does not:
-//   - in its box (its profile's first_request), with no point its box can say
-//     ([Runner.ReadBoxPoint] marks it unread): the relaunch hands the
-//     summarized telling;
+// window it reads from its own catalogue, which this build does not. Its box
+// says no point ([Runner.ReadBoxPoint] marks it unread), so the relaunch hands
+// the summarized telling.
 //   - CallKeyingNone: no reading of the session thins a telling;
 //   - [piChargeBytes].
 func (Pi) sessionTraits() sandbox.SessionTraits {

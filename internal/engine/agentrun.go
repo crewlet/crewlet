@@ -644,14 +644,14 @@ func droppedVerdict(s *runner.SessionContinuation, loss executorkeep.Loss, why s
 // where none was picked), and the floor ([launchFloor]) it is held to: the
 // largest of the briefs it may hand, capped at the room the windows leave
 // ([windowRoom], [launchFloor.fresh]). A session survives only on the harness
-// that wrote it ([runner.SessionBasis.Harness]) and only if a budget window can
-// carry its floor ([launchFloor.fits]) and the window its run is pinned to, if
-// any, its first request ([launchFloor.carriedBy]); else it is dropped, never
-// waited for. Each has its own floor, since the box takes the first where it can
-// (continueSession): one drops alone, the other stays, at the larger floor of
-// those offered ([agentLauncher.droppedAlone], [keptFloor]).
-// A try refused below its floor waits one turnover at most
-// ([agentLauncher.refusedIn], [launchFloor.after], [launchFloor.stillShort]).
+// that wrote it ([runner.SessionBasis.Harness]) and where a budget window can
+// carry its floor ([launchFloor.fits]), else it is dropped, never waited for.
+// NEVER FOR ITS MODEL'S WINDOW: its harness compacts what does not fit, or ends
+// the run, which is started over once ([sessionRefused]). Each has its own
+// floor, since the box takes the first where it can (continueSession): one drops
+// alone, the other stays, at the larger floor of those offered
+// ([agentLauncher.droppedAlone], [keptFloor]). A try refused below its floor
+// waits one turnover at most ([launchFloor.after], [launchFloor.stillShort]).
 func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunRequest,
 	member *harness.Provider, inBox bool) (runner.AgentRunRequest, launchFloor) {
 
@@ -715,7 +715,7 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		}
 	}
 	carried := func(f launchFloor) string {
-		if why := uncarried(member, room, f); why != "" {
+		if why := f.fits(room); why != "" {
 			return why
 		}
 		return stillShort(f)
@@ -933,25 +933,6 @@ func continuedContext(next sandbox.NextRequest, last int64) int64 {
 		return next.Tokens
 	}
 	return last
-}
-
-// uncarried is why no launch on member can carry f, "" where one can: one
-// request under the window its run is pinned to, where the engine pins one
-// ([executor.Window], [launchFloor.carriedBy]), and room, the most room a window
-// of the seat's budget can leave the launch as it turns over
-// ([launchFloor.fits]), none to judge where nothing is capped. A harness that
-// keeps its model's own window is never judged by one here: it compacts a
-// session its model cannot hold, and a run it ends on its context instead is
-// started once more, in a session of its own ([sessionRefused]).
-func uncarried(member *harness.Provider, room windowRoom, f launchFloor) string {
-	if member != nil {
-		if w, ok := executor.Window(member.Harness(), member.ModelArgument()); ok {
-			if why := f.carriedBy(w); why != "" {
-				return why
-			}
-		}
-	}
-	return f.fits(room)
 }
 
 // turnCharged is what t's turn has charged in each window of w, by period, read
@@ -1203,7 +1184,7 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 	out := &sandbox.Continuation{SessionID: c.SessionID, Brief: c.Brief, Told: c.Told, Fresh: c.Fresh}
 	if c.Summarized != "" {
 		out.Summarized, out.SummarizedTold = c.Summarized, c.SummarizedTold
-		out.Count, out.CountProvider = c.Count, c.CountProvider
+		out.Count, out.CountAnchor = c.Count, c.CountAnchor
 	}
 	switch {
 	case c.SignInReplaced:

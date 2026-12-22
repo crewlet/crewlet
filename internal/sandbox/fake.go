@@ -1041,8 +1041,9 @@ type FakeRunner struct {
 	Thread ThreadTraits
 
 	// Memory, when set, is the harness memory a read takes of a job's box
-	// ([FakeRunner.TakeMemory]); unset, a take finds nothing.
-	Memory func(ctx context.Context, box Sandbox) MemoryTake
+	// ([FakeRunner.TakeMemory]), keeping its stores in room; unset, a take
+	// finds nothing.
+	Memory func(ctx context.Context, box Sandbox, room MemoryRoom) MemoryTake
 
 	// Fresh is what [FakeRunner.StartsFresh] answers: the harness this fake
 	// stands in for continues no earlier session. Set it before the first
@@ -1233,7 +1234,7 @@ type FakeRunner struct {
 	packedIn map[string]string
 	released []string
 	packs    int
-	// Point, when set, is what a read of a box's OpenCode point answers
+	// Point, when set, is what a read of a box's point answers
 	// ([FakeRunner.ReadBoxPoint]); unset, every read is an error, a box
 	// that could not be asked. Set it before the launch that reads.
 	Point func(PointAsk) (BoxPoint, error)
@@ -1478,11 +1479,11 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 
 // TakeMemory is [FakeRunner.Memory]'s take of box, or nothing where it is
 // unset ([MemoryTaker]).
-func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string) (MemoryTake, error) {
+func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, room MemoryRoom) (MemoryTake, error) {
 	if r.Memory == nil {
 		return MemoryTake{}, nil
 	}
-	return r.Memory(ctx, box), nil
+	return r.Memory(ctx, box, room), nil
 }
 
 // Poll reports the job ended once [FakeRunner.Finish] has been called — or,
@@ -1889,9 +1890,9 @@ type FakeSession struct {
 	// ([TakenSession.Next]), zero for none.
 	NextRequest NextRequest
 
-	// CountProvider is the provider the take names beside its count
-	// ([TakenSession.CountProvider]), "" for none.
-	CountProvider string
+	// CountAnchor is the anchor the take names beside its count
+	// ([TakenSession.CountAnchor]), "" for none.
+	CountAnchor string
 
 	// RunLines is the run start's line count the take found whole
 	// ([TakenSession.RunLines]), 0 for none, answered once the take was
@@ -2045,8 +2046,8 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 		Context:    func() int64 { return session.ContextTokens },
 		Next:       func() NextRequest { return session.NextRequest },
 		Count:      count,
-		CountProvider: func() string {
-			return session.CountProvider
+		CountAnchor: func() string {
+			return session.CountAnchor
 		},
 		RunLines: func() int64 {
 			if !body.ended.Load() {
@@ -2445,7 +2446,7 @@ func (r *FakeRunner) ReadBoxPoint(_ context.Context, _ Sandbox, ask PointAsk) (B
 	return point(ask)
 }
 
-// PointAsks is every ask a read of a box's OpenCode point was handed, in
+// PointAsks is every ask a read of a box's point was handed, in
 // order.
 func (r *FakeRunner) PointAsks() []PointAsk {
 	r.mu.Lock()

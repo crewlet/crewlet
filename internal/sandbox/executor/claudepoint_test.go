@@ -127,7 +127,7 @@ func TestAClaudeCodePointIsTheBoxsOwnWord(t *testing.T) {
 			if !strings.Contains(point.Why, tc.why) || strings.Contains(point.Why, secret) {
 				t.Errorf("the mark says %q, want it to say %q and quote nothing of the settings", point.Why, tc.why)
 			}
-			if tc.mark == "" && (point.BoxBytes != executor.ClaudeBoxBytes || point.Charge != 2 || point.Anchored) {
+			if tc.mark == "" && (point.BoxBytes != executor.ClaudeBoxBytes || point.Charge != 2 || point.Anchor != "") {
 				t.Errorf("the point reads %+v, want %d bytes beside the brief at two a token, unanchored", point,
 					executor.ClaudeBoxBytes)
 			}

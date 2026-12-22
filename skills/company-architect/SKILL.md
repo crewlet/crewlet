@@ -237,8 +237,9 @@ live-editable, so the first version does not need to be the last.
    on `llm: fleet:<key>`), which spreads the seats across them. A seat on a
    fleet with no members waits until one joins, so list the members before
    pointing seats at it. A cheap, fast entry
-   for `llm_triage` is worth suggesting once the company grows: every triage
-   pays a harness launch under a fixed deadline. See
+   for `llm_triage` is worth suggesting once the company grows: every triage,
+   and every decision of a seat set to `sandbox.concurrency: auto`, pays a
+   harness launch under a fixed deadline. See
    [LLM Backends](https://docs.crewlet.com/engine/latest/concepts/llm-backends/).
 
    Ask whether they want a cost ceiling, and on which window:
@@ -485,7 +486,9 @@ from `providers.sandbox`, which the company must configure once it has an
 agent seat and a model; reading and reviewing code on a code host is MCP.
 `role.sandbox` adds what one seat's box reads: `setup` steps, `env` (its
 code-host token), `optional_keys`, `mcp`, `pause_ttl_seconds`,
-`max_turns`, `hold_check_seconds`, `max_concurrent_runs` and `browser`. See
+`max_turns`, `hold_check_seconds`, `max_concurrent_runs`, `concurrency` (`auto`
+has the seat decide, while it works, whether to take new work on or finish
+first) and `browser`. See
 [Code sandbox](https://docs.crewlet.com/engine/latest/concepts/code-sandbox/).
 Where the company hosts its code on Gitlet, the engine's own git host (`code.backend: gitlet`),
 a seat's executors clone and push the company's repositories themselves:

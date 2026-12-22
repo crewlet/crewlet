@@ -90,17 +90,18 @@ func serveCodexStandIn(socket, record string) int {
 	return 0
 }
 
-// answerCodexStandIn answers one client: the threads record/threads holds
-// ([standInThreads]), each listed and read; initialize; thread/resume, recorded
-// to record/resumes, refused in record/resume-refused's words; thread/turns/list
-// with a turn in flight, then as many token-usage updates as record/steps says
-// (each a model response); turn/steer, recorded to record/steers; turn/interrupt,
-// recorded to record/interrupted. Where record/server-dies exists, the first
-// thread/backgroundTerminals/list ends the server, as a crash would. Where
-// record/idle exists no turn is in flight, where record/final does the turn ended
-// before the interrupt reached it: either way it is refused as Codex refuses one
-// of no turn, and recorded to record/interrupt-refused. A thread's commands left
-// running are record/shells-<id>'s `<item> <command>` lines.
+// answerCodexStandIn answers one client, each method called recorded to
+// record/methods: the threads record/threads holds ([standInThreads]), each listed
+// and read; initialize; account/login/start ([standInSignIn]); thread/resume,
+// recorded to record/resumes, refused in record/resume-refused's words;
+// thread/turns/list with a turn in flight, then as many token-usage updates as
+// record/steps says (each a model response); turn/steer, recorded to record/steers;
+// turn/interrupt, recorded to record/interrupted. Where record/server-dies exists,
+// the first thread/backgroundTerminals/list ends the server, as a crash would.
+// Where record/idle exists no turn is in flight, where record/final does the turn
+// ended before the interrupt reached it: either way it is refused as Codex refuses
+// one of no turn, to record/interrupt-refused. A thread's commands left running are
+// record/shells-<id>'s `<item> <command>` lines.
 func answerCodexStandIn(ws *websocket.Conn, record string) {
 	dec := json.NewDecoder(ws)
 	thread := ""
@@ -119,6 +120,7 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 		if len(call.ID) == 0 {
 			continue
 		}
+		standInNote(record, "methods", []byte(call.Method))
 		var result any = map[string]any{}
 		var refusal map[string]any
 		turns := []map[string]string{{"id": codexStandInTurn, "status": "inProgress"}}
@@ -143,9 +145,12 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			result = map[string]any{"data": turns}
 		case "config/read":
 			servers, file := standInServers()
-			result = map[string]any{"config": map[string]any{"mcp_servers": servers},
+			result = map[string]any{"config": map[string]any{"mcp_servers": servers,
+				"cli_auth_credentials_store": standInStore(record)},
 				"layers": []any{map[string]any{"name": map[string]string{"type": "user", "file": file},
 					"config": map[string]any{"mcp_servers": servers}}}}
+		case "account/login/start":
+			result, refusal = standInSignIn(record, call.Params)
 		case "mcpServerStatus/list":
 			result = map[string]any{"data": standInStatuses(record), "nextCursor": nil}
 		case "thread/loaded/list":
@@ -221,6 +226,38 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			}
 		}
 	}
+}
+
+// standInStore is the credential store the stand-in app-server keeps its
+// sign-in in: record/store's, as a machine's managed configuration sets one over
+// the command line, else the one its own command line names, else Codex's
+// default, a file.
+func standInStore(record string) string {
+	if raw, err := os.ReadFile(filepath.Join(record, "store")); err == nil { //nolint:gosec // the case's own file
+		return string(raw)
+	}
+	argv, _ := os.ReadFile(filepath.Join(record, "server-argv")) //nolint:gosec // the case's own file
+	for line := range strings.Lines(string(argv)) {
+		if store, ok := strings.CutPrefix(strings.TrimSpace(line), "cli_auth_credentials_store="); ok {
+			return strings.Trim(store, `"`)
+		}
+	}
+	return "file"
+}
+
+// standInSignIn answers account/login/start, recorded to record/logins, in
+// record/login-refused's words where it holds any; and, as Codex does (measured
+// on 0.171.0 and 0.179.0), writes the key over CODEX_HOME's auth.json wherever
+// its store is not its own memory.
+func standInSignIn(record string, params json.RawMessage) (any, map[string]any) {
+	standInNote(record, "logins", params)
+	if why, err := os.ReadFile(filepath.Join(record, "login-refused")); err == nil { //nolint:gosec // the case's own file
+		return nil, map[string]any{"code": -32600, "message": string(why)}
+	}
+	if standInStore(record) != "ephemeral" {
+		_ = os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json"), params, 0o600) //nolint:gosec // the box's own file
+	}
+	return map[string]string{"type": "apiKey"}, nil
 }
 
 // standInThreads is the threads the stand-in app-server holds, by id, each
@@ -305,9 +342,9 @@ const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 // record/execs and its environment to record/env-every, the first records argv,
 // stdin and environment, clones ([codexStandInClone]), answers `done` on its
 // thread (or [codexStandInThread]), appends one turn's rollout (300 in, 200
-// cached, 40 out, a 258400 window, two plan windows) and record/spawn's
-// `thread|line` lines (SESSION the run's, `thread!|line` torn), waiting for
-// record/wait-steer's steer or record/final's refused interrupt; record/block
+// cached, 40 out, a 258400 window, two plan windows; else record/turn-lines) and
+// record/spawn's `thread|line` lines (SESSION the run's, `thread!|line` torn), waits
+// for record/wait-steer's steer or record/final's refused interrupt; record/block
 // works until interrupted (exit 1, turn_aborted), its server stops or SIGTERM,
 // once (record/order), or stand-one's second. Later: [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
@@ -357,7 +394,7 @@ exec)
     if [ -e "$rec/again" ]; then printf '%%s %%s\n' "$(cat "$rec/again")" "$6" >> "$rec/threads"; : > "$rec/active-$(cat "$rec/again")"; rm "$rec/again"; fi
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
   printf '%%s\n' "$@" > "$rec/exec-argv"; pwd > "$rec/exec-cwd"; env > "$rec/env"; mv "$rec/stdin.in" "$rec/stdin"
-  cp "$rec/resumes" "$rec/resumed-before-exec" 2> /dev/null || :
+  cp "$rec/resumes" "$rec/resumed-before-exec" 2> /dev/null || :; cp "$rec/methods" "$rec/methods-before-exec" 2> /dev/null || :
   [ ! -e "$rec/block-follow" ] || mkdir -p -- "$(cat "$rec/block-follow")"
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
@@ -371,7 +408,7 @@ exec)
   { cat <<'EOF'
 %[7]s
 EOF
-  } | { if [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
+  } | { if [ -e "$rec/turn-lines" ]; then cat "$rec/turn-lines"; elif [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done

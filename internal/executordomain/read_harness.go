@@ -39,9 +39,9 @@ const (
 	// harnessColumns are a file row's columns, its content included, and
 	// harnessBareColumns the same with the content left out, its presence
 	// alone told.
-	harnessColumns = `path, kind, format, digest, size, executable, unloaded, kept_bytes, content IS NOT NULL, content, object,
+	harnessColumns = `path, kind, format, digest, size, executable, unloaded, binary, kept_bytes, content IS NOT NULL, content, object,
 		object_hash, object_size, content_key, written_by, written_at`
-	harnessBareColumns = `path, kind, format, digest, size, executable, unloaded, kept_bytes, content IS NOT NULL, '', object,
+	harnessBareColumns = `path, kind, format, digest, size, executable, unloaded, binary, kept_bytes, content IS NOT NULL, '', object,
 		object_hash, object_size, content_key, written_by, written_at`
 
 	// harnessSetStatement is one harness's files of a seat, in path order;
@@ -105,6 +105,11 @@ type HarnessFile struct {
 	// file the harness loads ([executorkeep.LeftEvicted]).
 	Unloaded bool
 
+	// Binary is whether it is a store its harness's row declares, kept whole
+	// in its object, never inline, and never handed to a model as text
+	// ([executorkeep.FileChange]'s Binary).
+	Binary bool
+
 	// Inline says the row holds the content, which Content then is, unless
 	// the read left contents out. Otherwise Object names the sealed object
 	// holding it under ContentKey ([SessionStore.OpenHarnessFile]).
@@ -148,11 +153,26 @@ type HarnessSet struct {
 	LeftOut *HarnessLeftOut
 }
 
-// Bytes is what the set keeps, as its bound counts it.
+// Bytes is what the set keeps of text, as its bound counts it
+// ([executorkeep.HarnessSetMaxBytes]); its stores are [HarnessSet.StoreBytes].
 func (s HarnessSet) Bytes() int64 {
 	var n int64
 	for _, f := range s.Files {
-		n += f.KeptBytes
+		if !f.Binary {
+			n += f.KeptBytes
+		}
+	}
+	return n
+}
+
+// StoreBytes is what the set's stores hold together, as their bound counts
+// them ([executorkeep.HarnessStoresMaxBytes]).
+func (s HarnessSet) StoreBytes() int64 {
+	var n int64
+	for _, f := range s.Files {
+		if f.Binary {
+			n += f.Size
+		}
 	}
 	return n
 }
@@ -352,7 +372,7 @@ func scanHarnessFile(row rowScanner, handle, harness string) (HarnessFile, error
 		objectSize, at  int64
 		inline          bool
 	)
-	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.Executable, &f.Unloaded, &f.KeptBytes, &inline,
+	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.Executable, &f.Unloaded, &f.Binary, &f.KeptBytes, &inline,
 		&content, &object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
 		return HarnessFile{}, err
 	}

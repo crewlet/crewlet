@@ -1163,6 +1163,12 @@ type PendingRun struct {
 	// resume refuses a row naming none rather than guessing; see [turn.Reply].
 	Reply string `json:"reply,omitempty"`
 
+	// ReplyAlso is every further answer the turn owes ([turn.Reply.AlsoStrings]),
+	// at most [MaxOwedAnswers] with Reply's head: a key of its own, so a build
+	// that reads Reply as one answer carries it unread ([PendingRun.Extra])
+	// rather than misreads it.
+	ReplyAlso []string `json:"reply_also,omitempty"`
+
 	// PartitionKey is the inbox PARTITION key the run was launched under: the batch
 	// its kick-off trigger arrived in.
 	//
@@ -1485,7 +1491,7 @@ type PendingRun struct {
 	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
 	// changed, or an apply no data node took. Nil where nothing was.
-	MemoryLeftOut *executorkeep.LeftOuts `json:"memory_left_out,omitempty"`
+	MemoryLeftOut *RunLeftOut `json:"memory_left_out,omitempty"`
 
 	// Repos are the run's grants on Gitlet: none at a fresh launch, one more with
 	// every `code_checkout` the job's box makes ([PendingStore.GrantRepo],
@@ -2889,6 +2895,17 @@ type PendingStore interface {
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
+	// HandBackWakes marks each wake ids names handed back by the job launch
+	// ([SealedWake.HandedBack]) and answers every item holding one: only while
+	// the record names that job, launching or running, its ending undecided,
+	// else [ErrWakeClosed]. All or nothing: a wake of an item not filed for
+	// that job or never served to it refuses the whole with [*WakeRefused].
+	// One already handed back is left as it is. No
+	// fence. The engine records the hand-back on its ledger FIRST, having read
+	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
+	// its writer's own turn, though a step read it.
+	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
+
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has
 	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
@@ -3598,7 +3615,7 @@ type PriorBox struct {
 	// under, where its harness is not launch-routed ([EntryContinues]).
 	Entry string
 	// Writer is the release that wrote that copy, as the job's record's count named it
-	// ([LaunchRecord.CountRelease]): what the box's OpenCode point is paired with where
+	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
 	Writer string
 	// Wakes are the wake items of the job that used the box that no step read, which
@@ -4075,19 +4092,19 @@ type LaunchRecord struct {
 	// each read as a copy that may compact.
 	ResumedCount *ResumedCount `json:"resumed_count,omitempty"`
 
-	// CountProvider is the provider of the reply an OpenCode ResumedCount is anchored on,
-	// as the same read found it: the count is OpenCode's estimate for the provider that
-	// answered, to which a continuation on another provider's model is not held. BESIDE
-	// THE COUNT, NEVER IN IT: ResumedCount is closed, so a later build's knowledge of a
-	// count rides a key of the record holding it, which an older build's write carries in
-	// Extra. Written and cleared where the count is ([LaunchRecord.counted]), NEVER
-	// CARRIED. "" for a Claude Code count (no anchoring reply) and an older build's
-	// record. Held to [ValidCountProvider].
-	CountProvider string `json:"count_provider,omitempty"`
+	// CountAnchor is what the reply ResumedCount rests on was made under, which a
+	// continuation must share to be held to the count ([BoxPoint.Anchor]), as the same read
+	// found it: an OpenCode reply's provider, or the compaction hash of a Codex turn's model.
+	// BESIDE THE COUNT, NEVER IN IT: ResumedCount is closed, so a later build's knowledge of
+	// a count rides a key of the record holding it, which an older build's write carries in
+	// Extra. Written and cleared where the count is ([LaunchRecord.counted]), NEVER CARRIED.
+	// "" for a harness whose count holds whatever continues it (Claude Code), and where none
+	// was read. Held to [ValidCountAnchor].
+	CountAnchor string `json:"count_anchor,omitempty"`
 
 	// CountRelease is the release of the harness whose thread ResumedCount read
 	// ([Result.HarnessVersion]): the writer of the copy the box holds, which a relaunch
-	// continuing it pairs the box's OpenCode point with ([PriorBox.Writer]). On the
+	// continuing it pairs the box's point with ([PriorBox.Writer]). On the
 	// record, not only a capture's stamp, since a company keeping no session takes none.
 	// Written and cleared where the count is ([LaunchRecord.counted]), NEVER CARRIED, held
 	// to [ValidRelease]. "" where no read named a release and on an older build's record:

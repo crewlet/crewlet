@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/runstep"
 )
 
@@ -16,7 +17,8 @@ import (
 // [PendingRun.Extra], and in each section a later build may add fields to in an
 // Extra of its own, under the same rule. The log ([BridgeLog]), the handed part
 // ([handedSet], [HandedSecrets]) and the leads ([leadsPart], [KeptLead]), each
-// written whole, carry their own. A section without one is extended with a key
+// written whole, carry their own, and [RunLeftOut] the whole section it was
+// read from. A section without one is extended with a key
 // at the record's top instead. See the package doc, "Keys a later build adds".
 
 // wireKeys is every wire key a struct type declares, read off its own json tags
@@ -461,5 +463,54 @@ func (s *KeptStep) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	*s = KeptStep{Step: step, Extra: extra}
+	return nil
+}
+
+// RunLeftOut is what a take of a run's harness memory left out, as the run's
+// row carries it. NO EXTRA OF ITS OWN: its files are executorkeep's, compared
+// by value, and the section is only ever replaced whole. So one read from the
+// row holding more than this build knows, at any depth, is written back as it
+// was read.
+type RunLeftOut struct {
+	left executorkeep.LeftOuts
+	wire json.RawMessage
+}
+
+// NewRunLeftOut is left as a run's row carries it.
+func NewRunLeftOut(left executorkeep.LeftOuts) *RunLeftOut { return &RunLeftOut{left: left} }
+
+// LeftOuts is what was left out, nil for a run whose take left nothing out.
+func (l *RunLeftOut) LeftOuts() *executorkeep.LeftOuts {
+	if l == nil {
+		return nil
+	}
+	left := l.left
+	return &left
+}
+
+// MarshalJSON writes the section, as it was read where it holds more than this
+// build knows.
+func (l RunLeftOut) MarshalJSON() ([]byte, error) {
+	if l.wire != nil {
+		return l.wire, nil
+	}
+	return json.Marshal(l.left)
+}
+
+// UnmarshalJSON reads the section, keeping it as it came where this build
+// would write it otherwise.
+func (l *RunLeftOut) UnmarshalJSON(raw []byte) error {
+	var read RunLeftOut
+	if err := json.Unmarshal(raw, &read.left); err != nil {
+		return err
+	}
+	own, err := json.Marshal(read.left)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(own, raw) {
+		read.wire = bytes.Clone(raw)
+	}
+	*l = read
 	return nil
 }

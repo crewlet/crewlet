@@ -77,10 +77,6 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "person", "credentials", "revoked_at"}},
 }
 
-// VersionedFields is the table, for the conformance suite and for an operator
-// surface that names why a record was held back.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // OpKind is what a record does.
 type OpKind string
 

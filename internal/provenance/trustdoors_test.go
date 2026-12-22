@@ -253,6 +253,12 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/prompts/triage.go:BuildWakeTriage": {vendor, []string{
 		"internal/agent/prompts.TestATriageReadsTheWakeAndTheTaskInTheirFences",
 	}},
+	// THE TASKS A WORKING SEAT'S RUNS WERE ASKED, as its intake reads them beside
+	// the new work (ADR-0169): each as its run's record keeps it, so by the
+	// triage's rule (ExecutorSession), read at the least trust.
+	"internal/agent/prompts/intake.go:intakeRun": {vendor, []string{
+		"internal/agent/prompts.TestAnIntakeReadsEveryWordSomebodyWroteInItsFence",
+	}},
 	// THE RUNS AROUND AN EXECUTOR'S RUN (ADR-0176): another run's task, as
 	// its record keeps what its turn was asked (ExecutorSession), read at the
 	// least trust; and how a run waited for ended, its reviewer's account as

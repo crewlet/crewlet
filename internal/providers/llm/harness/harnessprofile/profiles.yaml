@@ -17,7 +17,6 @@
 claude-code:
   executor:
     runner: true
-    first_request: box
     series: "2.1"
     refuses_root: "--permission-mode bypassPermissions"
     temp_env: CLAUDE_CODE_TMPDIR
@@ -678,7 +677,6 @@ claude-code:
 codex:
   executor:
     runner: true
-    first_request: window
     # The release the runner was measured on (the app-server's unix socket,
     # `turn/steer`, `exec --remote`): older is refused by the run's script and
     # `crewlet llm doctor`, newer runs with fresh sessions only. And the
@@ -1185,10 +1183,13 @@ codex:
   limit_windows:
     - {contains: "usage limit for ", window: model}
   # A refused key reports "unexpected status 401 Unauthorized"; a ChatGPT
-  # login that cannot be refreshed asks to "log out and sign in again".
+  # login that cannot be refreshed asks to "log out and sign in again"; a home
+  # that allows a ChatGPT login alone (forced_login_method) has a box's Codex
+  # refuse the key before the run starts (0.171.0 and 0.179.0).
   auth_markers:
     - sentinel: "401 Unauthorized"
     - sentinel: "Please log out and sign in again"
+    - sentinel: "API key login is disabled"
     - sentinel: "Not logged in"
     - sentinel: "run `codex login`"
   # AN EXECUTOR RUN'S PLAN LIMITS, which its runner composes from the
@@ -1222,7 +1223,6 @@ qwen-code:
   # agent's tool batches (qwenDenied).
   executor:
     runner: true
-    first_request: box
     floor: "0.28.4"
   binary: qwen
   written_for: "Qwen Code 0.28.x, measured on 0.28.4 (`qwen --version`)"
@@ -1563,7 +1563,6 @@ qwen-code:
 opencode:
   executor:
     runner: true
-    first_request: box
     floor: "2.3.2"
   binary: opencode
   # OPENCODE 2 ONLY — the `@opencode/cli` package. 1.x (npm's `opencode-ai`)
@@ -2031,7 +2030,6 @@ copilot:
   # below 1.0.129.
   executor:
     runner: true
-    first_request: box
     floor: "1.0.129"
   binary: copilot
   written_for: "GitHub Copilot CLI 1.0.129 (`copilot --version`)"
@@ -2401,7 +2399,6 @@ grok:
   # release is refused, a newer one runs sessions of its own only.
   executor:
     runner: true
-    first_request: box
     floor: "2.0.15"
   binary: grok
   # xAI'S OWN HARNESS (installed from x.ai/cli/unified, whose 2.0 runs Cursor's
@@ -2716,7 +2713,6 @@ muse-code:
   # container, as uid 0).
   executor:
     runner: true
-    first_request: box
     floor: "1.4.25"
   binary: muse
   # Meta's own family, and the field is an open set for exactly this case:
@@ -3115,7 +3111,6 @@ kimi-code:
   # release below 2.7.2.
   executor:
     runner: true
-    first_request: box
     floor: "2.7.2"
   binary: kimi
   # MOONSHOT'S OWN HARNESS, `@moonshot-ai/kimi-code` — NOT the unscoped `kimi-code`
@@ -3724,7 +3719,6 @@ kimi-code:
 hermes:
   executor:
     runner: true
-    first_request: box
     # The one release the runner was measured on (`chat --format stream-json`,
     # the gateway's session.steer, its plugin hooks and its session store):
     # older is refused by the run's script and `crewlet llm doctor`, newer runs
@@ -4185,7 +4179,6 @@ pi:
   # node:24-bookworm container).
   executor:
     runner: true
-    first_request: box
     floor: "1.6.0"
   binary: pi
   # `@earendil-works/pi-coding-agent`. The project moved from Mario Zechner's
@@ -4560,7 +4553,6 @@ pi:
 antigravity-cli:
   executor:
     runner: true
-    first_request: box
     floor: "1.5.30"
   binary: agy
   # Moving to another release measures again every builtin it declares: the

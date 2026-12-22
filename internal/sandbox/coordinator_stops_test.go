@@ -459,7 +459,15 @@ var coordinatorEntries = map[string][]entryDrive{
 	}},
 	"HoldForAside": {{
 		name: "a delivery that would wait aside on an inbox holding as many as it keeps",
-		call: func(t *testing.T, rig *coordRig) { rig.coordinator.HoldForAside(t.Context(), "swe") },
+		call: func(t *testing.T, rig *coordRig) {
+			rig.coordinator.HoldForAside(t.Context(), "swe", func() bool { return true })
+		},
+	}},
+	"HandBack": {{
+		// IT ENDS NOTHING: it hands mail back on the seat's inbox, and reads
+		// and writes no run's row.
+		name: "the engine handing back what the seat put off",
+		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBack(t.Context(), "swe", AnyRunKey) },
 	}},
 	"KeyBusy": {{
 		name: "whether a run still holds the key a delivery would wait aside under",
@@ -1617,6 +1625,13 @@ func (s *refusingStore) FileWake(ctx context.Context, turnID string, filing Wake
 		return RunNote{}, errRefusedCall
 	}
 	return s.inner.FileWake(ctx, turnID, filing)
+}
+
+func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error) {
+	if s.called("HandBackWakes") {
+		return nil, errRefusedCall
+	}
+	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
 func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {

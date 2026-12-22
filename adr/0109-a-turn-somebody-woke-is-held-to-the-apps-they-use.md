@@ -227,9 +227,9 @@ amendment.
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
 asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
 (a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
-handed as a wake item told as somebody else's information and never a request, claimed once a step reads
-it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
-writer's conversation. Any other writer's message is a turn of its own (the amendment below).
+handed as a wake item told as somebody else's information that may also be a request, claimed once a
+step reads it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers
+it in that writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
 ## Amendment: another writer's request is a turn of its own
 
@@ -518,10 +518,7 @@ rule's one exception, above); and its close of a landed change's work item is wr
 decided within the apps they use, composed again on the closing node, so a requester who has left
 the organisation, or who does not use Worklet, has the close settled `not_closed`, naming them. A
 person's push, a repository's import and a pull mirror's sync carry nobody
-either, since a person writes for nobody but themselves and the other two wake nobody, and a row
-applied before the carrier's build holds nobody, as a record below its version carries nobody (the
-legacy edge below), so the facts of a revision pushed then, and the landing of a push made then,
-wake their seats for the pusher's seat, and an entry queued then is closed for its enqueuer alone.
+either, since a person writes for nobody but themselves and the other two wake nobody.
 The three reads that keyed
 on the writer alone take whom a write was made for too (the amendment "a later read takes whom a
 write was made for" below). ADR-0120's seen-through mark is not one of them: it stays keyed on the
@@ -553,8 +550,8 @@ Three reads that named only a write's writer now take whom it was made for (crew
   run works for. A reply written for nobody else qualifies; any other must name the run's principal,
   read as the ceiling reads it before it asks the directory.
 
-**Legacy and the nil edge.** A record below the carrier's version, and every write made for nobody
-else, carries nobody, and each read takes it as its writer's, as before: the pickup reads the
+**The nil edge.** A write made for nobody else carries nobody, and each read takes it as its
+writer's, as before: the pickup reads the
 writer, a waiting message written for nobody is worked through only by a turn for nobody, and a
 reply carrying nobody answers. The nil edge is sound because a record skips its carrier only where
 its decide proves that no agent but the writer may start a turn, and a wake held back delivers

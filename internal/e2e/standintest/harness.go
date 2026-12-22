@@ -711,8 +711,8 @@ func codingWork(ctx context.Context, endpoint string, args codingArgs, hooks cod
 }
 
 // pushThroughCheckout is a [ModePush] run acting on a checkout's answer
-// as an agent does: the commands it gives, run in the run's working
-// directory, then one commit in the clone they made and a push of the branch
+// as an agent does: the commands it gives, run where the
+// harness started, the run's workspace, then one commit in the clone they made and a push of the branch
 // it is on. The credential is kept outside the box first ([TokenEnv]).
 // Every command's output goes to stderr, and to [PushLogEnv]'s file
 // with the failure itself: stdout is the run's stream. A refused checkout

@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -1235,5 +1236,35 @@ func TestAChangesListingNarrowedByReadinessIsAskedOfABuildThatReadsIt(t *testing
 	if reads(older) != 1 || reads(newer) != 1 {
 		t.Errorf("the narrowed listing was read by %s %d more times and by %s %d, want by %s alone",
 			older.name, reads(older)-1, newer.name, reads(newer), newer.name)
+	}
+}
+
+// WHAT ELSE A TURN'S BOX WAS GIVEN OF A SKILL CROSSES AS NIL OR AS EMPTY, as it
+// was named: empty says there was nothing else, and the skill is judged whole;
+// nil is a build that does not say, whose files are judged one by one. A turn
+// of such a build, which holds no such key, reads as nil.
+//
+// Mutation: leave the field off the wire where it is empty (omitempty), and an
+// apply reads this build's turn as an older one's.
+func TestWhatElseATurnsBoxWasGivenCrossesNilOrEmptyAsItWas(t *testing.T) {
+	t.Parallel()
+	for name, given := range map[string]map[string]string{"nil": nil, "empty": {},
+		"one": {"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}} {
+		turn := harnessTurnOf("qwen-code")
+		turn.Beside = given
+		raw, err := encodeInput(executorHarnessTurnArgs{Turn: turn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(`"Beside"`)) == (given == nil) {
+			t.Errorf("%s crosses as %s: want the key wherever it is not nil", name, raw)
+		}
+		var into executorHarnessTurnArgs
+		if unknown, err := decodeInput(raw, &into); err != nil || len(unknown) != 0 {
+			t.Fatalf("%s was read as (%q, %v), want it whole", name, unknown, err)
+		}
+		if got := into.Turn.Beside; (got == nil) != (given == nil) || !maps.Equal(got, given) {
+			t.Errorf("%s was read as %#v, want %#v", name, got, given)
+		}
 	}
 }

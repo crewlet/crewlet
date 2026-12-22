@@ -5,6 +5,7 @@
  */
 
 import type { HarnessLeftOutWhy } from "~/contract/harnessMemory.ts";
+import { fmtBytes } from "~/lib/format.ts";
 
 /** Each reason this build knows, in words. */
 export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
@@ -13,12 +14,13 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   bad_path: "a path the memory cannot hold",
   over_set: "past what the seat's memory holds",
   no_room: "the object store had no room",
-  delivered: "the launch's own file, not the seat's",
+  delivered: "among the launch's or its harness's own files, never kept as the seat's",
   unbased: "its box no longer said what it was given",
   unapplied: "no data node could apply it yet",
   readers_unknown: "which version every data node reads could not be told",
   still_running: "the harness was still running when it was read",
-  unkeyed: "its harness names it after the box's path in a way not measured for that path",
+  unkeyed:
+    "its harness names it after the box's path in a way not measured for that path or for the harness's release",
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "inside a repository's checkout, which keeps it",
   never_carried: "its harness's own state or configuration, never carried with the seat",
@@ -36,9 +38,21 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "the box has no stat, so the run's notes where its harness kept them could not be told from the box's own",
   place_unusable:
     "its directory is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
+  store_refused:
+    "a database that could not be rebuilt without the run's secrets, or had no room to be, so the seat's stored copy stands",
+  not_restored:
+    "a database the launch could not write into the box, so the seat's stored copy stands",
+  changed_meanwhile:
+    "changed or deleted by another turn or a person while this one ran, and theirs stands",
+  removal_held:
+    "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
+  state_file:
+    "its harness's own state, with no note's text in it, whose change was not kept, so the stored copy stands",
 };
 
-/** A reason in words, or as it came where a newer build named it. */
-export function leftOutWords(why: string): string {
-  return (LEFT_OUT_WHY as Record<string, string>)[why] ?? why;
+/** Why a file was left out, in words, or as it came where a newer build named
+ *  it, led by its size where the engine sent one. */
+export function leftOutWords(file: { why: string; size: number | null }): string {
+  const words = (LEFT_OUT_WHY as Record<string, string>)[file.why] ?? file.why;
+  return file.size ? `${fmtBytes(file.size)}, ${words}` : words;
 }

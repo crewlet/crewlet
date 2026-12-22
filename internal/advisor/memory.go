@@ -17,9 +17,9 @@ const ClassSandboxOutOfMemory Class = "sandbox.out_of_memory"
 // spike, two in a week is a box too small for the work.
 const minOutOfMemory = 2
 
-// EndedRun is one executor run of an agent that ended for memory or on its
-// round cap ([types.ExecutorErrorOutOfMemory], [types.ExecutorErrorMaxTurns]),
-// and for memory its box's ceiling where the caller read one.
+// EndedRun is one executor run of an agent that ended for memory
+// ([types.ExecutorErrorOutOfMemory]) or on its round cap ([EndedOnCap]), and for
+// memory its box's ceiling where the caller read one.
 type EndedRun struct {
 	Seat, Kind, Turn string
 	// Tokens is what it spent, and Rounds the model calls its harness made.

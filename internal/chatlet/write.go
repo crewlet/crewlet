@@ -2225,7 +2225,8 @@ func (s *Store) react(ctx context.Context, actor Actor, channelID, messageID,
 // TakeReceipt records on handle's receipt for a message that the seat's
 // running turn took it, as as ([OpTake]): the engine's record, said as the
 // engine alone ([AuthorSystem]). It wakes nobody and answers nothing. A receipt
-// already answered or taken writes nothing; a message gone, or one that keeps
+// already answered or taken writes nothing, but a hand-back of one joined
+// ([TakenHandedBack]); a message gone, or one that keeps
 // the seat no receipt, is [ErrNotFound]: nothing on it could say so.
 func (s *Store) TakeReceipt(ctx context.Context, actor Actor, channelID, messageID, handle string,
 	as Taken) (Written, error) {
@@ -2277,8 +2278,9 @@ func (s *Store) TakeReceipt(ctx context.Context, actor Actor, channelID, message
 			case err != nil:
 				return statelog.Decision{}, fmt.Errorf("chatlet: read %s's receipt for message %s: %w",
 					payload.Handle, messageID, err)
-			case answer != "" || taken != "":
-				// ALREADY ON THE MESSAGE: an answer, or the first take, stands.
+			case answer != "" || taken != "" && (as != TakenHandedBack || taken != string(TakenJoined)):
+				// ALREADY ON THE MESSAGE: an answer, or the first take, stands,
+				// but for a join a hand-back replaces ([applyTake]).
 				return statelog.Decision{}, nil
 			}
 			return decide(stamp, actor, subject, OpTake, scope, opID, payload, nil, at)

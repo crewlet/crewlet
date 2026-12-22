@@ -474,10 +474,11 @@ var keptReaders = map[string]string{
 	"memorySetup":        "setupRecordRefused",
 	"museHold":           "recordShapes",
 	"Runner.priorPlaces": "setupRecordRefused",
-	"Runner.TakeMemory":  "setupRecordRefused",
+	"Runner.takeRow":     "setupRecordRefused",
 	"judgeSetup":         "readSetupFiles",
 	"keepStated":         "setupRecordRefused",
 	"listScopes":         "memoryListCommand",
+	"qwenStatedProjects": "setupRecordRefused",
 	"readIfAny":          "clearLaunchFiles",
 	"readSetupFiles":     "clearLaunchFiles",
 }

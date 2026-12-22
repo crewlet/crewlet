@@ -233,6 +233,42 @@ providers:
 	}
 }
 
+// A SEAT DECIDES WHAT IT TAKES ON ONLY WHERE ITS DOCUMENT SAYS SO: unset and
+// `fixed` start another run whenever there is room, `auto` has the seat decide,
+// and anything else is refused naming the field and both values, never read as
+// the default.
+//
+// Mutation: read an unset field as auto, or drop the refusal, and this goes red.
+func TestASeatDecidesItsIntakeOnlyWhereItsDocumentSaysSo(t *testing.T) {
+	seatOf := func(sandbox string) (*config.Company, error) {
+		return config.ParseCompany([]byte("name: Acme\nroles:\n  - name: SWE\n    sandbox:\n      " + sandbox + "\n"))
+	}
+	for sandbox, want := range map[string]bool{"max_turns: 4": false, "concurrency: fixed": false,
+		"concurrency: auto": true} {
+		cfg, err := seatOf(sandbox)
+		if err != nil {
+			t.Fatalf("parse %q: %v", sandbox, err)
+		}
+		if got := cfg.Roles[0].Seat().Sandbox.DecidesIntake(); got != want {
+			t.Errorf("a seat with %q decides what it takes on: %v, want %v", sandbox, got, want)
+		}
+	}
+	if (*org.RoleSandbox)(nil).DecidesIntake() {
+		t.Error("a seat with no sandbox block decides what it takes on")
+	}
+	for _, bad := range []string{"Auto", "automatic", "2"} {
+		_, err := seatOf("concurrency: " + bad)
+		if !errors.Is(err, config.ErrUnknownValue) {
+			t.Fatalf("concurrency: %s gave %v, want ErrUnknownValue", bad, err)
+		}
+		for _, said := range []string{"sandbox.concurrency", `"fixed" or "auto"`} {
+			if !strings.Contains(err.Error(), said) {
+				t.Errorf("the refusal of %s does not say %q: %v", bad, said, err)
+			}
+		}
+	}
+}
+
 // A SEAT THAT NAMES NO RUN CAP HOLDS TWO RUNS AT ONCE, and one that names a cap
 // below one is refused naming the field: a seat that could hold no run could
 // take no turn, and reading 0 as "the default" would hide the mistake.

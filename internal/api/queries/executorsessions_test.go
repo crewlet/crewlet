@@ -663,8 +663,8 @@ func TestAnEndingsProseIsRedactedAtThisRead(t *testing.T) {
 // before its lease's window closed, settled refused by the node that waited on
 // it — is the row's own, and kept. So a row keeping the capture its end named
 // unkept is sent with none, in both questions; sent it, the screen would say
-// the session it shows kept was not. A row whose end took an older capture off,
-// and so names none, is sent the unkept one, and why.
+// the session it shows kept was not. A row whose older capture the seat's budget
+// released, and so names none, is sent the unkept one, and why.
 //
 // Mutation: send the ending's unkept capture as the row holds it, and the row
 // that kept it says its session was not kept.
@@ -679,7 +679,7 @@ func TestAnEndingSendsAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPlace(t *testi
 	released := sealedSession(t, store, "ana", gzipText(t, openCodeExport("look again")))
 	released.Object, released.LaunchSeq, released.CaptureSeq = objstore.Object{}, 1, 1
 	releasedUnkept := unkept
-	released.Ending.Unkept = &releasedUnkept
+	released.Ending.WentOn, released.Ending.Unkept = true, &releasedUnkept
 	s := sessionSources(t, &stubSessions{rows: []executordomain.Session{landed, released}}, store)
 
 	sent := map[string]queries.SessionRow{}
@@ -707,7 +707,7 @@ func TestAnEndingSendsAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPlace(t *testi
 		case row.Turn == landed.Turn && row.Ending.Unkept != nil:
 			t.Errorf("%s sends %+v unkept, the capture the row keeps", question, *row.Ending.Unkept)
 		case row.Turn == released.Turn && (row.Ending.Unkept == nil || *row.Ending.Unkept != unkept):
-			t.Errorf("%s sends %+v unkept, want %+v: the capture newer than the one its end took off",
+			t.Errorf("%s sends %+v unkept, want %+v: the capture newer than the row's place",
 				question, row.Ending.Unkept, unkept)
 		}
 	}

@@ -301,8 +301,9 @@ type executorHarnessArgs struct {
 }
 
 // One harness's files of a seat, contents included: what a launch restores.
-// Held where it is written: a set to executorkeep.HarnessSetMaxBytes, and its
-// rows at their caps to one read answer.
+// Held where it is written: a set's text to executorkeep.HarnessSetMaxBytes,
+// its rows at their caps to one read answer; a store is a row naming its
+// object, never its bytes.
 var opExecutorHarnessSet = define("executor.harness_set", opRead, executorDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessArgs) (executordomain.HarnessRead, error) {
 		r, err := b.executorReader()

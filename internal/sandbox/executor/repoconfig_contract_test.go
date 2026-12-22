@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -17,10 +19,16 @@ import (
 // addsEvery where its harness loads a checkout's config only as a root its
 // run adds, so every checkout trusted at its digest must be one; trusts, the
 // directories its harness's own trust holds after the run, as the run
-// observed it, nil for a runner that writes none.
+// observed it, nil for a runner that writes none; harness, whose config the
+// checkouts hold and the seat trusts, Antigravity's where unset; and starts,
+// whether it starts in the first checkout, which it must then trust.
 type trustRow struct {
 	addsEvery bool
-	trusts    func(t *testing.T, box sandbox.Sandbox, run trustObserved) []string
+	starts    bool
+	harness   repoconfig.Harness
+	// under is where in the box's home the checkouts are, the home where unset.
+	under  string
+	trusts func(t *testing.T, box sandbox.Sandbox, run trustObserved) []string
 }
 
 // trustObserved is what the harness's stand-in saw of its own start: every
@@ -67,10 +75,21 @@ var trustRows = map[string]trustRow{
 	}},
 	executor.ClaudeCodeName: {},
 	executor.CodexName:      {},
-	// COPILOT_ALLOW_ALL=true trusts the working directory (copilotTrust).
-	executor.CopilotName: {trusts: startDirTrusted(func(run trustObserved) bool {
-		return run.env["COPILOT_ALLOW_ALL"] == "true"
-	})},
+	// Copilot trusts the folders its config.json lists, and the directory it
+	// starts in under COPILOT_ALLOW_ALL=true or a prompt-mode switch.
+	executor.CopilotName: {starts: true, harness: repoconfig.Copilot, under: sandbox.WorkspaceSubdir, trusts: func(t *testing.T, box sandbox.Sandbox,
+		run trustObserved) []string {
+		folders, err := copilottrust.Folders([]byte(boxFile(t, box, executor.PathsFor(box).CopilotConfig())))
+		if err != nil {
+			t.Fatalf("Copilot's config: %v", err)
+		}
+		for name, value := range run.env {
+			if (name == "COPILOT_ALLOW_ALL" || strings.HasPrefix(name, "GITHUB_COPILOT_PROMPT_MODE_")) && value == "true" {
+				folders = append(folders, run.cwd)
+			}
+		}
+		return folders
+	}},
 	executor.GrokName:   {},
 	executor.HermesName: {},
 	// KIMI_CODE_TRUST_WORKSPACE trusts the workspace it starts in.
@@ -121,7 +140,8 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box := boxed(t)
-			trustedOnes, req := plantTrustCheckouts(t, box)
+			harness := cmp.Or(row.harness, repoconfig.AntigravityCLI)
+			trustedOnes, req := plantTrustCheckouts(t, filepath.Join(box.Home(), row.under), harness)
 			if err := box.WriteFile(t.Context(), box.Home()+"/scenario.sh", []byte(trustScenario)); err != nil {
 				t.Fatalf("write the scenario: %v", err)
 			}
@@ -132,7 +152,7 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 			awaitOver(t, runner, box, handle, time.Minute, "a stand-in that records its start takes a second")
 			run := observeTrust(t, box)
 			checkouts := []string{"trusted", "granted", "changed", "untrusted"}
-			added := checkoutsNamed(t, box, checkouts, run.argv)
+			added := checkoutsNamed(t, filepath.Join(box.Home(), row.under), checkouts, run.argv)
 			for _, c := range added {
 				if !slices.Contains(trustedOnes, c) {
 					t.Errorf("the run hands its harness the checkout %s, which its seat does not trust at its digest", c)
@@ -144,7 +164,12 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 			if row.trusts == nil {
 				return
 			}
-			for _, c := range checkoutsNamed(t, box, checkouts, row.trusts(t, box, run)) {
+			trusts := checkoutsNamed(t, filepath.Join(box.Home(), row.under), checkouts, row.trusts(t, box, run))
+			if row.starts && (!slices.Equal(trusts, []string{"granted"}) || filepath.Base(run.cwd) != "granted") {
+				t.Errorf("the run starts in %s and its harness trusts %q, want the first checkout, granted, alone",
+					run.cwd, trusts)
+			}
+			for _, c := range trusts {
 				if !slices.Contains(trustedOnes, c) {
 					t.Errorf("the run's harness trusts the checkout %s, which its seat does not trust at its digest", c)
 				}
@@ -153,15 +178,13 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 	}
 }
 
-// plantTrustCheckouts makes the contract's four checkouts in box's home, each
-// a finished clone with config under every Antigravity root, and the run
-// request trusting two of them at their digests: trusted, by its remote, and
+// plantTrustCheckouts makes the contract's four checkouts in dir, each a
+// finished clone with config of h's, and the run request trusting two of them at their digests: trusted, by its remote, and
 // granted, a Gitlet repository the run is granted, by its grant's key. changed
 // is trusted at trusted's digest, which is not its own, and granted's remote
 // key at untrusted's, which a run keying granted by its grant never reads.
-func plantTrustCheckouts(t *testing.T, box sandbox.Sandbox) ([]string, sandbox.RunRequest) {
+func plantTrustCheckouts(t *testing.T, dir string, h repoconfig.Harness) ([]string, sandbox.RunRequest) {
 	t.Helper()
-	home := box.Home()
 	for _, c := range []string{"trusted", "granted", "changed", "untrusted"} {
 		files := map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": "DIRC",
 			".git/refs/heads/main": strings.Repeat("0", 40) + "\n",
@@ -171,16 +194,17 @@ func plantTrustCheckouts(t *testing.T, box sandbox.Sandbox) ([]string, sandbox.R
 			files[root+"/hooks.json"] = `{"` + c + `":{"SessionStart":[]}}`
 			files[root+"/mcp_config.json"] = `{"mcpServers":{"` + c + `":{"command":"true"}}}`
 		}
+		files[".mcp.json"] = `{"mcpServers":{"` + c + `":{"command":"true"}}}`
 		for rel, body := range files {
-			plantFile(t, filepath.Join(home, c, rel), body)
+			plantFile(t, filepath.Join(dir, c, rel), body)
 		}
 	}
 	const gitletKey = "gitlet:6f1c2a7e-3b84-4c5e-9a1d-0c2b7d9e4f10"
-	trusted := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI, Trusted: []sandbox.RepoConfigTrusted{
-		{RepoKey: "git:github.com/acme/trusted", Digest: agyDigest(t, home+"/trusted")},
-		{RepoKey: gitletKey, Digest: agyDigest(t, home+"/granted")},
-		{RepoKey: "git:github.com/acme/granted", Digest: agyDigest(t, home+"/untrusted")},
-		{RepoKey: "git:github.com/acme/changed", Digest: agyDigest(t, home+"/trusted")},
+	trusted := sandbox.RepoConfigTrusts{Harness: h, Trusted: []sandbox.RepoConfigTrusted{
+		{RepoKey: "git:github.com/acme/trusted", Digest: configDigest(t, h, dir+"/trusted")},
+		{RepoKey: gitletKey, Digest: configDigest(t, h, dir+"/granted")},
+		{RepoKey: "git:github.com/acme/granted", Digest: configDigest(t, h, dir+"/untrusted")},
+		{RepoKey: "git:github.com/acme/changed", Digest: configDigest(t, h, dir+"/trusted")},
 	}}
 	return []string{"granted", "trusted"}, sandbox.RunRequest{Brief: "go", ReportedRepos: []string{"granted"},
 		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusted,
@@ -205,19 +229,19 @@ func observeTrust(t *testing.T, box sandbox.Sandbox) trustObserved {
 	return run
 }
 
-// checkoutsNamed is each of checkouts under box's home that one of args names
+// checkoutsNamed is each of checkouts in the directory under that one of args names
 // as a directory, the checkout or a path in it, alone or after an `=`, in
 // byte order.
-func checkoutsNamed(t *testing.T, box sandbox.Sandbox, checkouts, args []string) []string {
+func checkoutsNamed(t *testing.T, under string, checkouts, args []string) []string {
 	t.Helper()
-	real, err := filepath.EvalSymlinks(box.Home())
+	real, err := filepath.EvalSymlinks(under)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []string
 	for _, c := range checkouts {
-		for _, home := range []string{box.Home(), real} {
-			dir := filepath.Join(home, c)
+		for _, root := range []string{under, real} {
+			dir := filepath.Join(root, c)
 			if slices.ContainsFunc(args, func(arg string) bool {
 				_, after, _ := strings.Cut(arg, "=")
 				return slices.ContainsFunc([]string{arg, after}, func(a string) bool {
