@@ -39,7 +39,7 @@ func (r repoRun) hermesLaunch(t *testing.T, own []byte, bytes int, gate checkout
 	}
 	in, _ := json.Marshal(gate)
 	var errs strings.Builder
-	if err := checkoutLaunch(config, r.work, bytesReader(in), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(t.Context(), config, r.work, bytesReader(in), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return errs.String()
@@ -370,7 +370,7 @@ func TestAHermesBudgetWithoutAGateIsRefused(t *testing.T) {
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkoutLaunch(config, r.work, strings.NewReader(""), io.Discard, os.Getenv)
+	err := checkoutLaunch(t.Context(), config, r.work, strings.NewReader(""), io.Discard, os.Getenv)
 	if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), `"gated"`) {
 		t.Fatalf("an ungated hermes budget launched: %v", err)
 	}

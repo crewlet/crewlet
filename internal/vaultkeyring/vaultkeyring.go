@@ -67,6 +67,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // Source is where a wrapped keyring is opened: Vault's address, how the engine
@@ -321,12 +323,7 @@ func (c *client) unusable(ctx context.Context, err error) error {
 // scrub removes every secret of this start from text Vault or the network
 // wrote, which might echo what it was sent.
 func (c *client) scrub(text string) string {
-	for _, s := range c.secrets {
-		if s != "" {
-			text = strings.ReplaceAll(text, s, "[redacted]")
-		}
-	}
-	return text
+	return redact.Withhold(text, "[redacted]", c.secrets...)
 }
 
 func readLimited(path string, limit int64) ([]byte, error) {

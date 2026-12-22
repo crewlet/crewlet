@@ -76,7 +76,9 @@ and that holds config of its own, the run is refused. A start
 that is a link to the workspace or a folder above it is trusted in no box,
 since every checkout would be trusted with it. On a `direct` box, whose risk
 is the person's, the entries outside the workspace and the start's own folder
-stay beside it, and one above the workspace is honoured. No other checkout's config loads.
+stay beside it, and one above the workspace is honoured. Boxes that share a
+mounted Copilot directory share the folders it trusts. No other checkout's
+config loads.
 
 **The run is told whose config did not load, and why.** An untrusted
 checkout's instructions and skills are text, and still reach the run: handed

@@ -78,9 +78,10 @@ const ShortestSitOut = time.Minute
 // on the wall clock. See the file's doc for why a window must be.
 func onTheWall(t time.Time) time.Time { return t.Round(0) }
 
-// maxNamedReset is the furthest a named reset may lie from its report: a month,
-// the longest window a vendor names. One further is a misread and reads as none.
-const maxNamedReset = 31 * 24 * time.Hour
+// LongestWindow is a month, the longest window a vendor names: a reset named
+// further from its report is a misread and reads as none, and a reading older
+// than it is of a window that has turned over.
+const LongestWindow = 31 * 24 * time.Hour
 
 // bench is one window a sign-in sits out and the report behind it, held in its
 // [Plan] and guarded by the plan's mutex.
@@ -94,8 +95,10 @@ type bench struct {
 	resetsAt time.Time
 	// since is when the report that opened the window in force was made.
 	since time.Time
-	// window is which of the vendor's limits it is.
+	// window is which of the vendor's limits it is, and of the models it is of
+	// ([SitOut.Of]).
 	window llm.LimitWindow
+	of     string
 	// unnamed counts the windows sat out for reports that named no reset
 	// since the sign-in last answered: the step of [limitBackoff] the next
 	// one takes.
@@ -113,6 +116,8 @@ type limitReport struct {
 	// window is which limit it is; [llm.LimitModel] holds only the model
 	// argument the entry hands its harness.
 	window llm.LimitWindow
+	// of is the models the limit is of, as the vendor names them.
+	of string
 }
 
 // bench sits the entry's sign-in out for a report: until reset (the vendor's
@@ -150,7 +155,7 @@ func (p *Provider) bench(report limitReport) time.Time {
 // record is [Provider.bench] on one window.
 func (b *bench) record(report limitReport) time.Time {
 	var until time.Time
-	if report.reset.Sub(report.at) > maxNamedReset {
+	if report.reset.Sub(report.at) > LongestWindow {
 		report.reset = time.Time{}
 	}
 	if report.reset.IsZero() {
@@ -168,7 +173,7 @@ func (b *bench) record(report limitReport) time.Time {
 	if until.After(b.until) {
 		b.until, b.said, b.resetsAt, b.since = onTheWall(until), report.said,
 			onTheWall(report.reset), onTheWall(report.at)
-		b.window = report.window
+		b.window, b.of = report.window, report.of
 		if !b.window.Valid() {
 			b.window = llm.LimitUnknown
 		}
@@ -218,7 +223,7 @@ func (b *bench) sitOut(now time.Time, model string) (SitOut, bool) {
 		return SitOut{}, false
 	}
 	return SitOut{Until: b.until.UTC(), ResetsAt: b.resetsAt, Since: b.since.UTC(),
-		Window: b.window, Model: model, Said: b.said}, true
+		Window: b.window, Model: model, Of: b.of, Said: b.said}, true
 }
 
 // clearBefore ends the window when the report that opened it was made before
@@ -281,7 +286,7 @@ func (p *Provider) classified(ctx context.Context, hit markerHit, reason string)
 	if hit.Kind != llm.KindRateLimit {
 		return p.fail(hit.Kind, fmt.Errorf("%s", reason))
 	}
-	until := p.bench(limitReport{reset: hit.Reset, said: reason, at: p.now(), window: hit.Window})
+	until := p.bench(limitReport{reset: hit.Reset, said: reason, at: p.now(), window: hit.Window, of: hit.Of})
 	// WHERE IT MATCHED, beside what it matched: a sit-out takes the entry
 	// from every seat on this node, and the one question an operator who
 	// doubts it has is whether the vendor said it.
@@ -370,7 +375,7 @@ func (p *Provider) RunEnded(ctx context.Context, end RunEnd) bool {
 		return false
 	}
 	said := nonEmpty(hit.Said, firstLine(out.said))
-	until := p.bench(limitReport{reset: hit.Reset, said: said, at: at, window: hit.Window})
+	until := p.bench(limitReport{reset: hit.Reset, said: said, at: at, window: hit.Window, of: hit.Of})
 	if !p.now().Before(until) {
 		log.InfoContext(ctx, "harness_run_limit_report_over", "provider", p.key,
 			"agent", p.harness, "said", said, "reported_at", at.UTC().Format(time.RFC3339),

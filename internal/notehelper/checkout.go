@@ -163,11 +163,11 @@ type handedSkill struct {
 // instructions and skills as the run starts, and writes the state a nested
 // adapter reads. Exit 0 once written, 1 where it could not write them or the
 // home refused the start ([homeRefusal]).
-func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io.Writer,
+func runCheckoutLaunch(ctx context.Context, f flags, stdin io.Reader, _, stderr io.Writer,
 	getenv func(string) string) int {
 	cwd, err := os.Getwd()
 	if err == nil {
-		err = checkoutLaunch(f.config, cwd, stdin, stderr, getenv)
+		err = checkoutLaunch(ctx, f.config, cwd, stdin, stderr, getenv)
 	}
 	var refused *homeRefusal
 	switch {
@@ -184,7 +184,8 @@ func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io
 // checkoutLaunch is checkout-launch run in the working directory cwd, a
 // gated spec's gate read from stdin, and the base Gitlet's clones come from
 // read from getenv ([gitURLVar]).
-func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, getenv func(string) string) error {
+func checkoutLaunch(ctx context.Context, config, cwd string, stdin io.Reader, stderr io.Writer,
+	getenv func(string) string) error {
 	raw, err := readBounded(config, maxConfig)
 	if err != nil {
 		return err
@@ -250,7 +251,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 	starts := c.RepoConfig != nil && handedForms[c.RepoConfig.Harness].starts
 	switch {
 	case starts:
-		if start, err = c.RepoConfig.startIn(c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
+		if start, err = c.RepoConfig.startIn(ctx, c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
 			return err
 		}
 		launchSpec = start.native(c.RepoConfig.Harness, launchSpec)
@@ -260,7 +261,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 		}
 		launchSpec = c.RepoConfig.handedSpec(launchSpec, c.State)
 	}
-	handed, err := handCheckouts(c.State, work, c.First, launchSpec,
+	handed, err := handCheckouts(ctx, c.State, work, c.First, launchSpec,
 		unboundNames(&firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1}), &skips{stderr: stderr})
 	if err != nil {
 		return err
@@ -514,7 +515,7 @@ const endedMarker = "ended"
 // handNested is a nested adapter's firing under c ([handCheckouts]), within
 // its room, else its spec's FiringLimit in bytes: the checkouts handed and
 // what it left out, kept in [skippedLog] too.
-func handNested(c nestedConfig, stderr io.Writer) ([]handedCheckout, []string, error) {
+func handNested(ctx context.Context, c nestedConfig, stderr io.Writer) ([]handedCheckout, []string, error) {
 	said := &skips{stderr: stderr, keep: filepath.Join(c.State, skippedLog)}
 	firing := c.firing
 	if firing == nil {
@@ -526,7 +527,7 @@ func handNested(c nestedConfig, stderr io.Writer) ([]handedCheckout, []string, e
 	}
 	spec := c.checkoutSpec
 	spec.lockWait = nestedLockWait
-	handed, err := handCheckouts(c.State, c.Workdir, nil, spec, firing, said)
+	handed, err := handCheckouts(ctx, c.State, c.Workdir, nil, spec, firing, said)
 	return handed, said.lines, err
 }
 
@@ -732,7 +733,8 @@ func readNested(path string) (nestedConfig, error) {
 // theirs within firing ([fitFiring]), and its skills copied as
 // `<tag>:<skill>` ([copyPlanned]). What it leaves out is
 // said to said, and kept where said asks, under the lock.
-func handCheckouts(state, work string, first []string, spec checkoutSpec, firing *firingBound, said *skips) ([]handedCheckout, error) {
+func handCheckouts(ctx context.Context, state, work string, first []string, spec checkoutSpec, firing *firingBound,
+	said *skips) ([]handedCheckout, error) {
 	spec.held = &homeNames{}
 	lock, err := os.OpenFile(filepath.Join(state, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -847,7 +849,7 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 	staging, stagingErr := stagingFor(state, spec)
 	copies := slices.ContainsFunc(claimed, func(name string) bool { return len(plans[name]) > 0 })
 	if spec.Share != nil && stagingErr == nil && copies {
-		if spec.copies, stagingErr = holdCopies(state, spec, spec.lockWait); stagingErr == nil {
+		if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
 			defer func() { said.sayAll(spec.copies.release()) }()
 			if err = spec.copies.takeBack(state, staging, said); err != nil {
 				said.say("the copies the run made before could not be looked over: %v", err)
@@ -869,12 +871,12 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}
 		for _, p := range plans[name] {
-			skill, err := handedSkill{}, stagingErr
-			if err == nil {
-				skill, err = copyPlanned(p, spec.handedTo(name), staging, said)
+			skill, uncopied := handedSkill{}, stagingErr
+			if uncopied == nil {
+				skill, uncopied = copyPlanned(p, spec.handedTo(name), staging, said)
 			}
-			if err != nil {
-				said.say("the skill %s is left out: %v", p.src, err)
+			if uncopied != nil {
+				said.say("the skill %s is left out: %v", p.src, uncopied)
 				continue
 			}
 			h.skills = append(h.skills, skill)

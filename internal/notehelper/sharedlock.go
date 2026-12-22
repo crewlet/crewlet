@@ -35,10 +35,11 @@ type sharedLock struct {
 
 // takeSharedLock runs shell, on the path at its records begin with and args, until
 // it says the token it holds the lock by, for wait at most (0: as long as shell
-// itself waits; [errLockKept] past it).
-func takeSharedLock(shell string, wait time.Duration, at string, args ...string) (*sharedLock, error) {
+// itself waits; [errLockKept] past it). NOT ENDED WITH ctx: a shell killed outright
+// would leave the lock to its lease, and [sharedLock.release] ends it.
+func takeSharedLock(ctx context.Context, shell string, wait time.Duration, at string, args ...string) (*sharedLock, error) {
 	l := &sharedLock{at: at}
-	cmd := exec.CommandContext(context.Background(), "sh", append([]string{"-c", shell, "crewlet-lock", at}, args...)...) //nolint:gosec // the engine's own shell
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), "sh", append([]string{"-c", shell, "crewlet-lock", at}, args...)...) //nolint:gosec // the engine's own shell
 	cmd.Stderr = &l.stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {

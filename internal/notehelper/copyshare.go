@@ -142,7 +142,7 @@ func isMount(dir string) bool {
 // directory that is a mount point of its own takes no copy, landed or joined:
 // no rename reaches into it, and another box that mounts it elsewhere keeps
 // its records beside a path this one does not see.
-func holdCopies(state string, spec checkoutSpec, wait time.Duration) (h *heldCopies, err error) {
+func holdCopies(ctx context.Context, state string, spec checkoutSpec, wait time.Duration) (h *heldCopies, err error) {
 	if err = os.MkdirAll(spec.Skills, 0o700); err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func holdCopies(state string, spec checkoutSpec, wait time.Duration) (h *heldCop
 	}
 	h = &heldCopies{share: spec.Share, dir: dir, at: dir + copyShared}
 	target, _ := os.ReadFile(spec.Share.Held + ".target") //nolint:gosec // the run's own record
-	if token, err := os.ReadFile(spec.Share.Held + ".token"); err == nil && string(target) == dir {
+	if token, unread := os.ReadFile(spec.Share.Held + ".token"); unread == nil && string(target) == dir {
 		h.entry = string(token)
 	} else {
 		raw := make([]byte, 12)
@@ -164,7 +164,7 @@ func holdCopies(state string, spec checkoutSpec, wait time.Duration) (h *heldCop
 		}
 		h.entry = hex.EncodeToString(raw)
 	}
-	if err = h.take(wait); err != nil {
+	if err = h.take(ctx, wait); err != nil {
 		return nil, err
 	}
 	if err = h.record(state); err != nil {
@@ -175,8 +175,8 @@ func holdCopies(state string, spec checkoutSpec, wait time.Duration) (h *heldCop
 }
 
 // take takes the lock ([takeSharedLock]), the entries of the dead dropped.
-func (h *heldCopies) take(wait time.Duration) (err error) {
-	h.lock, err = takeSharedLock(h.share.Lock, wait, h.at, h.entry)
+func (h *heldCopies) take(ctx context.Context, wait time.Duration) (err error) {
+	h.lock, err = takeSharedLock(ctx, h.share.Lock, wait, h.at, h.entry)
 	if errors.Is(err, errLockKept) {
 		return fmt.Errorf("%w of the skills in %s for %s", err, h.dir, wait)
 	}
@@ -654,13 +654,13 @@ func readCopies(path string) (c copiesConfig, err error) {
 // joined where it still stands and landed as it was where its name is free;
 // one it cannot have back is said in the run's [skippedLog]. After the run's
 // end it does nothing.
-func runCopiesRetake(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
+func runCopiesRetake(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
 	c, err := readCopies(f.config)
 	if err == nil && (c.State == "" || c.Spec.Skills == "" || c.Spec.Share == nil) {
 		err = errors.New("it names no state or no shared skills")
 	}
 	if err == nil {
-		err = retakeCopies(c, stderr)
+		err = retakeCopies(ctx, c, stderr)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: taking the run's copies back: %v\n", err)
@@ -669,7 +669,7 @@ func runCopiesRetake(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 	return exitDone
 }
 
-func retakeCopies(c copiesConfig, stderr io.Writer) error {
+func retakeCopies(ctx context.Context, c copiesConfig, stderr io.Writer) error {
 	lock, err := os.OpenFile(filepath.Join(c.State, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -687,7 +687,7 @@ func retakeCopies(c copiesConfig, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	held, err := holdCopies(c.State, c.Spec, nestedLockWait) // one not had is had at the script's next touch
+	held, err := holdCopies(ctx, c.State, c.Spec, nestedLockWait) // one not had is had at the script's next touch
 	if err != nil {
 		return err
 	}

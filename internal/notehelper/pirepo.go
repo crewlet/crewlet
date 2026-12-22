@@ -16,7 +16,7 @@ import (
 // Pi counts them) the extension found the result has left before Pi would
 // compact the run. It reads no input. Exit 0 whatever happened, as
 // [runCodexNested], its trouble on stderr.
-func runPiNested(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runPiNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	c, err := readNested(f.config)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
@@ -28,7 +28,7 @@ func runPiNested(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writ
 	// a checkout it cannot name waits for that one.
 	c.firing = &firingBound{left: room - listings, count: utf16Count, unitBytes: 3,
 		names: newListingBudgetWithin(listings).namesWithin(), namesCap: listings >= maxListing}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

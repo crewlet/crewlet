@@ -171,6 +171,7 @@ func connectWith(ctx context.Context, spec Spec, log *slog.Logger, d dialing) (*
 
 	session, err := sdkClient.Connect(startCtx, probed, nil)
 	if err != nil {
+		err = c.withholding(err)
 		c.reportStartFailure(err)
 		class := c.startClass(err)
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -304,7 +305,7 @@ func (c *client) isRunning() bool {
 // first cause is kept: it is the one closest to what happened.
 func (c *client) markEnded(cause string) {
 	c.endOnce.Do(func() {
-		c.endCause = cause
+		c.endCause = c.said(cause)
 		close(c.end)
 	})
 }
@@ -384,6 +385,7 @@ func (c *client) listTools(ctx context.Context) ([]toolDef, error) {
 	for range maxToolPages {
 		res, err := session.ListTools(listCtx, params)
 		if err != nil {
+			err = c.withholding(err)
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				return nil, fmt.Errorf("mcp: server %q did not answer tool discovery within %s: %w. "+
 					"Raise startup_timeout_seconds on the server if it legitimately takes longer to list its tools",
@@ -414,7 +416,7 @@ func (c *client) listTools(ctx context.Context) ([]toolDef, error) {
 		}
 		if _, repeat := seen[cursor]; repeat {
 			return nil, fmt.Errorf("%w: server %q repeated tools/list cursor %q",
-				ErrPagination, c.name, cursor)
+				ErrPagination, c.name, c.said(cursor))
 		}
 		seen[cursor] = struct{}{}
 		params = &sdk.ListToolsParams{Cursor: cursor}
@@ -470,6 +472,7 @@ func (c *client) callTool(ctx context.Context, name string, args map[string]any)
 
 	res, err := session.CallTool(callCtx, &sdk.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
+		err = c.withholding(err)
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return nil, fmt.Errorf("mcp: tool %q did not answer within %s: %w",
 				name, c.spec.requestTimeout(), err)
@@ -505,7 +508,7 @@ func (c *client) stop(ctx context.Context) error {
 		return nil //nolint:nilerr // a signalled child IS a completed shutdown
 	}
 	if closeErr != nil {
-		return fmt.Errorf("mcp: server %q close: %w", c.name, closeErr)
+		return fmt.Errorf("mcp: server %q close: %w", c.name, c.withholding(closeErr))
 	}
 	return nil
 }

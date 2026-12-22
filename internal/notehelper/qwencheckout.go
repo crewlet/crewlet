@@ -11,9 +11,9 @@ import (
 // of a checkout below its start directory, ever (measured), so it hands each
 // new checkout's instruction files and rules and its skills
 // ([qwenNestedContext]).
-func runQwenNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+func runQwenNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
-	return runHookNested(f, stdin, stdout, stderr, "PostToolUse", qwenNestedContext)
+	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", qwenNestedContext)
 }
 
 // qwenNestedContext is the checkouts handed in Qwen Code's own shape: each

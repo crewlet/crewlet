@@ -101,7 +101,7 @@ func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, firs
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(string) string { return "" }); err != nil {
+	if err = checkoutLaunch(t.Context(), config, r.work, strings.NewReader(""), &errs, func(string) string { return "" }); err != nil {
 		t.Fatalf("checkout-launch: %v\n%s", err, errs.String())
 	}
 	r.compose(t, config, args...)
@@ -428,7 +428,7 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 		content := `{` + login + strings.Repeat(" ", copilottrust.MaxBytes) + `}`
 		r, file, _ := rig(t, content)
 		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
-		_, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t)}, replaceUnchanged, io.Discard)
+		_, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: r.workdir(t)}, replaceUnchanged, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), strconv.Itoa(len(content))) {
 			t.Errorf("a file past the bound answers %v, want it refused by name and size", err)
 		}
@@ -444,7 +444,7 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 			rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
 			run := copilottrust.Run{Workspace: r.workdir(t), Start: filepath.Join(r.workdir(t), "app"), Trusted: true}
 			tries := 0
-			d, err := rc.setTrusts(run, func(file string, was, next []byte) (bool, error) {
+			d, err := rc.setTrusts(t.Context(), run, func(file string, was, next []byte) (bool, error) {
 				if tries++; tries < last { // a sign-in refreshed at each try before the last
 					if err := os.WriteFile(file, []byte(refreshed+strings.Repeat(" ", tries)+"}"), 0o600); err != nil {
 						t.Fatal(err)
@@ -479,7 +479,7 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 		for at, r := range map[string]copilotRig{own.config: own, file: linked} {
 			rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
 			run := copilottrust.Run{Workspace: r.workdir(t), Start: filepath.Join(r.workdir(t), "app"), Trusted: true}
-			_, err := rc.setTrusts(run, replaceUnchanged, io.Discard)
+			_, err := rc.setTrusts(t.Context(), run, replaceUnchanged, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), filepath.Base(at)+" is read-only") {
 				t.Errorf("a read-only %s an entry has to come into answers %v, want it refused by name", at, err)
 			}
@@ -491,7 +491,7 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 			}
 		}
 		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: linked.trusts(false)}
-		if _, err := rc.setTrusts(copilottrust.Run{Workspace: linked.workdir(t)}, replaceUnchanged, io.Discard); err != nil {
+		if _, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: linked.workdir(t)}, replaceUnchanged, io.Discard); err != nil {
 			t.Errorf("a read-only file no entry comes into or goes from is refused: %v", err)
 		}
 	})
@@ -544,7 +544,7 @@ func TestTwoRunsNeverWriteOneLinkedFileAtOnce(t *testing.T) {
 			set := func(r copilotRig, start, lock string, replace func(string, []byte, []byte) (bool, error)) error {
 				rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
 				rc.Trusts.Lock = lock
-				_, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t), Start: start, Trusted: true}, replace, io.Discard)
+				_, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: r.workdir(t), Start: start, Trusted: true}, replace, io.Discard)
 				return err
 			}
 			want := []string{"/srv/mine", app, lib}
@@ -554,7 +554,7 @@ func TestTwoRunsNeverWriteOneLinkedFileAtOnce(t *testing.T) {
 				if err := set(other, lib, standInLock, replaceUnchanged); err != nil {
 					t.Fatal(err)
 				}
-				write = func() error { return untrust(other.trusts(false).Added, lock, io.Discard) }
+				write = func() error { return untrust(t.Context(), other.trusts(false).Added, lock, io.Discard) }
 			}
 			done := make(chan error, 1)
 			err := set(ours, app, standInLock, func(file string, was, next []byte) (bool, error) {
@@ -627,7 +627,7 @@ func TestAStartWritesByALockThatIsStillItsOwn(t *testing.T) {
 		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
 		rc.Trusts.Lock = tc.lock
 		writes := 0
-		d, err := rc.setTrusts(copilottrust.Run{Workspace: r.workdir(t), Start: app, Trusted: true},
+		d, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: r.workdir(t), Start: app, Trusted: true},
 			func(file string, was, next []byte) (bool, error) {
 				writes++
 				if held, err := os.ReadFile(file + copyShared + ".lock"); string(held) != tc.holds {
@@ -942,7 +942,7 @@ func TestACopilotRunIsRefusedAWorkspaceItsFileTrustsWithConfigOfItsOwn(t *testin
 				t.Fatal(err)
 			}
 			_, before := loadedStart(config, "", io.Discard)
-			_, at := rc.startIn(r.state, work, nil, "", io.Discard)
+			_, at := rc.startIn(t.Context(), r.state, work, nil, "", io.Discard)
 			return []error{before, at}
 		}
 		runs := func(when string, person bool) {
@@ -1056,7 +1056,7 @@ func TestACopilotRunIsToldItsSeatsTrustsWereNotRead(t *testing.T) {
 		if err := os.WriteFile(r.config, []byte(tc.config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := rc.startIn(r.state, r.workdir(t), nil, "", io.Discard); err != nil {
+		if _, err := rc.startIn(t.Context(), r.state, r.workdir(t), nil, "", io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		if list := read(t, filepath.Join(r.state, repoConfigList)); !strings.Contains(list, tc.says) {

@@ -3364,9 +3364,9 @@ func nextCaptureSeq(run PendingRun) int64 {
 //
 // FOUR TIMES WHAT A LAUNCH MAY HAND: a launch at its bound and every login it
 // was seeded with read again twice still fits with room to spare, and the
-// scrub, which holds every value whole in one replacer, costs the host a few
+// scrub, which holds every value whole in one table, costs the host a few
 // mebibytes at most. The box's own code can write its login file, and a file
-// of millions of short strings built a replacer of a gibibyte on the engine
+// of millions of short strings built a table of a gibibyte on the engine
 // host before a byte of the session was read. A capture past it is refused,
 // so it bounds the longest value the executor's scrub holds too.
 const MaxScrubBytes = 4 * MaxHandedBytes

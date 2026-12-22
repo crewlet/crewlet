@@ -28,7 +28,7 @@ const museNestedListingCut = "(The rest of this listing passes what one hook ans
 // it hands each checkout cloned since the last firing, once ([handNested]),
 // as the hook's additional context ([museNestedAnswer]). Exit 0 whatever
 // happened, as [runCodexNested].
-func runMuseNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+func runMuseNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	getenv func(string) string) int {
 
 	raw, err := io.ReadAll(io.LimitReader(stdin, museInputBytes))
@@ -46,7 +46,7 @@ func runMuseNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr i
 		return exitDone
 	}
 	c.firing = museFiring()
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

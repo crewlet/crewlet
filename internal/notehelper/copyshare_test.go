@@ -40,7 +40,7 @@ func TestADirectoryMountedOnItsOwnTakesNoSharedCopy(t *testing.T) {
 		if err = os.WriteFile(mountTable, []byte(table), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		held, err := holdCopies(state, spec, 0)
+		held, err := holdCopies(t.Context(), state, spec, 0)
 		if err != nil {
 			t.Fatalf("%s: a directory that is no mount was not held: %v", name, err)
 		}
@@ -48,7 +48,7 @@ func TestADirectoryMountedOnItsOwnTakesNoSharedCopy(t *testing.T) {
 		if err = os.WriteFile(mountTable, []byte(table+"2 1 8:1 /s "+strings.ReplaceAll(spec.Skills, " ", `\040`)+" rw - ext4 a rw\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = holdCopies(state, spec, 0); !errors.Is(err, syscall.EXDEV) {
+		if _, err = holdCopies(t.Context(), state, spec, 0); !errors.Is(err, syscall.EXDEV) {
 			t.Errorf("%s: holding copies in a directory mounted on its own answered %v, want it refused", name, err)
 		}
 	}
@@ -144,7 +144,7 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 			}
 			put(at, was)
 		}
-		held, err := holdCopies(root, spec, 0)
+		held, err := holdCopies(t.Context(), root, spec, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +201,7 @@ func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := holdCopies(root, spec, 0)
+	held, err := holdCopies(t.Context(), root, spec, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestALockKeptPastTheWaitHoldsNothing(t *testing.T) {
 	if err := os.WriteFile(lock, []byte("another"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	held, err := holdCopies(root, spec, time.Millisecond)
+	held, err := holdCopies(t.Context(), root, spec, time.Millisecond)
 	if err == nil {
 		held.release()
 	}

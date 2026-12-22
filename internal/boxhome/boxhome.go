@@ -26,6 +26,7 @@ import (
 // Whose is whose a record is.
 type Whose int
 
+// What [Homes.Of] answers.
 const (
 	Unsaid  Whose = iota // names a directory in neither this box's home nor another's
 	Own                  // the box's: the run's, or a harness's its shell started
