@@ -120,6 +120,44 @@ func pendingOps(heads []coord.HarnessPendingHead) string {
 }
 
 var harnessPendingCases = []fleetCase{{
+	// WHEN A CAPTURE WAS FILED IS THE STORE'S WORD, whatever its caller says, and
+	// the FIRST write's: a change of the record keeps it, as listed, as read and
+	// as answered, and one that lost it is refused.
+	//
+	// Mutations, each red: keep what a create's caller states; take the last
+	// write's instant for the record's; write a change that states none.
+	name: "a capture is filed when the store first held it, and stays so",
+	fn: func(h *fleetHarness) {
+		p := pendingCapture("ada", "codex", 1)
+		p.FiledAt = pendingAt
+		h.filed(p)
+		first := h.waiting(p.ID)
+		if first.FiledAt.IsZero() || first.FiledAt.Equal(pendingAt) || first.FiledAt.Location() != time.UTC {
+			h.t.Fatalf("it was filed at %v, want an instant the store stamped, in UTC", first.FiledAt)
+		}
+		again := first
+		for n := range 2 {
+			again.Body = fmt.Appendf(nil, "written again %d", n)
+			head, held, err := h.f.UpdateHarnessPending(h.ctx, again)
+			if err != nil || !held || !head.FiledAt.Equal(first.FiledAt) {
+				h.t.Fatalf("written again = (filed at %v, %v, %v), want it held and filed at %v", head.FiledAt, held,
+					err, first.FiledAt)
+			}
+			again = h.waiting(p.ID)
+			if !again.FiledAt.Equal(first.FiledAt) {
+				h.t.Errorf("after change %d it reads as filed at %v, want %v", n, again.FiledAt, first.FiledAt)
+			}
+		}
+		if heads, err := h.f.HarnessPendingHeads(h.ctx); err != nil || len(heads) != 1 ||
+			!heads[0].FiledAt.Equal(first.FiledAt) {
+			h.t.Errorf("it lists as %+v (%v), want it filed at %v", heads, err, first.FiledAt)
+		}
+		again.FiledAt = time.Time{}
+		if _, held, err := h.f.UpdateHarnessPending(h.ctx, again); err == nil || held {
+			h.t.Errorf("a change stating no instant = (%v, %v), want it refused", held, err)
+		}
+	},
+}, {
 	// WHAT IS FILED IS WHAT IS READ, whole by its id and without its body in
 	// a listing: a path with every kind of byte a header could lose is kept,
 	// a removal is a removal, and a capture of no database says so.
