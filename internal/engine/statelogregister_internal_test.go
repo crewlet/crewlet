@@ -578,7 +578,8 @@ func (unregisteredDomain) Stream() statelog.StreamSpec {
 	return statelog.StreamSpec{Name: "CREWLET_UNREGISTERED", Subjects: []string{"crewlet.unregistered.>"}}
 }
 
-func (unregisteredDomain) RecordVersion() int { return 1 }
+func (unregisteredDomain) RecordVersion() int                  { return 1 }
+func (unregisteredDomain) RecordFields() statelog.RecordFields { return nil }
 
 func (unregisteredDomain) Envelope([]byte) (statelog.Envelope, error) {
 	return statelog.Envelope{}, nil

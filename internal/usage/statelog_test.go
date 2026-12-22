@@ -38,7 +38,6 @@ func TestTheUsageDomainIsACertifiedDomain(t *testing.T) {
 			// row somebody adds without a case. A kind this build's
 			// successor adds is a row keyed on the kind's value, and brings
 			// its record the same way.
-			Fields:   usage.VersionedFields(),
 			Carrying: carryingSuiteField,
 			Kinds: []string{string(usage.KindSeat), string(usage.KindSchedule),
 				string(usage.KindPerson), string(usage.KindRepoRead), string(usage.KindMeters)},

@@ -1712,6 +1712,7 @@ type Fleet interface {
 	MaintenanceRegister
 	NodeRetirements
 	CaptureStampRecords
+	RecordReadsRegister
 	ClockRegister
 	Markers
 	ActivationBodies

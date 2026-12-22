@@ -6,9 +6,10 @@ import (
 	"time"
 )
 
-// closeWaitReport is how often a close still waiting says so. Twice the default
+// CloseWaitReport is how often a close still waiting says so, and the engine's
+// wait for a snapshot's copy just before it. Twice the default
 // busy timeout, so a write waiting its turn for the file is over before it.
-const closeWaitReport = 2 * defaultBusyTimeout
+const CloseWaitReport = 2 * defaultBusyTimeout
 
 // openConns counts the driver connections one handle's connector has open, so
 // its close can wait for the last to end.
@@ -72,7 +73,7 @@ func (o *openConns) wait() {
 	<-none
 }
 
-// report tells waiting, every [closeWaitReport] until stop, how many
+// report tells waiting, every [CloseWaitReport] until stop, how many
 // connections are open and for how long the close has waited, so one that never
 // ends is no silent hang. It covers the whole close, not wait alone: handing
 // back a pinned writer waits for its transaction too. stop returns once nothing
@@ -81,7 +82,7 @@ func (o *openConns) report(waiting func(open int, waited time.Duration)) (stop f
 	began, stopped, done := time.Now(), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		tick := time.NewTicker(closeWaitReport)
+		tick := time.NewTicker(CloseWaitReport)
 		defer tick.Stop()
 		for {
 			select {

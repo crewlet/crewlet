@@ -42,7 +42,7 @@ func stampsBaseRecords(c Candidate) []error {
 			out = append(out, fmt.Errorf("%s: envelope a %s record: %w", name, kind, err))
 			continue
 		}
-		want, err := c.Fields.Minimum(env.Op, body)
+		want, err := c.Domain.RecordFields().Minimum(env.Op, body)
 		if err != nil {
 			out = append(out, fmt.Errorf("%s: read a %s record against its own "+
 				"field table: %w", name, kind, err))
@@ -58,7 +58,7 @@ func stampsBaseRecords(c Candidate) []error {
 			out = append(out, fmt.Errorf("%s stamped a %s record at version %d, "+
 				"and the only versioned field it carries is its kind's own (%v), "+
 				"introduced at %d", name, kind, env.V,
-				c.Fields.Carried(env.Op, body), want))
+				c.Domain.RecordFields().Carried(env.Op, body), want))
 		}
 	}
 	return out
@@ -70,12 +70,12 @@ func stampsBaseRecords(c Candidate) []error {
 func stampsCarriedFields(c Candidate) []error {
 	name := c.Domain.Name()
 	var out []error
-	if len(c.Fields) != 0 && c.Carrying == nil {
+	if len(c.Domain.RecordFields()) != 0 && c.Carrying == nil {
 		return append(out, fmt.Errorf("%s declares versioned fields and no "+
 			"record carrying one", name))
 	}
 	reads := c.Domain.RecordVersion()
-	for _, field := range c.Fields {
+	for _, field := range c.Domain.RecordFields() {
 		body, err := c.Carrying(field)
 		if err != nil {
 			out = append(out, fmt.Errorf("%s could not encode a record carrying "+

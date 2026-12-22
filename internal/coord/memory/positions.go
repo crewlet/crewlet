@@ -420,6 +420,38 @@ func (f *Fleet) PutCaptureStamp(_ context.Context, r coord.CaptureStampRecord) e
 	return nil
 }
 
+// PutRecordReads writes a node's record of which fields it reads on a log. See
+// the KV backend.
+func (f *Fleet) PutRecordReads(_ context.Context, r coord.RecordReads) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	key := coord.RecordReadsKey(r.Log, r.NodeID)
+	if err := holdRecord(key, r, coord.SmallValueBytes); err != nil {
+		return err
+	}
+	if r.At.IsZero() {
+		r.At = time.Now().UTC()
+	}
+	r.Fields = slices.Clone(r.Fields)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.recordReads == nil {
+		f.recordReads = map[string]coord.RecordReads{}
+	}
+	f.recordReads[key] = r
+	return nil
+}
+
+// RecordReadsOf reads one node's record for one log.
+func (f *Fleet) RecordReadsOf(_ context.Context, log, nodeID string) (coord.RecordReads, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.recordReads[coord.RecordReadsKey(log, nodeID)]
+	r.Fields = slices.Clone(r.Fields)
+	return r, ok, nil
+}
+
 // PutClock writes a node's clock row, stored at the twin's own instant. See
 // the KV backend.
 func (f *Fleet) PutClock(_ context.Context, c coord.NodeClock) error {
