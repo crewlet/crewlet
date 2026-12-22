@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -304,6 +305,69 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 			if got := readAt(file); got != own {
 				t.Errorf("once the next run ended the skill reads %q, want the person's own", got)
 			}
+		})
+	}
+}
+
+// A LAUNCH KILLED AS IT TOOK A SKILL'S HOLD LEAVES NOTHING FOR GOOD: cut right
+// after it made a directory, moved one into place or was about to hold, what it
+// left goes at the next look once as old as a lease, and never before: until
+// then it may be a launch at work. What a person has there stays, their empty
+// directory too.
+//
+// Mutations, each red: make the skill's directory in its place, marked after;
+// leave a launch's mark, or its directory not yet moved; take either at once.
+func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
+	t.Parallel()
+	const name = "crewlet:deploy"
+	const cutMark = `rm() { case $#$2 in 2*crewlet-shared.in.*) exit 9;; esac; command rm "$@"; }; `
+	for title, tc := range map[string]struct {
+		cut     string // a shell function ending the launch where a kill would
+		persons string // what the person has in the skill's directory, "/" for the directory alone
+	}{
+		"as it made a directory":            {cut: `mkdir() { command mkdir "$@"; [ "$1" = -p ] || exit 9; }; `},
+		"as it moved it into place":         {cut: `mv() { command mv "$@"; exit 9; }; `},
+		"once it held":                      {cut: cutMark},
+		"once it held, in an empty one":     {cut: cutMark, persons: "/"},
+		"once it held a person's own there": {cut: cutMark, persons: "/SKILL.md"},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			shared, boxes, paths := skillBoxes(t)
+			if tc.persons == "/" {
+				if err := os.Mkdir(filepath.Join(shared, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.persons != "" {
+				putAt(t, filepath.Join(shared, name)+tc.persons, "a person's own\n")
+			}
+			before := treeOf(t, shared)
+			skills := []runSkill{{name, []byte("deploy\n")}}
+			res, err := sourced(t.Context(), boxes[0], paths[0],
+				tc.cut+holdRunSkills(skills, paths[0].MuseSkills(), paths[0].MuseSkillHeld, paths[0]))
+			cut := treeOf(t, shared)
+			if err != nil || res.ExitCode != 9 || maps.Equal(cut, before) {
+				t.Fatalf("the premise: the cut launch ended %d (%v, %q) and left %v", res.ExitCode, err, res.Stderr, cut)
+			}
+			look := func(when string, want map[string]string) {
+				t.Helper()
+				if err := execOK(t.Context(), boxes[1], dropDeadSkills(paths[1].MuseSkills()), "looking"); err != nil {
+					t.Fatal(err)
+				}
+				if got := treeOf(t, shared); !maps.Equal(got, want) {
+					t.Errorf("%s the directory holds %v, want %v", when, got, want)
+				}
+			}
+			look("past a look at once", cut)
+			then := time.Now().Add(-time.Hour)
+			for p := range cut {
+				if strings.Contains(p, ".crewlet-") {
+					if err = os.Chtimes(shared+p, then, then); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			look("past a look once that is an hour old", before)
 		})
 	}
 }

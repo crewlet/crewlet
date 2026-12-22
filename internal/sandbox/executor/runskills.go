@@ -59,11 +59,20 @@ func (p Paths) RunSkillsStaged() string { return p.WorkDir() + "/run-skills" }
 // skillMade marks, beside a skill's shared hold ([heldShared]), a directory
 // the runs holding it made, which the last of them removes once it is empty
 // ([skillDirGone]). skillIn, a random token after it, is a launch's own there
-// while it takes its hold, so the directory never goes from under it.
+// while it takes its hold, so the directory never goes from under it. skillNew,
+// the token after it, is such a directory beside its place while it is made,
+// moved there with both marks in it: one a launch killed at any point leaves is
+// known for a run's ([dropDeadSkills]).
 const (
 	skillMade = ".made"
 	skillIn   = ".in."
+	skillNew  = ".crewlet-new."
 )
+
+// skillNewGone is the shell function `sknew DIR` removing a [skillNew] at DIR,
+// what is in it but the marks left alone.
+const skillNewGone = `sknew() { rm -f "$1/SKILL.md` + heldShared + skillMade + `" "$1/SKILL.md` + heldShared + skillIn + `"*; ` +
+	`rmdir "$1"; } 2> /dev/null; `
 
 // writeRunSkills writes each of skills as `<dir>/<name>/SKILL.md`, dir being a
 // skills directory of the home's and held where the run holds what stood
@@ -169,11 +178,13 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 	})
 	return strings.NewReplacer("HOLD", hold, "WORDS", shellQuoteAll(words), "DIR", q(dir), "HELD", q(held("")),
 		"STAGED", q(paths.RunSkillsStaged()), "MADE", heldShared+skillMade, "INSIDE", heldShared+skillIn,
-		"UNHELD", skillUnheld, "GONE", skillDirGone()).Replace(
-		`( hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; ` +
+		"UNHELD", skillUnheld, "GONE", skillDirGone(), "BESIDE", skillNew).Replace(
+		`( ` + skillNewGone + `hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; ` +
 			`skp=HELD sks=STAGED; ski=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$ski" ] || exit 1; ` +
-			`set -- WORDS; while [ -n "${1-}" ]; do skn=$1 skw=$2; shift 2; skl=DIR/$skn/SKILL.md skh=$skp$skn skt=....; l=$skl; ` +
-			`until { [ -d "${skl%/*}" ] || { mkdir -p DIR && mkdir "${skl%/*}" && : > "$sklMADE"; }; : > "$sklINSIDE$ski"; } 2> /dev/null; do ` +
+			`set -- WORDS; while [ -n "${1-}" ]; do skn=$1 skw=$2; shift 2; skd=DIR/$skn skl=DIR/$skn/SKILL.md skh=$skp$skn skt=....; l=$skl; ` +
+			`until { [ -d "$skd" ] || { skm=DIR/BESIDE$ski; mkdir -p DIR && mkdir "$skm" && : > "$skm/SKILL.mdMADE" && ` +
+			`: > "$skm/SKILL.mdINSIDE$ski" && { [ -d "$skd" ] || mv "$skm" "$skd"; }; ` +
+			`sknew "$skm"; sknew "$skd/${skm##*/}"; }; : > "$sklINSIDE$ski"; } 2> /dev/null; do ` +
 			`[ -n "$skt" ] || { UNHELD; }; skt=${skt#.}; done; HOLD; skr=$?; rm -f "$sklINSIDE$ski"; ` +
 			`if [ "$skr" != 0 ]; then GONE; exit "$skr"; fi; if hsame "$skl" "$sks/$skn"; then printf '=%s\n' "$skn"; fi; done )`)
 }
@@ -184,7 +195,8 @@ const skillUnheld = `echo "crewlet: $l was not held: its directory takes no new 
 // skillDirGone is the shell removing the directory of the skill file "$skl"
 // names where the runs holding it made it, none is left and nothing stands in
 // it, never with what a person put there. The mark is put back where a new
-// hold came in between.
+// hold came in between. A kill between its two removals leaves the directory,
+// empty and no longer known for a run's.
 func skillDirGone() string {
 	return strings.NewReplacer("SHARED", heldShared, "MADE", skillMade).Replace(`skk=$sklSHARED; ` +
 		`if [ -f "$skkMADE" ] && [ ! -L "$skkMADE" ] && [ ! -e "$skk.d" ]; then rm -f "$skkMADE"; ` +
@@ -192,10 +204,11 @@ func skillDirGone() string {
 }
 
 // skillJudge is the shell a skill's hold runs under its lock where live holders
-// may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of this box's own is an earlier run's,
-// its records lost, and goes. Where another remains, the launch joins only a
-// text that is its own: every entry's, and the file's too unless that is not
-// written yet (absent, or the home's own as held).
+// may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of
+// this box's own is an earlier run's, its records lost, and goes. Where another
+// remains, the launch joins only a text that is its own: every entry's, and the
+// file's too unless that is not written yet (absent, or the home's own as
+// held).
 var skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
 	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
 	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
@@ -223,10 +236,17 @@ func releaseRunSkills(dir string, held func(string) string, box string) string {
 // dropDeadSkills is the shell looking over the `crewlet:` skills in dir for
 // ones no live run holds any more, giving back what stood there
 // ([dropDeadHold]): their boxes may never launch again, and every harness that
-// reads dir lists them until then. A skill with no hold beside it stays, and a
-// failure is said alone.
+// reads dir lists them until then. What a launch killed as it took a hold left
+// of its own goes too, once as old as a lease ([skillIn], [skillNew]). A skill
+// with no hold beside it stays, and a failure is said alone.
 func dropDeadSkills(dir string) string {
-	return strings.NewReplacer("DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
+	old := `skold() { ` + heldTime(`"$1"`) + `; hrw=$(date +%s); case $hra in ''|*[!0-9]*) return 1;; esac; ` + heldAge +
+		`; [ "$hrg" -ge ` + strconv.Itoa(heldLapseSeconds) + ` ]; }; `
+	return strings.NewReplacer("INSIDE", heldShared+skillIn, "BESIDE", shellword.Quote(dir)+"/"+skillNew, "NEW", skillNew,
+		"DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
 		"GONE", skillDirGone()).Replace(
-		`for skd in ANY*; do [ -d "$skd" ] || continue; skl=$skd/SKILL.md; DROP || continue; GONE; done; exit 0`)
+		skillNewGone + old + `for skf in BESIDE*; do ! skold "$skf" || sknew "$skf"; done; ` +
+			`for skd in ANY*; do [ -d "$skd" ] || continue; skl=$skd/SKILL.md; for skf in "$sklINSIDE"* "$skd"/NEW*; do ` +
+			`skold "$skf" || continue; if [ -d "$skf" ]; then sknew "$skf"; else rm -f "$skf"; fi; done; ` +
+			`DROP || continue; GONE; done; exit 0`)
 }
