@@ -622,7 +622,7 @@ func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req s
 // Mutations, each red: drop the row's Stated; restore a keyed scope at both
 // places; refuse two one rule singles out, or take one of two rules both name;
 // judge the stated place under the home; name the launch's own as another key;
-// count the restore as the run's write; pass a linked place over in silence.
+// count the restore as the run's write; pass over a linked place; count a stray.
 func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -637,6 +637,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 		held bool
 		// linked is a row whose run left that directory a link: refused as a place.
 		linked bool
+		// stray is a row whose second directory is a link no rule names.
+		stray bool
 	}{
 		{name: "unreadable version", printed: "qwen code",
 			dirs: func(_, h string) []string { return []string{h} }},
@@ -652,6 +654,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			dirs: func(string, string) []string { return []string{"-elsewhere"} }},
 		{name: "two, one by a measured rule", printed: "qwen code",
 			dirs: func(s, _ string) []string { return []string{s, "-elsewhere"} }},
+		{name: "one, beside a stray link", printed: qwenKeyUnread, stray: true,
+			dirs: func(string, string) []string { return []string{"-elsewhere", "-a-stray"} }},
 		{name: "two, neither by a measured rule", printed: qwenKeyUnread, ambiguous: true,
 			dirs: func(string, string) []string { return []string{"-elsewhere", "-yet-elsewhere"} }},
 		{name: "two, each by a measured rule", printed: "qwen code", ambiguous: true,
@@ -682,6 +686,9 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			target := filepath.Join(paths.Home, "dotfiles", "notes")
 			if tc.linked {
 				moveBehindLink(t, filepath.Join(paths.Home, qwenProjects, dirs[0]), target)
+			}
+			if tc.stray {
+				moveBehindLink(t, filepath.Join(paths.Home, qwenProjects, dirs[1]), target)
 			}
 			take, err := r.TakeMemory(ctx, box, nil, nil)
 			if err != nil {

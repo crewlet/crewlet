@@ -208,8 +208,8 @@ const qwenProjects = qwenMemoryDir + "/projects"
 // says nothing of what it finds. Of several, or where Qwen was updated to a
 // release whose rule was read, the one a measured rule names for the box's
 // workspace, where exactly one is, else unread, or silent after such an update.
-// A link counts as the directory it stands for, and is then refused as a place
-// ([alsoCommand]), so the scope is named for it and nothing taken through it.
+// A link counts as its directory and is then refused ([alsoCommand]); beside
+// the one directory no measured rule tells from it, it is a stray.
 func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	now func() (memoryFacts, error)) (string, statedRead, error) {
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
@@ -233,7 +233,7 @@ func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, r
 	res, err := box.Exec(ctx, `w=$(cd -P -- `+q(path.Join(paths.Home, sandbox.WorkspaceSubdir))+
 		` 2>/dev/null && pwd -P) && printf 'W%s\0' "$w"
 cd -P -- `+q(path.Join(paths.Home, qwenProjects))+` 2>/dev/null || exit 0
-for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then printf 'D%s\0' "$d"; fi; done; exit 0`,
+for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then if [ -L "$d" ]; then printf L; fi; printf 'D%s\0' "$d"; fi; done; exit 0`,
 		sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -242,13 +242,17 @@ for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then printf 'D%s\0' "$
 		return "", "", fmt.Errorf("executor: reading where Qwen kept the seat's project notes: %w", err)
 	}
 	var realpath string
-	var made []string
+	var made, links []string
 	for w := range strings.SplitSeq(res.Stdout, "\x00") {
+		d, linked := strings.CutPrefix(w, "L")
 		switch {
 		case strings.HasPrefix(w, "W"):
 			realpath = w[1:]
-		case strings.HasPrefix(w, "D") && path.Join(qwenProjects, w[1:]) != own:
-			made = append(made, w[1:])
+		case strings.HasPrefix(d, "D") && path.Join(qwenProjects, d[1:]) != own:
+			made = append(made, d[1:])
+			if linked {
+				links = append(links, d[1:])
+			}
 		}
 	}
 	if len(made) == 0 {
@@ -265,7 +269,11 @@ for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then printf 'D%s\0' "$
 		return "", statedSilent, err
 	}
 	if len(made) > 1 || ruled {
+		dirs := slices.DeleteFunc(slices.Clone(made), func(d string) bool { return slices.Contains(links, d) })
 		made = slices.DeleteFunc(made, func(d string) bool { return !qwenMeasuredKey(realpath, d) })
+		if len(made) == 0 && len(dirs) == 1 && !ruled {
+			made = dirs
+		}
 	}
 	switch {
 	case len(made) == 1:
