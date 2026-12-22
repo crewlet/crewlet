@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // fakeCapacityNode answers the maintenance surface, recording what it was
@@ -54,6 +55,11 @@ type fakeCapacityNode struct {
 	// whether the transition was asked to discard it.
 	reanchorDiscards bool
 	reanchorDiscard  bool
+
+	// reanchorSplitting is why the status says no reanchor is taken here, and
+	// report the retention report it is printed beside, unanswered when nil.
+	reanchorSplitting string
+	report            *statelog.Report
 
 	// reanchorTakes is how long the transition takes to answer — a node
 	// rebuilding its consumer on a slow metadata group.
@@ -119,6 +125,13 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		n.excluded = r.URL.Query().Get("node")
 		reply(w, map[string]any{"operation": n.gesture})
 	})
+	mux.HandleFunc("GET /query/retention", func(w http.ResponseWriter, r *http.Request) {
+		if n.report == nil {
+			http.NotFound(w, r)
+			return
+		}
+		reply(w, n.report)
+	})
 	mux.HandleFunc("GET /worklet/retention/reanchor", func(w http.ResponseWriter, r *http.Request) {
 		body := map[string]any{
 			"stream": r.URL.Query().Get("stream"), "generation": 0,
@@ -136,6 +149,9 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			body["discards"] = discardedRecord()
 			body["discarding"] = "statelog: reanchor refused: it holds records this " +
 				"node's rows do not; re-run with the discard flag"
+		}
+		if n.reanchorSplitting != "" {
+			body["splitting"] = n.reanchorSplitting
 		}
 		reply(w, body)
 	})
@@ -986,6 +1002,75 @@ func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 	}
 	if strings.Contains(stdout, "-confirm") {
 		t.Errorf("a log with nothing to re-anchor was offered a command to run:\n%s", stdout)
+	}
+}
+
+// TestAReanchorShowsEveryLogThatLostRecords: the other nodes replace their whole
+// database with the one the first reanchor runs on, so the prompt shows how far each
+// node reaches on every log that lost records before it offers the command, and says
+// so when it couldn't. A node on another generation or evicted is no candidate, a
+// compacted log is each node's own, and a log nobody is past is left out.
+func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	prompt := func() string {
+		t.Helper()
+		stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+		if err == nil {
+			t.Fatal("a reanchor with no confirmation was accepted")
+		}
+		return stdout
+	}
+	if said := prompt(); !strings.Contains(said, "Couldn't read how far each node's rows reach") ||
+		!strings.Contains(said, "-confirm 2031-04-02T03:00:00Z") {
+		t.Fatalf("with the report unread the prompt says:\n%s", said)
+	}
+	zero := uint64(0)
+	at := func(seq uint64, state statelog.GenerationState, diverged bool) statelog.NodeDomainReport {
+		return statelog.NodeDomainReport{Seq: seq, GenerationState: state, Lag: &zero, LogDiverged: diverged}
+	}
+	const now = statelog.GenerationCurrent
+	node.report = &statelog.Report{
+		Domains: []statelog.DomainReport{
+			{Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", LastSeq: 100, Replay: statelog.ReplayStrict},
+			{Domain: "pages", Stream: "CREWLET_PAGES_LOG", LastSeq: 200, Replay: statelog.ReplayStrict},
+			{Domain: "chat", Stream: "CREWLET_QUIET", LastSeq: 300, Replay: statelog.ReplayStrict},
+			{Domain: "vectors", Stream: "CREWLET_COMPACTED", LastSeq: 5, Replay: statelog.ReplayCompacted},
+		},
+		Nodes: []statelog.NodeReport{
+			{NodeID: "node-a", Live: true, Domains: map[string]statelog.NodeDomainReport{
+				"tracker": at(107, now, false), "pages": at(200, now, false), "chat": at(300, now, false),
+				"vectors": at(9, now, false)}},
+			{NodeID: "node-b", Domains: map[string]statelog.NodeDomainReport{
+				"tracker": at(100, now, false), "pages": at(199, now, true), "chat": at(290, now, false)}},
+			{NodeID: "node-left", Domains: map[string]statelog.NodeDomainReport{
+				"tracker": at(900, statelog.GenerationLeft, false), "chat": at(900, statelog.GenerationLeft, false)}},
+			{NodeID: "node-gone", Evicted: &statelog.EvictionReport{}, Domains: map[string]statelog.NodeDomainReport{
+				"chat": at(901, now, false)}},
+		},
+	}
+	said := prompt()
+	block, rest, _ := strings.Cut(said, "Re-anchor all of them on one node.")
+	for _, want := range []string{"LOGS THAT LOST RECORDS", "past its end", "another history", "within the log",
+		"107", "199", "CREWLET_PAGES_LOG"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the prompt never shows %q:\n%s", want, said)
+		}
+	}
+	for _, not := range []string{"CREWLET_QUIET", "CREWLET_COMPACTED", "node-left", "node-gone"} {
+		if strings.Contains(block, not) {
+			t.Errorf("the prompt shows %q, which is no choice:\n%s", not, said)
+		}
+	}
+	if !strings.Contains(rest, "-confirm 2031-04-02T03:00:00Z") {
+		t.Errorf("the command isn't offered after the logs:\n%s", said)
+	}
+
+	// NO COMMAND WHERE NONE GETS THROUGH.
+	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
+	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
+		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
 	}
 }
 

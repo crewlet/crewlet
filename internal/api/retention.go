@@ -407,8 +407,9 @@ func (a *App) mountCapacity(mount func(string, authz.Effect, http.HandlerFunc)) 
 // `restored` (from its end) or `abandoned` (from this node's own checkpoint, a
 // generation only an evicted peer held made void), with the sequence the
 // checkpoint would go to, or why there is nothing to re-anchor. A restored log
-// holding records this node's rows lack also answers `discards` (the newest)
-// and `discarding`, why a reanchor refuses them without `discard=true`.
+// holding records this node's rows lack also answers `discards` (the newest) and
+// `discarding`, why a reanchor refuses them without `discard=true`; `splitting` is
+// why it refuses whatever is passed, a peer having re-anchored another log.
 //
 // A SEPARATE READ, so the confirmation says "I looked at the thing I am
 // re-anchoring", not one call confirming against its own output.
@@ -451,6 +452,9 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if view.Discards != nil {
 		answer["discards"], answer["discarding"] = view.Discards, view.Discarding
+	}
+	if view.Splitting != "" {
+		answer["splitting"] = view.Splitting
 	}
 	writeJSON(w, http.StatusOK, answer)
 }

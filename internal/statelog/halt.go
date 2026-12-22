@@ -142,7 +142,8 @@ var stopWords = map[StopCause][2]string{
 		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
 		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
 		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
-		"that takes none. If the peer is gone for good, evict " +
+		"that takes none. Where two nodes each re-anchored a log, neither can adopt from the other: evict " +
+		"the one whose newer rows you give up. If the peer is gone for good, evict " +
 		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
 		"`crewlet retention reanchor -stream %s`"},
 	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +

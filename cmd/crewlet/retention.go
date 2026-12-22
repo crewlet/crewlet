@@ -467,6 +467,7 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	retentionDomains(w, report, *domain)
 	retentionWatermarks(w, report, *domain)
+	retentionLostTails(w, report, *domain)
 	retentionNodes(w, report)
 	retentionReplica(w, report)
 	if err := w.Flush(); err != nil {
@@ -539,6 +540,60 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 			fmt.Fprintf(w, "\tblocked_by\t%s\tsince %s\t\n",
 				d.BlockedBy, stampOrDash(d.BlockedSince))
 		}
+	}
+}
+
+// retentionLostTails prints every log that some node's rows are past, or hold
+// another history than, with how far each node's rows reach: which node to
+// re-anchor on is one choice for all of them, since the others adopt its database
+// whole. Nothing where there is none.
+//
+// A COMPACTED LOG IS LEFT OUT: each node re-anchors its own copy of it.
+func retentionLostTails(w io.Writer, report retentionReport, only string) {
+	headed := false
+	for _, d := range report.Domains {
+		if (only != "" && d.Domain != only) || d.Replay == string(statelog.ReplayCompacted) {
+			continue
+		}
+		type reach struct {
+			node  retentionNode
+			seat  retentionNodeSeat
+			state string
+		}
+		var nodes []reach
+		lost := false
+		for _, n := range report.Nodes {
+			seat, runs := n.Domains[d.Domain]
+			if !runs || n.Evicted != nil || seat.GenerationState != string(statelog.GenerationCurrent) {
+				continue
+			}
+			at := reach{node: n, seat: seat, state: "within the log"}
+			switch {
+			case seat.LogDiverged:
+				at.state, lost = "another history", true
+			case seat.Lag != nil && seat.Seq > d.LastSeq:
+				at.state, lost = "past its end", true
+			}
+			nodes = append(nodes, at)
+		}
+		if !lost {
+			continue
+		}
+		if !headed {
+			fmt.Fprintln(w, "\nLOGS THAT LOST RECORDS\tENDS AT\tNODE\tROWS REACH\tROWS ARE\tLIVE\tAT")
+			headed = true
+		}
+		for i, at := range nodes {
+			stream, last := d.Stream, strconv.FormatUint(d.LastSeq, 10)
+			if i > 0 {
+				stream, last = "", ""
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", stream, last, at.node.NodeID, at.seat.Seq,
+				at.state, yesNo(at.node.Live), noteOrStamp(at.node))
+		}
+	}
+	if headed {
+		fmt.Fprintln(w, "Re-anchor all of them on one node. The others replace their whole database with its.")
 	}
 }
 
