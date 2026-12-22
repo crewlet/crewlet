@@ -259,6 +259,8 @@ func TestACopyARunsEndingPublishesWaitsAsItsMessageDid(t *testing.T) {
 				r.e.tookOver(ctx, "swe", took)
 			}
 			tookOver(r.readWakes(t, 1))
+			// AS THE ENGINE HAS IT: told of each hand-back while the run ends.
+			r.runs.telling(func(_ context.Context, _ string, took tookWakes) { tookOver(took) })
 			if kept, _ := r.keeps(ctx, r.dispatcher(), asked); len(kept) != 0 {
 				t.Fatal("the joined delivery was kept, so the case drops nothing")
 			}
@@ -278,9 +280,6 @@ func TestACopyARunsEndingPublishesWaitsAsItsMessageDid(t *testing.T) {
 				if err := r.runs.ended(ctx, row); err != nil {
 					t.Fatalf("ended: %v", err)
 				}
-			}
-			for len(r.handed) > 0 {
-				tookOver(<-r.handed)
 			}
 			if !tc.copied {
 				if step := memo.next("swe", []string{"next"}, "chat:C1", beside); step != intakeAsk {
