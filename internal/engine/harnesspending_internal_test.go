@@ -185,12 +185,16 @@ func TestATakeAppliesWhatWaitsBeforeItsOwn(t *testing.T) {
 // run says so, and the next is applied. So is one the keyring no longer opens,
 // and one past the operation ledger's horizon.
 //
-// Mutations, each red: keep a refused one waiting; drop it under the take's own
-// operation; name no operation to yield to; keep one that does not open.
+// Mutations, each red: keep a refused one waiting, or one no message carries;
+// drop it under the take's own operation; name no operation to yield to; keep
+// one that does not open.
 func TestOneNeverAppliedIsDroppedByName(t *testing.T) {
 	t.Parallel()
 	for name, spoil := range map[string]func(*pendingRig){
-		"refused":         func(r *pendingRig) { r.log.refuse = executordomain.ErrInvalid },
+		"refused": func(r *pendingRig) { r.log.refuse = executordomain.ErrInvalid },
+		"too large": func(r *pendingRig) {
+			r.log.refuse = &statelog.Unavailable{Reason: statelog.ReasonRecordTooLarge, Cause: queue.ErrTooLarge}
+		},
 		"key dropped":     func(r *pendingRig) { r.cipher = func() secrets.Cipher { return valueRing(r.t, "k2") } },
 		"past its ledger": func(r *pendingRig) { r.now = r.now.Add(statelog.MintHorizon + time.Hour) },
 	} {

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -368,7 +369,7 @@ func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead)
 	case errors.Is(err, executordomain.ErrSeatRemoved):
 		left := leftAs(c, executorkeep.LeftUnapplied)
 		return pendingEnd{left: &left, version: entry.Version}, nil
-	case errors.Is(err, executordomain.ErrInvalid), errors.Is(err, executordomain.ErrTooLarge):
+	case errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
 		return p.drop(ctx, entry.HarnessPendingHead, &c, err.Error())
 	case err != nil:
 		return pendingEnd{}, err

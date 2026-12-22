@@ -267,7 +267,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 			return res.LeftOut, executorkeep.TakeFinal
 		case err == nil:
 			return res.LeftOut, c.State
-		case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, executordomain.ErrTooLarge):
+		case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
 			return unapplied(err)
 		}
 		behind = err
