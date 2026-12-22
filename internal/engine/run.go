@@ -1074,6 +1074,14 @@ type Engine struct {
 	// the node publishes; reads the epoch's retention per pass.
 	codeRetention *codeRetentionDuty
 
+	// harnessFiling is held while a take files harness memory to wait
+	// ([harnessPending.file]).
+	harnessFiling sync.Mutex
+
+	// harnessWaiting is this node's last sample of the harness memory that
+	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
+	harnessWaiting atomic.Pointer[harnessPendingSample]
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]

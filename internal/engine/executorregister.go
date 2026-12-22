@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -620,8 +621,58 @@ func (e *Engine) retireSeatSessions(ctx context.Context, seat uuid.UUID, handle 
 		return fmt.Errorf("engine: retired seat %s's sessions are kept until this node "+
 			"applies the revision the fleet runs: %w", seat, err)
 	}
-	return removeSeatSessions(ctx, c.executorReader, c.executorWriter,
+	// WHAT WAITS TO BE APPLIED GOES FIRST, and a seat only that names is found by
+	// it: applied after the removal it would be refused
+	// ([executordomain.ErrSeatRemoved]), and nothing else of the seat is left to
+	// drain it.
+	held := seatsHeld{log: c.executorReader}
+	if writes, ok := harnessMemoryOf(e).(harnessMemoryWrites); ok && writes.pending != nil {
+		held.waiting = writes.pending
+	}
+	return removeSeatSessions(ctx, held, seatRemoval{log: c.executorWriter, waiting: held.waiting},
 		company.Org.Name, company.Seats(), seat, handle, retiring)
+}
+
+// seatsHeld is every seat the executor log or the harness memory that waits
+// holds something of; waiting is nil on a node that holds none.
+type seatsHeld struct {
+	log     seatLister
+	waiting *harnessPending
+}
+
+func (s seatsHeld) Handles(ctx context.Context, fresh statelog.Freshness) ([]string, error) {
+	held, err := s.log.Handles(ctx, fresh)
+	if err != nil || s.waiting == nil {
+		return held, err
+	}
+	heads, err := s.waiting.store.HarnessPendingHeads(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: list the seats whose harness memory waits: %w", err)
+	}
+	for _, h := range heads {
+		if !slices.Contains(held, h.ID.Handle) {
+			held = append(held, h.ID.Handle)
+		}
+	}
+	return held, nil
+}
+
+// seatRemoval removes a seat's rows from the executor log once what waits of
+// its harness memory is gone. A waiting capture that could not be removed is
+// logged and never holds the seat's removal: the log refuses it after that, and
+// the next sweep ends it so.
+type seatRemoval struct {
+	log     seatRemover
+	waiting *harnessPending
+}
+
+func (r seatRemoval) DeleteSeat(ctx context.Context, c executordomain.Call, handle string) (statelog.Result, error) {
+	if r.waiting != nil {
+		if err := r.waiting.discard(ctx, handle); err != nil {
+			log.WarnContext(ctx, "harness_memory_waiting_not_removed", "seat", handle, "detail", err.Error())
+		}
+	}
+	return r.log.DeleteSeat(ctx, c, handle)
 }
 
 // seatLister is the slice of the executor's reader a retirement reads.

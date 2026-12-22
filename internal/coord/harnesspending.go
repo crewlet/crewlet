@@ -142,6 +142,10 @@ type HarnessPendingHead struct {
 	// Databases is every change of a database the capture holds. Always
 	// stated, empty where there is none: a head without it does not read.
 	Databases []HarnessPendingDatabase `json:"databases"`
+	// Keys is every keyring key something in the record is sealed under, each
+	// once and in order: what a rotation waits out before it drops one. None
+	// where the capture only removes files.
+	Keys []string `json:"keys,omitempty"`
 	// Version is the store's version of the record as it was read. Not on the
 	// wire.
 	Version uint64 `json:"-"`

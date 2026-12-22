@@ -517,7 +517,8 @@ func TestAListingCountsWhatNoCommandNames(t *testing.T) {
 	node.body = `{"secrets":[],"engine_keys":{"total":4,"by_key":{"k1":3,"k2":1}},` +
 		`"identity_values":{"people":{"k1":5,"k2":2},"invitations":{"k1":1}},` +
 		`"assistant_values":{"values":{"k1":7,"k2":4}},` +
-		`"executor_values":{"values":{"k1":6,"k2":1}}}`
+		`"executor_values":{"values":{"k1":6,"k2":1}},` +
+		`"waiting_memory_values":{"values":{"k1":3,"k2":8}}}`
 	inventory, err := node.client(t).Inventory(t.Context())
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
@@ -541,10 +542,14 @@ func TestAListingCountsWhatNoCommandNames(t *testing.T) {
 		t.Errorf("the executor sessions read %+v, want 6 under a key other than k2",
 			held.Executor)
 	}
+	if held.Waiting == nil || held.Waiting.Outside("k2") != 3 {
+		t.Errorf("the harness memory that waits reads %+v, want 3 under a key other than k2", held.Waiting)
+	}
 	var out strings.Builder
 	waitOut(&out, held, "k2")
 	if !strings.Contains(out.String(), "7 values in Ask Crewlet conversations") ||
 		!strings.Contains(out.String(), "6 executor sessions") ||
+		!strings.Contains(out.String(), "the harness memory of 3 runs waits") ||
 		!strings.Contains(out.String(), "1 outstanding invitations") {
 		t.Errorf("the rotation's wait-out said %q, want the conversations, the "+
 			"sessions and the invitation still under another key", out.String())

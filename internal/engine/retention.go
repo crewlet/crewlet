@@ -162,6 +162,10 @@ type retention struct {
 	// reads as nothing to report.
 	objects func(now time.Time, out *statelog.Reading)
 
+	// waiting fills the harness memory that waits to be applied, on the node
+	// holding the maintenance duty ([Engine.harnessPendingReading]).
+	waiting func(now time.Time, out *statelog.Reading)
+
 	// code fills Gitlet's half of a reading at now — what this
 	// node's committer refused busy for a backlog, and what its git cache
 	// and its compactor found ([Engine.codeReading]). Nil reads as nothing
@@ -330,6 +334,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		coverage:    e.vectorCoverage,
 		index:       e.indexReading,
 		objects:     e.objectsReading,
+		waiting:     e.harnessPendingReading,
 		code:        e.codeReading,
 		refs:        e.refsNearLimit,
 		entries:     e.entriesReading,

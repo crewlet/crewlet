@@ -30,6 +30,9 @@ import (
 // handed, the operation it was handed under and its encoded weight.
 type harnessLog struct {
 	err     error
+	refuse  error // answers every turn that changes a file
+	seats   map[string]error
+	before  func(executordomain.HarnessTurn)
 	outcome statelog.Outcome
 	yielded bool // answers every turn that yields to another as yielding
 	turns   []executordomain.HarnessTurn
@@ -43,9 +46,18 @@ func (l *harnessLog) ApplyHarnessTurn(_ context.Context, call executordomain.Cal
 	if err != nil {
 		return executordomain.HarnessResult{}, err
 	}
+	if l.before != nil {
+		l.before(t)
+	}
 	l.turns, l.ops, l.weights = append(l.turns, t), append(l.ops, call.OpID), append(l.weights, len(raw))
 	res := executordomain.HarnessResult{LeftOut: t.LeftOut, Yielded: l.yielded && t.Unless != ""}
 	res.Outcome = l.outcome
+	switch {
+	case l.refuse != nil && len(t.Files) > 0:
+		return res, l.refuse
+	case l.seats[t.Handle] != nil:
+		return res, l.seats[t.Handle]
+	}
 	return res, l.err
 }
 
@@ -55,6 +67,8 @@ type harnessSeals struct {
 	sealed []string
 	stores map[string]string
 	refuse error
+	lost   error            // answers every store opened
+	now    func() time.Time // mints a store's key, at random where nil
 }
 
 func (s *harnessSeals) PutHarnessStore(_ context.Context, _, _, path string, r io.Reader, size int64,
@@ -67,11 +81,18 @@ func (s *harnessSeals) PutHarnessStore(_ context.Context, _, _, path string, r i
 		s.stores = map[string]string{}
 	}
 	s.stores[path] = string(raw)
-	return executorkeep.SealedObject{Object: objstore.Object{Key: objstore.Key(uuid.New()), Size: size},
+	key := objstore.KeyAt(time.Now())
+	if s.now != nil {
+		key = objstore.KeyAt(s.now())
+	}
+	return executorkeep.SealedObject{Object: objstore.Object{Key: key, Size: size},
 		ContentKey: "k1"}, err
 }
 
 func (s *harnessSeals) OpenHarnessStore(_ context.Context, f executordomain.HarnessFile) (io.ReadCloser, error) {
+	if s.lost != nil {
+		return nil, s.lost
+	}
 	return io.NopCloser(strings.NewReader("the store at " + f.Path)), nil
 }
 
@@ -406,6 +427,22 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 	}
 }
 
+// A TEXT NO OBJECT TOOK LEAVES THE WHOLE TAKE UNAPPLIED, to be tried again whole,
+// never the rest applied without it. Mutation: leave that file out and apply.
+func TestATextNoObjectTookIsTriedAgainWhole(t *testing.T) {
+	t.Parallel()
+	log := &harnessLog{}
+	c := capturedOf(2, 10)
+	big := strings.Repeat("p", executordomain.HarnessInlineMaxBytes+1)
+	c.Changes[0].Captured, c.Changes[0].Size = &big, int64(len(big))
+	left, as := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).
+		ApplyMemory(t.Context(), c)
+	if as != "" || len(log.turns) != 0 || len(left.Files) != 2 {
+		t.Errorf("the take came to %+v, taken as %q in %d applies, want both files unapplied and none", left, as,
+			len(log.turns))
+	}
+}
+
 // A SKILL'S FILE NO OBJECT TOOK IS NAMED BESIDE THE REST BY THE COPY ITS BOX WAS
 // GIVEN, so the apply does not read the stored one as another's change; where
 // it was the skill's one change, nothing is named beside. Mutations, each red:
@@ -413,9 +450,9 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 	t.Parallel()
 	const page, script = "skills/deploy/SKILL.md", "skills/deploy/run.sh"
-	big, small := strings.Repeat("p", executordomain.HarnessInlineMaxBytes+1), "s"
 	changed := func(path, content string) executorkeep.FileChange {
 		return executorkeep.FileChange{Path: path, Kind: executorkeep.FileSkill, Format: executorkeep.WholeFile.Name(),
+			Binary: path == page,
 			Base:   &executorkeep.FileBase{Digest: executorkeep.FileDigest("was " + path)},
 			Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Captured: &content}
 	}
@@ -424,10 +461,10 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 		changes []executorkeep.FileChange
 		want    map[string]string
 	}{
-		"beside a change carried": {[]executorkeep.FileChange{changed(page, big), changed(script, small)},
+		"beside a change carried": {[]executorkeep.FileChange{changed(page, "p"), changed(script, "s")},
 			map[string]string{"skills/deploy/ref.md": ref["skills/deploy/ref.md"],
 				page: executorkeep.FileDigest("was " + page)}},
-		"alone": {[]executorkeep.FileChange{changed(page, big)}, nil},
+		"alone": {[]executorkeep.FileChange{changed(page, "p")}, nil},
 	} {
 		log := &harnessLog{}
 		w := writesOver(log, &harnessSeals{}, true)
@@ -436,7 +473,7 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref,
 			State: executorkeep.TakeFinal})
 		if as != executorkeep.TakeFinal || len(log.turns) != 1 || !slices.Equal(left.Files,
-			[]executorkeep.LeftOut{{Path: page, Why: executorkeep.LeftNoRoom}}) {
+			[]executorkeep.LeftOut{{Path: page, Why: executorkeep.LeftNoRoom, Size: 1}}) {
 			t.Fatalf("%s: the apply came to %+v, taken as %q, with %d turns", name, left, as, len(log.turns))
 		}
 		if got := log.turns[0].Beside; !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {

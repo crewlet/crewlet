@@ -1882,10 +1882,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
 		// The identity estate's half of a rotation and the access log's
-		// commands, and the assistant's and executor sessions', which a
-		// rotation waits out.
+		// commands, and the assistant's, the executor sessions' and the
+		// waiting harness memory's, which a rotation waits out.
 		Identity: keyring, Assistant: assistantValues, Executor: executorValues,
-		Access: accessValues,
+		Waiting: e.Backends().Fleet, Access: accessValues,
 		// The config surface, so writing a value the company reads
 		// re-activates its revision (ADR-0070) through `POST /config/reload`'s Reload.
 		Config: configSurface,

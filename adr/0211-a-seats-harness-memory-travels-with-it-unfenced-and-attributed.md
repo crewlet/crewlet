@@ -36,6 +36,11 @@
   - `internal/sandbox.TestALossCarriesTheWebItsTakeSaw`
   - `internal/sandbox/executor.TestAnotherNodesTakeSeesTheWebTheRunSaw`
   - `internal/engine.TestATakeWhoseReadersAreUnreadIsAppliedNowhere`
+  - `internal/engine.TestWhatNoNodeAppliedIsAppliedInOrderLater`
+  - `internal/engine.TestOneNeverAppliedIsDroppedByName`
+  - `internal/engine.TestPastABoundTheNewestIsRefusedByName`
+  - `internal/engine.TestAnOldDatabaseIsCopiedToAFreshKeyFirst`
+  - `internal/engine.TestARemovedSeatsWaitingMemoryGoesFirst`
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
@@ -455,3 +460,44 @@ nothing out itself. A final take that found nothing changed goes on the log only
 where an earlier read of its job had named files. What it costs: where the first
 take ran past the horizon and the second was minted afresh, or a node stops
 between the run's record and the log, the earlier row stands beside the later.
+
+## Amendment: a capture no node applied waits in the coordination store
+
+A company may run a single data node, and a run can end on a node that holds
+none. With no data node serving, or one not yet upgraded, a take had nowhere to
+go and its memory was lost. It is now sealed and filed in the coordination
+store, the one store every node reaches without a data node.
+
+**Applied under the take's own operation, late, in the order taken**, by any
+node that launches or takes from the seat and by the maintenance duty. Nothing
+excludes two of them: the operation makes the second write the first's. The
+order is the instant of filing, never earlier than what already waits, so one
+node's slow clock does not reorder a seat's captures. An entry that cannot be
+ended holds up those behind it, since each was made on what the one before left.
+
+**Every end is on the log, then on the run's record, then the entry goes**, and
+each step may be made again. A capture never to be applied is an apply of no
+file naming each, under an operation of its own that yields to the take's: had
+the take landed unseen, saying its files were dropped would be false. An entry
+whose take has not yet marked the run stays, ended, until it has, or that mark
+would say for good that something waits.
+
+**Past a bound the newest is refused.** Dropping the oldest would take from the
+seat the change the later ones were made on. The bounds are what the
+coordination store can give up without failing the leases and run records it
+holds beside them.
+
+**A database waits as its object, named by the entry's head**, which the
+collector reads (ADR-0206). Past `objstore.RecordWithin` no row may name that
+key (ADR-0027), so a drain first copies the object to a fresh key and writes the
+entry that names it.
+
+**Refused:**
+
+- **The node's own disk.** The box's node is often the one that goes, and
+  another node's launch could not read it.
+- **Leaving the box up until a data node serves.** A box is a run's cost and a
+  seat's slot, and its host is lost as easily.
+- **An object per capture with no record.** The order, the run and the bound
+  would each need a listing of the object store, which the collector would
+  empty a day later.

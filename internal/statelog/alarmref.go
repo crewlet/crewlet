@@ -200,6 +200,11 @@ var alarmMeaning = map[Kind]string{
 	KindObjectsBucketNearCeiling: "The fleet's own object bucket on the broker holds " +
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
+	KindHarnessMemoryNearLimit: "What seats' harnesses remembered waits, because no data " +
+		"node can apply it, and uses four fifths of what may wait: 32 runs or 8 MiB of " +
+		"one seat and harness, or the company's bound, 64 MiB to 256 MiB by its agent " +
+		"seats. Past either, a run's new memory is dropped and its run says so. Raised by " +
+		"the maintenance duty's holder, which reads it every quarter of an hour.",
 	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
 		"than the reservation the fleet's object bucket holds, and its boot did not raise " +
 		"the bucket to it, so uploads stay held to the smaller reservation. The decision " +

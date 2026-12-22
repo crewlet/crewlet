@@ -99,6 +99,12 @@ const (
 	// inside a maintenance window. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// HarnessMemoryAlarmFraction is how much of either bound on the harness
+	// memory that waits may be used before an operator is told. Past the bound a
+	// run's memory is dropped, and a seat uses up the fifth left over in about
+	// six turns that each write some.
+	HarnessMemoryAlarmFraction = 0.8
+
 	// WALAlarmBytes is a write-ahead log large enough to say a checkpoint is not
 	// happening: a gibibyte, where the driver's 1 000-frame autocheckpoint keeps
 	// it at megabytes. A copy holds it too, for its whole run (store.DB.Copies):
@@ -301,6 +307,7 @@ const (
 
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
+	KindHarnessMemoryNearLimit    Kind = "harness_memory_near_limit"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 
@@ -585,6 +592,18 @@ type Reading struct {
 	// fleet on S3, which reserves nothing. A zero MaxBytes is "not measured",
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
+
+	// HarnessMemoryWaits is how many captures of harness memory wait for a node
+	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
+	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
+	// ...Seat is the seat using the most of its own bound and ...SeatUsed how
+	// much of it, 1 being all. As the maintenance duty's holder last read them:
+	// zero on every other node.
+	HarnessMemoryWaits                        int
+	HarnessMemoryBytes, HarnessMemoryMaxBytes int64
+	HarnessMemoryOldest                       time.Duration
+	HarnessMemorySeat                         string
+	HarnessMemorySeatUsed                     float64
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
@@ -1783,6 +1802,27 @@ var table = []rule{
 			"where it cannot. Or move the files to an S3-compatible bucket with `crewlet " +
 			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
+	},
+	{
+		// Either bound at four fifths: a seat's own is what one seat with nobody to
+		// apply its memory meets, the company's what many do.
+		kind:  KindHarnessMemoryNearLimit,
+		title: "Saved agent memory is waiting",
+		person: "Memory your agents saved has not been stored yet, and there is little room for more. " +
+			"Check that a server holding the company's data is running.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d run(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
+					"company's %s, and seat %s uses %.0f%% of its own bound",
+					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
+					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed),
+				r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
+					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
+		},
+		remedy: "Past either bound a run's harness memory is dropped and named on the run. Get a data " +
+			"node serving the executor log: `crewlet fleet` shows which are up and how far each has " +
+			"applied. Mid-upgrade, finish it: nothing is applied while a node reads records older " +
+			"than these. The `harness_memory_still_waits` lines name each seat and why. What waits " +
+			"is applied within a quarter of an hour once it can be.",
 	},
 	{
 		kind:  KindObjectsBucketRaiseRefused,

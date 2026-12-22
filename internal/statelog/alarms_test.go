@@ -318,6 +318,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsBucketBytes: 9 << 30, ObjectsBucketMaxBytes: 10 << 30},
 			"holds 9.0 GiB of its 10.0 GiB reservation",
 		},
+		"harness memory that waits near its bound": {
+			statelog.KindHarnessMemoryNearLimit,
+			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
+				HarnessMemoryOldest: 3 * time.Hour, HarnessMemorySeat: "swe", HarnessMemorySeatUsed: 27.0 / 32},
+			"27 run(s)' harness memory waits to be applied, the oldest for 3h",
+		},
 		"an object bucket raise a boot did not make": {
 			statelog.KindObjectsBucketRaiseRefused,
 			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketKept: 1 << 30,
@@ -1725,6 +1731,27 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 		}), statelog.KindObjectsBucketNearCeiling)
 		if fired != c.fires {
 			t.Errorf("%d MiB of %d MiB: fired %v, want %v", c.bytes, c.max, fired, c.fires)
+		}
+	}
+}
+
+// THE WAITING MEMORY'S ALARM FIRES AT FOUR FIFTHS OF EITHER BOUND, the seat's or
+// the company's, and not on a node that measured neither. Mutation: judge one
+// bound alone.
+func TestTheWaitingMemoryAlarmFiresAtEitherBound(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		bytes, max int64
+		seat       float64
+		fires      bool
+	}{
+		{79, 100, 0.79, false}, {80, 100, 0.1, true}, {1, 100, 0.8, true}, {0, 0, 0, false}, {5, 0, 0, false},
+	} {
+		_, fired := find(statelog.Evaluate(statelog.Reading{HarnessMemoryWaits: 1,
+			HarnessMemoryBytes: c.bytes << 20, HarnessMemoryMaxBytes: c.max << 20, HarnessMemorySeatUsed: c.seat,
+		}), statelog.KindHarnessMemoryNearLimit)
+		if fired != c.fires {
+			t.Errorf("%d MiB of %d MiB with a seat at %v: fired %v, want %v", c.bytes, c.max, c.seat, fired, c.fires)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -466,6 +467,36 @@ type fakeAssistant struct{ count assistantdomain.SealedCount }
 
 func (f fakeAssistant) SealedKeys(context.Context) (assistantdomain.SealedCount, error) {
 	return f.count, nil
+}
+
+// THE LISTING COUNTS THE HARNESS MEMORY THAT WAITS BY EVERY KEY IT IS SEALED
+// UNDER: a key dropped while one waits under it loses that memory. A node given
+// no coordination store to ask says so with a null. Mutation: count a run under
+// its first key alone.
+func TestAListingCountsTheHarnessMemoryThatWaits(t *testing.T) {
+	t.Parallel()
+	fleet := coordmem.NewFleet()
+	for i, keys := range [][]string{{"k0"}, {"k0", "k1"}, nil} {
+		filed, err := fleet.CreateHarnessPending(t.Context(), coord.HarnessPending{
+			HarnessPendingHead: coord.HarnessPendingHead{ID: coord.HarnessPendingID{Handle: "swe",
+				Harness: "codex", TakenAt: clock.Add(time.Duration(i) * time.Second), OpID: fmt.Sprintf("op-%d", i)},
+				V: coord.HarnessPendingVersion, Turn: "t1", Launch: "l1", Changes: 1, Keys: keys},
+			Body: []byte("{}")})
+		if err != nil || !filed {
+			t.Fatalf("CreateHarnessPending = (%v, %v), want filed", filed, err)
+		}
+	}
+	opts := secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet, Cipher: cipherFor(t, "k1"),
+		ActiveKeyID: "k1", Now: func() time.Time { return clock }, Waiting: fleet}
+	code, body := call(t, mounted(t, opts, iam.AllGrants...), http.MethodGet, "/secrets", "")
+	if code != http.StatusOK || !strings.Contains(body, `"waiting_memory_values":{"values":{"k0":2,"k1":1}}`) {
+		t.Errorf("the listing = %d %s, want the waiting memory counted under each of its keys", code, body)
+	}
+	opts.Waiting = nil
+	code, body = call(t, mounted(t, opts, iam.AllGrants...), http.MethodGet, "/secrets", "")
+	if code != http.StatusOK || !strings.Contains(body, `"waiting_memory_values":null`) {
+		t.Errorf("a node with no store to ask listed %d %s, want it said", code, body)
+	}
 }
 
 // THE LISTING COUNTS THE SEATS' EXECUTOR SESSIONS BY KEY, for the assistant's
