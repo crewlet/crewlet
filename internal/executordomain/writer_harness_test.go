@@ -228,7 +228,7 @@ func TestADeleteDuringATurnSticks(t *testing.T) {
 		memory("memory/b.md", nil, some("B"))}
 	applyTurn(t, w, turnOf(newTurnID(), given...))
 
-	removed, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/b.md")
+	removed, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/b.md", "")
 	if err != nil || !removed.Recorded {
 		t.Fatalf("the person's delete answered (%+v, %v)", removed, err)
 	}
@@ -383,7 +383,7 @@ func TestAnEntrysDeleteTakesThatEntryAlone(t *testing.T) {
 		t.Errorf("deleting an entry the file lacks answered %v; want ErrNotFound", err)
 	}
 	if _, err = w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code",
-		"memory/none.md"); !errors.Is(err, executordomain.ErrNotFound) {
+		"memory/none.md", ""); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("deleting a file the set lacks answered %v; want ErrNotFound", err)
 	}
 }
@@ -577,7 +577,7 @@ func TestAPersonDeletesAFileAndItsIndexLinesGo(t *testing.T) {
 		memory("memory/a.md", nil, some("A")), memory("memory/b.md", nil, some("B"))))
 
 	res, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
-		"memory/b.md")
+		"memory/b.md", "")
 	if err != nil || res.Outcome != statelog.OutcomeApplied || !res.Recorded {
 		t.Fatalf("the person's delete answered (%+v, %v)", res, err)
 	}
@@ -608,7 +608,7 @@ func TestAPersonsDeleteOfAClaudeMemoryTakesItsIndexLine(t *testing.T) {
 		memory("a.md", nil, some("A")), memory("b.md", nil, some("B"))))
 
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("b.md", ""), "ana", "claude-code",
-		"b.md"); err != nil {
+		"b.md", ""); err != nil {
 		t.Fatalf("the person's delete: %v", err)
 	}
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Content != "- [A](a.md) - about a\n" {
@@ -648,7 +648,7 @@ func TestTheDeleteRecordNamesThePerson(t *testing.T) {
 		memory("memory/b.md", nil, some("B"))))
 
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
-		"memory/b.md"); err != nil {
+		"memory/b.md", ""); err != nil {
 		t.Fatal(err)
 	}
 	record, err := executordomain.Decode(lastRecord(t, n))
@@ -766,7 +766,7 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 	before := harnessSet(t, n)
 
 	for _, part := range []string{"skills/deploy/scripts/go.sh", "skills/deploy/SKILL.md"} {
-		_, err := w.RemoveHarnessFile(t.Context(), personDelete(part, ""), "ana", "claude-code", part)
+		_, err := w.RemoveHarnessFile(t.Context(), personDelete(part, ""), "ana", "claude-code", part, "")
 		var refused *executordomain.PartOfSkillError
 		if !errors.As(err, &refused) || refused.Skill != "skills/deploy" || refused.Path != part ||
 			!errors.Is(err, executordomain.ErrInvalid) {
@@ -782,7 +782,7 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 	}
 
 	res, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
-		"skills/deploy")
+		"skills/deploy", "")
 	if err != nil || res.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("the skill's delete answered (%+v, %v)", res, err)
 	}
@@ -802,7 +802,7 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 		t.Errorf("after the skill's delete the set holds %q; want the other skill and the memory", kept)
 	}
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/review/x", ""), "ana", "claude-code",
-		"skills/review/x"); !errors.Is(err, executordomain.ErrNotFound) {
+		"skills/review/x", ""); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("deleting a path that is neither a file nor a skill answered %v; want ErrNotFound", err)
 	}
 }
@@ -823,7 +823,7 @@ func TestAPersonsDeleteOfASkillForgetsItsRecord(t *testing.T) {
 		skill("skills/review/SKILL.md", "---\nname: review\n---\n"), record))
 
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
-		"skills/deploy"); err != nil {
+		"skills/deploy", ""); err != nil {
 		t.Fatal(err)
 	}
 	f, ok := fileIn(harnessSet(t, n), "skills/.usage.json")
@@ -1263,7 +1263,7 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 				w = harnessWriterWith(t, n, objects, executorkeep.Formats{format.Name(): strict})
 			}
 			res, err := w.RemoveHarnessFile(t.Context(), personDelete(tc.delete, ""), "ana", "claude-code",
-				tc.delete)
+				tc.delete, "")
 			if err != nil || res.Outcome != statelog.OutcomeApplied {
 				t.Fatalf("the skill's delete answered (%+v, %v); want it applied", res, err)
 			}

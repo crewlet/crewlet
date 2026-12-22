@@ -38,10 +38,6 @@ const (
 // conversation is the conversation the cases' turns are on.
 const conversation = "C0FOUNDER/1700000000.000100"
 
-// searchedAfter is the instant every search here asks past, to the nanosecond,
-// so a wire that rounds it answers another question.
-var searchedAfter = time.Date(2026, 12, 20, 7, 30, 0, 123456789, time.UTC)
-
 // crossedAt is the instant the cases' rows and listings carry.
 var crossedAt = time.Unix(1_700_000_000, 0).UTC()
 
@@ -234,11 +230,16 @@ func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 		Siblings: []executordomain.Session{ended}, SiblingsOmitted: 1, Position: atLog(9)}, nil
 }
 
+// searchedWithin is the window every case asks for past sessions within, to the
+// nanosecond, so a wire that rounds it answers another question.
+var searchedWithin = executorkeep.SearchedKept{After: time.Date(2026, 12, 10, 7, 30, 0, 123456789, time.UTC),
+	Before: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
+
 func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
-	after time.Time, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	l.asked("searched", fresh)
-	if !after.Equal(searchedAfter) {
-		return executordomain.SearchedHeads{}, fmt.Errorf("asked for what was kept after %v, want %v", after, searchedAfter)
+	if kept != searchedWithin {
+		return executordomain.SearchedHeads{}, fmt.Errorf("asked within %+v, want %+v", kept, searchedWithin)
 	}
 	s := sessionOf(handle, endedTurn, conversationKey+"/other")
 	s.Harness = harness
@@ -606,8 +607,8 @@ func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
 }
 
 func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
-	handle, harness, path string) (executordomain.HarnessResult, error) {
-	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s", handle, harness, path), c), nil
+	handle, harness, path, with string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s:%s", handle, harness, path, with), c), nil
 }
 
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
@@ -655,14 +656,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
 
-	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", searchedAfter, executordomain.SearchedRead())
+	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
+		executordomain.SearchedRead())
 	if err != nil || len(searched.Sessions) != 1 || searched.Sessions[0].Harness != "hermes" ||
 		searched.Sessions[0].ConversationKey != conversation+"/other" ||
 		!slices.Equal(searched.Cut, []string{liveTurn}) || searched.CutUnread != 3 {
 		t.Fatalf("searched = (%+v, %v)", searched, err)
 	}
 	whole(t, "a searched session", searched.Sessions[0])
-	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", searchedAfter, executordomain.SearchedRead())
+	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
+		executordomain.SearchedRead())
 	sameHere(t, "searched", searched, hereSearched, err)
 
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}
@@ -1016,8 +1019,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a harness write on a node with no object store crossed as %v", err)
 	}
 	for name, write := range map[string]func() (executordomain.HarnessResult, error){
-		"remove_harness_file:swe:claude-code:memory/b.md": func() (executordomain.HarnessResult, error) {
-			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md")
+		"remove_harness_file:swe:claude-code:memory/b.md:memory/of-b": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md", "memory/of-b")
 		},
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")

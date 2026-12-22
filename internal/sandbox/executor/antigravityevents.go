@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -337,12 +338,14 @@ func agyExit(tool, output string) (code int, printed string) {
 	if err != nil || tool != agyRunCommand {
 		return 0, ""
 	}
-	return code, withoutMiddle(printed, agyLeftOut)
+	return code, withoutMiddle(printed, agyLeftOut())
 }
 
 // agyLeftOut is Antigravity's line for the middle of an output past some 10,000
 // bytes, of which it shows the first and last 5,000 (measured on 1.5.30).
-var agyLeftOut = regexp.MustCompile(`\n<truncated \d+ of \d+ bytes from the middle of the output>\n`)
+var agyLeftOut = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\n<truncated \d+ of \d+ bytes from the middle of the output>\n`)
+})
 
 // agySubject is what a builtin was given as a transcript names it: a command by
 // its CommandLine, a field no other harness has, else as [kimiSubject] reads it.

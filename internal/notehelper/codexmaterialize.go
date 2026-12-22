@@ -61,20 +61,49 @@ func codexMaterialize(sessions, thread string) error {
 }
 
 // materializeRollout replaces the compressed rollout z with the plain file
-// beside it, under its name less `.zst`, its mode and mtime kept: decoded to
-// a temporary file, then linked in, so the plain name never holds part of
-// it. A plain file already there is never overwritten and wins: Codex writes
-// it before removing the `.zst`, so it is the newer, and the stale `.zst`
-// is removed, since a resume would take it over the plain one (measured on
-// 0.171.0).
+// beside it, under its name less `.zst`, its mode and mtime kept. A plain
+// rollout already there is never overwritten and wins: Codex writes it before
+// removing the `.zst`, so it is the newer, and the stale `.zst` is removed,
+// since a resume would take it over the plain one (measured on 0.171.0). Z IS
+// REMOVED FOR NOTHING ELSE AT THAT NAME ([rolloutAt]), being then the
+// session's only copy.
 func materializeRollout(z string) error {
 	plain := strings.TrimSuffix(z, codexCompressed)
-	switch _, err := os.Lstat(plain); {
-	case err == nil:
-		return os.Remove(z)
-	case !errors.Is(err, fs.ErrNotExist):
+	there, err := rolloutAt(plain)
+	if err == nil && !there {
+		err = writePlain(z, plain)
+	}
+	if err != nil {
 		return err
 	}
+	return os.Remove(z)
+}
+
+// rolloutAt reports whether path is a rollout: a file that holds something
+// and opens, or a link that leads to one. False where nothing is there or a
+// link leads nowhere, as one the launch left does once Codex compressed the
+// file it led to; an error for anything else, which is neither the session nor
+// the helper's to remove.
+func rolloutAt(path string) (bool, error) {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !info.Mode().IsRegular() || info.Size() == 0:
+		return false, fmt.Errorf("%s holds no rollout", path)
+	}
+	f, err := os.Open(path) //nolint:gosec // the session's own rollout
+	if err != nil {
+		return false, err
+	}
+	return true, f.Close()
+}
+
+// writePlain decodes the compressed rollout z to a temporary file, then links
+// it in as plain, so that name never holds part of it.
+func writePlain(z, plain string) error {
 	info, err := os.Stat(z)
 	if err != nil {
 		return err
@@ -92,10 +121,24 @@ func materializeRollout(z string) error {
 	if err = os.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
 		return err
 	}
-	if err = os.Link(tmp, plain); err != nil && !errors.Is(err, fs.ErrExist) {
+	return linkPlain(tmp, plain)
+}
+
+// linkPlain links tmp in as plain, in place of a link there that leads
+// nowhere, and leaves a rollout that took the name since it was looked at.
+func linkPlain(tmp, plain string) error {
+	err := os.Link(tmp, plain)
+	if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return os.Remove(z)
+	there, err := rolloutAt(plain)
+	if err != nil || there {
+		return err
+	}
+	if err = os.Remove(plain); err != nil {
+		return err
+	}
+	return os.Link(tmp, plain)
 }
 
 // decodeBeside decodes the zstd file z into a new temporary file in plain's

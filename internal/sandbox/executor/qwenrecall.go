@@ -22,21 +22,51 @@ import (
 // QWEN_DEBUG_LOG_FILE is on. No setting moves it apart from the sessions.
 func (p Paths) QwenDebugDir() string { return p.QwenDir() + "/debug" }
 
+// QwenDebugged is the sessions, one a line, whose debug log a run has Qwen Code keep
+// in a directory not known to lie in the box's home, each written before Qwen Code
+// starts, so the clear removes the log of a run killed first ([qwenDebuggedGone]).
+// KEPT BY THE CLEAR ([keptRecords]) till each log is known gone.
+func (p Paths) QwenDebugged() string { return p.WorkDir() + "/qwen-debugged" }
+
+// qwenOwnLogGone is the shell functions `qrown SESSION`, which removes that session's
+// debug log, and `latest` where it leads there, and `qrkept`, which does it for each
+// session [Paths.QwenDebugged] names and removes the record once every log is known
+// gone: outside the home, a directory not there now may be back, its log in it. A
+// record that is no file, or a line naming no session, is none. A session carried to
+// another box over the same directory loses the log that box is writing as this one's
+// clear runs: one recall log, never a person's file.
+func qwenOwnLogGone(paths Paths) string {
+	dir, at := shellword.Quote(paths.QwenDebugDir()), shellword.Quote(paths.QwenDebugged())
+	return `qrown() { rm -f ` + dir + `/"$1".txt; case $(readlink ` + dir + `/latest 2> /dev/null) in "$1".txt | */"$1".txt) rm -f ` + dir + `/latest;; esac; }
+qrkept() { qru=; if [ -f ` + at + ` ] && [ ! -L ` + at + ` ]; then while IFS= read -r qro; do case $qro in '' | *[!0-9A-Za-z_-]*) continue;; esac
+qrown "$qro"; if [ -d ` + dir + ` ] && [ -x ` + dir + ` ]; then [ ! -e ` + dir + `/"$qro".txt ] && [ ! -L ` + dir + `/"$qro".txt ]; else [ ! -d ` + dir + ` ] && crinhome ` + dir + `; fi || qru=1
+done < ` + at + `; fi; [ -n "$qru" ] || rm -f ` + at + ` || :; }`
+}
+
+// qwenDebuggedGone is the shell removing the debug logs [Paths.QwenDebugged] names.
+func qwenDebuggedGone(paths Paths) string {
+	return homeInsideShell(paths.Home) + qwenOwnLogGone(paths) + "\nqrkept"
+}
+
 // qwenRecallStart is the part of a run's script that has Qwen Code keep its
 // debug log: qr says it is kept, ql is the session's, qp its lines before the run,
 // and qm a memory the run started with, one to recall. A box whose own environment
 // has the log on keeps its files; any other's are the run's to remove, by qrgone
 // now and, where this run keeps one (qd), however it ends ([qwenCheckoutsGate]).
-// A directory that is a link goes as one, never what it names.
+// A directory that is a link goes as one, never what it names. IN A DIRECTORY NOT
+// KNOWN TO LIE IN THE HOME ONLY THIS SESSION'S LOG GOES: the others there are a
+// person's or another box's. qrmark records the session first ([Paths.QwenDebugged]).
 func qwenRecallStart(paths Paths) string {
 	q := shellword.Quote
-	dir := q(paths.QwenDebugDir())
+	dir, home, at := q(paths.QwenDebugDir()), "crinhome "+q(paths.QwenDir()), q(paths.QwenDebugged())
 	return bareReleaseShell("qr") + `case "$qr" in ` + strings.Join(lostReleases[QwenCodeName], "|") + `) ;; *) qr= ;; esac
-qrgone() { qd=; if [ -L ` + dir + ` ]; then rm -f ` + dir + `; else rm -f ` + dir + `/*.txt ` + dir + `/latest; rmdir ` + dir + ` 2> /dev/null || :; fi; }
+` + homeInsideShell(paths.Home) + qwenOwnLogGone(paths) + `
+qrmark() { ` + home + ` || printf '%s\n' "$s" >> ` + at + `; }
+qrgone() { qd=; if ! ` + home + `; then qrown "$s"; qrkept; elif [ -L ` + dir + ` ]; then rm -f ` + dir + `; else rm -f ` + dir + `/*.txt ` + dir + `/latest; rmdir ` + dir + ` 2> /dev/null || :; fi; }
 qb=${` + qwenMemoryBase + `:-}; [ -n "$qb" ] || qb=` + q(paths.QwenMemoryDir()) + `
 qd= qp=0 ql=` + dir + `/"$s".txt qm=$(find "$qb" -type f -name '*.md' ! -name MEMORY.md 2> /dev/null | head -n 1)
 case "$(printf %s "${QWEN_DEBUG_LOG_FILE-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
-''|0|false|off|no) qrgone; [ -z "$qr" ] || { qd=1; export QWEN_DEBUG_LOG_FILE=1; };;
+''|0|false|off|no) qrgone; [ -z "$qr" ] || ! qrmark || { qd=1; export QWEN_DEBUG_LOG_FILE=1; };;
 *) [ ! -f "$ql" ] || qp=$(wc -l < "$ql" | tr -d ' ');; esac
 `
 }

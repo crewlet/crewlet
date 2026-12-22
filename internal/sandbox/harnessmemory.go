@@ -73,6 +73,22 @@ type MemoryTake struct {
 	// take is applied.
 	Stores map[string]*HarnessStore
 
+	// Together is the store of Stores the rest of the take means nothing
+	// without, by its path, empty for none: where its change cannot be kept, no
+	// other is.
+	Together string
+
+	// Unheard is what of the memory the harness did not read and may have
+	// dropped, in words for the log, though the take keeps the rest: empty for
+	// nothing.
+	Unheard string
+
+	// Check asks what the harness itself left whether the take may be kept, nil
+	// for one with nothing to ask: words for the log ([MemoryTake.Unheard]), or
+	// why none of it is. CALLED BY THE TAKE'S READER, once the box's record is
+	// known for the launch's own (Launch), which the asking goes by.
+	Check func(ctx context.Context) (string, error)
+
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
 	Web bool
@@ -135,6 +151,9 @@ type MemoryCapture struct {
 	// Beside is [MemoryTake]'s, and Stores, read before the apply returns.
 	Beside map[string]string
 	Stores map[string]*HarnessStore
+
+	// Together is [MemoryTake]'s.
+	Together string
 
 	// Launch is the job's launch, State what the take found the job in and
 	// MintedAt the instant [MemoryWrites.MintedAt] answered: with the seat, the
@@ -214,8 +233,8 @@ func (c *Coordinator) dueMemory(ctx context.Context, run PendingRun, box Sandbox
 		return nil, storeSilent(ctx, fmt.Errorf("sandbox: reading run %s to take its harness's memory: %w",
 			run.TurnID, err))
 	case !found || row.LaunchID != run.LaunchID:
-		log.InfoContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "launch_id", run.LaunchID,
-			"detail", "the run's record is gone or another job's")
+		log.InfoContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID,
+			"launch_id", run.LaunchID, "detail", "the run's record is gone or another job's")
 		return nil, nil
 	case row.Launch.MemoryTaken:
 		return nil, nil
@@ -223,7 +242,8 @@ func (c *Coordinator) dueMemory(ctx context.Context, run PendingRun, box Sandbox
 		// A JOB THAT NEVER STARTED CHANGED NOTHING, and the box the row names is
 		// the turn's earlier job's, taken at its own end. One whose node died
 		// before its start was recorded reads the same, so it is only logged.
-		log.InfoContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "launch_id", run.LaunchID,
+		log.InfoContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID,
+			"launch_id", run.LaunchID,
 			"detail", "the run's record holds no start of its job, so nothing of its harness's memory is due; "+
 				"what a job whose start was not recorded changed of it is not kept")
 		return nil, nil
@@ -324,12 +344,17 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 	room := memorySpool{c: c}
 	defer room.release()
 	take, state, err := c.readMemory(taking, due, box, over, &room)
+	if take.Unheard != "" && state == executorkeep.TakeFinal {
+		log.WarnContext(ctx, "harness_memory_partly_read", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+			"harness", take.Harness, "detail", take.Unheard)
+	}
 	switch {
 	case err != nil:
 		if errors.Is(taking.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("it was not taken within the time a box's read gives it: %w", err)
 		}
-		log.WarnContext(ctx, "harness_memory_not_kept", "run", due.row.TurnID, "detail", err.Error())
+		log.WarnContext(ctx, "harness_memory_not_kept", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+			"detail", err.Error())
 		take = MemoryTake{Harness: due.row.Harness}
 		for _, p := range due.taker.MemoryPlaces() {
 			take.LeftOut.Add(p, executorkeep.LeftUntaken)
@@ -404,6 +429,10 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 		return take.leftAll(executorkeep.LeftUnbased), executorkeep.TakeUnbased, nil
 	case !over:
 		return take.leftAll(executorkeep.LeftStillRunning), executorkeep.TakeStillRunning, nil
+	case take.Check != nil:
+		if take.Unheard, err = take.Check(ctx); err != nil {
+			return MemoryTake{}, "", err
+		}
 	}
 	return take, executorkeep.TakeFinal, nil
 }
@@ -415,8 +444,8 @@ func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) Memor
 	prov := d.row.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = d.row.TurnID, prov.Web || take.Web
 	return MemoryCapture{Handle: d.row.AgentHandle, Harness: take.Harness, Provenance: prov, Changes: take.Changes,
-		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Launch: d.row.LaunchID, State: state,
-		MintedAt: d.mintedAt}
+		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Together: take.Together,
+		Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
 }
 
 // memoryUnread names run's harness memory untaken where its box was read by
