@@ -108,14 +108,19 @@ const keptOnVersion = 15
 const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
-// files is stamped at: the op's own ([harnessVersion]) or, where it writes an
-// executable, an unloaded or a binary file, sizes one left out or lands late,
+// files applied in order is stamped at: the op's own ([harnessVersion]) or, where
+// it writes an executable, an unloaded or a binary file or sizes one left out,
 // that field's ([harnessExecutableVersion], [harnessUnloadedVersion],
-// [harnessBinaryVersion], [harnessAsOfVersion]). Exported for the gate that writes any of them only
+// [harnessBinaryVersion]). A late apply's is [HarnessLateRecordVersion]. Exported for the gate that writes any of them only
 // once every node applying the log reads them all (statelog.Readers), so a
 // rolling upgrade defers none of a seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
-	harnessBinaryVersion, harnessAsOfVersion)
+	harnessBinaryVersion)
+
+// HarnessLateRecordVersion is what a late apply's record is stamped at, apart
+// from [HarnessRecordVersion] so that beside a node reading only that one a take
+// still lands as its job ends, and what already waits goes on waiting.
+const HarnessLateRecordVersion = harnessAsOfVersion
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -190,8 +195,8 @@ const harnessBinaryVersion = 25
 // harnessAsOfVersion stamps a late apply's record, which says the instant its
 // change is of ([HarnessFiles.AsOf]). An older build retains it: applied without
 // it, its rows would call the change newer than every take before the apply, and
-// a writer there would hold a later capture back for it. Gated as
-// [HarnessRecordVersion] is.
+// a writer there would hold a later capture back for it. Gated at
+// [HarnessLateRecordVersion].
 const harnessAsOfVersion = 26
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported

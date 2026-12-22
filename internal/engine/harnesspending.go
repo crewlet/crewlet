@@ -386,10 +386,10 @@ func (p harnessPending) drain(ctx context.Context, handle, harness string) error
 // attempt applies one entry, or records that it never will be, and answers its
 // end. An error is an entry that stays.
 func (p harnessPending) attempt(ctx context.Context, h coord.HarnessPendingHead) (pendingEnd, error) {
-	// THE READERS FIRST: until every node reads a harness record neither an
+	// THE READERS FIRST: until every node reads a late record neither an
 	// apply nor an end can be written, and nothing below is worth its time.
-	if readers := p.writes.readers(ctx); !readers.reads {
-		return pendingEnd{}, fmt.Errorf("not every node applying the executor log reads harness files: %s",
+	if readers := p.writes.readers(ctx, true); !readers.reads {
+		return pendingEnd{}, fmt.Errorf("not every node applying the executor log reads harness memory that waited: %s",
 			cmp.Or(readers.below, readers.unread))
 	}
 	minted, ok := statelog.OpMintedAt(h.ID.OpID)

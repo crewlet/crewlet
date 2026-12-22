@@ -463,8 +463,13 @@ what may be written for it, so the request says when it was filed to wait
   after the filing, an entry that a capture ahead removed stands removed and is
   named. The filing is timed by the broker, as every record it is judged against
   is, never by the clock of the node that took the capture. The queue and the log
-  are two streams, whose leaders may be two members of a cluster: what was done
-  within the difference of their clocks may be judged on its other side.
+  are two streams, whose leaders may be two members of a cluster, and a leader
+  may give way to another: what was done within the difference of their clocks may
+  be judged on its other side.
+- **What waits stays until an upgrade ends.** A late record has a version of its
+  own (`HarnessLateRecordVersion`), written once every node applying the log reads
+  it. A take applied as its job ends asks the lower one, so beside an older node
+  only what already waited is held back.
 - **A file a newer index line names stands.** A late turn that removed a file
   whose line another turn wrote after the filing never saw that line, so the file
   stays with it and is named `changed_meanwhile`.

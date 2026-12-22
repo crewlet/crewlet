@@ -167,9 +167,10 @@ type harnessMemoryWrites struct {
 	objects func() (harnessObjects, error)
 
 	// readers is whether every node applying the executor log reads a
-	// record of a seat's harness files (executordomain.HarnessRecordVersion):
-	// yes, below, or not known.
-	readers func(ctx context.Context) harnessReaders
+	// record of a seat's harness files (executordomain.HarnessRecordVersion), or
+	// a late one's (executordomain.HarnessLateRecordVersion): yes, below, or not
+	// known.
+	readers func(ctx context.Context, late bool) harnessReaders
 
 	// rebases records the instant an apply is minted at past the operation
 	// ledger's horizon, judged at now, this node's clock.
@@ -197,14 +198,18 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 			}
 			return store, nil
 		},
-		readers: func(ctx context.Context) harnessReaders {
+		readers: func(ctx context.Context, late bool) harnessReaders {
 			answer := e.executorMediaRead(ctx)
-			if !answer.harness.reads && answer.harness.below == "" {
+			readers := answer.harness
+			if late {
+				readers = answer.late
+			}
+			if !readers.reads && readers.below == "" {
 				// A GATE THAT COULD NOT READ THE READERS AT ALL says why on the
 				// media's answer, never the harness's.
-				answer.harness.unread = cmp.Or(answer.harness.unread, answer.unread)
+				readers.unread = cmp.Or(readers.unread, answer.unread)
 			}
-			return answer.harness
+			return readers
 		}}
 	if e.backends != nil && e.backends.Fleet != nil {
 		writes.pending = &harnessPending{store: e.backends.Fleet, cipher: e.Cipher, writes: writes,
@@ -291,15 +296,14 @@ func withoutLast(ctx context.Context, keep time.Duration) (context.Context, cont
 }
 
 // apply is one attempt at c, each store of it sealed already: once every node
-// applying the log reads a record of harness files, each file the request has
-// no room for sealed first. FiledAt is when c was filed to wait, zero
-// where it did not.
+// applying the log reads its record, each file the request has no room for
+// sealed first. FiledAt is when c was filed to wait, zero where it did not.
 // AN ERROR IS NOTHING KNOWN TO BE ON THE LOG, an outcome it did not say among
 // them.
 func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture, filedAt time.Time) (
 	executordomain.HarnessResult, error) {
 
-	if readers := w.readers(ctx); !readers.reads {
+	if readers := w.readers(ctx, !filedAt.IsZero()); !readers.reads {
 		return executordomain.HarnessResult{}, fmt.Errorf("not every node applying the executor log is known "+
 			"to read a seat's harness files: %s", cmp.Or(readers.below, readers.unread))
 	}

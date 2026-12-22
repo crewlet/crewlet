@@ -1417,8 +1417,8 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 }
 
 // since is [executorkeep.Since] for the file at path, nil where the turn is
-// judged in order there: it is not late, or nobody changed the file after its
-// take. An entry is as of the turn that wrote it, and as of the file where it
+// judged in order there: it is not late, or nobody changed the file after it
+// was filed. An entry is as of the turn that wrote it, and as of the file where it
 // names none or is gone, which a row does not say of an entry.
 func (p *harnessPlanner) since(path string) executorkeep.Since {
 	if p.filedAt.IsZero() {
@@ -1446,7 +1446,7 @@ func (p *harnessPlanner) since(path string) executorkeep.Since {
 }
 
 // linedSince is every file an index's line names that was written after a late
-// turn's take, none for one in order. The turn never saw the line, so a file it
+// turn was filed, none for one in order. The turn never saw the line, so a file it
 // removed that one names stands with it: a newer run keeps it. A line that says
 // what the index the turn was given did is not newer, where the turn changed
 // that index and so says what it was given.

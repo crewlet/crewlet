@@ -571,11 +571,11 @@ func TestWhatThisNodeCannotEndIsLeftWaiting(t *testing.T) {
 		"newer record": func(r *pendingRig) { r.store = newerPendings{r.fleet} },
 		"key not here": func(r *pendingRig) { r.cipher = func() secrets.Cipher { return valueRing(r.t, "k2") } },
 		"older reader": func(r *pendingRig) {
-			r.writes.readers = func(context.Context) harnessReaders { return harnessReaders{below: "node n2"} }
+			r.writes.readers = func(context.Context, bool) harnessReaders { return harnessReaders{below: "node n2"} }
 		},
 		"readers unknown, past its ledger": func(r *pendingRig) {
 			r.now = r.now.Add(statelog.MintHorizon + time.Hour)
-			r.writes.readers = func(context.Context) harnessReaders { return harnessReaders{unread: "node n2"} }
+			r.writes.readers = func(context.Context, bool) harnessReaders { return harnessReaders{unread: "node n2"} }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1303,25 +1303,33 @@ func TestALateCaptureIsOfTheStoresInstant(t *testing.T) {
 	}
 }
 
-// WHAT WAITED THROUGH AN UPGRADE IS APPLIED ONCE THE LAST OLDER NODE IS GONE,
-// UNASKED: while one reads below, no sweep tells the log anything; the first sweep
-// after it applies every capture in the order taken, with no launch or take of the
-// seat between. Mutations: keep the readers' first answer; apply the newest first.
-func TestWhatWaitedThroughAnUpgradeIsAppliedInOrderUnasked(t *testing.T) {
+// AN UPGRADE HOLDS BACK WHAT WAITED, NOT WHAT A JOB ENDS WITH: beside a node that
+// reads no late record a take still lands as its job ends, and no sweep tells the
+// log of one that waits; the first sweep after it applies every one in the order
+// taken, with no launch or take of the seat between. Mutations, each red: ask the
+// late gate of every take; ask the ordinary one of a drain; apply the newest first.
+func TestAnUpgradeHoldsBackOnlyWhatWaited(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
 	older := true
-	r.writes.readers = func(context.Context) harnessReaders {
-		if older {
+	r.writes.readers = func(_ context.Context, late bool) harnessReaders {
+		if older && late {
 			return harnessReaders{below: "node n2"}
 		}
 		return harnessReaders{reads: true}
 	}
+	r.take(r.run("t0"))
+	if len(r.log.turns) != 1 || !r.log.turns[0].FiledAt.IsZero() || len(r.heads()) != 0 {
+		t.Fatalf("beside an older node a take told the log %+v and left %d waiting, want it applied as its job ends",
+			r.log.turns, len(r.heads()))
+	}
 	turns := []string{"t1", "t2", "t3"}
+	r.log.err = errNoNodeServes
 	for _, turn := range turns {
 		r.now = r.now.Add(time.Minute)
 		r.take(r.run(turn))
 	}
+	r.log.err, r.log.turns = nil, nil
 	for range 2 {
 		r.now = r.now.Add(15 * time.Minute)
 		if gone, err := r.sweep(t.Context()); gone != 0 || err == nil || len(r.log.turns) != 0 {

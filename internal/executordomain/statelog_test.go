@@ -508,17 +508,19 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 }
 
 // EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED ABOVE THE BUILDS THAT WOULD
-// APPLY IT WRONG, AND NONE ABOVE HarnessRecordVersion, what their writers'
-// gate asks of every reader: each op at the version that brought it, so a
+// APPLY IT WRONG, AND NONE ABOVE what its writers' gate asks of
+// every reader, HarnessLateRecordVersion of a late one and HarnessRecordVersion of
+// any other: each op at the version that brought it, so a
 // build before them defers the seat's records rather than apply an op it has
 // no case for, one writing an executable or an unloaded file or a store at its
-// bit's version and a late one at HarnessRecordVersion itself, so a build with no
-// column for any never applies it without. Mutations, each red: drop one op's
-// row from the versioned-field table; drop any field's; leave
-// HarnessRecordVersion below the late one's.
+// bit's version and a late one above them all, so a build with no column for any
+// never applies it without, and one with no column for the late one's alone still
+// takes every other. Mutations, each red: drop one op's
+// row from the versioned-field table; drop any field's; raise
+// HarnessRecordVersion to the late one's.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	const ops, executable, unloaded, binary = 16, 20, 23, 25
+	const ops, executable, unloaded, binary, late = 16, 20, 23, 25, 26
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
@@ -527,7 +529,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.Put.Unloaded":                                        unloaded,
 		"HarnessFiles.Put.Binary":                                          binary,
 		"HarnessFiles.LeftOut.Files.Size":                                  binary,
-		"HarnessFiles.AsOf":                                                executordomain.HarnessRecordVersion,
+		"HarnessFiles.AsOf":                                                late,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -537,13 +539,16 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: decode: %v", name, err)
 		}
-		if env.V != want || env.V > executordomain.HarnessRecordVersion {
+		gate := executordomain.HarnessRecordVersion
+		if want == late {
+			gate = executordomain.HarnessLateRecordVersion
+		}
+		if env.V != want || env.V > gate {
 			t.Errorf("a record carrying %s is stamped %d; want %d, at most the %d its writers' gate asks",
-				name, env.V, want, executordomain.HarnessRecordVersion)
+				name, env.V, want, gate)
 		}
 	}
-	if executordomain.HarnessRecordVersion <= binary {
-		t.Errorf("HarnessRecordVersion is %d, where a build with no column for a late apply's instant reads it",
-			executordomain.HarnessRecordVersion)
+	if got := executordomain.HarnessRecordVersion; got != binary {
+		t.Errorf("HarnessRecordVersion is %d, want %d: a take applied in order needs no reader of a late one", got, binary)
 	}
 }

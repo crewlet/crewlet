@@ -156,7 +156,7 @@ func writesOver(log *harnessLog, seals *harnessSeals, readers bool) harnessMemor
 func writesWith(log *harnessLog, seals *harnessSeals, readers harnessReaders) harnessMemoryWrites {
 	return harnessMemoryWrites{log: log,
 		objects: func() (harnessObjects, error) { return seals, nil },
-		readers: func(context.Context) harnessReaders { return readers }}
+		readers: func(context.Context, bool) harnessReaders { return readers }}
 }
 
 // A TURN PAST THE QUEUE'S PAYLOAD BOUND IS APPLIED IN ONE REQUEST: nine
