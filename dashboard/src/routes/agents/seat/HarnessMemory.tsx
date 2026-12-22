@@ -93,7 +93,8 @@ const nextOf = (a: HarnessMemoryAnswer) => a.next_cursor ?? "";
 /**
  * How often the listing is read again while memory of the seat waits: a node
  * applying it pushes nothing, and tries what waits as a run starts or ends and
- * every quarter of an hour, so a minute is as soon as a reader is served.
+ * every quarter of an hour, so a minute is as soon as a reader is served. While
+ * whether any waits is not known too: one unanswered read must not end it.
  */
 const WAITING_POLL_MS = 60_000;
 
@@ -106,7 +107,8 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
     enabled: handle !== "",
     pollMs: waits ? WAITING_POLL_MS : undefined,
   });
-  const waiting = (listing.data?.waiting?.runs ?? 0) > 0;
+  const waiting =
+    listing.data != null && (listing.data.waiting === null || listing.data.waiting.runs > 0);
   useEffect(() => setWaits(waiting), [waiting]);
   const sets = usePaged(
     listing,

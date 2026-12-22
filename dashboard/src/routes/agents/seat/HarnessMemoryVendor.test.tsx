@@ -15,7 +15,11 @@ import { HarnessMemory } from "./HarnessMemory.tsx";
 const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
 const answer = vi.hoisted(() => ({
   kept: [] as string[],
-  waiting: { runs: 0, since: null as string | null, unread: 0 },
+  waiting: { runs: 0, since: null, unread: 0 } as {
+    runs: number;
+    since: string | null;
+    unread: number;
+  } | null,
   /** How often the panel last asked for its listing to be read again. */
   pollMs: undefined as number | undefined,
 }));
@@ -100,9 +104,10 @@ test("a seat with no set yet is still told that memory waits", () => {
 
 // WHAT WAITS IS READ AGAIN UNTIL NOTHING DOES: no push says a node applied it, so
 // an open page would warn of it until its reader came back. A record that never
-// reads is no reason to: nothing will apply it.
+// reads is no reason to: nothing will apply it. An answer that could not say
+// whether any waits is, or one the store missed would end the reading for good.
 //
-// Mutations, each red: never poll; poll where nothing waits, or for ever once
+// Mutations, each red: never poll; stop where it is not known; poll where nothing waits, or for ever once
 // something did; poll for what cannot be read.
 test("the panel reads again every minute while memory waits, and stops after", () => {
   const panel = () => (
@@ -114,6 +119,9 @@ test("the panel reads again every minute while memory waits, and stops after", (
   const { rerender } = render(panel());
   expect(answer.pollMs).toBeUndefined();
   answer.waiting = { runs: 1, since: new Date(0).toISOString(), unread: 0 };
+  rerender(panel());
+  expect(answer.pollMs).toBe(60_000);
+  answer.waiting = null;
   rerender(panel());
   expect(answer.pollMs).toBe(60_000);
   answer.waiting = { runs: 0, since: null, unread: 0 };

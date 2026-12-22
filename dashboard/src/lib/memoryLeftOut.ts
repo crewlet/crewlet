@@ -44,7 +44,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   not_restored:
     "a database the launch could not write into the box, so the seat's stored copy stands",
   changed_meanwhile:
-    "another run or a person changed or deleted it first, so this run's change to it is not kept",
+    "another run or a person changed or deleted it, or wrote the index line that names it, first, so this run's change to it is not kept",
   removal_held:
     "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
   state_file:
