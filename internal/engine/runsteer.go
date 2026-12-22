@@ -56,11 +56,6 @@ const SteerSeatDomain = "seat.steer.seat"
 // own, so no note opens as a wake nor a wake as a person's note.
 const SteerWakeDomain = "seat.wake.item"
 
-// steerTakeStatuses are the statuses a run's own harness takes notes in: from the
-// launch that opens its job — the job may be working before its turn has
-// parked into the record — to the claim of its completion.
-var steerTakeStatuses = []string{sandbox.StatusLaunching, sandbox.StatusRunning}
-
 // steerDeliveredNamespace and steerEndedNamespace derive the ids a note's
 // records are published under: delivered by a run's inbox, from the turn and
 // the note, since a note is read once; and whatever an ending reports of it,
