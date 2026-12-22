@@ -150,8 +150,8 @@
 // holds receive-pack through the object-store upload. Counted as cores, a
 // handful of slow clients would refuse every clone on an idle node; so
 // transfers have a lane of their own, [Options.MaxTransfers] wide, bounded by
-// what each holds in MEMORY: four a core by default, and no more than one for
-// every [TransferShare] of what the node's memory leaves Gitlet once the
+// what each holds in MEMORY: four a read slot by default, and no more than one
+// for every [TransferShare] of what the node's memory leaves Gitlet once the
 // engine's pools beside it are kept ([Options.Reserve]).
 //
 // The transfer lane is SHARED BY WHO ASKED (share.go), where the other lanes

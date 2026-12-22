@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -74,7 +75,7 @@ func newBoxReads(ring recordseal.Keyring, node string, q queue.EventQueue,
 	}
 	return &boxReads{node: node, queue: q, wire: wire, taken: wire.Guard(held), host: host,
 		budget: boxReadBudget, now: time.Now, answerRead: sandbox.AnswerBoxRead,
-		slots: newBoxReadSlots(boxReadsHeld, boxReadsWaiting)}, nil
+		slots: newBoxReadSlots(nodeshape.BoxReadsHeld, boxReadsWaiting)}, nil
 }
 
 var _ sandbox.BoxReader = (*boxReads)(nil)
@@ -285,14 +286,6 @@ func (b *boxReads) seal(reply sandbox.BoxReadReply) ([]byte, error) {
 	return sealed, nil
 }
 
-// boxReadsHeld is how many reads of the boxes on this node's host it makes at
-// once for its peers: as many as its registration answered at once while the
-// registration's own slots bounded them (queue.ConcurrentAnswers), so a host
-// below that reads exactly as it did. What they hold in bytes is the node's
-// answer budget's to bound: each collection holds its weight of it until its
-// reply is written (internal/sandbox/executor's collectionWeight).
-const boxReadsHeld = queue.ConcurrentAnswers
-
 // boxReadsWaiting is how many reads wait for one of those at once, each
 // counting its wait against its own share of its asker's wait, so a read that
 // waited reads only for what is left. A request past them is answered busy at
@@ -305,7 +298,7 @@ const boxReadsHeld = queue.ConcurrentAnswers
 // which answering busy would cost a lost run's session) is served in turn. A
 // deeper backlog of minutes-long reads is a host that cannot keep up, whose
 // askers are better told now. Waiting costs a goroutine and a decoded request.
-const boxReadsWaiting = boxReadsHeld
+const boxReadsWaiting = nodeshape.BoxReadsHeld
 
 // boxReadAnswers is the box reads' registration: every read held and waiting,
 // and as many again as a registration answers at once for those answered at
@@ -406,13 +399,13 @@ func (e *Engine) boxReader() sandbox.BoxReader {
 // tails are ([Engine.armExecutorTails]): a box on this host can be asked about
 // whatever this node is doing. Its registration is wider than the reads it
 // makes at once ([boxReadAnswers]), which its own slots bound
-// ([boxReadsHeld], [boxReadsWaiting]).
+// ([nodeshape.BoxReadsHeld], [boxReadsWaiting]).
 func (e *Engine) armSandboxHost(ctx context.Context) error {
 	if e.boxReads == nil {
 		return nil
 	}
 	stopReads, err := e.backends.Queue.Serve(ctx, topics.SandboxBoxRead,
-		boxReadAnswers(boxReadsHeld, boxReadsWaiting), e.boxReads.answer)
+		boxReadAnswers(nodeshape.BoxReadsHeld, boxReadsWaiting), e.boxReads.answer)
 	if err != nil {
 		return fmt.Errorf("engine: serve box reads: %w", err)
 	}

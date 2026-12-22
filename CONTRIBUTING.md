@@ -2073,12 +2073,15 @@ text, because code, `examples/`, absolute docs.crewlet.com links and
 relative markdown links: grep the tree for a heading and its slug before
 changing it.
 
-A page reads whole on GitHub, with one exception: `docs/reference/metrics.md` and
-`alarms.md` commit their prose and, where the generated tables go, a marker
+A page reads whole on GitHub, with one exception: `docs/reference/metrics.md`,
+`alarms.md` and `memory.md` commit their prose and, where the generated tables
+go, a marker
 (`<!-- crewlet reference metrics -->`) with a sentence saying where to read them.
 The docs site's build replaces that paragraph with what `crewlet reference
-metrics` prints for the version, so a new metric or alarm touches only its Go
-catalogue. Link the page or a heading it commits: `internal/docsgate` refuses a
+metrics` prints for the version, so a new metric or alarm, or a memory figure that
+moves, touches only Go. Prose names a memory line by its term in `memory.md` and
+links it, and never states its figure. Link the page or a heading it commits:
+`internal/docsgate` refuses a
 link into the generated part.
 
 `docs/` is written for people *running* Crewlet. Reasoning aimed at people

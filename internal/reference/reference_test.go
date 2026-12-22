@@ -81,7 +81,7 @@ func TestAMarkerTheSiteWouldRefuseIsRefused(t *testing.T) {
 		}
 	}
 	_, err := reference.Expand(reference.Marker("no-such-page"))
-	if !errors.Is(err, reference.ErrUnknownPage) || !strings.Contains(err.Error(), "alarms, metrics") {
+	if !errors.Is(err, reference.ErrUnknownPage) || !strings.Contains(err.Error(), "alarms, memory, metrics") {
 		t.Errorf("a marker naming no page: %v, want a refusal naming the pages", err)
 	}
 }
