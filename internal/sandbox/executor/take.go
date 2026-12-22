@@ -734,7 +734,7 @@ func (r *Runner) packCapture(ctx context.Context, box sandbox.Sandbox, working b
 	// harness outlived still writes. An OpenCode export leaves out the message
 	// still being written, either way. The pack runs in a login shell with the
 	// box's bin first on PATH, not the run's environment, which no row keeps.
-	rec, packed, err := r.packNow(ctx, box, bound, func(paths Paths, rec sessionRecord) (string, error) {
+	rec, packed, err := r.packNow(ctx, box, bound, paths.SessionPackScript(pack), func(paths Paths, rec sessionRecord) (string, error) {
 		return carries.Pack(paths, rec.id, staged, dest, working), nil
 	})
 	if err != nil || !packed {
@@ -845,7 +845,7 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 	pack := uuid.NewString()
 	paths := PathsFor(box)
 	staged, dest := paths.SessionSaveStaging(taker, pack), paths.SessionSave(taker, pack)
-	rec, packed, err := r.packNow(ctx, box, session, func(paths Paths, rec sessionRecord) (string, error) {
+	rec, packed, err := r.packNow(ctx, box, session, paths.SessionSaveScript(taker, pack), func(paths Paths, rec sessionRecord) (string, error) {
 		return saves.PackSave(paths, rec, staged, dest)
 	})
 	if err != nil || !packed {
@@ -967,7 +967,12 @@ func savePath(paths Paths, path string) bool {
 // script ran, saying why, where the pack failed,
 // with what it said ([packFailed]), or where a save's box lacked the room to
 // pack it, wrapping [sandbox.ErrSaveNoRoom] ([packNoRoom]).
-func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound string,
+//
+// ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason: it names the home's
+// paths so many times that under a home of 1,000 bytes Qwen Code's passes the one
+// argument Linux takes. The script removes it first, so a pack killed as it runs leaves
+// none; one that never ran is removed here, and by the clear.
+func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at string,
 	pack func(paths Paths, rec sessionRecord) (string, error)) (sessionRecord, bool, error) {
 
 	paths := PathsFor(box)
@@ -989,12 +994,18 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound string,
 	// THE RELEASE THAT WROTE THE SESSION, off the record the engine read, which
 	// a pack trims by alone ([trimRelVar]), and its run's start, which no trim
 	// cuts past ([trimStartVar]).
-	script := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+	script := "rm -f " + shellword.Quote(at) + "\nPATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
 		trimRelVar + "=" + shellword.Quote(releaseOf(rec.release)) + "\n" + trimStartVar + "=" +
 		trimStartOf(rec, r.harness) + "\n" + packs
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(script),
+	if err = box.WriteFile(ctx, at, []byte(script)); err != nil {
+		r.dropPack(ctx, box, at)
+		return sessionRecord{}, false, fmt.Errorf("executor: writing the script that packs %s's session %s: %w",
+			r.harness.Name(), rec.id, err)
+	}
+	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(at)),
 		sandbox.ExecOptions{TimeoutSec: sandbox.SessionPackWait.Seconds()})
 	if err != nil {
+		r.dropPack(ctx, box, at)
 		return sessionRecord{}, false, fmt.Errorf("executor: packing %s's session %s: %w",
 			r.harness.Name(), rec.id, err)
 	}
