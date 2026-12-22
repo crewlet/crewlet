@@ -3,8 +3,6 @@ package sandbox
 import (
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // THE ANSWER'S VERDICT IS THE LAUNCH'S, WHATEVER ITS BOX HOLDS AT OVER
@@ -31,7 +29,7 @@ func TestTheAnswersVerdictIsTheLaunchsWhateverItsBoxHoldsAtOver(t *testing.T) {
 			failed: true, response: "half"},
 		{name: "a good answer over a box that reads failed",
 			answer:   Result{Success: true, Text: "fixed it", InputTokens: 100},
-			over:     Result{Error: "past its cap", ErrorKind: types.ExecutorErrorTurnCapExceeded, Text: "fixed it", InputTokens: 150},
+			over:     Result{Error: "past its cap", TurnCapExceeded: true, Text: "fixed it", InputTokens: 150},
 			response: "fixed it"},
 		{name: "a report the passes wrote over",
 			answer: Result{Success: true, Text: "fixed it", InputTokens: 100},
