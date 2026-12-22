@@ -115,6 +115,12 @@ func leaseOutlastsTheLimit(t *testing.T, argv []string, told bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// ITS SCRIPT IS GONE ONCE IT IS WAITED FOR: one that only ended still answers.
+	if !told {
+		if _ = cmd.Wait(); !cmd.ProcessState.Exited() {
+			t.Fatalf("the script did not end by itself: %s", cmd.ProcessState)
+		}
+	}
 	until("the refresher ends, its mark with it", func() bool {
 		return len(refreshers(nonce)) == 0 && readAt(p.HeldRefresh()) == ""
 	})
