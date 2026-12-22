@@ -51,7 +51,8 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 // the run's over it ([codexConfigTOML]), as a person's session loads the home's
 // MCP servers, profiles and hook trust. The run's servers replace any of the
 // home's by the same name; the run's standing instructions follow the home's
-// own, both kept. A home with none is the run's alone, as written.
+// own, both kept; its shell policy goes into the home's
+// ([codexShellPolicyOver]). A home with none is the run's alone, as written.
 func codexConfigOver(home, run string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		return run, nil
@@ -84,6 +85,13 @@ func codexConfigOver(home, run string) (string, error) {
 				value = mine + "\n\n" + value.(string)
 			}
 			base[key] = value
+		case codexShellPolicyKey:
+			policy, ok := base[key].(map[string]any)
+			if !ok && base[key] != nil {
+				return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml holds %s as %T, not a "+
+					"table, so the run's shell policy cannot be added to it", key, base[key])
+			}
+			base[key] = codexShellPolicyOver(policy)
 		default:
 			base[key] = value
 		}

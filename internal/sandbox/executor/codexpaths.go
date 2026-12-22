@@ -36,6 +36,10 @@ func (p Paths) CodexNoteHelper() string { return p.WorkDir() + "/notehelper" }
 // starts Codex without its nested hook ([codexScript]).
 func (p Paths) CodexHooksOffBy() string { return p.WorkDir() + "/codex-hooks-off-by" }
 
+// CodexLogHandedBack is which of [codexServerLogNames] the script hands the
+// model's commands at the box's own value, one a line ([codexLogHandedBack]).
+func (p Paths) CodexLogHandedBack() string { return p.WorkDir() + "/codex-log-handed-back" }
+
 // CodexNotesURL is the file holding the job's notes route for the note
 // helper, read into the helper's environment alone: the route carries the
 // job's token, so it never reaches argv or the harness's environment.

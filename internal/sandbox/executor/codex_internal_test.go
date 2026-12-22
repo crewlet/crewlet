@@ -215,6 +215,10 @@ args = ["server.js"]
 env = { "KEY" = "v" }
 supports_parallel_tool_calls = true
 default_tools_approval_mode = "approve"
+
+[shell_environment_policy.filters]
+"RUST_LOG" = "exclude"
+"LOG_FORMAT" = "exclude"
 `
 	if got != want {
 		t.Errorf("the configuration is\n%s\nwant\n%s", got, want)

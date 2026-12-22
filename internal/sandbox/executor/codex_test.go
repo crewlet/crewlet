@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -81,7 +83,7 @@ func TestACodexRunReportsTheThreadItsHarnessMintedAndIsChargedItsRollout(t *test
 
 	server := recorded(t, record, "server-argv")
 	for _, want := range []string{"--listen", "unix://" + p.CodexSocket(), `sandbox_mode="danger-full-access"`,
-		`approval_policy="never"`, `shell_environment_policy.inherit="all"`, `model="gpt-test"`,
+		`approval_policy="never"`, `model="gpt-test"`,
 		`model_reasoning_effort="high"`} {
 		if !slices.Contains(server, want) {
 			t.Errorf("the app-server's argv lacks %q: %q", want, server)
@@ -963,11 +965,11 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		}
 	}
 	p := executor.PathsFor(box)
-	// AND THE COMMANDS THE MODEL RUNS START WITHOUT THE HELPER'S ROUTES OR THE
-	// SERVER'S LOG FILTER: those are what Codex's shell_environment_policy
-	// excludes, and nothing else, the sign-in and every OTEL_ variable included.
-	excluded := codexShellExcluded(t, recorded(t, record, "server-argv"))
-	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "CREWLET_HOLD_URL", "RUST_LOG", "LOG_FORMAT"}; !slices.Equal(excluded, want) {
+	// AND THE COMMANDS THE MODEL RUNS START WITHOUT THE SERVER'S LOG FILTER:
+	// its two variables are what Codex's shell_environment_policy excludes, and
+	// nothing else, the sign-in and every OTEL_ variable included.
+	excluded := codexShellExcluded(t, codexConfigSeen(t, record))
+	if want := []string{"LOG_FORMAT", "RUST_LOG"}; !slices.Equal(excluded, want) {
 		t.Errorf("the commands the model runs start without %q, want %q", excluded, want)
 	}
 	if got := boxFile(t, box, p.CodexNotesURL()); got != codexBridgeURL+"/steer" {
@@ -1371,21 +1373,27 @@ func killJob(t *testing.T, marker string) {
 	t.Fatalf("no process runs %s", marker)
 }
 
-// codexShellExcluded is the names the app-server's argv excludes from the
-// environment of the model's shell commands (shell_environment_policy.exclude).
-func codexShellExcluded(t *testing.T, argv []string) []string {
+// codexShellExcluded is the patterns the configuration Codex loads excludes
+// from the environment of the model's shell commands, in name order.
+func codexShellExcluded(t *testing.T, config string) []string {
 	t.Helper()
-	for _, arg := range argv {
-		if value, ok := strings.CutPrefix(arg, "shell_environment_policy.exclude="); ok {
-			var names []string
-			if err := json.Unmarshal([]byte(value), &names); err != nil {
-				t.Fatalf("the shell policy %q does not read as a list: %v", value, err)
-			}
-			return names
+	var loaded struct {
+		Policy struct {
+			Exclude []string          `toml:"exclude"`
+			Filters map[string]string `toml:"filters"`
+		} `toml:"shell_environment_policy"`
+	}
+	if _, err := toml.Decode(config, &loaded); err != nil {
+		t.Fatalf("the configuration does not read: %v\n%s", err, config)
+	}
+	names := loaded.Policy.Exclude
+	for pattern, action := range loaded.Policy.Filters {
+		if action == "exclude" {
+			names = append(names, pattern)
 		}
 	}
-	t.Fatalf("the app-server's argv sets no shell policy: %q", argv)
-	return nil
+	slices.Sort(names)
+	return names
 }
 
 // A CODEX RUN STARTS NOTHING WHERE ANOTHER SERVER WOULD RENAME ITS BRIDGE,

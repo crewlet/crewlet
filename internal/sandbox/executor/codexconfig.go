@@ -39,6 +39,9 @@ const codexMCPStartupWait = 60 * time.Second
 // never behind Codex's tool search, where the model saw none (measured).
 // Every server's calls are approved unasked and made at once, as the codex
 // profile measured.
+// The model's commands start without the server's own log filter and format
+// ([codexServerLogNames]); a home's own shell policy keeps the rest
+// ([codexShellPolicyOver]).
 func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
 	if system != "" {
@@ -70,6 +73,10 @@ func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string
 		}
 		b.WriteString("supports_parallel_tool_calls = true\ndefault_tools_approval_mode = \"approve\"\n")
 	}
+	fmt.Fprintf(&b, "\n[%s.filters]\n", codexShellPolicyKey)
+	for _, name := range codexServerLogNames() {
+		fmt.Fprintf(&b, "%s = \"exclude\"\n", tomlString(name))
+	}
 	return b.String()
 }
 
@@ -89,11 +96,12 @@ func waitSeconds(d time.Duration) int {
 // sandbox needs, and nobody answers); no analytics; no request_user_input (a
 // question parks through ask_and_wait); Crewlet's own servers enabled with no
 // tool disabled, over a trusted repository's `.codex/config.toml` (measured
-// on 0.171.0: it otherwise switches them off); and the model's
-// shell inherits the run's environment less [codexShellExcluded], keeping
-// PATH, HOME, GIT_CONFIG_*, the sign-in and the seat's tool credentials. Last,
-// for the shell to decide: an environment holding an API key has the server
-// keep its sign-in in memory ([codexMemoryStore]).
+// on 0.171.0: it otherwise switches them off). ONLY WHAT A RUN CANNOT DO
+// WITHOUT, since nothing a person sets holds against it: a default of
+// Crewlet's goes in the run's copy of the home's configuration, below the
+// person's own ([codexConfigOver]). Last, for the shell to decide: an
+// environment holding an API key has the server keep its sign-in in memory
+// ([codexMemoryStore]).
 func codexPosture(req sandbox.RunRequest) []string {
 	set := []string{
 		`sandbox_mode="danger-full-access"`,
@@ -110,8 +118,6 @@ func codexPosture(req sandbox.RunRequest) []string {
 		// stream counts, over a trusted repository's config turning it on
 		// (harnessMemory's Codex row).
 		`features.memories=false`,
-		`shell_environment_policy.inherit="all"`,
-		`shell_environment_policy.exclude=` + tomlArray(codexShellExcluded()),
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -138,16 +144,6 @@ func codexPosture(req sandbox.RunRequest) []string {
 		out = append(out, "-c", shellword.Quote(kv))
 	}
 	return append(out, "${"+codexKeyEnv+":+-c "+shellword.Quote(codexMemoryStore)+"}")
-}
-
-// codexShellExcluded is what the commands a Codex run's model runs start
-// without (its shell_environment_policy.exclude): the server's own log filter
-// and format ([codexRetryLog]), which would set a program's they run, and the note helper's routes,
-// which lead to the run's bridge token, so that a tool the model runs does
-// not pick one up by accident. No protection: the run's `config.toml` holds
-// the token (code-sandbox.md, "Credentials and the run environment").
-func codexShellExcluded() []string {
-	return []string{codexNotesEnv, codexSkillsEnv, holdEnv, "RUST_LOG", "LOG_FORMAT"}
 }
 
 // tomlString is s as a TOML basic string: `"` and `\` escaped, every control
@@ -289,6 +285,10 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		if fresh, err = codexConfigOver(home, codexConfigTOML(f.MCPServers, system)); err != nil {
 			return "", err
 		}
+	}
+	if err = box.WriteFile(ctx, paths.CodexLogHandedBack(),
+		[]byte(strings.Join(codexLogHandedBack(home), "\n")+"\n")); err != nil {
+		return "", fmt.Errorf("executor: writing which of the box's log settings the model's commands are given: %w", err)
 	}
 	if err = box.WriteFile(ctx, paths.CodexConfig(), []byte(config)); err != nil {
 		return "", fmt.Errorf("executor: writing Codex's configuration: %w", err)
