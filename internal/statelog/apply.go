@@ -564,6 +564,15 @@ func (r *Runner) Reached() Position {
 	return r.reached
 }
 
+// ReachedOn is [Runner.Reached] with the creation instant of the stream it is a
+// position on ([Runner.KeyedTo]), in one reading: a reanchor moves both, and either one
+// beside the other's old value names a place in a history it isn't of.
+func (r *Runner) ReachedOn() (at Position, keyedTo time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reached, r.keyedLocked()
+}
+
 // doubtLocked records a moment after which the log past the checkpoint may be
 // ANOTHER HISTORY: a run starting, a fetch failing, an end read below what the
 // loop holds. Called under mu. It:
@@ -641,8 +650,8 @@ func (r *Runner) reachedThrough(run []Record) bool {
 }
 
 // Stance is one reading of where a runner stands: its committed checkpoint, the
-// broker's instant for the record at it (zero where unknown), and WHICH COPY of
-// its rows it was read from.
+// broker's instant for the record at it (zero where unknown), the creation instant of
+// the stream it is on ([Runner.KeyedTo]), and WHICH COPY of its rows it was read from.
 //
 // THE COMMITTED CHECKPOINT, NEVER [Runner.Reached]: a stance is published
 // ([coord.DomainPosition]) and counted by the trim, so an uncommitted barrier
@@ -652,6 +661,7 @@ func (r *Runner) reachedThrough(run []Record) bool {
 type Stance struct {
 	At       Position
 	StoredAt time.Time
+	KeyedTo  time.Time
 	rows     uint64
 	reached  Position
 }
@@ -660,7 +670,7 @@ type Stance struct {
 func (r *Runner) Stance() Stance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Stance{At: r.cursor, StoredAt: r.checkpointAt, rows: r.rows, reached: r.reached}
+	return Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, reached: r.reached}
 }
 
 // StreamCreatedAt is the creation instant of the stream this runner's positions
@@ -682,7 +692,7 @@ func (r *Runner) KeyedTo() time.Time {
 	return r.keyedLocked()
 }
 
-// keyedLocked is [Runner.KeyedTo] under mu.
+// keyedLocked is [Runner.KeyedTo] under r.mu.
 func (r *Runner) keyedLocked() time.Time {
 	if r.foreign != nil {
 		return r.foreign.keyed

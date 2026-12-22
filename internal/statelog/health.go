@@ -137,6 +137,11 @@ type Health struct {
 	// stalled fsync holds it back over rows already whole).
 	Position Position
 
+	// KeyedTo is the creation instant of the stream Position is on, of the same
+	// reading ([Runner.ReachedOn]), so that whoever judges the position against
+	// a stream asks about the one it is a position on.
+	KeyedTo time.Time
+
 	// AppliedThrough is the prefix whose DERIVED CONSEQUENCES this node
 	// holds: the lowest deferred sequence minus one, or Position.Seq when
 	// it holds none. Node-wide, for the register and an operator: a read's

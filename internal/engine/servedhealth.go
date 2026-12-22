@@ -276,5 +276,5 @@ func (s *stateLog) servedHealth(ctx context.Context, running *runningLog) (state
 		}
 		return health, nil
 	}
-	return floored(health, running, floors)
+	return floored(health, running.domain, floors)
 }
