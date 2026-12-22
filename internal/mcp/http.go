@@ -309,12 +309,13 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 		h.log.Error("http_error", "server", h.server, "status_code", resp.StatusCode,
 			"method", req.Method, "url", redact.URL(req.URL.String()), "body_error", readErr.Error())
 	} else {
-		// AN ACCESS TOKEN THE SERVER ECHOED IS WITHHELD from the line: the
-		// engine renews it on its own, and no log is a place to keep one.
-		// WITHHELD FIRST, THEN CUT: a cut through it would leave its opening.
+		// WHAT THE SERVER ECHOED OF ITS CREDENTIALS IS WITHHELD from the line,
+		// an access token and a configured header alike: no log is a place to
+		// keep one. WITHHELD FIRST, THEN CUT: a cut through it would leave its
+		// opening.
 		h.log.Error("http_error", "server", h.server, "status_code", resp.StatusCode,
 			"method", req.Method, "url", redact.URL(req.URL.String()),
-			"response_body", boundedBody(redact.Withhold(string(body), "[withheld]", sent)))
+			"response_body", boundedBody(redact.Withhold(string(body), "[withheld]", append(headerSecrets(h.headers), sent)...)))
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	h.failed.Store(&answerFailure{status: resp.StatusCode, class: classOfStatus(resp.StatusCode,

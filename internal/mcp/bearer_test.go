@@ -154,10 +154,11 @@ func TestAGrantWithNoTokenSendsNothingAndNeedsASignIn(t *testing.T) {
 
 // THE TOKEN GOES TO THE CONFIGURED ORIGIN ALONE, as the configured headers do,
 // and an answer that echoes it is logged with it withheld, as it is and as the
-// server's JSON encoder writes it, where the log's cut falls in it too.
+// server's JSON encoder writes it, where the log's cut falls in it too; so is a
+// configured header's.
 //
 // Mutations, each red: withhold the token as it is alone; cut the answer before
-// the token is withheld.
+// the token is withheld; withhold the signed-in server's token alone.
 func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	t.Parallel()
 	var got atomic.Pointer[http.Header]
@@ -201,21 +202,24 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 		return logged.Write(p)
 	}), nil))
 	for _, srv := range []*httptest.Server{echo, long} {
-		spec = httpSpec("vendor", srv.URL)
-		spec.Bearer = &scriptedBearer{token: "at-echoed/0123456789"}
-		if c, err := connect(t.Context(), spec, logger); err == nil {
-			_, _ = c.close(context.Background())
-			t.Fatal("a refused server connected")
-		}
-		logMu.Lock()
-		said := logged.String()
-		logged.Reset()
-		logMu.Unlock()
-		if !strings.Contains(said, "http_error") {
-			t.Fatalf("the refusal was not logged: %s", said)
-		}
-		if strings.Contains(said, "0123456789") || strings.Contains(said, "at-e") {
-			t.Fatalf("the log carries the token the server echoed: %s", said)
+		signedIn, configured := httpSpec("vendor", srv.URL), httpSpec("vendor", srv.URL)
+		signedIn.Bearer = &scriptedBearer{token: "at-echoed/0123456789"}
+		configured.Headers = map[string]string{"Authorization": "Bearer at-echoed/0123456789"}
+		for how, spec := range map[string]Spec{"signed in": signedIn, "configured": configured} {
+			if c, err := connect(t.Context(), spec, logger); err == nil {
+				_, _ = c.close(context.Background())
+				t.Fatalf("%s: a refused server connected", how)
+			}
+			logMu.Lock()
+			said := logged.String()
+			logged.Reset()
+			logMu.Unlock()
+			if !strings.Contains(said, "http_error") {
+				t.Fatalf("%s: the refusal was not logged: %s", how, said)
+			}
+			if strings.Contains(said, "0123456789") || strings.Contains(said, "at-e") {
+				t.Fatalf("%s: the log carries the token the server echoed: %s", how, said)
+			}
 		}
 	}
 }

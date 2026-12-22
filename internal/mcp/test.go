@@ -240,21 +240,33 @@ func (w *walk) said(s string) string {
 	return withheld(s, w.spec)
 }
 
-// minWithheldValue is the shortest value [withheld] looks for. REASONED: a
-// credential a vendor issues is far longer, and a shorter value (a flag's
-// "true", a port) withheld wherever it appears would garble the sentence
-// around it while protecting nothing.
+// minWithheldValue is the shortest configured value looked for in what a server
+// said ([withheld], [headerSecrets]). REASONED: a credential a vendor issues is
+// far longer, and a shorter value (a flag's "true", a port) withheld wherever it
+// appears would garble the sentence around it while protecting nothing.
 const minWithheldValue = 8
 
 // withheld is s with every header and environment value spec carries replaced
-// ([redact.Withhold]): a server's error, or its process's last words, can
-// repeat the credential it was started with, and a test's report is read by
-// people and models the credential was never shown to.
+// ([redact.Withhold]), a header's credential without its scheme too: a server's
+// error, or its process's last words, can repeat the credential it was started
+// with, and a test's report is read by people and models the credential was
+// never shown to.
 func withheld(s string, spec Spec) string {
-	values := slices.AppendSeq(slices.Collect(maps.Values(spec.Headers)), maps.Values(spec.Env))
-	values = slices.DeleteFunc(values, func(v string) bool { return len(v) < minWithheldValue })
-	return redact.Withhold(s, "[withheld]", values...)
+	values := slices.AppendSeq(headerSecrets(spec.Headers), maps.Values(spec.Env))
+	return redact.Withhold(s, "[withheld]", slices.DeleteFunc(values, tooShortToWithhold)...)
 }
+
+// headerSecrets is what headers carry that a server may repeat
+// ([redact.HeaderSecrets]), but what is too short to look for.
+func headerSecrets(headers map[string]string) []string {
+	var out []string
+	for _, v := range headers {
+		out = append(out, redact.HeaderSecrets(v)...)
+	}
+	return slices.DeleteFunc(out, tooShortToWithhold)
+}
+
+func tooShortToWithhold(v string) bool { return len(v) < minWithheldValue }
 
 func (w *walk) run(ctx context.Context, log *slog.Logger) {
 	if err := w.spec.validate(); err != nil {

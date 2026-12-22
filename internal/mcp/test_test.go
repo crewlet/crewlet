@@ -215,9 +215,11 @@ func TestAServerThatWorksPassesEveryStageItNeeds(t *testing.T) {
 // A TEST'S WORDS CARRY NO VALUE: a process that prints the credential it was
 // started with has it withheld from the failure, and an address with a key in
 // its query is written with the key withheld, one its server quotes in a JSON
-// document too.
+// document too. A header's credential is withheld where a server repeats it
+// without its scheme.
 //
-// Mutation: replace the address as it is alone.
+// Mutations, each red: replace the address as it is alone; look for a header's
+// whole value alone.
 func TestATestsWordsCarryNoValue(t *testing.T) {
 	t.Parallel()
 	const token = "sk-test-0123456789abcdef"
@@ -240,6 +242,10 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 	said := withheld(`answered {"sent":"key\/of\u0026the-server"}`, Spec{Headers: map[string]string{"X-Key": "key/of&the-server"}})
 	if said != `answered {"sent":"[withheld]"}` {
 		t.Errorf("a quoted answer reads %q", said)
+	}
+	said = withheld(`no such token: tok/0123456789`, Spec{Headers: map[string]string{"Authorization": "Bearer tok/0123456789"}})
+	if said != `no such token: [withheld]` {
+		t.Errorf("an answer that repeats a header's credential reads %q", said)
 	}
 
 	address := "http://" + httpxtest.Refusing(t) + "/mcp?api_key=opaque-key-value-42"
