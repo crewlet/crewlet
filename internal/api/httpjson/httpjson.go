@@ -759,6 +759,10 @@ const (
 	// destination is the problem (the detail names it), else 500 with the reason in
 	// the log alone.
 	CodeBackupFailed Code = "backup_failed"
+	// CodeBackupNoRoom is a backup a disk had no room for: refused before it
+	// began, or stopped part-way with what it wrote removed. 507, naming how
+	// much was free and, where it is known, how much the backup needs.
+	CodeBackupNoRoom Code = "backup_no_room"
 	// CodeObjectsUnreachable is a backup whose copy named objects the object store
 	// did not answer for. 503 with a Retry-After: it clears when the store answers.
 	// The objects are the log's, never the body's.
@@ -1435,6 +1439,9 @@ var codes = map[Code]string{
 		"so nothing in that directory counts as a backup. If the detail names " +
 		"the destination, choose another; otherwise the reason is in this " +
 		"node's log.",
+	CodeBackupNoRoom: "A disk has no room for this backup, so nothing of it " +
+		"was kept. The hint says which disk and how much it needs; make room " +
+		"there, then take the backup again.",
 	CodeObjectsUnreachable: "The backup did not finish because the object " +
 		"store did not answer for some of the company's files, so nothing in " +
 		"that directory counts as a backup. The hint says where to look; take " +

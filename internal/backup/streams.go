@@ -135,9 +135,9 @@ type StreamArtifact struct {
 // was in the bucket before the object snapshot began, which lets the backup
 // count one the store holds afterwards as carried ([objectPass.finish]). Taken
 // first, the bucket would miss files written while the logs' snapshots ran.
-// Each File is relative to root, the path a restore joins.
+// Each File is relative to the backup's directory, the path a restore joins.
 func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
-	root, last string,
+	dest *disk, last string,
 ) ([]StreamArtifact, error) {
 	js, err := api.Client(nc)
 	if err != nil {
@@ -150,13 +150,14 @@ func snapshotStreams(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprov
 	if i := slices.Index(names, last); last != "" && i >= 0 {
 		names = append(slices.Delete(names, i, i+1), last)
 	}
-	if err := os.MkdirAll(filepath.Join(root, streamDirName), 0o700); err != nil {
-		return nil, fmt.Errorf("backup: create %s: %w", filepath.Join(root, streamDirName), err)
+	dir := filepath.Join(dest.dir, streamDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("backup: create %s: %w", dir, err)
 	}
 
 	artifacts := make([]StreamArtifact, 0, len(names))
 	for _, name := range names {
-		artifact, err := snapshotStream(ctx, nc, js, api, t, name, root)
+		artifact, err := snapshotStream(ctx, nc, js, api, t, name, dest)
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +192,7 @@ func streamNames(ctx context.Context, js jetstream.JetStream) ([]string, error) 
 	return names, nil
 }
 
-// snapshotStream writes one stream's snapshot under root, taking it again
+// snapshotStream writes one stream's snapshot into dest, taking it again
 // while the server abandons it over a consumer that ended under the copy.
 //
 // WHAT THE SERVER LOST IS THE RACE, NOT THE STREAM (see the file doc): an
@@ -203,10 +204,10 @@ func streamNames(ctx context.Context, js jetstream.JetStream) ([]string, error) 
 // server names is one it no longer holds ([endedUnder]). A consumer still there
 // that could not be read, and every other failure, fails the backup.
 func snapshotStream(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, api jsapi.API,
-	t jsprovision.Timing, name, root string,
+	t jsprovision.Timing, name string, dest *disk,
 ) (StreamArtifact, error) {
 	return retakeOverEnded(ctx, js, t, name, func() (StreamArtifact, error) {
-		return snapshotOnce(ctx, nc, api, t, name, root)
+		return snapshotOnce(ctx, nc, api, t, name, dest)
 	})
 }
 
@@ -278,9 +279,9 @@ func endedUnder(ctx context.Context, js jetstream.JetStream, t jsprovision.Timin
 	return consumer, errors.Is(lookupErr, jetstream.ErrConsumerNotFound)
 }
 
-// snapshotOnce writes one snapshot of one stream under root.
+// snapshotOnce writes one snapshot of one stream into dest.
 func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovision.Timing,
-	name, root string,
+	name string, dest *disk,
 ) (StreamArtifact, error) {
 	// SUBSCRIBED BEFORE THE REQUEST, and flushed. The server checks for
 	// interest on the deliver subject before it starts and waits only
@@ -350,7 +351,7 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovisi
 	}
 
 	file := filepath.Join(streamDirName, name+".snapshot")
-	written, digest, err := receiveSnapshot(ctx, sub, filepath.Join(root, file), name)
+	written, digest, err := receiveSnapshot(ctx, sub, dest, filepath.Join(dest.dir, file), name)
 	if err != nil {
 		return StreamArtifact{}, err
 	}
@@ -370,10 +371,13 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovisi
 	return artifact, nil
 }
 
-// receiveSnapshot drains the chunk stream into path, answering each chunk, and
-// reports the bytes written and their SHA-256, taken over the chunks as they
-// land so a restore can tell the file it reads from the one the broker sent.
-func receiveSnapshot(ctx context.Context, sub *nats.Subscription, path, name string) (int64, string, error) {
+// receiveSnapshot drains the chunk stream into path, on dest, answering each
+// chunk, and reports the bytes written and their SHA-256, taken over the chunks
+// as they land so a restore can tell the file it reads from the one the broker
+// sent.
+func receiveSnapshot(ctx context.Context, sub *nats.Subscription, dest *disk, path, name string) (
+	int64, string, error) {
+
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, "", fmt.Errorf("backup: create %s: %w", path, err)
@@ -409,6 +413,10 @@ func receiveSnapshot(ctx context.Context, sub *nats.Subscription, path, name str
 				return 0, "", fmt.Errorf("backup: %s: %w", name, verdictErr)
 			}
 			break
+		}
+		if spendErr := dest.spend(len(chunk.Data)); spendErr != nil {
+			_ = os.Remove(path)
+			return 0, "", fmt.Errorf("backup: write %s: %w", path, spendErr)
 		}
 		n, err := file.Write(chunk.Data)
 		if err != nil {

@@ -1,9 +1,9 @@
 /**
  * LLM fleets, typed: the client half of `GET /llm/fleets` (the `llm_fleets`
  * query) and of the `llm-fleets` entities `PUT /config/llm-fleets/{key}`
- * writes. A fleet groups model entries of one class; a seat job or helper set
- * to `fleet:<key>` runs on whichever member has room. RELATIVE imports, as in
- * every protocol file.
+ * writes. A fleet groups model entries on one harness; a seat job or helper
+ * set to `fleet:<key>` runs on whichever member has room. RELATIVE imports, as
+ * in every protocol file.
  */
 
 import type { ModelJob } from "../contract/models.ts";
@@ -49,8 +49,7 @@ export interface Fleet {
   name: string;
   /** `default-fleet`, where new seats and helpers start: never deleted or renamed. */
   is_default: boolean;
-  /** The model class every member runs ("Claude Opus"); empty while it has no member. */
-  class: string;
+  /** The harness every member runs on; empty while it has no member. */
   harness: string;
   strategy: FleetStrategy;
   threshold_points: number;

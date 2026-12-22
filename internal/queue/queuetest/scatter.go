@@ -168,15 +168,14 @@ func (s *suite) runScatter(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
 		subject := ns(t) + ".ask"
-		serve(ctx, t, q, subject, echo("here"))
+		here, written := reported(echo("here"))
+		serve(ctx, t, q, subject, here)
 		serve(ctx, t, q, subject, func(ctx context.Context, _ []byte) ([]byte, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})
 
-		deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-		defer cancel()
-		replies, err := q.Ask(deadline, subject, []byte("q"), 2)
+		replies, err := askUntil(ctx, q, subject, 2, written)
 		if err != nil {
 			t.Fatalf("a scatter that lost an answerer to its deadline returned "+
 				"an error (%v) — the caller is the one that knows what a "+
@@ -189,11 +188,54 @@ func (s *suite) runScatter(t *testing.T) {
 		}
 	})
 
+	// EVERY REPLY HERE WHEN THE ASK ENDS IS HANDED OVER, however late its
+	// asker looks: one held in each, or on a busy node, comes back to a
+	// deadline passed and the fleet's answers waiting. A backend that looks
+	// at the deadline first reports nodes that answered as silent.
+	//
+	// EIGHT ANSWER, so one that takes a reply or the deadline at random gets
+	// through all of them once in 128 runs, not every other.
+	//
+	// Mutation: return on the passed deadline without reading what is here.
+	t.Run("a_reply_here_when_the_deadline_passes_is_handed_over", func(t *testing.T) {
+		t.Parallel()
+		q := s.start(ctx, t)
+		subject := ns(t) + ".ask"
+		var (
+			want    []string
+			written []<-chan struct{}
+		)
+		for i := range 8 {
+			name := fmt.Sprintf("node-%d", i)
+			answerer, wrote := reported(echo(name))
+			serve(ctx, t, q, subject, answerer)
+			want, written = append(want, name+":q"), append(written, wrote)
+		}
+		deadline, pass := passable(ctx)
+		defer pass()
+		var got []string
+		err := q.AskEach(deadline, subject, []byte("q"), func(reply []byte) bool {
+			if got = append(got, string(reply)); len(got) == 1 {
+				delivered(deadline, q, subject, written...)
+				pass()
+			}
+			return true
+		})
+		if err != nil {
+			t.Fatalf("ask each: %v", err)
+		}
+		if !sameSet(got, want) {
+			t.Fatalf("%d replies were here when the deadline passed and the ask handed over %v",
+				len(want), got)
+		}
+	})
+
 	t.Run("an_answerer_that_ignores_its_context_does_not_hold_the_asker", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
 		subject := ns(t) + ".ask"
-		serve(ctx, t, q, subject, echo("here"))
+		here, written := reported(echo("here"))
+		serve(ctx, t, q, subject, here)
 		// AN ANSWERER THAT NEVER RETURNS AT ALL, which is the case a
 		// deadline exists for: one that merely watches its own context
 		// leaves when the asker does, so a collection loop that never
@@ -208,11 +250,9 @@ func (s *suite) runScatter(t *testing.T) {
 		// registered after the serve whose stop it has to precede.
 		t.Cleanup(func() { close(released) })
 
-		deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-		defer cancel()
 		done := make(chan [][]byte, 1)
 		go func() {
-			replies, err := q.Ask(deadline, subject, []byte("q"), 2)
+			replies, err := askUntil(ctx, q, subject, 2, written)
 			if err != nil {
 				t.Errorf("ask: %v", err)
 			}
@@ -224,7 +264,7 @@ func (s *suite) runScatter(t *testing.T) {
 				t.Fatalf("the ask returned %v, want the one answer that "+
 					"arrived before its deadline", got)
 			}
-		case <-time.After(stallFor): //fixedwait:liveness
+		case <-time.After(hangFor): //fixedwait:liveness
 			t.Fatal("an answerer that never returned held the asker past its " +
 				"own deadline — the deadline is the asker's and only the " +
 				"asker can enforce it, because only the asker knows it")
@@ -259,14 +299,14 @@ func (s *suite) runScatter(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
 		subject := ns(t) + ".ask"
-		serve(ctx, t, q, subject, echo("good"))
-		serve(ctx, t, q, subject, func(context.Context, []byte) ([]byte, error) {
+		good, written := reported(echo("good"))
+		serve(ctx, t, q, subject, good)
+		broken, failed := reported(func(context.Context, []byte) ([]byte, error) {
 			return nil, errors.New("this answerer is broken")
 		})
+		serve(ctx, t, q, subject, broken)
 
-		deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		replies, err := q.Ask(deadline, subject, []byte("q"), 2)
+		replies, err := askUntil(ctx, q, subject, 2, written, failed)
 		if err != nil {
 			t.Fatalf("one broken answerer failed the whole ask: %v", err)
 		}
@@ -318,21 +358,17 @@ func (s *suite) runScatter(t *testing.T) {
 
 		// ASKED BEFORE ANYBODY SERVES. On a durable transport this
 		// request would be waiting in a stream; here it must be gone.
-		early, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-		defer cancel()
-		if _, err := q.Ask(early, subject, []byte("early"), 1); err != nil {
-			t.Fatalf("ask: %v", err)
-		}
+		ask(ctx, t, q, subject, []byte("early"), 1)
 
 		seen := make(chan []byte, 4)
 		serve(ctx, t, q, subject, func(_ context.Context, req []byte) ([]byte, error) {
 			seen <- req
 			return req, nil
 		})
-		late, cancelLate := context.WithTimeout(ctx, 750*time.Millisecond)
-		defer cancelLate()
-		if _, err := q.Ask(late, subject, []byte("late"), 1); err != nil {
-			t.Fatalf("ask: %v", err)
+		// ENDED BY ITS ANSWER, which the server gives once it has seen the
+		// request: what it saw is settled before it is read.
+		if got := replyTexts(ask(ctx, t, q, subject, []byte("late"), 1)); !sameSet(got, []string{"late"}) {
+			t.Fatalf("the ask the server was there for was answered %q", got)
 		}
 
 		var got []string
@@ -340,37 +376,40 @@ func (s *suite) runScatter(t *testing.T) {
 			got = append(got, string(<-seen))
 		}
 		if !sameSet(got, []string{"late"}) {
-			t.Fatalf("a server that registered after an ask received %v — a "+
+			t.Fatalf("a server that registered after an ask received %q — a "+
 				"scatter that retains its requests would replay a query whose "+
 				"asker left minutes ago, and there is nobody to give the "+
 				"answer to", got)
 		}
 	})
 
+	// REPEATED: each ask ends on the answer of the server that stays, so one
+	// still wrongly registered is heard only where it answers as fast, which a
+	// single ask could miss.
 	t.Run("an_unsubscribed_server_stops_answering", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
-		subject := ns(t) + ".ask"
-		serve(ctx, t, q, subject, echo("stays"))
-		stop, err := q.Serve(ctx, subject, queue.ConcurrentAnswers, echo("goes"))
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-		// ASSIGNED rather than redeclared: a shadowing `:=` here is the
-		// shape govet cannot tell from the bug it is on for, and the
-		// Serve error above has already been read.
-		if err = stop(ctx); err != nil {
-			t.Fatalf("stop serving: %v", err)
-		}
-
-		deadline, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		defer cancel()
-		replies, err := q.Ask(deadline, subject, []byte("q"), 2)
-		if err != nil {
-			t.Fatalf("ask: %v", err)
-		}
-		if got := replyTexts(replies); !sameSet(got, []string{"stays:q"}) {
-			t.Fatalf("after one answerer withdrew the scatter returned %v", got)
+		for round := range scatterPeerRounds {
+			subject := ns(t) + ".ask"
+			stays, written := reported(echo("stays"))
+			stop, err := q.Serve(ctx, subject, queue.ConcurrentAnswers, echo("goes"))
+			if err != nil {
+				t.Fatalf("round %d: serve: %v", round, err)
+			}
+			serve(ctx, t, q, subject, stays)
+			// ASSIGNED rather than redeclared: a shadowing `:=` here is the
+			// shape govet cannot tell from the bug it is on for, and the
+			// Serve error above has already been read.
+			if err = stop(ctx); err != nil {
+				t.Fatalf("round %d: stop serving: %v", round, err)
+			}
+			replies, err := askUntil(ctx, q, subject, 2, written)
+			if err != nil {
+				t.Fatalf("round %d: ask: %v", round, err)
+			}
+			if got := replyTexts(replies); !sameSet(got, []string{"stays:q"}) {
+				t.Fatalf("round %d: after one answerer withdrew the scatter returned %v", round, got)
+			}
 		}
 	})
 
@@ -742,13 +781,13 @@ func (s *suite) runScatter(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
 		subject := ns(t) + ".ask"
-		serve(ctx, t, q, subject, func(context.Context, []byte) ([]byte, error) {
+		big, refused := reported(func(context.Context, []byte) ([]byte, error) {
 			return make([]byte, queue.MaxPayloadBytes+1), nil
 		})
-		serve(ctx, t, q, subject, echo("small"))
-		deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		replies, err := q.Ask(deadline, subject, []byte("q"), 2)
+		serve(ctx, t, q, subject, big)
+		small, written := reported(echo("small"))
+		serve(ctx, t, q, subject, small)
+		replies, err := askUntil(ctx, q, subject, 2, refused, written)
 		if err != nil {
 			t.Fatalf("ask: %v", err)
 		}
@@ -913,6 +952,72 @@ func ask(ctx context.Context, t *testing.T, q queue.EventQueue, subject string, 
 		t.Fatalf("ask %s: %v", subject, err)
 	}
 	return replies
+}
+
+// passable is a context whose deadline passes when the case calls pass, so an
+// ask's time is up on what has happened and never on how fast it did; on a
+// backend that never gets there it passes by itself after stallFor.
+func passable(ctx context.Context) (context.Context, context.CancelFunc) {
+	bounded, pass := context.WithTimeout(ctx, stallFor)
+	return passed{bounded}, pass
+}
+
+// passed reads its context's end as a deadline's, whichever ended it.
+type passed struct{ context.Context }
+
+func (p passed) Err() error {
+	if p.Context.Err() == nil {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
+// reported is h, and a channel closed once its first answer is written to the
+// transport or dropped: read off a hold of an answer budget of its own, which
+// the backend gives back exactly then ([queue.Replying]).
+func reported(h queue.AnswerFunc) (queue.AnswerFunc, <-chan struct{}) {
+	meter := &freedMeter{freed: make(chan struct{})}
+	budget := queue.NewAnswerBudget(meter)
+	return func(ctx context.Context, req []byte) ([]byte, error) {
+		release, err := budget.Acquire(ctx, queue.AnswerHistory, 1)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		return h(ctx, req)
+	}, meter.freed
+}
+
+// delivered waits until every answer written reports is in its asker's hands:
+// written, and then a round trip to the broker on q's own connection, whose
+// answer comes back behind every reply that connection sent before it. For
+// answerers q itself serves. It ends with ctx.
+func delivered(ctx context.Context, q queue.EventQueue, subject string, written ...<-chan struct{}) {
+	for _, wrote := range written {
+		select {
+		case <-wrote:
+		case <-ctx.Done():
+			return
+		}
+	}
+	// An ask nobody serves: over as soon as the broker has said so.
+	_, _ = q.Ask(ctx, subject+".unserved", []byte("round trip"), 1)
+}
+
+// askUntil asks subject for want replies under a deadline that passes once
+// every answer written reports has been delivered ([delivered]): for a case
+// whose ask must end by its deadline, one of its answerers never answering.
+func askUntil(ctx context.Context, q queue.EventQueue, subject string, want int,
+	written ...<-chan struct{}) ([][]byte, error) {
+	deadline, pass := passable(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		defer pass()
+		delivered(deadline, q, subject, written...)
+	}()
+	defer func() { pass(); <-watched }()
+	return q.Ask(deadline, subject, []byte("q"), want)
 }
 
 // echo answers "<name>:<request>", so a reply names which answerer produced it.

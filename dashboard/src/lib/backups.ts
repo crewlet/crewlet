@@ -245,6 +245,17 @@ export function backupRefusal(err: unknown): {
         "A backup is already running on this node, and two at once would share its one trim hold. Nothing was written; take this one once it finishes. The history on this page records it.",
     };
   }
+  // A DISK HAS NO ROOM FOR IT, and nothing of it is kept, so the sentence below
+  // about what was written there would be wrong. The engine's hint says how much
+  // the backup needs, how much is free and what to do.
+  if (err.code === "backup_no_room") {
+    return {
+      field: false,
+      message: err.hint
+        ? sentence(err.hint)
+        : "A disk has no room for this backup. Nothing of it was kept.",
+    };
+  }
   // THE FLEET'S STATE RATHER THAN THIS NODE'S: the object store did not
   // answer, a log the backup replays holds a newer build's record or one signed
   // under a key this node does not hold, the copy is keyed to a log since
