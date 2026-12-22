@@ -205,15 +205,15 @@ func TestASilentCommandsFailureIsItsCodeAlone(t *testing.T) {
 
 // THE CODE DECIDES, WHATEVER THE HARNESS CALLS THE CALL: four releases file a
 // command that failed as a call that went well, and any other's next may. Claude
-// Code's stream alone has no code of its own to read: it says one in the words
-// of a call it files as failed.
+// Code's stream and Kimi Code's have no code of their own to read: each says one
+// in the words of a call it files as failed.
 //
 // Mutation: take a harness's word for a call it says went well, and its row
 // fails.
 func TestACodeOutweighsWhatTheHarnessCallsTheCall(t *testing.T) {
 	t.Parallel()
 	for _, h := range executor.Registered() {
-		if h.Name() == executor.ClaudeCodeName {
+		if h.Name() == executor.ClaudeCodeName || h.Name() == executor.KimiName {
 			continue
 		}
 		shell := shellStreams[h.Name()]
@@ -227,9 +227,11 @@ func TestACodeOutweighsWhatTheHarnessCallsTheCall(t *testing.T) {
 
 // AN EXIT CODE IS READ OFF A COMMAND'S RESULT ALONE: a tool that reads a log, or
 // a server's tool that answers with a code of its own, says one and did not
-// fail.
+// fail. Nor did a command whose own last line reads as Kimi Code's word for one
+// that did, in a call Kimi Code says went well.
 //
-// Mutation: read a runner's code whatever the tool, and its row fails.
+// Mutations: read a runner's code whatever the tool, or Kimi Code's whatever it
+// calls the call, and its row fails.
 func TestATextThatSaysAnExitCodeIsNoFailure(t *testing.T) {
 	t.Parallel()
 	const said = "one\nCommand failed with exit code: 3."
@@ -241,6 +243,7 @@ func TestATextThatSaysAnExitCodeIsNoFailure(t *testing.T) {
 		events  string
 	}{
 		{executor.Kimi{}, fmt.Sprintf(`{"type":"item.ended","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"ended","name":"Read","input":{"path":"ci.log"},"outcome":"completed","output":%q}}`, said)},
+		{executor.Kimi{}, fmt.Sprintf(`{"type":"item.ended","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"ended","name":"Bash","input":{"command":"cat ci.log"},"outcome":"completed","output":%q}}`, said)},
 		{executor.AntigravityCLI{}, `{"event":"step_update","step_update":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","step_index":1001,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/ci.log"},"output":"Command exited with code 3.\n\nCommand output:\none"}}}`},
 		{executor.Pi{}, `{"type":"tool_execution_end","toolCallId":"call_1","toolName":"ci_run","result":{"content":[{"type":"text","text":"one"}],"structuredContent":{"output":"one","exit_code":3}},"isError":false}`},
 		{executor.Muse{}, muse("task.lifecycle.proposed", `{"event":{"kind":"proposed","task_id":"task_1","task_kind":"tool.mcp__ci__run"}}`) + "\n" +

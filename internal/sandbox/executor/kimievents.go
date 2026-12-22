@@ -688,19 +688,19 @@ func (d *kimiEvents) given(id, tool string, input json.RawMessage) int {
 func (d *kimiEvents) completed(it kimiItem) {
 	seq := d.given(it.ItemID, it.Name, it.Input)
 	d.calls.take(it.ItemID)
-	why := firstNonBlank(errorText(it.Error), looseString(it.Output))
-	code, printed := kimiExit(it.Name, why)
 	if it.Outcome != "failed" {
-		d.transcript.exited(seq, code, printed, activityline.Took{})
+		d.transcript.ok(seq, activityline.Took{})
 		return
 	}
-	d.transcript.failed(seq, firstNonBlank(exitFailure(code, printed), why, "failed"), activityline.Took{})
+	why := firstNonBlank(errorText(it.Error), looseString(it.Output))
+	d.transcript.failed(seq, firstNonBlank(exitFailure(kimiExit(it.Name, why)), why, "failed"), activityline.Took{})
 }
 
-// kimiExit is what the command of a finished Bash call exited with and printed,
-// 0 for a call of any other tool: Kimi Code says a code that is not zero on the
-// last line of what the command printed, and has `Process exited with code 1`
-// for what a command printed that printed nothing (measured on 2.7.2).
+// kimiExit is what the command of a Bash call Kimi Code says failed exited with
+// and printed, 0 for a call of any other tool: it says the code on the last line
+// of what the command printed, and has `Process exited with code 1` for what a
+// command printed that printed nothing (measured on 2.7.2). READ OFF NO CALL IT
+// SAYS WENT WELL, whose last line is the command's own.
 func kimiExit(tool, said string) (code int, printed string) {
 	said = strings.TrimSpace(said)
 	last := strings.LastIndexByte(said, '\n') + 1
