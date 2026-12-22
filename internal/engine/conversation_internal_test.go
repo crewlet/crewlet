@@ -1280,7 +1280,8 @@ func TestAnEndingTellsTheNextTurnAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPla
 		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeLost, Unkept: &headUnkept}}
 	released := executordomain.Session{Handle: "swe", Turn: "t-released", ConversationKey: "chat:D1",
 		LaunchSeq: 1, CaptureSeq: 1, CapturedAt: at, EndedAt: at.Add(2 * time.Minute),
-		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeLost, Unkept: &releasedUnkept}}
+		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeLost, WentOn: true,
+			Unkept: &releasedUnkept}}
 
 	if told := turnEndingOf(head).Unkept; told != "" {
 		t.Errorf("the head whose own capture its end named unkept is told %q, want nothing", told)
