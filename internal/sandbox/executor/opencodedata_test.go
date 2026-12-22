@@ -28,22 +28,17 @@ var openCodeInItsData = strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`,
 db=${OPENCODE_DB:-opencode.db}; case $db in /*) ;; *) db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/$db";; esac
 mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db")")`, 1)
 
-// AN OPENCODE RUN OUTSIDE THE HOME WORKS IN A DATABASE OF THE BOX'S OWN: where the
-// data directory lies outside the box's home, or behind a link that leads
-// nowhere, or its database is a link out, no login a person keeps there is
-// removed and no session is written there, and the next launch, past the clear,
-// continues the first's session. In the home its own directory is used as ever, an
-// earlier login removed. An OPENCODE_DB leading out of the home, spelled absolute
-// or relative, is not the run's; one inside it is. A save, which has nothing of
-// the seat's environment, packs the run's session wherever that is, as it does
-// once the link has gone.
+// AN OPENCODE RUN OUTSIDE THE HOME WORKS IN A DATABASE OF THE BOX'S OWN: no login a
+// person keeps there is removed and no session is written there, and the next
+// launch, past the clear, continues the first's session. In the home its own
+// directory is used as ever. An OPENCODE_DB leading out is not the run's; one in the
+// home is. A save, which has nothing of the seat's environment, packs the run's
+// session wherever that is, as it does once the link has gone.
 //
-// Mutations, each red: give OpenCode no directory of its own, or one in the home
-// too; have the clear remove it; leave it out of a pack, or of the read of the
-// box's point; judge the directory and not the database; leave OPENCODE_DB set; look
-// for the database at its default place alone, or by the link that names it; have a
-// save judge again, or the run record nothing; drop OPENCODE_DB with no word of it;
-// ask the release with the box's data.
+// Mutations, each red: own data nowhere, or in the home too, or cleared, or not for a
+// pack, the point or the release; judge the directory and not the database; keep
+// OPENCODE_DB, or drop it unsaid; take the database at its default place, or by its
+// link; have a save judge again, or the run record nothing.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
@@ -117,7 +112,7 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := filesBelow(t, theirs)
-			if _, err := runner.ReadBoxPoint(t.Context(), b, sandbox.PointAsk{Release: "2.3.2", Env: env}); err != nil {
+			if _, err := runner.ReadBoxPoint(t.Context(), b, sandbox.PointAsk{Model: "stub/m", Release: "2.3.2", Writer: "2.3.2", Env: env}); err != nil {
 				t.Fatal(err)
 			}
 			if check, err := runner.CheckCarry(t.Context(), b, sandbox.SessionArchive{Harness: executor.OpenCodeName,
