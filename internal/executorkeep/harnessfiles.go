@@ -413,7 +413,8 @@ const (
 	// delivered (a tool skill, a setup file, a file the engine keeps in
 	// the home), or under a delivered skill's name: a seat may not shadow
 	// what a person wrote around the gate that keeps it theirs. So is a
-	// skill of the harness's own the run changed, named by its directory.
+	// skill of the harness's own the run changed, named by its directory, or
+	// by the file where the launch left or restored that.
 	LeftDelivered LeftOutReason = "delivered"
 
 	// LeftUnbased is a file of a box whose record of what its launch gave it
@@ -615,7 +616,7 @@ type LeftOut struct {
 	// reason. Two size more than a store: [LeftChangedMeanwhile] a text file
 	// too, the turn's copy, or for a removal the copy that stands; and
 	// [LeftOtherKey] its directory, the space all in it takes on the box's
-	// disk. 0 is one not sized.
+	// disk. 0 is one not sized, or a file the run emptied.
 	Size int64 `json:"size,omitempty"`
 }
 

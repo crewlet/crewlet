@@ -110,7 +110,7 @@ export type HarnessLeftOutWhy =
 
 /** One file an apply left out, and why; `size` is a store's bytes, those of
  *  any file `changed_meanwhile`, or the disk space of an `other_key`
- *  directory, null for one nobody sized. */
+ *  directory, null for one nobody sized or the run emptied. */
 interface HarnessLeftOutFile {
   path: string;
   why: string;
