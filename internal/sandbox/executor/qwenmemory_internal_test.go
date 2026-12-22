@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"os"
@@ -948,7 +949,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 		if got := leftByPath(take); !maps.Equal(got, left) {
 			t.Errorf("%s: the take leaves out %v, want %v", tc.name, got, left)
 		}
-		if listing, _ := os.ReadFile(paths.memoryListing()); !strings.HasPrefix(string(listing), "S") {
+		if listing, _ := os.ReadFile(paths.memoryListing()); !besideFirst(listing) {
 			t.Errorf("%s: the listing begins %.40q, want what lies beside the scope first", tc.name, listing)
 		}
 		qwenLaunch(t, r, in, paths, req)
@@ -1178,4 +1179,11 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 			t.Errorf("the take names %s (%s): a lock, the cursor or a dream's manifest is never the seat's", f.Path, f.Why)
 		}
 	}
+}
+
+// besideFirst reports whether a listing begins with what lies beside a keyed
+// scope.
+func besideFirst(listing []byte) bool {
+	rec, err := newListingReader(bytes.NewReader(listing)).next()
+	return err == nil && rec.kind == 'S'
 }

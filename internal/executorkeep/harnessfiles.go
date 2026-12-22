@@ -412,11 +412,12 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
-	// LeftUnlisted is a memory directory a listing of the box did not reach
-	// the end of: one holding more than a listing reads, a directory the box
-	// cannot enter, a link to no directory, or one either of those hides from
-	// above. At a launch it is neither restored nor taken, at a take the files
-	// the listing did reach are taken, and no file is read as deleted.
+	// LeftUnlisted is a memory directory, or a skill in one, a listing of the
+	// box did not read whole: it holds more than a listing reads, the box
+	// cannot enter it, a link or a file stands where it was, or one of those
+	// hides it from above. At a launch it is neither restored nor taken. At a
+	// take the files the listing did reach are taken, none of a skill or of a
+	// directory past the bound behind a link, and no file is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
 
 	// LeftOutsideHome is a memory directory a person's setting moved outside
