@@ -9063,14 +9063,16 @@ processors it is pinned to), `cpu` or `memory` is of that, and marked `limited`.
 | `volumes` | One per filesystem the node writes to, and one per directory held to a quota of its own: where it is mounted, or that directory (`mount`), what the node keeps there (`holds`: `store`, `snapshots`, `stream`, `git_cache`, `backups`, `temp`, `boxes`, `harnesses`), its size, what is taken and what the node may still write, and what its disk reads and writes a second |
 | `network` | Bytes in and out a second, loopback left out |
 | `pressure` | The share of the time, 0 to 1, some work stood waiting for a processor, for memory or for a disk |
+| `crewlet` | What Crewlet itself uses: the `engine`, and together the boxes its agents' `runs` and the `checks` of changes work in, each `count` of them with the `cores` they kept busy and the `memory_bytes` they hold, file cache left out, a figure absent where one of them could not say. `boxes` names the 16 of them that hold the most memory: each by its id (`box`), and either the handle of the agent whose run it is with that run's `turn_id`, or the name of the `check` it is for. A box nothing runs in is in none of these, nor is one on Kubernetes |
 | `system` | The OS, kernel and architecture, and since when the machine has been up |
 
 A figure the machine does not give is absent, never `0`: every rate until the
 node's second reading, `pressure` where the kernel does not count it (macOS
 among them), a volume's rates on macOS and where the node sees no disk under it (a
 network mount, a container's own root), `iowait` and `steal` under a CPU quota, and
-`load_average` wherever `cpu` is `limited`. `machine` itself is absent from a node
-that has not said yet.
+`load_average` wherever `cpu` is `limited`. `runs`, `checks` and `boxes` are absent
+where the node could not list its boxes, and `machine` itself from a node that has
+not said yet.
 
 ```json
 {
@@ -9100,6 +9102,17 @@ that has not said yet.
                      "read_bytes_per_second": 1203200, "written_bytes_per_second": 5406720}],
         "network": {"in_bytes_per_second": 121856, "out_bytes_per_second": 54272},
         "pressure": {"cpu": 0.018, "memory": 0, "io": 0.021},
+        "crewlet": {
+          "engine": {"cores": 0.21, "memory_bytes": 412090368},
+          "runs": {"count": 1, "cores": 1.46, "memory_bytes": 3221225472},
+          "checks": {"count": 1, "cores": 0.98, "memory_bytes": 805306368},
+          "boxes": [
+            {"box": "0f6c2b7d-91ae-4c35-8d0b-6a1f7e92c4b8", "agent": "backend-engineer",
+             "turn_id": "0199f1c2-7a41-7c1e-9d53-2f6a0b8e4c11", "cores": 1.46, "memory_bytes": 3221225472},
+            {"box": "5d1e88c0-a3f4-4b27-9c61-e0d58b3f7a12", "check": "unit-tests", "cores": 0.98,
+             "memory_bytes": 805306368}
+          ]
+        },
         "system": {"os": "Debian GNU/Linux 12 (bookworm)", "kernel": "Linux 6.1.0-28-amd64",
                    "arch": "amd64", "booted_at": "2026-09-01T06:12:44Z"}
       }

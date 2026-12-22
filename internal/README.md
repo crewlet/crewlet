@@ -154,7 +154,7 @@
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
 | `procgroup` | Signals a child process tree as one group, ends what left it, tells whether a recorded group is still the same one, and counts what a tree uses |
 | `procfs` | What Linux's `/proc` says of a process: the mounts it sees, and the control groups it is in, what they hold it to and what they use. |
-| `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, measured against what the node may use of them. |
+| `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, and what of them the node may and does use. |
 | `nodememory` | The memory this node's processes may hold, the least of the machine's and every cgroup limit above the process: the one reader for every bound that is a share of it. |
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
 | `nodebudget/nodeshape` | What a node of a given configuration holds memory for, which the engine sizes its lines from, and the memory reference page generated from it. |

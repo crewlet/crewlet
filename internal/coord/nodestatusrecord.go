@@ -101,10 +101,17 @@ type NodeStatusRecord struct {
 // Bounds on a machine's row. MaxMachineVolumes is past what a node writes to,
 // one volume for each of [machine.Holdings] at most, and MaxMachineNameBytes
 // holds a mount's path or a system's name: a longer one is cut, never the row
-// refused. At their widest they store 10,212 bytes.
+// refused. Of the boxes the row keeps the MaxMachineBoxes that hold the most
+// memory, whatever they are counted beside them, and cuts nothing a node writes
+// of one: MaxMachineBoxNameBytes is the longest an agent's handle and a check's
+// name may be, and MaxMachineBoxIDBytes holds a UUID, which a box's and a turn's
+// ids are. At their widest they store 15,698 bytes.
 const (
-	MaxMachineVolumes   = 16
-	MaxMachineNameBytes = 256
+	MaxMachineVolumes      = 16
+	MaxMachineNameBytes    = 256
+	MaxMachineBoxes        = 16
+	MaxMachineBoxNameBytes = 64
+	MaxMachineBoxIDBytes   = 40
 )
 
 // fitMachine is m within its row's bounds.
@@ -112,6 +119,16 @@ func fitMachine(m machine.Reading) machine.Reading {
 	m.Volumes = slices.Clone(m.Volumes[:min(len(m.Volumes), MaxMachineVolumes)])
 	for i := range m.Volumes {
 		m.Volumes[i].Mount = fitBytes(m.Volumes[i].Mount, MaxMachineNameBytes)
+	}
+	if m.Crewlet != nil {
+		uses := *m.Crewlet
+		uses.Boxes = slices.Clone(uses.Boxes[:min(len(uses.Boxes), MaxMachineBoxes)])
+		for i := range uses.Boxes {
+			b := &uses.Boxes[i]
+			b.ID, b.TurnID = fitBytes(b.ID, MaxMachineBoxIDBytes), fitBytes(b.TurnID, MaxMachineBoxIDBytes)
+			b.Agent, b.Check = fitBytes(b.Agent, MaxMachineBoxNameBytes), fitBytes(b.Check, MaxMachineBoxNameBytes)
+		}
+		m.Crewlet = &uses
 	}
 	m.System.OS = fitWithin(m.System.OS, MaxMachineNameBytes)
 	m.System.Kernel = fitWithin(m.System.Kernel, MaxMachineNameBytes)

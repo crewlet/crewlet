@@ -1,6 +1,7 @@
 package machine_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,8 +22,9 @@ import (
 func TestThisMachineReads(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	m := machine.NewMeter(func() []machine.Dir { return []machine.Dir{{Holds: machine.HoldsTemp, Path: dir}} })
-	first, _, err := m.Read()
+	m := machine.NewMeter(func() []machine.Dir { return []machine.Dir{{Holds: machine.HoldsTemp, Path: dir}} },
+		func(context.Context) (machine.Counted, error) { return machine.Counted{}, nil })
+	first, _, err := m.Read(t.Context())
 	if err != nil {
 		t.Fatalf("reading this machine: %v", err)
 	}
@@ -38,7 +40,7 @@ func TestThisMachineReads(t *testing.T) {
 			t.Fatalf("a minute of readings gave no use of the processors: %+v", r.CPU)
 		default:
 		}
-		if r, _, err = m.Read(); err != nil {
+		if r, _, err = m.Read(t.Context()); err != nil {
 			t.Fatalf("reading this machine again: %v", err)
 		}
 	}
