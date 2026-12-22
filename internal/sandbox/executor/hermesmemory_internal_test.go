@@ -1041,6 +1041,37 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A LINK THE BOX'S SETUP LEFT IN A SKILL'S PLACE STANDS AT EVERY LAUNCH, and
+// what it leads to with it: no digest is kept of a link, so the setup is not
+// known, the scope is left alone, and no clear takes the link for a run's.
+//
+// Mutation, red: list a setup without the link it holds.
+func TestALinkTheSetupLeftInASkillsPlaceStands(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	theirs := filepath.Join(PathsFor(box).Home, "dotfiles", "linked")
+	put(t, theirs, "SKILL.md", hermesSkill("linked"))
+	put(t, home, "skills/placed/SKILL.md", hermesSkill("placed"))
+	link(t, theirs, filepath.Join(home, "skills", "linked"))
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")}}}
+	src := sandbox.MemorySetup{Made: true}
+	for _, launch := range []string{"first", "next"} {
+		src = sandbox.MemorySetup{From: launchMemory(t, r, box, mem, src)}
+		if to, err := os.Readlink(filepath.Join(home, "skills", "linked")); err != nil || to != theirs {
+			t.Errorf("after the %s launch the setup's link leads to %q (%v), want %q", launch, to, err, theirs)
+		}
+		if readBoxFile(theirs, "SKILL.md") != hermesSkill("linked") || readBoxFile(home, "skills/placed/SKILL.md") != hermesSkill("placed") {
+			t.Errorf("the %s launch changed what the setup left", launch)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		if why := leftByPath(take)[hermesSkillsDir]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftSetupUnknown {
+			t.Errorf("the take after the %s launch changes %v and names the scope %q (%v), want none and %q", launch,
+				keysOf(changesByPath(take)), why, err, executorkeep.LeftSetupUnknown)
+		}
+	}
+}
+
 // A SETUP LISTING THE BOX REWROTE IS REFUSED: it rides the launch's record,
 // whose digest the run's record keeps, so a take of a record whose listing
 // was changed hands back another digest, which no apply takes, and a job
