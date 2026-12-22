@@ -95,9 +95,9 @@ var sessionPlans = map[string]planStore{
 		Why:     "goal state lives in goals_1.sqlite; the active goal does not survive a carry",
 		Fixture: "testdata/codex/0.171.0/plans"},
 	CopilotName: {Kind: PlanNone,
-		Why: "1.0.114 in prompt mode offers no plan tool; its todos are rows of session-state/<session>/session.db, " +
+		Why: "1.0.129 in prompt mode offers no plan tool; its todos are rows of session-state/<session>/session.db, " +
 			"which is binary and refused by the pack (copilotPackAt); files/ is tracked in #2631",
-		Fixture: "testdata/copilot/1.0.114/plans"},
+		Fixture: "testdata/copilot/1.0.129/plans"},
 	GrokName: {Kind: PlanInRecord, Tools: []string{"TodoWrite", "CreatePlan"},
 		Why: "2.0.15's TodoWrite, CreateGoal and CreatePlan write agent-host/sessions/<session>/session.sqlite, " +
 			"which the pack carries as the helper's snapshot; .cursor/plans/ is left behind: home-wide, " +

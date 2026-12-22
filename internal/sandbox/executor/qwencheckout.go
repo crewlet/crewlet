@@ -39,7 +39,7 @@ var qwenFiringLimit = 192 << 10
 // is there, else the first ([Paths.QwenContextHomes]), the home's own held
 // beside the run, and ~/.qwen/skills.
 func (QwenCode) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.QwenCheckouts(), helper: paths.QwenNoteHelper(), launch: paths.QwenCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.QwenCheckouts(), helper: paths.QwenNoteHelper(), launch: paths.QwenCheckoutLaunch(),
 		agentsFrom: paths.QwenContextHomes(), held: paths.QwenHomeInstructions(),
 		sections: paths.QwenCheckoutSections(), skills: paths.QwenDir() + "/skills", copied: paths.QwenCheckoutSkills()}
 }

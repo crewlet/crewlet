@@ -203,6 +203,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return validateConfigs(rest, stdout, stderr)
 	case "schema":
 		return emitSchema(rest, stdout, stderr)
+	case "reference":
+		return emitReference(rest, stdout, stderr)
 	case "secrets":
 		return runSecrets(environ, rest, stdout, stderr)
 	case "config":
@@ -272,7 +274,9 @@ Usage:
   crewlet validate [flags]    Check both config tiers, or one document (a repository's
                               .crewlet/checks.yaml among them), without starting anything
   crewlet schema [tier]       Print a tier's JSON Schema (company by default),
-                              or the issue report catalogue
+                              or the issue report or insights catalogue
+  crewlet reference [page]    Print a reference page this build generates (every
+                              metric, every alarm), or list the pages
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state

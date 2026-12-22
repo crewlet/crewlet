@@ -15,7 +15,7 @@ import (
 )
 
 // copilotInstructionsDir is the directory below a checkout's root a Copilot
-// 1.0.114 session started there loads `*.instructions.md` from, and which
+// 1.0.129 session started there loads `*.instructions.md` from, and which
 // COPILOT_CUSTOM_INSTRUCTIONS_DIRS hands exactly when it names that
 // directory: its unscoped files inline, a row for each scoped one, nothing
 // else of the checkout (measured, row Nb; naming the root instead loads

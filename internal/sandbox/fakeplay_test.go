@@ -107,3 +107,18 @@ func TestAPlayedRunnerEndsAJobItDidNotStart(t *testing.T) {
 		t.Fatalf("collected %+v, want a failure that says the job is not this runner's", result)
 	}
 }
+
+// THE TWIN BOX TAKES AN END REQUEST NAMING NO HANDLE, as every box does for a
+// start that failed once its job began, and records it so.
+//
+// Mutation: refuse a request naming no handle.
+func TestTheTwinBoxTakesAnEndRequestNamingNoHandle(t *testing.T) {
+	t.Parallel()
+	box := NewFakeSandbox("box-1")
+	if err := box.EndJob(t.Context(), "", 4242); err != nil {
+		t.Fatalf("EndJob naming no handle: %v", err)
+	}
+	if got := box.JobCalls(); len(got) != 1 || got[0] != "end  4242" {
+		t.Errorf("the twin recorded %q, want the request naming no handle", got)
+	}
+}

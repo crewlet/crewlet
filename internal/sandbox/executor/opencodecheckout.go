@@ -98,7 +98,7 @@ var openCodeFiringLimit = 192 << 10
 // own its `skills` names, each skill copied as `<repository>:<skill>`, which
 // 2.3.2 lists and loads under that name (measured).
 func (OpenCode) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.OpenCodeCheckoutState(), helper: paths.OpenCodeNoteHelper(),
+	return checkoutHome{box: paths.Box, state: paths.OpenCodeCheckoutState(), helper: paths.OpenCodeNoteHelper(),
 		launch: paths.OpenCodeCheckoutLaunch(), sections: paths.OpenCodeCheckoutSections(),
 		skills: paths.OpenCodeCheckoutSkills(), copied: paths.OpenCodeCheckoutSkillsCopied()}
 }

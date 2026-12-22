@@ -657,6 +657,7 @@ func (e *Engine) codeReading(ctx context.Context, now time.Time, out *statelog.R
 		return
 	}
 	n.gitCache.AlarmReading(out)
+	out.NodeMemory = n.gitletMemory.figures()
 	if n.compactor != nil {
 		n.compactor.AlarmReading(out)
 	}

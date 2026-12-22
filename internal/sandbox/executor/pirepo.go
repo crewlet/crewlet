@@ -28,7 +28,7 @@ func (Pi) checkoutHome(paths Paths) checkoutHome {
 	for i, name := range piInstructionNames {
 		agents[i] = paths.PiAgentDir() + "/" + name
 	}
-	return checkoutHome{state: paths.PiCheckouts(), helper: paths.PiNoteHelper(), launch: paths.PiCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.PiCheckouts(), helper: paths.PiNoteHelper(), launch: paths.PiCheckoutLaunch(),
 		agents: agents, held: paths.PiHomeInstructions(), sections: paths.PiCheckoutSections(),
 		skills: paths.PiCheckoutSkills(), copied: paths.PiCheckoutSkillsCopied()}
 }

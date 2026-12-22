@@ -43,7 +43,7 @@ opid= over=; [ ! -e %s ] || [ -n "$endasked" ] || { over=1 code=0; }
 
 // overInterrupt is [overWatch]'s stop for a harness that stops its shells and
 // exits on SIGINT, killed where it has not within ten seconds: Claude Code
-// 2.1.310 took 0.7 s and Copilot 1.0.114 0.5 s.
+// 2.1.310 took 0.7 s and Copilot 1.0.129 0.07 s.
 const overInterrupt = `kill -INT "$harness"; for oi in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$harness" 2> /dev/null || exit; sleep 1; done; kill -KILL "$harness" 2> /dev/null`
 
 // claudeOverEvent is the type of the line the script ends a run's stream with
@@ -88,7 +88,7 @@ const copilotOverEvent = "crewlet.over"
 // request made since it was last handed a sub-agent's answer, and every
 // sub-agent that started has ended and been handed, as [copilotEvents] reads
 // both. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent`
-// line says either (1.0.114), so it ends with the turn whose last message asked
+// line says either (1.0.129), so it ends with the turn whose last message asked
 // for no tool.
 func copilotOver(paths Paths) string {
 	return fmt.Sprintf(`{ tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
