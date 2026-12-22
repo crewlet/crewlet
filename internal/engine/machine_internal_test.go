@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -13,11 +14,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -45,8 +50,9 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 		synctest.Wait()
 		first := row()
 		if first == nil || !first.At.Equal(began.Truncate(time.Millisecond)) || first.CPU == nil || first.Memory == nil ||
-			len(first.Volumes) == 0 {
-			t.Fatalf("a node just started says %+v, want what its machine has, read at %s", first, began)
+			len(first.Volumes) == 0 || first.Crewlet == nil || first.Crewlet.Engine.Memory == nil {
+			t.Fatalf("a node just started says %+v, want what its machine has and what it uses of it, read at %s", first,
+				began)
 		}
 		time.Sleep(coord.ReconcileInterval)
 		synctest.Wait()
@@ -143,6 +149,85 @@ func TestAMachinesVolumesAreWhereTheNodeKeepsThings(t *testing.T) {
 	}
 }
 
+// EACH BOX ON A NODE'S MACHINE IS NAMED BY WHOSE IT IS: a run's by its seat's
+// handle, or by its seat's id where the company holds no such seat any more, and a
+// check's by the check's name, or by its record as it stands where this build reads
+// no attempt in it. Each says when it was made, by which one's first reading has
+// rates. A node that makes no boxes has none, which is not one that could not say.
+//
+// Mutation: name a run by the seat its box records, or a check by its record, and the
+// reader sees what only the engine reads; leave out when a box was made, and the last
+// loop finds none.
+func TestABoxIsNamedByWhoseItIs(t *testing.T) {
+	t.Parallel()
+	seats := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Analyst", DeclaredHandle: "dana"}}}
+	dana, ok := seats.AgentIDFor(seats.Roles[0])
+	if !ok {
+		t.Fatal("premise: an agent seat")
+	}
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: local},
+		DefaultPlacement: sandbox.Direct, Runners: sandboxRunners(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := uuid.New().String()
+	attempt, err := json.Marshal(gitlet.CheckKey{RepoID: uuid.NewString(), OID: strings.Repeat("a", 40),
+		Target: "refs/heads/main", Name: "lint", Attempt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]machine.Box{}
+	for _, made := range []struct {
+		of sandbox.Spec
+		as machine.Box
+	}{
+		{sandbox.Spec{TurnID: "t1", Seat: dana.String()}, machine.Box{Agent: "dana", TurnID: "t1"}},
+		{sandbox.Spec{TurnID: "t2", Seat: gone}, machine.Box{Agent: gone, TurnID: "t2"}},
+		{sandbox.Spec{Check: string(attempt)}, machine.Box{Check: "lint"}},
+		{sandbox.Spec{Check: "a later build's"}, machine.Box{Check: "a later build's"}},
+	} {
+		box, err := local.Create(t.Context(), made.of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = local.Kill(context.WithoutCancel(t.Context()), box.ID()) })
+		made.as.ID = box.ID()
+		want[box.ID()] = made.as
+	}
+	uses, err := countedBy(t.Context(), manager, seats)
+	if err != nil || uses.Engine == nil {
+		t.Fatalf("read %+v, %v; want this process", uses, err)
+	}
+	_, boxes, err := sandbox.MachineUse(t.Context(), manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := map[string]time.Time{}
+	for _, b := range boxes {
+		made[b.SandboxID] = b.Made
+	}
+	got := map[string]machine.Box{}
+	for _, b := range uses.Boxes {
+		got[b.ID] = b.Box
+		if b.Made.IsZero() || !b.Made.Equal(made[b.ID]) {
+			t.Errorf("box %s is said to be made at %s, want %s", b.ID, b.Made, made[b.ID])
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("read the boxes %+v, want %+v", got, want)
+	}
+	if none, err := (&Engine{}).machineUses(t.Context()); err != nil || none.Engine == nil || none.Boxes == nil ||
+		len(none.Boxes) != 0 {
+		t.Errorf("a node that makes no boxes says %+v, %v; want its own process, and none", none, err)
+	}
+}
+
 // A CHECK'S BOX IS A GITLET NODE'S, on a node running no agents too, where the
 // company's checks run in a container.
 func TestAGitletNodesChecksAreBoxesOnItsMachine(t *testing.T) {
@@ -199,6 +284,9 @@ func TestTheMetricsSayAMachinesReadingAndWithdrawWhatItLacks(t *testing.T) {
 			{Mount: "/net", Holds: []machine.Holding{machine.HoldsBackups}, Total: 7, Used: 7},
 		},
 		Pressure: &machine.Pressure{CPU: new(0.5), Memory: new(0.0), IO: new(0.75)},
+		Crewlet: &machine.Crewlet{Engine: machine.Share{Cores: new(0.25), Memory: new(int64(20))},
+			Runs:   &machine.Together{Count: 3, Share: machine.Share{Cores: new(1.5), Memory: new(int64(30))}},
+			Checks: &machine.Together{Share: machine.Share{Cores: new(0.0), Memory: new(int64(0))}}},
 	}
 	moved := machine.Moved{Network: &machine.Bytes{In: 11, Out: 12},
 		Disks: []machine.Disk{{Holds: whole.Volumes[0].Holds, Bytes: machine.Bytes{In: 5, Out: 6}},
@@ -208,6 +296,8 @@ func TestTheMetricsSayAMachinesReadingAndWithdrawWhatItLacks(t *testing.T) {
 		"load_average 1m": 1, "load_average 5m": 2, "load_average 15m": 3,
 		"memory.total_bytes": 100, "memory.used_bytes": 60, "memory.available_bytes": 40,
 		"swap.total_bytes": 10, "swap.used_bytes": 0,
+		"own.cpu.used engine": 0.25, "own.cpu.used runs": 1.5, "own.cpu.used checks": 0,
+		"own.memory.used_bytes engine": 20, "own.memory.used_bytes runs": 30, "own.memory.used_bytes checks": 0,
 		"pressure cpu": 0.5, "pressure memory": 0, "pressure io": 0.75,
 		"volume.total_bytes store": 1000, "volume.used_bytes store": 900, "volume.free_bytes store": 100,
 		"volume.total_bytes temp": 1000, "volume.used_bytes temp": 900, "volume.free_bytes temp": 100,

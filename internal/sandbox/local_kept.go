@@ -236,7 +236,7 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if !l.HoldsBox(kept.Box) {
 		return nil, "", boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
-	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement}); err != nil {
+	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement, Seat: spec.Seat}); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
 	seeded := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)

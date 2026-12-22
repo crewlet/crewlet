@@ -915,8 +915,9 @@ the revision's fault from the node's.
 
 Every node measures the machine it runs on every 15 seconds: its processors and
 memory, the volumes it writes to, its network, and how much of the time work
-waited for any of them. **Settings › Nodes** shows CPU, memory and disk for every
-node and the rest on a node's own page. `GET /fleet` carries every figure
+waited for any of them, and what Crewlet itself uses of it. **Settings › Nodes**
+shows CPU, memory and disk for every node and the rest on a node's own page, with
+what is using the machine listed under it. `GET /fleet` carries every figure
 ([`machine`](../reference/api-endpoints.md#get-fleet)), `fleet_health` reads them
 to an assistant or an agent, and each node exports its own as `crewlet.node.*`
 [metrics](../reference/metrics.md).
@@ -925,6 +926,12 @@ to an assistant or an agent, and each node exports its own as `crewlet.node.*`
   that**: a container's limit, a service's, or the processors it is pinned to. On
   Kubernetes this needs no metrics server. A box that runs as a pod of its own is
   not in its node's figures.
+- **What uses the machine is told apart**: the engine, each box a run or a change's
+  check works in, by whose it is, and everything else there. A box's figures count
+  all that was started in it, and the engine's count none of that. On macOS its
+  processors can read low: once a program replaces itself with another, the kernel
+  forgets what the commands it ran had used. A box kept for its conversation's next
+  turn uses nothing until one runs in it.
 - **Memory in use leaves out the file cache**, which the kernel gives back when
   asked. What the node may still take can be less than the rest of its limit,
   where others on the machine have taken part of that.
@@ -934,9 +941,10 @@ to an assistant or an agent, and each node exports its own as `crewlet.node.*`
   is gone is left out until it answers, and costs no other figure.
 - **A figure the machine does not give is not measured, never zero.** macOS counts
   neither pressure nor a disk's traffic, a Linux kernel can have pressure switched
-  off, and a node held to a CPU quota is not told how long its machine waited for a
-  disk. A figure that ought to read and does not is on that node's
-  `machine_unread` log line.
+  off, a node held to a CPU quota is not told how long its machine waited for a
+  disk, and a paused container on another kernel than the node's (Docker Desktop's)
+  cannot say what it holds. A figure that ought to read and does not is on that
+  node's `machine_unread` log line.
 
 ### The health tools
 

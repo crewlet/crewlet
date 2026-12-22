@@ -94,6 +94,13 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			Total: math.MinInt64, Used: math.MinInt64, Free: math.MinInt64, Read: new(int64(math.MinInt64)),
 			Written: new(int64(math.MinInt64))})
 	}
+	share := machine.Share{Cores: &widest, Memory: new(int64(math.MinInt64))}
+	all := &machine.Together{Count: math.MinInt, Share: share}
+	reading.Crewlet = &machine.Crewlet{Engine: share, Runs: all, Checks: all}
+	for range 4 * coord.MaxMachineBoxes {
+		reading.Crewlet.Boxes = append(reading.Crewlet.Boxes, machine.Box{ID: long, Agent: long, TurnID: long,
+			Check: long, Share: share})
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
@@ -109,7 +116,8 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 // a node's own row with every runner cell, infra text and server at what its
 // writer keeps, an MCP row with every count, text and note at its most, a
 // model row likewise, a growth row of two full lists, and a machine row of
-// every volume holding every thing, every text stored at exactly its bound.
+// every volume holding every thing and every box it may name, every text stored
+// at exactly its bound.
 // Each row's texts are held to their bounds AS STORED, so the whole row is held
 // to the sum, under coord.MaxNodeStatusRowBytes; an MCP row past it only by its
 // unlisted keys, which are cut by count.
@@ -142,6 +150,8 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"an infra address":    {len(read.Infra.Address), coord.MaxInfraText},
 		"a runner cell's fix": {len(read.Runners.Container.Fix), coord.MaxModelSaidBytes},
 		"a volume's mount":    {len(read.Machine.Volumes[0].Mount), coord.MaxMachineNameBytes},
+		"a box's agent":       {len(read.Machine.Crewlet.Boxes[0].Agent), coord.MaxMachineBoxNameBytes},
+		"a box's turn":        {len(read.Machine.Crewlet.Boxes[0].TurnID), coord.MaxMachineBoxIDBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])

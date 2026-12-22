@@ -150,6 +150,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 // left out here would be a figure the reference never names.
 func wholeReading(at time.Time) *machine.Reading {
 	share, bytes := 0.5, int64(1<<30)
+	uses := machine.Share{Cores: &share, Memory: &bytes}
 	return &machine.Reading{At: at,
 		CPU: &machine.CPU{Cores: 8, Limited: true, Used: &share, IOWait: &share, Steal: &share,
 			LoadAverage: &[3]float64{1, 2, 3}},
@@ -159,7 +160,11 @@ func wholeReading(at time.Time) *machine.Reading {
 			Used: bytes, Free: bytes, Read: &bytes, Written: &bytes}},
 		Network:  &machine.Network{In: bytes, Out: bytes},
 		Pressure: &machine.Pressure{CPU: &share, Memory: &share, IO: &share},
-		System:   machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at}}
+		Crewlet: &machine.Crewlet{Engine: uses, Runs: &machine.Together{Count: 1, Share: uses},
+			Checks: &machine.Together{Count: 1, Share: uses},
+			Boxes: []machine.Box{{ID: "b1", Agent: "dana", TurnID: "t1", Share: uses},
+				{ID: "b2", Check: "c1", Share: uses}}},
+		System: machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at}}
 }
 
 // EVERY FIGURE A MACHINE CAN GIVE IS IN [wholeReading], so the reference is held
@@ -186,17 +191,25 @@ func TestTheDashboardKnowsEverythingAVolumeHolds(t *testing.T) {
 }
 
 // leaves is every field v's structs, pointers and lists lead to, by its path; a
-// nil pointer or an empty list is one itself.
+// nil pointer or an empty list is one itself. A list's entry holds a field where
+// any of them does: a box is a run's or a check's, never both.
 func leaves(v reflect.Value) map[string]reflect.Value {
+	out := map[string]reflect.Value{}
 	switch {
 	case v.Kind() == reflect.Pointer && !v.IsNil():
 		return leaves(v.Elem())
 	case v.Kind() == reflect.Slice && v.Len() > 0:
-		return leaves(v.Index(0))
+		for i := range v.Len() {
+			for path, leaf := range leaves(v.Index(i)) {
+				if held, seen := out[path]; !seen || held.IsZero() {
+					out[path] = leaf
+				}
+			}
+		}
+		return out
 	case v.Kind() != reflect.Struct || v.Type() == reflect.TypeFor[time.Time]():
 		return map[string]reflect.Value{"": v}
 	}
-	out := map[string]reflect.Value{}
 	for i := range v.NumField() {
 		for path, leaf := range leaves(v.Field(i)) {
 			out[strings.TrimSuffix(v.Type().Field(i).Name+"."+path, ".")] = leaf
@@ -206,17 +219,11 @@ func leaves(v reflect.Value) map[string]reflect.Value {
 }
 
 // holdEveryField is [holdFields] of two objects and of every object and list of
-// objects inside them, each list by its first entry.
+// objects inside them, each list by the fields its entries hold between them.
 func holdEveryField(t *testing.T, what string, documented, rendered any) {
 	t.Helper()
-	if list, ok := documented.([]any); ok && len(list) > 0 {
-		documented = list[0]
-	}
-	if list, ok := rendered.([]any); ok && len(list) > 0 {
-		rendered = list[0]
-	}
-	doc, isDoc := documented.(map[string]any)
-	got, isGot := rendered.(map[string]any)
+	doc, isDoc := heldFields(documented)
+	got, isGot := heldFields(rendered)
 	if isDoc != isGot {
 		t.Errorf("%s is %v in the reference and %v in the answer: one of them is no object", what, documented, rendered)
 	}
@@ -227,6 +234,25 @@ func holdEveryField(t *testing.T, what string, documented, rendered any) {
 	for key := range got {
 		holdEveryField(t, what+"'s "+key, doc[key], got[key])
 	}
+}
+
+// heldFields is an object's fields, or those a list of objects hold between them,
+// and false for what is neither.
+func heldFields(v any) (map[string]any, bool) {
+	list, isList := v.([]any)
+	if !isList {
+		object, isObject := v.(map[string]any)
+		return object, isObject
+	}
+	all := map[string]any{}
+	for _, entry := range list {
+		object, isObject := entry.(map[string]any)
+		if !isObject {
+			return nil, false
+		}
+		maps.Copy(all, object)
+	}
+	return all, len(list) > 0
 }
 
 // firstEntry is the first object in one of an answer's lists.

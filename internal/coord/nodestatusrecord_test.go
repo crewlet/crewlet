@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
@@ -667,12 +668,12 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 
 // A NODE SAYS WHAT ITS MACHINE IS DOING, which no other node can read: a
 // reading travels whole, a figure it could not measure absent rather than a
-// zero that reads as nothing used, with its volumes and names bounded on the
-// wire. A row this build cannot read, or one that holds none, is a node not
-// saying.
+// zero that reads as nothing used, with its volumes, its boxes and their names
+// bounded on the wire, never below the longest name a node writes. A row this build
+// cannot read, or one that holds none, is a node not saying.
 //
-// Mutation: write an absent figure as zero, or carry every volume, and a case
-// goes red.
+// Mutation: write an absent figure as zero, carry every volume or box, or hold an
+// agent's handle or a check's name to an id's bytes, and a case goes red.
 func TestAStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
@@ -682,7 +683,12 @@ func TestAStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 		Volumes: []machine.Volume{{Mount: "/", Holds: []machine.Holding{machine.HoldsStore, machine.HoldsTemp},
 			Total: 100, Used: 60, Free: 35, Read: new(int64(0))}, {Mount: "/backups", Holds: []machine.Holding{"new"}}},
 		Pressure: &machine.Pressure{IO: new(0.25)},
-		System:   machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at.Add(-time.Hour)},
+		Crewlet: &machine.Crewlet{Engine: machine.Share{Cores: new(0.0), Memory: new(int64(7))},
+			Runs: &machine.Together{Count: 2, Share: machine.Share{Cores: new(1.5), Memory: new(int64(9))}},
+			Boxes: []machine.Box{{ID: uuid.NewString(), Agent: strings.Repeat("d", iam.MaxLogin), TurnID: uuid.NewString(),
+				Share: machine.Share{Cores: new(1.5), Memory: new(int64(9))}},
+				{ID: uuid.NewString(), Check: strings.Repeat("c", config.CodeMaxCheckNameBytes)}}},
+		System: machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at.Add(-time.Hour)},
 	}}
 	if got := recorded(t, want); !reflect.DeepEqual(got, want) {
 		t.Errorf("read back %+v, want %+v", got.Machine, want.Machine)
@@ -697,16 +703,30 @@ func TestAStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 
 	long := strings.Repeat("m", 4*coord.MaxMachineNameBytes)
 	many := coord.NodeStatusRecord{Node: "n1", Epoch: 2, Machine: &machine.Reading{System: machine.System{OS: long,
-		Kernel: long}}}
+		Kernel: long}, Crewlet: &machine.Crewlet{Runs: &machine.Together{Count: coord.MaxMachineBoxes + 5}}}}
 	for range coord.MaxMachineVolumes + 5 {
 		many.Machine.Volumes = append(many.Machine.Volumes, machine.Volume{Mount: "/" + long})
+	}
+	for range coord.MaxMachineBoxes + 5 {
+		many.Machine.Crewlet.Boxes = append(many.Machine.Crewlet.Boxes, machine.Box{ID: long, Agent: long, TurnID: long,
+			Check: long})
 	}
 	got := recorded(t, many).Machine
 	if got == nil || len(got.Volumes) != coord.MaxMachineVolumes || len(got.Volumes[0].Mount) != coord.MaxMachineNameBytes ||
 		len(got.System.OS) > coord.MaxMachineNameBytes || len(got.System.Kernel) > coord.MaxMachineNameBytes {
 		t.Errorf("%d volumes of %d-byte names crossed as %+v", coord.MaxMachineVolumes+5, 4*coord.MaxMachineNameBytes, got)
 	}
-	if many.Machine.Volumes[0].Mount != "/"+long {
+	uses := got.Crewlet
+	if len(uses.Boxes) != coord.MaxMachineBoxes || uses.Runs.Count != coord.MaxMachineBoxes+5 {
+		t.Fatalf("%d boxes crossed as %+v, want the first %d and all of them counted", coord.MaxMachineBoxes+5, uses,
+			coord.MaxMachineBoxes)
+	}
+	if b := uses.Boxes[0]; max(len(b.ID), len(b.TurnID)) != coord.MaxMachineBoxIDBytes ||
+		max(len(b.Agent), len(b.Check)) != coord.MaxMachineBoxNameBytes {
+		t.Errorf("a box of %d-byte names crossed as %+v", len(long), b)
+	}
+	if kept := many.Machine; kept.Volumes[0].Mount != "/"+long || kept.Crewlet.Boxes[0].ID != long ||
+		len(kept.Crewlet.Boxes) != coord.MaxMachineBoxes+5 {
 		t.Error("the record a node keeps was cut with the row it wrote")
 	}
 
