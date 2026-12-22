@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -75,7 +76,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -1103,22 +1103,18 @@ type Engine struct {
 	// before the node: the reads of its runs' boxes it makes at once
 	// ([sandbox.CoordinatorOptions.Collections]).
 	turns int
-	// liveAdvancesAtMost is executor.LiveAdvancesAtMost of turns, read once
-	// at boot, and liveAdvancesBy what bounds it: the most sets of stage
-	// buffers its memory lines may keep ([Engine.budgetNode]).
-	liveAdvancesAtMost int
-	liveAdvancesBy     string
+	// cores is GOMAXPROCS, which follows the container's CPU limit, read once
+	// at boot: what bounds the sets of stage buffers and the restores its
+	// memory lines may keep ([Engine.budgetNode]), so a later change of the
+	// runtime's leaves them where the budget counted them.
+	cores int
 	// stageSets are the sets its live readings redact through, made once
 	// with its memory lines and as many as they count
 	// ([Engine.keepLiveAdvances]); nil until then.
 	stageSets atomic.Pointer[stageSets]
-	// restoresAtMost is sandbox.RestoresAtMost of turns, read once at boot,
-	// and restoresBy what bounds it; boxRestores is how many sealed boxes the
-	// node restores at once, its memory lines' figure, zero until they are
-	// sized ([Engine.keepRestores]).
-	restoresAtMost int
-	restoresBy     string
-	boxRestores    atomic.Int64
+	// boxRestores is how many sealed boxes the node restores at once, its
+	// memory lines' figure, zero until they are sized ([Engine.keepRestores]).
+	boxRestores atomic.Int64
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1817,6 +1813,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		resumeGate:          opts.resumeGate,
 		controlHandler:      opts.controlHandler,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
+		cores:               runtime.GOMAXPROCS(0),
 		sandboxSeats:        map[string]bool{},
 		bridge:              bridge,
 		boxTokens:           boxTokens,
@@ -1840,8 +1837,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
-	e.restoresAtMost, e.restoresBy = sandbox.RestoresAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)

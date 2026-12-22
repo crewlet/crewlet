@@ -326,7 +326,7 @@ func TestANodeRestoresAtOnceWhatItsLinesCount(t *testing.T) {
 	} {
 		boot := testBootstrap(t)
 		boot.Node.Roles, boot.Store.Objects.Backend = []string{"seats"}, tc.objects
-		e := &Engine{profile: boot.Profile("node-a"), restoresAtMost: 8, restoresBy: "turns"}
+		e := &Engine{profile: boot.Profile("node-a"), cores: 8}
 		if got := e.restoresAtOnce(); got != 1 {
 			t.Errorf("%s: %d restores at once before the lines are sized, want one", tc.name, got)
 		}

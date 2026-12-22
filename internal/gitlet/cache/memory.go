@@ -17,7 +17,7 @@ import (
 // each git process the cache starts or admits is charged by what it covers
 // (chargeOver, Write.charge) and runs only while its charge, beside everything
 // in flight (maintFlight), fits the BUDGET: the node's memory
-// (nodememory.Memory, re-read every pass: rereadMemory) less memoryReserve. A
+// (nodememory.Memory, re-read every pass: rereadMemory) less MemoryReserve. A
 // step whose charge alone is past it never starts here, and the repository is
 // served slower, never wrong: a refused bitmap leaves an index without one
 // (maintain.go), a refused compaction lets packs gather (code_compaction_behind).
@@ -55,7 +55,7 @@ func perBackedCore(cores int, memory, share int64) int64 {
 	return min(int64(cores)*share, memory/(gitproc.CoreMemory>>20)*(share>>20))
 }
 
-// memoryReserve is what a node of memory bytes keeps from its background work:
+// MemoryReserve is what a node of memory bytes keeps from its background work:
 // engine, what the engine keeps beside Gitlet (gitproc.Pool.Reserved and
 // Options.KeptPastLanes: internal/nodebudget's lines), first; gitproc.TransferMemory for each of
 // transfers; and the serving share, ServingMemoryPerCore for each core what
@@ -63,13 +63,13 @@ func perBackedCore(cores int, memory, share int64) int64 {
 // background. The share gives way down to nothing, its only floor: it holds
 // no figure of its own (ServingMemoryPerCore), and a budget short of the floor
 // refuses the compaction of a repository the transfers serve.
-func memoryReserve(transfers, cores int, memory, engine int64) int64 {
+func MemoryReserve(transfers, cores int, memory, engine int64) int64 {
 	fixed := engine + int64(transfers)*gitproc.TransferMemory
 	return heldReserve(fixed, perBackedCore(cores, max(0, memory-engine), ServingMemoryPerCore), memory)
 }
 
 // heldReserve is fixed and as much of serving as memory leaves past
-// MaintenanceFloor: memoryReserve once its share is sized, and the reserve a
+// MaintenanceFloor: MemoryReserve once its share is sized, and the reserve a
 // memory read again holds the floor by (Cache.reserveAt).
 func heldReserve(fixed, serving, memory int64) int64 {
 	return fixed + min(serving, max(0, memory-fixed-MaintenanceFloor()))
@@ -94,7 +94,7 @@ func TransfersHeld(memory, kept int64) int64 {
 // engine(memory) beside Gitlet (gitproc.Pool.ReservedAt), with transfers
 // transfers, keeps MaintenanceFloor for its background: what internal/engine
 // tells a node it refuses to have. The serving share gives way for the floor
-// (memoryReserve), so the room it needs past engine is its transfers and the
+// (MemoryReserve), so the room it needs past engine is its transfers and the
 // floor; engine grows more slowly than the memory (the store's page cache is a
 // share of it), so that room only grows with the memory, and the memory that
 // leaves it is found by halving.
@@ -141,7 +141,7 @@ func (c *Cache) initMemory(pool *gitproc.Pool, past int64) {
 
 // reserveAt is what the node keeps from its background work at memory bytes:
 // its lines and transfers, and the serving share sized at Open, given way for
-// MaintenanceFloor as memoryReserve gives it, so a memory lowered in place
+// MaintenanceFloor as MemoryReserve gives it, so a memory lowered in place
 // takes the share before the floor.
 func (c *Cache) reserveAt(memory int64) int64 { return heldReserve(c.memFixed, c.memServing, memory) }
 

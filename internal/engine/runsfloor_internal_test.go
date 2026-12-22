@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -36,8 +37,8 @@ func TestTheDeploymentGuideSaysTheLeastANodeWithNoBoxLineBootsAt(t *testing.T) {
 		boot := testBootstrap(t)
 		boot.Node.Roles, boot.Node.MaxConcurrent = roles, maxConcurrent
 		boot.Store.Objects.Backend = objects
-		n := nodebudget.Node{Work: gitWork(boot.Profile("node-a"), &boot), PageCacheSized: true,
-			Conns: store.Options{MaxOpenConns: store.MinReaderConns}.NodeConnections(heldLogs(&boot))}
+		n := nodebudget.Node{Work: nodeshape.Work(boot.Profile("node-a"), &boot), PageCacheSized: true,
+			Conns: store.Options{MaxOpenConns: store.MinReaderConns}.NodeConnections(nodeshape.HeldLogs(&boot))}
 		lo, hi := int64(0), int64(64)<<30
 		for hi-lo > mib {
 			if mid := (lo + hi) / 2 / mib * mib; n.Of(mid, 0).Kept() <= mid {
@@ -121,7 +122,7 @@ func TestThePagesSayWhatASealAndARestoreKeep(t *testing.T) {
 }
 
 // THE PAGES SAY WHAT THE OBJECT STORE'S BUFFERS KEEP OF THE RUNTIME'S LINE on
-// each backend: the buffers objectBuffers counts for it in the executor's
+// each backend: the buffers nodeshape.ObjectBuffers counts for it in the executor's
 // pools, with the heap's room and the limit's tenth, as the deployment guide
 // and the concept page's migration pass state them.
 //
@@ -130,14 +131,14 @@ func TestThePagesSayWhatASealAndARestoreKeep(t *testing.T) {
 func TestThePagesSayWhatTheObjectStoresBuffersKeep(t *testing.T) {
 	t.Parallel()
 	line := func(backend config.ObjectBackend) int64 {
-		buffers := objectBuffers(config.StoreObjects{Backend: backend})
+		buffers := nodeshape.ObjectBuffers(config.StoreObjects{Backend: backend})
 		kept := executor.NodeWork{ObjectBuffers: buffers}.MemoryPools(0) - executor.NodeWork{}.MemoryPools(0)
 		return (kept*10/9 + 1<<19) >> 20
 	}
 	s3, nats := line(config.ObjectBackendS3), line(config.ObjectBackendNATS)
-	if objectBuffers(config.StoreObjects{}) != natsobj.BufferBytes {
+	if nodeshape.ObjectBuffers(config.StoreObjects{}) != natsobj.BufferBytes {
 		t.Fatalf("a node naming no backend counts %d bytes of buffers, not nats's %d: the pages size the "+
-			"default on nats", objectBuffers(config.StoreObjects{}), natsobj.BufferBytes)
+			"default on nats", nodeshape.ObjectBuffers(config.StoreObjects{}), natsobj.BufferBytes)
 	}
 	for path, want := range map[string]string{
 		filepath.Join("docs", "guides", "deployment.md"): fmt.Sprintf("With the heap's room and the limit's "+

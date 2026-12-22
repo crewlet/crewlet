@@ -317,7 +317,7 @@ func CompactWindowBytes(limits gitlet.Limits) int64 { return 6 * limits.MaxBlobB
 const FloorObjects = 100_000
 
 // MaintenanceFloor is the least background budget a Gitlet node keeps beside
-// its transfers, its serving share giving way for it ([memoryReserve]): one
+// its transfers, its serving share giving way for it ([MemoryReserve]): one
 // compaction of [FloorObjects] at the default limits, 375.3 MiB. SIZED AT THE
 // DEFAULTS: placement ([Cache.MaintenanceCharge]) and admission follow the
 // epoch's max_blob_bytes, so a raised limit moves a repository's maintenance

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/migrate"
@@ -212,7 +213,7 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 // migrationBudget is this node's work through a pass to objects and once it
 // restarts on them, each term at the larger of the two: its own
 // ([Engine.budgetNode]) with the target's buffers beside its store's
-// ([objectBuffers]), since the pass reads through the one and writes through
+// ([nodeshape.ObjectBuffers]), since the pass reads through the one and writes through
 // the other, and a seal and its restores where either store is a bucket
 // ([executor.NodeWork.Archives]), since a node running seats seals there.
 // Neither the pass nor the moved node holds a term this leaves out, whatever
@@ -222,8 +223,8 @@ func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
 	budget := e.budgetNode(e.boot)
 	moved := *e.boot
 	moved.Store.Objects = objects
-	budget.Work.ObjectBuffers += objectBuffers(objects)
-	budget.Work.Archives = budget.Work.Archives || gitWork(e.profile, &moved).Archives
+	budget.Work.ObjectBuffers += nodeshape.ObjectBuffers(objects)
+	budget.Work.Archives = budget.Work.Archives || nodeshape.Work(e.profile, &moved).Archives
 	return budget
 }
 

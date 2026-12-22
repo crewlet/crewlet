@@ -23,16 +23,13 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
-	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
-	"github.com/crewlet/crewlet/internal/objstore/natsobj"
-	"github.com/crewlet/crewlet/internal/objstore/s3obj"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -177,53 +174,22 @@ func (e *Engine) hostsGit(built builtWith) bool {
 	return built.runsCode() && e.profile.Roles.Has(placement.RoleGitlet)
 }
 
-// gitOptions is the git pool a Gitlet node of boot runs, sized by what it
-// keeps beside Gitlet, budget's lines at the live readings' first set, and its
-// background work's floor, which an unset gitlet.max_processes leaves.
+// gitOptions is the git pool a Gitlet node of boot runs beside budget's lines
+// ([nodeshape.GitOptions]), on this node's memory and cores.
 func (e *Engine) gitOptions(boot *config.Bootstrap, budget nodebudget.Node) gitproc.Options {
-	return gitproc.Options{MaxProcesses: boot.Gitlet.MaxProcesses, MaxTransfers: boot.Gitlet.MaxTransfers,
-		ReadMemory: e.gitMemory, Cores: e.gitCores, Background: cache.MaintenanceFloor(),
-		Reserve: func(memory int64, reads int) int64 { return budget.Of(memory, reads).Kept() }}
+	o := nodeshape.GitOptions(boot.Gitlet, budget)
+	o.ReadMemory, o.Cores = e.gitMemory, e.gitCores
+	return o
 }
 
 // gitletSized is what a Gitlet node of budget holds beside its lanes, sized
-// as lanes: the sets past the first, of what the lanes and its background's
-// floor leave (nodebudget's package doc, "Gitlet's lanes come first"), and
-// what [maintenanceFits] holds them to. What git holds once the cache has
+// as lanes: its lines ([nodeshape.LinesBeside]), and what [maintenanceFits]
+// holds them to. What git holds once the cache has
 // opened is its builder's to add.
 func gitletSized(budget nodebudget.Node, lanes gitproc.Lanes) gitletMemory {
 	transfers := int(lanes.Transfers)
-	lines := budget.WithSets(lanes.Memory.Bytes, int(lanes.Reads),
-		lanes.Transfers*gitproc.TransferMemory+cache.MaintenanceFloor())
-	return gitletMemory{memory: lanes.Memory, transfers: transfers, lines: lines,
+	return gitletMemory{memory: lanes.Memory, transfers: transfers, lines: nodeshape.LinesBeside(budget, lanes),
 		needed: cache.MemoryNeeded(transfers, lanes.ReservedAt), held: lanes.Held}
-}
-
-// gitWork is what a node of profile runs of the executor's pools, which it
-// keeps beside Gitlet before its git lanes and background budget are sized
-// ([executor.NodeWork], whose package doc says why they are declared there):
-// a node running seats hosts their boxes, collecting at its turns
-// (node.max_concurrent) and reading them for its peers at [boxReadsHeld], and
-// seals and restores them where its objects are in a bucket
-// ([boxArchives.Sealing]); one serving ingress answers people's transcript
-// reads. Every node's object store holds its backend's buffers
-// ([objectBuffers]).
-func gitWork(profile placement.NodeProfile, boot *config.Bootstrap) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: profile.RunsIngress(), ObjectBuffers: objectBuffers(boot.Store.Objects)}
-	if profile.RunsSeats() {
-		w.Boxes, w.Turns, w.PeerReads = true, node.TurnsAtOnce(boot.Node.MaxConcurrent), boxReadsHeld
-		w.Archives = boot.Store.Objects.BackendOrDefault() == config.ObjectBackendS3
-	}
-	return w
-}
-
-// objectBuffers is the most the object store store.objects names holds in
-// transfer buffers at once, on every node, which opens it ([openObjects]).
-func objectBuffers(objects config.StoreObjects) int64 {
-	if objects.BackendOrDefault() == config.ObjectBackendS3 {
-		return s3obj.BufferBytes
-	}
-	return natsobj.BufferBytes
 }
 
 // gitHook is the argv the cache's proc-receive hook execs: [Options.GitHook]

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
@@ -109,20 +110,17 @@ func TestANodesPageCacheIsSharedByEveryConnectionItHolds(t *testing.T) {
 	}
 }
 
-// THE CONCEPT PAGE COUNTS THE WRITERS A DATA NODE PINS BY THE REGISTER: it
-// sizes a Gitlet node's page cache by them, and gitlet/cache's docs test reads
-// the count off the page.
+// THE STATE LOGS A NODE'S MEMORY IS SIZED FOR ARE THE REGISTER'S: each pins a
+// writer whose connection shares the page cache, and the reference page and
+// every memory line count them from nodeshape's constant, which cannot import
+// the register.
 //
-// Mutation: register a log, or state another count on the page.
-func TestTheConceptPageCountsTheWritersADataNodePins(t *testing.T) {
+// Mutation: register a log, or change the constant.
+func TestTheStateLogsANodeIsSizedForAreTheRegisters(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "gitlet.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf("one pinned writer for each of its %d state logs", estateLogs())
-	if !strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
-		t.Errorf("docs/concepts/gitlet.md does not say %q", want)
+	if nodeshape.StateLogs != estateLogs() {
+		t.Errorf("nodeshape.StateLogs is %d and the register holds %d: a node's page cache would be shared by "+
+			"other connections than it opens", nodeshape.StateLogs, estateLogs())
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -315,7 +316,7 @@ func TestAMigrationIsJudgedOnThePassAndTheMovedNodeTogether(t *testing.T) {
 		sizedOn(t, e, []string{"data", "seats"}, c.from, 0)
 		judged := e.migrationBudget(c.to)
 		want := e.budgetNode(e.boot).Work
-		want.ObjectBuffers = objectBuffers(c.from) + objectBuffers(c.to)
+		want.ObjectBuffers = nodeshape.ObjectBuffers(c.from) + nodeshape.ObjectBuffers(c.to)
 		want.Archives = onBucket(c.from) || onBucket(c.to)
 		if judged.Work != want {
 			t.Errorf("from %s to %s the pass is judged on %+v, want %+v: both stores' buffers, and a seal "+
