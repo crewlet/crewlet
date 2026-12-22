@@ -17,9 +17,14 @@ import (
 // jobs every run's gateway would start.
 var (
 	hermesLinkedDirs = []string{"memories", hermesSkillsDir, "skill-bundles", "plugin-data", "hooks", "skins", "shared",
-		"mcp-tokens", "vault"}
+		"mcp-tokens", "vault", "pending"}
 
-	hermesLinkedFiles = []string{"config.yaml", ".env", ".op.env", "SOUL.md", "auth.json", "auth.lock", ".anthropic_oauth.json"}
+	// shell-hooks-allowlist.json holds the person's word on each hook config.yaml
+	// names, a hook without it skipped, a guard too; with its lock, or two homes
+	// writing it lose an approval. ESTOP is `hermes pause`, which holds every new
+	// turn (all read in its code).
+	hermesLinkedFiles = []string{"config.yaml", ".env", ".op.env", "SOUL.md", "auth.json", "auth.lock", ".anthropic_oauth.json",
+		"shell-hooks-allowlist.json", "shell-hooks-allowlist.json.lock", "ESTOP", "memory_store.db"}
 
 	// hermesFoundLinks are linked only where they stand. An account's own install
 	// of Hermes keeps its programs in installs and tools, and prepares them again
@@ -29,7 +34,10 @@ var (
 	// start, which has no profiles, would pick another for everybody (read in its
 	// code). The Google skill puts a new file in its link's place (read in its
 	// code), so a sign-in made in a box whose linked home has none stays there.
-	hermesFoundLinks = []string{"installs", "tools", "google_token.json", "google_client_secret.json"}
+	// The rest is what a memory provider, a managed local model, npm and the
+	// language servers keep at the top of a Hermes home.
+	hermesFoundLinks = []string{"installs", "tools", "google_token.json", "google_client_secret.json", "honcho.json",
+		"mem0.json", "supermemory.json", "hindsight", "byterover", "models", "runtimes", "npmrc", "lsp"}
 )
 
 // hermesOwnHome is the part of a run's script that settles the Hermes home it

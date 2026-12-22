@@ -94,8 +94,9 @@ func TestAHermesHomeLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
 					got = append(got, e.Name())
 				}
 			}
-			want := []string{".anthropic_oauth.json", ".env", ".op.env", "SOUL.md", "auth.json", "auth.lock", "config.yaml",
-				"hooks", "mcp-tokens", "memories", "plugin-data", "shared", "skill-bundles", "skills", "skins", "vault"}
+			want := []string{".anthropic_oauth.json", ".env", ".op.env", "ESTOP", "SOUL.md", "auth.json", "auth.lock",
+				"config.yaml", "hooks", "mcp-tokens", "memories", "memory_store.db", "pending", "plugin-data", "shared",
+				"shell-hooks-allowlist.json", "shell-hooks-allowlist.json.lock", "skill-bundles", "skills", "skins", "vault"}
 			if !slices.Equal(got, want) {
 				t.Errorf("the run's own home links %v, want %v", got, want)
 			}
@@ -214,12 +215,13 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 }
 
 // HERMES'S OWN PROGRAMS ARE LINKED WHERE THE LINKED HOME HOLDS THEM, so a run's
-// start prepares none again, and not where it holds none; its `installs` not
+// start prepares none again, and not where it holds none, with what a memory
+// provider, a local model and the like keep there alike; its `installs` not
 // where that home has profiles, whose plugins Hermes picks the environment there
 // by, so a run's start changes it for nobody.
 //
-// Mutations, each red: link neither; link one that is not there; link
-// `installs` beside profiles; keep a link once its directory is gone.
+// Mutations, each red: link neither, or drop a name; link one that is not
+// there; link `installs` beside profiles; keep a link once its directory is gone.
 func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsAndTools(t) {
@@ -252,6 +254,14 @@ func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.
 			}
 			if got := linked(); got != nil {
 				t.Errorf("with the programs gone the run links %v, want none", got)
+			}
+			for _, name := range []string{"honcho.json", "mem0.json", "supermemory.json", "hindsight/config.json", "byterover/one",
+				"models/one.gguf", "runtimes/llamacpp/server.json", "npmrc", "lsp/bin/gopls"} {
+				putAt(t, filepath.Join(person, name), "theirs")
+				home, _ := settled(t, sh.argv, paths)
+				if got := readAt(filepath.Join(home, name)); got != "theirs" {
+					t.Errorf("the run's own %s reads %q, want the linked home's", name, got)
+				}
 			}
 		})
 	}
