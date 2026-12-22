@@ -8,17 +8,18 @@
  * is what lets a domain be called anything: the fleet page used to hold nodes
  * and domains under one segment and tell them apart by the tail's length.
  *
- * # Two records, because they answer two questions
+ * # Three records, because they answer three questions
  *
  * The fleet's register holds each node's NEWEST point and the operator's
  * newest acknowledgement of each log — each log's trim reads the newest of them
  * that covers it, marked here by the policy the trim takes. It cannot say
  * that last night's copy failed or that three were taken this week, so the
- * history is the other record: the runtime audit every `POST /backup` leaves on
- * the node that took it, failures included, for as far back as the event log
- * reads — the span the engine reports as `event_history_seconds`, never a
- * number written here.
- * `backups` answers both; neither is derived from the other here.
+ * history is the second record: what every backup, a schedule's or a person's,
+ * leaves on the node that took it, failures included, for as far back as the
+ * event log reads — the span the engine reports as `event_history_seconds`, never
+ * a number written here. And neither says when the next is due, or why the one
+ * that was due is not there: each node's own schedule does.
+ * `backups` answers all three; none is derived from another here.
  */
 
 import { useState } from "react";
@@ -26,6 +27,7 @@ import { uiletTone } from "~/ui/primitives.tsx";
 import { href, useParam } from "~/app/router.tsx";
 import {
   Button,
+  Callout,
   Card,
   EMPTY_VALUE,
   EmptyValue,
@@ -37,7 +39,9 @@ import {
   Tag,
   TableKeyCell,
   TableDateCell,
+  TableNumberCell,
   TableStatusCell,
+  TableTextCell,
 } from "@crewlethq/ui";
 import { DatabaseGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
@@ -49,14 +53,26 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useNow } from "~/lib/clock.ts";
-import { eventHistorySpan, fmtBytes, fmtDateTime, plural, relTime } from "~/lib/format.ts";
+import {
+  eventHistorySpan,
+  fmtBytes,
+  fmtDateTime,
+  fmtExact,
+  fmtSetting,
+  inTime,
+  plural,
+  relTime,
+} from "~/lib/format.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
 import { throughOf } from "~/lib/attribution.ts";
 import { Credential } from "~/components/Credential.tsx";
 import { useSeatOf, writerOf, WriterCell } from "./Audit.tsx";
+import { marked } from "~/ui/Problems.tsx";
 import {
   TAKE_BACKUP,
+  backupStanding,
+  backupTrouble,
   coverWords,
   oldestRead,
   OUTCOME_WORDS,
@@ -65,14 +81,20 @@ import {
   suggestDir,
 } from "~/lib/backups.ts";
 
-import type { BackupPointRow, BackupRunRow, BackupsAnswer } from "~/contract/backups.ts";
+import type {
+  BackupNodeRow,
+  BackupPointRow,
+  BackupRunRow,
+  BackupsAnswer,
+} from "~/contract/backups.ts";
 import { RetentionPanels, RetentionStatus } from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
 import { DomainScreen } from "./Domain.tsx";
 import { TakeBackupDialog } from "./TakeBackupDialog.tsx";
 
-/** A minute, the retention document's own cadence: a backup is a daily event,
- *  and a copy this page took re-reads the answer the moment it lands. */
+/** A minute, the retention document's own cadence and a schedule's own: it looks
+ *  at its disk that often, and a copy this page took re-reads the answer the
+ *  moment it lands. */
 const BACKUPS_POLL_MS = 60_000;
 
 export function Backups({ domain }: { domain?: string }) {
@@ -106,6 +128,7 @@ export function Backups({ domain }: { domain?: string }) {
     !viewer.loading && !viewer.admin ? needsWords("Taking a backup", [ADMIN]) : undefined;
   if (domain !== undefined) return <DomainScreen key={domain} name={domain} />;
   const node = health?.node;
+  const schedule = backups.data?.nodes.find((n) => n.node === node)?.schedule ?? undefined;
   return (
     <>
       <PageActions>
@@ -130,10 +153,7 @@ export function Backups({ domain }: { domain?: string }) {
         loading={backups.loading && !backups.data}
       >
         {backups.data ? (
-          <BackupRecord
-            answer={backups.data}
-            owner={retention.data ? (retention.data.backup_owner ?? "") : undefined}
-          />
+          <BackupRecord answer={backups.data} owner={retention.data?.backup_owner} />
         ) : (
           <Skeleton variant="text" rows={4} label="Loading the backups" />
         )}
@@ -142,12 +162,20 @@ export function Backups({ domain }: { domain?: string }) {
       {taking && !refused && (
         <TakeBackupDialog
           node={node}
-          suggested={suggestDir(
-            backups.data?.points ?? [],
-            node,
-            new Date(),
-            (backups.data?.history ?? []).filter((r) => r.node === node).map((r) => r.dir),
-          )}
+          scheduled={schedule?.dir}
+          // NOTHING IS OFFERED WHERE A SCHEDULE RUNS: the node's last copy is
+          // that schedule's, and a directory beside it is one the schedule
+          // neither counts nor removes.
+          suggested={
+            schedule
+              ? ""
+              : suggestDir(
+                  backups.data?.points ?? [],
+                  node,
+                  new Date(),
+                  (backups.data?.history ?? []).filter((r) => r.node === node).map((r) => r.dir),
+                )
+          }
           onClose={() => setTaking(false)}
           onTaken={() => backups.refetch()}
         />
@@ -157,9 +185,11 @@ export function Backups({ domain }: { domain?: string }) {
 }
 
 /**
- * The register's points and the history, with the figures above them.
+ * The register's points, each node's schedule and the history, with the figures
+ * above them.
  *
- * NOTHING BACKED UP IS SAID ONCE, by the figure. The two lists under it each
+ * NOTHING BACKED UP IS SAID ONCE, by the figure. The register's list and the
+ * history each
  * drew an empty state of their own when there was nothing at all, three ways
  * of saying "no backup" beside the alarm that already says it; they are drawn
  * once there is something to list, or when a node's history could not be
@@ -170,10 +200,7 @@ export function BackupRecord({
   owner,
 }: {
   answer: BackupsAnswer;
-  /**
-   * Whose job the backups are (`retention.backup_owner`), empty where nobody
-   * is named, and undefined until the retention report has answered.
-   */
+  /** Whose job the backups are (`retention.backup_owner`), where somebody is named. */
   owner?: string;
 }) {
   const now = useNow();
@@ -185,7 +212,7 @@ export function BackupRecord({
 
   const read = oldestRead(answer.points);
   const failed = answer.history.filter((r) => r.outcome === "failed").length;
-  const requested = `${answer.history.length}${answer.more ? "+" : ""}`;
+  const runs = `${answer.history.length}${answer.more ? "+" : ""}`;
   const unread = missingFrom([answer.coverage]);
   const nothingYet =
     answer.points.length === 0 &&
@@ -215,8 +242,8 @@ export function BackupRecord({
             }
           />
           <StatCard
-            label="Requested"
-            value={requested}
+            label="Backup runs"
+            value={runs}
             // THE SPAN THE COUNT ACTUALLY COVERS. A history that filled its
             // page stops short of the event window, so its failures are the
             // newest page's rather than the whole window's.
@@ -227,17 +254,21 @@ export function BackupRecord({
         </StatGroup>
       </Card>
 
+      {answer.nodes.length > 0 && <BackupSchedules nodes={answer.nodes} />}
+
       <Card padding="none">
-        <Card.Header icon={<DatabaseGlyph size="sm" />} count={owner === undefined ? 1 : 2}>
+        <Card.Header icon={<DatabaseGlyph size="sm" />} count={owner ? 2 : 1}>
           <Card.Title id="backup-policy">Backup policy</Card.Title>
         </Card.Header>
         <SettingsTable aria-labelledby="backup-policy">
           <SettingsTable.Row label="Backups that count" source="Node configuration file">
             {POLICY_LABELS[answer.policy] ?? answer.policy}
           </SettingsTable.Row>
-          {owner !== undefined && (
+          {/* ONLY WHERE SOMEBODY IS NAMED: nodes that back themselves up need
+              no one to, and the alarm asks for a name where one is owed. */}
+          {owner && (
             <SettingsTable.Row label="Backup owner" source="Node configuration file">
-              {owner || "Not named"}
+              {owner}
             </SettingsTable.Row>
           )}
         </SettingsTable>
@@ -261,11 +292,11 @@ export function BackupRecord({
               empty={{
                 title: "Nothing has been backed up",
                 // A COMMAND IS CODE, as it is everywhere else on these screens;
-                // in prose `crewlet backup -dir` read as four words of the hint.
+                // in prose `crewlet backup` read as two words of the hint.
                 hint: (
                   <>
                     Take one from this page, or run{" "}
-                    <InlineCode close=".">crewlet backup -dir</InlineCode>
+                    <InlineCode close=".">crewlet backup</InlineCode>
                   </>
                 ),
                 icon: "database",
@@ -359,6 +390,15 @@ export function BackupRecord({
               rowKey={(r) => r.id}
               defaultSort="-at"
               isFailed={(r) => r.outcome === "failed"}
+              // WHY A SCHEDULE'S OWN CAME TO NOTHING, which nobody was there to be
+              // told; whoever asked for one was, as it was refused.
+              rowAccessory={(r) =>
+                r.kind === "scheduled" && r.outcome === "failed" ? (
+                  <Callout variant="danger">
+                    <span>{r.summary}</span>
+                  </Callout>
+                ) : null
+              }
               loadedNote={
                 answer.more
                   ? `Newest ${answer.history.length}. Older ones are in the event log.`
@@ -366,7 +406,7 @@ export function BackupRecord({
               }
               empty={{
                 size: "inline",
-                title: `No backup was asked for in ${span}`,
+                title: `No backup was taken in ${span}`,
                 hint: "Older backups still count above.",
               }}
               columns={[
@@ -398,11 +438,14 @@ export function BackupRecord({
                   // writer, and the credential they asked through where it
                   // names something else.
                   sortValue: (r) => r.actor,
-                  cell: (r) => (
-                    <WriterCell
-                      writer={writerOf({ actor: r.actor, actorKind: r.actor_kind ?? "" }, seatOf)}
-                    />
-                  ),
+                  cell: (r) =>
+                    r.kind === "scheduled" ? (
+                      <TableTextCell>On schedule</TableTextCell>
+                    ) : (
+                      <WriterCell
+                        writer={writerOf({ actor: r.actor, actorKind: r.actor_kind ?? "" }, seatOf)}
+                      />
+                    ),
                 },
                 {
                   key: "through",
@@ -415,7 +458,9 @@ export function BackupRecord({
                     return through ? (
                       <Credential through={through} />
                     ) : (
-                      <EmptyValue label="Their own" />
+                      <EmptyValue
+                        label={r.kind === "scheduled" ? "Nobody asked for it" : "Their own"}
+                      />
                     );
                   },
                 },
@@ -454,6 +499,132 @@ export function BackupRecord({
         </>
       )}
     </>
+  );
+}
+
+/**
+ * Each node's own schedule: how it stands, when it next takes one and what it
+ * holds. A node that owes one it could not take says why under its row, with what
+ * to do, since nothing else on the page says it until the newest is old enough for
+ * the alarm.
+ */
+function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
+  const now = useNow();
+  return (
+    <Card padding="none">
+      <Card.Header count={nodes.length} subtitle="Each node that holds data backs itself up">
+        <Card.Title>Backup schedule</Card.Title>
+      </Card.Header>
+      <DataGrid<BackupNodeRow>
+        name="schedule"
+        rows={nodes}
+        rowKey={(n) => n.node}
+        rowTone={(n) => (backupStanding(n).warns ? "warning" : undefined)}
+        rowAccessory={(n) => {
+          const trouble = n.schedule && backupTrouble(n.schedule, now);
+          return trouble ? (
+            <Callout variant="warning" role="alert">
+              <span>{marked(trouble, "inherit")}</span>
+            </Callout>
+          ) : null;
+        }}
+        columns={[
+          {
+            key: "node",
+            header: "Node",
+            phoneLead: true,
+            sortValue: (n) => n.node,
+            cell: (n) => <TableKeyCell value={n.node} href={href(["settings", "nodes", n.node])} />,
+          },
+          {
+            key: "standing",
+            header: "Status",
+            shrink: true,
+            phoneLead: true,
+            sortValue: (n) => backupStanding(n).label,
+            cell: (n) => {
+              const { label, warns } = backupStanding(n);
+              return warns ? (
+                <Tag variant="warning">{label}</Tag>
+              ) : (
+                <TableTextCell>{label}</TableTextCell>
+              );
+            },
+          },
+          {
+            key: "next",
+            align: "right",
+            header: "Next",
+            shrink: true,
+            sortValue: (n) => n.schedule?.next ?? null,
+            // `inTime`, as every column that reads forward: one whose moment has
+            // come is due, never "3m ago".
+            cell: (n) =>
+              n.schedule && !n.schedule.taking ? (
+                <span className="t-caption" title={fmtDateTime(n.schedule.next)}>
+                  {inTime(n.schedule.next, now)}
+                </span>
+              ) : (
+                <EmptyValue label={n.schedule ? "One is being taken" : "None is scheduled"} />
+              ),
+          },
+          {
+            key: "every",
+            align: "right",
+            header: "Every",
+            shrink: true,
+            drop: 1,
+            sortValue: (n) => n.schedule?.interval_seconds ?? null,
+            cell: (n) =>
+              n.schedule ? (
+                <span className="t-caption">{fmtSetting(n.schedule.interval_seconds)}</span>
+              ) : (
+                <EmptyValue label="None is scheduled" />
+              ),
+          },
+          {
+            key: "kept",
+            align: "right",
+            header: "Kept",
+            shrink: true,
+            drop: 2,
+            sortValue: (n) => n.schedule?.kept ?? null,
+            cell: (n) =>
+              n.schedule ? (
+                <TableNumberCell value={n.schedule.kept} format={fmtExact} />
+              ) : (
+                <EmptyValue label="None is scheduled" />
+              ),
+          },
+          {
+            key: "size",
+            align: "right",
+            header: "Size",
+            shrink: true,
+            sortValue: (n) => n.schedule?.bytes ?? null,
+            cell: (n) =>
+              n.schedule ? (
+                <span className="t-num t-caption">{fmtBytes(n.schedule.bytes)}</span>
+              ) : (
+                <EmptyValue label="None is scheduled" />
+              ),
+          },
+          {
+            key: "dir",
+            header: "Directory",
+            sortValue: (n) => n.schedule?.dir ?? "",
+            cell: (n) =>
+              n.schedule ? (
+                <span className="mono truncate" title={n.schedule.dir}>
+                  {n.schedule.dir}
+                </span>
+              ) : (
+                <EmptyValue label="None is scheduled" />
+              ),
+          },
+        ]}
+      />
+    </Card>
   );
 }
 

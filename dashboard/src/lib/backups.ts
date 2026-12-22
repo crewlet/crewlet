@@ -4,25 +4,30 @@
  *
  * # What a backup from here is
  *
- * `POST /backup?dir=` on the node serving this page, which copies that node's
- * whole durable state — both databases and every stream, the company's sealed
- * credentials included — into a directory ON THAT NODE'S HOST. Nothing is
- * downloaded; `crewlet backup` is a client of the same route. The engine audits
- * it (`backup_requested`), so the history below the button is the record of
- * every backup a person asked for, this one included.
+ * `POST /backup` on the node serving this page, which copies that node's whole
+ * durable state — both databases and every stream, the company's sealed
+ * credentials included — into a directory ON THAT NODE'S HOST: the one `?dir=`
+ * names, or, with none, beside the node's own scheduled backups, which removes it
+ * as newer ones come. Nothing is downloaded; `crewlet backup` is a client of the
+ * same route. The engine audits it (`backup_requested`), so the history below the
+ * button holds this one too.
  *
  * Pure values over the wire types, so the rules are tested without a screen.
  */
 
 import type {
   BackupCover,
+  BackupNodeRow,
   BackupOutcome,
+  BackupOwed,
   BackupOwnerKind,
   BackupPointRow,
   BackupPolicy,
+  BackupScheduleRow,
 } from "~/contract/backups.ts";
 import { RestError } from "~/protocol/rest.ts";
-import { sentence } from "./format.ts";
+import { ago } from "./ago.ts";
+import { fmtBytes, sentence } from "./format.ts";
 import { authorityWords, refusalText } from "./refusal.ts";
 
 /**
@@ -43,7 +48,7 @@ export const OWNER_KIND_WORDS: Record<BackupOwnerKind, string> = {
   operator: "Operator acknowledgement",
 };
 
-/** What a requested backup came to. */
+/** What a backup came to. */
 export const OUTCOME_WORDS: Record<BackupOutcome, string> = {
   applied: "Written",
   failed: "Failed",
@@ -59,6 +64,56 @@ export const POLICY_LABELS: Record<BackupPolicy, string> = {
   engine: "Any node's verified copy",
   operator: "Copies an operator confirmed",
 };
+
+/** Where a schedule that owes a backup stands, in a word or few. */
+const OWED_WORDS: Record<Exclude<BackupOwed, "">, string> = {
+  busy: "Waiting for another backup",
+  behind: "Catching up first",
+  stopping: "Stopping",
+  no_room: "No room",
+  failed: "Failed",
+};
+
+/**
+ * Where a node's own backups stand: the words its row says, and whether they
+ * call for somebody. What passes by itself (another backup, a node catching up or
+ * stopping) is no warning, and neither is a schedule a person switched off.
+ */
+export function backupStanding(row: BackupNodeRow): { label: string; warns: boolean } {
+  if (!row.reported) return { label: "Not reported yet", warns: false };
+  const schedule = row.schedule;
+  if (!schedule) return { label: "Off", warns: false };
+  if (schedule.taking) return { label: "Backing up now", warns: false };
+  if (schedule.owed) {
+    return {
+      label: OWED_WORDS[schedule.owed] ?? schedule.owed,
+      warns: schedule.owed === "no_room" || schedule.owed === "failed",
+    };
+  }
+  return { label: schedule.kept === 0 ? "Waiting for its first" : "Up to date", warns: false };
+}
+
+/**
+ * Why a schedule took none and what to do about it, for a state that does not pass
+ * by itself. Undefined for every other, and while one is being taken, which may be
+ * the end of it.
+ */
+export function backupTrouble(schedule: BackupScheduleRow, now: number): string | undefined {
+  if (schedule.taking) return undefined;
+  const due = `Due ${ago(schedule.since, now, { clock: true })} and not taken`;
+  switch (schedule.owed) {
+    case "no_room":
+      return `${due}: ${
+        schedule.needs > 0
+          ? `it needs ${fmtBytes(schedule.needs)} and the disk has ${fmtBytes(schedule.free)} free`
+          : `the disk filled up as it was copied, with ${fmtBytes(schedule.free)} free now`
+      }. Free some, or name a larger disk as \`backup.dir\` in the node configuration file.`;
+    case "failed":
+      return `${due}: the copy failed. The backup history says why.`;
+    default:
+      return undefined;
+  }
+}
 
 /**
  * The oldest of the points some log's trim reads, and how many there are — or
@@ -97,7 +152,8 @@ export function isAbsoluteDir(dir: string): boolean {
 }
 
 /**
- * A directory to offer, beside the newest copy THIS node wrote: its parent,
+ * A directory to offer on a node that runs no schedule, beside the newest copy
+ * THIS node wrote: its parent,
  * with a fresh UTC stamp as the leaf — so the second backup lands next to the
  * first. Empty when this node has never backed up, because inventing a
  * location on somebody's host would be choosing where their credentials go —
@@ -151,6 +207,8 @@ function stamp(now: Date): string {
  * fail an older page over a field it does not print.
  */
 export interface TakenBackup {
+  /** Where it went: the directory asked for, or the one the node chose. */
+  dir: string;
   taken_at: string;
   finished_at: string;
   node_id: string;

@@ -280,8 +280,9 @@ Usage:
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state
-  crewlet backup -dir PATH    Copy this node's store and stream estate, through
-                              the running engine, to a path on ITS host
+  crewlet backup [-dir PATH]  Copy this node's store and stream estate, through
+                              the running engine, to a path on ITS host, or
+                              beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
                               engine stopped (-dry-run reports, -force replaces)
   crewlet retention <cmd>     What the state log is holding, why it is not

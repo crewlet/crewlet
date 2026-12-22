@@ -10,9 +10,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A NODE NOBODY CONFIGURED BACKS ITSELF UP: beside its store, in a directory of
@@ -68,6 +71,59 @@ func TestANodeNobodyConfiguredBacksItselfUp(t *testing.T) {
 	}
 }
 
+// THE COMPANY HEARS WHAT A NODE'S SCHEDULE DOES, from anywhere: its record says
+// where its backups stand, and its history has a row for each one that ended,
+// with what went wrong in the one that failed. One somebody asks for with no
+// directory joins them.
+//
+// Mutations: leave the schedule out of the record, or the node off the row; write
+// a failure's row with no reason; build a second schedule for whoever asks.
+func TestTheCompanyHearsWhatANodesScheduleDoes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	root := filepath.Join(filepath.Dir(e.boot.Store.Path), "backups", coverageNodeID)
+	record := func() coord.BackupSchedule {
+		t.Helper()
+		at := recordedRows(t, e.statusRecordRows(ctx)).Backups
+		if at == nil {
+			t.Fatal("the node's record says nothing of its schedule")
+		}
+		return *at
+	}
+	if at := record(); at.Dir != root || at.Interval != 6*time.Hour || at.Kept != 0 || at.Next.IsZero() {
+		t.Fatalf("a node that has taken none records %+v, want none under %s and when the first may begin", at, root)
+	}
+
+	dir, manifest, err := e.Backups().TakeNow(ctx)
+	if err != nil || filepath.Dir(dir) != root {
+		t.Fatalf("a backup with no directory went to %q (%v), want one under %s", dir, err, root)
+	}
+	if at := record(); at.Kept != 1 || at.Bytes <= 0 || at.Newest.IsZero() {
+		t.Errorf("a node that has taken one records %+v", at)
+	}
+
+	e.backupEnded(ctx, backupschedule.Ran{Dir: dir, Manifest: manifest})
+	e.backupEnded(ctx, backupschedule.Ran{Dir: dir + "-next", Err: errors.New("the disk is full")})
+	var rows []store.EventRecord
+	eventually(t, "both backups in the history", func() bool {
+		rows, err = e.Backends().Store.Events().List(ctx, store.ListQuery{FloorAt: time.Now(),
+			Type: types.ScheduledBackupEnded{}.EventType(), Limit: 10})
+		return err == nil && len(rows) == 2
+	})
+	landed, failed := rows[0], rows[1]
+	if landed.Failed {
+		landed, failed = failed, landed
+	}
+	if landed.Failed || landed.Tags["dir"] != dir || landed.Tags["node"] != coverageNodeID {
+		t.Errorf("a finished backup's row is %+v, want %s on %s", landed, dir, coverageNodeID)
+	}
+	if !failed.Failed || failed.Summary != "Scheduled backup failed: the disk is full" ||
+		failed.Tags["dir"] != dir+"-next" || failed.Tags["node"] != coverageNodeID {
+		t.Errorf("a failed one's row is %+v", failed)
+	}
+}
+
 // ONLY A NODE THAT SHOULD RUNS A SCHEDULE: not one told not to, and not one in a
 // maintenance mode, whose window ends with a stop that would wait for its copy.
 // Each still answers whoever asks it for a backup.
@@ -94,8 +150,14 @@ func TestANodeToldNotToRunsNoSchedule(t *testing.T) {
 			if e.backupLoop != nil {
 				t.Error("a schedule runs")
 			}
-			if e.Backups() == nil {
+			if at := e.statusRecordRows(t.Context()).Backups; at != nil {
+				t.Errorf("its record carries a schedule: %+v", at)
+			}
+			if e.Backups().Service == nil {
 				t.Error("nobody can ask this node for a backup")
+			}
+			if dir, _, err := e.Backups().TakeNow(t.Context()); !errors.Is(err, backupschedule.ErrOff) {
+				t.Errorf("a backup beside its scheduled ones went to %q (%v), want %v", dir, err, backupschedule.ErrOff)
 			}
 		})
 	}

@@ -72,6 +72,7 @@ describe("the directory a backup goes to", () => {
 test("a taken backup's size is every copy and every snapshot", () => {
   expect(
     takenBytes({
+      dir: "",
       taken_at: "",
       finished_at: "",
       node_id: "node-a",
@@ -79,7 +80,7 @@ test("a taken backup's size is every copy and every snapshot", () => {
       streams: [{ bytes: 3 }],
     }),
   ).toBe(123);
-  expect(takenBytes({ taken_at: "", finished_at: "", node_id: "node-a" })).toBe(0);
+  expect(takenBytes({ dir: "", taken_at: "", finished_at: "", node_id: "node-a" })).toBe(0);
 });
 
 describe("why a backup was not taken", () => {

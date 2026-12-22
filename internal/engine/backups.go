@@ -9,14 +9,36 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/tracing"
 )
 
-// Backups is this node's backup service: the ONE its schedule and everybody who
-// asks for a backup share, so one runs at a time ([backup.ErrBackupRunning]).
-func (e *Engine) Backups() *backup.Service { return e.backups }
+// NodeBackups is this node's backups as somebody asks for one: the ONE service
+// they share with its schedule, so one runs at a time
+// ([backup.ErrBackupRunning]), and that schedule, nil where none runs.
+type NodeBackups struct {
+	*backup.Service
+	schedule *backupschedule.Schedule
+}
+
+// Backups is this node's backups.
+func (e *Engine) Backups() NodeBackups {
+	return NodeBackups{Service: e.backups, schedule: e.ownBackups.Load()}
+}
+
+// TakeNow takes one beside the schedule's own ([backupschedule.Schedule.TakeNow]),
+// and is [backupschedule.ErrOff] on a node that runs no schedule.
+func (b NodeBackups) TakeNow(ctx context.Context) (string, backup.Manifest, error) {
+	if b.schedule == nil {
+		return "", backup.Manifest{}, backupschedule.ErrOff
+	}
+	return b.schedule.TakeNow(ctx)
+}
 
 // buildBackups makes the service, in every mode: a backup appends to no log, so
 // somebody may ask a node in a maintenance mode for one.
@@ -46,6 +68,7 @@ func (e *Engine) startBackupSchedule(ctx context.Context) error {
 	}
 	log.InfoContext(ctx, "backup_schedule_on", "dir", set.Dir, "interval", set.Interval.String(),
 		"keep_last", set.Keep.Last, "keep_daily", set.Keep.Daily)
+	e.ownBackups.Store(schedule)
 	e.startBackupLoop(ctx, schedule.Run)
 	return nil
 }
@@ -72,6 +95,7 @@ func (e *Engine) backupSchedule(now func() time.Time) (backupschedule.Options, e
 		Interval: conf.Interval(e.boot.Stream.TrackerRetention),
 		Keep:     backupschedule.Keep{Last: conf.Last(), Daily: conf.Daily()},
 		Ready:    e.backupReady,
+		Ended:    e.backupEnded,
 		Now:      now,
 		Log:      log,
 	}, nil
@@ -149,6 +173,29 @@ func (e *Engine) backupReady(ctx context.Context) (backupschedule.Skip, string) 
 		return backupschedule.SkipBehind, string(refusal)
 	}
 	return "", ""
+}
+
+// backupEnded puts one of the schedule's own backups in this node's history.
+func (e *Engine) backupEnded(ctx context.Context, ran backupschedule.Ran) {
+	var failure string
+	if ran.Err != nil {
+		failure = events.Diagnostic(ran.Err.Error())
+	}
+	e.publishLifecycle(ctx, events.New(
+		types.NewScheduledBackupEnded(ran.Dir, len(ran.Manifest.Streams), failure), tracing.TraceOf(ctx)))
+}
+
+// backupStatus is where this node's schedule stands, as its status record carries
+// it, nil where none runs.
+func (e *Engine) backupStatus() *coord.BackupSchedule {
+	schedule := e.ownBackups.Load()
+	if schedule == nil {
+		return nil
+	}
+	s := schedule.Status()
+	return &coord.BackupSchedule{Dir: s.Dir, Interval: s.Interval, Kept: s.Kept, Bytes: s.Bytes,
+		Newest: s.Newest, Next: s.Next, Taking: s.Taking, Owed: string(s.Owed), Since: s.Since,
+		Needs: s.Needs, Free: s.Free}
 }
 
 // waitCopies returns once every loop that copies this node's databases has: the
