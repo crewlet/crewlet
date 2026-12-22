@@ -101,7 +101,7 @@ func TestARunOverEveryFoundFileFailsWhereItMissedOne(t *testing.T) {
 				if failed := err != nil; failed != tc.fails {
 					t.Errorf("it failed: %v (%v), want %v", failed, err, tc.fails)
 				}
-				if n := strings.Count(string(out), ";"); n != tc.handed || tc.want != "" && string(out) != tc.want {
+				if n := strings.Count(string(out), ";"); n != tc.handed || (tc.want != "" || n == 0) && string(out) != tc.want {
 					t.Errorf("it handed over %d files (%.80q), want %d (%q)", n, out, tc.handed, tc.want)
 				}
 			})

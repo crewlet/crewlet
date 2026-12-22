@@ -738,7 +738,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	for i := range executorkeep.SearchedMaxSessions {
 		files = append(files, p.SessionSearched(i))
 	}
-	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
+	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging(), p.RunSkillsStaged()}
 	for _, h := range Registered() {
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)

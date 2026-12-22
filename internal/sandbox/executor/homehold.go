@@ -47,6 +47,12 @@ const (
 // put-back of the file drops it: the last to leave removes them.
 const heldShared = ".crewlet-shared"
 
+// heldDetailLimit bounds what a hold's or a put-back's shell said as its launch
+// fails, in bytes: its line names a file or two, each path at most 4,096 bytes
+// on Linux, and ends in what to do, which a readable line's bound
+// ([transcriptDetailLimit]) cut off.
+const heldDetailLimit = 9 << 10
+
 // heldLockPoll, heldLockBreak and heldLockGiveUp pace a wait for a shared
 // hold's lock, polled every tenth of a second. What holds it does a few
 // copies of one file, or Muse Code's wiring ([launchedStands]), so a lock whose
@@ -173,10 +179,16 @@ func heldReap() string {
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; `+
 		`if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
 		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `+
-		`hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=$(stat -f %%m -- "$f" 2> /dev/null) || hra=; `+
+		`%[5]s; `+
 		`case $hra in ''|*[!0-9]*) echo "crewlet: no time of $f could be read, so its holder is kept as live" >&2; `+
 		`b=1; continue;; esac; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
-		`%[3]s; r=1; done`, heldToken, heldLapseSeconds, removeAny(`"$f"`), heldAge)
+		`%[3]s; r=1; done`, heldToken, heldLapseSeconds, removeAny(`"$f"`), heldAge, heldTime(`"$f"`))
+}
+
+// heldTime is the shell setting hra to when the file the shell word names was
+// last touched, "" where no stat here reads it (`-c %Y`, or a BSD's `-f %m`).
+func heldTime(word string) string {
+	return `hra=$(stat -c %Y -- ` + word + ` 2> /dev/null) || hra=$(stat -f %m -- ` + word + ` 2> /dev/null) || hra=`
 }
 
 // heldAge is the shell setting hrg to the seconds between the clock readings
@@ -255,32 +267,44 @@ func sharedRestore(l, kept string) string {
 // person's. One in a directory that takes no new file, or none in a directory
 // there is not, is held as a copy of the run's own ([heldPart], [heldNone]).
 func holdHomeAt(live, held, box string) string {
+	return holdHomeWith(live, shellword.Quote(held), box, holdTerms{alone: `if [ -e "$l" ]; then hcopy "$l" "$h` + heldPart +
+		`" && mv -f "$h` + heldPart + `" "$h"; else : > "$h` + heldNone + `"; fi; exit`,
+		entry: `printf '%s\n%s\n%s\n' "$hn" "$h" ` + shellword.Quote(box)})
+}
+
+// holdTerms is what a hold does its own way, each a line of its shell
+// ([holdHomeWith]): judge, run under the lock once dead holders are gone,
+// which may exit without holding; alone, where the file's directory takes no
+// shared hold; entry, printing the holder's entry.
+type holdTerms struct{ judge, alone, entry string }
+
+// holdHomeWith is [holdHomeAt] under terms, held a shell word.
+func holdHomeWith(live, held, box string, terms holdTerms) string {
 	// THE SHARED COPY IS MADE EXCLUSIVELY, from a copy under a name of the
 	// hold's own, which another take's sweep removes: a hold whose lock was
 	// broken as it copied never replaces what the breaker made, the file by
 	// then holding the breaker's run's. Where the link fails under a lock still
 	// the hold's, the copy stands (an NFS client's link sent twice), or the
 	// directory takes no hard link and it is renamed into place.
-	q := shellword.Quote
 	return strings.NewReplacer("NONE", heldNone, "LINK", heldLink, "PART", heldPart, "SHARED", heldShared,
 		"TOKEN", heldToken, "TARGETREC", heldTarget, "LOCK", heldLock("$l was not held"), "REAP", heldReap(),
-		"OURS", heldOurs("$l was not held"), "BOXID", q(box),
+		"OURS", heldOurs("$l was not held"), "JUDGE", terms.judge, "ALONE", terms.alone, "ENTRY", terms.entry,
 		"RESTORE", sharedRestore(`"$l"`, ":"), "KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`),
-		"GONE", removeAny(`"$f"`), "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live, "HELD", q(held)).Replace(
+		"GONE", removeAny(`"$f"`), "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live, "HELD", held).Replace(
 		`( ` + heldCopy + heldBack + `l=LIVE; h=HELD; [ ! -e "$h" ] && [ ! -e "$hNONE" ] && [ ! -L "$hLINK" ] || exit 0; ` +
 			`mkdir -p "$(dirname "$h")" || exit 1; ` +
 			`if [ -L "$l" ] && [ ! -e "$l" ]; then mv -f "$l" "$hLINK"; exit; fi; TARGET; ` +
 			`o=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$o" ] || exit 1; k=$tSHARED; ` +
 			`if [ -z "$t" ] || [ ! -w "$(dirname "$t")" ] || ! { printf '' > "$k.lockn.$o"; } 2> /dev/null; then ` +
-			`if [ -e "$l" ]; then hcopy "$l" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi; exit; fi; rm -f "$k.lockn.$o"; LOCK; ` +
-			`printf '%s' "$t" > "$hTARGETREC" && printf '%s' "$o" > "$hTOKEN" || exit 1; REAP; ` +
+			`ALONE; fi; rm -f "$k.lockn.$o"; LOCK; ` +
+			`printf '%s' "$t" > "$hTARGETREC" && printf '%s' "$o" > "$hTOKEN" || exit 1; REAP; JUDGE` +
 			`if [ -z "$b" ]; then OURS; if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; ` +
 			`else for f in "$k" "$kNONE"; do GONE; done; fi; fi; ` +
 			`{ [ -e "$k" ] || [ -e "$kNONE" ] || { OURS; if [ -e "$t" ]; then hcopy "$t" "$k.lockn.$o" && ` +
 			`{ ln "$k.lockn.$o" "$k" 2> /dev/null || { OURS; [ -e "$k" ] || mv -f "$k.lockn.$o" "$k"; }; }; ` +
 			`hlx=$?; rm -f "$k.lockn.$o"; [ "$hlx" = 0 ]; ` +
 			`else ( set -C; : > "$kNONE" ) 2> /dev/null || { OURS; [ -e "$kNONE" ] || ` +
-			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && printf '%s\n%s\n%s\n' "$hn" "$h" BOXID > "$k.d/$o" && ` +
+			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && ENTRY > "$k.d/$o" && ` +
 			`if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi )`)
 }
 
@@ -289,23 +313,26 @@ func holdHomeAt(live, held, box string) string {
 func (p Paths) HeldRefresh() string { return p.WorkDir() + "/held-refresh" }
 
 // heldRefresh is the shell, begun by every run's script ([endPrologue]),
-// keeping the run's shared holds live for holders on other hosts: the entry
-// each of its records names ([heldTarget], [heldToken]) touched at once and
-// every [heldRefreshSeconds] while the script lives, never made where it is
-// gone. Its own sh, on none of the script's streams, in its process group, so
-// the job's stop ends it; it looks for the script each second, ending within
-// one of it. The script marks it by id and nonce ([Paths.HeldRefresh]), so
-// nothing of it is written after the script, and only by the id it says on fd
-// 3 as it runs: until its exec, /proc and ps list it as the script, and the
-// next job's clear, which ends one whose script's id still answers
-// ([heldRefreshStop]), would pass it over. One that dies first ends the read.
+// keeping what the run holds live for others: the entry each of its records
+// names ([heldTarget], [heldToken]), and the staging its helper builds in
+// beside a shared skills directory ([stagingRecord]), touched at once and every
+// [heldRefreshSeconds] while the script lives, never made where gone. Its own
+// sh, on none of the script's streams, in its process group, so the job's stop
+// ends it; it looks for the script each second. The script marks it by id and
+// nonce ([Paths.HeldRefresh]), so nothing of it is written after the script,
+// and only by the id it says on fd 3 as it runs: until its exec, /proc and ps
+// list it as the script, and the next job's clear, which ends one whose
+// script's id still answers ([heldRefreshStop]), would pass it over. One that
+// dies first ends the read.
 func heldRefresh(paths Paths) string {
 	loop := fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
 		`trap 'exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
 		`hrn=0; while kill -0 "$hs" 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
-		`touch -c -- "$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr")" 2> /dev/null; done; fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
-		heldRefreshSeconds, heldToken, heldTarget, heldShared)
+		`touch -c -- "$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr")" 2> /dev/null; done; `+
+		`for hrr in "$hw"/*%[5]s; do [ -f "$hrr" ] && [ ! -L "$hrr" ] || continue; touch -c -- "$(cat "$hrr")" 2> /dev/null; done; `+
+		`fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
+		heldRefreshSeconds, heldToken, heldTarget, heldShared, stagingRecord)
 	q := shellword.Quote
 	m := q(paths.HeldRefresh())
 	return `hrx=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); if [ -n "$hrx" ]; then hrp=$({ sh -c ` + q(loop) +
@@ -378,7 +405,7 @@ func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) 
 func holdJudged(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
 	res, err := box.Exec(ctx, holdHomeShell(live, held, box.ID()), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("executor: holding the box home's own %s: %w", live, err)
@@ -450,7 +477,11 @@ func putBackHome(live, held, box string, kind sandbox.HomeLeftKind) string {
 // putBackHomeAt is [putBackHome] for the live file the shell word live names,
 // which may be a variable's expansion.
 func putBackHomeAt(live, held, box string, kind sandbox.HomeLeftKind) string {
-	q := shellword.Quote
+	return putBackHomeWord(live, shellword.Quote(held), box, kind)
+}
+
+// putBackHomeWord is [putBackHomeAt] with held a shell word too.
+func putBackHomeWord(live, held, box string, kind sandbox.HomeLeftKind) string {
 	// Each path once, in the box's own variables: a run's script holds several
 	// put-backs within the one argument Linux takes (MAX_ARG_STRLEN).
 	h, none, l, link, part := `"$crh"`, `"$crn"`, `"$crl"`, `"$crk"`, `"$crp"`
@@ -462,8 +493,8 @@ func putBackHomeAt(live, held, box string, kind sandbox.HomeLeftKind) string {
 		"SHAREDHERE", `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ] || { `+homeTarget(l, "crq")+
 			`; [ -n "$crq" ] && `+sharedStands(`"$crq"`)+`; }; }`,
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
-		"HELD", q(held), "NONE", q(held+heldNone), "LIVE", live, "LINK", q(held+heldLink), "PART", q(held+heldPart),
-		"TARGET", q(held+heldTarget), "TOKEN", q(held+heldToken), "BOXID", q(box),
+		"HELD", held, "NONE", held+heldNone, "LIVE", live, "LINK", held+heldLink, "PART", held+heldPart,
+		"TARGET", held+heldTarget, "TOKEN", held+heldToken, "BOXID", shellword.Quote(box),
 	).Replace(`{ ` + heldMode + heldBack + `crkp= crb=BOXID crh=HELD crn=NONE crl=LIVE crk=LINK crp=PART crt=TARGET cro=TOKEN crhl= crs=; PARTGONE; ` +
 		`if SHAREDHERE; then crs=1; SHAREDBACK || case $? in 3) crhl=1;; ` + heldKeeps + `) crkp=1;; *) false;; esac; ` +
 		`elif [ -L "$crk" ]; then { LIVEFILE && rm -f "$crl" && mv -f "$crk" "$crl"; } 2> /dev/null || ` +

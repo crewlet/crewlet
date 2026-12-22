@@ -1,0 +1,165 @@
+package executor
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// skillBoxes is two direct boxes whose homes lead Muse Code's skills directory
+// to one directory, and it.
+func skillBoxes(t *testing.T) (string, []sandbox.Sandbox, []Paths) {
+	t.Helper()
+	shared := t.TempDir()
+	boxes, paths := linkedBoxes(t, 2, filepath.Join(t.TempDir(), "settings.json"), true)
+	for i := range boxes {
+		boxes[i] = homeFiles(boxes[i])
+		if err := os.MkdirAll(filepath.Dir(paths[i].MuseSkills()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(shared, paths[i].MuseSkills()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return shared, boxes, paths
+}
+
+// holdSkill holds name in box for text, as a launch does before it writes any,
+// and answers whether it need not write it, or why it was refused.
+func holdSkill(t *testing.T, box sandbox.Sandbox, p Paths, name, text string) (stands bool, refused string) {
+	t.Helper()
+	skills := []runSkill{{name: name, file: []byte(text)}}
+	if err := box.WriteFile(t.Context(), p.RunSkillsStaged()+"/"+name, skills[0].file); err != nil {
+		t.Fatal(err)
+	}
+	res, err := sourced(t.Context(), box, p, holdRunSkills(skills, p.MuseSkills(), p.MuseSkillHeld, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 {
+		return false, res.Stderr
+	}
+	return strings.TrimSpace(res.Stdout) == "="+name, ""
+}
+
+// A SKILL IS JUDGED BY EVERY RUN THAT USES IT, whatever stands in the file yet.
+// Beside a run that holds the name and has written nothing, a launch with
+// another text is refused and one with the same text is told to write it. Once
+// the file stands, one with the same text is told it need not; and where the
+// using run has changed the file since, one with the text it was written from
+// is refused, the file being another run's to keep.
+//
+// Mutations, each red: judge by the file alone; judge by the entries alone;
+// say no skill stands.
+func TestASkillIsJudgedByEveryRunThatUsesIt(t *testing.T) {
+	t.Parallel()
+	const name, text, other = "crewlet:deploy", "deploy\n", "release\n"
+	shared, boxes, paths := skillBoxes(t)
+	file := filepath.Join(shared, name, "SKILL.md")
+	if stands, refused := holdSkill(t, boxes[0], paths[0], name, text); stands || refused != "" {
+		t.Fatalf("the first hold answered %v, %q, want a skill to write", stands, refused)
+	}
+	give := func() {
+		t.Helper()
+		if err := execOK(t.Context(), boxes[1], releaseRunSkills(paths[1].MuseSkills(), paths[1].MuseSkillHeld, paths[1].Box),
+			"giving up"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, refused := holdSkill(t, boxes[1], paths[1], name, other); !strings.Contains(refused, "is in use by another run") {
+		t.Errorf("another text beside a run that has not written yet was not refused: %q", refused)
+	}
+	give()
+	if stands, refused := holdSkill(t, boxes[1], paths[1], name, text); stands || refused != "" {
+		t.Errorf("the same text beside a run that has not written yet answered %v, %q, want it to write", stands, refused)
+	}
+	give()
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stands, refused := holdSkill(t, boxes[1], paths[1], name, text); !stands || refused != "" {
+		t.Errorf("the same text, written, answered %v, %q, want it standing", stands, refused)
+	}
+	give()
+	if err := os.WriteFile(file, []byte("the run's own edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, refused := holdSkill(t, boxes[1], paths[1], name, text); !strings.Contains(refused, "is in use by another run") {
+		t.Errorf("a file its run changed was not kept from another launch: %q", refused)
+	}
+}
+
+// A BOX'S OWN LOST RECORDS REFUSE IT NOTHING: a run held a skill and its records
+// in the work directory were deleted, so its entry still stands beside the file
+// with a fresh lease; its box's next launch, with another text, takes the skill
+// over at once.
+//
+// Mutation: count the box's own entry as another run's.
+func TestABoxWhoseSkillRecordsAreLostTakesItsSkillOver(t *testing.T) {
+	t.Parallel()
+	const name = "crewlet:deploy"
+	shared, boxes, paths := skillBoxes(t)
+	if _, refused := holdSkill(t, boxes[0], paths[0], name, "deploy\n"); refused != "" {
+		t.Fatal(refused)
+	}
+	records, err := filepath.Glob(paths[0].MuseSkillHeld(name) + "*")
+	if err != nil || len(records) == 0 {
+		t.Fatalf("the hold left the records %q (%v)", records, err)
+	}
+	for _, r := range records {
+		if err = os.Remove(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stands, refused := holdSkill(t, boxes[0], paths[0], name, "release\n"); stands || refused != "" {
+		t.Errorf("the box's next launch answered %v, %q, want the skill its to write", stands, refused)
+	}
+	entries, err := filepath.Glob(filepath.Join(shared, name, "SKILL.md"+heldShared+".d", "*"))
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the skill has the holders %q (%v), want the box once", entries, err)
+	}
+}
+
+// A REFUSED LAUNCH LEAVES NOTHING OF ITS SKILLS, judged at the function itself
+// so no later put-back hides it: refused at its last skill, it has written
+// none, holds none and leaves no directory it made. However long the paths it
+// names, it says to its end what to do.
+//
+// Mutation: drop the release from a refused write, write each skill as it is
+// judged, or cut what is said at a readable line's bound.
+func TestARefusedLaunchLeavesNothingOfItsSkills(t *testing.T) {
+	t.Parallel()
+	shared, boxes, paths := skillBoxes(t)
+	write := func(i int, skills ...runSkill) error {
+		return writeRunSkills(t.Context(), boxes[i], paths[i], skills, paths[i].MuseSkills(), paths[i].MuseSkillHeld)
+	}
+	if err := write(0, runSkill{"crewlet:deploy", []byte("deploy\n")}); err != nil {
+		t.Fatal(err)
+	}
+	err := write(1, runSkill{"crewlet:review", []byte("review\n")}, runSkill{"crewlet:deploy", []byte("release\n")})
+	if err == nil || !strings.Contains(err.Error(), "crewlet:deploy/SKILL.md is in use by another run") ||
+		!strings.HasSuffix(err.Error(), "launch it again once that run has ended") {
+		t.Fatalf("the launch was not refused for the skill in use: %v", err)
+	}
+	left, err := os.ReadDir(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range left {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{"crewlet:deploy"}) {
+		t.Errorf("after the refusal the directory holds %q, want the other run's skill alone", names)
+	}
+	if records, _ := filepath.Glob(paths[1].MuseSkillHeld("*")); len(records) != 0 {
+		t.Errorf("the refused launch still holds %q", records)
+	}
+	if raw, err := os.ReadFile(filepath.Join(shared, "crewlet:deploy", "SKILL.md")); err != nil || string(raw) != "deploy\n" {
+		t.Errorf("the other run's skill reads %q (%v)", raw, err)
+	}
+}

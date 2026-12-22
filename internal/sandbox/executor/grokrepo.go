@@ -70,11 +70,13 @@ var _ homeKeeper = Grok{}
 
 // homeRestore puts the box's own ~/.grok/config.toml back over the run's
 // ([grokPutBackConfig]) and ~/.grok/AGENTS.md, removing the checkouts' copies
-// ([checkoutHome.restore]), each whatever came of the other
+// ([checkoutHome.restore]), and gives up the run's own skills
+// ([releaseRunSkills]), each whatever came of the others
 // ([everyStep]), run by the script as it exits and by the clear before every
 // run, whichever harness it runs.
 func (g Grok) homeRestore(p Paths) string {
-	return everyStep(grokPutBackConfig(p), g.checkoutHome(p).restore())
+	return everyStep(grokPutBackConfig(p), g.checkoutHome(p).restore(),
+		releaseRunSkills(p.GrokSkills(), p.GrokSkillHeld, p.Box))
 }
 
 // grokNestedCommand is the nested hook's command: the run's note helper as the

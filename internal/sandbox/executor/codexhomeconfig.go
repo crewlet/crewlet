@@ -193,8 +193,9 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // written over the run's through a link as the home keeps it, or the run's
 // removed where the home had none; nothing where none is held, so it runs any
 // number of times, and fails, naming the file, where a copy will not go back,
-// the other files put back all the same ([everyStep]).
+// the other files put back all the same ([everyStep]); and the run's own skills
+// given up ([releaseRunSkills]).
 func codexRestoreHome(paths Paths) string {
 	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings),
-		Codex{}.checkoutHome(paths).restore())
+		Codex{}.checkoutHome(paths).restore(), releaseRunSkills(paths.CodexSkills(), paths.CodexSkillHeld, paths.Box))
 }

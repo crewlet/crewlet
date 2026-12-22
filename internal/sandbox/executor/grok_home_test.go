@@ -18,19 +18,18 @@ import (
 // grokLoads, Grok Build's row: A GROK RUN LOADS WHAT A PERSON'S GROK LOADS.
 // A real box whose home holds what Grok Build 1.0 loads from a home that is
 // its working directory: as `grok` starts, every such file is whole, logins and
-// sessions too, and only a skill an earlier run wrote (`crewlet:*`) is gone;
+// sessions too, and a `crewlet:` skill this box never wrote;
 // nothing above the home is touched; each compatibility switch reaches it as
 // set, and only the variables that move what the runner writes and reads, or
 // who decides a call, do not; the box's settings stand beside the run's
 // server, on a second run too, and alone once Grok exits; and a brief
 // beginning with `/` is words.
-// Mutations, each red: remove the home's skills whole; keep an earlier run's
-// skill; unset a compatibility switch; drop a name from grokSwitchesOff; write
+// Mutations, each red: remove the home's skills whole, or every `crewlet:` one;
+// unset a compatibility switch; drop a name from grokSwitchesOff; write
 // the run's settings alone or into the last run's; write the brief as it came.
 func grokLoads(t *testing.T) {
 	c := homeCase{
-		left: []string{".grok/skills/crewlet:earlier/SKILL.md"},
-		kept: []string{".grok/AGENTS.md", ".grok/CLAUDE.md", ".grok/rules/kept.md", ".grok/skills/kept/SKILL.md",
+		kept: []string{".grok/skills/crewlet:earlier/SKILL.md", ".grok/AGENTS.md", ".grok/CLAUDE.md", ".grok/rules/kept.md", ".grok/skills/kept/SKILL.md",
 			".grok/commands/kept.md", ".grok/agents/kept.md", ".grok/workflows/kept.rhai", ".grok/hooks/hooks.json",
 			".grok/plugins/kept/plugin.json", ".grok/memory/MEMORY.md", ".grok/requirements.toml", "AGENTS.md",
 			"CLAUDE.md", ".mcp.json", "workspace/.grok/rules/kept.md",
