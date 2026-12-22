@@ -671,6 +671,10 @@ type DomainInputs struct {
 	// ([ReportInputs.nodes]) count the log's nodes from.
 	Tombstones []Tombstone
 
+	// CarriesNone is that this log carries no evictions, so it counts a node until
+	// every log that does has let it go ([EvictedFromAll]).
+	CarriesNone bool
+
 	// Clock is this log's clock as the report read it, which ages its
 	// tombstones as the trim's does ([CountedSet]); unread, none has passed.
 	Clock coord.LogReading
@@ -956,6 +960,14 @@ func (in ReportInputs) nodes() []NodeReport {
 	// pending is every node some log still counts through its tombstone,
 	// judged on that log's clock: its eviction is not yet effective there.
 	pending := make(map[string]bool)
+	var evictions []LogEvictions
+	for _, d := range in.Domains {
+		if !d.CarriesNone {
+			evictions = append(evictions, LogEvictions{Tombstones: d.Tombstones, Read: !d.EvictionsUnreadable,
+				Clock: d.Clock})
+		}
+	}
+	gone := EvictedFromAll(evictions)
 	for _, d := range in.Domains {
 		var named []NodePosition
 		for _, row := range in.Register {
@@ -963,7 +975,11 @@ func (in ReportInputs) nodes() []NodeReport {
 				named = append(named, NodePosition{NodeID: row.NodeID, At: row.At})
 			}
 		}
-		for _, n := range CountedSet(d.Clock, named, in.Live, d.Tombstones) {
+		set := CountedSet(d.Clock, named, in.Live, d.Tombstones)
+		if d.CarriesNone {
+			set = CountedLess(named, in.Live, gone)
+		}
+		for _, n := range set {
 			counted[n.NodeID] = true
 		}
 		here := map[string]bool{}

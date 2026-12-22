@@ -572,20 +572,7 @@ func (r *retention) tick(ctx context.Context) {
 // a log whose evictions or clock could not be read forgets nobody. Operator
 // acknowledgements are never forgotten. A failed forget is retried next tick.
 func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
-	var logs []logEvictions
-	for _, running := range r.state.running() {
-		if !running.domain.ClaimsIdentity() {
-			continue
-		}
-		tombs, read := r.tombstones(ctx, running, running.runner.Committed().Generation)
-		clock, err := readLog(ctx, r.logClockOf(running))
-		if err != nil && ctx.Err() == nil {
-			log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(),
-				"err", err, "detail", "no backup point is forgotten until it reads")
-		}
-		logs = append(logs, logEvictions{tombs: tombs, read: read, clock: clock})
-	}
-	for _, point := range evictedPoints(logs, shared.backups) {
+	for _, point := range evictedPoints(shared.gone, shared.backups) {
 		if err := r.fleet.ForgetBackupPoint(ctx, point.Owner); err != nil {
 			log.WarnContext(ctx, "retention_backup_point_unforgotten",
 				"node", point.Owner, "err", err)
@@ -596,41 +583,41 @@ func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
 	}
 }
 
-// logEvictions is one identity-claiming log's evictions as this node applied
-// them, whether they could be read at all, and the log's clock, which ages
-// them.
-type logEvictions struct {
-	tombs []statelog.Tombstone
-	read  bool
-	clock coord.LogReading
-}
-
-// evictedPoints is the backup points [retention.forgetEvicted] forgets: every
-// node's whose owner a tombstone older than [statelog.EvictionFenceWindow], on
-// its log's clock, uncounts on EVERY log in logs — one entry per log that
-// counts nodes — and none at all when a log's evictions were not read or no
-// log counts nodes. A log whose clock was not read uncounts nobody. An
-// operator acknowledgement is never a node's, whatever a node is called.
-func evictedPoints(logs []logEvictions, points []coord.BackupPoint) []coord.BackupPoint {
-	if len(logs) == 0 {
-		return nil
-	}
-	uncounted := map[string]int{}
-	for _, l := range logs {
-		if !l.read {
+// evictions is every registered log's that carries them, as this node applied them,
+// each with its clock, read only where there is a tombstone to age; none at all where
+// this node does not run one of them.
+func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
+	var logs []statelog.LogEvictions
+	for _, domain := range registeredDomains() {
+		if !domain.ClaimsIdentity() {
+			continue
+		}
+		running := r.state.Domain(domain.Name())
+		if running == nil {
 			return nil
 		}
-		seen := map[string]bool{}
-		for _, tomb := range l.tombs {
-			if l.clock.Passed(tomb.At, statelog.EvictionFenceWindow) && !seen[tomb.NodeID] {
-				seen[tomb.NodeID] = true
-				uncounted[tomb.NodeID]++
+		on := statelog.LogEvictions{}
+		on.Tombstones, on.Read = r.tombstones(ctx, running, running.runner.Committed().Generation)
+		if len(on.Tombstones) > 0 {
+			var err error
+			if on.Clock, err = readLog(ctx, r.logClockOf(running)); err != nil && ctx.Err() == nil {
+				log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(), "err", err,
+					"detail", "no evicted node leaves the vectors' and the usage days' counted set, and no "+
+						"backup point is forgotten, until it reads")
 			}
 		}
+		logs = append(logs, on)
 	}
+	return logs
+}
+
+// evictedPoints is the backup points [retention.forgetEvicted] forgets: those of the
+// nodes evicted from every log ([statelog.EvictedFromAll]). An operator acknowledgement is never
+// a node's, whatever a node is called.
+func evictedPoints(gone map[string]bool, points []coord.BackupPoint) []coord.BackupPoint {
 	var out []coord.BackupPoint
 	for _, point := range points {
-		if point.Owner != coord.OperatorBackupOwner && uncounted[point.Owner] == len(logs) {
+		if point.Owner != coord.OperatorBackupOwner && gone[point.Owner] {
 			out = append(out, point)
 		}
 	}
@@ -752,6 +739,11 @@ type fleetInputs struct {
 	// on the floor it publishes.
 	holders        []statelog.Presence
 	holdersUnknown string
+
+	// gone is every node evicted from every log that carries evictions
+	// ([statelog.EvictedFromAll]): whom the logs that carry none stop counting,
+	// and whose backup point is forgotten.
+	gone map[string]bool
 }
 
 // read fetches the fleet-wide half of the inputs.
@@ -817,16 +809,21 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 			in.holdersUnknown = fmt.Sprintf("the live data nodes could not be listed (%v)", err)
 		}
 	}
+	in.gone = statelog.EvictedFromAll(r.evictions(ctx))
 	return in, nil
 }
 
 // counted is who the trim counts on one log: the positions register's rows
 // naming it, every live data node, less the log's own tombstones past their
-// window on its clock ([statelog.CountedSet]).
+// window on its clock ([statelog.CountedSet]); on a log that carries none, less the
+// nodes every log that does has let go.
 func (shared fleetInputs) counted(running *runningLog, clock coord.LogReading,
 	tombs []statelog.Tombstone) []statelog.NodePosition {
-	return statelog.CountedSet(clock, reportedPositions(shared.positions, running.domain.Name()),
-		shared.holders, tombs)
+	reported := reportedPositions(shared.positions, running.domain.Name())
+	if !running.domain.ClaimsIdentity() {
+		return statelog.CountedLess(reported, shared.holders, shared.gone)
+	}
+	return statelog.CountedSet(clock, reported, shared.holders, tombs)
 }
 
 // domain evaluates and applies one log's trim, and answers the floor the
@@ -873,10 +870,10 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		CountedUnknown:  shared.holdersUnknown,
 		HoldsReadable:   true,
 		BackupMaxAge:    r.cfg.BackupMaxAge(),
-		StreamCreatedAt: stats.CreatedAt,
 		HoldStale:       statelog.TrimHoldStale,
 		EachOwn:         !running.domain.ClaimsIdentity(),
 		LogEnd:          stats.LastSeq,
+		StreamCreatedAt: stats.CreatedAt,
 	}
 	// AN UNREAD LOG'S TOMBSTONES ARE NONE HERE, which is the conservative
 	// direction for the trim: a node it could not establish was gone stays
@@ -1091,10 +1088,10 @@ func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, t
 	floor uint64, at uint32, err error) {
 
 	floor = max(to, ends.First)
-	case eachOwn && previous.Floor > ends.Last+1:
-		return floor, previous.Generation, nil
 	switch {
 	case !had || previous.Generation < generation:
+	case eachOwn && previous.Floor > ends.Last+1:
+		return floor, previous.Generation, nil
 	case previous.Generation > generation && !eachOwn:
 		return 0, 0, fmt.Errorf("the published floor for %s is at generation %d and "+
 			"this node is on %d — its positions name a sequence space the fleet "+
@@ -1227,10 +1224,10 @@ func reportedPositions(rows []coord.NodePositions, domain string) []statelog.Nod
 			// POSITION ZERO. Counting it would pin every domain at
 			// the floor of the fleet's least-configured node.
 			continue
-			StreamCreatedAt: at.StreamCreatedAt, LogDiverged: at.LogDiverged,
 		}
 		out = append(out, statelog.NodePosition{
 			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq,
+			StreamCreatedAt: at.StreamCreatedAt, LogDiverged: at.LogDiverged,
 			SnapshotSeq: at.SnapshotSeq, RecordVersion: at.RecordVersion,
 			// FROM THE INSTANT RATHER THAN THE SEQUENCE. A snapshot
 			// taken while a domain's log was still empty covers it

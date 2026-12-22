@@ -915,8 +915,8 @@ func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 		return statelog.Tombstone{NodeID: node, At: at}
 	}
 	onLog := coord.LogAt(now)
-	logs := []logEvictions{
-		{read: true, clock: onLog, tombs: []statelog.Tombstone{tomb("everywhere", past),
+	logs := []statelog.LogEvictions{
+		{Read: true, Clock: onLog, Tombstones: []statelog.Tombstone{tomb("everywhere", past),
 			tomb("one-log", past), tomb("young", past), tomb("twice", past),
 			tomb("twice", past.Add(-time.Hour)), tomb(coord.OperatorBackupOwner, past)}},
 		{Read: true, Clock: onLog, Tombstones: []statelog.Tombstone{tomb("everywhere", past),
@@ -934,33 +934,33 @@ func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 		}
 		return out
 	}
-	if got := owners(evictedPoints(logs, points)); !slices.Equal(got, []string{"everywhere"}) {
+	if got := owners(evictedPoints(statelog.EvictedFromAll(logs), points)); !slices.Equal(got, []string{"everywhere"}) {
 		t.Errorf("forgotten = %v, want [everywhere] alone — a node one log still "+
 			"counts is not gone, two tombstones on one log are one log, and an "+
 			"acknowledgement is nobody's node", got)
 	}
 	unread := slices.Clone(logs)
-	unread[1] = logEvictions{read: false}
-	if got := evictedPoints(unread, points); len(got) != 0 {
+	unread[1] = statelog.LogEvictions{Read: false}
+	if got := evictedPoints(statelog.EvictedFromAll(unread), points); len(got) != 0 {
 		t.Errorf("with one log's evictions unread, %v were forgotten", owners(got))
 	}
 	unclocked := slices.Clone(logs)
-	unclocked[1].clock = coord.LogReading{}
-	if got := evictedPoints(unclocked, points); len(got) != 0 {
+	unclocked[1].Clock = coord.LogReading{}
+	if got := evictedPoints(statelog.EvictedFromAll(unclocked), points); len(got) != 0 {
 		t.Errorf("with one log's clock unread, %v were forgotten", owners(got))
 	}
 	// THE FENCE IS STRICT, in the log's microseconds: a tombstone exactly a
 	// window old on its log is still counted there.
 	edge := slices.Clone(logs)
-	edge[1].clock = coord.LogAt(past.Add(statelog.EvictionFenceWindow))
-	if got := evictedPoints(edge, points); len(got) != 0 {
+	edge[1].Clock = coord.LogAt(past.Add(statelog.EvictionFenceWindow))
+	if got := evictedPoints(statelog.EvictedFromAll(edge), points); len(got) != 0 {
 		t.Errorf("with one log's clock at the fence's edge, %v were forgotten", owners(got))
 	}
-	edge[1].clock = coord.LogAt(past.Add(statelog.EvictionFenceWindow + time.Microsecond))
-	if got := owners(evictedPoints(edge, points)); !slices.Equal(got, []string{"everywhere"}) {
+	edge[1].Clock = coord.LogAt(past.Add(statelog.EvictionFenceWindow + time.Microsecond))
+	if got := owners(evictedPoints(statelog.EvictedFromAll(edge), points)); !slices.Equal(got, []string{"everywhere"}) {
 		t.Errorf("a microsecond past the fence on every log forgot %v, want [everywhere]", got)
 	}
-	if got := evictedPoints(nil, points); len(got) != 0 {
+	if got := evictedPoints(statelog.EvictedFromAll(nil), points); len(got) != 0 {
 		t.Errorf("with no log counting anybody, %v were forgotten", owners(got))
 	}
 }
@@ -1041,8 +1041,9 @@ func TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt(t *testing.T) {
 		t.Fatalf("read the backup points: %v", err)
 	}
 	pastOnLogs := func(*runningLog) logClock { return logClockAt(past) }
-	(onDutysClock(&retention{fleet: r.fleet, state: s, nodeID: s.nodeID, logClocks: pastOnLogs})).forgetEvicted(t.Context(),
-		fleetInputs{at: past, readable: true, backups: points})
+	blind := onDutysClock(&retention{fleet: r.fleet, state: s, nodeID: s.nodeID, logClocks: pastOnLogs})
+	blind.forgetEvicted(t.Context(), fleetInputs{at: past, readable: true, backups: points,
+		gone: statelog.EvictedFromAll(blind.evictions(t.Context()))})
 	if got := owners(); !slices.Equal(got, all) {
 		t.Fatalf("with its evictions unread the register holds %v, want %v", got, all)
 	}

@@ -172,6 +172,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
+		} else {
+			d.CarriesNone = true
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
