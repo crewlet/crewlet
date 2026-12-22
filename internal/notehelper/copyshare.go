@@ -815,15 +815,11 @@ func retakeCopies(ctx context.Context, c copiesConfig, stderr io.Writer) error {
 	}
 	said := &skips{stderr: stderr, keep: filepath.Join(c.State, skippedLog)}
 	defer said.kept()
-	staging, err := stagingFor(c.State, c.Spec)
-	if err != nil {
-		return err
-	}
 	held, err := holdCopies(ctx, c.State, c.Spec, nestedLockWait) // one not had is had at the script's next touch
 	if err != nil {
 		return err
 	}
-	err = held.takeBack(c.State, staging, said)
+	err = held.takeBack(c.State, newCopyStaging(c.State, c.Spec), said)
 	said.sayAll(held.release())
 	return err
 }
@@ -831,7 +827,7 @@ func retakeCopies(ctx context.Context, c copiesConfig, stderr io.Writer) error {
 // takeBack holds again every copy the run recorded that its entry no longer
 // names, another run having dropped the entry; one it cannot have back is said
 // once and forgotten.
-func (h *heldCopies) takeBack(state, staging string, said *skips) error {
+func (h *heldCopies) takeBack(state string, staging *copyStaging, said *skips) error {
 	c, err := readCopies(filepath.Join(state, copyRecords))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -844,7 +840,7 @@ func (h *heldCopies) takeBack(state, staging string, said *skips) error {
 		if slices.Contains(h.names, r.Name) {
 			return false
 		}
-		err := h.retake(r, staging)
+		err := staging.with(func(dir string) error { return h.retake(r, dir) })
 		if err != nil {
 			said.say("the run's copy of %s was given up while the run stood still past its lease and is lost to it: %v", r.Name, err)
 		}

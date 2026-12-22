@@ -53,7 +53,7 @@ type checkoutSpec struct {
 	SkillSep           skillSep          `json:"skillSep,omitempty"`
 	Gated              bool              `json:"gated,omitempty"`
 	// Staging is the name of the directory beside Skills its copies are built
-	// in where the state is on another filesystem ([stagingFor]), "" for none.
+	// in where no rename leads there from the state ([copyStaging]), "" for none.
 	Staging string `json:"staging,omitempty"`
 	// Share is how the run shares Skills with other runs ([copyShare]), nil
 	// where Skills is its own, its copies then listed in Copied. copies is the
@@ -846,9 +846,9 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return nil, err
 	}
 	handed := make([]handedCheckout, 0, len(claimed))
-	staging, stagingErr := stagingFor(state, spec)
+	staging, stagingErr := newCopyStaging(state, spec), error(nil)
 	copies := slices.ContainsFunc(claimed, func(name string) bool { return len(plans[name]) > 0 })
-	if spec.Share != nil && stagingErr == nil && copies {
+	if spec.Share != nil && copies {
 		if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
 			defer func() { said.sayAll(spec.copies.release()) }()
 			if err = spec.copies.takeBack(state, staging, said); err != nil {
@@ -873,7 +873,10 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		for _, p := range plans[name] {
 			skill, uncopied := handedSkill{}, stagingErr
 			if uncopied == nil {
-				skill, uncopied = copyPlanned(p, spec.handedTo(name), staging, said)
+				uncopied = staging.with(func(dir string) (err error) {
+					skill, err = copyPlanned(p, spec.handedTo(name), dir, said)
+					return err
+				})
 			}
 			if uncopied != nil {
 				said.say("the skill %s is left out: %v", p.src, uncopied)

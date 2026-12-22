@@ -18,7 +18,7 @@ import (
 // whole into the run's skills directory within one firing's bound
 // ([copyRoom]), never through a link that leads out of the checkout, and
 // crash-safe: its name is listed for removal (spec.Copied) before anything is
-// written, the copy is built outside the skills directory ([stagingFor]), its
+// written, the copy is built outside the skills directory ([copyStaging]), its
 // SKILL.md renamed last, and the whole moved into place by one rename that
 // replaces nothing ([renameNoReplace]); one that never lands comes off the
 // list. A firing killed at any point leaves the final name absent or
@@ -38,14 +38,14 @@ import (
 const stagingDir = "staging"
 
 // A SIBLING STAGING (checkoutSpec.Staging) is the directory beside the skills
-// directory's real path a copy is built in where the run's state is on another
-// filesystem than the skills (a skills directory, or its harness's home,
-// mounted or linked onto another one): on the skills' filesystem but outside
+// directory's real path a copy is built in where no rename leads from the run's
+// state to the skills (a skills directory, or its harness's home, on another
+// filesystem or another mount of the same one): on the skills' filesystem but outside
 // them, where none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and
 // Claude Code 2.1.310 lists or loads it (measured). Runs of several boxes may
 // share the skills directory, so each builds in one named for its own box.
-// Only a skills directory that is a mount point of its own is then on another
-// filesystem than its parent: [otherFilesystemError].
+// Only into a skills directory that is a mount point of its own does no rename
+// lead from beside it either: [otherFilesystemError].
 
 // stagingRecord, after the state's path, names the file holding the sibling
 // staging's path, which the run's script touches while it lives
@@ -53,37 +53,43 @@ const stagingDir = "staging"
 // dead one's.
 const stagingRecord = ".staging"
 
-// onOneFilesystem reports whether a and b are on one filesystem, by their
-// devices; a test stands in for it to build in a sibling staging.
-var onOneFilesystem = func(a, b os.FileInfo) bool {
-	as, aok := a.Sys().(*syscall.Stat_t)
-	bs, bok := b.Sys().(*syscall.Stat_t)
-	return aok && bok && as.Dev == bs.Dev
+// copyStaging is where a firing of the run whose state is at state builds its
+// copies for spec's skills, dir: the state's own [stagingDir] until a rename out
+// of it crosses a filesystem, then the sibling staging. THE RENAME ITSELF SAYS SO:
+// two mounts of one disk have one device number, and no rename crosses them.
+type copyStaging struct {
+	state string
+	spec  checkoutSpec
+	dir   string
 }
 
-// stagingFor is where a firing under state builds its copies for the skills
-// directory spec.Skills, made where the home has none: state/[stagingDir], or,
-// where the state is on another filesystem than the skills, the sibling
-// staging, recorded ([stagingRecord]) before anything is built in it.
-func stagingFor(state string, spec checkoutSpec) (string, error) {
-	inState := filepath.Join(state, stagingDir)
-	if spec.Skills == "" || spec.Staging == "" {
-		return inState, nil
+func newCopyStaging(state string, spec checkoutSpec) *copyStaging {
+	return &copyStaging{state: state, spec: spec, dir: filepath.Join(state, stagingDir)}
+}
+
+// with runs made, which builds a copy in the directory it is given and moves it
+// into place, and again from beside the skills where that crossed a filesystem;
+// the firing's later copies are built there at once.
+func (s *copyStaging) with(made func(staging string) error) error {
+	err := made(s.dir)
+	if !errors.Is(err, syscall.EXDEV) || s.spec.Staging == "" || s.dir != filepath.Join(s.state, stagingDir) {
+		return err
 	}
-	if err := os.MkdirAll(spec.Skills, 0o700); err != nil {
-		return inState, nil //nolint:nilerr // the copy meets it too, and says so
+	if s.dir, err = s.beside(); err != nil {
+		return err
 	}
-	real, err := filepath.EvalSymlinks(spec.Skills)
+	return made(s.dir)
+}
+
+// beside is the sibling staging, recorded ([stagingRecord]) before anything is
+// built in it.
+func (s *copyStaging) beside() (string, error) {
+	real, err := filepath.EvalSymlinks(s.spec.Skills)
 	if err != nil {
-		return inState, nil //nolint:nilerr // likewise
+		return "", err
 	}
-	ri, rerr := os.Stat(real)
-	si, serr := os.Stat(state)
-	if rerr != nil || serr != nil || onOneFilesystem(ri, si) {
-		return inState, nil //nolint:nilerr // likewise
-	}
-	beside := filepath.Join(filepath.Dir(real), spec.Staging)
-	if err = os.WriteFile(state+stagingRecord, []byte(beside+"\n"), 0o600); err != nil {
+	beside := filepath.Join(filepath.Dir(real), s.spec.Staging)
+	if err = os.WriteFile(s.state+stagingRecord, []byte(beside+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("recording %s, where its copy would be built: %w", beside, err)
 	}
 	return beside, nil
@@ -444,6 +450,7 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 					err, spec.Copied, uerr)
 			}
 		}
+		_ = os.Remove(staging)
 		return handedSkill{}, err
 	}
 	_ = os.Remove(staging) // emptied; never one holding another firing's copy
