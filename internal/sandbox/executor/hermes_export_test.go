@@ -26,6 +26,20 @@ func HermesStandIn(t *testing.T, system string) string {
 	return bin
 }
 
+// HermesHomeInBox makes a Hermes home in the box at p as a run's script leaves
+// it: `.hermes` in the home, the run's own path a link to it ([hermesOwnHome]).
+func HermesHomeInBox(t *testing.T, p Paths) {
+	t.Helper()
+	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(p.HermesHome(), p.HermesRunHome()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // hermesFixture is one of the captures measured on Hermes Agent release.
 func hermesFixture(t *testing.T, release, name string) []byte {
 	t.Helper()

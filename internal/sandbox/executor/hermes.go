@@ -162,9 +162,10 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 
 // hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
 // (end.go), whose end request stops the gateway before the client; the
-// release, refused below [hermesFloor]; the plugin and skills installed
-// ([hermesInstall]); an earlier run's gateway stopped; the checkouts handed in
-// its system prompt ([hermesCheckouts]); the session settled and the overlay installed
+// release, refused below [hermesFloor]; the Hermes home settled
+// ([hermesOwnHome]); the plugin and skills installed ([hermesInstall]); an
+// earlier run's gateway stopped; the checkouts handed in its system prompt
+// ([hermesCheckouts]); the session settled and the overlay installed
 // ([hermesSessionGate]); the store holding it and the seat's other sessions
 // alone ([hermesSearched]); the run refused where the box would switch
 // its own server, plugin or hook off ([hermesGuard]); the session recorded; the
@@ -183,6 +184,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
 	b.WriteString(hermesReleaseRead)
 	b.WriteString(hermesReleaseRefusal())
+	b.WriteString(hermesOwnHome(paths))
 	b.WriteString(hermesCarryRun(paths))
 	b.WriteString(hermesInstall(req, paths))
 	line(`st= code=1`)
@@ -398,9 +400,10 @@ var hermesTokenPlanRouting = routes(roleSigns, "ALIBABA_TOKEN_PLAN_BASE_URL", "A
 func (Hermes) routing() []routeVar { return slices.Concat(hermesRouting, hermesTokenPlanRouting) }
 
 // Pins is HERMES_HOME, the box's own [Paths.HermesHome], whatever a profile
-// sets; HERMES_MANAGED_DIR, the run's overlay ([Paths.HermesManaged]); and
-// the plugin's settings file ([Paths.HermesPluginConfig]), which the gateway
-// the client starts inherits.
+// sets, or the home of its own the script moves the run to ([hermesOwnHome]);
+// HERMES_MANAGED_DIR, the run's overlay ([Paths.HermesManaged]); and the
+// plugin's settings file ([Paths.HermesPluginConfig]), which the gateway the
+// client starts inherits.
 func (Hermes) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []Pinned {
 	return []Pinned{
 		{Name: "HERMES_HOME", Value: paths.HermesHome()},

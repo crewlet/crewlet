@@ -155,9 +155,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			}
 			if c.harness.Name() == executor.HermesName {
 				executor.WriteHostProgram(t, filepath.Join(box.bin, "hermes"), "#!/bin/sh\nshift 4\nexec "+python+" \"$@\"\n")
-				if err := os.MkdirAll(p.HermesHome(), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				executor.HermesHomeInBox(t, p)
 				if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesStore, p.HermesStateDB()).CombinedOutput(); err != nil {
 					t.Fatalf("writing the store: %v: %s", err, out)
 				}

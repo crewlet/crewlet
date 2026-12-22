@@ -1,0 +1,326 @@
+//go:build unix
+
+package executor
+
+import (
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// linkedHermesHome is a box home whose `.hermes` is a link out of it, to a
+// Hermes home holding files; and that home.
+func linkedHermesHome(t *testing.T, files map[string]string) (Paths, string) {
+	t.Helper()
+	paths, person := Paths{Home: t.TempDir()}, filepath.Join(t.TempDir(), "hermes")
+	for rel, body := range files {
+		putAt(t, filepath.Join(person, rel), body)
+	}
+	link(t, person, paths.HermesHome())
+	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return paths, person
+}
+
+// settleHermesHome runs the part of a run's script that settles its Hermes
+// home under argv, and answers the HERMES_HOME it leaves, what it said and how
+// it ended.
+func settleHermesHome(t *testing.T, argv []string, paths Paths) (string, string, error) {
+	t.Helper()
+	script := hermesStopGateway(paths, 5*time.Second) + hermesOwnHome(paths) + `printf %s "$HERMES_HOME"`
+	cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), "-c", script)...) //nolint:gosec // the script under test
+	cmd.Env = append(os.Environ(), "HERMES_HOME="+paths.HermesHome())
+	var said strings.Builder
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	return string(out), said.String(), err
+}
+
+// settled is [settleHermesHome] of a home the script settles.
+func settled(t *testing.T, argv []string, paths Paths) (home, said string) {
+	t.Helper()
+	home, said, err := settleHermesHome(t, argv, paths)
+	if err != nil {
+		t.Fatalf("settling the Hermes home: %v: %s", err, said)
+	}
+	return home, said
+}
+
+// A HERMES HOME THAT IS A LINK OUT OF THE BOX GIVES THE RUN A HOME OF ITS OWN,
+// with the settings, memories, skills and sign-ins there linked in and nothing
+// else: not the store, not what a gateway is found by (gateway.lock as a link
+// would make Hermes take that home's gateway), not its scheduled jobs. auth.json
+// is never linked without auth.lock and shared, which two homes refreshing one
+// sign-in need; each works where the linked home has none yet, a directory made
+// there and a file made there by its first write. Under every shell a box has.
+//
+// Mutations, each red: link gateway.lock or cron; drop auth.lock or shared;
+// link an auth.lock only where one stands; make no directory.
+func TestAHermesHomeLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			alone := map[string]string{"state.db": "a store", "gateway.lock": "a lock", "gateway.pid": "{}", "gateway.sock": "",
+				"cron/jobs.json": "[]", "sessions/one": "", "unknown": ""}
+			files := maps.Clone(alone)
+			maps.Copy(files, map[string]string{"config.yaml": "a: 1\n", ".env": "A=1\n", "auth.json": "{}",
+				"memories/MEMORY.md": "a memory", "skills/mine/SKILL.md": "a skill"})
+			paths, person := linkedHermesHome(t, files)
+			home, _ := settled(t, sh.argv, paths)
+			if home != paths.HermesRunHome() {
+				t.Fatalf("the run's HERMES_HOME is %q, want its own, %s", home, paths.HermesRunHome())
+			}
+			if fi, err := os.Lstat(home); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+				t.Errorf("the run's own home is %v (%v), want a directory of the run's user alone", fi, err)
+			}
+			var got []string
+			entries, err := os.ReadDir(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.Type() == os.ModeSymlink {
+					got = append(got, e.Name())
+				}
+			}
+			want := []string{".anthropic_oauth.json", ".env", "SOUL.md", "auth.json", "auth.lock", "config.yaml", "hooks",
+				"mcp-tokens", "memories", "plugin-data", "shared", "skills", "skins"}
+			if !slices.Equal(got, want) {
+				t.Errorf("the run's own home links %v, want %v", got, want)
+			}
+			for rel, body := range map[string]string{"auth.lock": "locked", "shared/nous_auth.json": "{}", "auth.json": "refreshed",
+				"mcp-tokens/one.json": "{}"} {
+				if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
+					t.Fatalf("writing %s through the run's own home: %v", rel, err)
+				}
+				if at := readAt(filepath.Join(person, rel)); at != body {
+					t.Errorf("%s in the linked home reads %q, want what was written through the link", rel, at)
+				}
+			}
+			for rel, body := range alone {
+				if at := readAt(filepath.Join(person, rel)); at != body {
+					t.Errorf("%s in the linked home reads %q, want it as it was", rel, at)
+				}
+			}
+		})
+	}
+}
+
+// EVERY PLUGIN OF THE LINKED HOME LOADS IN THE RUN'S OWN BUT ONE OF THE
+// RUNNER'S NAME, which the run says and leaves as it is there; one a run
+// installs stays in its box, never in the linked home, and a link goes with
+// the plugin it led to.
+//
+// Mutations, each red: link the plugins directory whole; link the runner's name
+// too, or say nothing of it; keep a link to a plugin gone; remove a plugin of
+// the box's own.
+func TestARunsOwnHermesHomeLoadsTheLinkedHomesPlugins(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, person := linkedHermesHome(t, map[string]string{"plugins/theirs/plugin.yaml": "", "plugins/old/plugin.yaml": "",
+				"plugins/" + hermesPluginName + "/plugin.yaml": "theirs", "plugins/.install-metadata.json": "{}"})
+			home, said := settled(t, sh.argv, paths)
+			if want := person + "/"; strings.Contains(said, want) || !strings.Contains(said, paths.HermesHome()+"/plugins/"+hermesPluginName) {
+				t.Errorf("the run says %q, want the plugin it does not load named by the box's own path", said)
+			}
+			putAt(t, paths.HermesPlugin()+"/plugin.yaml", "the runner's")
+			putAt(t, home+"/plugins/installed/plugin.yaml", "the box's")
+			if err := os.RemoveAll(filepath.Join(person, "plugins", "old")); err != nil {
+				t.Fatal(err)
+			}
+			settled(t, sh.argv, paths)
+			var got []string
+			for _, dir := range []string{home, person} {
+				entries, err := os.ReadDir(dir + "/plugins")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range entries {
+					got = append(got, e.Name())
+				}
+				got = append(got, "|")
+			}
+			if want := []string{hermesPluginName, "installed", "theirs", "|", ".install-metadata.json", hermesPluginName, "theirs", "|"}; !slices.Equal(got, want) {
+				t.Errorf("the run's own plugins and then the linked home's are %v, want %v", got, want)
+			}
+			if at := readAt(person + "/plugins/" + hermesPluginName + "/plugin.yaml"); at != "theirs" {
+				t.Errorf("the linked home's plugin of the runner's name reads %q, want it as it was", at)
+			}
+		})
+	}
+}
+
+// A BOX'S OWN HERMES HOME IS KEPT FROM RUN TO RUN AND LINKED ANEW, a file a
+// Hermes command put in a link's place replaced; and it goes, with what was
+// kept of its store, once `.hermes` lies in the box again, whose home the run
+// then keeps.
+//
+// Mutations, each red: make the home anew at every launch; leave a file that
+// replaced a link; keep the own home, or the index of its sessions, once
+// `.hermes` is the box's.
+func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, _ := linkedHermesHome(t, map[string]string{"config.yaml": "the person's\n"})
+			putAt(t, paths.HermesSessions(), "of another store\n")
+			home, _ := settled(t, sh.argv, paths)
+			if at := readAt(paths.HermesSessions()); at != "" {
+				t.Errorf("the index of the store the run left reads %q, want none", at)
+			}
+			putAt(t, paths.HermesStateDB(), "the box's store")
+			putAt(t, paths.HermesSessions(), "of the box's store\n")
+			if err := os.Remove(home + "/config.yaml"); err != nil {
+				t.Fatal(err)
+			}
+			putAt(t, home+"/config.yaml", "a command's\n")
+			settled(t, sh.argv, paths)
+			if store, index := readAt(paths.HermesStateDB()), readAt(paths.HermesSessions()); store != "the box's store" || index != "of the box's store\n" {
+				t.Errorf("the box's store reads %q and its index %q after the next launch, want both kept", store, index)
+			}
+			if at := readAt(home + "/config.yaml"); at != "the person's\n" {
+				t.Errorf("the run's config.yaml reads %q, want the linked home's", at)
+			}
+
+			if err := os.Remove(paths.HermesHome()); err != nil {
+				t.Fatal(err)
+			}
+			putAt(t, paths.HermesHome()+"/config.yaml", "the box's\n")
+			if home, _ := settled(t, sh.argv, paths); home != paths.HermesHome() {
+				t.Errorf("a run whose Hermes home is in the box runs in %q, want %s", home, paths.HermesHome())
+			}
+			if to, err := os.Readlink(paths.HermesRunHome()); err != nil || to != paths.HermesHome() {
+				t.Errorf("the run's path leads to %q (%v), want the box's Hermes home", to, err)
+			}
+			if at := readAt(paths.HermesSessions()); at != "" {
+				t.Errorf("the index of the store that went reads %q, want none", at)
+			}
+		})
+	}
+}
+
+// HERMES'S OWN PROGRAMS ARE LINKED WHERE THE LINKED HOME HOLDS THEM, so a run's
+// start prepares none again, and not where it holds none; its `installs` not
+// where that home has profiles, whose plugins Hermes picks the environment there
+// by, so a run's start changes it for nobody.
+//
+// Mutations, each red: link neither; link one that is not there; link
+// `installs` beside profiles; keep a link once its directory is gone.
+func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, person := linkedHermesHome(t, map[string]string{"config.yaml": ""})
+			linked := func() (got []string) {
+				home, _ := settled(t, sh.argv, paths)
+				for _, dir := range []string{"installs", "tools"} {
+					if to, err := os.Readlink(home + "/" + dir); err == nil {
+						got = append(got, dir+" to "+strings.TrimPrefix(to, paths.HermesHome()+"/"))
+					}
+				}
+				return got
+			}
+			if got := linked(); got != nil {
+				t.Errorf("a linked home with no programs has the run link %v", got)
+			}
+			putAt(t, person+"/installs/key/facts.json", "{}")
+			putAt(t, person+"/tools/uv", "")
+			if got, want := linked(), []string{"installs to installs", "tools to tools"}; !slices.Equal(got, want) {
+				t.Errorf("the run links %v, want %v", got, want)
+			}
+			putAt(t, person+"/profiles/work/config.yaml", "")
+			if got, want := linked(), []string{"tools to tools"}; !slices.Equal(got, want) {
+				t.Errorf("beside profiles the run links %v, want %v", got, want)
+			}
+			if err := os.RemoveAll(person + "/tools"); err != nil {
+				t.Fatal(err)
+			}
+			if got := linked(); got != nil {
+				t.Errorf("with the programs gone the run links %v, want none", got)
+			}
+		})
+	}
+}
+
+// A LINKED HERMES HOME THE RUN CANNOT BE JOINED TO REFUSES THE RUN BY NAME,
+// rather than starting it with half a sign-in: here one with no `shared`, which
+// takes no new directory.
+//
+// Mutation: go on where a directory cannot be made, and the run starts.
+func TestALinkedHermesHomeThatTakesNoDirectoryRefusesTheRun(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{"auth.json": "{}"}
+			for _, dir := range hermesLinkedDirs {
+				if dir != "shared" {
+					files[dir+"/x"] = ""
+				}
+			}
+			paths, person := linkedHermesHome(t, files)
+			if err := os.Chmod(person, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(person, 0o700) })
+			_, said, err := settleHermesHome(t, sh.argv, paths)
+			if err == nil || !strings.Contains(said, paths.HermesHome()+" links to has no shared") || !strings.Contains(said, "so the run does not start") {
+				t.Errorf("the launch answered %v, saying %q; want it refused naming shared", err, said)
+			}
+		})
+	}
+}
+
+// A LAUNCH NEVER STOPS THE GATEWAY OF THE HOME ITS LINK LEADS TO: that home's
+// pid file names it, and the run's stop reads its own home's alone.
+//
+// Mutation: read the pid file at the box's `.hermes`, and the gateway is
+// signalled.
+func TestALaunchNeverStopsTheGatewayOfTheHomeItsLinkLeadsTo(t *testing.T) {
+	t.Parallel()
+	sh := boxShellsHere(t)[0]
+	paths, person := linkedHermesHome(t, nil)
+	signalled := filepath.Join(t.TempDir(), "signalled")
+	ready, tell, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ready.Close() }()
+	gw := exec.CommandContext(t.Context(), "sh", "-c", `trap 'echo yes > `+shellword.Quote(signalled)+`; exit 0' TERM; echo up >&3; `+
+		`while :; do sleep 0.1; done`, "gateway", "run")
+	gw.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	gw.ExtraFiles = []*os.File{tell}
+	if err := gw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = tell.Close()
+	t.Cleanup(func() { _ = gw.Process.Kill(); _ = gw.Wait() })
+	if _, err := ready.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("the stand-in gateway never came up: %v", err)
+	}
+	putAt(t, filepath.Join(person, "gateway.pid"), `{"pid": `+strconv.Itoa(gw.Process.Pid)+
+		`, "kind": "hermes-gateway", "start_time": `+startTime(t, gw.Process.Pid)+`}`)
+	script := hermesStopGateway(paths, 5*time.Second) + "endgw\n" + hermesOwnHome(paths) + "endgw\n"
+	if out, err := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...).CombinedOutput(); err != nil { //nolint:gosec // the script under test
+		t.Fatalf("the launch: %v: %s", err, out)
+	}
+	// endgw waits out what it signals, so a signalled gateway has said so.
+	if _, err := os.Stat(signalled); err == nil {
+		t.Error("the launch stopped the gateway of the home its link leads to")
+	}
+}
