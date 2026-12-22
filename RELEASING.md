@@ -294,6 +294,11 @@ It is ONE tag, and it moves:
   `latest`, never a release's tag.
 - **A newer push cancels the run before it.** All runs share one concurrency
   group with `cancel-in-progress`, so only the newest of close pushes is built.
+- **The docs site follows it.** `docs-publish.yml` runs after each image and asks
+  the site to rebuild when `/engine/next/` would change, so a docs change is live
+  after its image, not after its merge. While the image is red (a scan finding,
+  say), docs changes wait, and running `docs-publish.yml` by hand republishes the
+  old image.
 - **A commit that starts no run is never built.** Dependabot's bumps merge with
   `GITHUB_TOKEN`, and GitHub starts no workflow for a push that token made, so
   `main` keeps the last pushed commit's image until the next push.
@@ -503,11 +508,6 @@ doing the thing, or does more), so read the file when you touch it:
   (`actions/delete-package-versions` with `delete-only-untagged-versions`)
   removes them from under `main` and every release, and the next pull
   fails with *manifest unknown*. Its `older-than` keeps an image mid-push. The run stays green.
-- **`docs-publish.yml` watches the release workflow by its exact `name:`.**
-  GitHub reports nothing when that string matches no workflow, so a rename on
-  either side stops the trigger: the site has no
-  schedule, so a release is not published until something else
-  rebuilds it.
 - **Every dependency surface has a `.github/dependabot.yml` entry.** An
   unlisted manifest produces no pull requests, like one with
   nothing to update. Ecosystem names must match whole: as a

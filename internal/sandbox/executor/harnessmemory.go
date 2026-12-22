@@ -55,22 +55,26 @@ const (
 	layerCLIFlag memoryLayer = "cli_flag"
 	// layerManaged is a managed settings source.
 	layerManaged memoryLayer = "managed_settings"
+	// layerDefaults is a defaults file the launch writes below every settings
+	// file of the box's, whose explicit setting wins, as in a person's own
+	// session (ADR-0211's amendment).
+	layerDefaults memoryLayer = "defaults_file"
 )
 
 // Valid reports whether l is one of the layers.
 func (l memoryLayer) Valid() bool {
 	switch l {
-	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged:
+	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged, layerDefaults:
 		return true
 	}
 	return false
 }
 
-// memoryPin is one switch a launch pins for a runner's memory. A SWITCH IS
-// PINNED AT THE LAYER THAT WINS: the pin names the layer the launch sets it at
-// and why no layer above it, a checkout's own settings least of all, can flip
-// it; a repository turning a background pass on would be spend no run's
-// stream counts ([memoryBackground]).
+// memoryPin is one switch a launch sets for a runner's memory, at the layer
+// it names. A SWITCH THAT KEEPS THE STORE WORKING IS PINNED AT THE LAYER THAT
+// WINS, which no checkout's own settings outrank; a feature Crewlet turns on is
+// a default below the box's own settings (layerDefaults), which a person or a
+// repository may turn off as in their own session (ADR-0211's amendment).
 type memoryPin struct {
 	// Setting is the switch as the launch writes it: a dotted key of the
 	// settings file or command line its layer names (`env.` for a settings
@@ -79,8 +83,8 @@ type memoryPin struct {
 	Setting string
 	Value   string
 	Layer   memoryLayer
-	// Above is why no layer above Layer flips it: what outranks it, and why
-	// that is no checkout's.
+	// Above is what outranks Layer: why that is no checkout's, or, at
+	// layerDefaults, whose explicit setting wins.
 	Above string
 	// Off is whether the pin keeps a store or a pass off, which the row's Off
 	// then says why.
@@ -168,6 +172,11 @@ type memoryStore struct {
 	// ([memoryStore.shadowing]).
 	SkillName func(content, dir string) string
 
+	// Reserved, where set, reports whether a skill name of a shared skill
+	// scope is one the harness lists the launch's own skills under from a
+	// directory outside every scope: a seat's skill of such a name would hide
+	// the launch's, and is never the seat's ([memoryStore.shadowing]).
+	Reserved func(name string) bool
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
 	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
@@ -186,9 +195,18 @@ type memoryStore struct {
 	// Stated, where set, reads where the run's harness said it kept the scope
 	// StatedScope (a stored Dir) names: an absolute path, or one under the
 	// home it ran with as `~/`, "" where it kept none, and what the run's
-	// record of it was ([statedRead]). A take holds the launch's place to it.
-	Stated      func(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir string, read statedRead, err error)
+	// record of it was ([statedRead]); for a harness that says nothing, where
+	// the run evidently kept it ([qwenStatedProjects]). It is handed its own
+	// row and, by a take alone, now, a read of the box's facts as they are at
+	// the run's end. A take holds the launch's place to it.
+	Stated func(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+		now func() (memoryFacts, error)) (dir string, read statedRead, err error)
 	StatedScope string
+
+	// Ruled, where set, reports whether a measured rule places StatedScope in
+	// a box of these facts: a launch then places it there whatever a run of an
+	// earlier launch, on another release, showed ([Runner.placeAlso]).
+	Ruled func(f memoryFacts) bool
 
 	// Announces, where set, is the stored Dir of the scope whose directory
 	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
@@ -286,19 +304,30 @@ type memoryStore struct {
 type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
 	seeded map[string]bool, err error)
 
-// memoryScope is one carried directory of a runner's memory.
+// memoryScope is one carried directory of a runner's memory, or one file.
 type memoryScope struct {
 	// Dir is where the set keeps the scope under Root ([memoryScope.stored]),
 	// and where a box holds it unless the scope is placed.
 	Dir  string
 	Kind executorkeep.FileKind
 
+	// File is a scope that is the one file at Dir, never a directory: a
+	// harness's state kept beside its directories, where a directory scope
+	// would hold its lock too. A listing reads that path alone, never walking
+	// it, and reads a directory or a link there as no file; a clear removes it
+	// as a file (`rm -f`), so a link goes and its target stays, and a
+	// directory stands and leaves the scope out ([memoryLaunch.Uncleared]).
+	// Never keyed, placed, shared, stated or announced, each a directory.
+	File bool
+
 	// Key, on a keyed scope, is the directory under Dir its harness keeps
-	// the box's memory in, named from the realpath of the harness's start
-	// directory, and false where the harness's rule is not measured for that
-	// path ([executorkeep.LeftUnkeyed]). The set holds the directory as
+	// the box's memory in, named from the launch's facts: the realpath of the
+	// harness's start directory, by the rule of the release the box runs
+	// where the rule moved between releases (the row's Reads reads it), and
+	// false where no rule is measured for that path or release
+	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
 	// [memoryKeyToken], and a take names each one beside it.
-	Key func(realpath string) (string, bool)
+	Key func(memoryFacts) (string, bool)
 
 	// Place, on a placed scope, is where its harness keeps it in a box, from
 	// the launch's facts ([memoryFacts]): a directory under Root, or why the
@@ -330,6 +359,12 @@ type memoryPlace struct {
 // memoryKeyToken is what a stored set names a keyed scope's directory.
 const memoryKeyToken = "crewlet-workspace"
 
+// byRealpath is the Key of a scope whose harness keys it by the realpath
+// alone, the rule every release measured keeps.
+func byRealpath(key func(realpath string) (string, bool)) func(memoryFacts) (string, bool) {
+	return func(f memoryFacts) (string, bool) { return key(f.Realpath) }
+}
+
 // placed reports whether a launch finds s's directory in each box.
 func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
 
@@ -338,7 +373,7 @@ func (s memoryScope) place(f memoryFacts) memoryPlace {
 	if s.Key == nil {
 		return s.Place(f)
 	}
-	if k, ok := s.Key(f.Realpath); ok {
+	if k, ok := s.Key(f); ok {
 		return memoryPlace{Dir: path.Join(s.Dir, k)}
 	}
 	return memoryPlace{Left: executorkeep.LeftUnkeyed}
@@ -366,6 +401,15 @@ func (s memoryScope) stored() string {
 		return path.Join(s.Dir, memoryKeyToken)
 	}
 	return s.Dir
+}
+
+// holds reports whether rel, a stored path under Root, lies in s: is its
+// file, or lies under its directory.
+func (s memoryScope) holds(rel string) bool {
+	if s.File {
+		return rel == s.stored()
+	}
+	return within(rel, s.stored())
 }
 
 // inBox is where s's files lie in a box whose placed scopes places names, by
@@ -417,6 +461,14 @@ func (p Paths) claudeMemoryDir() string {
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
 
+// qwenDefaultsAbove is what outranks a default of Qwen Code's defaults tier
+// ([Paths.QwenSystemDefaults]): every other tier, the home's and the
+// workspace's among them, which a person or a repository sets.
+const qwenDefaultsAbove = "the home's and the workspace's settings and the run's system tier, read after the " +
+	"defaults tier and overriding it key by key (measured on 0.28.4 and 0.30.9, " +
+	"testdata/qwen/<release>/dream/measured.json): a " +
+	"person's or a repository's explicit setting wins, as in their own session"
+
 // qwenVariableAbove is why nothing flips a Qwen Code memory variable, which
 // outranks every setting: the wrapper unsets it ([QwenCode.Output]), and the
 // guard refuses a run whose `.env` or settings `env` would set it on
@@ -426,24 +478,20 @@ const qwenVariableAbove = "the harness's environment, above every settings tier:
 	"settings `env` sets it on, or whose settings `env` names a variable for it, as Qwen Code fills a variable " +
 	"its environment lacks from them (0.28.4, read; measured, testdata/qwen/0.28.4/memory/measured.txt)"
 
-// copilotProviderModel reports whether a run handed model under env runs on a
-// providers file's model, which 1.0.114 offers no memory tool: one written
-// `<provider>/<id>`, as --model or, without it, COPILOT_MODEL names it; or none
-// named beside COPILOT_PROVIDERS_CONFIG, whose provider then runs. A bare id is
-// GitHub's, a providers file's or not (all measured, measured.txt). With
-// neither, the run's home decides (its settings.json's model, its
-// providers.json), which the engine does not see: judged offered, as the
-// seat's note says only what becomes of what Copilot saves, true of a run
-// that saves nothing.
-func copilotProviderModel(model string, env map[string]string) bool {
-	if model == "" {
-		model = env["COPILOT_MODEL"]
+// copilotProvidersFileModel reports whether a run handed model under env runs
+// on the model its providers file chooses, which 1.0.129 offers no memory tool:
+// none named, by --model or COPILOT_MODEL, beside COPILOT_PROVIDERS_CONFIG. A
+// model named, `<provider>/<id>` or GitHub's bare id, is offered it (all
+// measured, measured.txt). With neither, the run's home decides (its
+// settings.json's model, its providers.json), which the engine does not see:
+// judged offered, as the seat's note says only what becomes of what Copilot
+// saves, true of a run that saves nothing.
+func copilotProvidersFileModel(model string, env map[string]string) bool {
+	if model != "" || env["COPILOT_MODEL"] != "" {
+		return false
 	}
-	if model == "" {
-		_, file := env["COPILOT_PROVIDERS_CONFIG"]
-		return file
-	}
-	return strings.Contains(model, "/")
+	_, file := env["COPILOT_PROVIDERS_CONFIG"]
+	return file
 }
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
@@ -455,7 +503,7 @@ func copilotProviderModel(model string, env map[string]string) bool {
 // becomes of what Copilot saves, true for a run of any member and for a
 // Copilot run offered no memory tool, and names no tool (ADR-0214). The
 // account is the run's sign-in, its entry's unless the seat's env signs in
-// (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt; read,
+// (entryEnv). Measured, testdata/copilot/1.0.129/memory/measured.txt; read,
 // GitHub's copilot-memory and `copilot help config`.
 const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
 	"as a \"user\" preference (\"repository\", offered only to a run started inside a github.com checkout, is " +
@@ -565,16 +613,16 @@ var harnessMemory = map[string]memoryStore{
 	CopilotName: {State: memoryVendor,
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
-				"\"memory\": false (measured, testdata/copilot/1.0.114/memory/measured.txt), so it is left off " +
+				"\"memory\": false (measured, testdata/copilot/1.0.129/memory/measured.txt), so it is left off " +
 				"where the user's settings.json sets memory false (copilotMemoryOff), the one tier that sets it; " +
 				"above it only GitHub's own, the account's choice and its enterprise's, organization's and " +
 				"repository's policies (read, GitHub's manage-for-yourself page)"}},
 		Background: backgroundNone,
 		OffWhen:    []string{"COPILOT_PROVIDER_BASE_URL"},
-		OffModel:   copilotProviderModel,
-		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in its " +
-			"system prompt under <memories> beside store_memory's and vote_memory's instructions; GitHub " +
-			"decides which and how many",
+		OffModel:   copilotProvidersFileModel,
+		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in a " +
+			"message of their own under <memories> ahead of the brief, store_memory's and vote_memory's " +
+			"instructions in its system prompt; GitHub decides which and how many",
 		Told:  copilotMemoryTold,
 		Tools: []string{"store_memory", "vote_memory"},
 		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
@@ -586,14 +634,14 @@ var harnessMemory = map[string]memoryStore{
 			"shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
 			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
 			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
-			"nor is a run on a providers file's model, `<provider>/<id>` by --model or COPILOT_MODEL or none " +
-			"named beside COPILOT_PROVIDERS_CONFIG, while that file beside a GitHub-hosted model leaves it on " +
-			"(measured, " +
-			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory and its expiry " +
+			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
+			"`<provider>/<id>` included, is offered both and recalls what GitHub serves, though there " +
+			"store_memory fails without the Copilot token a GitHub-hosted model's run holds (measured, " +
+			"testdata/copilot/1.0.129/memory/measured.txt); who sees and deletes a memory and its expiry " +
 			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
 		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
-			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: grokWorkspaceKey}},
+			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: byRealpath(grokWorkspaceKey)}},
 		// The box home: Grok runs there (grokScript), outside any repository.
 		StartsIn: func(p Paths) string { return p.Home },
 		HomeOff:  grokTempCell,
@@ -701,7 +749,7 @@ var harnessMemory = map[string]memoryStore{
 			"MEMORY.md (read)"},
 	MuseName: {State: memoryOn, Name: "Muse Code", Root: func(p Paths) string { return p.Home },
 		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
-			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: museProjectKey},
+			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: byRealpath(museProjectKey)},
 			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{museMemoryDir + "/personal/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
 			museMemoryDir + "/projects/" + memoryKeyToken + "/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
@@ -730,29 +778,57 @@ var harnessMemory = map[string]memoryStore{
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
-	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: Paths.QwenMemoryDir,
-		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
-			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
-		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
-			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
-		// Its extractor's own state beside each project's notes, and the dream's
-		// lock. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
+	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
+			{Dir: qwenProjects, Kind: executorkeep.FileMemory, Key: qwenProjectKey},
+			// A file: its lock, user-memory-consolidation.lock, lies beside it.
+			{Dir: qwenUserMeta, Kind: executorkeep.FileMemory, File: true},
+			// Shared: a box's setup may leave project skills here too.
+			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
+		// The release keys the project scope ([qwenProjectKey]), and where the run
+		// kept it elsewhere the take finds it there ([qwenStatedProjects]).
+		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
+		Stated:      qwenStatedProjects,
+		StatedScope: qwenProjects,
+		Ruled:       qwenKeyRuled,
+		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			qwenProjects + "/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			qwenProjects + "/" + memoryKeyToken + "/meta.json":        executorkeep.QwenMemoryMeta.Name(),
+			qwenUserMeta: executorkeep.QwenMemoryMeta.Name()},
+		SkillName: qwenListedName, Reserved: qwenReserved,
+		// The extractor's cursor, the dreams' locks and their deletion manifest
+		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
 		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
 		// no new user message to skip its extraction (extract.ts,
 		// hasNewUserMessages), and every launch brings one; the extractor is handed
-		// the session's newest entries either way (client.ts,
-		// captureCacheSafeParams). Its mark of an index left to rebuild goes too: the
-		// next note written rebuilds the index whole.
-		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
-			qwenMemoryDir + "/**/consolidation.lock"},
-		// Memory off where the box's key would end the session ([qwenMemoryFits]).
-		// Structured recall and team memory each off at the system tier and at
-		// the variable that outranks it; local memory, which has no setting, at
-		// its variable.
+		// the session's newest entries either way (client.ts, captureCacheSafeParams).
+		// A lock is one process's; .dream-operations.json one dream's, removed as
+		// each starts (read, 0.30.9's runDreamByAgent).
+		Never: []string{qwenProjects + "/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock",
+			qwenMemoryDir + "/**/.dream-operations.json"},
+		// The dreams' state travels, never loaded: meta.json, when the dream and
+		// 0.30.9's capacity dream last ran and the capacity batch pending
+		// (lastCapacityDream), and user-memory-meta.json ([qwenUserMeta]), so a fresh
+		// box does not dream again within 24 hours. Two boxes' takes of one are the
+		// rule, so each merges by field against its base ([executorkeep.QwenMemoryMeta]):
+		// a field one box changed is its; where both did, the dream's, extraction's
+		// and capacity dream's fields go to the later of each, the rest to the later
+		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
+		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
+		// dream, so the next reads what changed since (read, scheduleDream,
+		// prepareDreamBaseline).
+		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
+			qwenUserMeta},
+		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
+		// the dream and the skill review are Crewlet's defaults, below the home's
+		// and the workspace's settings ([qwenDefaults]). Structured recall and
+		// team memory each off at the system tier and at the variable that
+		// outranks it; local memory, which has no setting, at its variable.
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
-			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile,
-				Above: qwenSystemAbove, Off: true},
+			{Setting: "memory.enableManagedAutoDream", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
+			{Setting: "memory.enableAutoSkill", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
+			{Setting: "memory.autoSkillConfirm", Value: "false", Layer: layerDefaults, Above: qwenDefaultsAbove},
 			{Setting: "memory.enableStructuredRecall", Value: "false", Layer: layerSettingsFile,
 				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
 			{Setting: "memory.enableTeamMemory", Value: "false", Layer: layerSettingsFile,
@@ -762,13 +838,13 @@ var harnessMemory = map[string]memoryStore{
 			{Setting: "QWEN_CODE_MEMORY_TEAM", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
 			{Setting: "QWEN_CODE_MEMORY_LOCAL", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
 		},
-		// Extraction and recall are model calls of their own, which its usage
-		// file counts with the turn's ([markTotal]); the dream stays off.
+		// Extraction, recall, the dream and the skill review are model calls of
+		// their own, each counted by its usage file with the turn's once the
+		// helper waits its memory agents out (qwen_helper.mjs, memorySettle).
 		Background: backgroundCounted,
-		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
-		Off: "the dream: requests neither a session/update nor the usage file counts whole (measured on 0.28.4), " +
-			"kept off from before ADR-0211's amendment, which turns it on with the run's spend marked cut; " +
-			"structured recall and team memory, off by Qwen Code's own default and pinned off so no home or " +
+		CountedBy: "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal); a memory request the " +
+			"run's end cuts off is marked interrupted (qwenEvents.unanswered)",
+		Off: "structured recall and team memory, off by Qwen Code's own default and pinned off so no home or " +
 			"checkout turns them on: structured recall brings memory tools and a memory prompt of its own and " +
 			"migrates the notes by model calls (read), none of it measured as the row counts and carries it, and " +
 			"team memory writes under .qwen/team-memory at the root of the repository holding the working " +
@@ -778,23 +854,34 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
 			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
 			"working directory's own .qwen/memory, which only local memory writes and the row does not carry " +
-			"(measured)",
+			"(measured); its skills listed by name and description",
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
-			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
-			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference beside " +
-			"a MEMORY.md the runtime rebuilds from them after any note is written, the model's own write_file " +
-			"as its prompt says or the extractor's, and the run's model offered no memory tool, memory on or " +
-			"off and whatever the home's or the workspace's settings say: save_memory registered nowhere, " +
+			"(s0-qwen16: honored) by its release's rule, sanitized to 0.29.3 and cut and hashed from 0.29.4 " +
+			"(read in every stable release's bundle to 0.30.9; measured on 0.28.4, 0.29.3, 0.29.4 and 0.30.9, " +
+			"testdata/qwen/<release>/key/measured.txt), a realpath past 255 UTF-16 units keying no directory " +
+			"on 0.28.4 and failing the session whole on 0.30.9; notes under user, feedback, project and " +
+			"reference beside a MEMORY.md the runtime rebuilds from them after any note is written, the " +
+			"model's own write_file as its prompt says or the extractor's, and the run's model offered no " +
+			"memory tool, memory on or off and whatever the home's or the workspace's settings say: " +
+			"save_memory registered nowhere, " +
 			"manage_memory and search_memory offered only under structured recall, which the run keeps off " +
 			"with team memory, and the project's notes kept where the row carries them, the seat's restored ones " +
 			"read, unless QWEN_CODE_MEMORY_LOCAL, which the run unsets, moves them into the working directory " +
-			"(testdata/qwen/0.28.4/memory/measured.txt); extraction counted by the usage file " +
-			"and no other side call under the run's tier (tiers.json, s0-qwen19); the loader's bounds read " +
-			"from its bundle; its web tools' names read there (s0-qwen20) as its stream names a tool " +
-			"(_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
+			"(testdata/qwen/0.28.4/memory/measured.txt); extraction counted by the usage file and no other " +
+			"side call under the run's tier (s0-qwen19); the dream and the skill review each starting as the " +
+			"turn ends, cut off by its close unless waited for, then counted by the usage file, the review " +
+			"writing .qwen/skills/auto-skill-<name>/SKILL.md under the working directory, unconfirmed, after 20 " +
+			"tool calls, the dream after five sessions since its last, or on 0.30.9 fewer where its notes need " +
+			"compacting (its capacity dream), each measured on 0.30.9 too " +
+			"(testdata/qwen/<release>/dream/measured.json); " +
+			"the defaults tier under the home's and the workspace's (the same); read from both bundles: " +
+			"enableManagedAutoDream defaulting on, enableAutoSkill off and autoSkillConfirm on " +
+			"(DEFAULT_QWEN_MEMORY_SETTINGS), the skill name its frontmatter's (parseSkillContent), the loader's " +
+			"bounds; its web tools' names read there (s0-qwen20) as its stream names a tool (_meta.toolName, " +
+			"testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
@@ -998,7 +1085,7 @@ func (row memoryStore) formatOf(rel string) string {
 // inScope reports whether a stored file under Root lies in one of row's
 // scopes, carried or not.
 func (row memoryStore) inScope(rel string) bool {
-	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return within(rel, s.stored()) })
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.holds(rel) })
 }
 
 // scopeOf is the scope a stored file under Root lies in, and false for one
@@ -1008,7 +1095,7 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 		return memoryScope{}, false
 	}
 	for _, s := range row.Scopes {
-		if within(rel, s.stored()) {
+		if s.holds(rel) {
 			return s, true
 		}
 	}

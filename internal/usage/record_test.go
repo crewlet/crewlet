@@ -142,6 +142,41 @@ func TestAStatedIdentityIsHeldToItsSubject(t *testing.T) {
 	}
 }
 
+// A DECODED RECORD CARRIES ONLY WHAT ITS TYPE HAS NO FIELD FOR. A key decoded
+// into its field AND carried as a newer build's comes back out of an encode after
+// the field is cleared: the stale copy, under the record's own name.
+//
+// Mutation: name the known keys by hand and miss one, and this is red.
+func TestADecodedRecordCarriesOnlyWhatItHasNoFieldFor(t *testing.T) {
+	t.Parallel()
+	rec := seatRecord("node-a", "2026-09-23", "seat-1", "m")
+	rec.Ledger = []usage.LedgerRow{{Wake: "work_pickup", Disposition: "started", Outcome: "moved", Turns: 1}}
+	rec.LedgerElided, rec.LedgerUntallied = 3, 2
+	rec.Refusals = []usage.RefusalRow{{Tool: "merge_change", Class: "forbidden", Calls: 2}}
+	rec.RefusalsElided = 1
+	body, err := rec.Encode()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	got, err := usage.Decode(body)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Extra) != 0 {
+		t.Errorf("the record carries %v as a newer build's, want nothing: this build wrote them", got.Extra)
+	}
+
+	got.Ledger, got.LedgerElided, got.LedgerUntallied, got.Refusals, got.RefusalsElided = nil, 0, 0, nil, 0
+	if body, err = got.Encode(); err != nil {
+		t.Fatalf("encode the cleared record: %v", err)
+	}
+	for _, key := range []string{"ledger", "ledger_elided", "ledger_untallied", "refusals", "refusals_elided"} {
+		if strings.Contains(string(body), `"`+key+`"`) {
+			t.Errorf("the record cleared of its %s still states it: %s", key, body)
+		}
+	}
+}
+
 // A NEWER BUILD'S KIND IS DEFERRED, NOT A STOP.
 //
 // The envelope is the half every build must read, and the framework stops a

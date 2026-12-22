@@ -620,10 +620,11 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	p := PathsFor(box)
 	// The work directory is opened first, a run having perhaps locked it, ahead
 	// of every step that reads or writes in it (a mend's record, a held home
-	// file, a hold's pid); then a Stop hook and a turn's beat the run's script
-	// left running are ended, waiting for their last write ([holdStops]), so
-	// neither marks nor tries into this job's files.
-	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
+	// file, a hold's pid); then a Stop hook, a turn's beat and a holds'
+	// refresher the run's script left running are ended, waiting for their
+	// last write ([holdStops], [heldRefreshStop]), so none marks or tries into
+	// this job's files.
+	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p)+heldRefreshStop(p), sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
 	}
 	var left []sandbox.HomeLeft
@@ -695,7 +696,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
@@ -786,7 +787,7 @@ func shellQuoteAll(paths []string) string {
 // file and the done marker (non-empty, for the reason on [Paths.Done]). Its
 // stdin is closed, or is the brief's file, which ends: with no timer, a
 // headless agent blocked on input would hang forever.
-func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (sandbox.RunHandle, error) {
+func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (_ sandbox.RunHandle, err error) {
 	if c, ok := r.harness.(resumer); req.Resume != "" && (!ok || !c.Resumes()) {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: %s cannot continue an earlier "+
 			"session, and this run asks it to", r.harness.Name())
@@ -798,13 +799,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		return sandbox.RunHandle{}, fmt.Errorf("executor: the session this run continues, %q, is "+
 			"not a session id a harness names", req.Resume)
 	}
-	if err := r.refuseCarried(req); err != nil {
+	if err = r.refuseCarried(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	if err := r.refuseSearched(req); err != nil {
+	if err = r.refuseSearched(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	if err := r.refuseSkills(req); err != nil {
+	if err = r.refuseSkills(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	// A SECOND WIRING IS A CONTINUING RUN'S ALONE: a run that starts a session
@@ -917,6 +918,15 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	// A START THAT FAILS FROM HERE ON PUTS BACK what WriteConfig held of the
+	// box home and wrote there, WriteConfig's own failure included: a run that
+	// never started has no script to, and a shared hold it kept would keep the
+	// person's own from going back for every other run holding the file.
+	defer func() {
+		if err != nil {
+			err = r.putBackUnstarted(context.WithoutCancel(ctx), box, paths, err)
+		}
+	}()
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
 	if err != nil {
 		return sandbox.RunHandle{}, err
@@ -991,6 +1001,134 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
 	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
 		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten, HomeLeft: homeLeft}, nil
+}
+
+// putBackUnstarted puts back what the harness's run held of the box home and
+// wrote there ([Runner.putBackRun]) where the run failed to start from
+// [Harness.WriteConfig] on, answering err with what would not go back joined
+// to it. Only once its job is known not to run: a box's start can fail after
+// the job began (an exec cut off once the job was backgrounded, an unrecorded
+// group the box then kills), and a put-back under a running harness would give
+// the person's own back for the harness to write over. So it takes the job's
+// claim ([Paths.JobClaim]) first; where the job took it, the job is ended first
+// ([Runner.endBegun]): its caller abandons the box, killing it with no trap
+// run and no clear to follow.
+func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
+	_, mends := r.harness.(homeMender)
+	_, keeps := r.harness.(homeKeeper)
+	if !mends && !keeps {
+		return err
+	}
+	claim, claimErr := box.Exec(ctx, jobClaim(paths), sandbox.ExecOptions{})
+	if claimErr != nil {
+		return errors.Join(err, fmt.Errorf("executor: the box home's own files the run held were not put back, "+
+			"as whether its job began could not be read; the box's next clear puts them back: %w", claimErr))
+	}
+	if claim.ExitCode != 0 {
+		if endErr := r.endBegun(ctx, box, paths); endErr != nil {
+			return errors.Join(err, fmt.Errorf("executor: the job had begun as its start failed, and %w, so the "+
+				"box home's own files it held were not put back: the box's next clear puts them back, or, the box "+
+				"gone, the next hold of a shared file once the run's lapsed", endErr))
+		}
+	}
+	return errors.Join(err, r.putBackRun(ctx, box, paths))
+}
+
+// putBackRun takes what the harness's run wrote into the box home's own
+// settings out of them ([homeMender]) and puts back the files it held
+// ([homeKeeper]), as the clear does for every harness
+// ([Runner.ClearArtifacts]), one whatever came of the other. What a lost
+// record leaves of the run's is logged: the launch that failed has no
+// transcript to say it.
+func (r *Runner) putBackRun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
+	var mendErr, putErr error
+	if m, ok := r.harness.(homeMender); ok {
+		var left []sandbox.HomeLeft
+		if left, mendErr = m.mendHome(ctx, box, paths); mendErr != nil {
+			mendErr = fmt.Errorf("executor: taking the run's entries out of the box home: %w", mendErr)
+		}
+		for _, l := range left {
+			log.WarnContext(ctx, "executor_home_left", "harness", l.Harness, "what", l.What)
+		}
+	}
+	if k, ok := r.harness.(homeKeeper); ok {
+		var res sandbox.ExecResult
+		if res, putErr = sourced(ctx, box, paths, k.homeRestore(paths)); putErr == nil && res.ExitCode != 0 {
+			putErr = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		}
+		if putErr != nil {
+			putErr = fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr)
+		} else {
+			logHoldSaid(ctx, "harness", r.harness.Name(), res.Stderr)
+		}
+	}
+	return errors.Join(mendErr, putErr)
+}
+
+// endBegunPoll is how often [Runner.endBegun] reads a begun job's end: each
+// read is one exec in the box (tens of milliseconds in a container, a hundred
+// or more in a pod), at most fifty over the [sandbox.JobKillWait] it waits.
+const endBegunPoll = 200 * time.Millisecond
+
+// endBegun ends a job that began though its start failed, which answered no
+// handle, through its end protocol ([Runner.AskEnd]). It refuses the job
+// ([Paths.JobRefused]) and only then reads the script it published: with none,
+// a script that begins later finds itself refused before its harness, so there
+// is nothing to wait for. One published is asked to end by the box's last job
+// ([sandbox.Sandbox.EndJob]), and is ended once its wrapper marks its end
+// ([Paths.Done]: a [harnessOver] may be followed by the script's next harness)
+// within [sandbox.JobKillWait], its harness's stop and the kernel's. One no
+// process of the job any more (its box killed it) is ended.
+func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
+	var asked time.Time
+	tick := time.NewTicker(endBegunPoll)
+	defer tick.Stop()
+	for {
+		res, err := box.Exec(ctx, refuseJob(paths), sandbox.ExecOptions{})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		}
+		if err != nil {
+			return fmt.Errorf("it could not be refused, nor its end read: %w", err)
+		}
+		if strings.TrimSpace(res.Stdout) == "done" {
+			return nil
+		}
+		if asked.IsZero() {
+			if strings.TrimSpace(res.Stdout) == "" {
+				return nil
+			}
+			script, ok := parseJobScript(res.Stdout)
+			if !ok {
+				return fmt.Errorf("its script's record %q names no script to end", firstLine(res.Stdout, transcriptDetailLimit))
+			}
+			switch err := box.EndJob(ctx, "", script); {
+			case errors.Is(err, sandbox.ErrNotJobProcess):
+				return nil
+			case err != nil:
+				return fmt.Errorf("its script could not be asked to end: %w", err)
+			}
+			asked = time.Now()
+		}
+		if time.Since(asked) >= sandbox.JobKillWait {
+			return fmt.Errorf("it did not end within %s of being asked", sandbox.JobKillWait)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("its end was not waited for: %w", context.Cause(ctx))
+		case <-tick.C:
+		}
+	}
+}
+
+// refuseJob is the shell refusing the job ([Paths.JobRefused]), then printing
+// `done` where its wrapper marked its end ([isDone]), else the script it
+// published ([Paths.JobScript]), else what the marker holds, nothing for a job
+// that published neither.
+func refuseJob(paths Paths) string {
+	q := shellword.Quote
+	return ": > " + q(paths.JobRefused()) + " || exit 1; ebm=$(cat " + q(paths.Done()) + " 2> /dev/null); case $ebm in ''|" +
+		harnessOver + ") cat " + q(paths.JobScript()) + ` 2> /dev/null || printf %s "$ebm";; *) echo done;; esac`
 }
 
 // writeSearched writes each of searched into box, the i-th written at
@@ -1232,6 +1370,13 @@ func (r *Runner) ownSpend(base *piece, result sandbox.Result, streamed *runSpend
 	return less(result, parsed), nil
 }
 
+// jobClaim is the shell taking a launch's claim ([Paths.JobClaim]) by an
+// exclusive create, failing where another took it: the job's wrapper as it
+// begins, or a failed start's put-back ([Runner.putBackUnstarted]).
+func jobClaim(paths Paths) string {
+	return "( set -C; : > " + shellword.Quote(paths.JobClaim()) + " ) 2> /dev/null"
+}
+
 // wrapperScript is the shell line a job runs under: the harness with its stdout
 // and stderr redirected, then its result, its exit code and its done marker.
 //
@@ -1253,6 +1398,9 @@ func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks s
 		return "", err
 	}
 	var b strings.Builder
+	// THE JOB'S CLAIM FIRST, so a start whose failure put the run's home back
+	// first never runs its harness ([Runner.putBackUnstarted]).
+	b.WriteString(jobClaim(paths) + " || exit 1; ")
 	b.WriteString(switches)
 	// AFTER THE PROFILE, BEFORE THE HARNESS, for the reason the unset is: an
 	// entry exported around the shell would be replaced by a profile that
@@ -1631,8 +1779,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if out.Events {
 		result.LastRequest = r.lastRequest(ctx, request)
 		// And the window the run reported, here for the same reason: the
-		// collected record states it, and a continuation of the copy is judged
-		// under it where it is less than the window the engine pins.
+		// collected record states it, and nothing decides by it.
 		result.ReportedWindow = window
 		result.Limits = limits
 		result.SubagentGap = subagents

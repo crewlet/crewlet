@@ -12,7 +12,7 @@ import (
 // one release a session continues on ([copilotFloor]).
 func (Copilot) trimRelease() string { return copilotFloor() }
 
-// copilotTrimmedKinds are the events a 1.0.114 resume never reads before its
+// copilotTrimmedKinds are the events a 1.0.129 resume never reads before its
 // newest applied compaction: the turns its summary replaced, their tools and
 // usage, and the bookkeeping of the processes and compactions before it.
 // Every other event before it stays: the resume rebuilds the summary's request
@@ -27,7 +27,7 @@ var copilotTrimmedKinds = []string{"assistant.message", "assistant.turn_start", 
 // `session.compaction_complete` that applied (a cancelled or failed one never
 // counts), the second keeps every line from it on and every line before it
 // but those of [copilotTrimmedKinds]. It fails where there is no such
-// compaction or nothing to leave out. Each line is matched by how 1.0.114
+// compaction or nothing to leave out. Each line is matched by how 1.0.129
 // starts it, so no payload naming a kind matches. Built at first use: what a
 // package builds at init, every push's hook pays for (cmd/crewlet's bound).
 var copilotTrimAwk = sync.OnceValue(func() string {
@@ -43,7 +43,7 @@ b > 1 && FNR < b && (substr($0, 1, index($0, ",") - 1) in d) { cut++; next }
 END { exit !(b > 1 && cut > 0) }`
 })
 
-// trimRecord cuts a journal to what 1.0.114's resume loads ([copilotTrimAwk]):
+// trimRecord cuts a journal to what 1.0.129's resume loads ([copilotTrimAwk]):
 // a resume of the cut journal sent the request a resume of the whole one did,
 // byte for byte (measured; docs/concepts/code-sandbox.md). Only a journal that
 // opens with its `session.start` is cut: a rotated head opens with its link

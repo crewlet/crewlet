@@ -711,12 +711,12 @@ func (QwenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths
 	return reading
 }
 
-// sessionTraits is how a relaunch judges a Qwen Code session: in the box the
-// launch gets (its profile's first_request), since a box's settings can move
-// its point or its window ([qwenPoint]); its calls keyed by their place in the
-// round's log, which its reading reads by content, as Qwen Code hands the
-// bridge no call id ([QwenCode.readHoldings]); a brief at a byte a token,
-// above 0.28.4's quarter of a UTF-16 unit.
+// sessionTraits is how a relaunch judges a Qwen Code session: at the point the
+// launch's box says, whose settings can move it or its window ([qwenPoint]);
+// its calls keyed by their place in the round's log, which its reading reads
+// by content, as Qwen Code hands the bridge no call id
+// ([QwenCode.readHoldings]); a brief at a byte a token, above 0.28.4's quarter
+// of a UTF-16 unit.
 func (QwenCode) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByLogPlace, Charge: 1}
 }

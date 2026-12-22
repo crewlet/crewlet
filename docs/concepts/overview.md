@@ -259,8 +259,8 @@ internal/
 │                         #   released by the kernel however its holder
 │                         #   exits — what keeps a second process off the
 │                         #   store's file, the broker's stream directory, a
-│                         #   harness's shared login and a Gitlet node's
-│                         #   cache directory
+│                         #   harness's shared login, a native library being
+│                         #   prepared and a Gitlet node's cache directory
 ├── estate/               # The replicated estate ROUTED: one router on every
 │                         #   node, answering in-process where this node's
 │                         #   copy of the operation's domain serves and

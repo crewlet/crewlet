@@ -697,7 +697,7 @@ func (c *Coordinator) takeSave(ctx context.Context, job saveJob, point string, i
 		return end(saveFailed, why)
 	}
 	spooled.charge = in.charge
-	c.spooledWhole(take, by, row, spooled, taken, 0)
+	c.spooledWhole(take, by, row, spooled, taken)
 	if !c.joinKeeps() {
 		// A SAVE NEVER STANDS BY, so its spool is refused, never withdrawn.
 		c.finishCapture(take, time.Time{}, spooled.run, spooled.stamp, CaptureRefused, executorkeep.LossKeepFailed,

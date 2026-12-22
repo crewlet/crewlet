@@ -155,12 +155,12 @@ func gateStamp(c Candidate, name string, env statelog.Envelope, payload []byte) 
 	if !c.Domain.InstallsGate(env) {
 		return nil
 	}
-	want, err := c.Fields.Minimum(env.Op, payload)
+	want, err := c.Domain.RecordFields().Minimum(env.Op, payload)
 	if err != nil {
 		return fmt.Errorf("%s: read a %s gate record against its own field "+
 			"table: %w", name, env.Kind, err)
 	}
-	if ungated := c.Fields.Ungated(env.Op, payload); len(ungated) > 0 {
+	if ungated := c.Domain.RecordFields().Ungated(env.Op, payload); len(ungated) > 0 {
 		return fmt.Errorf("%s published a %s record that installs a gate and "+
 			"carries %s above its own changed apply — every older build halts "+
 			"at a gate it cannot read, so this one would take them out of "+

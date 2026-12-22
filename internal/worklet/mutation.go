@@ -140,10 +140,6 @@ const FlowPastVersion = 21
 // notice rows; every older record routes the lead as before.
 const OwnershipVersion = 22
 
-// VersionedFields is the table, for the conformance suite and for an operator
-// surface that names why a record was held back.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // minimumRecordVersion is the lowest version an encoded record may be stamped
 // at, under a field table.
 func minimumRecordVersion(fields statelog.RecordFields, op OpKind, encoded []byte) (int, error) {

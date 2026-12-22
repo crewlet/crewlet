@@ -220,7 +220,7 @@ func copilotNotesHeldWhole(ctx context.Context, events io.Reader, takes []Served
 				pending[inbox] = copilotPending{line: n, at: at}
 			}
 		case "session.usage_record":
-			// A FAILED MAIN REQUEST WRITES NONE (measured on 1.0.114: a
+			// A FAILED MAIN REQUEST WRITES NONE (measured on 1.0.129: a
 			// provider answering 500 past its five retries left a
 			// session.error and no usage record), so it settles nothing.
 			if ev.AgentID != "" || ev.Data.Usage.InteractionType != copilotMainRequest {
@@ -317,7 +317,7 @@ type copilotNoteLineWhole struct {
 		// trailing conversation messages (the turn's not-yet-answered input)
 		// kept verbatim after the summary instead of being compacted.
 		// Omitted when every message at compaction start is summarized."
-		// (schemas/session-events.schema.json, 1.0.114's bundle.)
+		// (schemas/session-events.schema.json, 1.0.129's bundle.)
 		RetainedInputMessages json.RawMessage `json:"retainedInputMessages"`
 		Usage                 struct {
 			InteractionType string          `json:"interactionType"`
@@ -362,7 +362,8 @@ type copilotWindowWhole struct {
 func copilotMessageWhole(ev copilotNoteLineWhole) bool {
 	switch ev.Type {
 	case "hook.start", "assistant.turn_start", "assistant.turn_end", "tool.execution_start",
-		"session.start", "session.permissions_changed", "session.usage_record", "session.info":
+		"session.start", "session.permissions_changed", "session.permission_grants_recorded",
+		"session.tool_baseline", "session.usage_record", "session.info":
 		return false
 	case "hook.end":
 		return !ev.bareHook

@@ -33,22 +33,22 @@ var subagentRuns = []struct {
 	{ClaudeCode{}, "2.1.310", "kill", types.SubagentCut, true, "Claude Code was killed with one at work, its result a success"},
 	{ClaudeCode{}, "2.1.310", "stop", "", false, "the main agent stopped one itself"},
 	{ClaudeCode{}, "2.1.310", "shell", "", false, "one was heard, and the script ended a run only a shell held"},
-	{Copilot{}, "1.0.114", "shell", "", false, "one was heard, and the script ended a run only a shell held"},
-	{Copilot{}, "1.0.114", "failed", "", false, "the main agent was told of one that failed"},
-	{Copilot{}, "1.0.114", "bg", "", false, "a background one's answer reached the main agent"},
-	{Copilot{}, "1.0.114", "wf", "", false, "a workflow's did"},
-	{Copilot{}, "1.0.114", "wftwo", "", false, "a workflow's two agents' did, its entry turning workflows on"},
-	{Copilot{}, "1.0.114", "wfcut", types.SubagentCut, true, "the engine ended the run at its cap with a workflow's agents at work"},
-	{Copilot{}, "1.0.114", "foreground", "", false, "a foreground one answered in its call, and its own sub-agent to it"},
-	{Copilot{}, "1.0.114", "grand", "", false, "a background one was heard, whose own sub-agent answered it"},
-	{Copilot{}, "1.0.114", "mid", "", false, "the main agent was handed it as its turn began, its request yet to be made"},
-	{Copilot{}, "1.0.114", "busy", types.SubagentCut, false, "the main agent worked on and answered, and was never handed it"},
-	{Copilot{}, "1.0.114", "cut", types.SubagentCut, true, "the run was ended with one at work"},
-	{Copilot{}, "1.0.114", "timeout", types.SubagentCut, true, "Copilot's own wait ran out, its result a success"},
-	{Copilot{}, "1.0.114", "cap3", types.SubagentCut, false, "both ended, and the cap stopped the main agent first"},
-	{Copilot{}, "1.0.114", "again", "", false, "one was given more work, and that answer reached the main agent too"},
-	{Copilot{}, "1.0.114", "recovered", "", false, "the main agent was refused once, and went on when one ended"},
-	{Copilot{}, "1.0.114", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
+	{Copilot{}, "1.0.129", "shell", "", false, "one was heard, and the script ended a run only a shell held"},
+	{Copilot{}, "1.0.129", "failed", "", false, "the main agent was told of one that failed"},
+	{Copilot{}, "1.0.129", "bg", "", false, "a background one's answer reached the main agent"},
+	{Copilot{}, "1.0.129", "wf", "", false, "a workflow's did"},
+	{Copilot{}, "1.0.129", "wftwo", "", false, "a workflow's two agents' did, its entry turning workflows on"},
+	{Copilot{}, "1.0.129", "wfcut", types.SubagentCut, true, "the engine ended the run at its cap with a workflow's agents at work"},
+	{Copilot{}, "1.0.129", "foreground", "", false, "a foreground one answered in its call, and its own sub-agent to it"},
+	{Copilot{}, "1.0.129", "grand", "", false, "a background one was heard, whose own sub-agent answered it"},
+	{Copilot{}, "1.0.129", "mid", "", false, "the main agent was handed it as its turn began, its request yet to be made"},
+	{Copilot{}, "1.0.129", "busy", "", false, "the main agent was handed it between its own turns, worked on and answered"},
+	{Copilot{}, "1.0.129", "cut", types.SubagentCut, true, "the run was ended with one at work"},
+	{Copilot{}, "1.0.129", "timeout", types.SubagentCut, true, "Copilot's own wait ran out, its result a success"},
+	{Copilot{}, "1.0.129", "cap3", types.SubagentCut, false, "both ended, and the cap stopped the main agent first"},
+	{Copilot{}, "1.0.129", "again", "", false, "one was given more work, and that answer reached the main agent too"},
+	{Copilot{}, "1.0.129", "recovered", "", false, "the main agent was refused once, and went on when one ended"},
+	{Copilot{}, "1.0.129", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
 	{Kimi{}, "2.7.2", "two", "", false, "two foreground ones answered"},
 	{Kimi{}, "2.7.2", "bgtwo", "", false, "two background ones were read"},
 	{Kimi{}, "2.7.2", "read", "", false, "the main agent read the file its notice named"},
@@ -194,7 +194,7 @@ func TestASubAgentCutAtWorkShortensTheSpendOnlyAsItAsks(t *testing.T) {
 		release string
 		inTool  types.SpendGapWhy
 	}{
-		{ClaudeCode{}, "2.1.310", ""}, {Copilot{}, "1.0.114", ""}, {Grok{}, "2.0.15", ""}, {Hermes{}, "0.23.3", ""},
+		{ClaudeCode{}, "2.1.310", ""}, {Copilot{}, "1.0.129", ""}, {Grok{}, "2.0.15", ""}, {Hermes{}, "0.23.3", ""},
 		{Kimi{}, "2.7.2", ""}, {OpenCode{}, "2.3.2", types.SpendWhySubagentCut}, {QwenCode{}, "0.28.4", ""},
 	} {
 		runs := map[string]types.SpendGapWhy{"intool": run.inTool, "asking": types.SpendWhySubagentCut}
@@ -320,7 +320,7 @@ func TestAnOpenCodeSubAgentGivenMoreWorkIsJudgedByItsSession(t *testing.T) {
 // from the message.
 func TestACopilotSubAgentGivenMoreWorkIsOwedAnAnswerAtOnce(t *testing.T) {
 	t.Parallel()
-	lines := subagentLines(t, Copilot{}, "1.0.114", "again")
+	lines := subagentLines(t, Copilot{}, "1.0.129", "again")
 	asked := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"toolName":"write_agent"`) })
 	given := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"content":"Message delivered to agent`) })
 	if asked < 0 || given < asked {

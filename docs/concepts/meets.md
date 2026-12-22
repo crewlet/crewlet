@@ -2,7 +2,7 @@
 
 A **meet** is how agents settle a question together live: one agent calls colleagues, each talks in its own session over the engine's messaging, and the meet ends with one outcome posted on the work instead of the whole exchange. Everything else between agents stays on the written surfaces, where people read it: a work item, a change, a page, chat.
 
-A written round between two agents ends the writer's turn, wakes the other, runs its turn and its review, and only then wakes the first again. In a meet a question and its answer cost no ended turn, no launch and no review in between, so the more rounds a question takes, the more a meet saves. An agent is told so, and to call a meet whenever it needs a colleague's answer to go on, a question it was asked in writing included where it must ask back to answer it.
+A written round between two agents ends the writer's turn, wakes the other, runs its turn and its review, and only then wakes the first again. In a meet a question and its answer cost no ended turn, no launch and no review in between, so the more rounds a question takes, the more a meet saves. An agent is told so, and weighs it before it writes to a colleague, asking or answering: where it needs their answer to go on, or settling the point may take more than one round trip, a meet is the faster way.
 
 ---
 
@@ -19,9 +19,9 @@ An agent's executor run calls a meet with `call_meet`: the colleagues (up to sev
 **If everyone needed can join, the meet has started when the call returns.** Nobody confirms or accepts. **If someone needed cannot, nothing starts and the engine keeps nothing**: no waiting meet, no queued message, no timer. The answer names every seat's answer and the caller's two ways on:
 
 - meet those who can, then post the outcome where the work lives for whoever missed it, with what is still needed from them;
-- write the question where it would be written without a meet (the work item, the change, the page, or chat where it belongs to none) and say it is open to a meet.
+- write the question where it would be written without a meet (the work item, the change, the page, or chat where it belongs to none).
 
-An agent that reads a question marked open to a meet calls the meet before it answers in writing, and answers in writing as far as it can where that cannot start either. The exchange ends live or in writing, whichever comes first, so an agent that stays busy for days blocks nobody.
+Whoever reads the question weighs, as before any answer it writes to a colleague, whether settling it may take more than one round trip, and calls the meet where it may; nothing in the question's words decides that for it. The exchange ends live or in writing, whichever comes first, so an agent that stays busy for days blocks nobody.
 
 **A seat's own runs are called too**, in `runs`, by the turn id [`list_runs`](code-sandbox.md#a-seats-runs-see-each-other) shows (`wait_for_run`'s `turn_id`): two runs of one seat on overlapping work settle it live as colleagues do. A run joins in the run it is, at once, with no holder asked, nothing claimed and nothing started; a run that cannot take a note now (between steps on its own calls, or parked) is answered `busy_on_work`. A turn id that names no run, another seat's run or an ended one refuses the whole call, as does the calling run itself. A run is a member by its **key**, `<seat>/<turn id>`, beside its seat's own place, the seat's handle: each is addressed, waits and leaves by its key, and a message to one reaches that run alone. The seat answers the outcome, never one of its runs.
 

@@ -155,6 +155,10 @@ type native struct {
 	// ([Engine.codeReading]).
 	gitCache *cache.Cache
 
+	// gitletMemory is how this node divided its memory for Gitlet, which each
+	// alarm evaluation reads beside gitCache. Zero where gitCache is nil.
+	gitletMemory gitletMemory
+
 	// compactor merges the packs of the repositories this node maintains and
 	// publishes their layers (internal/gitlet/compact), built with gitletHost,
 	// started by [Engine.startNativeDuties], stopped in Gitlet's one bounded
@@ -425,7 +429,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 			n.mergePreviews = parts.previews
 			n.compactor, n.home, n.mirrors, n.checkRunner = parts.compactor, parts.home, parts.mirrors, parts.checks
 			n.withdrawCodeStatus, n.withdrawCodeSearch = parts.withdrawStatus, parts.withdrawSearch
-			git = &parts.memory
+			git, n.gitletMemory = &parts.memory, parts.memory
 		}
 	}
 	// THE RUNTIME'S MEMORY LIMIT, by what git holds where it serves Gitlet.

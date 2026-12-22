@@ -5,25 +5,25 @@ import (
 	"time"
 )
 
-// copilotRateLimited is the session.error Copilot 1.0.114 ended a run on after a
+// copilotRateLimited is the session.error Copilot 1.0.129 ended a run on after a
 // 429, as the in-box runner collects it off the run's stream
-// (internal/sandbox/executor's testdata/copilot/1.0.114/ratelimit.stream.jsonl):
+// (internal/sandbox/executor's testdata/copilot/1.0.129/ratelimit.stream.jsonl):
 // measured against a stand-in model (BYOK), not GitHub's service.
-const copilotRateLimited = `{"type":"session.error","data":{"errorType":"rate_limit","message":"Failed to get ` +
-	`response from the AI model; retried 5 times (total retry wait time: 5.48 seconds) Last error: 429 Rate ` +
-	`limit reached for requests","statusCode":429,"providerErrorType":"rate_limit_exceeded",` +
-	`"providerErrorCode":"rate_limit_exceeded","originatingMessageId":"6383cfe9-d589-4df8-aaf6-924a22bb23f5"},` +
-	`"id":"aba5a236-e07b-48c7-8c22-74938d81c7f4","timestamp":"2026-11-21T20:40:54.289Z",` +
-	`"parentId":"2493fbe5-0d70-477b-9356-11a3235aeb58"}`
+const copilotRateLimited = `{"type":"session.error","data":{"originatingMessageId":` +
+	`"c09a300e-7a83-470a-aa2c-e3a3338f109d","errorType":"rate_limit","providerErrorCode":"rate_limit_exceeded",` +
+	`"providerErrorType":"rate_limit_exceeded","message":"Failed to get response from the AI model; retried 5 ` +
+	`times (total retry wait time: 55.89 seconds) Last error: 429 Rate limit reached for requests",` +
+	`"statusCode":429,"turnId":"0"},"id":"9b8dcb0d-8672-4194-a457-c5eeeb57e934",` +
+	`"timestamp":"2026-12-19T22:23:02.829Z","parentId":"dcb7b6c8-ec2e-41c6-b6ff-b84e427a61f8"}`
 
 // copilotPastContext is the session.error of a provider's 400 "prompt is too
 // long" (refused-note.stream.jsonl there): a failure, and no limit.
-const copilotPastContext = `{"type":"session.error","data":{"errorType":"context_limit","message":"Failed to ` +
-	`get response from the AI model; retried 5 times (total retry wait time: 5.00 seconds) Last error: 400 ` +
-	`prompt is too long","statusCode":400,"providerErrorType":"invalid_request_error",` +
-	`"providerErrorCode":"context_length_exceeded","originatingMessageId":"ef710bdb-c166-45c3-b33e-ff9708a88fa0"},` +
-	`"id":"acfbbf55-ecc2-4cd9-aea8-e3d5560bb163","timestamp":"2026-11-21T20:46:03.668Z",` +
-	`"parentId":"51af637d-5f01-4a88-9777-c94bc7bc2d29"}`
+const copilotPastContext = `{"type":"session.error","data":{"originatingMessageId":` +
+	`"f6b7c38f-2a33-49dc-9e55-917c7bae29df","errorType":"context_limit","providerErrorCode":` +
+	`"context_length_exceeded","providerErrorType":"invalid_request_error","message":"Failed to get response ` +
+	`from the AI model; retried 5 times (total retry wait time: 5.00 seconds) Last error: 400 prompt is too ` +
+	`long","statusCode":400,"turnId":"1"},"id":"c9678f67-9b58-4c96-9462-cb197d1d748e",` +
+	`"timestamp":"2026-12-19T22:21:29.639Z","parentId":"a0559760-2691-4aba-b4f9-9f1f51a17f92"}`
 
 // A COPILOT EXECUTOR RUN THAT MET A RATE LIMIT SITS ITS ENTRY OUT, read off the
 // harness's own session.error by its errorType, which no sentinel matched

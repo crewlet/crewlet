@@ -159,7 +159,7 @@ func TestSingleReleaseArchivesAreMeteredAsNoFigure(t *testing.T) {
 func TestAReleaseNamesItsThreeNumbersAndNoMore(t *testing.T) {
 	t.Parallel()
 	for printed, want := range map[string]bool{
-		"1.4.25": true, "v2.3.2": true, "2.1.310 (Claude Code)": true, "GitHub Copilot CLI 1.0.114.": true,
+		"1.4.25": true, "v2.3.2": true, "2.1.310 (Claude Code)": true, "GitHub Copilot CLI 1.0.129.": true,
 		"Muse Code 1.4.25 (1.4.25-R9361.1)": true, "1.4.25.1": false, "1.4.25-rc.1": false, "1.4.25+b": false,
 		"1.4.x": false, "1.4": false, "": false,
 	} {

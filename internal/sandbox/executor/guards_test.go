@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -430,11 +431,12 @@ func longWorkspace(t *testing.T, box sandbox.Sandbox) {
 // all, a parent's or the system's included, is refused before Codex starts,
 // naming the file, the key and the entry. Another server's entry, an untrusted
 // project's file and the run's own start it; an answer without layers refuses
-// it. The guard asks for the start directory's layers under a home of its own.
+// it. The guard asks for the start directory's layers under a home of its own,
+// with the run's flags and environment.
 //
 // Mutations, each red: skip the guard; read an untrusted layer as loaded; let
 // a system layer pass; pass an empty entry; ask without the start directory
-// or its layers; pass a missing answer.
+// or its layers; pass a missing answer; ask outside the run's environment.
 func TestARepositorysConfigurationMayNotChangeCodexsBridge(t *testing.T) {
 	t.Parallel()
 	answer := func(layers ...string) string {
@@ -493,7 +495,8 @@ func TestARepositorysConfigurationMayNotChangeCodexsBridge(t *testing.T) {
 			plant(t, box, map[string]string{".codex/config.toml": home, "workspace/.codex/config.toml": "[mcp_servers.crewlet]\n"})
 			at := strings.NewReplacer("WORK", work, "PARENT", filepath.Dir(work))
 			plantFile(t, filepath.Join(record, "config-read"), at.Replace(tc.answer))
-			req := sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge}
+			req := sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
+				Env: map[string]string{"CREWLET_GUARD_RUN_ENV": "the-runs-own"}}
 			p := executor.PathsFor(box)
 			if len(tc.fails) == 0 {
 				if _, res := runToEnd(t, runner, box, req); !res.Success {
@@ -538,6 +541,9 @@ func TestARepositorysConfigurationMayNotChangeCodexsBridge(t *testing.T) {
 			}
 			if argv := strings.Join(recorded(t, record, "guard-argv"), "\n"); !strings.Contains(argv, "mcp_servers.crewlet.enabled=true") {
 				t.Errorf("the guard's Codex ran without the run's own flags:\n%s", argv)
+			}
+			if env := recorded(t, record, "guard-env"); !slices.Contains(env, "CREWLET_GUARD_RUN_ENV=the-runs-own") {
+				t.Errorf("the guard's Codex ran outside the run's environment:\n%s", strings.Join(env, "\n"))
 			}
 		})
 	}

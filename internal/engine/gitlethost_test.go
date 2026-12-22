@@ -631,7 +631,8 @@ func TestTheGitHalfIsServedOnceAnApplyBuildsGitlet(t *testing.T) {
 // background work no budget: a node short of its floor at boot is refused.
 //
 // Mutation: drop r.code from the reading's assembly (retentionreport.go), or
-// fill nothing from the cache in codeReading, and the alarm never fires.
+// fill nothing from the cache in codeReading, and the alarm never fires; leave
+// NodeMemory out of codeReading, and its remedy names no memory of the node's.
 func TestTheGitCachesMaintenanceAlarmFiresOnItsNode(t *testing.T) {
 	t.Parallel()
 	gittest.RequireNode(t)
@@ -690,11 +691,17 @@ func TestTheGitCachesMaintenanceAlarmFiresOnItsNode(t *testing.T) {
 	if !ok {
 		t.Fatal("a node evaluating alarms has no retention report")
 	}
-	var detail string
+	var detail, remedy string
 	for _, a := range report.Alarms {
 		if a.Kind == statelog.KindCodeMaintenanceRefused {
-			detail = a.Detail
+			detail, remedy = a.Detail, a.Remedy
 		}
+	}
+	// THE NODE'S OWN DIVISION, as it made it at boot: the lowered memory is the
+	// budget's, in the detail.
+	if want := fmt.Sprintf("When it started, this node had %.1f GiB of memory and set aside ",
+		float64(brokertest.GitletMemory)/(1<<30)); !strings.Contains(remedy, want) {
+		t.Errorf("the report's %s does not say %q: %s", statelog.KindCodeMaintenanceRefused, want, remedy)
 	}
 	if !strings.HasPrefix(detail, "1 repository(ies)") {
 		t.Errorf("the report's %s says %q, want the one repository the node holds", statelog.KindCodeMaintenanceRefused,

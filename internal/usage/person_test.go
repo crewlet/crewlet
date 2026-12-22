@@ -78,7 +78,7 @@ func TestAPersonsRecordIsTheBaseFormat(t *testing.T) {
 	if v := stamped(seatRecord("node-a", "2026-09-23", "seat-1", "m")); v != 1 {
 		t.Errorf("a seat's record is stamped %d, want the base format's 1", v)
 	}
-	if err := usage.VersionedFields().Check(usage.RecordVersion); err != nil {
+	if err := (usage.Domain{}).RecordFields().Check(usage.RecordVersion); err != nil {
 		t.Errorf("the versioned fields disagree with the build's version: %v", err)
 	}
 	for _, bad := range []usage.Subject{

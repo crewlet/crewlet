@@ -223,6 +223,21 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutCaptureStamp(ctx, past)
 		}})
 
+	reads := coord.RecordReads{Log: plain(coord.MaxDomainNameBytes), NodeID: plain(coord.MaxNodeIDBytes),
+		At: widestAt}
+	for i := range coord.MaxReadFields {
+		reads.Fields = append(reads.Fields, numbered(i, coord.MaxReadFieldBytes))
+	}
+	slices.Sort(reads.Fields)
+	add(PositionsWidest{Class: coord.RecordReadsClass, Key: coord.RecordReadsKey(reads.Log, reads.NodeID),
+		Bound: coord.SmallValueBytes, Record: reads,
+		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutRecordReads(ctx, reads) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := reads
+			past.Fields = append(slices.Clone(reads.Fields), "~")
+			return f.PutRecordReads(ctx, past)
+		}})
+
 	clock := coord.NodeClock{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt, AckWithin: math.MaxInt64}
 	add(PositionsWidest{Class: coord.ClockClass, Key: coord.ClockKey(clock.NodeID),
 		Bound: coord.SmallValueBytes, Record: clock,

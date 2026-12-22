@@ -130,3 +130,37 @@ func TestKillJobEndsTheJobPausedOrNotAndKeepsTheBox(t *testing.T) {
 		})
 	}
 }
+
+// A KUBERNETES BOX ENDS ITS JOB NAMED BY NO HANDLE: a start that failed once
+// its job began answered none, so its end request names only the script, a
+// pid in the pod, which hears it.
+//
+// Mutation: refuse a request naming no handle, and the script never hears.
+func TestAKubernetesBoxEndsItsJobNamedByNoHandle(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	ctx := t.Context()
+	box := f.kubeBox(t, sandbox.Spec{})
+	home := sandbox.ExecOptions{Cwd: box.Home()}
+	job, err := box.StartBackground(ctx, "trap 'echo heard > heard; exit 0' USR1; echo $$ > script.pid; "+
+		"sleep 3600 & wait", home)
+	if err != nil {
+		t.Fatalf("StartBackground: %v", err)
+	}
+	var script int
+	kubePoll(t, func() bool {
+		got, err := box.ReadFile(ctx, box.Home()+"/script.pid")
+		script, _ = strconv.Atoi(strings.TrimSpace(string(got)))
+		return err == nil && script > 1
+	}, "the job never recorded its script")
+	if err := box.EndJob(ctx, "", script); err != nil {
+		t.Fatalf("EndJob naming no handle: %v", err)
+	}
+	kubePoll(t, func() bool {
+		got, err := box.ReadFile(ctx, box.Home()+"/heard")
+		return err == nil && string(got) == "heard\n"
+	}, "the job's script never heard its end request")
+	if err := box.KillJob(ctx, job); err != nil {
+		t.Fatalf("KillJob: %v", err)
+	}
+}

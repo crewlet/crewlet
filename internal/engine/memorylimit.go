@@ -6,12 +6,14 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/testbinary"
 )
 
@@ -36,6 +38,14 @@ type gitletMemory struct {
 	lines     nodebudget.Lines
 	needed    int64
 	held      int
+}
+
+// figures is the division as an alarm gives it ([statelog.NodeMemory]).
+func (m gitletMemory) figures() statelog.NodeMemory {
+	return statelog.NodeMemory{Memory: m.memory.Bytes, Runtime: m.lines.Runtime, Answers: m.lines.Answers,
+		PageCache: m.lines.PageCache, ReadLane: m.lines.ReadLane, Boxes: m.lines.Boxes, Rebuild: m.lines.Rebuild,
+		Transfers: m.transfers, PerTransfer: gitproc.TransferMemory, Floor: cache.MaintenanceFloor(),
+		Needed: m.needed}
 }
 
 // budgetNode is what this node's memory lines are computed from: the

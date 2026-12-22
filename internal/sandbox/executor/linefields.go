@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"errors"
+	"io"
 	"strconv"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
@@ -74,6 +76,30 @@ func (w *lineWalk) intField(k jsonscan.Kind) (int64, bool, error) {
 	return 0, false, w.skip(k)
 }
 
+// textLength is the length of the string the value k begins, in bytes of its
+// own words, 0 for null, and whether a string field takes the value, passing
+// over one it does not.
+func (w *lineWalk) textLength(k jsonscan.Kind) (int64, bool, error) {
+	switch k {
+	case jsonscan.Null:
+		return 0, true, nil
+	case jsonscan.String:
+	default:
+		return 0, false, w.skip(k)
+	}
+	var length int64
+	for {
+		n, err := w.scan.Read(w.piece)
+		length += int64(n)
+		switch {
+		case errors.Is(err, io.EOF):
+			return length, true, nil
+		case err != nil:
+			return 0, false, err
+		}
+	}
+}
+
 // typedField reports whether a field of kind takes the value k begins,
 // passing it over.
 func (w *lineWalk) typedField(k jsonscan.Kind, kind fieldKind) (bool, error) {
@@ -122,6 +148,17 @@ func (w *lineWalk) objectField(k jsonscan.Kind, each func(name string, k jsonsca
 		return true, w.members(each)
 	}
 	return false, w.skip(k)
+}
+
+// sizedObjectField is [lineWalk.objectField], with the object's size as
+// written, 0 for any other value.
+func (w *lineWalk) sizedObjectField(k jsonscan.Kind, each func(name string, k jsonscan.Kind) error) (int64, bool, error) {
+	start := w.scan.Offset()
+	ok, err := w.objectField(k, each)
+	if err != nil || k != jsonscan.ObjectStart {
+		return 0, ok, err
+	}
+	return w.scan.Offset() + 1 - start, ok, nil
 }
 
 // listField reports whether a slice field takes the value k begins, a list

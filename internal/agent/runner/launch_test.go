@@ -90,7 +90,7 @@ type telling struct {
 // [boxPoint]: the summarized one where s carries it and the point does not
 // prove the held one whole, as the sandbox's launch judges the two in its box.
 func keptHanded(s *runner.SessionContinuation) telling {
-	if x := s.Summarized; x != nil && !boxPoint.SendsWhole(s.Count, s.CountProvider, s.CountProvider, s.Replaced) {
+	if x := s.Summarized; x != nil && !boxPoint.SendsWhole(s.Count, s.CountAnchor, s.Replaced) {
 		return telling{brief: x.Brief, replaced: x.Replaced, told: x.Told, summarized: true}
 	}
 	return telling{brief: s.Brief, replaced: s.Replaced, told: s.Told}
@@ -98,7 +98,7 @@ func keptHanded(s *runner.SessionContinuation) telling {
 
 // inPlaceHanded is [keptHanded] of the copy c continues in its job's own box.
 func inPlaceHanded(c *runner.Continuation) telling {
-	if c.Summarized != "" && !boxPoint.SendsWhole(c.Count, c.CountProvider, c.CountProvider, c.Brief) {
+	if c.Summarized != "" && !boxPoint.SendsWhole(c.Count, c.CountAnchor, c.Brief) {
 		return telling{brief: c.Summarized, told: c.SummarizedTold, summarized: true}
 	}
 	return telling{brief: c.Brief, told: c.Told}

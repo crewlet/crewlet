@@ -32,7 +32,7 @@ var claudeCheckouts = checkoutSpec{Instructions: []checkoutSlot{{Names: []string
 // `.claude/skills`, each copied as `<repository>:<skill>`, which 2.1.310 lists
 // and loads under that name (measured).
 func (ClaudeCode) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.ClaudeRepo(), helper: paths.ClaudeNoteHelper(), launch: paths.ClaudeCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.ClaudeRepo(), helper: paths.ClaudeNoteHelper(), launch: paths.ClaudeCheckoutLaunch(),
 		agents: []string{paths.ClaudeConfigDir() + "/CLAUDE.md"}, held: paths.ClaudeHomeInstructions(),
 		sections: paths.ClaudeRepoInstructions(), skills: paths.ClaudeConfigDir() + "/skills",
 		copied: paths.ClaudeRepoSkills()}
