@@ -140,7 +140,9 @@ type HarnessPendingHead struct {
 	// body this build cannot read is still settled on that run.
 	Turn   string `json:"turn"`
 	Launch string `json:"launch"`
-	// Changes is how many files the capture changes, databases included.
+	// Changes is how many files the capture changes, databases included: none
+	// where a run's last take found nothing changed and waits its turn to
+	// clear what an earlier take of the run left on its row.
 	Changes int `json:"changes"`
 	// Bytes is the body's size, which the store states as it writes it.
 	Bytes int `json:"bytes"`
@@ -287,7 +289,7 @@ func EncodeHarnessPending(p HarnessPending) (string, error) {
 	case len(head.Databases) > MaxHarnessPendingDatabases:
 		return "", fmt.Errorf("coord: a waiting capture changes %d databases, past the %d one names",
 			len(head.Databases), MaxHarnessPendingDatabases)
-	case head.Changes < 1 || head.Changes < len(head.Databases):
+	case head.Changes < 0 || head.Changes < len(head.Databases):
 		return "", fmt.Errorf("coord: a waiting capture of %d changes names %d databases", head.Changes,
 			len(head.Databases))
 	}

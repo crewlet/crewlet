@@ -167,6 +167,38 @@ var harnessPendingCases = []fleetCase{{
 		}
 	},
 }, {
+	// A CAPTURE OF NO CHANGE WAITS LIKE ANY OTHER: a run's last take that found
+	// nothing changed still goes behind what waits, to clear what an earlier
+	// take left on the run's row. It lists in its turn, reads back, is written
+	// again and goes.
+	//
+	// Mutation: refuse a head of no change where it is written or read, and
+	// this is red.
+	name: "a capture of no change is filed, listed in its turn and removed",
+	fn: func(h *fleetHarness) {
+		h.filed(pendingCapture("ada", "codex", 1))
+		none := pendingCapture("ada", "codex", 2)
+		none.Changes, none.Databases = 0, nil
+		h.filed(none)
+		h.filed(pendingCapture("ada", "codex", 3))
+		listing, err := h.f.ListHarnessPending(h.ctx, "ada")
+		want := "ada/codex/op-1 ada/codex/op-2 ada/codex/op-3"
+		if got := pendingOps(listing.Heads); err != nil || got != want || len(listing.Unread) != 0 {
+			h.t.Fatalf("the seat's list as %q with %d unread (%v), want %q", got, len(listing.Unread), err, want)
+		}
+		got := h.waiting(none.ID)
+		if !samePending(got, none) || got.Objects == nil || len(got.Objects) != 0 {
+			h.t.Errorf("the capture reads back as %+v, want %+v naming no object", got, none)
+		}
+		head, held, err := h.f.UpdateHarnessPending(h.ctx, got)
+		if err != nil || !held || head.Changes != 0 {
+			h.t.Fatalf("written again = (%+v, %v, %v), want it held and of no change", head, held, err)
+		}
+		if removed, err := h.f.PurgeHarnessPending(h.ctx, none.ID, head.Version); err != nil || !removed {
+			h.t.Errorf("purge = (%v, %v), want it removed", removed, err)
+		}
+	},
+}, {
 	// OLDEST FIRST, BY SEAT: a drain applies a seat's captures in the order
 	// they were taken, so a later turn's change lands over the earlier one's.
 	// One seat's listing holds no other's, a handle that begins with its own
