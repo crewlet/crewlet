@@ -280,7 +280,7 @@ func TestARunsOwnHermesHomeKeepsACopyOfTheLinkedConfiguration(t *testing.T) {
 			if err := os.Remove(theirs); err != nil {
 				t.Fatal(err)
 			}
-			link(t, person+"/gone/config.yaml", theirs)
+			link(t, person+"/gone.yaml", theirs)
 			settles("once the linked home's is gone", "config , of , begun no")
 		})
 	}
@@ -298,13 +298,14 @@ func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.
 	for _, sh := range boxShellsAndTools(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			t.Parallel()
-			for _, step := range []string{`cat "$hho" > "$hhs.next"`, `"$hhc" "$hhs" &&`, `cat "$hhs.next" > "$hhc.next"`,
+			for _, step := range []string{`cat "$hho" > "$hhs.next"`, `"$hhc" "$hhs" %WORD% &&`, `cat "$hhs.next" > "$hhc.next"`,
 				`mv -f "$hhc.next" "$hhc"`, `mv -f "$hhs.next" "$hhs"`, "gone"} {
 				gone := step == "gone"
 				if gone {
 					step = `mv -f "$hhc.next" "$hhc"`
 				}
 				paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "old"})
+				step = strings.Replace(step, "%WORD%", shellword.Quote(paths.HermesLastWord()), 1)
 				settled(t, sh.argv, paths)
 				putAt(t, paths.HermesRunHome()+"/config.yaml", "old, enabled")
 				putAt(t, person+"/config.yaml", "new")
@@ -330,6 +331,55 @@ func TestALaunchKilledWhileItCopiesTheHermesConfigurationIsMadeUpFor(t *testing.
 				settled(t, sh.argv, paths)
 				if got := ownConfig(paths); got != want {
 					t.Errorf("the launch after one killed at %s, the linked file gone %v, leaves %q, want %q", step, gone, got, want)
+				}
+			}
+		})
+	}
+}
+
+// WHAT THE BOX KEPT OF A config.yaml'S WORDS GOES WITH THAT FILE, once the linked
+// home's changes or goes and once the Hermes home moves out of the box or into it,
+// and stays from launch to launch before: kept past its file, it would state
+// toolsets off that no file of the box's says.
+//
+// Mutations, each red: drop its removal from the new copy; from the copy whose
+// file is gone; from the home made for the run; from the one that goes.
+func TestWhatIsKeptOfAHermesConfigurationGoesWithIt(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for name, tc := range map[string]struct {
+				files map[string]string // of the linked home
+				inBox bool              // whether the home starts in the box
+				then  func(home, person string) error
+			}{
+				"the linked file changes": {files: map[string]string{"config.yaml": "a: 1\n"},
+					then: func(_, person string) error { return os.WriteFile(person+"/config.yaml", []byte("a: 2\n"), 0o600) }},
+				"the linked file goes": {files: map[string]string{"config.yaml": "a: 1\n"},
+					then: func(_, person string) error { return os.Remove(person + "/config.yaml") }},
+				"the home moves into the box": {then: func(home, _ string) error { return os.Remove(home) }},
+				"the home moves out of the box": {inBox: true,
+					then: func(home, person string) error { return errors.Join(os.RemoveAll(home), os.Symlink(person, home)) }},
+			} {
+				paths, person := linkedHermesHome(t, tc.files)
+				if tc.inBox {
+					if err := os.Remove(paths.HermesHome()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				settled(t, sh.argv, paths)
+				putAt(t, paths.HermesLastWord(), "kept")
+				settled(t, sh.argv, paths)
+				if got := readAt(paths.HermesLastWord()); got != "kept" {
+					t.Errorf("%s: before it does, a launch leaves %q of what was kept, want it as it was", name, got)
+				}
+				if err := tc.then(paths.HermesHome(), person); err != nil {
+					t.Fatal(err)
+				}
+				settled(t, sh.argv, paths)
+				if _, err := os.Lstat(paths.HermesLastWord()); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s: what was kept of the file that went still reads %q (%v)", name, readAt(paths.HermesLastWord()), err)
 				}
 			}
 		})
@@ -972,6 +1022,51 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 				t.Errorf("a home linked out of the box %v, %s: hermes ran in %q, want %s: %s", linked, command.name, homes, want, out)
 			}
 			putAt(t, paths.HermesStateDB(), "a store")
+		}
+	}
+}
+
+// A READ OF THE RELEASE REFUSES A HERMES HOME THE BOX CANNOT FOLLOW AS A RUN DOES,
+// naming the link before any `hermes` starts, which would write where the link
+// happens to lead.
+//
+// Mutation: read the release without settling the home its runs have.
+func TestAReadOfTheReleaseRefusesAHermesHomeTheBoxCannotFollow(t *testing.T) {
+	t.Parallel()
+	for name, plant := range map[string]func(paths Paths) string{
+		"the home, a link to itself": func(paths Paths) string {
+			link(t, paths.HermesHome(), paths.HermesHome())
+			return paths.HermesHome()
+		},
+		"its .env, on a disk not mounted": func(paths Paths) string {
+			putAt(t, paths.HermesHome()+"/config.yaml", "")
+			link(t, t.TempDir()+"/person/.env", paths.HermesHome()+"/.env")
+			return paths.HermesHome() + "/.env"
+		},
+	} {
+		sh, paths := boxShellsHere(t)[0], Paths{Home: t.TempDir()}
+		box, bin, log := &askedBox{home: paths.Home}, paths.BinDir(), filepath.Join(t.TempDir(), "log")
+		if _, _, err := releaseIn(t.Context(), box, Hermes{}, Hermes{}); err == nil || box.asked == "" {
+			t.Fatalf("the box was asked %q (%v)", box.asked, err)
+		}
+		if err := os.MkdirAll(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeHostProgram(t, bin+"/hermes", []byte("#!/bin/sh\necho ran >> "+shellword.Quote(log)+"\nexit 1\n"), 0o700)
+		at := plant(paths)
+		for asker, script := range map[string]string{
+			"the release": box.asked,
+			"a run":       hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes()),
+		} {
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the script under test
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
+			said, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(said), at+" is a link this box cannot follow, so the run does not start") {
+				t.Errorf("%s, %s: answered %v, saying %s; want it refused naming %s", name, asker, err, said, at)
+			}
+			if ran := readAt(log); ran != "" {
+				t.Errorf("%s, %s: hermes ran before the refusal: %s", name, asker, said)
+			}
 		}
 	}
 }
