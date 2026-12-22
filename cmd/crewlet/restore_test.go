@@ -19,22 +19,14 @@ import (
 )
 
 // takeTestBackup boots a node, takes a backup of it into a new directory under
-// root through the engine's own wiring, stops the node, and answers the
-// directory, its manifest and the node's Tier A.
+// root, stops the node, and answers the directory, its manifest and the node's
+// Tier A.
 func takeTestBackup(t *testing.T, root string) (string, backup.Manifest, *config.Bootstrap) {
 	t.Helper()
 	boot := bootstrapFor(t, 0)
 	e := testEngineWith(t, engine.Options{Bootstrap: boot})
-	opts, err := e.BackupOptions()
-	if err != nil {
-		t.Fatalf("e.BackupOptions: %v", err)
-	}
-	svc, err := backup.New(opts)
-	if err != nil {
-		t.Fatalf("backup.New: %v", err)
-	}
 	dir := filepath.Join(root, "nightly")
-	m, err := svc.Take(t.Context(), dir)
+	m, err := e.Backups().Take(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("take a backup: %v", err)
 	}

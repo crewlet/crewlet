@@ -975,7 +975,7 @@ It is logged once per change of reason, not per retry: its appearing means the a
 
 It concerns the artefact the node **holds**, not what this process has taken, so a restart is silent: a node that snapshotted yesterday and restarted skips for `recent`, still holds a copy a peer can adopt, and has nothing to report.
 
-A **single node** is not a warning. It skips for `sole_node` and says so once, at info, as **`statelog_snapshot_sole_node`**. Nothing is wrong: a solo deployment's recovery artefact is [`crewlet backup`](backup.md), and the skip ends when a second node joins.
+A **single node** is not a warning. It skips for `sole_node` and says so once, at info, as **`statelog_snapshot_sole_node`**. Nothing is wrong: a solo deployment's recovery artefact is its [backup](backup.md), and the skip ends when a second node joins.
 
 ## See also
 

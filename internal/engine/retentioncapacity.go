@@ -213,13 +213,13 @@ func holdingCopy(copies []store.Copy, now time.Time) (string, time.Duration) {
 
 // measureVolume is the volume dir is on — the filesystem's own device number,
 // so two paths on one volume are one volume — and what an unprivileged process
-// may still write there ([volumeFree]).
+// may still write there ([store.VolumeFree]).
 func measureVolume(dir string) (string, int64, error) {
 	var st unix.Stat_t
 	if err := unix.Stat(dir, &st); err != nil {
 		return "", 0, fmt.Errorf("engine: identify the volume holding %s: %w", dir, err)
 	}
-	free, err := volumeFree(dir)
+	free, err := store.VolumeFree(dir)
 	if err != nil {
 		return "", 0, err
 	}

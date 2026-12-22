@@ -30,7 +30,7 @@ func TestANodesBackendsCarryItsLinksMeter(t *testing.T) {
 	t.Parallel()
 	open := func(b *bootstrapOf) *Backends {
 		t.Helper()
-		cfg, err := streamConfig(b.b)
+		cfg, err := streamConfig(t.Context(), b.b)
 		if err != nil {
 			t.Fatal(err)
 		}

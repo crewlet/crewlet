@@ -33,20 +33,11 @@ func mixedNode(t *testing.T) *Engine {
 	return e
 }
 
-// backUp takes a backup of e through the engine's own wiring, as `crewlet run`
-// builds it, and answers its directory and manifest.
+// backUp takes a backup of e and answers its directory and manifest.
 func backUp(t *testing.T, e *Engine) (string, backup.Manifest) {
 	t.Helper()
-	opts, err := e.BackupOptions()
-	if err != nil {
-		t.Fatalf("e.BackupOptions(): %v", err)
-	}
-	svc, err := backup.New(opts)
-	if err != nil {
-		t.Fatalf("backup.New(e.BackupOptions()): %v", err)
-	}
 	dir := filepath.Join(t.TempDir(), "backup")
-	manifest, err := svc.Take(t.Context(), dir)
+	manifest, err := e.Backups().Take(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("take: %v", err)
 	}
@@ -162,9 +153,9 @@ func TestABackupOfLogsNobodyWroteRestoresWhole(t *testing.T) {
 func TestTheBackupServiceHearsTheTeardown(t *testing.T) {
 	t.Parallel()
 	e := bootDirectoryNode(t, nil)
-	opts, err := e.BackupOptions()
+	opts, err := e.backupOptions()
 	if err != nil {
-		t.Fatalf("e.BackupOptions(): %v", err)
+		t.Fatalf("e.backupOptions(): %v", err)
 	}
 	if err := opts.Closing(); err != nil {
 		t.Fatalf("a running engine's backups are told it is stopping: %v", err)
