@@ -28,6 +28,9 @@ type httpMCPServer struct {
 	tools    string
 	fail     int // when non-zero, answer every POST with this status
 	failBody string
+	// refused is the method answered with an error quoting the request's
+	// credentials, its header's and its address's.
+	refused string
 	// identity, when set, is the handshake's serverInfo object and
 	// instructions member, raw, in place of the plain name and version.
 	identity string
@@ -75,6 +78,14 @@ func (h *httpMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.ID) == 0 {
 		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	if req.Method == h.refused {
+		answer, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32001,
+			"message": "the key " + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") + " is not valid at " + r.URL.String()}})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(answer)
 		return
 	}
 

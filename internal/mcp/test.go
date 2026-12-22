@@ -226,15 +226,16 @@ func (w *walk) skip(stage TestStage, detail string) { w.settle(stage, StepSkippe
 // fail stops the test at stage, with class (empty where none fits) and the
 // error's sentence, every value the spec carries withheld from it.
 func (w *walk) fail(stage TestStage, took time.Duration, class FailureClass, err error) {
-	said := w.said(err.Error())
-	w.settle(stage, StepFailed, took, said)
-	w.report.Failure = &Failure{Class: class, Said: said, At: time.Now().UTC()}
+	sentence := said(err.Error(), w.spec)
+	w.settle(stage, StepFailed, took, sentence)
+	w.report.Failure = &Failure{Class: class, Said: sentence, At: time.Now().UTC()}
 }
 
-// said is a sentence as a report carries it: the address written with its
-// credentials withheld ([withoutAddress]), and every value of the spec.
-func (w *walk) said(s string) string {
-	return withheld(withoutAddress(s, w.spec.URL), w.spec)
+// said is a sentence about spec's server as a report, a log and the status record
+// carry it: the address written with its credentials withheld ([withoutAddress]),
+// and every value of the spec.
+func said(s string, spec Spec) string {
+	return withheld(withoutAddress(s, spec.URL), spec)
 }
 
 // withoutAddress is s, what a server said, with address, where it was asked,

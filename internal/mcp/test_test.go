@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -255,9 +259,47 @@ func TestATestsWordsCarryNoValue(t *testing.T) {
 			t.Errorf("step %s writes the address's key: %q", s.Stage, s.Detail)
 		}
 	}
-	said = newWalk(httpSpec("keyed", address)).said(`answered {"at":"` + strings.ReplaceAll(address, "/", `\/`) + `"}`)
-	if strings.Contains(said, "opaque-key-value-42") || !strings.Contains(said, redact.URL(address)) {
+	quoted := newWalk(httpSpec("keyed", address))
+	quoted.fail(StageAddress, 0, "", errors.New(`answered {"at":"`+strings.ReplaceAll(address, "/", `\/`)+`"}`))
+	if said := quoted.report.Failure.Said; strings.Contains(said, "opaque-key-value-42") || !strings.Contains(said, redact.URL(address)) {
 		t.Errorf("an answer that quotes the address reads %q", said)
+	}
+}
+
+// A LIVE SERVER'S ERROR IS WORDED AS A TEST'S REPORT WORDS IT, since it goes to the
+// node's log and the fleet's status record: what the server was handed is withheld
+// from a refused start and a refused listing, and the error is still the server's
+// by its type.
+//
+// Mutation: return either as the SDK words it, and its case goes red.
+func TestALiveServersErrorWithholdsWhatItWasHanded(t *testing.T) {
+	t.Parallel()
+	const token = "opaque-0123456789-value"
+	for _, refused := range []string{"initialize", "tools/list"} {
+		t.Run(refused, func(t *testing.T) {
+			t.Parallel()
+			srv, h := newHTTPMCPServer(t, `[]`)
+			h.refused = refused
+			spec := httpSpec("keyed", srv.URL+"/mcp?api_key="+token+"-of-the-address")
+			spec.Headers = map[string]string{"Authorization": "Bearer " + token}
+			c, err := connect(t.Context(), spec, discardLogger())
+			if refused == "tools/list" {
+				if err != nil {
+					t.Fatalf("connecting: %v", err)
+				}
+				t.Cleanup(func() { _ = c.stop(context.WithoutCancel(t.Context())) })
+				_, err = c.listTools(t.Context())
+			}
+			if err == nil {
+				t.Fatal("the server's refusal is no error")
+			}
+			if said := err.Error(); strings.Contains(said, token) || !strings.Contains(said, "the key [withheld] is not valid at ") {
+				t.Errorf("the error reads %q, want the key and the address's withheld", said)
+			}
+			if answered, ok := errors.AsType[*jsonrpc.Error](err); !ok || answered.Code != -32001 {
+				t.Errorf("the error is no longer the server's own: %#v", err)
+			}
+		})
 	}
 }
 

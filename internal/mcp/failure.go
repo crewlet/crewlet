@@ -120,6 +120,23 @@ type classedFailure struct {
 func (c *classedFailure) Error() string { return c.err.Error() }
 func (c *classedFailure) Unwrap() error { return c.err }
 
+// saidFailure is an error that quotes a server, worded as a test's report words it
+// ([said]); its type and its class are still the cause's.
+type saidFailure struct {
+	said string
+	err  error
+}
+
+func (f *saidFailure) Error() string { return f.said }
+func (f *saidFailure) Unwrap() error { return f.err }
+
+// withholding is err, which can quote what the server answered, with what the
+// server was handed withheld from its words: they go to the node's log and the
+// fleet's status record.
+func (c *client) withholding(err error) error {
+	return &saidFailure{said: said(err.Error(), c.spec), err: err}
+}
+
 // Classed is err with class, for a layer outside this package that decided it
 // where the facts were: the engine issuing a server's access token, whose
 // failure to is the server's failure, classed by what the vendor said. An

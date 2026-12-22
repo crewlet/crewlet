@@ -171,6 +171,7 @@ func connectWith(ctx context.Context, spec Spec, log *slog.Logger, d dialing) (*
 
 	session, err := sdkClient.Connect(startCtx, probed, nil)
 	if err != nil {
+		err = c.withholding(err)
 		c.reportStartFailure(err)
 		class := c.startClass(err)
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -384,6 +385,7 @@ func (c *client) listTools(ctx context.Context) ([]toolDef, error) {
 	for range maxToolPages {
 		res, err := session.ListTools(listCtx, params)
 		if err != nil {
+			err = c.withholding(err)
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				return nil, fmt.Errorf("mcp: server %q did not answer tool discovery within %s: %w. "+
 					"Raise startup_timeout_seconds on the server if it legitimately takes longer to list its tools",
@@ -414,7 +416,7 @@ func (c *client) listTools(ctx context.Context) ([]toolDef, error) {
 		}
 		if _, repeat := seen[cursor]; repeat {
 			return nil, fmt.Errorf("%w: server %q repeated tools/list cursor %q",
-				ErrPagination, c.name, cursor)
+				ErrPagination, c.name, said(cursor, c.spec))
 		}
 		seen[cursor] = struct{}{}
 		params = &sdk.ListToolsParams{Cursor: cursor}

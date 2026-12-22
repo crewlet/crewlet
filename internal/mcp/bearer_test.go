@@ -257,7 +257,7 @@ func TestAnAddressesKeyIsWithheldWhereAServerQuotesItsPath(t *testing.T) {
 			}
 		}
 	}
-	said := newWalk(spec).said("nothing at /mcp?api_key=" + key + "&region=eu-central-1 for the key " + decoded)
+	said := said("nothing at /mcp?api_key="+key+"&region=eu-central-1 for the key "+decoded, spec)
 	if want := "nothing at /mcp?api_key=[withheld]&region=eu-central-1 for the key [withheld]"; said != want {
 		t.Errorf("the report says %q, want %q", said, want)
 	}
