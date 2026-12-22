@@ -794,8 +794,8 @@ func TestAStoreSilentToATakeHandsTheReadBackFirst(t *testing.T) {
 // A JOB'S MEMORY IS TAKEN ONCE: a read made again, whatever its box answers by
 // then, takes nothing and says nothing over what the first read's apply said.
 //
-// Mutation: take a job whose row says taken, and the failed read names the
-// memory untaken over the file the apply left out.
+// Mutation: take a job whose row says taken, and the read that answers hands a
+// second take on.
 func TestAReadMadeAgainTakesNoMemoryTheFirstApplied(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -803,7 +803,7 @@ func TestAReadMadeAgainTakesNoMemoryTheFirstApplied(t *testing.T) {
 		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
 		want := []executorkeep.LeftOut{{Path: "b.md", Why: executorkeep.LeftTooLarge}}
 		writes.left = func(MemoryCapture) executorkeep.LeftOuts { return executorkeep.LeftOuts{Files: want} }
-		for _, failing := range []error{nil, errors.New("the box refused it")} {
+		for _, failing := range []error{nil, errors.New("the box refused it"), nil} {
 			box.err = failing
 			if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
 				t.Fatalf("readBox: %v", err)
@@ -814,7 +814,7 @@ func TestAReadMadeAgainTakesNoMemoryTheFirstApplied(t *testing.T) {
 			}
 		}
 		if got := writes.applied(); len(got) != 1 {
-			t.Errorf("two reads handed on %d takes, want the first's", len(got))
+			t.Errorf("three reads handed on %d takes, want the first's", len(got))
 		}
 	})
 }
@@ -861,6 +861,9 @@ func TestEveryReadOfABoxHandsOnTheSameTake(t *testing.T) {
 		if len(ids) != 3 || ids[0].state != executorkeep.TakeUntaken || ids[1].state != executorkeep.TakeFinal ||
 			ids[1] != ids[2] {
 			t.Fatalf("the reads handed on %+v, want one untaken, then the same final take twice", ids)
+		}
+		if started := rig.get("t1").Launch.StartedAt; !ids[1].at.Equal(started) {
+			t.Errorf("the take was handed on under %s, want its job's start %s", ids[1].at, started)
 		}
 		if row := rig.get("t1"); row.MemoryLeftOut != nil || !row.Launch.MemoryTaken {
 			t.Errorf("the run says %+v left out, taken %v, want it taken whole", row.MemoryLeftOut.LeftOuts(),
