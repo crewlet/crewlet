@@ -214,7 +214,8 @@ const MaxResumeBlockedKindBytes = 64
 
 // BackupSchedule is what a node says of its own backup schedule:
 // internal/backupschedule's Status, in numbers and codes. NO ERROR'S TEXT, which
-// names files and is the node's log's and its history's.
+// names files and is the node's log's and its history's, but a bucket's
+// ([BackupCopies.Failure]), which neither has.
 type BackupSchedule struct {
 	// Dir is where its backups go, on its own host, bounded to
 	// [MaxBackupDirBytes], and Interval how old the newest may be before another
@@ -242,6 +243,9 @@ type BackupSchedule struct {
 	Needs, Free int64
 
 	Tests BackupTests
+
+	// Copies is where their copies in a bucket stand, nil on a node that makes none.
+	Copies *BackupCopies
 }
 
 // BackupTests is where a node's test restores of those backups stand:
@@ -265,6 +269,36 @@ type BackupTests struct {
 	// instants above are the writer's clock, shown only.
 	Unproven bool
 }
+
+// BackupCopies is where a node's copies of those backups in a bucket stand:
+// internal/backupschedule's CopyStatus.
+type BackupCopies struct {
+	// Where is the node's part of the bucket, bounded to [MaxBackupWhereBytes].
+	Where string
+
+	// Kept is how many finished ones are there, Newest when the backup began that the
+	// last of them is of, zero where there is none, and Copying when the one on its way
+	// there did, zero while none is.
+	Kept            int
+	Newest, Copying time.Time
+
+	// Since is when the node first had a backup newer than any there, zero where it has
+	// none, and Failure why the last try to copy it did not, bounded to
+	// [MaxBackupCopyFailureBytes], empty where none has failed.
+	Since   time.Time
+	Failure string
+
+	// Overdue is the node's own word, on its own clock, that one has waited too long
+	// (CopyStatus.Overdue). A reader goes by this, as by [BackupTests.Unproven].
+	Overdue bool
+}
+
+// MaxBackupWhereBytes bounds [BackupCopies.Where], S3's own bound on a key, and
+// MaxBackupCopyFailureBytes [BackupCopies.Failure], as [MaxMCPErrorBytes] a server's.
+const (
+	MaxBackupWhereBytes       = 1024
+	MaxBackupCopyFailureBytes = 512
+)
 
 // MaxBackupOwedBytes bounds [BackupSchedule.Owed] and [BackupTests.Owed] on the
 // wire, past the longest reason this build names (8 bytes), so one a newer build
@@ -309,6 +343,40 @@ func backupTestsFromMeta(v any) BackupTests {
 	return t
 }
 
+// meta is the copies' part of a schedule, nil where a node makes none.
+func (c *BackupCopies) meta() map[string]any {
+	if c == nil {
+		return nil
+	}
+	out := map[string]any{"where": fitWithin(c.Where, MaxBackupWhereBytes), "kept": c.Kept}
+	for key, at := range map[string]time.Time{"newest": c.Newest, "copying": c.Copying, "since": c.Since} {
+		if !at.IsZero() {
+			out[key] = stamp(at)
+		}
+	}
+	if c.Failure != "" {
+		out["failure"] = fitWithin(c.Failure, MaxBackupCopyFailureBytes)
+	}
+	if c.Overdue {
+		out["overdue"] = true
+	}
+	return out
+}
+
+// backupCopiesFromMeta reads what a schedule says of its copies, nil where it says
+// nothing.
+func backupCopiesFromMeta(v any) *BackupCopies {
+	row, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	c := &BackupCopies{Where: stringFromMeta(row["where"]), Kept: intFromMeta(row["kept"]),
+		Newest: instant(row["newest"]), Copying: instant(row["copying"]), Since: instant(row["since"]),
+		Failure: stringFromMeta(row["failure"])}
+	c.Overdue, _ = row["overdue"].(bool)
+	return c
+}
+
 // meta is the schedule's part of a node's own row, nil where there is none.
 func (b *BackupSchedule) meta() map[string]any {
 	if b == nil {
@@ -331,6 +399,9 @@ func (b *BackupSchedule) meta() map[string]any {
 	if tests := b.Tests.meta(); tests != nil {
 		out["tests"] = tests
 	}
+	if copies := b.Copies.meta(); copies != nil {
+		out["copies"] = copies
+	}
 	return out
 }
 
@@ -342,7 +413,8 @@ func backupsFromMeta(v any) *BackupSchedule {
 	}
 	b := &BackupSchedule{Dir: stringFromMeta(row["dir"]), Interval: millis(row["interval_ms"]),
 		Kept: intFromMeta(row["kept"]), Newest: instant(row["newest"]), Next: instant(row["next"]),
-		Taking: instant(row["taking"]), Tests: backupTestsFromMeta(row["tests"])}
+		Taking: instant(row["taking"]), Tests: backupTestsFromMeta(row["tests"]),
+		Copies: backupCopiesFromMeta(row["copies"])}
 	b.Bytes, _ = int64FromMeta(row["bytes"])
 	if owed, ok := row["owed"].(map[string]any); ok {
 		b.Owed, b.Since = stringFromMeta(owed["why"]), instant(owed["since"])

@@ -215,13 +215,13 @@ func TestAStatusRecordCarriesTheResumesWaitingForAnOperator(t *testing.T) {
 	}
 }
 
-// A NODE SAYS WHERE ITS BACKUP SCHEDULE AND ITS TEST RESTORES STAND, read back as
-// written whether it owes one or not, and says nothing where it runs none: another
-// node draws a server with no schedule from the silence, so an empty one must not
-// travel as a schedule that never took a backup.
+// A NODE SAYS WHERE ITS BACKUP SCHEDULE, ITS TEST RESTORES AND ITS COPIES STAND, read
+// back as written whether it owes one or not, and says nothing where it runs none:
+// another node draws a server with no schedule from the silence, and one with no bucket
+// from its copies', so an empty one must not travel as one that never took a backup.
 //
-// Mutation: leave either owed part or the tests off the wire, or write a date that is
-// not there as the year one, and a case goes red.
+// Mutation: leave either owed part, the tests or the copies off the wire, or write a
+// date that is not there as the year one, and a case goes red.
 func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
@@ -236,6 +236,11 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	untested.Tests = coord.BackupTests{Passed: at.Add(-72 * time.Hour), Since: at.Add(-48 * time.Hour),
 		Owed: "no_room", Needs: 1<<53 + 1, Free: 3 << 30, Unproven: true}
 	refused.Tests = coord.BackupTests{Refused: at.Add(-2 * time.Hour), InARow: 1, Since: at.Add(-time.Hour)}
+	named, copied, waiting := paid, paid, paid
+	named.Copies = &coord.BackupCopies{Where: "s3://acme-backups/n1/"}
+	copied.Copies = &coord.BackupCopies{Where: "s3://acme-backups/n1/", Kept: 9, Newest: paid.Newest, Copying: at}
+	waiting.Copies = &coord.BackupCopies{Where: "s3://acme-backups/n1/", Kept: 1, Newest: at.Add(-31 * time.Hour),
+		Since: at.Add(-25 * time.Hour), Failure: "access denied", Overdue: true}
 	for name, s := range map[string]*coord.BackupSchedule{
 		"one that is up to date":  &paid,
 		"one that is taking one":  &taking,
@@ -243,6 +248,9 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 		"one that tested its own": &tested,
 		"one that owes a test":    &untested,
 		"one a test refused":      &refused,
+		"one with a bucket":       &named,
+		"one that copied its own": &copied,
+		"one that owes a copy":    &waiting,
 		"one that has taken none": {Dir: paid.Dir, Interval: 90 * time.Minute, Next: at},
 		"one switched off":        nil,
 	} {
