@@ -470,19 +470,15 @@ func TestARunWaitingOnAnotherKeepsItsKeysUntilItResumesOrEnds(t *testing.T) {
 }
 
 // A FINISHING RUN KEEPS ITS KEYS AND NO SLOT UNTIL IT ENDS, ACROSS ITS MOVE
-// (ADR-2865). Its turn over while its harness runs its passes in the box its
-// conversation's next turn would take, the run frees its slot and no key: the
-// move's row as read still says resumed, so the move is judged on where it
-// goes. A second run of its conversation is refused while it finishes; its
-// delete frees and readmits its keys; a recount rebuilds it waiting. THE MAIL IS
-// HANDED BACK ONCE AS IT STARTS TO WAIT, by the move or the recount that finds
-// it, to be judged against the passes alone, with what waits on any of the seat's
-// runs ([AnyRunKey]), whose slot is free from then and not from the passes' end. The
-// run is named for each conversation it keeps busy, one it only served included.
+// (ADR-2865): the move is judged on where it goes, since its row as read still says
+// resumed. A second run of its conversation is refused meanwhile, its delete readmits
+// its keys, and a recount rebuilds it waiting. THE MAIL IS HANDED BACK ONCE AS IT
+// STARTS TO WAIT, by the move or the recount that finds it, with what waits on any of
+// the seat's runs ([AnyRunKey]), and the run is named for each conversation it keeps busy.
 //
-// Mutations: judge keepsKeys on the run's own status alone, and the move frees
-// the keys at once; hand nothing back at the move, or at the recount; hand back what
-// waits on any run at the passes' end too; name the run for its own conversation alone.
+// Mutations: judge keepsKeys on the run's own status alone, and the move frees the
+// keys at once; hand nothing back at the move, or at the recount; hand back what waits
+// on any run at the passes' end too; name the run for its own conversation alone.
 func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -339,13 +339,11 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 // turn: held, with its conversations, while it counts in [Holding], else not.
 // Under mu, from [Coordinator.wroteCountLocked].
 //
-// A RUN PARKED ON ANOTHER RUN is a turn still in flight on its conversation:
-// it keeps its keys ([Coordinator.waitingRuns]) and holds no slot, so its mail
-// waits aside behind it rather than starting a second turn on the work it
-// waits to go on with. Resuming, it hands that mail back to be screened
-// against it running, where a follow-up joins it; ending parked, it frees its
-// keys (ADR-0176). A run parked on a question frees its keys at once: the
-// next message there is the answer its park routes. A run whose turn is over,
+// A RUN PARKED ON ANOTHER RUN keeps its keys ([Coordinator.waitingRuns]) and
+// holds no slot, so its mail waits aside rather than starting a second turn on
+// its work. Resuming, it hands that mail back to be screened against it running;
+// ending parked, it frees its keys (ADR-0176). A run parked on a question frees
+// them at once: the next message is the answer its park routes. One whose turn is over,
 // its harness in its passes, keeps its keys too and hands the mail back as it
 // starts to wait: what it read is worked by then, and what it did not waits on
 // the passes alone, which it hastens ([PendingStore.HastenPasses]).
