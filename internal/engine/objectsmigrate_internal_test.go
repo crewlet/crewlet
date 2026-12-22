@@ -25,7 +25,10 @@ import (
 )
 
 // migrationSource names a fixed set of objects.
-type migrationSource struct{ refs []objstore.Reference }
+type migrationSource struct {
+	refs    []objstore.Reference
+	copying func() // run as the pass begins its walk, or nil
+}
 
 func (*migrationSource) Name() string { return "tracker" }
 
@@ -43,6 +46,9 @@ func (*migrationSource) Required(statelog.Position) []objstore.Walk { return nil
 
 // Moved is one walk handing every reference on its first page.
 func (s *migrationSource) Moved(statelog.Position) []objstore.Walk {
+	if s.copying != nil {
+		s.copying()
+	}
 	return []objstore.Walk{&migrationWalk{refs: s.refs}}
 }
 
@@ -450,29 +456,37 @@ func TestAFinalPassThatCannotReadWhatWaitsMovesNothing(t *testing.T) {
 	}
 }
 
-// A FINAL PASS WAITS FOR EVERY PROCESS THAT MAY STILL FILE A DATABASE: one
-// running seats, which on a node without data holds no admission, and one that
-// stopped and still keeps what its runs left, whose taker lease outlives its
-// presence. A process that is up and holds no seat is a maintenance node's, its
-// taker lease included. One that began while the pass copied is refused behind
-// the seal, before the fleet moves.
+// A FINAL PASS WAITS FOR EVERY PROCESS THAT MAY STILL STORE A FILE: one running
+// seats, which on a node without data holds no admission, one that stopped and
+// still keeps what its runs left, whose taker lease outlives its presence, and one
+// admitted to publish. A process that is up and holds no seat is a maintenance
+// node's, its taker lease included. A SEAL IS NEVER UNDONE, so one that began
+// while the pass copied is refused with nothing sealed; one that began in the
+// moment of the seal, behind it and before the fleet moves.
 //
 // Mutations, each red: drop either lease from the question; count a present
-// process's taker lease; drop the question from the fence that seals.
+// process's taker lease; ask only ahead of the seal, or only behind it; ask
+// there of the leases alone.
 func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 	t.Parallel()
 	seat := uuid.New()
 	for _, tc := range []struct {
 		name      string
 		resources []string
-		late      bool
+		admitted  bool
+		copying   bool // it begins as the pass copies
+		sealing   bool // it begins as the store is sealed
 		refused   bool
 	}{
 		{name: "a node running seats", refused: true,
 			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
 		{name: "a process that is stopping", refused: true, resources: []string{coord.TakerResource("leaf-a:1")}},
-		{name: "a node running seats that began while the pass copied", late: true, refused: true,
+		{name: "a node running seats that began while the pass copied", copying: true, refused: true,
 			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
+		{name: "a node running seats that began at the seal", sealing: true, refused: true,
+			resources: []string{coord.NodeResource("leaf-a"), coord.SeatResource(seat)}},
+		{name: "a data node admitted while the pass copied", copying: true, admitted: true, refused: true},
+		{name: "a data node admitted at the seal", sealing: true, admitted: true, refused: true},
 		{name: "a maintenance node", resources: []string{coord.NodeResource("leaf-a"), coord.TakerResource("leaf-a:1")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -483,15 +497,25 @@ func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 					lease, _, err := e.backends.Coord.TryAcquire(t.Context(), resource,
 						coord.AcquireOptions{Owner: "leaf-a:1", TTL: time.Minute, Ungated: true})
 					if err != nil || lease == nil {
-						t.Fatalf("hold %s = (%v, %v), want it held", resource, lease, err)
+						t.Errorf("hold %s = (%v, %v), want it held", resource, lease, err)
+					}
+				}
+				if tc.admitted {
+					if err := fleet.PutAdmission(t.Context(), coord.Admission{NodeID: "leaf-a",
+						Incarnation: "leaf-a:1"}); err != nil {
+						t.Errorf("admit leaf-a: %v", err)
 					}
 				}
 			}
-			if !tc.late {
+			switch {
+			case tc.copying:
+				src.copying = begin
+			case !tc.sealing:
 				begin()
 			}
+			sealed := false
 			e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
-				if tc.late {
+				if sealed = true; tc.sealing {
 					begin()
 				}
 			}}
@@ -503,14 +527,38 @@ func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), `"leaf-a"`) ||
-				final.Moved || final.Sealed != tc.late {
-				t.Fatalf("the final pass = %+v, %v; want it refused naming leaf-a, sealed only where it began late",
-					final, err)
+			if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "leaf-a") ||
+				final.Moved || final.Sealed != tc.sealing || sealed != tc.sealing {
+				t.Fatalf("the final pass = %+v, %v, sealed %t; want it refused naming leaf-a, sealed only where "+
+					"it began at the seal", final, err, sealed)
 			}
 			if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
 				t.Fatalf("a refused final pass moved the fleet to %q", got)
 			}
 		})
 	}
+}
+
+// A PASS REFUSED FOR A RECORD THAT DOES NOT READ SAYS WHAT ENDS IT: no node in
+// maintenance mode removes one, so waiting there never does. Mutation: hand back
+// the listing's own error.
+func TestAPassRefusedForAnUnreadRecordSaysWhatEndsIt(t *testing.T) {
+	t.Parallel()
+	e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
+	e.backends.Fleet = damagedQueue{fleet}
+	e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() { t.Error("it sealed the store") }}
+	report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
+	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
+	if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "harness_pending.ada.damaged") ||
+		!strings.Contains(err.Error(), "start one with `crewlet run`") || final.Moved {
+		t.Errorf("the final pass = %+v, %v; want it refused naming the record and the way out", final, err)
+	}
+}
+
+// damagedQueue holds one waiting record that does not read.
+type damagedQueue struct{ *memoryFleet }
+
+func (damagedQueue) HarnessPendingHeads(context.Context) ([]coord.HarnessPendingHead, error) {
+	return coord.HarnessPendingListing{Unread: []coord.UnreadHarnessPending{{Key: "harness_pending.ada.damaged",
+		Err: errors.New("the head under harness_pending.ada.damaged does not read")}}}.Whole()
 }

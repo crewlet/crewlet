@@ -148,7 +148,15 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 		// node reads what it holds, which nothing is changing.
 		Pin: e.Mode().Publishes(),
 		Waiting: func(ctx context.Context) ([]objstore.Key, error) {
-			return coord.HarnessPendingObjects(ctx, e.backends.Fleet)
+			keys, err := coord.HarnessPendingObjects(ctx, e.backends.Fleet)
+			if errors.Is(err, coord.ErrHarnessPendingUnread) {
+				// NO NODE IN MAINTENANCE MODE REMOVES ONE, however long it waits.
+				return nil, migrationRefused("the files it names cannot be told, so the pass could leave one "+
+					"behind: %v. A node in normal mode removes such a record a day after its memory was "+
+					"taken: start one with `crewlet run`, wait until the alarm `harness_memory_held_up` no "+
+					"longer names it, and run this again", err)
+			}
+			return keys, err
 		},
 	}
 	if final {
@@ -200,15 +208,41 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 // closeStore is a final pass's fence ([migrate.Options.Fence]): the broker's
 // bucket is SEALED, so a node not yet restarted has its uploads refused rather
 // than stored where nobody looks, and no process that stored an object before can
-// still file it to wait. Asked again though [Engine.fenced] asked, since a node
-// the maintenance register does not hold (one without data) may have started
-// while the pass copied.
+// still file it to wait. A SEAL IS NEVER UNDONE, so whether any node may still
+// store one is asked again right before it, since the copy [Engine.fenced] asked
+// ahead of may have taken hours, and once more behind it.
 func (e *Engine) closeStore(ctx context.Context, report *ObjectMigrationReport) error {
+	if err := e.stillStoring(ctx); err != nil {
+		return err
+	}
 	if s, ok := e.backends.Objects.(sealer); ok {
 		if err := s.Seal(ctx); err != nil {
 			return fmt.Errorf("engine: seal the fleet's object bucket before the move: %w", err)
 		}
 		report.Sealed = true
+	}
+	return e.stillStoring(ctx)
+}
+
+// stillStoring refuses while any node may still store an object the pass does not
+// copy: one admitted to publish a record that names it, or one that may file it
+// to wait ([Engine.stillTaking]).
+func (e *Engine) stillStoring(ctx context.Context) error {
+	admissions, err := e.backends.Fleet.Admissions(ctx)
+	if err != nil {
+		return fmt.Errorf("engine: read which nodes may publish: %w", err)
+	}
+	if len(admissions) > 0 {
+		nodes := make([]string, 0, len(admissions))
+		for _, a := range admissions {
+			nodes = append(nodes, a.NodeID)
+		}
+		// NO EXCLUSION TO OFFER, for [Engine.openCapacity]'s reason: an
+		// exclusion is a gesture on an open capacity window, and a final
+		// pass is none.
+		return migrationRefused("these nodes may still publish records naming objects, since "+
+			"each holds an admission: %s. Restart each in maintenance mode. A node withdraws "+
+			"its admission when it stops", words.And(nodes))
 	}
 	return e.stillTaking(ctx)
 }
@@ -217,7 +251,9 @@ func (e *Engine) closeStore(ctx context.Context, report *ObjectMigrationReport) 
 // its harness memory to wait (ADR-0211), naming its node: one holding a seat,
 // or one that is stopping, whose taker lease outlives its presence until its
 // last take has ended ([coord.ClassTaker]). THE ADMISSIONS SAY NOTHING OF
-// THESE: a node without data runs seats and holds none.
+// THESE: a node without data runs seats and holds none. One that is up, gave its
+// seats up and still finishes a take reads as a maintenance node: what it files
+// behind the last listing keeps its text and loses its database, named on its run.
 func (e *Engine) stillTaking(ctx context.Context) error {
 	live := func(class coord.Class) ([]coord.Lease, error) {
 		leases, err := e.backends.Coord.ListLive(ctx, class)
@@ -334,23 +370,7 @@ func (e *Engine) fenced(ctx context.Context) error {
 			"in %s mode: restart every node with `crewlet run -mode maintenance` first "+
 			"(seal mode cannot seal the bucket, which is a stream configuration change)", mode)
 	}
-	admissions, err := e.backends.Fleet.Admissions(ctx)
-	if err != nil {
-		return fmt.Errorf("engine: read which nodes may publish: %w", err)
-	}
-	if len(admissions) > 0 {
-		nodes := make([]string, 0, len(admissions))
-		for _, a := range admissions {
-			nodes = append(nodes, a.NodeID)
-		}
-		// NO EXCLUSION TO OFFER, for [Engine.openCapacity]'s reason: an
-		// exclusion is a gesture on an open capacity window, and a final
-		// pass is none.
-		return migrationRefused("these nodes may still publish records naming objects, since "+
-			"each holds an admission: %s. Restart each in maintenance mode. A node withdraws "+
-			"its admission when it stops", words.And(nodes))
-	}
-	if err = e.stillTaking(ctx); err != nil {
+	if err := e.stillStoring(ctx); err != nil {
 		return err
 	}
 	if !e.StateLogHydrated(ctx) {
