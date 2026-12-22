@@ -345,6 +345,45 @@ var harnessPendingCases = []fleetCase{{
 		h.filed(p)
 	},
 }, {
+	// A SEAT'S MEMORY IS DELETED WITH WHAT WAITS OF IT: every record under its
+	// keys, or one harness's where one is named, and never another seat's, one
+	// whose handle begins with its own included. No marker is left.
+	//
+	// Mutation: match the keys by the handle's own prefix, or take no notice of
+	// the harness, and this is red.
+	name: "a seat's waiting captures are removed by its keys alone",
+	fn: func(h *fleetHarness) {
+		for _, p := range []coord.HarnessPending{
+			pendingCapture("ada", "codex", 1), pendingCapture("ada", "codex", 2), pendingCapture("ada", "claude", 3),
+			pendingCapture("ada2", "codex", 4),
+		} {
+			h.filed(p)
+		}
+		for _, step := range []struct {
+			handle, harness string
+			gone            int
+			left            string
+		}{
+			{"ada", "codex", 2, "ada/claude/op-3 ada2/codex/op-4"},
+			{"ada", "codex", 0, "ada/claude/op-3 ada2/codex/op-4"},
+			{"ada", "", 1, "ada2/codex/op-4"},
+			{"ada2", "", 1, ""},
+		} {
+			gone, err := h.f.PurgeSeatHarnessPending(h.ctx, step.handle, step.harness)
+			heads, listed := h.f.HarnessPendingHeads(h.ctx)
+			if got := pendingOps(heads); err != nil || listed != nil || gone != step.gone || got != step.left {
+				h.t.Fatalf("deleting %s's %q removed %d and left %q (%v, %v), want %d and %q", step.handle,
+					step.harness, gone, got, err, listed, step.gone, step.left)
+			}
+		}
+		if left := h.pendingBytes(); left != 0 {
+			h.t.Errorf("with every capture gone the bucket stores %d bytes, want none: a marker is left", left)
+		}
+		if gone, err := h.f.PurgeSeatHarnessPending(h.ctx, "", "codex"); err == nil {
+			h.t.Errorf("no seat's captures removed %d, want a refusal: an empty handle is a caller's mistake", gone)
+		}
+	},
+}, {
 	// THE WIDEST RECORD IS STORED, and one byte more is refused as too large
 	// before anything is written: its writer names it on its run at once,
 	// where an outage would have it tried again.

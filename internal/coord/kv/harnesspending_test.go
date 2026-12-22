@@ -20,9 +20,10 @@ import (
 // fails a listing of heads alone, and the error says where it is. The listing
 // a drain works from names it instead, at the version a purge takes it at,
 // beside every head that read, so one record never holds up another seat's.
+// Deleting the seat's memory takes it, whatever its key names.
 //
-// Mutation: skip a record whose head does not read, or end the drain's listing
-// at it, and this is red.
+// Mutation: skip a record whose head does not read, end the drain's listing at
+// it, or delete only what reads, and this is red.
 func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -75,6 +76,12 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 			}
 			if heads, err := f.SeatHarnessPendingHeads(t.Context(), "ada"); err == nil {
 				t.Errorf("the seat's listing answered %+v, want an error", heads)
+			}
+			if gone, err := f.PurgeSeatHarnessPending(t.Context(), "ada", ""); err != nil || gone != 1 {
+				t.Errorf("deleting the seat's memory = (%d, %v), want the unread record gone", gone, err)
+			}
+			if heads, err := f.HarnessPendingHeads(t.Context()); err != nil || len(heads) != 1 {
+				t.Errorf("after it %d heads list (%v), want the other seat's alone", len(heads), err)
 			}
 		})
 	}
@@ -152,9 +159,10 @@ func TestASilentStoreNeverReadsAsNothingWaiting(t *testing.T) {
 	_, objects := coord.HarnessPendingObjects(t.Context(), f)
 	_, _, read := f.HarnessPending(t.Context(), p.ID)
 	_, purged := f.PurgeHarnessPending(t.Context(), p.ID, 1)
+	_, deleted := f.PurgeSeatHarnessPending(t.Context(), p.ID.Handle, "")
 	_, sized := f.HarnessPendingBytes(t.Context())
 	for what, err := range map[string]error{"a listing": listed, "the drain's listing": drained,
-		"the collector's read": objects, "a read": read, "a purge": purged, "the size": sized} {
+		"the collector's read": objects, "a read": read, "a purge": purged, "a seat's deletion": deleted, "the size": sized} {
 		if !errors.Is(err, coord.ErrUnavailable) {
 			t.Errorf("%s with no store = %v, want coord.ErrUnavailable", what, err)
 		}

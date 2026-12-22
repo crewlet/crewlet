@@ -61,6 +61,12 @@ type HarnessPendings interface {
 	// whether it removed one: a newer record stays. It leaves no marker, and a
 	// store at its limit takes it.
 	PurgeHarnessPending(ctx context.Context, id HarnessPendingID, version uint64) (bool, error)
+	// PurgeSeatHarnessPending removes every record waiting under handle's keys,
+	// of one harness's or of every one's where harness is empty, one that does
+	// not read included: found by its key, neither head nor body opened. Each
+	// goes at the version it was listed at, so one written since stays.
+	// Reports how many went, beside an error too: what is left is asked again.
+	PurgeSeatHarnessPending(ctx context.Context, handle, harness string) (int, error)
 	// HarnessPendingBytes is what the bucket stores now, on one replica, which
 	// the engine holds its bound on the company's waiting captures to.
 	HarnessPendingBytes(ctx context.Context) (int64, error)
@@ -232,6 +238,19 @@ func SortHarnessPending(heads []HarnessPendingHead) {
 func HarnessPendingKey(id HarnessPendingID) string {
 	return DocumentKey(HarnessPendingClass, id.Handle, id.Harness,
 		fmt.Sprintf("%013d", id.TakenAt.UnixMilli()), id.OpID)
+}
+
+// HarnessPendingOf is the segments every key of handle's captures begins with,
+// of one harness's or of every one's where harness is empty.
+func HarnessPendingOf(handle, harness string) ([]string, error) {
+	if handle == "" {
+		return nil, errors.New("coord: a seat's waiting harness memory needs its handle")
+	}
+	of := []string{HarnessPendingClass, handle}
+	if harness != "" {
+		of = append(of, harness)
+	}
+	return of, nil
 }
 
 // HarnessPendingIDOf is the id a key names, false for a key of another shape.

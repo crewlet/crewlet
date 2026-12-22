@@ -178,6 +178,41 @@ func (f *FleetStore) PurgeHarnessPending(ctx context.Context, id coord.HarnessPe
 	return removed > 0, nil
 }
 
+// PurgeSeatHarnessPending removes what waits under handle's keys, whatever it
+// holds ([coord.HarnessPendings]). A record that does not go holds up no other.
+func (f *FleetStore) PurgeSeatHarnessPending(ctx context.Context, handle, harness string) (int, error) {
+	of, err := coord.HarnessPendingOf(handle, harness)
+	if err != nil {
+		return 0, err
+	}
+	purge, err := newLeaderPurge(f.js, f.harnessPending)
+	if err != nil {
+		return 0, err
+	}
+	listed := map[string]uint64{}
+	err = listHeadersUnder(ctx, f.js, f.harnessPending, coord.DocumentFilter(of...),
+		"the harness memory that waits for "+handle, func(kve jetstream.KeyValueEntry) error {
+			listed[kve.Key()] = kve.Revision()
+			return nil
+		})
+	if err != nil {
+		return 0, err
+	}
+	gone := 0
+	var failed []error
+	for key, version := range listed {
+		removed, err := purge.through(ctx, key, version)
+		if err != nil {
+			failed = append(failed, unavailable("remove the harness memory that waits under "+key, err))
+			continue
+		}
+		if removed > 0 {
+			gone++
+		}
+	}
+	return gone, errors.Join(failed...)
+}
+
 // HarnessPendingBytes is what the bucket's stream stores, as its leader counts.
 func (f *FleetStore) HarnessPendingBytes(ctx context.Context) (int64, error) {
 	info, err := leaderInfo(ctx, f.js, bucketStream(f.harnessPending))
