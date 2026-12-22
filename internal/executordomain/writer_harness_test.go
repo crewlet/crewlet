@@ -975,6 +975,40 @@ func TestANewerFileEvictsTheOldestStoredUnloadedOnes(t *testing.T) {
 	}
 }
 
+// A CHANGED FILE KEEPS ITS ROOM FROM A NEW ONE: in a full set, a new file finds no
+// room and every stored file the turn changed is kept as the turn left it, whether
+// the new one is planned before them or after.
+//
+// Mutation, red: count a changed file's stored copy for nothing until its turn.
+func TestAChangedFileKeepsItsRoomFromANewOne(t *testing.T) {
+	t.Parallel()
+	for _, added := range []string{"a-new.md", "z-new.md"} {
+		n := newWriteNode(t, openExecutorLog(t), "node-a")
+		objects, _ := sessionStore(t, "k1")
+		w := harnessWriter(t, n, objects)
+		var full []executorkeep.FileChange
+		for i := range executorkeep.HarnessSetMaxFiles {
+			full = append(full, memory(fmt.Sprintf("n/%04d.md", i), nil, some("n")))
+		}
+		applyTurn(t, w, turnOf(newTurnID(), full...))
+		n.drain()
+		files := []executorkeep.FileChange{memory(added, nil, some("new"))}
+		for i := range 5 {
+			files = append(files, memory(fmt.Sprintf("n/%04d.md", 10*i), some("n"), some("changed")))
+		}
+		res := applyTurn(t, w, turnOf(newTurnID(), files...))
+		if want := []executorkeep.LeftOut{{Path: added, Why: executorkeep.LeftOverSet}}; !slices.Equal(res.LeftOut.Files, want) {
+			t.Errorf("beside %s the apply left out %+v, want %+v", added, res.LeftOut.Files, want)
+		}
+		set := harnessSet(t, n)
+		for _, f := range files[1:] {
+			if kept, _ := fileIn(set, f.Path); kept.Digest != f.Digest {
+				t.Errorf("beside %s the set holds %s as %q, want it as the turn left it", added, f.Path, kept.Content)
+			}
+		}
+	}
+}
+
 // A FILE LEFT OUT FOR THE RECORD'S ROOM EVICTS NOTHING: an index whose keys
 // alone push its turn's record past the log's bound is left out (no_room), and
 // the stored observation it would have evicted stays, named nowhere, while the

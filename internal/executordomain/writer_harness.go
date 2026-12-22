@@ -1911,7 +1911,10 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // oldest written first, each removed and named ([executorkeep.LeftEvicted]),
 // where that makes room: a set ages as the harness's own home does, its oldest
 // notes making way for newer ones; a stored loaded file is never displaced, nor
-// one the turn removed whose removal is held. Turn is the turn's changes.
+// one the turn removed whose removal is held. A FILE THE TURN CHANGED KEEPS ITS
+// STORED COPY'S ROOM until its own place in that order, or a new file before it
+// would take it, and the change be lost for a file with no room itself. Turn is
+// the turn's changes.
 func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	kept, stores, files, keyed := int64(0), int64(0), 0, 0
 	removed := map[string]bool{}
@@ -1926,17 +1929,23 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	for _, f := range turn {
 		changes[f.Path], heldRemoval[f.Path] = f, f.Removed() && p.losses.holds
 	}
+	// room counts f, stored, toward the set's bounds, or where by is -1 no more.
+	room := func(f *HarnessFile, by int) {
+		files += by
+		if f.Binary {
+			stores += int64(by) * f.Size
+			return
+		}
+		kept, keyed = kept+int64(by)*f.KeptBytes, keyed+by*keyedOf(f.Entries)
+	}
 	var evictable []HarnessFile
 	for _, f := range p.snap.set.Files {
-		if removed[f.Path] || planned[f.Path] {
+		if removed[f.Path] {
 			continue
 		}
-		if f.Binary {
-			stores, files = stores+f.Size, files+1
-			continue // A STORE IS NEVER EVICTED: its harness loads it
-		}
-		kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
-		if f.Unloaded && !p.pins[f.Path] && !heldRemoval[f.Path] {
+		room(&f, 1)
+		// A STORE IS NEVER EVICTED: its harness loads it.
+		if f.Unloaded && !f.Binary && !planned[f.Path] && !p.pins[f.Path] && !heldRemoval[f.Path] {
 			evictable = append(evictable, f)
 		}
 	}
@@ -1973,6 +1982,10 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 				}
 			}
 		}
+		was := p.stored(put.path)
+		if was != nil {
+			room(was, -1)
+		}
 		if over(cost, n, 0, store) {
 			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every
 			// unloaded one frees stays out, and they all stay.
@@ -1982,7 +1995,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 			}
 			if at <= len(evictable) && !over(cost, n, at, store) {
 				for _, f := range evictable[:at] {
-					kept, files, keyed = kept-f.KeptBytes, files-1, keyed-keyedOf(f.Entries)
+					room(&f, -1)
 					p.removes = append(p.removes, f.Path)
 					p.goneMark(f.Path)
 					p.leave(f.Path, executorkeep.LeftEvicted)
@@ -1991,10 +2004,8 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 			}
 		}
 		if over(cost, n, 0, store) {
-			if f := p.stored(put.path); f != nil && f.Binary {
-				stores, files = stores+f.Size, files+1
-			} else if f != nil {
-				kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
+			if was != nil {
+				room(was, 1)
 			}
 			size := int64(0)
 			if store {
