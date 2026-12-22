@@ -268,6 +268,54 @@ func TestAJobsLastTakeIsItsOneWordOnTheSet(t *testing.T) {
 	}
 }
 
+// A FINAL TAKE THAT LEFT A PLACE UNTAKEN IS FINAL ALL THE SAME: its other files
+// land, what it removed is held, and the job's take that read nothing yields to
+// it, whichever is asked first. The reason a file is left out for never says
+// which take it is ([executorkeep.TakeState]).
+//
+// Mutations, each red: drop the files of a turn that names a place untaken; hold
+// none of its removals.
+func TestAFinalTakeThatLeftAPlaceUntakenKeepsItsOtherFiles(t *testing.T) {
+	t.Parallel()
+	for name, last := range map[string]bool{"the final take first": false, "the final take last": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/old.md", nil, some("old"))))
+			turn := newTurnID()
+			untakenCall, finalCall := takesOf(turn)
+			final := leaving(turnOf(turn, memory("memory/a.md", nil, some("A")), memory("memory/old.md", some("old"), nil)),
+				"memory/behind", executorkeep.LeftUntaken)
+			none := leaving(turnOf(turn), "memory", executorkeep.LeftUntaken)
+			none.Unless = finalCall.OpID
+			want := []executorkeep.LeftOut{{Path: "memory/behind", Why: executorkeep.LeftUntaken},
+				{Path: "memory/old.md", Why: executorkeep.LeftRemovalHeld}}
+
+			if last {
+				if res, err := w.ApplyHarnessTurn(t.Context(), untakenCall, none); err != nil || res.Yielded {
+					t.Fatalf("a take that read nothing answered (%+v, %v) before the final one, want it applied", res, err)
+				}
+			}
+			res, err := w.ApplyHarnessTurn(t.Context(), finalCall, final)
+			if err != nil || res.Yielded || !slices.Equal(byPath(res.LeftOut.Files), want) {
+				t.Errorf("the final take answered (%+v, %v), want it applied with %v left out", res, err, want)
+			}
+			if res, err = w.ApplyHarnessTurn(t.Context(), untakenCall, none); err != nil || !res.Yielded ||
+				!slices.Equal(byPath(res.LeftOut.Files), want) {
+				t.Errorf("a later take that read nothing answered (%+v, %v), want it yielding with %v left out", res, err, want)
+			}
+			set := harnessSet(t, n)
+			for p, text := range map[string]string{"memory/a.md": "A", "memory/old.md": "old"} {
+				if f, ok := fileIn(set, p); !ok || f.Content != text {
+					t.Errorf("the set holds %s as %+v, want it reading %q", p, f, text)
+				}
+			}
+		})
+	}
+}
+
 // THE OPERATION IT YIELDS TO IS LOOKED FOR WHERE THE APPLY IS DECIDED, so one
 // that landed after the plan is seen. Node b plans while its rows hold nothing
 // of the final take, which node a landed; the log refuses b's append, b catches

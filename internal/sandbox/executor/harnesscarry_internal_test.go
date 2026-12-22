@@ -456,7 +456,7 @@ func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("the files read %v, want %v", got, want)
 	}
-	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Qodd\x00" + record("F", "after.md", "a")))
+	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Zodd\x00" + record("F", "after.md", "a")))
 	if rec, err := nextListingRecord(r); err != nil || rec.kind != 'F' || !rec.executable || rec.content != "echo\n" {
 		t.Errorf("an X record read as %+v (%v), want an executable file", rec, err)
 	}

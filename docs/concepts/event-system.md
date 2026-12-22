@@ -823,8 +823,8 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # it, `unread` where nothing handed it over before
                            # its job ended; each but `unread` at its step
                            # (`boundary`, `iteration`) and job (`launch_id`).
-                           # One record a wake (two for one handed back,
-                           # below), under an id from the turn and
+                           # One record a wake (two for one handed back or
+                           # stopped, below), under an id from the turn and
                            # the wake: published by the node whose read
                            # confirmed it, or by the node that ended its job
                            # (a relaunch, or the turn's ending). Carries
@@ -832,9 +832,11 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
                            # conversation keeps. A wake the run handed back
-                           # with `hand_back_message` gets one more, `handed_back`,
-                           # under an id of its own: its delivery runs as its
-                           # writer's own turn
+                           # with `hand_back_message`, or read and ended without
+                           # answering, gets one more, `handed_back`, under an
+                           # id of its own: its delivery runs as its writer's
+                           # own turn. Where its own writer stopped the run the
+                           # second is `stopped`, and no turn follows
 agent_phase_started
 agent_phase_completed      # one phase's durable record: prompts, response,
                            # tool calls, and `rounds[]` — each provider call's
@@ -866,7 +868,12 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # because both ride the run's record sealed.
                            # `spend_days` splits its tokens and calls by
                            # the company day each charge counted in, which
-                           # the usage domain counts them by
+                           # the usage domain counts them by. A review's
+                           # `step_marks` are the steps it marked, each with
+                           # what ran it (`harness`, its `release`, `run_in`),
+                           # its `cause` (agent, setup or crewlet), `why`, and
+                           # the `problem` it is: one value for every step
+                           # that went wrong alike, in any run
 executor_collected         # one LAUNCH of an executor's run, as its
                            # collection read it off the box — published once
                            # per launch, a person's stop and a lost host's
@@ -1216,6 +1223,7 @@ A phase's record (`agent_phase_completed`) and a turn's (`agent_turn_completed`)
 - **Prompts** (`system_prompt`, `user_prompt`): a quarter MiB each. Past it every part of the prompt keeps its opening, the longest cut first, and the outline (`system_sections`, `user_sections`) is rewritten to the kept text, so it still tiles it. The prompt the model was sent is not changed: this is the record's copy.
 - **Prose** (`round_narration`): a quarter MiB for every round's together; past it each round keeps an opening. A collected run's round carries a copy of its report, which past that share says the record's `response` holds the whole.
 - **Response**: 1.5 MiB, what a run's report may weigh at its worst escape, so a collected run's report is never cut; a host phase's model text past it keeps its opening.
+- **A review's marks** (`step_marks`) are at most one for each of the 20 steps it was shown, with a reason of at most 600 bytes each.
 - **Notes** keep 32 KiB, and the list of **tool names** (`tools_available`) 64 KiB, its names in order while they fit and the rest counted in `tools_available_elided`.
 
 Every word a record keeps is **redacted before any share cuts it**: a phase's prompts, answer, prose, notes and failure, each call's arguments and answer, and a turn's answer, summary, review notes and failure. So a cut never keeps part of a credential, and the size a cut states is the redaction's. A call's arguments are redacted value by value and stay one JSON object. A call's answer that an executor run's own log kept only the opening of is kept as the redaction of that opening's complete lines. The model read every answer as it came: only the record is redacted.

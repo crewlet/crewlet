@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -511,12 +512,12 @@ type CoordinatorOptions struct {
 	// never confirmed), MISSED (a take whose answer was lost recorded them read,
 	// no later job told them), EXPIRED (still WAITING, [RunSteer], or first read
 	// by a job that never started). And what became of every wake the record
-	// holds, a run holding wakes alone included. The engine implements it: only
-	// it opens a note's seal. A STEP OF THE ENDING like CloseStopped, repeated after a crash
-	// under identities from the run, ending and note ([RecordedEnding.ID],
-	// [RecordedEnding.At]); an error keeps the ending for retry. A note filed once
-	// the ending is decided is refused ([PendingStore.FileNote]). Nil publishes
-	// nothing.
+	// holds. CALLED AT EVERY RUN'S ENDING: a message it took may be on no record,
+	// and the engine drops there what it kept of it. The engine implements it: only
+	// it opens a note's seal. A STEP OF THE ENDING like CloseStopped, repeated
+	// after a crash under identities from the run, ending and note
+	// ([RecordedEnding.ID], [RecordedEnding.At]); an error keeps it for retry. A
+	// note filed once it is decided is refused ([PendingStore.FileNote]).
 	SteersEnded func(ctx context.Context, run PendingRun) error
 
 	// MeetsLeft takes an ending run out of every meet its row names
@@ -2604,11 +2605,17 @@ func (c *Coordinator) settleVerdict(ctx context.Context, run PendingRun, receipt
 	row, cancel := c.rowContext(ctx, c.verdictWait)
 	defer cancel()
 	settle := HookSettle{Launch: run.LaunchID, Held: receipts.Held, Restarted: receipts.Restarted,
-		Absent: receipts.Absent}
+		Absent: receipts.Absent, Seen: receipts.Seen}
 	for {
-		answered, err := c.pending.SettleHook(row, run.TurnID, settle)
+		var err error
+		if len(receipts.CallsSince) > 0 {
+			settle.Seen, err = c.seenByCalls(row, run, receipts)
+		}
 		if err == nil {
-			return answered, nil
+			var answered []RunNote
+			if answered, err = c.pending.SettleHook(row, run.TurnID, settle); err == nil {
+				return answered, nil
+			}
 		}
 		retry := time.NewTimer(c.verdictRetry)
 		select {
@@ -2618,6 +2625,28 @@ func (c *Coordinator) settleVerdict(ctx context.Context, run PendingRun, receipt
 		case <-retry.C:
 		}
 	}
+}
+
+// seenByCalls is receipts' instants with one for each take whose session shows
+// only how many calls followed it ([TakeReceipts.CallsSince]), read off run's
+// bridged log, which holds every one of them by now: a call is logged before its
+// answer reaches the session.
+func (c *Coordinator) seenByCalls(ctx context.Context, run PendingRun, receipts TakeReceipts) (map[string]incarnation.Instant,
+	error) {
+	calls, err := c.pending.BridgeLog(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	seen := maps.Clone(receipts.Seen)
+	if seen == nil {
+		seen = map[string]incarnation.Instant{}
+	}
+	for take, since := range receipts.CallsSince {
+		if at := calls.beforeLast(since); !at.IsZero() {
+			seen[take] = at
+		}
+	}
+	return seen, nil
 }
 
 // withAnswered is notes with each note a verdict answered in its place, by id.
@@ -5182,7 +5211,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				run = owing
 			}
 		}
-		if !ended && c.steersEnded != nil && run.endsNotes() {
+		if !ended && c.steersEnded != nil {
 			if err := c.steersEnded(ctx, run); err != nil {
 				return fmt.Errorf("sandbox: ending run %s, whose notes' ends could not be "+
 					"recorded: %w", run.TurnID, err)

@@ -37,6 +37,18 @@ export function useFinding(id: string) {
   return useQuery("advisor_finding", { id }, { pollMs: FINDINGS_POLL_MS });
 }
 
+/**
+ * The steps a repeated step's finding rests on, off the turns it names
+ * (`advisor_finding_steps`), asked only where `enabled` and once more when
+ * `turns`, the turns it names, change.
+ */
+export function useFindingSteps(id: string, turns: string, enabled: boolean) {
+  return useQuery("advisor_finding_steps", enabled ? { id } : undefined, {
+    enabled,
+    refetchOnMove: turns,
+  });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 

@@ -12,13 +12,14 @@ import (
 // EVERY FILTER WITH AN INDEX OF ITS OWN SEEKS IT, rather than walking the whole
 // log newest-first until a page fills.
 //
-// Three indexes are PARTIAL (`WHERE x <> ”`, schema/0029, 0033, 0034), and the
-// planner uses one only when the query states its predicate: it cannot prove
-// `x = ?` implies `x <> ”` for a value bound after planning. Without it the
-// filter reads the primary key, every row of the thirty-day window. The plan is
-// read for the EXACT statement [EventLog.List] runs.
-// Mutation: drop the `<> ”` term from [ListQuery.predicate]'s addIndexed and
-// the three partial cases name the primary key.
+// All but the agent's index are PARTIAL (`WHERE x <> ”`, or `= 1` for a flag),
+// and the planner uses one only when the query states its predicate: it cannot
+// prove `x = ?` implies `x <> ”` for a value bound after planning. Without it
+// the filter reads the primary key, every row of the thirty-day window. The plan
+// is read for the EXACT statement [EventLog.List] runs, a marked listing's over
+// the window the Advisor reads.
+// Mutation: drop the `<> ”` term from [ListQuery.predicate]'s addIndexed, or
+// bind the flag's 1, and the partial cases name the primary key.
 func TestEveryPartiallyIndexedFilterSeeksItsIndex(t *testing.T) {
 	t.Parallel()
 	db, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
@@ -40,6 +41,8 @@ func TestEveryPartiallyIndexedFilterSeeksItsIndex(t *testing.T) {
 		// A TYPE BESIDE THE TURN, as the Advisor asks how a turn's last run ended:
 		// the turn's few rows are sought, never every row of the type.
 		{"turn_id and a type", ListQuery{TurnID: "t-1", Type: "executor_collected"}, "crewlet_events_turn_idx"},
+		{"marked", ListQuery{Marked: true, Since: now().Add(-7 * 24 * time.Hour), Until: now()},
+			"crewlet_events_step_marked_idx"},
 	} {
 		query, args := c.q.listSQL(DefaultListLimit, now())
 		plan := planOf(t, db, query, args)

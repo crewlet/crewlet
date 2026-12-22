@@ -45,6 +45,7 @@ export interface AdvisorFix {
     | "open_page"
     | "external_step"
     | "ask_crewlet"
+    | "draft_issue"
     | "atlas_act"
     | "none"
     | (string & {});

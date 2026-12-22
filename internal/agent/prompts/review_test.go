@@ -211,6 +211,7 @@ func TestTheReviewTellsTheStepsThatWentWrongOnlyWhereOneDid(t *testing.T) {
 	contains(t, p, "\n## Steps that failed or repeated\n",
 		"A failed step is no mistake by itself, and no reason by itself to send the work back",
 		"it cannot show how the agent got past one of these", "A step missing here proves nothing.",
+		"Where one should not have gone wrong, say whose fault it looks like in `marks`",
 		"1. Bash: go test ./...\n   failed 2 of the 3 times it was made, last failed at call 4 of its run's 40; the "+
 			"same call worked after that\n   first line: exit code 1: --- FAIL: TestA\n   last line: FAIL a 0.1s\n",
 		"2. Edit: /repo/a.go\n   failed, at call 9 of its run's 40\n   first line: String to replace not found\n",

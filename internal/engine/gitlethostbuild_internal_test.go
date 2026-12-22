@@ -536,7 +536,7 @@ func TestTwoDirectoriesOnOnePoolAreOneVolume(t *testing.T) {
 
 // gitlet.max_transfers' DESCRIPTION SAYS WHAT THE POOL RESOLVES ITS ZERO TO —
 // four transfers a process slot, and no more than one for every
-// gitproc.TransferShare of the node's memory. The schema and the docs read the
+// gitproc.TransferShare the node's lines leave. The schema and the docs read the
 // description, and config cannot import the pool that owns the figures, so
 // the two are held together here, where both are importable.
 func TestTheMaxTransfersDescriptionIsThePoolsDefault(t *testing.T) {
@@ -550,7 +550,7 @@ func TestTheMaxTransfersDescriptionIsThePoolsDefault(t *testing.T) {
 	if gitproc.TransfersPerProcess != 4 || !strings.Contains(desc, "four for each of max_processes") ||
 		!strings.Contains(desc, share) {
 		t.Fatalf("gitlet.max_transfers says %q; the pool resolves 0 to %d a process slot and one "+
-			"for every %s of memory", desc, gitproc.TransfersPerProcess, share)
+			"for every %s its lines leave", desc, gitproc.TransfersPerProcess, share)
 	}
 }
 

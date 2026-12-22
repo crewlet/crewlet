@@ -354,8 +354,10 @@ those are judged together:
   - Text moved into a file no take carries (`never_carried`): under a skill's
     `.git`, or at a memory place the harness states, one the home would load.
   - Text moved into a place left out whole (another working directory's memory,
-    a checkout, a shared directory whose setup is unknown), or into a file past
-    where a listing stopped (`unlisted`).
+    a checkout, a shared directory whose setup is unknown), or into a file of a
+    directory not read whole (`unlisted`): one past where the listing stopped,
+    any behind a link past its share, or any where a file, a dangling link or
+    a directory the box cannot enter hides it.
   - Text moved into a file its row declares state.
   - Text moved into a file outside every skill that no take carries, as a
     note's lock file (`memories/MEMORY.md.lock`).

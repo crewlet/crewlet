@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
 // THE JOB'S MAIN THREAD, READ ONCE. A relaunch carrying a round on in the
@@ -78,6 +79,9 @@ type MainThreadAsk struct {
 	// thread as its harness wrote it ([ThreadSummary]), which the read keeps
 	// scrubbed ([summaryKeeper]) or not at all.
 	Summary bool
+	// Clock is this process's incarnation, which names its clock on every
+	// instant the read dates by it ([TakeReceipts.Seen]).
+	Clock string
 }
 
 // AskedTake is one hook's serve whose receipt is asked: its take
@@ -88,6 +92,10 @@ type AskedTake struct {
 	Take     string
 	Boundary types.SteerBoundary
 	Digest   string
+	// At is when it was served ([HookServed.At], [HookServed.Clock]): what a
+	// hook's receipt says its note was seen at, its harness's record having no
+	// time of its own.
+	At incarnation.Instant
 	// Read marks a serve of a note already read, in [MainThreadAsk.Served]
 	// alone: no receipt is asked of it.
 	Read bool
@@ -104,8 +112,26 @@ type TakeReceipts struct {
 	Restarted []string
 	// Absent are takes its whole thread proves it never took.
 	Absent []string
+	// Seen is when the session shows the request that first carried a held
+	// take's note went out ([NoteRead.Seen]), by take; none where it does not say.
+	Seen map[string]incarnation.Instant
+	// CallsSince is, for a session that times nothing, how many calls to the
+	// bridge it shows made by a reply after a held take's note, by take: what
+	// [BridgeLog.beforeLast] reads the instant off. None where it shows none.
+	CallsSince map[string]int
 	// Why is why the read decided no take, for the log.
 	Why string
+}
+
+// Saw says take's note was seen at at, nothing where at is zero.
+func (r *TakeReceipts) Saw(take string, at incarnation.Instant) {
+	if at.IsZero() {
+		return
+	}
+	if r.Seen == nil {
+		r.Seen = map[string]incarnation.Instant{}
+	}
+	r.Seen[take] = at
 }
 
 // decided reports whether the receipts settle any take.
@@ -195,7 +221,7 @@ func launchServes(run PendingRun, withRead bool) []AskedTake {
 				continue
 			}
 			takes = append(takes, AskedTake{Take: h.Take, Boundary: types.SteerBoundary(h.Boundary), Digest: h.Digest,
-				Read: n.Read != nil})
+				At: h.served(), Read: n.Read != nil})
 		}
 	}
 	return takes
@@ -233,7 +259,7 @@ func (c *Coordinator) readMainThread(ctx context.Context, run PendingRun, box Sa
 	counts, uncounted := read == BoxReadCollect && traits.Reads, !traits.CountsCutOff
 	counted := counts && at.final && (!uncounted || !at.cutOff)
 	ask := MainThreadAsk{Session: run.SessionRan(), Release: result.HarnessVersion, Count: counted,
-		Next: counted, Ended: !at.cutOff, Summary: summary}
+		Next: counted, Ended: !at.cutOff, Summary: summary, Clock: c.incarnation}
 	if asksTakeReceipts(run, traits) {
 		ask.Takes, ask.Served = askedTakes(run), servedTakes(run)
 	}

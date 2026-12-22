@@ -131,6 +131,12 @@ func (f overSharedLink) carried(way linktest.Way) int64 {
 	return f.link.Count(f.dataAccount, way).Carried
 }
 
+// begun is carried and what the link is writing: the most of the data
+// connection's bytes the far side can have been sent ([linktest.Count]).
+func (f overSharedLink) begun(way linktest.Way) int64 {
+	return f.link.Count(f.dataAccount, way).Begun
+}
+
 // answer has the far side answer every request on subject with nothing, once
 // the data connection reaches it.
 func (f overSharedLink) answer(t *testing.T, subject string) {
@@ -332,12 +338,12 @@ func renewalsCrossAhead(t *testing.T, f overSharedLink,
 	start = f.carried(way)
 	done = bulk(t, "kv.bulk.shared")
 	ok, err := shared.Renew(ctx, knownSeat(1), owner, onShared.Epoch, knownTTL)
-	got := f.carried(way) - start
+	got := f.begun(way) - start
 	switch {
 	case err != nil && !errors.Is(err, coord.ErrUnavailable):
 		t.Fatalf("the renewal over the data connection = %v, want an answer or unknown", err)
 	case err == nil && ok && got < uploadBytes:
-		t.Errorf("the control's renewal was answered with %d bytes of the %d-byte bulk carried: "+
+		t.Errorf("the control's renewal was answered with %d bytes of the %d-byte bulk begun: "+
 			"the case cannot tell a renewal behind the bulk from one beside it", got, uploadBytes)
 	}
 	if err := <-done; err != nil {
@@ -456,12 +462,12 @@ func TestARenewalIsNotHeldByTheQueueClientsLock(t *testing.T) {
 	start := carried()
 	returned = publish("kv.locked.shared")
 	ok, err := shared.Renew(ctx, knownSeat(1), owner, onShared.Epoch, knownTTL)
-	got := carried() - start
+	got := link.Count(linktest.Client("queue"), linktest.ToBroker).Begun - start
 	switch {
 	case err != nil && !errors.Is(err, coord.ErrUnavailable):
 		t.Fatalf("the renewal over the queue's connection = %v, want an answer or unknown", err)
 	case err == nil && ok && got < lockedBytes:
-		t.Errorf("the control's renewal was answered with %d bytes of the %d-byte publish carried: "+
+		t.Errorf("the control's renewal was answered with %d bytes of the %d-byte publish begun: "+
 			"the case cannot tell a renewal behind the lock from one beside it", got, lockedBytes)
 	}
 	<-returned

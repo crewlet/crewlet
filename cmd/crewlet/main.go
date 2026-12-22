@@ -276,7 +276,8 @@ Usage:
   crewlet schema [tier]       Print a tier's JSON Schema (company by default),
                               or the issue report or insights catalogue
   crewlet reference [page]    Print a reference page this build generates (every
-                              metric, every alarm), or list the pages
+                              metric, every alarm, a node's memory lines), or
+                              list the pages
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state

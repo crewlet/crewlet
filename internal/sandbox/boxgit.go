@@ -48,13 +48,13 @@ func GitAccessStep(token string) SetupStep {
 	return SetupStep{Name: "gitlet-access", Files: map[string]string{GitAccessFile: token}}
 }
 
-// gitConfigCount and its two siblings are git's own variables for
+// GitConfigCountVar and its two siblings are git's own variables for
 // configuration handed through the environment (git-config(1), "ENVIRONMENT"):
 // a count, and a key and a value for each index below it.
 const (
-	gitConfigCount = "GIT_CONFIG_COUNT"
-	gitConfigKey   = "GIT_CONFIG_KEY_"
-	gitConfigValue = "GIT_CONFIG_VALUE_"
+	GitConfigCountVar = "GIT_CONFIG_COUNT"
+	gitConfigKey      = "GIT_CONFIG_KEY_"
+	gitConfigValue    = "GIT_CONFIG_VALUE_"
 )
 
 // GitConfigParametersVar is the variable `git -c` hands its settings to the
@@ -96,13 +96,18 @@ type BoxGit struct {
 
 // Launch is the box's git environment over run ([BoxGit.Env]) with the
 // credential its helper answers with, which the launch writes into the box
-// ([LaunchEnv.GitAccess]).
+// ([LaunchEnv.GitAccess]), and that environment as it is over no operator's
+// ([LaunchEnv.GitOwn]).
 func (g BoxGit) Launch(run map[string]string) (LaunchEnv, error) {
 	env, err := g.Env(run)
 	if err != nil {
 		return LaunchEnv{}, err
 	}
-	return LaunchEnv{Env: env, GitAccess: g.Token}, nil
+	own, err := g.Env(nil)
+	if err != nil {
+		return LaunchEnv{}, err
+	}
+	return LaunchEnv{Env: env, GitAccess: g.Token, GitOwn: own}, nil
 }
 
 // Env is the box's git environment over run, the run environment assembled
@@ -179,7 +184,7 @@ func (g BoxGit) Env(run map[string]string) (map[string]string, error) {
 		{"core.untrackedCache", "true"},
 	}...)
 	out := map[string]string{GitURLVar: base, GitConfigParametersVar: credential,
-		gitConfigCount: strconv.Itoa(n + len(entries))}
+		GitConfigCountVar: strconv.Itoa(n + len(entries))}
 	for i, e := range entries {
 		out[gitConfigKey+strconv.Itoa(n+i)] = e.key
 		out[gitConfigValue+strconv.Itoa(n+i)] = e.value
@@ -192,7 +197,7 @@ func (g BoxGit) Env(run map[string]string) (map[string]string, error) {
 // a non-negative integer, and a key and a value for every index below it —
 // and zero where it sets none.
 func operatorGitConfig(run map[string]string) (int, error) {
-	raw, set := run[gitConfigCount]
+	raw, set := run[GitConfigCountVar]
 	if !set {
 		return 0, nil
 	}
@@ -200,18 +205,34 @@ func operatorGitConfig(run map[string]string) (int, error) {
 	if err != nil || n < 0 {
 		return 0, fmt.Errorf("sandbox: the run environment (role.sandbox.env or a setup step's env) sets "+
 			"%s=%q, which is not a count: a box's git refuses it, so every clone of Gitlet's "+
-			"repositories would fail", gitConfigCount, raw)
+			"repositories would fail", GitConfigCountVar, raw)
 	}
 	for i := range n {
 		for _, name := range []string{gitConfigKey + strconv.Itoa(i), gitConfigValue + strconv.Itoa(i)} {
 			if _, ok := run[name]; !ok {
 				return 0, fmt.Errorf("sandbox: the run environment (role.sandbox.env or a setup step's env) "+
 					"sets %s=%d but no %s: a box's git refuses a configuration with a hole in it, so every "+
-					"clone of Gitlet's repositories would fail", gitConfigCount, n, name)
+					"clone of Gitlet's repositories would fail", GitConfigCountVar, n, name)
 			}
 		}
 	}
 	return n, nil
+}
+
+// GitEntriesCut reports whether git would refuse the configuration env hands
+// it once only what kept answers for is left: a count above zero with a key or
+// a value of an entry below it gone, which fails every git command there is.
+func GitEntriesCut(env map[string]string, kept func(name string) bool) bool {
+	n, err := operatorGitConfig(env)
+	if err != nil {
+		return false // refused already, whatever is dropped
+	}
+	for i := range n {
+		if !kept(gitConfigKey+strconv.Itoa(i)) || !kept(gitConfigValue+strconv.Itoa(i)) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainWord reports s is lowercase letters alone: a word a shell reads as

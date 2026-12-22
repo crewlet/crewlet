@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/runstep"
 )
 
 // The agent turn: its phases, its live progress, and its two completion
@@ -913,6 +914,11 @@ type AgentPhaseCompleted struct {
 	// Notes is free text kept short: review's notes, rejected sub-agent tools,
 	// missing tool names from Execute.
 	Notes string `json:"notes"`
+	// StepMarks is what a review said of the steps of the run it judged, one a
+	// step, in the order it was shown them: whose fault each looked like, and why.
+	// The review's word and no fact ([runstep.Mark]), so a reader shows it as one.
+	// Absent on a review that marked none and on every other phase.
+	StepMarks []runstep.Mark `json:"step_marks,omitempty"`
 	// ToolsAvailable is the tools whose JSON schemas were actually passed in
 	// the call: what the model could invoke. On the execute phase that
 	// collects its executor it is what the run held: every tool its seat

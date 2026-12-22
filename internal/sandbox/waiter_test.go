@@ -152,7 +152,7 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 	rigNow := func() time.Time { return rig.now }
 	runs := memory.NewFleet()
 	runs.Clock = func() time.Time { return rig.now.Add(rig.runsOff) }
-	rig.pending = NewCoordStore(runs, fleetOf(rigNow)).WithClock(rigNow)
+	rig.pending = NewCoordStore(runs, fleetOf(rigNow)).WithClock(rigNow).OnIncarnation(rigClock)
 	manager, err := NewManager(ManagerOptions{
 		Providers: map[Placement]Provider{cell: rig.provider},
 		Runners:   map[string]Runner{"claude-code": rig.runner},

@@ -7,6 +7,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -51,26 +52,40 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 // the run's over it ([codexConfigTOML]), as a person's session loads the home's
 // MCP servers, profiles and hook trust. The run's servers replace any of the
 // home's by the same name; the run's standing instructions follow the home's
-// own, both kept. A home with none is the run's alone, as written.
-func codexConfigOver(home, run string) (string, error) {
-	if strings.TrimSpace(home) == "" {
-		return run, nil
-	}
-	var base, own map[string]any
+// own, both kept; its shell policy goes into the home's, with handed set
+// ([codexShellPolicyOver]); and what Crewlet only prefers fills in below what
+// the home and layers say ([codexDefaults]). A home with none is the run's as
+// written, with those two after it.
+func codexConfigOver(home, run string, layers codexLayers, handed map[string]string) (string, error) {
+	base, own := map[string]any{}, map[string]any{}
 	if _, err := toml.Decode(home, &base); err != nil {
-		return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml does not read as TOML, so the "+
-			"run's configuration cannot be added to it; Codex itself would refuse it: %w", err)
+		return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml does not read as TOML%s, so the "+
+			"run's configuration cannot be added to it; Codex itself would refuse it", harnessprofile.TOMLFault(err))
 	}
 	if _, err := toml.Decode(run, &own); err != nil {
 		return "", fmt.Errorf("executor: reading back the run's Codex configuration: %w", err)
+	}
+	policy, ok := base[codexShellPolicyKey].(map[string]any)
+	if !ok && base[codexShellPolicyKey] != nil {
+		return "", codexHomeHolds(codexShellPolicyKey, base[codexShellPolicyKey], "a table", "the run's shell policy")
+	}
+	base[codexShellPolicyKey] = codexShellPolicyOver(policy, layers, handed)
+	for key, value := range codexDefaults() {
+		codexDefault(base, key, value, layers.below)
+	}
+	if strings.TrimSpace(home) == "" {
+		rest, err := codexEncoded(base)
+		if err != nil {
+			return "", err
+		}
+		return run + "\n" + rest, nil
 	}
 	for key, value := range own {
 		switch key {
 		case "mcp_servers":
 			servers, ok := base[key].(map[string]any)
 			if !ok && base[key] != nil {
-				return "", fmt.Errorf("executor: the box home's ~/.codex/config.toml holds mcp_servers as "+
-					"%T, not a table, so the run's servers cannot be added to it", base[key])
+				return "", codexHomeHolds(key, base[key], "a table", "the run's servers")
 			}
 			if servers == nil {
 				servers = map[string]any{}
@@ -80,16 +95,82 @@ func codexConfigOver(home, run string) (string, error) {
 			}
 			base[key] = servers
 		case "developer_instructions":
-			if mine, ok := base[key].(string); ok && strings.TrimSpace(mine) != "" {
+			mine, ok := base[key].(string)
+			if !ok && base[key] != nil {
+				return "", codexHomeHolds(key, base[key], "text", "the run's instructions")
+			}
+			if strings.TrimSpace(mine) != "" {
 				value = mine + "\n\n" + value.(string)
 			}
 			base[key] = value
 		default:
-			base[key] = value
+			codexDefault(base, key, value, layers.below)
 		}
 	}
+	return codexEncoded(base)
+}
+
+// codexHomeHolds refuses a home whose key is of another shape than Codex reads,
+// which what, added to it, would write over.
+func codexHomeHolds(key string, value any, shape, what string) error {
+	held := "a value"
+	switch value.(type) {
+	case string:
+		held = "text"
+	case bool:
+		held = "true or false"
+	case int64, float64:
+		held = "a number"
+	case []any, []map[string]any:
+		held = "a list"
+	case map[string]any:
+		held = "a table"
+	}
+	return fmt.Errorf("executor: the box home's ~/.codex/config.toml holds %s as %s, not %s, so %s cannot be "+
+		"added to it; Codex itself would refuse it", key, held, shape, what)
+}
+
+// codexAnalyticsKey is the table of Codex's configuration that says whether it
+// reports to its vendor.
+const codexAnalyticsKey = "analytics"
+
+// codexDefaults are the settings Crewlet prefers and a run can do without, so
+// that a person's own answer holds: no analytics to the vendor, which Codex
+// sends where nobody says.
+func codexDefaults() map[string]any {
+	return map[string]any{codexAnalyticsKey: map[string]any{"enabled": false}}
+}
+
+// codexDefault writes value for key into base, the home's own, where neither
+// it nor a layer below it answers, a table key by key.
+func codexDefault(base map[string]any, key string, value any, below map[string]any) {
+	own, set := base[key]
+	table, nested := value.(map[string]any)
+	if !nested {
+		if !set && below[key] == nil {
+			base[key] = value
+		}
+		return
+	}
+	mine, ok := own.(map[string]any)
+	if set && !ok {
+		return
+	}
+	if mine == nil {
+		mine = map[string]any{}
+	}
+	under, _ := below[key].(map[string]any)
+	for name, v := range table {
+		codexDefault(mine, name, v, under)
+	}
+	if len(mine) > 0 {
+		base[key] = mine
+	}
+}
+
+func codexEncoded(config map[string]any) (string, error) {
 	var b strings.Builder
-	if err := toml.NewEncoder(&b).Encode(base); err != nil {
+	if err := toml.NewEncoder(&b).Encode(config); err != nil {
 		return "", fmt.Errorf("executor: rendering the run's Codex configuration over the home's: %w", err)
 	}
 	return b.String(), nil

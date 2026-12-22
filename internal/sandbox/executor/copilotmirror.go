@@ -118,7 +118,9 @@ func copilotMap(paths Paths, mirrors map[string]string) string {
 // Copilot left with. NEVER ONE THAT ANSWERED: a tool runs only after an
 // answer, so a launch with none did no work, and one with any is not repeated.
 // A wrapper between Copilot and its extension, which 1.0.129 has none of,
-// would take the signals in Copilot's place.
+// would take the signals in Copilot's place. The ended launch's own line,
+// "session not found" for the session deleted under it, stays above ours on the
+// error stream: no limit or sign-in marker of Copilot's profile matches it.
 func copilotMapSeen(paths Paths) string {
 	return fmt.Sprintf(`if [ -z "$endedas" ] && [ -z "$nm" ] && [ -f %s ] && ! fresh | grep -qF '"type":"assistant.message"'; then nm=1; `+
 		`printf '{"type":"%s","data":{"mirror":true,"release":"%%s"}}\n' "$mr"; `+
