@@ -178,6 +178,54 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	}
 }
 
+// A SAVE NEVER OPENS A DATABASE THE RUN DID NOT USE: where a link moved since, the
+// path OpenCode would open leads elsewhere, to a person's database perhaps, and the
+// save fails, naming both, before any OpenCode starts there. Once the path leads
+// back it packs the session.
+//
+// Mutations, each red: start OpenCode all the same; compare the paths as they are
+// written; end as a box that holds no session.
+func TestAnOpenCodeSaveNeverOpensAnotherDatabase(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ moved, to string }{
+		"its directory linked out":                {".local/share/opencode", "THEIRS"},
+		"its directory linked within the home":    {".local/share/opencode", "HOME/elsewhere"},
+		"a directory above it linked out":         {".local/share", "THEIRS"},
+		"the database linked to another's":        {".local/share/opencode/opencode.db", "THEIRS/opencode.db"},
+		"the database linked to where none is":    {".local/share/opencode/opencode.db", "HOME/none/opencode.db"},
+		"its directory a link that leads nowhere": {".local/share/opencode", "HOME/nowhere/opencode"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, b := openCodeBox(t, t.TempDir())
+			theirs := t.TempDir()
+			writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/opencode", openCodeInItsData)
+			if err := os.Mkdir(filepath.Join(b.Home(), "elsewhere"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go"})
+			at, to := filepath.Join(b.Home(), c.moved), strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(c.to)
+			if err := errors.Join(os.Rename(at, at+".was"), os.Symlink(to, at)); err != nil {
+				t.Fatal(err)
+			}
+			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); err == nil || !strings.Contains(err.Error(), "no longer leads to the database the run used") {
+				t.Errorf("a save packed %+v (%v), want it failed, naming the database the path no longer leads to", saved, err)
+			}
+			for _, dir := range []string{theirs, filepath.Join(b.Home(), "elsewhere")} {
+				if made := filesBelow(t, dir); len(made) != 0 {
+					t.Errorf("OpenCode was started on %s, which holds %v", dir, slices.Sorted(maps.Keys(made)))
+				}
+			}
+			if err := errors.Join(os.Remove(at), os.Rename(at+".was", at)); err != nil {
+				t.Fatal(err)
+			}
+			if saved, err := runner.PackSave(t.Context(), b, takerA, ""); err != nil || saved.SessionID != res.SessionID {
+				t.Errorf("with the path back a save packed %+v (%v), want the run's session %q", saved, err, res.SessionID)
+			}
+		})
+	}
+}
+
 // A SESSION THAT WENT ON IN ANOTHER DATABASE IS NOT CONTINUED FROM AN OLDER COPY:
 // one run works in the home's database, the next, its data linked out, in the
 // box's own, and the third, the link gone, in the home's again, which holds the
