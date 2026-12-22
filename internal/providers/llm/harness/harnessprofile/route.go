@@ -1,6 +1,8 @@
 package harnessprofile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"regexp"
@@ -28,8 +30,7 @@ func (p *Profile) RouteEnv() []string {
 // ErrNotRoute is a route variable's value that is no route ([Profile.RouteValue]).
 var ErrNotRoute = errors.New("the value is no route: give an address that parses as a URL " +
 	"(scheme://host[:port][/path]), a host and port (host:port), a plain name (letters, digits, '.', " +
-	"'_', '-', '~', '+'; after 'custom:' for a provider the harness's own configuration defines), or a " +
-	"file's path beginning with '/' or '~'")
+	"'_', '-', '~', '+'), or a file's path beginning with '/' or '~'")
 
 // ErrRouteHoldsCredential is a route value, or a segment of its path, shaped
 // like a credential ([Profile.credentialShaped]): a key belongs in the entry's
@@ -41,10 +42,13 @@ var ErrRouteHoldsCredential = errors.New("the value, or a segment of its path, i
 // project, a host, a switch, a provider type or a file's path.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9._/~+-]+$`)
 
-// customProvider begins the name Hermes gives a provider its own configuration
-// defines (custom:local). The one word before a colon a name may have: any
-// other pair is refused, since user:password is one.
-const customProvider = "custom:"
+// chosenNames is the route variables that hold a name somebody chose, spelled as
+// they like: an AWS profile's may hold a space, a domain-scoped Google
+// project's a colon (example.com:my-project), and Hermes names a provider its
+// configuration defines custom:<name>. A region is no such name: it is the
+// cloud's own word, always a plain name, so any other value is a mistake.
+var chosenNames = []string{"AWS_PROFILE", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_PROJECT_ID",
+	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"}
 
 // credentialPrefixes is how the registered runners' credentials begin where no
 // profile declares it (token_prefix, api_key_prefix): Anthropic's, OpenAI's and
@@ -60,33 +64,38 @@ var credentialPrefixes = []string{"sk-", "xai-", "ghp_", "gho_", "ghu_", "ghs_",
 // id is at most 30 characters; a gateway named xai-gw), never a key.
 const keyBody = 32
 
-// keyChars is what a credential's body is made of.
-var keyChars = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+// keyChars is what a credential's body is made of, and betweenKeys what is not.
+var (
+	keyChars    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	betweenKeys = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+)
 
 // defaultPorts is the port each scheme reaches unnamed.
 var defaultPorts = map[string]string{"http": "80", "https": "443", "ws": "80", "wss": "443"}
 
-// RouteValue is value as a route, an entry's identity is built from. An address
+// RouteValue is variable's value as a route, an entry's identity is built from,
+// a name somebody chose ([chosenNames]) by [Profile.chosenName]. An address
 // is cleaned of all that cannot change where a request goes: its userinfo,
 // query and fragment are dropped, its scheme and host lower-cased, a default
 // port dropped, dot segments resolved and one trailing slash dropped, so
 // /v1 and /v1/ are one route and /v1/a and /v1/b two (a gateway routed by path).
 // A schemeless host:port keeps both, its host lower-cased ([Profile.hostPortRoute]).
-// A plain name, one after [customProvider] too, or a file's path is kept as it
-// is, case included: folding would join two AWS profiles. A value, or a segment
-// of its path, shaped like a credential is [ErrRouteHoldsCredential], and
-// anything else [ErrNotRoute]: neither error holds the value.
-func (p *Profile) RouteValue(value string) (string, error) {
+// A plain name or a file's path is kept as it is, case included. A value, or a
+// segment of its path, shaped like a credential is [ErrRouteHoldsCredential],
+// and anything else [ErrNotRoute]: neither error holds the value.
+func (p *Profile) RouteValue(variable, value string) (string, error) {
+	if slices.Contains(chosenNames, variable) {
+		return p.chosenName(value)
+	}
 	if hostPort, ok, err := p.hostPortRoute(value); ok {
 		return hostPort, err
 	}
 	if !strings.Contains(value, "://") {
 		filePath := strings.HasPrefix(value, "/") || strings.HasPrefix(value, "~")
-		name := strings.TrimPrefix(value, customProvider)
-		if !plainName.MatchString(name) || (strings.Contains(name, "/") && !filePath) {
+		if !plainName.MatchString(value) || (strings.Contains(value, "/") && !filePath) {
 			return "", ErrNotRoute
 		}
-		for segment := range strings.SplitSeq(name, "/") {
+		for segment := range strings.SplitSeq(value, "/") {
 			if p.labelKeyShaped(segment) {
 				return "", ErrRouteHoldsCredential
 			}
@@ -115,6 +124,22 @@ func (p *Profile) RouteValue(value string) (string, error) {
 	path := (&url.URL{}).ResolveReference(&url.URL{Scheme: scheme, Host: host, Path: u.Path,
 		RawPath: u.RawPath}).EscapedPath()
 	return scheme + "://" + host + strings.TrimSuffix(path, "/"), nil
+}
+
+// chosenName is value, a name somebody chose ([chosenNames]), as a route: itself
+// where it is a plain name, case included, and else its digest, since it may be
+// anything (user:password too) and a route is never to hold that. No plain name
+// has a digest's colon, so no two names are one route. One with a part shaped
+// like a credential is [ErrRouteHoldsCredential].
+func (p *Profile) chosenName(value string) (string, error) {
+	if slices.ContainsFunc(betweenKeys.Split(value, -1), p.credentialShaped) {
+		return "", ErrRouteHoldsCredential
+	}
+	if plainName.MatchString(value) {
+		return value, nil
+	}
+	sum := sha256.Sum256([]byte(value))
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
 // credentialShaped reports whether segment is shaped like a credential: one of

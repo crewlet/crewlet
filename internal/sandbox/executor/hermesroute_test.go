@@ -18,8 +18,8 @@ import (
 // is written here with two values Hermes takes for it, read in its code or its
 // SDKs' (1.0.8's), never taken from the runner's or the profile's own list.
 //
-// Mutations, each red on its own row: drop a variable from identity_env;
-// refuse custom:<name> as a route (HERMES_INFERENCE_PROVIDER's row).
+// Mutations, each red on its own row: drop a variable from identity_env; hold a
+// profile's, a project's or a provider's name to an address's rule.
 func TestHermesEntriesOnTwoRoutesShareNoSignInAndNoSession(t *testing.T) {
 	t.Parallel()
 	plans := harness.FleetPlans(func(info string) []byte { return []byte("a fleet's/" + info) })
@@ -31,12 +31,12 @@ func TestHermesEntriesOnTwoRoutesShareNoSignInAndNoSession(t *testing.T) {
 		"HERMES_INFERENCE_PROVIDER":        {"openrouter", "custom:local"},
 		"AWS_REGION":                       {"us-east-1", "eu-west-1"},
 		"AWS_DEFAULT_REGION":               {"us-east-1", "eu-west-1"},
-		"AWS_PROFILE":                      {"prod", "staging"},
+		"AWS_PROFILE":                      {"Prod Team", "prod team"},
 		"AWS_ENDPOINT_URL":                 {"https://aws-a.example.com", "https://aws-b.example.com"},
 		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": {"https://bedrock-a.example.com", "https://bedrock-b.example.com"},
-		"VERTEX_PROJECT_ID":                {"acme-prod", "acme-dr"},
+		"VERTEX_PROJECT_ID":                {"acme-prod", "example.com:acme-prod"},
 		"VERTEX_REGION":                    {"global", "us-east5"},
-		"GOOGLE_CLOUD_PROJECT":             {"acme-prod", "acme-dr"},
+		"GOOGLE_CLOUD_PROJECT":             {"acme-prod", "example.com:acme-prod"},
 		"GCLOUD_PROJECT":                   {"acme-prod", "acme-dr"},
 	} {
 		t.Run(name, func(t *testing.T) {

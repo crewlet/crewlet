@@ -12,13 +12,12 @@ import (
 // THAT IS NO ROUTE IS REFUSED, never with the value. An address keeps its scheme,
 // host, port and path and loses its userinfo, query and fragment, where a credential
 // may ride, and what only spells one place two ways (case, a default port, dot
-// segments, a trailing slash). A schemeless host:port keeps both; a plain name, one
-// after custom: too, and a file's path are kept, case included.
+// segments, a trailing slash). A schemeless host:port keeps both; a plain name and a
+// file's path are kept, case included.
 //
 // Mutation: keep userinfo, query, default port or trailing slash, drop the path,
 // skip dot segments, fold a name's or file's case, refuse a host:port or admit one
-// with a path, refuse custom:local or drop its prefix, admit another word before a
-// colon, a schemeless '/' or an unparsable value: red.
+// with a path, admit a word before a colon, a schemeless '/' or an unparsable value: red.
 func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) {
 	t.Parallel()
 	profile, ok := harnessprofile.Builtin("claude-code")
@@ -54,9 +53,8 @@ func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) 
 		"user:planted-9@ollama.example.com:11434":       "",
 		"ollama.example.com:port":                       "",
 		"prod":                                          "prod",
-		"custom:local":                                  "custom:local",
-		"custom:":                                       "",
-		"custom:/etc/planted-10":                        "",
+		"example.com:my-project":                        "",
+		"us east 1":                                     "",
 		"user:planted-11":                               "",
 		"1":                                             "1",
 		"/home/agent/.copilot/Providers.json":           "/home/agent/.copilot/Providers.json",
@@ -69,7 +67,7 @@ func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) 
 		"https://":                                      "",
 		"":                                              "",
 	} {
-		got, err := profile.RouteValue(value)
+		got, err := profile.RouteValue("ANTHROPIC_BASE_URL", value)
 		switch {
 		case want == "" && (!errors.Is(err, harnessprofile.ErrNotRoute) || got != ""):
 			t.Errorf("RouteValue(%q) = %q, %v; want it refused", value, got, err)
@@ -87,9 +85,8 @@ func TestARouteIsItsCleanedAddressAndAValueThatIsNoRouteIsRefused(t *testing.T) 
 // family below written out) and runs a key's length would put the key in the
 // entry's identity. A name that only begins so (xai-gw, a GCP project) is kept.
 //
-// Mutation: drop a prefix, skip the profile's own, check address paths alone, a
-// host only once lower-cased or custom: with its name, drop the length, or echo
-// the value: red.
+// Mutation: drop a prefix, skip the profile's own, check address paths alone or
+// a host only once lower-cased, drop the length, or echo the value: red.
 func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 	t.Parallel()
 	profile, ok := harnessprofile.Builtin("claude-code")
@@ -106,7 +103,7 @@ func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 	}
 	refused := func(p harnessprofile.Profile, value string) {
 		t.Helper()
-		got, err := p.RouteValue(value)
+		got, err := p.RouteValue("ANTHROPIC_BASE_URL", value)
 		if !errors.Is(err, harnessprofile.ErrRouteHoldsCredential) || got != "" {
 			t.Errorf("RouteValue(%q) = %q, %v; want it refused as holding a credential", value, got, err)
 		} else if strings.Contains(err.Error(), "planted") {
@@ -126,7 +123,6 @@ func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 	refused(harnessprofile.Profile{APIKeyPrefix: "mk-"}, "https://gateway.example.com/mk-"+body+"/v1")
 	refused(harnessprofile.Profile{TokenPrefix: "mt-"}, "mt-"+body)
 	refused(profile, "sk-"+strings.Repeat("a", harnessprofile.KeyBody))
-	refused(profile, "custom:sk-"+body)
 	// A HOST SHAPED LIKE A KEY, as written: a host:port's and an address's.
 	refused(profile, "sk-"+body+":11434")
 	refused(profile, "AIza"+body+":443")
@@ -137,8 +133,67 @@ func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 	for _, name := range []string{"https://gateway.ai.cloudflare.com/v1/acct/xai-gw/openai",
 		"https://proxy.example.com/xai-proxy/v1", "sk-my-gcp-project", "/etc/xai-proxy/providers.json",
 		"sk-" + strings.Repeat("a", harnessprofile.KeyBody-1)} {
-		if _, err := profile.RouteValue(name); err != nil {
+		if _, err := profile.RouteValue("ANTHROPIC_BASE_URL", name); err != nil {
 			t.Errorf("RouteValue(%q), a name, was refused: %v", name, err)
+		}
+	}
+}
+
+// A NAME SOMEBODY CHOSE IS A ROUTE HOWEVER IT IS SPELLED, one that is no plain
+// name as its digest alone. An AWS profile's may hold a space, a Google
+// project's a domain and a colon, a Hermes provider's custom: before it; such an
+// entry was refused with no way round it. The route never holds what is no
+// plain name, since that may be a user and a password, no two names share one,
+// and a part shaped like a key is refused as anywhere. A region stays the
+// cloud's own word: one that is no plain name is refused.
+//
+// Mutations, each red: drop a variable from chosenNames, or put a region there;
+// give the value back undigested, folded or cut at its colon; read it as an
+// address first; judge a key's shape by the value whole.
+func TestANameSomebodyChoseIsARouteHoweverItIsSpelled(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	key := "sk-" + strings.Repeat("planted0", 5)
+	names := []string{"Planted Team", "planted team", "example.com:planted-project", "example.org:planted-project",
+		"custom:planted", "user:planted-1", "USER:11434", "user:11434", "https://user:planted-2@example.com/", "planted\nname"}
+	for _, variable := range []string{"AWS_PROFILE", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_PROJECT_ID",
+		"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"} {
+		t.Run(variable, func(t *testing.T) {
+			t.Parallel()
+			seen := map[string]string{}
+			for _, name := range names {
+				got, err := profile.RouteValue(variable, name)
+				if err != nil || !strings.HasPrefix(got, "sha256:") || strings.Contains(strings.ToLower(got), "planted") {
+					t.Errorf("RouteValue(%q) = %q, %v; want its digest", name, got, err)
+				}
+				if other, twice := seen[got]; twice {
+					t.Errorf("%q and %q are one route", name, other)
+				}
+				seen[got] = name
+				// A NAME SPELLED AS ANOTHER'S DIGEST is no plain name either, so it has one of its own.
+				if again, err := profile.RouteValue(variable, got); err != nil || again == got {
+					t.Errorf("the name %q is the route %q, %v; want a digest of its own", got, again, err)
+				}
+			}
+			for _, name := range []string{"prod", "Prod", "acme-prod"} {
+				if got, err := profile.RouteValue(variable, name); err != nil || got != name {
+					t.Errorf("RouteValue(%q) = %q, %v; want the plain name kept", name, got, err)
+				}
+			}
+			for _, name := range []string{key, "my " + key, "custom:" + key, "user:" + key + "@example.com"} {
+				got, err := profile.RouteValue(variable, name)
+				if !errors.Is(err, harnessprofile.ErrRouteHoldsCredential) || got != "" || strings.Contains(err.Error(), "planted") {
+					t.Errorf("RouteValue(%q) = %q, %v; want it refused as holding a credential, without it", name, got, err)
+				}
+			}
+		})
+	}
+	for _, region := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "CLOUD_ML_REGION", "VERTEX_REGION"} {
+		if got, err := profile.RouteValue(region, "us east 1"); !errors.Is(err, harnessprofile.ErrNotRoute) {
+			t.Errorf("%s: RouteValue(us east 1) = %q, %v; want it refused", region, got, err)
 		}
 	}
 }
