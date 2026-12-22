@@ -3794,6 +3794,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// redelivery is a NEW run with its own start and end (ADR-0017). Charged
 		// like any ending: a task's turn count is its attempts and its context
 		// cost is on the stream ([Engine.endSegment]).
+		tel.goesBack = goesBack(ctx, req, turn.Result{}, err)
 		e.endSegment(ctx, tel, runner.Spend{}, turn.Result{}, err,
 			tel.chargeFor(runner.Spend{}, turn.Result{}, err, time.Now().UTC()))
 		return turn.Result{}, err
@@ -3840,6 +3841,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// before the park and readers taking the newest record leave the turn parked
 	// for good. The runner holds the parked state until the frame unwinds, which
 	// this does not.
+	tel.goesBack = goesBack(ctx, req, res, err)
 	e.endSegment(ctx, tel, spend, res, err, charge)
 	stoppedAtPark := false
 	if res.Suspended {
