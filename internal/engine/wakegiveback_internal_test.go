@@ -59,12 +59,24 @@ func (r *routerRig) republished() map[uuid.UUID]*events.Event {
 	return out
 }
 
-// joinedAs is the outcome agent_turn_joined last recorded of each wake.
-func (r *routerRig) joinedAs() map[string]types.JoinOutcome {
-	out := map[string]types.JoinOutcome{}
+// joinedAs is the newest outcome agent_turn_joined records of each wake, by its
+// time: the read's own record is published behind the read, in no order. One
+// that follows the read is never under the read's id, or the event stream takes
+// it for the read's repeat.
+func (r *routerRig) joinedAs(t *testing.T) map[string]types.JoinOutcome {
+	t.Helper()
+	out, at := map[string]types.JoinOutcome{}, map[string]time.Time{}
 	for _, ev := range r.runs.pub.(*pub).sent() {
-		if j, ok := events.DataAs[*types.AgentTurnJoined](ev); ok {
-			out[j.WakeID] = j.Outcome
+		j, ok := events.DataAs[*types.AgentTurnJoined](ev)
+		if !ok {
+			continue
+		}
+		read := uuid.NewSHA1(steerJoinedNamespace, []byte(j.TurnID+"/"+j.WakeID))
+		if (j.Outcome == types.JoinHandedBack || j.Outcome == types.JoinStopped) && ev.ID == read {
+			t.Errorf("wake %s is recorded %s under its read's own id", j.WakeID, j.Outcome)
+		}
+		if prev, seen := at[j.WakeID]; !seen || ev.Timestamp.After(prev) {
+			out[j.WakeID], at[j.WakeID] = j.Outcome, ev.Timestamp
 		}
 	}
 	return out
@@ -140,7 +152,7 @@ func TestARunThatEndsWithoutAnsweringAMessageGivesItBackOnce(t *testing.T) {
 				if len(told) != 1 || told[0] != want {
 					t.Errorf("its turn is told %+v, want %+v", told, want)
 				}
-				if got := r.joinedAs()[asked.ID.String()]; got != types.JoinHandedBack {
+				if got := r.joinedAs(t)[asked.ID.String()]; got != types.JoinHandedBack {
 					t.Errorf("agent_turn_joined records it %q, want handed_back", got)
 				}
 				d.recordUnrun(ctx, "swe", []*events.Event{arrives})
@@ -257,7 +269,7 @@ func TestAStoppersOwnMessageEndsWithTheStop(t *testing.T) {
 			if tc.runs {
 				outcome, as = types.JoinHandedBack, chatlet.TakenHandedBack
 			}
-			if got := r.joinedAs()[own.ID.String()]; got != outcome {
+			if got := r.joinedAs(t)[own.ID.String()]; got != outcome {
 				t.Errorf("agent_turn_joined records it %q, want %q", got, outcome)
 			}
 			select {

@@ -40,13 +40,19 @@ import (
 
 // steerJoinedNamespace derives the one id every agent_turn_joined record of a
 // wake is published under, from the turn and the wake, whatever its outcome
-// and whoever reports it, so a wake is reported once; but a hand-back, which
-// follows the wake's read, under [steerHandedBackNamespace].
+// and whoever reports it, so a wake is reported once; but what follows the
+// wake's read under one of its own ([steerHandedBackNamespace],
+// [steerStoppedNamespace]): the event stream stores the first of one id alone
+// within its window ([queue.EventRepeatWindow]).
 var steerJoinedNamespace = uuid.MustParse("6b1f3c2e-9a4d-5e7f-8c1b-2d3e4f5a6b7c")
 
 // steerHandedBackNamespace derives the id of a wake's handed_back record, from
 // the turn and the wake, so a hand-back is reported once beside its read.
 var steerHandedBackNamespace = uuid.MustParse("0c6d8e2a-4b1f-5a3c-9d7e-1f2a3b4c5d6e")
+
+// steerStoppedNamespace derives the id of a wake's stopped record, as
+// [steerHandedBackNamespace] a handed_back one's.
+var steerStoppedNamespace = uuid.MustParse("3f9a7c15-6e2d-5b84-a1c3-7d8e9f0a1b2c")
 
 // wakeSealBody is the body a wake's seal covers. A FIXED STRUCT AND NO
 // omitempty, so the bytes are a function of the values alone.
@@ -441,8 +447,7 @@ func (s *runSteers) joined(ctx context.Context, ident runIdentity, items []opene
 }
 
 // publishJoined publishes what became of wake w, handed to job, under the one
-// id its records take ([steerJoinedNamespace], [steerHandedBackNamespace]) and
-// at when.
+// id its records take ([steerJoinedNamespace] and those beside it) and at when.
 func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w steer.Wake, job string,
 	outcome types.JoinOutcome, at *steer.Reading, when time.Time) error {
 	if s.pub == nil {
@@ -450,8 +455,11 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 	}
 	ev := events.New(steer.Joined(ident.turn, w, job, outcome, at), ident.trace)
 	namespace := steerJoinedNamespace
-	if outcome == types.JoinHandedBack {
+	switch outcome {
+	case types.JoinHandedBack:
 		namespace = steerHandedBackNamespace
+	case types.JoinStopped:
+		namespace = steerStoppedNamespace
 	}
 	ev.ID = uuid.NewSHA1(namespace, []byte(ident.turn.TurnID+"/"+w.ID))
 	if !when.IsZero() {
