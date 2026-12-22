@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,12 +23,16 @@ import (
 //
 // Mutations, each red: stop at the first refusal, take an answer unread, call
 // a memory whole that nobody answered for or whose placed files were all
-// refused, take a held file for a placed one, or drop a refusal's reason, its
-// thread, what stopped the asking, or a limit in force; or stop at one of
+// refused, take a held file for a placed one, or drop a refusal's reason, any
+// of its threads, what stopped the asking, or a limit in force; or stop at one of
 // another form.
 func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 	t.Parallel()
 	refused := &rpcError{Code: -32600, Message: "thread not loaded"}
+	many := make([]string, 100) // refused, and one answered after them
+	for i := range many {
+		many[i] = fmt.Sprintf("r%d", i)
+	}
 	for _, c := range []struct {
 		name    string
 		threads string
@@ -44,6 +49,9 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 		{name: "one refused", threads: "a\nb\nc\n", refuse: []string{"a"}, asked: []string{"a", "b", "c"},
 			want: remembered{Threads: 3, Answered: 2, Refused: 1, Refusal: "-32600 thread not loaded",
 				RefusedIDs: []string{"a"}, Whole: true}},
+		{name: "a hundred refused", threads: strings.Join(many, "\n") + "\na\n", refuse: many,
+			asked: append(slices.Clone(many), "a"), want: remembered{Threads: 101, Answered: 1, Refused: 100,
+				Refusal: "-32600 thread not loaded", RefusedIDs: many, Whole: true}},
 		{name: "one placed refused", threads: "a\tplaced\nb\tplaced\nc\theld\n", refuse: []string{"a"},
 			asked: []string{"a", "b", "c"}, want: remembered{Threads: 3, Answered: 2, Refused: 1, Placed: 2,
 				PlacedRefused: 1, Refusal: "-32600 thread not loaded", RefusedIDs: []string{"a"}, Whole: true}},
