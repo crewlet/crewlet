@@ -756,12 +756,13 @@ func qwenWorkspaceKeys(t *testing.T, paths Paths) (realpath, sanitized, hashed s
 // release unread or past those read, or another at the take, whose own rule, if
 // read, names it. Else it is a Qwen started elsewhere, named `other_key`, never
 // kept for the next launch. A launch on a release read places by its rule. The
-// dream's state goes as the notes do: what the seat held stands.
+// dream's state goes as the notes do, taken there and restored there: what the
+// seat held stands. A file the row does not declare is never taken from there.
 //
 // Mutations, each red: drop the release comparison; adopt where the take reads
 // none; adopt any name after an update to a release read; adopt at a launch;
 // let what a run showed outrank a measured rule; record no release; take the
-// run's version of a held file.
+// run's version of a held file; carry markdown alone there, or every file.
 func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -819,6 +820,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 		put(t, paths.Home, qwenProjects+"/"+dir+"/meta.json", "{\n  \"lastDreamAt\": \"2026-12-21T09:00:00.000Z\",\n"+
 			"  \"lastExtractionAt\": \"2026-12-21T09:00:00.000Z\"\n}\n")
 		put(t, paths.Home, qwenProjects+"/"+dir+"/dream-baseline.json", "{}")
+		put(t, paths.Home, qwenProjects+"/"+dir+"/undeclared.json", "{}")
 		take, err := r.TakeMemory(ctx, box, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -827,7 +829,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 		kept := ""
 		if tc.adopted {
 			changed = []string{token + "/dream-baseline.json", token + "/memory/first.md", token + "/meta.json"}
-			left = map[string]executorkeep.LeftOutReason{}
+			left = map[string]executorkeep.LeftOutReason{token + "/undeclared.json": executorkeep.LeftNeverCarried}
 			if rec.Places[qwenProjects] != "" { // else the launch restored nothing the run could change
 				left[token+"/meta.json"] = executorkeep.LeftHeldBySeat
 			}
@@ -846,6 +848,12 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 	put(t, paths.Home, qwenProjects+"/"+elsewhere+"/memory/first.md", "first\n")
 	if rec := launch(unread); rec.Places[qwenProjects] != qwenProjects+"/"+elsewhere {
 		t.Errorf("a launch whose release is unread restored at %v, want where the run showed", rec.Places)
+	}
+	for _, f := range req.Memory.Files {
+		at := qwenProjects + "/" + elsewhere + strings.TrimPrefix(f.Path, token)
+		if got := readBoxFile(paths.Home, at); got != f.Content {
+			t.Errorf("where the run showed, %s reads %q, want the seat's %q", at, got, f.Content)
+		}
 	}
 	if rec := launch(qwenKeyNewestRead); rec.Places[qwenProjects] != qwenProjects+"/"+hashed {
 		t.Errorf("a launch on a release read restored at %v, want by its rule", rec.Places)

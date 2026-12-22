@@ -1088,7 +1088,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		dirs[path.Dir(path.Join(root, at))] = true
 		if s, ok := placing.also[scope.Dir]; ok {
 			at = path.Join(s, strings.TrimPrefix(f.Path, scope.stored()))
-			if alsoCarries(row.inHome(paths, at), f.Executable, loads) {
+			if row.alsoCarries(paths, scope, s, f.Path, f.Executable, loads) {
 				files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
 				dirs[path.Dir(path.Join(root, at))] = true
 				rec.AlsoFiles[scope.Dir] = append(rec.AlsoFiles[scope.Dir], f.Path)
@@ -1483,8 +1483,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		}
 		scope, _ := row.scopeOf(paths, p)
 		st, at := atAlso[scope.Dir]
-		if at && !alsoCarries(row.inHome(paths, path.Join(st.place, strings.TrimPrefix(p, scope.stored()))),
-			read.executable[p], loads) {
+		if at && !row.alsoCarries(paths, scope, st.place, p, read.executable[p], loads) {
 			take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 			continue
 		}

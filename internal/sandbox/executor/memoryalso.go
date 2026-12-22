@@ -22,7 +22,8 @@ import (
 // its own runs and never carried to another box ([Runner.lastStated]); a run
 // could fill it as it can fill any file in the home, so a launch uses it only
 // where every check passes: here on its name ([memoryStore.alsoRefuses]), in
-// the box on what lies there ([alsoCommand]), and on each file ([alsoCarries]).
+// the box on what lies there ([alsoCommand]), and on each file
+// ([memoryStore.alsoCarries]).
 // ADR-0211, "A stated place".
 
 // alsoRefused is a stated place a launch would not restore to, and why.
@@ -59,12 +60,18 @@ func (row memoryStore) alsoRefuses(paths Paths, sc memoryScope, s string, places
 	return ""
 }
 
-// alsoCarries reports whether a stored file at rel, its executable bit exec,
-// is restored at a stated place and taken from it: a markdown note no runner
-// loads as instructions by its name (nor Copilot's `*.instructions.md`), never
-// executable, in no directory one loads from and no `.git`. Every other file is restored where the launch places it alone.
-func alsoCarries(rel string, exec bool, loads homeLoads) bool {
-	return strings.HasSuffix(rel, ".md") && !exec && !loads.loadedName(path.Base(rel)) &&
+// alsoCarries reports whether p, a stored file of sc, its executable bit exec,
+// is restored at place, a stated one under row's root, and taken from it: a
+// markdown note no runner loads as instructions by its name (nor Copilot's
+// `*.instructions.md`), never executable, in no directory one loads from and no
+// `.git`; and at a keyed scope's, a directory of its harness's own beside the
+// box's, a file the row declares carried and never loaded
+// ([memoryStore.Unloaded]). Every other file is restored where the launch
+// places it alone.
+func (row memoryStore) alsoCarries(paths Paths, sc memoryScope, place, p string, exec bool, loads homeLoads) bool {
+	rel := row.inHome(paths, path.Join(place, strings.TrimPrefix(p, sc.stored())))
+	declared := sc.Key != nil && row.unloaded(paths, p)
+	return (declared || strings.HasSuffix(rel, ".md")) && !exec && !loads.loadedName(path.Base(rel)) &&
 		!strings.HasSuffix(strings.ToLower(rel), ".instructions.md") &&
 		!slices.Contains(strings.Split(rel, "/"), ".git") && !loads.holds(path.Dir(rel))
 }

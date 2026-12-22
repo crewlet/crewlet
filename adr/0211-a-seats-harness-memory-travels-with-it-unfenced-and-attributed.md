@@ -204,9 +204,11 @@ only under the box's home, outside the workspace and every directory any
 runner declares it loads from (`homeLoads`, every runner held to declaring
 one), in the box on its physical path, never through a link, below a file or
 inside a checkout. Only markdown notes no runner loads by name go there, never
-an executable file, and a take there carries back only such notes. A place it
-cannot empty or make is refused, never the launch; so is the
-launch's own directory it cannot empty, that scope left out.
+an executable file, and a take there carries back only such notes; and, where
+the place is another directory of a keyed scope, the state its harness's row
+declares carried and never loaded. A place it cannot empty or make is refused,
+never the launch; so is the launch's own directory it cannot empty, that scope
+left out.
 
 The first run in a box whose harness moved the memory starts without the
 seat's memory. What it adds is kept: its take carries each note at the place
