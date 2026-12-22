@@ -42,7 +42,8 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
 		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
-		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d")}
+		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
+		"a checkout home's put-back":       Codex{}.checkoutHome(p).restore()}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
@@ -74,7 +75,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	}
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
-	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
+	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true, "checkouthome.go": true,
 		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,

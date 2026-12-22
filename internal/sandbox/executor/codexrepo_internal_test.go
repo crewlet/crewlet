@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -434,6 +435,51 @@ func TestARunsProjectDocLimitIsTheOneCodexReadsForItsStartDirectory(t *testing.T
 	}
 }
 
+// A RUN'S END LEAVES WHAT ANOTHER RUN IS BUILDING: two boxes' homes link
+// their skills directory to one; what one is building beside it stands after
+// the other's gate and its end, while one nothing touched for a lease, a dead
+// run's, is removed by either, and its own by both.
+//
+// Mutations, each red: remove every box's staging; remove none but the box's
+// own; judge a lease by a time that could not be read.
+func TestARunsEndLeavesWhatAnotherRunIsBuilding(t *testing.T) {
+	t.Parallel()
+	shared := filepath.Join(t.TempDir(), "dotfiles", "skills")
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, work := codexRepoBox(t, nil)
+	if err := os.Symlink(shared, p.CodexSkills()); err != nil {
+		t.Fatal(err)
+	}
+	built := func(box string) string {
+		return filepath.Join(filepath.Dir(shared), siblingStagings+box, "repo:s", "SKILL.md")
+	}
+	h := Codex{}.checkoutHome(p)
+	noStat := "stat() { return 1; }\n"
+	for _, step := range []struct {
+		name, script string
+		dead         bool
+	}{
+		{"gate", h.prepare(), false}, {"end", h.restore(), false},
+		{"end where no stat reads a time", noStat + h.restore(), true},
+	} {
+		for _, box := range []string{"live", "dead", h.box} {
+			putAt(t, built(box), "BUILT")
+		}
+		then := time.Now().Add(-(heldLapseSeconds + 60) * time.Second)
+		if err := os.Chtimes(filepath.Dir(filepath.Dir(built("dead"))), then, then); err != nil {
+			t.Fatal(err)
+		}
+		runShell(t, work, step.script)
+		for box, want := range map[string]bool{"live": true, "dead": step.dead, h.box: false} {
+			if got := readAt(built(box)) == "BUILT"; got != want {
+				t.Errorf("after the run's %s, what box %q was building stands: %v, want %v", step.name, box, got, want)
+			}
+		}
+	}
+}
+
 // A FIRING KILLED MID-COPY LEAVES NOTHING THE NEXT LAUNCH KEEPS: whatever a
 // killed firing left (a name listed with nothing built, a copy half built in
 // the staging directory, one whole there but not yet moved into place), the
@@ -450,7 +496,7 @@ func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 		"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n",
 	})
 	withNoteHelper(t, p)
-	sibling := p.CodexHome() + "/.crewlet-staging-skills"
+	sibling := p.CodexHome() + "/" + siblingStagings + p.Box
 	stagings := []string{Codex{}.checkoutHome(p).staging(), sibling}
 	left := map[string]string{
 		sibling + "/late:other/partial":                            "HALF",

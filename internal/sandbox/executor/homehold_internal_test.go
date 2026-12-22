@@ -1982,10 +1982,12 @@ func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
 // A RUN'S SCRIPT KEEPS ITS SHARED HOLDS LIVE: as it starts ([endPrologue]),
 // the entry each of the run's records names is touched, so every other
 // holder takes it as live, and an entry gone (released, or dropped as
-// dead) is never made again. The refresher ends with the script.
+// dead) is never made again; and so the staging its helper recorded building
+// in beside a skills directory ([stagingRecord]). The refresher ends with the
+// script.
 //
 // Mutations, each red: start no refresher; touch an entry that is gone into
-// being.
+// being; leave the recorded staging untouched.
 func TestARunsScriptKeepsItsSharedHoldsLive(t *testing.T) {
 	t.Parallel()
 	target := filepath.Join(t.TempDir(), "settings.json")
@@ -2002,26 +2004,31 @@ func TestARunsScriptKeepsItsSharedHoldsLive(t *testing.T) {
 		return readAt(held+heldTarget) + heldShared + ".d/" + readAt(held+heldToken)
 	}
 	kept, gone := entry(paths[0].CopilotHeldSettings()), entry(paths[0].CodexHomeConfig())
+	staging := filepath.Join(filepath.Dir(target), siblingStagings+paths[0].Box)
+	putAt(t, staging+"/repo:s/SKILL.md", "BUILT")
+	putAt(t, Copilot{}.checkoutHome(paths[0]).state+stagingRecord, staging+"\n")
 	then := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(kept, then, then); err != nil {
-		t.Fatal(err)
+	for _, at := range []string{kept, staging} {
+		if err := os.Chtimes(at, then, then); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
 	// THE GONE ONE'S RECORDS SORT FIRST (codex-… before copilot-…), so it is
 	// passed over before the kept one is touched.
-	k := shellword.Quote(kept)
+	k, b := shellword.Quote(kept), shellword.Quote(staging)
 	// THE REFRESHER ALONE: a script whose entry is gone as it starts is refused
 	// (TestARunWhoseHoldLapsedBeforeItsScriptIsRefused); one dropped later is
 	// never made again.
 	if !strings.Contains(endPrologue(paths[0], time.Second), heldRefresh(paths[0])) {
 		t.Error("a run's script starts no refresher of its holds")
 	}
-	script := heldRefresh(paths[0]) + `i=0; until [ "$(stat -c %Y ` + k + `)" -gt ` +
-		fmt.Sprint(then.Unix()) + ` ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i+1)); done; [ "$i" -lt 300 ]`
+	script := heldRefresh(paths[0]) + `i=0; until { [ "$(stat -c %Y ` + k + `)" -gt ` + fmt.Sprint(then.Unix()) +
+		` ] && [ "$(stat -c %Y ` + b + `)" -gt ` + fmt.Sprint(then.Unix()) + ` ]; } || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i+1)); done; [ "$i" -lt 300 ]`
 	if err := execOK(t.Context(), boxes[0], script, "starting a run's script"); err != nil {
-		t.Errorf("the run's script never touched its entry: %v", err)
+		t.Errorf("the run's script never touched its entry and its staging: %v", err)
 	}
 	if _, err := os.Lstat(gone); !os.IsNotExist(err) {
 		t.Errorf("the run's script made an entry that was gone (%v)", err)
