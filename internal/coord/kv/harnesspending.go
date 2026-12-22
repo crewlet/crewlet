@@ -33,8 +33,11 @@ func (h headStated) counted() int { return len(h) }
 
 // HarnessPendingHeads is the head of every capture that waits.
 func (f *FleetStore) HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPendingHead, error) {
-	return f.harnessPendingUnder(ctx, coord.DocumentFilter(coord.HarnessPendingClass),
-		"the harness memory that waits")
+	listing, err := f.ListHarnessPending(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return listing.Whole()
 }
 
 // SeatHarnessPendingHeads is the head of every capture of one seat's.
@@ -42,28 +45,43 @@ func (f *FleetStore) SeatHarnessPendingHeads(ctx context.Context, handle string)
 	if handle == "" {
 		return nil, errors.New("coord/kv: a seat's waiting harness memory needs its handle")
 	}
-	return f.harnessPendingUnder(ctx, coord.DocumentFilter(coord.HarnessPendingClass, handle),
-		"the harness memory that waits for "+handle)
-}
-
-// harnessPendingUnder lists the heads under one filter: a certified pass of
-// headers alone ([listHeadersUnder]). A key or a head that does not read fails
-// it ([coord.HarnessPendings]).
-func (f *FleetStore) harnessPendingUnder(ctx context.Context, keys, what string) ([]coord.HarnessPendingHead, error) {
-	var out []coord.HarnessPendingHead
-	err := listHeadersUnder(ctx, f.js, f.harnessPending, keys, what, func(kve jetstream.KeyValueEntry) error {
-		head, err := harnessPendingHeadOf(kve)
-		if err != nil {
-			return err
-		}
-		out = append(out, head)
-		return nil
-	})
+	listing, err := f.ListHarnessPending(ctx, handle)
 	if err != nil {
 		return nil, err
 	}
-	coord.SortHarnessPending(out)
+	return listing.Whole()
+}
+
+// ListHarnessPending lists what waits, of one seat's or of every one's: a
+// certified pass of headers alone ([listHeadersUnder]).
+func (f *FleetStore) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+	keys, what := coord.DocumentFilter(coord.HarnessPendingClass), "the harness memory that waits"
+	if handle != "" {
+		keys, what = coord.DocumentFilter(coord.HarnessPendingClass, handle), what+" for "+handle
+	}
+	var out coord.HarnessPendingListing
+	err := listHeadersUnder(ctx, f.js, f.harnessPending, keys, what, func(kve jetstream.KeyValueEntry) error {
+		head, err := harnessPendingHeadOf(kve)
+		if err != nil {
+			// THE PASS GOES ON: whether one record that does not read ends the
+			// answer is its reader's to say ([coord.HarnessPendingListing.Whole]).
+			out.Unread = append(out.Unread, harnessPendingUnread(kve, err))
+			return nil
+		}
+		out.Heads = append(out.Heads, head)
+		return nil
+	})
+	if err != nil {
+		return coord.HarnessPendingListing{}, err
+	}
+	out.Sort()
 	return out, nil
+}
+
+// harnessPendingUnread is an entry whose head does not read, by err.
+func harnessPendingUnread(kve jetstream.KeyValueEntry, err error) coord.UnreadHarnessPending {
+	id, _ := coord.HarnessPendingIDOf(kve.Key())
+	return coord.UnreadHarnessPending{Key: kve.Key(), ID: id, Version: kve.Revision(), Err: err}
 }
 
 // harnessPendingHeadOf is the head an entry's message states.

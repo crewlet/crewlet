@@ -17,9 +17,12 @@ import (
 
 // A HEAD NOBODY CAN READ IS AN ERROR, NEVER "NOTHING WAITS". The collector
 // deletes what no record names, so a record that does not say what it names
-// fails every listing it is in, and the error says where it is.
+// fails a listing of heads alone, and the error says where it is. The listing
+// a drain works from names it instead, at the version a purge takes it at,
+// beside every head that read, so one record never holds up another seat's.
 //
-// Mutation: skip a record whose head does not read, and this is red.
+// Mutation: skip a record whose head does not read, or end the drain's listing
+// at it, and this is red.
 func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -46,6 +49,23 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 			}
 			if _, err := createKey(t.Context(), f.js, f.harnessPending, tc.key, []byte("body"), beside); err != nil {
 				t.Fatalf("plant the record: %v", err)
+			}
+			whole := coordtest.WidestHarnessPending()
+			whole.Body = []byte("sealed")
+			if created, err := f.CreateHarnessPending(t.Context(), whole); err != nil || !created {
+				t.Fatalf("file a capture beside it = (%v, %v), want filed", created, err)
+			}
+			listing, err := f.ListHarnessPending(t.Context(), "")
+			if err != nil || len(listing.Heads) != 1 || listing.Heads[0].ID != whole.ID || len(listing.Unread) != 1 {
+				t.Fatalf("the drain's listing = (%d heads, %+v, %v), want the one that reads and the one that does not",
+					len(listing.Heads), listing.Unread, err)
+			}
+			id, _ := coord.HarnessPendingIDOf(tc.key)
+			unread := listing.Unread[0]
+			if unread.Key != tc.key || unread.ID != id || unread.Version == 0 || unread.Err == nil ||
+				!strings.Contains(unread.Err.Error(), tc.key) {
+				t.Errorf("the unread record lists as %+v, want its key %q, what that names, its version and why",
+					unread, tc.key)
 			}
 			if heads, err := f.HarnessPendingHeads(t.Context()); err == nil {
 				t.Errorf("the listing answered %+v, want an error", heads)
@@ -128,12 +148,13 @@ func TestASilentStoreNeverReadsAsNothingWaiting(t *testing.T) {
 	nc.Close()
 	p := coordtest.WidestHarnessPending()
 	_, listed := f.HarnessPendingHeads(t.Context())
+	_, drained := f.ListHarnessPending(t.Context(), "")
 	_, objects := coord.HarnessPendingObjects(t.Context(), f)
 	_, _, read := f.HarnessPending(t.Context(), p.ID)
 	_, purged := f.PurgeHarnessPending(t.Context(), p.ID, 1)
 	_, sized := f.HarnessPendingBytes(t.Context())
-	for what, err := range map[string]error{"a listing": listed, "the collector's read": objects, "a read": read,
-		"a purge": purged, "the size": sized} {
+	for what, err := range map[string]error{"a listing": listed, "the drain's listing": drained,
+		"the collector's read": objects, "a read": read, "a purge": purged, "the size": sized} {
 		if !errors.Is(err, coord.ErrUnavailable) {
 			t.Errorf("%s with no store = %v, want coord.ErrUnavailable", what, err)
 		}

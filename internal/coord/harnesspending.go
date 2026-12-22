@@ -41,6 +41,11 @@ type HarnessPendings interface {
 	// SeatHarnessPendingHeads is [HarnessPendings.HarnessPendingHeads] of one
 	// seat, across its harnesses.
 	SeatHarnessPendingHeads(ctx context.Context, handle string) ([]HarnessPendingHead, error)
+	// ListHarnessPending is what waits of one seat's, or of every seat's where
+	// handle is empty, with the records it could not read beside the heads it
+	// could: for a reader that works the rest past one of them. An error is a
+	// store that did not answer.
+	ListHarnessPending(ctx context.Context, handle string) (HarnessPendingListing, error)
 	// HarnessPending is the capture filed under id, body and all, false where
 	// it no longer waits.
 	HarnessPending(ctx context.Context, id HarnessPendingID) (HarnessPending, bool, error)
@@ -175,6 +180,41 @@ type HarnessPending struct {
 	HarnessPendingHead
 	// Body is the capture, sealed by the engine.
 	Body []byte
+}
+
+// HarnessPendingListing is what waits, as one listing read it.
+type HarnessPendingListing struct {
+	// Heads is every head that read, as [SortHarnessPending] orders them.
+	Heads []HarnessPendingHead
+	// Unread is every record whose head did not, by key.
+	Unread []UnreadHarnessPending
+}
+
+// UnreadHarnessPending is a waiting record whose head does not read.
+type UnreadHarnessPending struct {
+	// Key is its key as the store holds it, and ID what the key names: zero
+	// where it names no capture.
+	Key string
+	ID  HarnessPendingID
+	// Version is the store's version of the record as it was listed.
+	Version uint64
+	// Err is why it does not read, naming its key.
+	Err error
+}
+
+// Whole is every head of the listing, or why one did not read: the answer for
+// a reader to whom a record left out would be a record that is not there.
+func (l HarnessPendingListing) Whole() ([]HarnessPendingHead, error) {
+	if len(l.Unread) > 0 {
+		return nil, l.Unread[0].Err
+	}
+	return l.Heads, nil
+}
+
+// Sort puts the listing in the order its fields state.
+func (l HarnessPendingListing) Sort() {
+	SortHarnessPending(l.Heads)
+	slices.SortFunc(l.Unread, func(a, b UnreadHarnessPending) int { return cmp.Compare(a.Key, b.Key) })
 }
 
 // SortHarnessPending orders heads by seat, then harness, then the order their
