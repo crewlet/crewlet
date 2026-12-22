@@ -5,7 +5,7 @@
  * queries before it draws one.
  */
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import {
@@ -105,7 +105,7 @@ test("a seat whose memory a vendor keeps says where, empty or not", () => {
     <Router>
       <HarnessSets
         handle="ana"
-        sets={[{ harness: "claude-code", files: [], left_out: null }]}
+        sets={[{ harness: "claude-code", files: [], left_outs: [] }]}
         now={NOW}
         vendorKept={[KEPT]}
       />
@@ -125,12 +125,12 @@ test("every harness lists its files by path, kind and writer, closed", () => {
           {
             harness: "claude-code",
             files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
-            left_out: null,
+            left_outs: [],
           },
           {
             harness: "codex",
             files: [file({ path: "AGENTS.md", kind: "instructions" })],
-            left_out: null,
+            left_outs: [],
           },
         ]}
         now={NOW}
@@ -278,9 +278,12 @@ test("a count that stopped says over that many more", () => {
   expect(screen.getByText("Read words by over 56 more")).toBeTruthy();
 });
 
-// WHAT A SET'S NEWEST APPLY LEFT OUT heads its panel, each file by why in
-// words (a newer build's reason as it came), with the turn whose take it was.
-test("a set's left-out files head its panel with their reasons and turn", () => {
+// WHAT A SET'S TAKES LEFT OUT heads its panel, the newest take's files by why
+// in words (a newer build's reason as it came) with the turn whose take it was,
+// and each earlier take's at a press, so none hides what an older run lost.
+test("a set's left-out files head its panel, the newest take's first", () => {
+  const OLDER = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c22";
+  const OLDEST = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c33";
   render(
     <Router>
       <HarnessSets
@@ -289,16 +292,20 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
           {
             harness: "claude-code",
             files: [file()],
-            left_out: {
-              turn_id: TURN,
-              at: new Date(NOW).toISOString(),
-              files: [
-                { path: "skills/deploy/SKILL.md", why: "delivered", size: null },
-                { path: "notes.md", why: "some_newer_reason", size: null },
-                { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
-              ],
-              more: 2,
-            },
+            left_outs: [
+              {
+                turn_id: TURN,
+                at: new Date(NOW).toISOString(),
+                files: [
+                  { path: "skills/deploy/SKILL.md", why: "delivered", size: null },
+                  { path: "notes.md", why: "some_newer_reason", size: null },
+                  { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
+                ],
+                more: 2,
+              },
+              { turn_id: OLDER, at: "2026-12-13T10:00:00Z", files: [], more: 4 },
+              { turn_id: OLDEST, at: "2026-12-12T10:00:00Z", files: [], more: 1 },
+            ],
           },
         ]}
         now={NOW}
@@ -306,7 +313,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
       />
     </Router>,
   );
-  expect(screen.getByText("Left out of the last apply")).toBeTruthy();
+  expect(screen.getByText("Left out of its memory")).toBeTruthy();
   expect(screen.getByText(/among the launch's or its harness's own files/)).toBeTruthy();
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
   expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();
@@ -314,6 +321,31 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
   expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
     `session=${TURN}`,
   );
+  expect(screen.queryByRole("link", { name: OLDER })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+  expect(screen.getByRole("link", { name: OLDER })).toBeTruthy();
+  expect(screen.getByRole("link", { name: OLDEST })).toBeTruthy();
+  expect(screen.getByText("4 files, not named")).toBeTruthy();
+});
+
+// NOT KNOWN IS NOT NONE: an older data node sends no list, and the panel says so,
+// where a set whose takes left nothing out says nothing.
+test("left-outs an older data node does not send are said not to be known", () => {
+  const sets = (left_outs: [] | null) => (
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[{ harness: "claude-code", files: [file()], left_outs }]}
+        now={NOW}
+        vendorKept={[]}
+      />
+    </Router>
+  );
+  render(sets(null));
+  expect(screen.getByText(/What its runs left out is not known/)).toBeTruthy();
+  cleanup();
+  render(sets([]));
+  expect(screen.queryByText(/left out/i)).toBeNull();
 });
 
 // A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
@@ -356,7 +388,7 @@ test("a skill lists its files under one delete of its directory, and they offer 
               file({ path: "skills/deploy/SKILL.md", ...inSkill }),
               file({ path: "skills/deploy/run.sh", ...inSkill }),
             ],
-            left_out: null,
+            left_outs: [],
           },
         ]}
         now={NOW}
