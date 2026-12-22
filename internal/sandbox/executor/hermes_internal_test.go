@@ -640,7 +640,7 @@ def get_default_hermes_root(*, home=None):
 def get_hermes_home():
     return Path(os.environ["HERMES_HOME"])
 `,
-	"yaml.py": `import json
+	"hermes_yaml.py": `import json
 YAMLError = ValueError
 def safe_load(text):
     return json.loads(text) if text.strip() else None
