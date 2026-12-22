@@ -502,7 +502,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			checkSettingsAre(t, home, "asked.settings", "Copilot was asked about", tc.home, tc.home != "" || tc.emptyHome)
 			env, _ := os.ReadFile(filepath.Join(home, "asked.env"))
 			for _, want := range []string{"COPILOT_HOME=" + paths.CopilotGuardDir() + "/home\n", "COPILOT_AUTO_UPDATE=false\n",
-				"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true\n", "CREWLET_GUARD_RUN_ENV=the-runs-own\n",
+				"CREWLET_GUARD_RUN_ENV=the-runs-own\n",
 				"COPILOT_GITHUB_TOKEN=gho_runs\n"} {
 				if !strings.Contains("\n"+string(env), "\n"+want) {
 					t.Errorf("Copilot was asked without %q in the run's environment:\n%s", want, env)

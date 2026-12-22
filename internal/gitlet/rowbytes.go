@@ -1111,9 +1111,7 @@ func (f RevisionFactsRow) encodedBytes() int {
 		n += field("classes", f.Classes.encodedBytes(), false)
 	}
 	n += field("node", stringBytes(f.Node), false)
-	if !f.MeasuredAt.IsZero() {
-		n += field("measured_at", timeBytes(f.MeasuredAt), false)
-	}
+	n += field("measured_at", timeBytes(f.MeasuredAt), false)
 	n += field("owners_digest", stringBytes(f.OwnersDigest), false)
 	if len(f.RequestedOwners) > 0 {
 		owners := 2

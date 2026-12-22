@@ -3686,7 +3686,7 @@ past its bound.
   row, as do facts of a retargeted change's new branch: one row a revision.
 - **The facts keep when they were read**: the home's clock, to the microsecond
   (`measured_at`), answered with the facts. Replacing facts carry their own; a
-  write refused `superseded` leaves it; facts from an earlier build carry none.
+  write refused `superseded` leaves it.
 - **A head its target holds has no facts.** Whatever moved the target there
   merged the change; the home records the merge itself, and a revise naming its
   head as its own base is refused before anything is read.
@@ -3735,17 +3735,6 @@ A refused write of facts appends nothing: `superseded` is the home's alone,
 answered to no person and no seat, and a closed or merged change takes no facts
 (`change_closed`, `change_merged`). `crewlet.code.conversation.writes` counts
 them under `op` `revise`.
-
-During a rolling upgrade, a home of this build sends when it read the facts and
-the globs each owner matched, which a data node of an earlier build refuses
-unread, so a home's facts wait while no data node of its build serves them
-(only a roll upgrading homes before data nodes meets this). A data node of an
-earlier build holds back each revise carrying them, and every later record of
-its repository, until upgraded, and past the deferral grace takes its copy of
-the code log out of service ([Which records an upgrade holds
-back](../guides/replication.md#which-records-an-upgrade-holds-back)). A roll
-upgrading every data node before any Gitlet node holds none back, and any other
-finishes inside the grace.
 
 ### Change classes
 

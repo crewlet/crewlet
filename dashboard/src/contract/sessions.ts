@@ -113,6 +113,7 @@ export type SessionLoss =
   | "box_refused"
   | "restore_failed"
   | "box_lost"
+  | "unstated"
   | "context_exhausted"
   | "request_refused"
   | "resume_refused"
@@ -142,6 +143,7 @@ export const SESSION_LOSS_WORDS: Record<SessionLoss, string> = {
   box_refused: "the box's harness would not continue its session",
   restore_failed: "its session could not be restored into the box",
   box_lost: "its box was lost before its session was kept",
+  unstated: "nothing recorded why its session was not kept",
   context_exhausted: "its session ran out of its model's context",
   request_refused: "its model's provider refused the request its session makes",
   resume_refused: "its harness refused to resume its session",

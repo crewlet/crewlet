@@ -140,11 +140,17 @@ func agyLoads(t *testing.T) {
 // as the box's note helper takes it.
 func agyDigest(t *testing.T, root string) string {
 	t.Helper()
-	files, err := repoconfig.Walk(os.DirFS(root).(fs.ReadLinkFS), repoconfig.AntigravityCLI)
+	return configDigest(t, repoconfig.AntigravityCLI, root)
+}
+
+// configDigest is the digest of the config h loads of the checkout at root.
+func configDigest(t *testing.T, h repoconfig.Harness, root string) string {
+	t.Helper()
+	files, err := repoconfig.Walk(os.DirFS(root).(fs.ReadLinkFS), h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest, err := repoconfig.Digest(repoconfig.AntigravityCLI, files)
+	digest, err := repoconfig.Digest(h, files)
 	if err != nil {
 		t.Fatal(err)
 	}

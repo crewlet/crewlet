@@ -519,6 +519,43 @@ func TestAWebDeniedCodexRunHasNoWebTool(t *testing.T) {
 	}
 }
 
+// A KEY'S SIGN-IN STAYS IN ITS SERVER'S MEMORY UNDER EVERY SHELL a box may run:
+// the posture sets the store, as one argument of its own, where the environment
+// holds a key, and adds nothing where it holds none or an empty one.
+//
+// Mutation: drop the setting, set it with no key or for an empty one, or leave
+// it unquoted, and this goes red.
+func TestACodexPostureKeepsAKeyInMemoryUnderEveryShell(t *testing.T) {
+	t.Parallel()
+	script := `set -- ` + strings.Join(codexPosture(sandbox.RunRequest{}), " ") + `; printf '%s\n' "$@"`
+	for _, sh := range boxShellsHere(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			posture := func(env ...string) []string {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the case's own script
+				cmd.Env = append(env, "PATH="+os.Getenv("PATH"))
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the posture under %q: %v", env, err)
+				}
+				return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+			}
+			none := posture()
+			if slices.Contains(none, codexMemoryStore) {
+				t.Errorf("a run with no key keeps its sign-in in memory: %q", none)
+			}
+			if empty := posture(codexKeyEnv + "="); !slices.Equal(empty, none) {
+				t.Errorf("an empty key makes the posture %q, want %q", empty, none)
+			}
+			want := slices.Concat(none, []string{"-c", codexMemoryStore})
+			if keyed := posture(codexKeyEnv + "=a key"); !slices.Equal(keyed, want) {
+				t.Errorf("a key makes the posture %q, want %q", keyed, want)
+			}
+		})
+	}
+}
+
 // A CODEX RUN IS COUNTED ONE REQUEST A RESPONSE, a compaction's included, off
 // its token_usage_records, live off the rollout and at collection off the
 // lines the script appends alike: never off its token_count lines, which

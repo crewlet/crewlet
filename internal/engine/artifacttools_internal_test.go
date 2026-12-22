@@ -22,6 +22,22 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
+// A RUN'S ABSOLUTE PATH IS READ WHERE ITS BOX KEEPS IT: one under the box's
+// workspace as the path the box's files are named by, any other not at all.
+//
+// Mutations, each red: answer none; answer every path; answer it as written.
+func TestARunsAbsolutePathIsReadUnderItsBoxsWorkspace(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("box-1")
+	b := &runBox{box: box, root: sandbox.Workspace(box.Home()), listed: map[string]bool{}}
+	if got, inside := b.InWorkspace(b.root + "/web/dist"); !inside || got != "web/dist" {
+		t.Errorf("a path under the workspace is read at %q (%t), want web/dist", got, inside)
+	}
+	if got, inside := b.InWorkspace("/etc/passwd"); inside {
+		t.Errorf("a path outside the workspace is read at %q", got)
+	}
+}
+
 // THE BOX IS LISTED THROUGH THE BOX, quoted, and bounded: the listing command
 // runs under the workspace with every path a single shell word, its output is
 // cut at what the entries asked for can weigh, and a cut answer reads as one

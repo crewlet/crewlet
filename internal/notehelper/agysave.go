@@ -270,24 +270,38 @@ func walChecksum(order binary.ByteOrder, data []byte, s0, s1 uint32) (uint32, ui
 // writeAtomic writes data to path through a file beside it renamed over it,
 // so a reader of path sees the old file or the whole new one.
 func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".agy-save-*")
+	name, err := stageBeside(path, ".agy-save-*", data, 0o600)
+	if err == nil {
+		if err = os.Rename(name, path); err != nil {
+			_ = os.Remove(name)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
+	return nil
+}
+
+// stageBeside writes data, on disk, to a new file beside path named by pattern
+// ([os.CreateTemp]) with mode, and is its name, leaving none where it fails.
+func stageBeside(path, pattern string, data []byte, mode os.FileMode) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)
+	if err != nil {
+		return "", err
+	}
 	name := tmp.Name()
-	_, err = tmp.Write(data)
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Chmod(mode)
+	}
 	if serr := tmp.Sync(); err == nil {
 		err = serr
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Rename(name, path)
-	}
 	if err != nil {
 		_ = os.Remove(name)
-		return fmt.Errorf("writing %s: %w", path, err)
+		return "", err
 	}
-	return nil
+	return name, nil
 }

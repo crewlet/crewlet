@@ -47,7 +47,7 @@ func gitDirOf(root string) (string, bool) {
 	case info.IsDir():
 		return gitDir, true
 	}
-	raw, err := readBounded(gitDir, 4096)
+	raw, err := readWhole(gitDir, 4096)
 	if err != nil {
 		return "", false
 	}
@@ -65,7 +65,7 @@ func gitDirOf(root string) (string, bool) {
 // worktree's refs and config live.
 func gitDirs(gitDir string) []string {
 	dirs := []string{gitDir}
-	if common, err := readBounded(filepath.Join(gitDir, "commondir"), 4096); err == nil {
+	if common, err := readWhole(filepath.Join(gitDir, "commondir"), 4096); err == nil {
 		dir := strings.TrimSpace(string(common))
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(gitDir, dir)
@@ -94,8 +94,8 @@ func tablesListed(gitDir string) bool {
 	return false
 }
 
-// maxGitConfig is the most of a git config file read for a value: 1 MiB,
-// far past a clone's few hundred bytes.
+// maxGitConfig is the longest git config file read for a value, a longer one
+// setting none: 1 MiB, far past a clone's few hundred bytes.
 const maxGitConfig = 1 << 20
 
 // gitConfig is the first value of key in section (sub its subsection, ""
@@ -107,7 +107,7 @@ const maxGitConfig = 1 << 20
 // since a clone writes none.
 func gitConfig(gitDir, section, sub, key string) (string, bool) {
 	for _, dir := range gitDirs(gitDir) {
-		raw, err := readBounded(filepath.Join(dir, "config"), maxGitConfig)
+		raw, err := readWhole(filepath.Join(dir, "config"), maxGitConfig)
 		if err != nil {
 			continue
 		}

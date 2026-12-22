@@ -1022,7 +1022,7 @@ func boxTimed(b *testing.B, dir string, env []string, command string) (wall, cpu
 	err error) {
 	b.Helper()
 	cmd := exec.CommandContext(b.Context(), "/bin/sh", "-c", command)
-	cmd.Dir, cmd.Env = dir, env
+	cmd.Dir, cmd.Env = dir, slices.Concat(env, []string{sandbox.WorkspaceVar + "=" + dir})
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	at := time.Now()

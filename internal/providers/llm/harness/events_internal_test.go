@@ -273,26 +273,41 @@ func TestAnEnvModeEntryHandsItsHarnessNoTokenOrKey(t *testing.T) {
 // failure, as a call's refusal is, without sitting anything out.
 //
 // Mutation: leave the auth branch out of RunEnded, and the plan has no last
-// failure; classify without the profile's auth_events, and EndedKind says
-// nothing.
+// failure; classify without the profile's auth_events, or drop Codex's auth
+// marker for a key it does not take, and EndedKind says nothing.
 func TestARunRefusedItsSignInSaysSoAndIsTheSignIns(t *testing.T) {
 	t.Parallel()
-	p := shipped(t, "claude-code", "sonnet")
-	end := RunEnd{Event: keyRefusedResult, Failed: true, At: reportedAt}
-	if kind, ok := p.EndedKind(end); !ok || kind != llm.KindAuth {
-		t.Fatalf("EndedKind = %v, %v; want auth", kind, ok)
-	}
-	if state := p.Plan().State(reportedAt); state.LastFailure != nil {
-		t.Fatal("EndedKind recorded something on the plan")
-	}
-	if p.RunEnded(t.Context(), end) {
-		t.Error("a refused sign-in sat the entry out")
-	}
-	if state := p.Plan().State(reportedAt); state.LastFailure == nil || state.LastFailure.Kind != llm.KindAuth {
-		t.Errorf("the plan's last failure is %+v, want the refusal", state.LastFailure)
-	}
-	if _, ok := p.EndedKind(RunEnd{Answer: "done", At: reportedAt}); ok {
-		t.Error("an answer classified as a failure")
+	for name, c := range map[string]struct {
+		agent, model string
+		end          RunEnd
+	}{
+		"Claude Code's result line": {agent: "claude-code", model: "sonnet", end: RunEnd{Event: keyRefusedResult}},
+		"a key a box's Codex would not take": {agent: "codex", model: "gpt-5", end: RunEnd{
+			Error: "notehelper: signing Codex in with an API key: codex refused the key in CODEX_API_KEY: " +
+				"-32600 API key login is disabled. Use ChatGPT login instead.\n" +
+				"crewlet: the run does not start: Codex was not signed in with the run's API key (above)"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := shipped(t, c.agent, c.model)
+			end := c.end
+			end.Failed, end.At = true, reportedAt
+			if kind, ok := p.EndedKind(end); !ok || kind != llm.KindAuth {
+				t.Fatalf("EndedKind = %v, %v; want auth", kind, ok)
+			}
+			if state := p.Plan().State(reportedAt); state.LastFailure != nil {
+				t.Fatal("EndedKind recorded something on the plan")
+			}
+			if p.RunEnded(t.Context(), end) {
+				t.Error("a refused sign-in sat the entry out")
+			}
+			if state := p.Plan().State(reportedAt); state.LastFailure == nil || state.LastFailure.Kind != llm.KindAuth {
+				t.Errorf("the plan's last failure is %+v, want the refusal", state.LastFailure)
+			}
+			if _, ok := p.EndedKind(RunEnd{Answer: "done", At: reportedAt}); ok {
+				t.Error("an answer classified as a failure")
+			}
+		})
 	}
 }
 

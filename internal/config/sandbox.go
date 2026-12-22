@@ -1002,16 +1002,16 @@ func (s *SandboxSetupStep) validate(path Path) error {
 
 // ReservedSandboxEnv is every variable the ENGINE sets in a box's environment
 // itself — an executor's or a check's — and so the names no env an operator
-// writes for a box may carry: the box's access to Gitlet —
-// its git credential and the base its clones and pushes reach, which an
-// executor's box and a check's are both given — and what a check's box is told
-// of its check ([ReservedCheckEnv]). A closed list, which the validator reads here and the
+// writes for a box may carry: the box's access to Gitlet (its git credential
+// and the base its clones and pushes reach) and its workspace's path, which an
+// executor's box and a check's are both given, and what a check's box is told of
+// its check ([ReservedCheckEnv]). A closed list, which the validator reads here and the
 // engine's tests hold to the variables each launch sets: every executor
 // launch on a node serving Gitlet sets every name but the check's own,
 // whatever its run checks out (internal/engine,
 // TestABoxIsConfiguredByEnvironment).
 func ReservedSandboxEnv() []string {
-	return append([]string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL"}, ReservedCheckEnv()...)
+	return append([]string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL", "CREWLET_WORKSPACE"}, ReservedCheckEnv()...)
 }
 
 // ReservedCheckEnv is every variable the engine sets in a CHECK'S box alone:
@@ -1049,6 +1049,8 @@ var reservedSandboxEnvReasons = map[string]string{
 	"CREWLET_GIT_URL": "it is the base a run clones Gitlet's repositories from and " +
 		"pushes them to (CREWLET_BOX_GIT_URL on the launching node), and a value here would send its git " +
 		"elsewhere",
+	"CREWLET_WORKSPACE": "it is the directory a box's repositories are checked out in, and a value here would " +
+		"clone them where nothing looks for them",
 }
 
 // validateReservedSandboxEnv refuses a [ReservedSandboxEnv] name as a key of

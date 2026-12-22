@@ -361,6 +361,9 @@
 // the requester under another pin ([pinApart]), is a turn of its own, decided
 // before any triage (ADR-0109). A waiting person is
 // told why once ([Engine.tellWaiting]). Runs see each other (ADR-0176).
+//
+// A seat set to `sandbox.concurrency: auto` decides, by one call on the same
+// chain, whether new work starts beside its runs or waits ([Engine.intake]).
 package engine
 
 import (

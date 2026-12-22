@@ -92,18 +92,17 @@
 //     ([executorkeep.Ending.Unkept]: refused, or never answered), or the turn
 //     going on past what it kept in any other way, a stop or a loss whose box
 //     was gone taking nothing more — the end says the turn WENT ON PAST the
-//     session its row names ([executorkeep.Ending.WentOn], record version 4),
-//     and the row KEEPS whatever it names: a prefix of what the turn did, told
-//     as one, holds more than the conversation's previous head or a fresh
-//     session would, and the row says it is not the turn's last word
+//     session its row names ([executorkeep.Ending.WentOn]), and the row
+//     KEEPS whatever it names: a prefix of what the turn did, told as one,
+//     holds more than the conversation's previous head or a fresh session
+//     would, and the row says it is not the turn's last word
 //     ([Session.WentOn]), which the conversation's next turn is told — unless
 //     its place is the last word the end names ([executorkeep.Ending.LastWord]):
 //     a capture the run's record held refused whose record the log took before
-//     the end all the same, which the row reads as all the turn did. An end
-//     stamped below version 4 keeps the rule it was written under
-//     ([wentOnVersion]). Each session it names as having run out of context
-//     goes too (see "A session that ran out of context is retired"), and it
-//     names the other conversations the turn served ([End.Served]).
+//     the end all the same, which the row reads as all the turn did. Each
+//     session it names as having run out of context goes too (see "A session
+//     that ran out of context is retired"), and it names the other
+//     conversations the turn served ([End.Served]).
 //   - `delete` removes one turn's row and tombstone past the company's
 //     retention (the duty passes the cutoff, and the apply compares the row's
 //     own instant against it), or, on a seat's subject, the record of where a

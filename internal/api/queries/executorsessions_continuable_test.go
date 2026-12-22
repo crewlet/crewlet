@@ -1076,7 +1076,8 @@ func TestARowSaysWhetherTheNextTurnContinuesIt(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("d", 36)
 	older := endedOn("chat:room", 1)
 	unkept := endedOn("chat:room", 2)
-	unkept.Object = objstore.Object{}
+	unkept.Object, unkept.CapturedAt, unkept.LaunchSeq, unkept.CaptureSeq = objstore.Object{}, time.Time{}, 0, 0
+	unkept.Ending.WentOn = true
 	unkept.Ending.Unkept = &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 3, CaptureSeq: 1,
 		Reason: "refused: the store answered " + secret}
 	head := endedOn("chat:room", 3)

@@ -156,6 +156,10 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		{"RoleAvatar", "character", strs(AvatarCharacters)},
 		{"RoleAvatar", "color", strs(AvatarColors)},
 		{"LocalSandbox", "runtime", strs(ContainerRuntimes)},
+		// How a seat uses the room below its cap of runs, which the runtime
+		// seat reads (org.RoleSandbox.DecidesIntake): one set, so a value the
+		// schema offered is one the validator takes.
+		{"RoleSandbox", "concurrency", strs(org.RunConcurrencies)},
 		// Chromium's sandbox in a browser seat's container box, whose closed
 		// set internal/browser holds and the admission rule reads.
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
