@@ -365,7 +365,7 @@ func (f *probeFetch) Since(_ context.Context, at time.Time) (uint64, time.Time, 
 	defer f.mu.Unlock()
 	var oldest uint64
 	for seq, m := range f.log {
-		if !m.StoredAt.Before(at) && (oldest == 0 || seq < oldest) {
+		if !m.StoredAt.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
 			oldest = seq
 		}
 	}

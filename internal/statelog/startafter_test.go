@@ -39,7 +39,7 @@ func (l *timedLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bo
 	}
 	var oldest uint64
 	for seq, stored := range in {
-		if !stored.Before(at) && (oldest == 0 || seq < oldest) {
+		if !stored.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
 			oldest = seq
 		}
 	}

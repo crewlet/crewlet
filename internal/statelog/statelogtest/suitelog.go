@@ -119,7 +119,7 @@ func (l *suiteLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bo
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for seq := max(l.first, 1); seq <= uint64(len(l.records)); seq++ {
-		if stored := l.storedAt(seq); !stored.Before(at) {
+		if stored := l.storedAt(seq); !stored.Before(at) { //fixedwait:stated the instants the test stored its records at
 			return seq, stored, true, nil
 		}
 	}

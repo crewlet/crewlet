@@ -931,7 +931,7 @@ func TestACheckpointWhoseRecordIsGoneIsJudgedByTheNewestInstantConsumed(t *testi
 				t.Fatalf("run through 4: %v", err)
 			}
 			newest := probeStoredAt(4)
-			if tc.third.After(newest) {
+			if tc.third.After(newest) { //fixedwait:stated the instants the test stored its records at
 				newest = tc.third
 			}
 			cp, _, err := statelog.CheckpointOf(t.Context(), h.estate, probeStream)

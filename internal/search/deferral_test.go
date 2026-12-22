@@ -236,7 +236,7 @@ func (l *sliceLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bo
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for seq := uint64(1); seq <= uint64(len(l.messages)); seq++ {
-		if stored := l.storedAt(seq); !stored.Before(at) {
+		if stored := l.storedAt(seq); !stored.Before(at) { //fixedwait:stated the instants the test stored its records at
 			return seq, stored, true, nil
 		}
 	}
