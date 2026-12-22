@@ -38,15 +38,25 @@ type knownValue struct {
 	b []byte
 	// most is the longest text read for it.
 	most int
-	// core is its longest run of [plain] characters, which every spelling of it
-	// holds as it is.
-	core []byte
+	core []byte // [Core]
 }
 
 // plain reports whether r is a letter or a digit of ASCII, which every encoder
 // writes as it is.
 func plain(r rune) bool {
 	return r >= '0' && r <= '9' || r|0x20 >= 'a' && r|0x20 <= 'z'
+}
+
+// Core is v's longest run of letters and digits ([plain]), which every spelling
+// of it holds as it is: a text without it holds no v. Empty where v has none.
+func Core(v string) string {
+	core := ""
+	for run := range strings.FieldsFuncSeq(v, func(r rune) bool { return !plain(r) }) {
+		if len(run) > len(core) {
+			core = run
+		}
+	}
+	return core
 }
 
 // NewKnown is the finder of values, empty ones dropped, none read further than
@@ -61,13 +71,8 @@ func NewKnown(values []string, most int) *Known {
 				continue
 			}
 			seen[v] = true
-			one := knownValue{b: []byte(v), most: max(len(v), min(spelledMost(v), most))}
-			for run := range strings.FieldsFuncSeq(v, func(r rune) bool { return !plain(r) }) {
-				if len(run) > len(one.core) {
-					one.core = []byte(run)
-				}
-			}
-			k.values = append(k.values, one)
+			k.values = append(k.values, knownValue{b: []byte(v), most: max(len(v), min(spelledMost(v), most)),
+				core: []byte(Core(v))})
 		}
 	}
 	slices.SortStableFunc(k.values, func(a, b knownValue) int { return cmp.Compare(len(b.b), len(a.b)) })

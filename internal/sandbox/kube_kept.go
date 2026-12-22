@@ -1063,10 +1063,10 @@ const (
 // hygiene, not a boundary: the box's own code wrote the home and may hide a
 // value in any encoding it likes.
 func kubeKeepScan(secrets []string) (string, error) {
-	var patterns []string
+	var patterns, cores []string
 	add := func(v string) {
 		if p := redact.Pattern(v); len(v) >= 8 && !slices.Contains(patterns, p) {
-			patterns = append(patterns, p)
+			patterns, cores = append(patterns, p), append(cores, redact.Core(v))
 		}
 	}
 	for _, s := range secrets {
@@ -1091,17 +1091,20 @@ func kubeKeepScan(secrets []string) (string, error) {
 	pat := KubeBoxStateDir + "/keep-scan"
 	var b strings.Builder
 	b.WriteString(kubeSweep(sweepEnd))
-	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "\n")
+	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "; C=" + q(pat+"-cores") + "\n")
 	if len(patterns) > 0 {
-		b.WriteString("trap 'rm -f \"$P\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
-			strings.Join(patterns, "\n") + "\n" + end + "\n[ -s \"$P\" ] || exit 1\n" +
+		b.WriteString("trap 'rm -f \"$P\" \"$C\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +
+			strings.Join(patterns, "\n") + "\n" + end + "\ncat > \"$C\" << '" + end + "'\n" +
+			strings.Join(cores, "\n") + "\n" + end + "\n[ -s \"$P\" ] && [ -s \"$C\" ] || exit 1\n" +
 			// A pattern grep refuses would read as every file holding it.
 			"LC_ALL=C; export LC_ALL\n: | grep -qE -f \"$P\"; [ $? -eq 1 ] || exit 1\n")
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
-		// contents. grep's status 2 (unreadable) removes too.
+		// contents, for the patterns only where a value's core is: busybox's
+		// grep reads a hundred times slower by -E than by -F. grep's status 2
+		// (unreadable) removes too.
 		b.WriteString(`find "$H" -depth ! -path "$H" -exec sh -c '
-P=$1; H=$2; shift 2
+P=$1; C=$2; H=$3; shift 3
 for f; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
@@ -1112,9 +1115,10 @@ for f; do
     ls -ld "$f" | grep -qE -f "$P" && rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; continue
   fi
   [ -f "$f" ] || continue
-  grep -qE -f "$P" "$f" 2> /dev/null; s=$?
+  grep -qF -f "$C" "$f" 2> /dev/null; s=$?
+  if [ "$s" -eq 0 ]; then grep -qE -f "$P" "$f" 2> /dev/null; s=$?; fi
   if [ "$s" -ne 1 ]; then rm -f "$f" && printf "removed %s\n" "${f#"$H"/}"; fi
-done' sh "$P" "$H" {} + || exit 1
+done' sh "$P" "$C" "$H" {} + || exit 1
 `)
 	}
 	// POSIX ls -n's fifth field is a file's size: no du or stat in the image.

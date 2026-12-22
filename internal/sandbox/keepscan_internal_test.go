@@ -21,12 +21,13 @@ import (
 // value cut short, another key's file, a document's ordinary line.
 //
 // Mutation: look for the values as they are in either scan (`grep -F`, or
-// [redact.Pattern] answering its value), or for a key's armour, and the two part.
+// [redact.Pattern] answering its value), or for a key's armour, or take a value
+// of no letter for one no file holds ([redact.Core]), and the two part.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
 	secrets := []string{"plain-value-0123", `p&ss<w>"rd\é/+x`, `/begins&with/one`, `"quoted"'value'`, `ends-in-one\`,
-		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[a].b*c$(d)|{2}?", "not\xffutf8\xfe8",
+		"caf\u00e9-\U0001f511-\u2028-key", "tab\tand\x01control", "^[a].b*c$(d)|{2}?", "not\xffutf8\xfe8", "&&&&<<<<>>>>",
 		begin + "headline0000\nkeyline00001\nkeyline2==\n" + end}
 	files := map[string]string{}
 	var want []string
