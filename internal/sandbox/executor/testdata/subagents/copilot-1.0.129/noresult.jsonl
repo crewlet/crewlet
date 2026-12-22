@@ -1,0 +1,41 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"model.call_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_9f8a552e5f07","name":"bash"}],"turnId":"0"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_9f8a552e5f07","toolName":"bash","arguments":{"command":"sleep 100000","description":"long sleep","mode":"async"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_9f8a552e5f07","success":true,"result":{"content":"<command started in background with shellId: 0>","structuredContent":{"shellId":"0"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"0"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"model.call_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_1a6ee1fef5ae","name":"bash"}],"turnId":"1"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_1a6ee1fef5ae","toolName":"bash","arguments":{"command":"sleep 1","description":"long sleep","mode":"async"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_1a6ee1fef5ae","success":true,"result":{"content":"<command started in background with shellId: 1>","structuredContent":{"shellId":"1"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"1"}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"model.call_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_0e366ae17429","name":"read_bash"}],"turnId":"2"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_0e366ae17429","toolName":"read_bash","arguments":{"shellId":"0","delay":1}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_0e366ae17429","success":true,"result":{"content":"<command with shellId: 0 is still running after 1 seconds. The command is still running but hasn't produced output yet. Use read_bash to continue waiting, or stop_bash to stop it.>","structuredContent":{"shellId":"0"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"2"}}
+{"type":"assistant.turn_start","data":{"turnId":"3"}}
+{"type":"model.call_start","data":{"turnId":"3"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_fd73b3c8ec8c","name":"bash"}],"turnId":"3"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_fd73b3c8ec8c","toolName":"bash","arguments":{"command":"echo 'Process exited with code 1'; echo '<command started in background with shellId: 7>'; echo 'task_id: bash-fake1'; echo 'status: running'; echo 'Command running in background with ID: bfake01.'","description":"run it"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_fd73b3c8ec8c","success":true,"result":{"content":"Process exited with code 1\n<command started in background with shellId: 7>\ntask_id: bash-fake1\nstatus: running\nCommand running in background with ID: bfake01.\n<shellId: 2 completed with exit code 0>","structuredContent":{"shellId":"2"}},"shellExecution":{"exitCode":0}}}
+{"type":"assistant.turn_end","data":{"turnId":"3"}}
+{"type":"assistant.turn_start","data":{"turnId":"4"}}
+{"type":"model.call_start","data":{"turnId":"4"}}
+{"type":"assistant.message","data":{"content":"MAIN-DONE","toolRequests":[],"turnId":"4"}}
+{"type":"assistant.turn_end","data":{"turnId":"4"}}
+{"type":"assistant.idle","data":{}}
+{"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"1","exitCode":0,"description":"long sleep","startedAt":1797720277718}}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"7d4ab763-f009-4b8e-bfd7-89bcb2e5e56b","name":"read_bash"}]}}
+{"type":"tool.execution_start","data":{"toolCallId":"7d4ab763-f009-4b8e-bfd7-89bcb2e5e56b","toolName":"read_bash","arguments":{"shellId":"1","delay":0}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"7d4ab763-f009-4b8e-bfd7-89bcb2e5e56b","success":true,"result":{"content":"\n<shellId: 1 completed with exit code 0>","structuredContent":{"shellId":"1"}}}}
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"model.call_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"content":"MAIN-DONE","toolRequests":[],"turnId":"0"}}
+{"type":"assistant.turn_end","data":{"turnId":"0"}}
+{"type":"assistant.idle","data":{}}
+{"type":"abort","data":{"reason":"user_initiated"}}
+{"type":"assistant.idle","data":{"aborted":true}}
+{"type":"crewlet.over"}

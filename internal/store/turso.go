@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -29,15 +30,13 @@ import (
 // costs a heal that clears nothing, never a wrong file.
 const tursoCacheDirName = "turso-go"
 
-// tursoPrepareTimeout bounds the whole preparation: waiting for a peer that is
-// already extracting, plus this process's own extraction and verification.
+// tursoPrepareTimeout bounds the wait for a peer that is preparing the library;
+// past it this process prepares it unguarded.
 //
-// Sized against the work, not guessed. The library is ~20 MB; extracting and
-// hashing it is well under a second on any disk the engine would run on, and
-// the wait only ever queues behind one peer doing exactly that. A minute is
-// far past the slowest plausible cold start and still bounded, because the
-// alternative to giving up is an engine that never starts at all — and giving
-// up here degrades to the old behaviour rather than refusing to run.
+// Sized against the work: extracting and hashing the ~20 MB library is well
+// under a second on any disk the engine would run on, so a minute is far past
+// the slowest plausible peer. Bounded all the same, because the alternative to
+// giving up is an engine that never starts.
 const tursoPrepareTimeout = time.Minute
 
 // prepareTursoLibrary readies the native library exactly once per process.
@@ -66,7 +65,9 @@ func prepareTursoLibraryNow() error {
 	// this process cannot write — is not a reason to refuse: the preparation
 	// then runs unguarded, which is exactly the behaviour before this file
 	// existed and strictly better than an engine that will not start.
-	if release, held := nativelib.Lock(dir, time.Now().Add(tursoPrepareTimeout)); held {
+	ctx, cancel := context.WithTimeout(context.Background(), tursoPrepareTimeout)
+	defer cancel()
+	if release, held := nativelib.Lock(ctx, dir); held {
 		defer release()
 	}
 	return loadOrHealTursoLibrary(dir)

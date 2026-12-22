@@ -8,7 +8,6 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // CodexHomeConfig is the home's own `config.toml`, held in the run's work
@@ -22,24 +21,30 @@ func (p Paths) CodexHomeConfig() string { return p.WorkDir() + "/codex-home-conf
 // [holdHome]).
 func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-home-AGENTS.md" }
 
-// codexHomeConfig is the home's own configuration, "" for none, read once an
-// earlier run's leftovers are gone. A RUN KILLED BEFORE ITS SCRIPT PUT THE
-// HOME'S FILES BACK left its own configuration, its bridge token in it, and
-// instructions installed, the home's held beside them, so the next run's start
-// puts the held copies back ([codexRestoreHome]) before anything else, a run
-// it then refuses included: no home file keeps an earlier run's entries.
+// codexHomeConfig holds the home's own configuration once an earlier run's
+// leftovers are gone and returns it, "" for none: the person's own however
+// another run holding the file left it ([holdHomeAt]). A RUN KILLED BEFORE ITS
+// SCRIPT PUT THE HOME'S FILES BACK left its own configuration, its bridge
+// token in it, and instructions installed, the home's held beside them, so
+// the next run's start puts the held copies back ([codexRestoreHome]) before
+// anything else: no home file keeps an earlier run's entries. The caller puts
+// it back where the run does not start.
 func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
-	read := fmt.Sprintf(`set -e; %s; [ ! -e %[2]s ] || cat %[2]s`, codexRestoreHome(paths),
-		shellword.Quote(paths.CodexLiveConfig()))
+	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box)
 	res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		return "", fmt.Errorf("executor: putting back the box home's own Codex configuration an earlier run "+
-			"left held, and reading it: %w", err)
+			"left held, and holding it: %w", err)
 	}
-	return res.Stdout, nil
+	logHoldSaid(ctx, "file", paths.CodexLiveConfig(), res.Stderr)
+	home, held := strings.CutPrefix(res.Stdout, "h")
+	if !held {
+		return "", nil
+	}
+	return home, nil
 }
 
 // codexConfigOver is the configuration a run installs: the home's own with
@@ -106,5 +111,5 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // script printed dropped ([checkoutHome.dropSkipped]).
 func codexRestoreHome(paths Paths) string {
 	h := Codex{}.checkoutHome(paths)
-	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }

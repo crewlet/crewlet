@@ -1201,10 +1201,10 @@
 // A refused launch keeps its session, which a relaunch would resume and the
 // store keeps. The extension SDK has no delete, so the run's extension calls
 // sessions.bulkDelete through a second client on the internal
-// `_internalConnection` (copilot_steer.js); a refusal costs 4.4 s on 1.0.114,
-// 65 s on 1.0.115. Extensions off refuse only a run whose notes or cap need
-// it; one needing it for checkouts alone runs but is not relaunched. A release
-// moved re-measures the client, the warningType, the store's tables.
+// `_internalConnection` (copilot_steer.js); a refusal costs about 2 s on
+// 1.0.129. Extensions off refuse only a run whose notes or cap need it; one
+// needing it for checkouts alone runs but is not relaunched. A release moved
+// re-measures the client, the warningType, the store's tables.
 //
 // # A box's release is pinned
 //
@@ -1214,7 +1214,7 @@
 // the run runs, so:
 //   - Every read runs under its launch's switches ([releaseAsk]): the unsets
 //     and pins of the harness's [Harness.Output] and [Harness.Pins], never a
-//     list kept beside them. Copilot 1.0.114 with auto-update on runs a newer
+//     list kept beside them. Copilot 1.0.129 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
 //   - No release changes under a session: Claude Code updates itself in the
@@ -1250,17 +1250,20 @@ import (
 // relocated result file paired with a default-home done marker polls forever,
 // and a local backend runs many boxes on one filesystem — a shared
 // /home/user/.crewlet would have every run reading its neighbour's marker.
-type Paths struct{ Home string }
+// Box is the box's id ([sandbox.Sandbox.ID]), naming its entry in a shared
+// hold ([holdHomeAt]), since its home's path is every container's alike.
+type Paths struct{ Home, Box string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home := sandbox.DefaultHome
+	home, id := sandbox.DefaultHome, ""
 	if box != nil {
 		if h := strings.TrimRight(box.Home(), "/"); h != "" {
 			home = h
 		}
+		id = box.ID()
 	}
-	return Paths{Home: home}
+	return Paths{Home: home, Box: id}
 }
 
 // WorkDir is the side directory for the detached artefacts.
@@ -1473,6 +1476,20 @@ const saveTagBytes = 16
 // pack made any other way is one this box would otherwise take for another
 // box's.
 func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests" }
+
+// JobClaim is taken by a launch's job as its wrapper begins, or by the
+// launch's put-back where the start failed ([jobClaim]), whichever is first:
+// the other then stops, so a home is never put back under a running harness.
+// Removed by the clear before every run.
+func (p Paths) JobClaim() string { return p.WorkDir() + "/job-claim" }
+
+// JobRefused is made by a launch's put-back, before it reads [Paths.JobScript],
+// where its job took the claim though the start failed ([Runner.endBegun]). A
+// run's script reads it once it has published itself there ([endPrologue]) and
+// ends where it stands: so either the put-back finds the script and ends it, or
+// the script finds it was refused, however late it began. Removed by the clear
+// before every run.
+func (p Paths) JobRefused() string { return p.WorkDir() + "/job-refused" }
 
 // Launch is where the run's wrapper is written for the box's login shell to
 // source ([Runner.Start]): handed as an argument it would be held to the one

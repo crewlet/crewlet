@@ -925,7 +925,7 @@ units:
               Hold your weekly 1:1 with your manager: call them into a meet with
               call_meet and open with the whole review — what you shipped, where
               you are blocked, and the feedback you want. If they cannot join,
-              send them a direct message saying the 1:1 is open to a meet.
+              send them a direct message with your half of the review.
               Post the action items you agree on where the work lives.
               Follow the "Manager 1:1" playbook page (LEAD project).
         roles:

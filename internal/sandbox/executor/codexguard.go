@@ -54,10 +54,10 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if err = box.WriteFile(ctx, paths.CodexGuardConfig(), []byte(config)); err != nil {
 		return 0, "", nil, fmt.Errorf("executor: writing the configuration the launch asks Codex about: %w", err)
 	}
-	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST, as the run's wrapper
-	// finds its codex ([Runner.boxRelease]).
+	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
+	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(codexGuardCommand(req, paths)),
-		sandbox.ExecOptions{TimeoutSec: codexGuardAnswer.Seconds() + 10})
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardAnswer.Seconds() + 10})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}

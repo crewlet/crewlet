@@ -40,14 +40,13 @@
 # without node, an npm of boxhelper's MinNPMMajor or newer, or a SHA-256 tool
 # is told so by name (`##@ The locked Playwright tree`).
 #
-# THE BUILT DASHBOARD IS COMMITTED, and that is deliberate rather than lazy:
-# `go build ./...` and `go install …@latest` must work on a clean checkout with
-# no node on the machine, and an embed directive cannot run a bundler. So
-# `make dashboard` is NOT a prerequisite of `build` — the engine and test
-# targets rebuild it when dashboard/ changed (`UI_BUILT`), `make dashboard`
-# does it by hand, and `make dashboard-check` is the gate that
-# fails when the committed tree does not match its source. Same idiom as
-# `go mod tidy -diff` and the generated schema/.
+# THE BUILT DASHBOARD IS NOT COMMITTED: every pull request that touched it
+# rewrote it, and conflicted with every other. The targets that make an engine
+# or run the suite build it when dashboard/ changed (`UI_BUILT`), and `make
+# dashboard` does it by hand. `build` does not need it: `go build ./...` works
+# with no node on the machine, and an engine built without the dashboard serves
+# a page saying so. A release's tag names a commit that carries the build
+# (RELEASING.md), so `go install …@latest` serves it.
 #
 # What is deliberately NOT here: running a company. `crewlet run`,
 # `crewlet validate` and `crewlet config import` act on an operator's YAML in
@@ -272,10 +271,10 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
+.PHONY: help build crewlet install fmt tidy image schema derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
-        require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
+        require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test chromium node playwright-tree \
         gitlab-up gitlab-down \
         snapshot clean require-node
 
@@ -339,23 +338,31 @@ tidy: ## tidy go.mod / go.sum
 # directories beside them are a checkout's own company state, not something
 # this file produced, so removing them is the developer's call and not a
 # side effect of cleaning a build.
-clean: ## remove the build output (./crewlet, the note helper beside it, dist/ and build/)
+#
+# The dashboard's build goes with the list of what it was built from, in
+# build/. `git clean` leaves what git tracks: both trees' .gitignore, and a
+# release tag's own build.
+clean: ## remove the build output (./crewlet, the note helper beside it, the dashboard's build, dist/ and build/)
 	rm -f $(BIN) $(NOTEHELPER_FILES)
 	rm -rf dist build
+	git clean -fdxq -- $(UI_LOCAL)
 	rm -rf $(UI)/node_modules
 
 ##@ Dashboard
 
-# The dashboard's source lives here; its BUILD OUTPUT is committed to
+# The dashboard's source lives here, and one build of it writes three trees:
 # static/dashboard and static/artifacts (the page runtime and the artifact
-# kit, the third build target), both of which package static embeds, and to
-# static/protocol (the wire protocol alone, the second), which it does not.
+# kit), which package static embeds, and static/protocol (the wire protocol
+# alone, which internal/e2e replays frames through), which no binary carries.
 UI := dashboard
 
-# Every tree the dashboard's build writes, and so every tree the drift gate
-# judges: the two package static embeds, and static/protocol, the wire
-# protocol alone, which internal/e2e replays frames through and no binary
-# carries.
+# The two trees no commit on main carries: each holds only the .gitignore its
+# build writes (dashboard/ignored.ts).
+UI_LOCAL := static/dashboard static/protocol
+
+# The tree that IS committed, so what the drift gate judges: a kit version stays
+# served after a newer one ships, so the build alone cannot remake it
+# (dashboard/vite.runtime.config.ts).
 #
 # And every tree .github/workflows/dependabot-dashboard.yml commits for a
 # dependency bump, which reads it HERE rather than keep a list of its own: its
@@ -363,7 +370,7 @@ UI := dashboard
 # nothing of this checkout, reads this line as TEXT. So it stays ONE
 # `UI_OUT :=` line of directories directly under static/; that job refuses
 # any other shape rather than guess at it.
-UI_OUT := static/dashboard static/artifacts static/protocol
+UI_OUT := static/artifacts
 
 # UI_BUILT's rule: rebuilt only when a source under dashboard/ is newer, a new
 # one git does not track yet included, so npm is needed only after a change
@@ -381,14 +388,21 @@ $(UI_BUILT): $(UI_SOURCES) $(UI_LIST)
 	$(MAKE) dashboard
 	@touch $@
 
+# With no build there yet, the rule above is certain to run, so npm's install is
+# this make's own: under -j the sub-make's would run beside another target's, two
+# `npm ci` in one directory. A build that is there names no prerequisite, since
+# a current one needs no npm.
+ifeq ($(wildcard $(UI_BUILT)),)
+$(UI_BUILT): | $(UI)/node_modules
+endif
+
 # A MISSING list starts as git's index, dated long ago, and is then compared
 # like any other: a source deleted before the first make still rebuilds, and a
 # CI leg, whose tree is the index, keeps the build it downloaded. It misses a
-# deletion already in the index while an older build is there, as after `make
-# clean`, or build/ removed by hand, or on a tag's checkout. `+` runs this
-# under `make -n` too, which would otherwise always report a rebuild. git
-# writes the list, not $(UI_SOURCES): as one shell argument it nears Linux's
-# 128 KiB limit.
+# deletion already in the index while an older build is there: build/ removed by
+# hand, or a release tag's checkout. `+` runs this under `make -n` too, which
+# would otherwise always report a rebuild. git writes the list, not
+# $(UI_SOURCES): as one shell argument it nears Linux's 128 KiB limit.
 .PHONY: FORCE
 FORCE:
 $(UI_LIST): FORCE
@@ -413,7 +427,7 @@ $(UI)/node_modules: $(UI)/package-lock.json | require-npm
 # rule, whose $(MAKE) line runs under `make -n`, and for dashboard-check too.
 UI_BUILD = (cd $(UI) && npm run build) || { rm -f $(UI_BUILT); exit 1; }
 
-dashboard: $(UI)/node_modules $(UI_LIST) ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit the result)
+dashboard: $(UI)/node_modules $(UI_LIST) ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit static/artifacts)
 	$(UI_BUILD)
 
 dashboard-dev: $(UI)/node_modules ## run the dashboard dev server against a local engine on :8000
@@ -430,9 +444,16 @@ dashboard-test: $(UI)/node_modules ## the dashboard's own suites, its layout sui
 dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dashboard)
 	cd $(UI) && npm run format:check
 
-# THE DRIFT GATE. The committed bundle has to be what this source builds, and
-# nothing else can tell you when it is not: a stale bundle compiles, embeds,
-# serves and passes every Go test — it just runs code nobody wrote.
+# THE DRIFT GATE. The committed tree has to be what this source builds, and
+# nothing else can tell you when it is not: a stale runtime or kit compiles,
+# embeds, serves and passes every Go test — it just runs code nobody wrote.
+#
+# THE TREES NO COMMIT CARRIES are held to that first: emitted names are
+# content-hashed, so a branch that committed its build merges into main without
+# a conflict, and main would carry chunks nothing loads. The TREE is judged, not
+# each commit, so a release's pull request passes: its commit B adds the build
+# and R restores main's tree (scripts/release-commit.sh). Their .gitignore is
+# diffed with the rest, since the build writes it.
 #
 # Rebuild, then judge. It prints the drift and fails; it does not repair it,
 # for the same reason `go mod tidy -diff` does not: a gate that rewrites the
@@ -441,19 +462,14 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # TWO QUESTIONS, because `git diff --exit-code` alone answers only the first.
 # It compares the working tree with the index over the paths the index
 # already HAS, so a file the rebuild wrote that no commit carries is invisible
-# to it — and that is the file a commit most often leaves out. Every emitted
-# name is content-hashed, so a changed chunk is a NEW path, and `git commit -a`
-# stages modified and deleted files but never a new one: the commit carries
-# the index.html that imports the new chunk and the deletion of the old one,
-# the diff is empty, and the binary serves a shell asking for a module it does
-# not embed. The second question is `git ls-files --others`: is there
-# anything on disk under static/dashboard, static/artifacts or
-# static/protocol the index does not hold at all.
+# to it — and that is the file a commit most often leaves out: a new contract or
+# kit version is a NEW directory, and `git commit -a` stages modified and deleted
+# files but never a new one. The second question is `git ls-files --others`: is
+# there anything on disk under static/artifacts the index does not hold at all.
 #
 # `--others` WITHOUT `--exclude-standard`, so an ignored file fails too. The
-# embed is `all:dashboard`, which ships every file on disk whatever
-# .gitignore says, and the build empties the directory first (`emptyOutDir`),
-# so everything there afterwards is build output. A file .gitignore hides is
+# embed is `all:artifacts`, which ships every file on disk whatever
+# .gitignore says. A file .gitignore hides is
 # one `git add -A` will not stage and a clean checkout never has; it prints as
 # `!!` below, and the fix is the rule `git check-ignore -v` names.
 #
@@ -465,16 +481,23 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # checkout the index IS HEAD, so the two readings agree there. The listing
 # drops the staged-only lines (`grep -v '^. '`, an unchanged second column)
 # for the same reason: what it prints is the drift and nothing else.
-dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds (ci: dashboard)
+dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/artifacts is not what dashboard/ builds, or the dashboard's build is committed (ci: dashboard)
+	@committed="$$(git ls-files -- $(UI_LOCAL) ':(exclude)*/.gitignore')" || exit 1; \
+	if [ -n "$$committed" ]; then \
+	  { echo "the dashboard's build is committed, and no commit on main carries it:"; \
+	    echo "$$committed" | head -5; \
+	    echo "run: git rm -rq --cached -- $(UI_LOCAL) && git add -- $(UI_LOCAL:=/.gitignore)"; } >&2; \
+	  exit 1; \
+	fi
 	$(UI_BUILD)
 	@untracked="$$(git ls-files --others -- $(UI_OUT))" || exit 1; \
-	if ! git diff --exit-code -- $(UI_OUT) || [ -n "$$untracked" ]; then \
+	if ! git diff --exit-code -- $(UI_OUT) $(UI_LOCAL) || [ -n "$$untracked" ]; then \
 	  { echo; \
-	    echo "static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds."; \
+	    echo "$(UI_OUT) or a build tree's .gitignore is not what dashboard/ builds."; \
 	    echo "What a rebuild changed or wrote that the index does not carry:"; \
 	    git status --porcelain --untracked-files=all --ignored=matching \
-	      -- $(UI_OUT) | grep -v '^. '; \
-	    echo "run: make dashboard && git add -A -- $(UI_OUT)"; } >&2; \
+	      -- $(UI_OUT) $(UI_LOCAL:=/.gitignore) | grep -v '^. '; \
+	    echo "run: make dashboard && git add -A -- $(UI_OUT) $(UI_LOCAL)"; } >&2; \
 	  exit 1; \
 	fi
 
@@ -749,7 +772,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) test TEST_SHARD= || status=1; \
 	$(MAKE) test-solo TEST_SHARD= || status=1; \
@@ -868,6 +891,14 @@ chromium-test: ## run the Chromium recipe's and the pin check's own suite (ci: b
 # against stand-in release listings under file://: no network, under a second.
 speech-pin-test: ## run the sherpa-onnx pin check's own suite (ci: build + vet)
 	@scripts/sherpa-pin_test.sh
+
+# The OWN SUITE of scripts/docs-changed.sh, which docs-publish.yml asks whether
+# the docs site would change: shell no Go test reaches, whose wrong "no" leaves
+# the site behind with nothing red. It runs the real script in a throwaway
+# repository with a stand-in docker, so it reads no network and runs no container,
+# in a few seconds. It needs git, curl, python3 and sha256sum (or shasum).
+docs-changed-test: ## run the docs site comparison's own suite (ci: build + vet)
+	@scripts/docs-changed_test.sh
 
 # The OWN SUITE of the floor Node's recipe (scripts/node.sh) and of its weekly
 # pin check (scripts/node-pin-check.sh), for git-test's reasons: shell no Go
@@ -1126,10 +1157,9 @@ cross-targets: ## print CROSS_TARGETS as ci.yml's cross matrix, a JSON list of {
 require-npm: ## fail unless npm is on PATH (every dashboard target and the suite's Playwright tree need it)
 	@command -v npm >/dev/null 2>&1 || { \
 	  echo "npm is not on PATH, and the dashboard is built with it and the"; \
-	  echo "  suite's Playwright tree installed with it. static/dashboard is"; \
-	  echo "  COMMITTED, so building the engine needs neither node nor npm,"; \
-	  echo "  but changing dashboard/ or running the suite does. Install a"; \
-	  echo "  current node (npm ships with it) and re-run."; \
+	  echo "  suite's Playwright tree installed with it. Install a current"; \
+	  echo "  node (npm ships with it) and re-run. An engine without its"; \
+	  echo "  dashboard needs neither: go build ./cmd/crewlet"; \
 	  exit 1; \
 	} >&2
 
@@ -1301,20 +1331,6 @@ schema: ## regenerate schema/ from the config models and the issue report and in
 	$(GO) run ./cmd/crewlet schema company -o schema/company.schema.json
 	$(GO) run ./cmd/crewlet schema issue-report-catalogue -o schema/issue-report-catalogue.json
 	$(GO) run ./cmd/crewlet schema insights-catalogue -o schema/insights-catalogue.json
-
-# docs/reference/metrics.md is generated from the instrument catalogue for the
-# same reason and with the same guard — internal/statelog/metrics regenerates
-# it and compares, so an instrument added without running this is a failing
-# test rather than a reference an operator cannot find their metric in.
-metrics-doc: ## regenerate docs/reference/metrics.md from the instrument catalogue
-	$(GO) run ./internal/statelog/metrics/gen > docs/reference/metrics.md
-
-# docs/reference/alarms.md is generated from the alarm table, and diffed by
-# internal/statelog for the same reason: an operator meets an alarm for the
-# first time in a log line at an inconvenient hour, and the page is where they
-# look it up.
-alarms-doc: ## regenerate docs/reference/alarms.md from the alarm table
-	$(GO) run ./internal/statelog/alarmgen > docs/reference/alarms.md
 
 # internal/config/testdata/derived/*.derived.json are generated and never
 # hand-edited, and they are the only place several org-model conclusions are

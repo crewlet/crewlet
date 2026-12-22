@@ -7,7 +7,7 @@
 // own settings in place of the `config` placeholder below: the notes route, the
 // cap, and its state file and run (copilot.go, Copilot.WriteConfig). It imports
 // only the SDK the Copilot binary serves its extensions
-// (`@microsoft/copilot-sdk/extension`, 1.0.114 and later) and Node's fs, runs
+// (`@microsoft/copilot-sdk/extension`, as 1.0.129 serves it) and Node's fs, runs
 // under the Node the binary embeds, and writes its state file alone.
 //
 // HOW A NOTE ARRIVES. Each note the route answers is sent to the session with
@@ -15,7 +15,7 @@
 // sent while a tool runs, Copilot records it as a `user.message` with
 // `delivery: "steering"` and the model reads it right after the tool's result;
 // sent as the main agent stops, as one with `delivery: "queued"`, which the
-// run answers before it ends (measured on 1.0.114). THIS EXTENSION CONFIRMS
+// run answers before it ends (measured on 1.0.129). THIS EXTENSION CONFIRMS
 // NOTHING: a note counts as read only once the runner finds that line and a
 // later usage record in the session's own record (copilottranscript.go), so it
 // never posts the route's /read.
@@ -38,7 +38,7 @@
 //
 // STOPPED IS STOPPED. A workflow outlives the abort, and as it settles Copilot
 // wakes the main agent with a prompt of its own, then a request (measured on
-// 1.0.114). So past the cap a main prompt is refused (onUserPromptSubmitted,
+// 1.0.129). So past the cap a main prompt is refused (onUserPromptSubmitted,
 // awaited: no model turn runs for it), and past the stop a main tool call is
 // refused and every main turn aborted, not just the first. Copilot ends its
 // extensions with SIGTERM as it is ended itself, then SIGKILL after its grace
@@ -59,7 +59,7 @@
 // Crewlet's own servers (`bridges`: the bridge's `crewlet`) connects for that
 // agent, a workflow's agent included, and serves their tool names in its calls
 // (its file under a repository's `.github/agents/` or the home's
-// `~/.copilot/agents/`, measured on 1.0.114). Copilot announces it as a
+// `~/.copilot/agents/`, measured on 1.0.129). Copilot announces it as a
 // `session.mcp_server_status_changed` under the agent's id, before the agent's
 // first call; the bridge's own carries none. On it the run is stopped
 // (unbridgedMessage naming both places, as no event says which, then the
@@ -72,13 +72,13 @@
 // the polling for the rest of the run.
 //
 // A RESTART RESUMES THE RUN. Copilot offers the agent extensions_reload, which
-// ends this process and starts a new one in the same session (measured on
-// 1.0.114: a reload let a fourth request past a cap of 3 and sent a note
-// again). So the requests counted, the cursor and every inbox id sent are kept
+// ends this process and starts a new one in the same session, which knows
+// nothing the last one did (measured on 1.0.129). So the requests counted,
+// the cursor and every inbox id sent are kept
 // in the run's state file, written as each changes and read at the start where
 // it names this launch: a restarted extension goes on counting where the last
 // one stopped, and never sends a note it sent. The two never overlap (measured
-// on 1.0.114: the old process got SIGTERM and exited, the new one started 331 ms
+// on 1.0.129: the old process got SIGTERM and exited, the new one started 350 ms
 // later; a spent run's outlives it keeping nothing, STOPPED IS STOPPED,
 // below), so one writer at a time. FAILING CLOSED: a note whose id cannot be
 // kept is not sent, and a capped run whose count cannot be kept, or whose file
@@ -90,7 +90,7 @@
 // listing is appended to that tool's own result, `modifiedResult`'s
 // textResultForLlm, which reaches the next request whole, where
 // additionalContext is cut at 10,240 characters without a word (measured on
-// 1.0.114). Its instructions Copilot loads itself on the first view of a file
+// 1.0.129). Its instructions Copilot loads itself on the first view of a file
 // in it. The helper's own skip lines are kept for the run's end, not repeated.
 //
 // A LAUNCH COPILOT REFUSED. Copilot refuses a launch whose static context
@@ -154,7 +154,7 @@ const unkeptMessage = "crewlet: this run's turn count could not be kept, so the 
 const notesUnkeptMessage = "crewlet: this run's notes could not be kept, so none is sent until they can be"
 
 // nestedTimeoutMs bounds one firing of the note helper, which Copilot does not
-// (measured on 1.0.114: a 75 s hook held the turn and was answered): ten
+// (measured on 1.0.129: a 75 s hook held the turn and was answered): ten
 // seconds, as Codex's nested hook (codexrepo.go, codexNestedTimeout), where the
 // slowest firing measured on the build VM took 0.12 s. nestedMaxBuffer holds
 // its answer, a listing the helper bounds at 64 KiB (maxListing).
@@ -167,7 +167,7 @@ const nestedFailedMessage =
   "crewlet: the note helper handing a checkout cloned during the run failed, so its skills are not listed: "
 
 // blockedWarning is the warningType of Copilot's refusal of a launch, or of a
-// request, past its static budget (measured on 1.0.114).
+// request, past its static budget (measured on 1.0.129).
 const blockedWarning = "compaction_static_context_blocked"
 
 // keptFailedMessage opens the log line written where the launch sets an
@@ -428,9 +428,8 @@ async function arm({
   // the one it is joined to: the extension SDK offers no delete, so a second
   // client on the internal parent-process connection asks Copilot's own
   // sessions.bulkDelete for exactly its id (measured: the session's directory
-  // and its store rows gone; the refused launch exits in about 4.4 s on the
-  // pinned 1.0.114, as without it, and in about 65 s on 1.0.115, which waits
-  // 60 s after the delete). It stops nothing else; the script checks it is gone
+  // and its store rows gone; the refused launch exits in about 2 s on the
+  // pinned 1.0.129). It stops nothing else; the script checks it is gone
   // before the next attempt (copilot_storecheck.mjs). executor's package doc,
   // "Copilot's internal client", has why and what breaks without it.
   const removeRefused = async () => {

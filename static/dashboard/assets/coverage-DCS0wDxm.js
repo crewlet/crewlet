@@ -1,1 +1,0 @@
-function e(e){let t=new Map,n=!1;for(let r of e)if(r){r.complete||(n=!0);for(let e of r.nodes??[])!e.answered&&!t.has(e.id)&&t.set(e.id,{id:e.id,error:e.error})}return{nodes:[...t.values()].sort((e,t)=>e.id<t.id?-1:+(e.id>t.id)),incomplete:n}}export{e as t};

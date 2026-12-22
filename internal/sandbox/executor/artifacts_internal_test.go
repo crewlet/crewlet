@@ -34,8 +34,9 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	}
 	first, clear := execs[0].Command, ClearOf(t, box)
 	opens, rest, _ := strings.Cut(first, "\n")
-	if !strings.Contains(opens, "chmod u+rwx -- "+shellword.Quote(p.WorkDir())) || rest != holdStops(p) {
-		t.Errorf("the clear does not first open the work directory, then end a Stop hook and a turn's beat left running:\n%s", first)
+	if !strings.Contains(opens, "chmod u+rwx -- "+shellword.Quote(p.WorkDir())) || rest != holdStops(p)+heldRefreshStop(p) {
+		t.Errorf("the clear does not first open the work directory, then end a Stop hook, a turn's beat and a holds' "+
+			"refresher left running:\n%s", first)
 	}
 	cleared, ok := ClearedPaths(clear)
 	if !ok {

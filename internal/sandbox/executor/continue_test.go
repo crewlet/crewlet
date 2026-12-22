@@ -911,7 +911,7 @@ func TestARunnerRestoresOnlyWhatItCouldContinue(t *testing.T) {
 		"kimi's own": {executor.NewKimi(), sandbox.SessionArchive{Harness: executor.KimiName,
 			Format: executor.KimiArchiveFormat, Version: "2.7.2"}, true, ""},
 		"copilot's own": {executor.NewCopilot(), sandbox.SessionArchive{Harness: executor.CopilotName,
-			Format: executor.CopilotArchiveFormat, Version: "1.0.114"}, true, ""},
+			Format: executor.CopilotArchiveFormat, Version: "1.0.129"}, true, ""},
 		"muse's own": {executor.NewMuse(), sandbox.SessionArchive{Harness: executor.MuseName,
 			Format: executor.MuseArchiveFormat, Version: "1.4.25"}, true, ""},
 		"muse, another release's writer": {executor.NewMuse(), sandbox.SessionArchive{Harness: executor.MuseName,

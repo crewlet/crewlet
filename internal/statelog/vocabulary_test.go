@@ -471,7 +471,7 @@ func itoa(n int) string {
 func skipDir(name string) bool {
 	switch name {
 	case "dist", "static":
-		// static/ is a committed BUILD OUTPUT, not prose anybody reads.
+		// static/ is BUILD OUTPUT, not prose anybody reads.
 		return true
 	}
 	return false

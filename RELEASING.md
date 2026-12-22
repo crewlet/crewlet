@@ -181,7 +181,7 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
 
 6. **Merge to `main`, then cut the release commit.** A tag's commit carries
    the dashboard build that `go install …@v0.2.0` embeds, in a commit of its
-   own, so `main` need not commit it. Run **Actions → release-commit** on
+   own, since `main` commits none. Run **Actions → release-commit** on
    `main` with the version. It releases the `main` commit it runs at, builds
    the dashboard and pushes the branch `release/v0.2.0` with two commits on
    that commit: B adds the build and names the Node that made it, R removes it
@@ -294,6 +294,11 @@ It is ONE tag, and it moves:
   `latest`, never a release's tag.
 - **A newer push cancels the run before it.** All runs share one concurrency
   group with `cancel-in-progress`, so only the newest of close pushes is built.
+- **The docs site follows it.** `docs-publish.yml` runs after each image and asks
+  the site to rebuild when `/engine/next/` would change, so a docs change is live
+  after its image, not after its merge. While the image is red (a scan finding,
+  say), docs changes wait, and running `docs-publish.yml` by hand republishes the
+  old image.
 - **A commit that starts no run is never built.** Dependabot's bumps merge with
   `GITHUB_TOKEN`, and GitHub starts no workflow for a push that token made, so
   `main` keeps the last pushed commit's image until the next push.
@@ -503,11 +508,6 @@ doing the thing, or does more), so read the file when you touch it:
   (`actions/delete-package-versions` with `delete-only-untagged-versions`)
   removes them from under `main` and every release, and the next pull
   fails with *manifest unknown*. Its `older-than` keeps an image mid-push. The run stays green.
-- **`docs-publish.yml` watches the release workflow by its exact `name:`.**
-  GitHub reports nothing when that string matches no workflow, so a rename on
-  either side stops the trigger: the site has no
-  schedule, so a release is not published until something else
-  rebuilds it.
 - **Every dependency surface has a `.github/dependabot.yml` entry.** An
   unlisted manifest produces no pull requests, like one with
   nothing to update. Ecosystem names must match whole: as a
@@ -585,7 +585,7 @@ doing the thing, or does more), so read the file when you touch it:
 
 | | Contents |
 |---|---|
-| **archives** (`crewlet_X.Y.Z_<os>_<arch>.tar.gz`) | one `crewlet` binary, `LICENSE`, `NOTICE`, `README.md`, `THIRD_PARTY_NOTICES.txt` (the license and notice files of the Go toolchain and every Go module the binary and the note helper link, written by `scripts/notices` in goreleaser's before hook) and `dashboard/THIRD_PARTY_NOTICES.txt` (the embedded dashboard's bundled packages, fonts and icon paths, from the committed bundle), and the note helper a box runs, `notehelper-linux-amd64` and `notehelper-linux-arm64` (`scripts/notehelper` in the before hook), in every archive whatever its platform, since a container's or a pod's box is Linux and its arch is its own, and in a darwin archive `notehelper-darwin-<arch>` of its own arch too, since a `direct` box is the engine's host (about 12 MB, 6.4 to 6.9 MB compressed; a linux archive's own build is one of the two). Four of them: linux and darwin × amd64 and arm64. **No Windows**, and **no musl**; see below |
+| **archives** (`crewlet_X.Y.Z_<os>_<arch>.tar.gz`) | one `crewlet` binary, `LICENSE`, `NOTICE`, `README.md`, `THIRD_PARTY_NOTICES.txt` (the license and notice files of the Go toolchain and every Go module the binary and the note helper link, written by `scripts/notices` in goreleaser's before hook) and `dashboard/THIRD_PARTY_NOTICES.txt` (the embedded dashboard's bundled packages, fonts and icon paths, from the tag's own build), and the note helper a box runs, `notehelper-linux-amd64` and `notehelper-linux-arm64` (`scripts/notehelper` in the before hook), in every archive whatever its platform, since a container's or a pod's box is Linux and its arch is its own, and in a darwin archive `notehelper-darwin-<arch>` of its own arch too, since a `direct` box is the engine's host (about 12 MB, 6.4 to 6.9 MB compressed; a linux archive's own build is one of the two). Four of them: linux and darwin × amd64 and arm64. **No Windows**, and **no musl**; see below |
 | **`checksums.txt`** | SHA-256 over every archive |
 | **`checksums.txt.sigstore.json`** | the keyless cosign signature, its certificate and its Rekor entry, as one Sigstore bundle |
 | **build provenance** | a [SLSA](https://slsa.dev/) build provenance attestation for every archive and for the image's digest, signed with the release workflow's keyless identity and stored with the repository's attestations (the image's also in GHCR beside it). It names the workflow, the commit and the run that built each artifact |

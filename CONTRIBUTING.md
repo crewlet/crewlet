@@ -182,9 +182,10 @@ restriction, so the gate proves the sandbox runs, and
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` does the same
 on your machine until it next boots.
 
-**A current Node** (npm ships with it) for the dashboard and the suite. The
-dashboard's build output is committed, so building and running the ENGINE needs
-neither, but changing the dashboard or running the suite does: `internal/e2e`'s
+**A current Node** (npm ships with it) for the dashboard and the suite. No
+commit on `main` carries the dashboard's build, so `make crewlet` builds it with
+npm; `go build ./cmd/crewlet` needs neither, and that engine serves a page saying
+it has no dashboard. Running the suite needs both: `internal/e2e`'s
 client replay, the probes of OpenCode's plugins and the box helper's cases run
 under node, and the suite's Playwright tree is installed with npm (above).
 Nothing in the tree pins the node you install, the suite's floor (above) aside;
@@ -247,6 +248,8 @@ scripts/release-commit_test.sh # the release commit's maker's and checks' own su
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
+scripts/sherpa-pin_test.sh     # the sherpa-onnx pin check's own suite (speech-pin-test)
+scripts/docs-changed_test.sh   # the docs site comparison's own suite (docs-changed-test)
 scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (playwright-tree-test)
 go vet ./...
 golangci-lint run        # what CI's lint job runs
@@ -260,12 +263,13 @@ make test        # the suite, minus the packages that run alone, on the node pin
 make test-solo   # ... and those, at -p 1, with a runner to themselves
 # then, for each of CROSS_TARGETS (linux and darwin x amd64/arm64):
 CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build ./...            # test-cross
-# and the dashboard, whose build output is committed to every tree the
-# Makefile's UI_OUT names (static/dashboard, static/artifacts, static/protocol):
+# and the dashboard, whose build writes one committed tree, the Makefile's
+# UI_OUT (static/artifacts), and two that are not (static/dashboard, static/protocol):
 cd dashboard && npm run format:check                          # dashboard-lint
 cd dashboard && npm run build                                 # dashboard-check:
-git diff --exit-code -- $UI_OUT                               #   no tracked file moved
-test -z "$(git ls-files --others -- $UI_OUT)"                 #   and none is untracked
+git diff --exit-code -- $UI_OUT                               #   no tracked file moved,
+test -z "$(git ls-files --others -- $UI_OUT)"                 #   none is untracked,
+                                                              #   and no build is committed
 cd dashboard && npm run typecheck && npm test                 # dashboard-test
 cd dashboard && npm run test:layout                           #   and its layout suites
 ```
@@ -423,55 +427,60 @@ declaring, and one that declares without needing to. Read `go doc ./internal/sol
 before reaching for a build tag; it records what each alternative measured, and
 every one fails silently.
 
-`make dashboard-check` gates the dashboard's committed build output
-(`go build ./...` and `go install …@latest` must work on a clean checkout with no
-Node, and an embed directive cannot run a bundler). A drifted bundle compiles, embeds, serves and passes every Go test while running
-code nobody wrote; only rebuilding tells you. The build
-writes three trees, and the gate judges every one, as the Makefile's `UI_OUT`
-lists them: `static/dashboard`, `static/artifacts` (the page runtime and the
-artifact kit) and `static/protocol` (the wire protocol alone, which `internal/e2e`
-replays and no binary carries).
+`make dashboard-check` gates what the dashboard's build leaves in git. One build
+writes three trees:
 
-Judging takes TWO questions, because `git diff` sees only paths the index already
-has. Every emitted name is content-hashed, so a changed chunk is a new path, and
-`git commit -a` stages modified and deleted files but never a new one: the commit
-carries the `index.html` that imports the new chunk and not the chunk, the diff is
-clean, and the binary serves a shell asking for a module it does not embed. So the
-gate also fails on any file under those trees the index does not hold
+| Tree | What it is | Committed |
+|---|---|---|
+| `static/dashboard` | the dashboard, embedded in the engine | no |
+| `static/protocol` | the wire protocol alone, which `internal/e2e` replays and no binary carries | no |
+| `static/artifacts` | the page runtime and the artifact kit, embedded | yes: a published page keeps its kit version, and a build writes only the newest |
+
+The gate refuses a commit that carries either of the first two (each tracks only
+its `.gitignore`, which the build writes). Emitted names are content-hashed, so a
+branch that committed its build would merge without a conflict and leave `main`
+with chunks nothing loads. For `static/artifacts` (the Makefile's `UI_OUT`) it
+rebuilds and fails on any difference, since a drifted runtime embeds, serves and
+passes every Go test while running code nobody wrote.
+
+Judging that takes TWO questions, because `git diff` sees only paths the index
+already has, and a new kit version is a new directory that `git commit -a` never
+stages. So the gate also fails on any file there the index does not hold
 (`git ls-files --others`), and prints each drifted path: `??` for one git does not
 track, `!!` for one `.gitignore` hides, which `git add -A` will not stage and the
-`all:dashboard` embed ships anyway. It judges against the INDEX rather than
+`all:artifacts` embed ships anyway. It judges against the INDEX rather than
 `HEAD`, so the repair it prints turns it green before you commit:
 
 ```bash
-make dashboard && git add -A -- static/dashboard static/artifacts static/protocol
+make dashboard && git add -A -- static/artifacts
 ```
 
-**And when two branches have both rebuilt it, REBUILD — never merge.** The
-emitted names are content-hashed, so each side writes a different path for the
-same chunk; git reads a rename/rename and three-way merges a megabyte of minified
-JavaScript, splicing conflict markers into both bundles *and* `index.html`, and
-the result does not parse. `.gitattributes` marks each of the three trees
-`-merge` so git leaves your side alone (the conflict still happens; only the
-damage stops), and `static/merge_test.go` holds that. The resolution is always the
-same two commands, merging or rebasing:
+**And when two branches have both rebuilt it, REBUILD — never merge.** Git would
+three-way merge minified JavaScript and splice conflict markers into it.
+`.gitattributes` marks the tree `-merge`, so git leaves your side alone (the
+conflict still happens; only the damage stops), and `static/merge_test.go` holds
+that. The resolution is always the same command, merging or rebasing.
+
+**A branch from before `main` stopped committing the build** conflicts in
+`static/dashboard` and `static/protocol` when it merges or rebases onto `main`.
+Take `main`'s side of both, which also removes the old build from your disk:
 
 ```bash
-make dashboard && git add -A -- static/dashboard static/artifacts static/protocol
+git rm -rfq -- static/dashboard static/protocol
+git checkout origin/main -- static/dashboard/.gitignore static/protocol/.gitignore
 ```
 
-The dashboard is the one committed build: a Go build cannot run Node. The note
-helper (`internal/notehelper`), which runs inside a box, needs only Go, so it is
-built, never committed: the release archives carry a build per box arch beside
-the binary, the image under `/usr/local/share/crewlet`, and tests build their own
-(`go doc ./internal/notehelper/helperbuild`). `make crewlet` builds it beside
-`./crewlet`, where the engine looks, and stamps both with the helper's source
-digest: the engine refuses a helper built from other source. Nothing about it is
-committed, so a change to the helper's source regenerates nothing. An engine
-built with no stamp (`go run ./cmd/crewlet`, a bare `go build`) launches no
-executor and says so, naming `make crewlet`; use those only for what needs no
-box (`go run ./cmd/crewlet schema …`). Tests build and stamp their own helpers
-(`go doc ./internal/notehelper/helpersource`).
+The note helper (`internal/notehelper`), which runs inside a box, needs only Go,
+so it is built, never committed: the release archives carry a build per box arch
+beside the binary, the image under `/usr/local/share/crewlet`, and tests build
+their own (`go doc ./internal/notehelper/helperbuild`). `make crewlet` builds it
+beside `./crewlet`, where the engine looks, and stamps both with the helper's
+source digest: the engine refuses a helper built from other source. Nothing
+about it is committed, so a change to the helper's source regenerates nothing.
+An engine built with no stamp (`go run ./cmd/crewlet`, a bare `go build`)
+launches no executor and says so, naming `make crewlet`; use those only for what
+needs no box (`go run ./cmd/crewlet schema …`). Tests build and stamp their own
+helpers (`go doc ./internal/notehelper/helpersource`).
 
 `go mod tidy -diff` gates the silent half of tidiness (an *under*-tidy module
 already stops `go build ./...`): a `require` left behind when its last import was
@@ -547,14 +556,14 @@ The prerequisites that legitimately vary by machine:
   that run it also refuse to start without node (`require-node`), and CI
   installs it.
 
-  It needs no npm and no build: `static/protocol/protocol.js` is committed
-  with the built tree, beside the embedded `static/dashboard` since no page
-  loads it.
+  The module is `static/protocol/protocol.js`, which the dashboard's build
+  writes beside the embedded `static/dashboard`, since no page loads it. The
+  make targets build it first; without it a bare `go test` skips the replay.
 
   **Which protocol module the replay tests is a parameter.** The replay is
   `internal/e2e/replay.mjs`, beside the `golden_test.go` that runs it. It reads
   the module's directory from `CREWLET_PROTOCOL_ROOT`, which the Go half always
-  sets to `static/protocol`, the committed build. Unset, it is that directory;
+  sets to `static/protocol`, this checkout's build. Unset, it is that directory;
   a relative value is read against the repository (the nearest directory above
   the script holding a `go.mod`), not the working directory.
 
@@ -656,7 +665,7 @@ The prerequisites that legitimately vary by machine:
   price field. Gates: `src/money.test.tsx` parses every shipped module and
   renders the screens that draw spend over wire fixtures carrying a price, and
   `TestTheDashboardRendersNoPrice` in `internal/api` scans every module the
-  engine serves from the committed bundle.
+  engine serves from the built bundle.
 
   **The dashboard reaches the engine through `src/protocol/` and nowhere
   else**, held from the parsed source by three suites:
@@ -761,28 +770,27 @@ The prerequisites that legitimately vary by machine:
   chart's (`src/testing.tsx`), record what they observe and report it inside
   `act` once the render has committed.
 
-  **The built dashboard is committed**, so building the ENGINE needs neither
-  node nor npm. Changing the dashboard does: run `make dashboard` and commit
-  every tree it writes with your source change,
-  `git add -A -- static/dashboard static/artifacts static/protocol`, so the new
-  content-hashed chunks go in. CI rebuilds them and fails on any difference,
-  an untracked file included (`make dashboard-check`), because a drifted bundle
-  compiles, embeds, serves and passes every Go test while running code nobody
-  wrote (as `go mod tidy -diff` and the generated `schema/` are gated against).
+  **The built dashboard is not committed**: commit the source alone, and the make
+  targets, CI, the images and a release build it. Only a change to the page
+  runtime (`dashboard/src/runtime/`) or the artifact kit's version moves a
+  committed tree: run `make dashboard` and `git add -A -- static/artifacts`
+  with it. CI rebuilds that tree and fails on any difference, an untracked file
+  included (`make dashboard-check`).
   A Dependabot bump is the one change that does not make you do it; see [A
   dashboard bump brings its own bundle](#a-dashboard-bump-brings-its-own-bundle).
 
   **Which node.** CI installs `latest` (the newest entry in Node's release
   index, a prerelease such as a new major's alpha included, resolved by
   setup-node when the job runs) in the `build + vet` job, for the Playwright
-  tree recipe's suite, the `dashboard gates` job and the `dashboard unit`
-  shards (one step, which the shards reuse), the race shards, the `end-to-end
+  tree recipe's suite, the `dashboard gates` and `dashboard build` jobs and the
+  `dashboard unit` shards (one step, which the shards reuse), the race shards, the `end-to-end
   gates` shards and
   [`dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)'s
   `build` job. The last must always answer this the same way as `dashboard
-  gates`, because it rebuilds the bundle that job diffs. The two sets of Go
-  shards need not match: what they run under plain node is a committed file
-  (a plugin, the box helper's modules, the built bundle), not a fresh build.
+  gates`, because it rebuilds the tree that job diffs. The two sets of Go
+  shards need not match: what they run under plain node is a committed file (a
+  plugin, the box helper's modules) or the protocol module `dashboard build`
+  made, never a build of their own.
 
   **Nothing in this repository names the node you install**, by decision:
   nothing would maintain a pin. Dependabot moves the versions in
@@ -1330,10 +1338,10 @@ on each pull request and decides whether it lands. Thirteen things to know:
   raises its members together under a title naming the group, so it costs a
   vaguer subject and puts one member's bad release in front of the rest. Pay
   that only where a split bump is genuinely broken, not for neatness.
-- **A dashboard bump that changes the emitted bytes needs a rebuilt bundle, and
-  gets one.** The output is committed (`static/dashboard`, `static/artifacts` and
-  `static/protocol`, the Makefile's `UI_OUT`) and the `dashboard gates` job
-  rebuilds and diffs it, but Dependabot edits only `package.json` and the
+- **A dashboard bump that changes a committed tree needs it rebuilt, and
+  gets one.** That is the page runtime and the artifact kit (`static/artifacts`,
+  the Makefile's `UI_OUT`): they are committed, and the `dashboard gates` job
+  rebuilds and diffs them, but Dependabot edits only `package.json` and the
   lockfile.
   [`dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)
   rebuilds and pushes it: see [A dashboard bump brings its own
@@ -1490,16 +1498,15 @@ any diff that touches
 
 [`.github/workflows/dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)
 runs when Dependabot opens or updates a pull request that touches `dashboard/`.
-It runs `make dashboard` and, if any tree the build writes differs, commits the
+It runs `make dashboard` and, if a tree commits carry differs, commits the
 result onto Dependabot's branch as `build(dashboard): rebuild the bundle for this
 dependency bump`, signed off. ci.yml then runs on the new head and the drift
 gate passes. A bump that leaves the output as it was pushes nothing.
 
-It reads the trees from the Makefile's `UI_OUT` (`static/dashboard`,
-`static/artifacts` and `static/protocol`), not a list of its own: a bump moves
-more than the dashboard (Vite 8.3.5 rewrote the page runtime under
-`static/artifacts` too). A design-system bump moves `@crewlethq/artifact-kit`
-with the rest, and the workflow commits the new kit version's directory; the bump
+It reads the trees from the Makefile's `UI_OUT` (`static/artifacts`), not a list
+of its own. A Vite bump can rewrite the page runtime there. A design-system bump
+moves `@crewlethq/artifact-kit`, and the workflow commits the new kit version's
+directory; the bump
 then fails `static/kit_test.go` until a person appends that version to its
 ledger, so a kit version joins what published pages may pin in a commit somebody
 reviewed.
@@ -1547,15 +1554,15 @@ whoever holds this token. Turning on **Require approval of the most recent revie
 person in front of that, at the price that a bump whose bundle was rebuilt then
 waits for one.
 
-**When one bump merges the others conflict**, because each carries its own
-rebuilt bundle and the emitted names are content-hashed. Dependabot rebases a
-conflicted bump itself (#167 conflicted when #168 merged and was rebased two
-minutes later), but only while every commit on the branch is its own or carries
-`[dependabot skip]`, GitHub's marker for "Dependabot may force-push over this
-commit", which is why the bundle commit carries it. Each rebase drops the bundle
-commit, and the workflow runs again and pushes a fresh one. Dependabot will not
-rebase a branch holding a commit without the marker, or a bump left open for 30
-days; the next section asks again.
+**When one bump merges, others can conflict**: in the lockfile, or in
+`static/artifacts` where both rebuilt it. Dependabot rebases a conflicted bump
+itself (#167 conflicted when #168 merged and was rebased two minutes later), but
+only while every commit on the branch is its own or carries `[dependabot skip]`,
+GitHub's marker for "Dependabot may force-push over this commit", which is why
+the bundle commit carries it. Each rebase drops the bundle commit, and the
+workflow runs again and pushes a fresh one. Dependabot will not rebase a branch
+holding a commit without the marker, or a bump left open for 30 days; the next
+section asks again.
 
 Nothing checks any of this, and the workflow holds a credential that can write
 to a branch. Read the `if:` on both jobs, each job's `permissions:` and the
@@ -2058,8 +2065,15 @@ for the page's path before cutting one. Shortening a page keeps every heading's
 text, because code, `examples/`, absolute docs.crewlet.com links and
 `crewlet-operator` link to its anchors and `internal/docsgate` checks only
 relative markdown links: grep the tree for a heading and its slug before
-changing it. `docs/reference/metrics.md` and `alarms.md` are generated (`make
-metrics-doc`, `make alarms-doc`): edit their source, never the page.
+changing it.
+
+A page reads whole on GitHub, with one exception: `docs/reference/metrics.md` and
+`alarms.md` commit their prose and, where the generated tables go, a marker
+(`<!-- crewlet reference metrics -->`) with a sentence saying where to read them.
+The docs site's build replaces that paragraph with what `crewlet reference
+metrics` prints for the version, so a new metric or alarm touches only its Go
+catalogue. Link the page or a heading it commits: `internal/docsgate` refuses a
+link into the generated part.
 
 `docs/` is written for people *running* Crewlet. Reasoning aimed at people
 *changing* it, including why the obvious alternative is wrong and what it cost
@@ -2221,8 +2235,8 @@ The scope names the **component** changed. For code that is the package
 directory under `internal/` (`agent`, `api`, `authz`, `coord`, `engine`,
 `gitlab`, `iam`, `knowledge`, `mcp`, `notify`, `queue`, `sandbox`,
 `schedule`, `seat`, `secrets`, `store`, `tools`, and so on). Two scopes use the
-name people use: `dashboard` (its source in `dashboard/` and the built bundle in
-`static/dashboard/`) and `cli` (`cmd/crewlet/`). Outside `internal/`, scope by
+name people use: `dashboard` (its source in `dashboard/` and the build outputs
+under `static/`) and `cli` (`cmd/crewlet/`). Outside `internal/`, scope by
 area: `docs`, `deps`, `examples`, `schema`, `scripts`, and for CI the workflow's
 own name (`ci(release)`, `ci(docs-publish)`).
 

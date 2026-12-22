@@ -37,7 +37,7 @@
 //     every package pattern (see "The go command is held to the same rule"),
 //     and nothing in it is ours.
 //
-// Everything else a guard skips — static/'s committed bundle, dist/, schema/,
+// Everything else a guard skips — static/'s build output, dist/, schema/,
 // testdata, the guard's own package — is THAT GUARD's decision, because one
 // gate's noise is another's subject, and it stays at the guard. It reaches
 // only the entries BELOW the start, because [Walk] never hands the start over:

@@ -399,7 +399,7 @@ func TestTheHeaderEndsWhereTheBodyBegins(t *testing.T) {
 // and nothing in the real tree is one, so without a planted one the check is
 // never seen to fail. It is planted in a package doc and on a page, beside a
 // citation of a record that exists, and where the walk must not look: the
-// template, the committed bundle, and a file that is neither Go nor markdown.
+// template, the built dashboard, and a file that is neither Go nor markdown.
 //
 // Every id below is ASSEMBLED, because this file is in the tree the gate
 // walks: written out whole, each would be a dangling citation of its own.
