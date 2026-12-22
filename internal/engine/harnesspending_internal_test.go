@@ -424,14 +424,24 @@ func (s newerPendings) ListHarnessPending(ctx context.Context, handle string) (c
 	return listing, err
 }
 
-// unreadPendings is a store one of whose records, ana's, does not read.
-type unreadPendings struct{ coord.HarnessPendings }
+// unreadPendings is a store one of whose records, ana's of operation op, does
+// not read, until it is removed.
+type unreadPendings struct {
+	coord.HarnessPendings
+	op   string
+	gone bool
+}
 
-func (s unreadPendings) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
+func (s *unreadPendings) PurgeUnreadHarnessPending(_ context.Context, u coord.UnreadHarnessPending) (bool, error) {
+	s.gone = u.Key == "k"
+	return s.gone, nil
+}
+
+func (s *unreadPendings) ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error) {
 	listing, err := s.HarnessPendings.ListHarnessPending(ctx, handle)
-	if handle == "" || handle == "ana" {
+	if !s.gone && (handle == "" || handle == "ana") {
 		listing.Unread = append(listing.Unread, coord.UnreadHarnessPending{Key: "k", Version: 1,
-			ID: coord.HarnessPendingID{Handle: "ana", Harness: "claude-code"}, Err: errors.New("no head")})
+			ID: coord.HarnessPendingID{Handle: "ana", Harness: "claude-code", OpID: s.op}, Err: errors.New("no head")})
 	}
 	return listing, err
 }
@@ -442,7 +452,7 @@ func (s unreadPendings) ListHarnessPending(ctx context.Context, handle string) (
 func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
-	r.store = unreadPendings{r.fleet}
+	r.store = &unreadPendings{HarnessPendings: r.fleet}
 	for _, handle := range []string{"ana", "ben"} {
 		c := capturedOf(1, 10)
 		c.Handle, c.Provenance.Turn, c.Launch, c.MintedAt = handle, "t-"+handle, "l", r.now
@@ -456,6 +466,38 @@ func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 	listing, err := r.store.ListHarnessPending(t.Context(), "")
 	if s := sampleOf(listing); err != nil || s.unread != 1 || s.unreadSeat != "ana" {
 		t.Errorf("the sample is %+v, %v, want one unread of ana's", s, err)
+	}
+}
+
+// A RECORD THAT DOES NOT READ GOES WITH ITS SEAT, or past the horizon every other
+// ends at, and not before. Mutations, each red: remove it at the first sweep;
+// keep it past the horizon; leave it when its seat goes.
+func TestARecordThatDoesNotReadGoesAtTheHorizonOrWithItsSeat(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		end  func(*pendingRig) error
+		gone bool
+	}{
+		"a sweep before the horizon": {func(r *pendingRig) error { _, err := r.sweep(r.t.Context()); return err }, false},
+		"a sweep past the horizon": {func(r *pendingRig) error {
+			r.now = r.now.Add(statelog.MintHorizon + time.Hour)
+			_, err := r.sweep(r.t.Context())
+			return err
+		}, true},
+		"its seat removed":    {func(r *pendingRig) error { return r.discard(r.t.Context(), "ana") }, true},
+		"another one removed": {func(r *pendingRig) error { return r.discard(r.t.Context(), "ben") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			at := capturedOf(1, 10)
+			at.MintedAt = r.now
+			store := &unreadPendings{HarnessPendings: r.fleet, op: r.writes.OpID(at)}
+			r.store = store
+			if err := c.end(r); err != nil || store.gone != c.gone {
+				t.Errorf("it answered %v and removed the record: %v, want %v", err, store.gone, c.gone)
+			}
+		})
 	}
 }
 

@@ -632,15 +632,35 @@ func (e pendingEnd) settles(was executorkeep.LeftOuts) executorkeep.LeftOuts {
 
 // discard ends everything that waits of handle's, a seat being removed: each
 // run's row says its files are [executorkeep.LeftUnapplied], and the log is
-// told nothing, since the seat's rows go with it.
+// told nothing, since the seat's rows go with it. So does a record that does not
+// read, whose run cannot be told.
 func (p harnessPending) discard(ctx context.Context, handle string) error {
-	heads, err := p.store.SeatHarnessPendingHeads(ctx, handle)
+	listing, err := p.store.ListHarnessPending(ctx, handle)
 	if err != nil {
 		return err
 	}
 	var failed []error
-	for _, h := range heads {
+	for _, h := range listing.Heads {
 		failed = append(failed, p.settle(ctx, h, pendingEnd{version: h.Version}))
+	}
+	for _, u := range listing.Unread {
+		_, err := p.store.PurgeUnreadHarnessPending(ctx, u)
+		failed = append(failed, err)
+	}
+	return errors.Join(failed...)
+}
+
+// unread names each record that does not read, and removes one past the
+// operation ledger's horizon, as any other ends there. Its run cannot be told.
+func (p harnessPending) unread(ctx context.Context, records []coord.UnreadHarnessPending) error {
+	var failed []error
+	for _, u := range records {
+		log.ErrorContext(ctx, "harness_memory_unread", "seat", u.ID.Handle, "harness", u.ID.Harness, "key", u.Key,
+			"detail", u.Err.Error())
+		if minted, ok := statelog.OpMintedAt(u.ID.OpID); ok && p.writes.now().Sub(minted) > statelog.MintHorizon {
+			_, err := p.store.PurgeUnreadHarnessPending(ctx, u)
+			failed = append(failed, err)
+		}
 	}
 	return errors.Join(failed...)
 }
@@ -671,10 +691,6 @@ func (p harnessPending) sweep(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("engine: list the harness memory that waits: %w", err)
 	}
 	heads := listing.Heads
-	for _, u := range listing.Unread {
-		log.ErrorContext(ctx, "harness_memory_unread", "seat", u.ID.Handle, "harness", u.ID.Harness, "key", u.Key,
-			"detail", u.Err.Error())
-	}
 	setOf := func(h coord.HarnessPendingHead) pendingSet { return pendingSet{h.ID.Handle, h.ID.Harness} }
 	behind := func(h coord.HarnessPendingHead) int {
 		if p.swept.reached[setOf(h)] {
@@ -686,7 +702,7 @@ func (p harnessPending) sweep(ctx context.Context) (int64, error) {
 		return cmp.Or(behind(a)-behind(b), a.ID.TakenAt.Compare(b.ID.TakenAt))
 	})
 	seen, whole := map[pendingSet]bool{}, true
-	var failed []error
+	failed := []error{p.unread(ctx, listing.Unread)}
 	for _, h := range heads {
 		of := setOf(h)
 		if seen[of] {
