@@ -13,10 +13,10 @@ import (
 
 // A node's status record is filed as ROWS, each a key of its own in the node
 // status bucket (ADR-0175, "The node status bucket declares its classes"): the
-// node's own row (its epoch, instant, runner cells, infra summary and runs
-// waiting for an operator), one row per configured MCP server, one per model
-// entry, and one of its growth signals. One record per node had no bound but
-// the configuration's size, and every reader of one part read every part.
+// node's own row (what [NodeStatusRecord] holds beside its lists), one row per
+// configured MCP server, one per model entry, and one of its growth signals.
+// One record per node had no bound but the configuration's size, and every
+// reader of one part read every part.
 //
 // EVERY ROW CARRIES ITS EPOCH, and a reader counts a node's rows only at the
 // epoch of its own row ([AssembleNodeStatusRecords]) and of its live presence
@@ -236,6 +236,9 @@ func (r NodeStatusRecord) ownMeta() map[string]any {
 			"since": stamp(b.Since),
 		}
 	}
+	if reads := r.HarnessReads.meta(); reads != nil {
+		out["harness_reads"] = reads
+	}
 	return out
 }
 
@@ -330,6 +333,7 @@ func decodeOwnRow(node string, raw []byte) (NodeStatusRecord, bool) {
 		r.Infra = infraFromMeta(infra)
 	}
 	r.ResumesBlocked = resumesBlockedFromMeta(meta["resumes_blocked"])
+	r.HarnessReads = harnessReadsFromMeta(meta["harness_reads"])
 	return r, true
 }
 

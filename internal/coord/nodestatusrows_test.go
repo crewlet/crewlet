@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -80,15 +81,22 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		growth.Deprecations = append(growth.Deprecations, coord.GrowthDeprecation{Product: long, Version: long,
 			Retires: widestInstant, Since: widestInstant})
 	}
+	reads := &coord.HarnessReads{Version: math.MaxInt}
+	for i := range widestHarnessKeys {
+		reads.Keys = append(reads.Keys, fmt.Sprintf("%0*d", secrets.MaxStreamKeyIDBytes, i))
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
 			Bucket: long, Region: long, Endpoint: long},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
-		Growth:         growth,
+		Growth:         growth, HarnessReads: reads,
 	}
 }
+
+// widestHarnessKeys is how many of the longest key ids a node's own row says.
+const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyIDBytes + len(`"",`))
 
 // EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it:
 // a node's own row with every runner cell, infra text and server at what its
@@ -113,6 +121,10 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 			t.Errorf("the widest %s row is stored as %d bytes, past its class's %d", row.Key.Class,
 				len(row.Value), coord.MaxNodeStatusRowBytes)
 		}
+	}
+	if reads := coord.AssembleNodeStatusRecords(rows)[0].HarnessReads; reads == nil ||
+		len(reads.Keys) != widestHarnessKeys {
+		t.Errorf("premise: the widest own row says %+v, want all %d of its keys", reads, widestHarnessKeys)
 	}
 	if len(seen) != len(coord.NodeStatusClasses) {
 		t.Fatalf("premise: the widest record wrote rows of %v, want every class", seen)

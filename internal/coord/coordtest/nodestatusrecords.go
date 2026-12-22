@@ -208,6 +208,7 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 		Infra:   coord.NodeInfra{Address: "10.0.0.4", ObjectsBackend: "nats"},
 		Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple", Vendor: "Apple",
 			OffsetSeconds: 300, Since: at}}},
+		HarnessReads: &coord.HarnessReads{Version: 1, Keys: []string{"k1", "k2"}},
 	}
 }
 

@@ -83,6 +83,11 @@ type NodeStatusRecord struct {
 	// waited (the package doc's "A node's runs waiting for an operator").
 	ResumesBlocked *ResumesBlocked
 
+	// HarnessReads is which harness memory that waits this node can open. Nil
+	// is a node not saying. ON THE RECORD, since any node may be the one that
+	// ends what no node can open, and only a node knows its own ring.
+	HarnessReads *HarnessReads
+
 	// Growth is what this node's growth products met at their vendors that an
 	// administrator must act on (internal/growth's Signals), read by every
 	// node's platform notices (internal/notice). Nil is a node that met
