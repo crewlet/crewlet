@@ -161,8 +161,8 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 }
 
 // hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
-// (end.go), whose request stops the gateway first; the release, refused below
-// [hermesFloor]; the Hermes home settled ([hermesOwnHome]); the plugin and
+// (end.go), whose request stops the gateway first; the Hermes home settled
+// ([hermesOwnHome]); the release, refused below [hermesFloor]; the plugin and
 // skills installed ([hermesInstall]); an earlier gateway stopped; the checkouts
 // handed ([hermesCheckouts]); the session settled, the overlay installed
 // ([hermesSessionGate]); the store left to it and the seat's others
@@ -180,9 +180,9 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesStopGateway(paths, times.gateway))
 	b.WriteString(endHarness("endgw"))
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
+	b.WriteString(hermesOwnHome(paths)) // before any `hermes`, which writes into its home, --version too
 	b.WriteString(hermesReleaseRead)
 	b.WriteString(hermesReleaseRefusal())
-	b.WriteString(hermesOwnHome(paths))
 	b.WriteString(hermesCarryRun(paths))
 	b.WriteString(hermesInstall(req, paths))
 	line(`st= code=1`)

@@ -42,8 +42,8 @@ func hermesStream(t *testing.T, stream, requests string, extra ...string) []byte
 }
 
 // A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ANYTHING IS WRITTEN INTO THE
-// HERMES HOME: the release gate comes before the plugin and the skills, so
-// a box on a release the runner does not drive keeps its
+// HERMES HOME: the release gate comes before the plugin, the skills and the
+// plugin's enabling, so a box on a release the runner does not drive keeps its
 // home as it was. And WriteConfig itself writes only under the work directory.
 //
 // Mutation: install before the refusal, or have WriteConfig write the plugin
@@ -64,7 +64,7 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{"cp -R", "hermes chat"} {
+	for _, step := range []string{"cp -R", "hermes plugins enable", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}
@@ -897,6 +897,12 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 	t.Run("a box's managed scope, web allowed", func(t *testing.T) {
 		if got, _, _ := install(t, scope, false); !slices.Equal(got.Agent.Disabled, []string{"homeassistant", "browser"}) {
 			t.Errorf("disabled toolsets = %v, want the box's and then Hermes's own browser", got.Agent.Disabled)
+		}
+	})
+	t.Run("a list written as a string", func(t *testing.T) {
+		written := map[string][]byte{"config.yaml": []byte(`{"agent": {"disabled_toolsets": "[\"homeassistant\", \"tts\"]"}}`)}
+		if got, _, _ := install(t, written, false); !slices.Equal(got.Agent.Disabled, []string{"homeassistant", "tts", "browser"}) {
+			t.Errorf("disabled toolsets = %v, want the box's, read as Hermes reads the string, and then Hermes's own browser", got.Agent.Disabled)
 		}
 	})
 	t.Run("no managed scope, web denied", func(t *testing.T) {

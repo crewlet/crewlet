@@ -35,7 +35,7 @@ func keptRecords(p Paths) []keptRecord {
 		// The sessions the box holds, the plugin enabled in its Hermes, the
 		// login a harness keeps in a database of its own ([CredentialDocument]),
 		// and where each harness last kept its memory ([Paths.memoryStated]).
-		p.SessionDigests(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
+		p.SessionDigests(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(), p.HermesEnabled(),
 		p.CredentialDocument(), p.memoryStated("*"),
 	}
 	out := make([]keptRecord, 0, len(files)+4)

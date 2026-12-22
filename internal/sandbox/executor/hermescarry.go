@@ -135,7 +135,7 @@ func (Hermes) PackSave(paths Paths, rec sessionRecord, staged, dest string) (str
 // script: [packNothing] where the box holds nothing of it, [packFailed] where
 // no archive was made. The carry script is the one the box's last run wrote.
 func hermesOnDemand(paths Paths, session, staged, dest string) string {
-	return "sid=" + shellword.Quote(session) + " packed=\n" + hermesCarryRun(paths) +
+	return "sid=" + shellword.Quote(session) + " packed=\n" + hermesCarryAlone(paths) +
 		hermesPack(paths, staged, dest, fmt.Sprintf("exit %d", packNothing)) +
 		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed)
 }
@@ -439,6 +439,14 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 func hermesCarryRun(paths Paths) string {
 	return fmt.Sprintf("hcarry() { CREWLET_HERMES_OWN_HOME=\"$hhown\" hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
 		shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
+}
+
+// hermesCarryAlone is [hermesCarryRun] for a command outside a run's script, under
+// the Hermes home the box's last run had: one of the box's own is a directory,
+// where any other is a link ([hermesOwnHome]).
+func hermesCarryAlone(paths Paths) string {
+	return fmt.Sprintf("hhown=; [ -L %[1]s ] || [ ! -d %[1]s ] || { HERMES_HOME=%[1]s; export HERMES_HOME; }\n",
+		shellword.Quote(paths.HermesRunHome())) + hermesCarryRun(paths)
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.
