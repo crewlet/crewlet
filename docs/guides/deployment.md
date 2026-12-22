@@ -1518,7 +1518,7 @@ the store. With each step waiting out its own bound it takes up to about 136 s o
 event stream and its coordination store, about 140 s on a node without
 `data`, and about 46 s on a member that runs none (see
 [Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown)); the extra 150 s covers that.
-It does not cover a snapshot or backup still copying a large database, which the stop waits for: one copy, about as long as `crewlet backup` takes to copy it. A pod killed in that wait loses the copy alone.
+It does not cover a snapshot or backup still copying a large database, which the stop waits for: one copy, about as long as `crewlet backup` takes to copy it. A pod killed while a backup copies loses that copy alone; one killed while a snapshot copies also loses the last minute of failed sign-ins it had yet to publish.
 So even a deployment whose turns finish in seconds
 needs 150 s, not Kubernetes' 30 s default; 180 s where a pod runs
 `direct` executors; 60 s for a pod that runs no seats; and 60 s plus the sleep for an `ingress` pod with the `preStop` sleep described above.
