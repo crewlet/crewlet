@@ -111,6 +111,12 @@
 // turn's change is named [LeftChangedMeanwhile], where a merge by entry holds
 // both. The turn applied first is over, so its loss would be named on no run.
 //
+// FILES OF A TURN THAT HANG TOGETHER ARE JUDGED TOGETHER, so nothing goes with
+// the part left out (ADR-0211): where a file the turn changed was not kept,
+// what it removed stands as stored ([LeftOutReason.HoldsRemovals]), for the
+// text may be in that file alone; an index's line stands with the file it names
+// ([MergeStanding]); and a skill met by another change stands whole.
+//
 // A STORE IS A BINARY FILE KEPT WHOLE ([FileChange.Binary]): a harness's own
 // SQLite database, which the take rebuilds clean of every scrubbed value before
 // it leaves the box, then seals once into its object. It is kept or not on

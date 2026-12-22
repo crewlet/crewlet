@@ -62,6 +62,34 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	return "", false
 }
 
+// SkillFilesBeside is each file of given, what a turn's box was given by path
+// and digest, in a skill changes changes and that changes does not name: with
+// changes, all the turn knew of those skills, so an apply judges each whole. Nil
+// where changes changes no skill, and empty where it names every file of one.
+func SkillFilesBeside(given map[string]string, changes []FileChange) map[string]string {
+	changed := map[string]bool{}
+	for _, c := range changes {
+		changed[c.Path] = true
+	}
+	holds := func(p string) bool { _, ok := given[p]; return ok || changed[p] }
+	skills := map[string]bool{}
+	for _, c := range changes {
+		if dir, ok := SkillDir(c.Path, holds); ok && c.Kind == FileSkill {
+			skills[dir] = true
+		}
+	}
+	if len(skills) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for p, digest := range given {
+		if dir, ok := SkillDir(p, holds); ok && skills[dir] && !changed[p] {
+			out[p] = digest
+		}
+	}
+	return out
+}
+
 // THE BOUNDS ON A SEAT'S HARNESS FILES, declared here because the sandbox
 // captures to them and the log's writer leaves out what is past them (package
 // doc, "A seat's harness files"). P2's measured loaders re-check each figure.
@@ -488,14 +516,65 @@ const (
 	// deleted since its box was given it: what was applied first stands, a
 	// delete too, and this change is named ([ChangedMeanwhile]).
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
+
+	// LeftRemovalHeld is a file the turn removed, or one it took entries out
+	// of, while a file it changed was not kept: what it took out may stand in
+	// that change alone, so the stored copy keeps it ([LeftOutReason.HoldsRemovals]).
+	LeftRemovalHeld LeftOutReason = "removal_held"
 )
+
+// leftOutHolds answers, for each reason, whether a file left out for it is one
+// the turn changed whose new content is kept nowhere: the turn may have moved
+// another file's text into it, so what the turn removed stands as stored. A
+// reason naming a place, or what a take of the same box names each time, holds
+// nothing: a seat with one would never delete a note.
+var leftOutHolds = map[LeftOutReason]bool{
+	LeftTooLarge:         true,
+	LeftNotText:          true,
+	LeftBadPath:          true,
+	LeftOverSet:          true,
+	LeftNoRoom:           true,
+	LeftDelivered:        true,
+	LeftHeldBySeat:       true,
+	LeftChangedMeanwhile: true,
+
+	// Of these no change of the take lands, a removal included.
+	LeftUnbased:        true,
+	LeftUnapplied:      true,
+	LeftReadersUnknown: true,
+	LeftStillRunning:   true,
+
+	LeftEvicted:           false, // the writer's own, for the set's room
+	LeftRemovalHeld:       false, // what holding leaves
+	LeftNeverCarried:      false, // in the box at every take
+	LeftStoreRefused:      false, // refused at every take, and never restored
+	LeftNotRestored:       false, // the stored copy, which the run never saw
+	LeftUnkeyed:           false,
+	LeftOtherKey:          false,
+	LeftInCheckout:        false,
+	LeftSetupUnknown:      false,
+	LeftUnlisted:          false,
+	LeftOutsideHome:       false,
+	LeftHoldsHarnessFiles: false,
+	LeftPlaceUnchecked:    false,
+	LeftPlaceUnusable:     false,
+	LeftPlaceUntimed:      false,
+}
+
+// HoldsRemovals reports whether a turn that left a file out for r keeps, as
+// stored, every file and entry it removed. A newer build's reason does: a
+// removal held is said and made again, and lost text is neither.
+func (r LeftOutReason) HoldsRemovals() bool {
+	holds, known := leftOutHolds[r]
+	return holds || !known
+}
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
-	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile}
+	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -523,8 +602,10 @@ type LeftOuts struct {
 	More  int       `json:"more"`
 }
 
-// Add names one more file left out, or counts it past the bound; a path
-// that is no path is named by as much of it as is one.
+// Add names one more file left out, or counts it past the bound, where the
+// first whose reason holds the turn's removals is named in another's place, so
+// a reader of the named ones alone knows they are held. A path that is no path
+// is named by as much of it as is one.
 func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why: why}) }
 
 // AddStore names the store at p left out for why, of size bytes ([LeftOut.Size]).
@@ -533,11 +614,15 @@ func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
 }
 
 func (l *LeftOuts) add(f LeftOut) {
+	f.Path = textcut.Bytes(strings.ToValidUTF8(f.Path, "�"), HarnessPathMaxBytes)
 	if len(l.Files) >= LeftOutNamedMax {
 		l.More++
+		if f.Why.HoldsRemovals() && !l.HoldRemovals() {
+			l.Files = slices.Clone(l.Files) // a copy of l shares the array
+			l.Files[len(l.Files)-1] = f
+		}
 		return
 	}
-	f.Path = textcut.Bytes(strings.ToValidUTF8(f.Path, "�"), HarnessPathMaxBytes)
 	l.Files = append(l.Files, f)
 }
 
@@ -553,6 +638,12 @@ func (l *LeftOuts) Join(other LeftOuts) {
 	if other.More > 0 {
 		l.More += other.More
 	}
+}
+
+// HoldRemovals reports whether any file named holds the turn's removals
+// ([LeftOutReason.HoldsRemovals]).
+func (l LeftOuts) HoldRemovals() bool {
+	return slices.ContainsFunc(l.Files, func(f LeftOut) bool { return f.Why.HoldsRemovals() })
 }
 
 // Empty reports an apply that left nothing out.

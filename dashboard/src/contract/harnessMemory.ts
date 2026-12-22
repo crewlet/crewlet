@@ -104,7 +104,8 @@ export type HarnessLeftOutWhy =
   | "place_untimed"
   | "store_refused"
   | "not_restored"
-  | "changed_meanwhile";
+  | "changed_meanwhile"
+  | "removal_held";
 
 /** One file an apply left out, and why; `size` is a store's bytes, or those of
  *  any file `changed_meanwhile`, absent for one not sized. */

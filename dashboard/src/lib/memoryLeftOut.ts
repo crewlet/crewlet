@@ -43,6 +43,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "a database the launch could not write into the box, so the seat's stored copy stands",
   changed_meanwhile:
     "changed or deleted by another turn or a person while this one ran, and theirs stands",
+  removal_held:
+    "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

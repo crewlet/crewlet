@@ -59,6 +59,11 @@ type MemoryTake struct {
 	Changes []executorkeep.FileChange
 	LeftOut executorkeep.LeftOuts
 
+	// Beside is what else the launch restored of each skill Changes changes, by
+	// path and digest ([executorkeep.SkillFilesBeside]): a skill is judged whole
+	// where the take is applied (internal/executordomain's HarnessTurn).
+	Beside map[string]string
+
 	// Stores holds the content of each change that keeps a store
 	// ([executorkeep.FileChange]'s Binary), by its path: on this node's disk,
 	// in the room the take was handed ([MemoryRoom]), so readable until the
@@ -97,7 +102,8 @@ type MemoryCapture struct {
 	Changes    []executorkeep.FileChange
 	LeftOut    executorkeep.LeftOuts
 
-	// Stores is [MemoryTake]'s: read before the apply returns.
+	// Beside is [MemoryTake]'s, and Stores, read before the apply returns.
+	Beside map[string]string
 	Stores map[string]*HarnessStore
 }
 
@@ -232,7 +238,7 @@ func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 		LeaveOut(&left, f, why)
 	}
 	left.Join(t.LeftOut)
-	t.Changes, t.Stores, t.LeftOut = nil, nil, left
+	t.Changes, t.Beside, t.Stores, t.LeftOut = nil, nil, nil, left
 	return t
 }
 
@@ -275,7 +281,8 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 	prov := current.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = current.TurnID, prov.Web || take.Web
 	left, err := c.memory.ApplyMemory(ctx, MemoryCapture{Handle: current.AgentHandle, Harness: take.Harness,
-		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut, Stores: take.Stores})
+		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut, Beside: take.Beside,
+		Stores: take.Stores})
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "files", len(take.Changes),
 			"detail", err.Error())

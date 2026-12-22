@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,12 +132,20 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 	if total <= 8<<20 {
 		t.Fatalf("the case's turn is %d bytes, not past 8 MiB", total)
 	}
+	script := "echo deployed"
+	c.Changes = append(c.Changes, executorkeep.FileChange{Path: "skills/deploy/run.sh", Kind: executorkeep.FileSkill,
+		Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(script), Size: int64(len(script)),
+		Captured: &script})
+	c.Beside = map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}
 	left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
 	if err != nil {
 		t.Fatalf("ApplyMemory: %v", err)
 	}
 	if len(log.turns) != 1 {
 		t.Fatalf("the turn went as %d requests, want one", len(log.turns))
+	}
+	if !maps.Equal(log.turns[0].Beside, c.Beside) {
+		t.Errorf("the request names %v beside its changes, want %v", log.turns[0].Beside, c.Beside)
 	}
 	if !left.Empty() {
 		t.Errorf("the apply left %+v out for the request's size", left)
@@ -311,6 +320,44 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 			t.Errorf("the store was handed on as %+v, sealed as %q, with %+v left out", files, seals.stores[at], left)
 		case refuse != nil && (len(files) != 1 || !slices.Equal(left.Files, want)):
 			t.Errorf("a store not sealed was handed on in %+v with %+v left out, want %+v", files, left.Files, want)
+		}
+	}
+}
+
+// A SKILL'S FILE NO OBJECT TOOK IS NAMED BESIDE THE REST BY THE COPY ITS BOX WAS
+// GIVEN, so the apply does not read the stored one as another's change; where
+// it was the skill's one change, nothing is named beside. Mutations, each red:
+// hand the take's own naming on; drop the dropped file's base.
+func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
+	t.Parallel()
+	const page, script = "skills/deploy/SKILL.md", "skills/deploy/run.sh"
+	big, small := strings.Repeat("p", executordomain.HarnessInlineMaxBytes+1), "s"
+	changed := func(path, content string) executorkeep.FileChange {
+		return executorkeep.FileChange{Path: path, Kind: executorkeep.FileSkill, Format: executorkeep.WholeFile.Name(),
+			Base:   &executorkeep.FileBase{Digest: executorkeep.FileDigest("was " + path)},
+			Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Captured: &content}
+	}
+	ref := map[string]string{"skills/deploy/ref.md": executorkeep.FileDigest("ref")}
+	for name, c := range map[string]struct {
+		changes []executorkeep.FileChange
+		want    map[string]string
+	}{
+		"beside a change carried": {[]executorkeep.FileChange{changed(page, big), changed(script, small)},
+			map[string]string{"skills/deploy/ref.md": ref["skills/deploy/ref.md"],
+				page: executorkeep.FileDigest("was " + page)}},
+		"alone": {[]executorkeep.FileChange{changed(page, big)}, nil},
+	} {
+		log := &harnessLog{}
+		w := writesOver(log, &harnessSeals{}, true)
+		w.objects = func() (harnessObjects, error) { return nil, errors.New("no object store") }
+		left, err := w.ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code",
+			Provenance: executorkeep.TurnProvenance{Turn: "t1"}, Changes: c.changes, Beside: ref})
+		if err != nil || len(log.turns) != 1 || !slices.Equal(left.Files,
+			[]executorkeep.LeftOut{{Path: page, Why: executorkeep.LeftNoRoom}}) {
+			t.Fatalf("%s: the apply came to %+v, %v with %d turns", name, left, err, len(log.turns))
+		}
+		if got := log.turns[0].Beside; !maps.Equal(got, c.want) || (got == nil) != (c.want == nil) {
+			t.Errorf("%s: the request names %v beside its changes, want %v", name, got, c.want)
 		}
 	}
 }

@@ -2,6 +2,11 @@ package executorkeep
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/iam"
@@ -68,5 +73,78 @@ func TestASkillFileBelongsToTheNearestSkillAboveIt(t *testing.T) {
 		if dir != c.dir || ok != (c.dir != "") {
 			t.Errorf("%s belongs to (%q, %v), want %q", c.path, dir, ok, c.dir)
 		}
+	}
+}
+
+// EVERY REASON A FILE IS LEFT OUT FOR ANSWERS WHETHER IT HOLDS THE TURN'S
+// REMOVALS, and is one of this build's: the constants are read out of their
+// declaration, so a new one with no answer fails here. A newer build's holds.
+//
+// Mutations, each red: declare a reason and answer nothing for it; leave one
+// out of LeftOutReasons; let an unknown reason hold nothing.
+func TestEveryReasonAnswersWhetherItHoldsRemovals(t *testing.T) {
+	t.Parallel()
+	file, err := parser.ParseFile(token.NewFileSet(), "harnessfiles.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []LeftOutReason
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		if typ, ok := spec.Type.(*ast.Ident); !ok || typ.Name != "LeftOutReason" {
+			return true
+		}
+		for _, v := range spec.Values {
+			lit, ok := v.(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("%s is no literal", spec.Names[0].Name)
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			declared = append(declared, LeftOutReason(s))
+		}
+		return true
+	})
+	if len(declared) == 0 {
+		t.Fatal("no reason was read out of harnessfiles.go")
+	}
+	for _, r := range declared {
+		if _, answered := leftOutHolds[r]; !answered || !r.Valid() {
+			t.Errorf("reason %s answers whether it holds removals: %v; is among LeftOutReasons: %v", r, answered, r.Valid())
+		}
+	}
+	if len(LeftOutReasons) != len(declared) || len(leftOutHolds) != len(declared) {
+		t.Errorf("%d reasons are declared, %d listed and %d answered", len(declared), len(LeftOutReasons),
+			len(leftOutHolds))
+	}
+	if !LeftOutReason("a newer build's").HoldsRemovals() {
+		t.Error("a reason this build does not know holds nothing")
+	}
+}
+
+// A FILE THAT HOLDS THE TURN'S REMOVALS IS NAMED WHATEVER CAME BEFORE IT: past
+// the bound the first such takes a named one's place, the count unchanged, and
+// a copy of the naming taken before keeps its own. Mutations, each red: count it
+// alone; write it into the shared array.
+func TestAFileHoldingRemovalsIsNamedPastTheBound(t *testing.T) {
+	t.Parallel()
+	var l LeftOuts
+	for i := range LeftOutNamedMax {
+		l.Add(fmt.Sprintf("projects/%d", i), LeftOtherKey)
+	}
+	before := l
+	l.Add("memory/a.md", LeftTooLarge)
+	l.Add("memory/b.md", LeftTooLarge)
+	if !l.HoldRemovals() || len(l.Files) != LeftOutNamedMax || l.More != 2 ||
+		!slices.Contains(l.Files, LeftOut{Path: "memory/a.md", Why: LeftTooLarge}) {
+		t.Errorf("past the bound the naming is %+v", l)
+	}
+	if before.HoldRemovals() || before.More != 0 {
+		t.Errorf("the copy taken before is now %+v", before)
 	}
 }

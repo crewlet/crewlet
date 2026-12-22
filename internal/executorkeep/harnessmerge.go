@@ -243,6 +243,24 @@ func Merge(f Format, stored, base, captured *string) (Merged, error) {
 // a new entry is placed after the entry captured had before it ([placeNew]).
 // A file left with no entry goes. A [Resolver] decides each entry itself.
 func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged, error) {
+	return MergeStanding(f, stored, base, captured, nil)
+}
+
+// Stands reports whether an entry a turn changed, or removed, stands as stored
+// instead: a line of an index stands with the file it names, whose change was
+// left out, and every entry removed stands where the turn's removals are held
+// ([LeftOutReason.HoldsRemovals]). Asked of the entry as the turn left it, or
+// of the stored one it removed.
+type Stands func(e Entry, removed bool) bool
+
+// MergeStanding is [MergeOn] with each entry stands reports left as stored
+// has it, absent where stored has none; nil reports none. A [Resolver] is never
+// asked: its entries are facts written together, not text, and one kept beside
+// the rest of a newer group would be a state its harness never wrote.
+func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands) (Merged, error) {
+	if stands == nil {
+		stands = func(Entry, bool) bool { return false }
+	}
 	s, err := split(f, stored)
 	if err != nil {
 		return Merged{}, err
@@ -259,7 +277,7 @@ func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged
 	after := byKey(c)
 	wrote := map[string]bool{}
 	for _, e := range c {
-		if prior, ok := before[e.Key]; !ok || prior != FileDigest(e.Text) {
+		if prior, ok := before[e.Key]; (!ok || prior != FileDigest(e.Text)) && !stands(e, false) {
 			wrote[e.Key] = true
 		}
 	}
@@ -270,7 +288,7 @@ func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged
 		out = make([]Entry, 0, len(s)+len(c))
 		for _, e := range s {
 			_, kept := after[e.Key]
-			if _, had := before[e.Key]; had && !kept {
+			if _, had := before[e.Key]; had && !kept && !stands(e, true) {
 				continue
 			}
 			if wrote[e.Key] {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,10 +92,11 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 	}
 	writes := &memoryApplies{}
 	c := &Coordinator{pending: store, memory: writes}
-	c.applyMemory(ctx, run, MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+	given := map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}
+	c.applyMemory(ctx, run, MemoryTake{Harness: "claude-code", Launch: "launch-digest", Beside: given,
 		Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}})
-	if len(writes.got) != 1 {
-		t.Fatalf("the take was applied %d times, want once", len(writes.got))
+	if len(writes.got) != 1 || !maps.Equal(writes.got[0].Beside, given) {
+		t.Fatalf("the take was applied as %+v, want once, naming %v beside its change", writes.got, given)
 	}
 	prov := writes.got[0].Provenance
 	if prov.Turn != "t1" || !prov.Outside || len(prov.Authors) != 2 || writes.got[0].Handle != "swe" {

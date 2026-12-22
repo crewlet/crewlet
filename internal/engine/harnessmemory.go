@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -214,12 +215,12 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 				"reads could not be read: "+readers.unread)
 		return unapplied(executorkeep.LeftReadersUnknown), nil
 	}
-	changes, left, err := w.fit(ctx, c)
+	changes, beside, left, err := w.fit(ctx, c)
 	if err != nil {
 		return executorkeep.LeftOuts{}, err
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: left}
+		Files: changes, LeftOut: left, Beside: beside}
 	call := executordomain.Call{By: sandboxAuthor, OpID: statelog.NewOpID(time.Now(), "")}
 	res, err := w.log.ApplyHarnessTurn(ctx, call, turn)
 	if unknown := new(*estate.ErrUnknownKeys); errors.As(err, unknown) {
@@ -238,20 +239,21 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 // within [executordomain.HarnessInlineMaxBytes]; every other one, and every
 // store, sealed into its object first. A file that cannot be sealed is named
 // [executorkeep.LeftNoRoom]: a store left without its object would read as
-// one the run removed.
+// one the run removed. Beside is c's for the changes still carried, a dropped
+// one's base among it: the box was given that copy, so it is no other's change.
 func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
-	[]executorkeep.FileChange, executorkeep.LeftOuts, error) {
+	kept []executorkeep.FileChange, beside map[string]string, left executorkeep.LeftOuts, err error) {
 	changes := slices.Clone(c.Changes)
-	left := c.LeftOut
+	left = c.LeftOut
 	bare := make([]executorkeep.FileChange, len(changes))
 	for i, f := range changes {
 		f.Captured = nil
 		bare[i] = f
 	}
 	raw, err := json.Marshal(executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness,
-		Provenance: c.Provenance, Files: bare, LeftOut: left})
+		Provenance: c.Provenance, Files: bare, LeftOut: left, Beside: c.Beside})
 	if err != nil {
-		return nil, left, fmt.Errorf("measuring the turn's harness memory request: %w", err)
+		return nil, nil, left, fmt.Errorf("measuring the turn's harness memory request: %w", err)
 	}
 	weight := len(raw) + len(changes)*harnessObjectRefBytes
 	order := make([]int, 0, len(changes))
@@ -263,7 +265,6 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(changes[a].Size, changes[b].Size) })
 	var objects harnessObjects
 	var objectsErr error
-	kept := changes[:0:0]
 	dropped := map[int]bool{}
 	for i, f := range changes {
 		if !f.Binary || f.Digest == "" {
@@ -307,12 +308,19 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 		}
 		changes[i].Captured, changes[i].Object = nil, &obj
 	}
+	given := maps.Clone(c.Beside)
 	for i, f := range changes {
-		if !dropped[i] {
+		switch {
+		case !dropped[i]:
 			kept = append(kept, f)
+		case f.Base != nil && given != nil:
+			given[f.Path] = f.Base.Digest
 		}
 	}
-	return kept, left, nil
+	if given == nil {
+		return kept, nil, left, nil
+	}
+	return kept, executorkeep.SkillFilesBeside(given, kept), left, nil
 }
 
 // sealStore seals the store change f of c keeps into an object of objects,

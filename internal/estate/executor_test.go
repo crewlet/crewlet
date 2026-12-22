@@ -551,7 +551,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
 			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
 			Unloaded: true, Binary: true}},
-		LeftOut: harnessLeftOuts()}
+		LeftOut: harnessLeftOuts(),
+		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)}}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,

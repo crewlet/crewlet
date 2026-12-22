@@ -1582,6 +1582,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
 			Format: row.formatOf(p), Base: &base, Binary: row.isStore(p)})
 	}
+	given := make(map[string]string, len(rec.Base))
+	for p, base := range rec.Base {
+		given[p] = base.Digest
+	}
+	take.Beside = executorkeep.SkillFilesBeside(given, take.Changes)
 	return take, nil
 }
 

@@ -255,9 +255,36 @@ another run's: writing the file back would undo it unsaid. A copy evicted from a
 full set reads as deleted, since the set keeps no row saying why a file went; no
 store is ever evicted. A file merged by entry keeps the entry's rule.
 
+The loss reaches past the one file where a turn's files hang together, so
+those are judged together:
+
+- **What the turn removed waits for what it changed.** A turn that moves a
+  note's text into another file and deletes the note would lose the text where
+  the other file is left out, so then every file and entry it removed stands as
+  stored and is named (`removal_held`). It does for each reason that leaves out
+  a file the turn changed (too large, no room, not text, changed meanwhile and
+  their like), never for one naming a place or what every take of a box leaves
+  out, or a seat with one could delete nothing. The cost is a note standing
+  twice, or an entry beside its reworded self, until a later turn removes it,
+  against text no copy holds. Files the turn edited still land. A file whose
+  format decides its own entries (Qwen Code's dream state) holds none: they are
+  facts written together, no note's text.
+
+  Three ways to lose text stay. A turn that cuts it from a note it keeps, and
+  pastes it into a file left out, loses it: the cut is an edit like any other,
+  and holding edits would throw good ones away. Text moved into a database the
+  take refuses to rebuild (`store_refused`) is lost, since one refused at every
+  take would let no note be deleted. So is text moved into a file at a memory
+  place the harness states that the home would load (`never_carried`), a reason
+  every take gives a skill's `.git` too.
+- **An index's line stands with its file.** A file whose change was left out
+  keeps the line it was stored with, never the turn's.
+- **A skill is one entry.** Where another change met any file of it, one the
+  turn left alone included, all of it stands as stored: one run's `SKILL.md`
+  beside another's script is a skill neither wrote.
+
 No other merge is the engine's to make. Merging rows needs the meaning of a
 schema its vendor changes at any release, and a wrong merge is a database the
-harness refuses to open, which loses all of it. The loss is held to the one
-file: the text beside it still merges by entry, and a store neither run
-changed is never written. A store is declared by path, never told by its
+harness refuses to open, which loses all of it. A store neither run changed is
+never written. A store is declared by path, never told by its
 bytes, so a harness's new database is not carried before it is measured.

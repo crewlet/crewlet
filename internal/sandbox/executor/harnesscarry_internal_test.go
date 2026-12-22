@@ -410,6 +410,14 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 				t.Errorf("a take of an untouched box hands back %v", keysOf(got))
 			}
 			mode(root, script, 0o600)
+			// THE SKILL'S OTHER FILE IS NAMED BESIDE THE ONE CHANGED, by the digest
+			// its launch restored, so the apply judges the skill whole. Mutation:
+			// name none.
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			if want := map[string]string{page: executorkeep.FileDigest(mem.Files[0].Content)}; err != nil ||
+				!maps.Equal(take.Beside, want) {
+				t.Errorf("the take names %v beside the script (%v), want %v", take.Beside, err, want)
+			}
 			mode(root, page, 0o700)
 			got = taken(box)
 			if c := got[script]; c.Captured == nil || c.Executable || c.Base == nil || !c.Base.Executable {
