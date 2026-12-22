@@ -120,15 +120,11 @@ type Candidate struct {
 	// carries no versioned field.
 	Encode func(kind, id, opID string, version int) ([]byte, error)
 
-	// Fields is the domain's versioned-field table — every field its
-	// records gained since the base format — or nil when there is none.
-	Fields statelog.RecordFields
-
 	// Carrying builds a valid record carrying exactly the named field and
 	// no other versioned field, its version left to the encoder. Required
-	// whenever Fields is not empty: it proves each field's path is where
-	// the encoder writes it, since a path that misses stamps nothing and
-	// fails nowhere else.
+	// whenever the domain has any ([statelog.Domain.RecordFields]): it
+	// proves each field's path is where the encoder writes it, since a path
+	// that misses stamps nothing and fails nowhere else.
 	Carrying func(field statelog.VersionedField) ([]byte, error)
 
 	// Kinds are the subject kinds the suite may publish; the first is used

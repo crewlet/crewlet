@@ -1,6 +1,7 @@
 package queries
 
 import (
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -249,21 +250,23 @@ func answerSealOf(t *testing.T, material string) *sandbox.AnswerSeal {
 
 // A RUN'S ROW SAYS WHAT THE TAKE OF ITS HARNESS MEMORY LEFT OUT, each file by
 // why, so an apply no data node took is read on the board rather than in a
-// node's log alone; a run whose take left nothing out says null.
+// node's log alone, null for the size of one nobody sized; a run whose take left
+// nothing out says null.
 //
-// Mutation: leave the key off the row, and this goes red.
+// Mutations, each red: leave the key off the row; send 0 for a size not read.
 func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	t.Parallel()
 	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied},
 		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}}
 	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: sandbox.NewRunLeftOut(left)}
 	sources := Sources{FleetTime: fleettime.New(nil, nil)}
-	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*executorkeep.LeftOuts); got == nil ||
-		!slices.Equal(got.Files, left.Files) {
-		t.Errorf("memory_left_out = %v, want %v", got, left)
+	got, err := json.Marshal(runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"])
+	if want := `{"files":[{"path":"a.md","why":"unapplied","size":null},` +
+		`{"path":"state.sqlite","why":"store_refused","size":39845888}],"more":0}`; err != nil || string(got) != want {
+		t.Errorf("memory_left_out = %s (%v), want %s", got, err, want)
 	}
 	run.MemoryLeftOut = nil
-	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*executorkeep.LeftOuts); got != nil {
+	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*RunMemoryLeftOut); got != nil {
 		t.Errorf("a run whose take left nothing out says %v, want null", got)
 	}
 }

@@ -7483,14 +7483,14 @@ own), on every page, empty for none.
     { "harness": "claude-code",
       "files": [
         { "path": "memory/release.md", "kind": "memory", "format": "whole_file",
-          "size": 412, "written_by": "engine", "written_at": "2026-12-14T09:12:03Z",
+          "size": 412, "binary": false, "written_by": "engine", "written_at": "2026-12-14T09:12:03Z",
           "entries": [
             { "key": "", "turn_id": "<turn>",
               "read": { "authors": [ { "kind": "agent", "seat": "cto" } ],
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
       "left_out": { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered" } ],
+                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null } ],
                     "more": 0 } }
   ],
   "vendor_kept": [],
@@ -7502,7 +7502,7 @@ own), on every page, empty for none.
 A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
 next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
-how its harness's entries are split; `binary` (absent when false) marks a
+how its harness's entries are split; `binary` marks a
 database its harness keeps, carried whole and never shown as text. A skill's file names its directory
 (`skill`) and the files a delete of that skill takes its record out of
 (`skill_records`, unless another kept skill carries its name; absent for a
@@ -7518,7 +7518,7 @@ its files so it outlives the run (`null` where it left nothing out): the turn
 whose take it was, when it was applied, each file with why (the reasons are
 [the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
 newer build's is sent as it came), its `size` in bytes for a database, a file
-`changed_meanwhile` or an `other_key` directory (absent for any other), and how many `more`. The `size` is
+`changed_meanwhile` or an `other_key` directory (null for any other), and how many `more`. The `size` is
 the file's in the box, with its write-ahead log's, for `store_refused` and
 `still_running`; the stored copy's for `not_restored`; the turn's copy for
 `changed_meanwhile`, or the copy that stands where the turn removed it; the disk space all in the

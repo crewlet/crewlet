@@ -294,7 +294,7 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 			objects, objectsErr = w.objects()
 		}
 		if objectsErr != nil {
-			left.Add(f.Path, executorkeep.LeftNoRoom)
+			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
 			dropped[i] = true
 			continue
 		}
@@ -302,7 +302,7 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 		if err != nil {
 			log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
 				"detail", err.Error())
-			left.Add(f.Path, executorkeep.LeftNoRoom)
+			sandbox.LeaveOut(&left, f, executorkeep.LeftNoRoom)
 			dropped[i] = true
 			continue
 		}

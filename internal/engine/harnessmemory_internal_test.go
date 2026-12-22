@@ -112,7 +112,7 @@ func writesWith(log *harnessLog, seals *harnessSeals, readers harnessReaders) ha
 }
 
 // A TURN PAST THE QUEUE'S PAYLOAD BOUND IS APPLIED IN ONE REQUEST: nine
-// files at the per-file bound and three small ones, past eight MiB in all, go
+// files at the per-file bound and four small ones, past eight MiB in all, go
 // as one routed apply within harnessRequestBytes, the small ones inline and
 // the rest sealed into objects first and named by them, nothing left out for
 // the request's size.
@@ -164,8 +164,8 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 			objects++
 		}
 	}
-	if inline != 3 || objects != 9 || len(seals.sealed) != 9 {
-		t.Errorf("the request carries %d inline and %d objects of %d sealed, want the three small inline and "+
+	if inline != 4 || objects != 9 || len(seals.sealed) != 9 {
+		t.Errorf("the request carries %d inline and %d objects of %d sealed, want the four small inline and "+
 			"the nine large sealed", inline, objects, len(seals.sealed))
 	}
 }
@@ -469,5 +469,22 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(paths.Home, path))
 	if err != nil || !bytes.Equal(got, content) {
 		t.Errorf("the next box holds %d bytes of the store (%v), want the %d taken", len(got), err, len(content))
+	}
+}
+
+// A STATE FILE NO OBJECT TOOK IS NAMED ONE, so nothing the run removed waits for
+// it. Mutation: name it by the object store's refusal.
+func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
+	t.Parallel()
+	const at = "projects/p/dream-baseline.json"
+	big := strings.Repeat("s", executordomain.HarnessInlineMaxBytes+1)
+	log := &harnessLog{}
+	left, err := writesOver(log, &harnessSeals{refuse: errors.New("the object store is full")}, true).ApplyMemory(
+		t.Context(), sandbox.MemoryCapture{Handle: "swe", Harness: "qwen-code", Changes: []executorkeep.FileChange{{
+			Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,
+			Digest: executorkeep.FileDigest(big), Size: int64(len(big)), Captured: &big}}})
+	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; err != nil ||
+		!slices.Equal(left.Files, want) || left.HoldRemovals() {
+		t.Errorf("the apply left out %+v (%v), want %+v", left.Files, err, want)
 	}
 }

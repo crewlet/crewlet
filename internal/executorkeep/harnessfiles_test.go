@@ -148,3 +148,24 @@ func TestAFileHoldingRemovalsIsNamedPastTheBound(t *testing.T) {
 		t.Errorf("the copy taken before is now %+v", before)
 	}
 }
+
+// WHAT IS BESIDE A SKILL'S CHANGE IS NEVER NIL, which an apply reads as a build
+// that does not say: a skill of one file, and a skill-kind file in no skill
+// (Hermes's .usage.json), name none. A capture of no such file names nil.
+//
+// Mutation: answer nil where nothing is beside the change.
+func TestWhatIsBesideASkillsChangeIsNeverNil(t *testing.T) {
+	t.Parallel()
+	x := "x"
+	for path, c := range map[string]struct {
+		kind FileKind
+		none bool
+	}{"skills/a/SKILL.md": {kind: FileSkill}, "skills/.usage.json": {kind: FileSkill},
+		"MEMORY.md": {kind: FileMemory, none: true}} {
+		got := SkillFilesBeside(map[string]string{"skills/b/SKILL.md": "d"},
+			[]FileChange{{Path: path, Kind: c.kind, Captured: &x}})
+		if (got == nil) != c.none || len(got) != 0 {
+			t.Errorf("beside a change to %s is %#v, want none, nil %v", path, got, c.none)
+		}
+	}
+}

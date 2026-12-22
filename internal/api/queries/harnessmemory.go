@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -115,11 +116,19 @@ type HarnessMemoryLeftOut struct {
 
 // HarnessLeftOutFile is one file an apply left out, and why, with its size
 // where the reason sizes one: a store, any file another change met, or a
-// directory of another key ([executorkeep.LeftOut]).
+// directory of another key ([executorkeep.LeftOut]). Null is one nobody sized,
+// which a screen must not draw as 0 bytes.
 type HarnessLeftOutFile struct {
 	Path string                     `json:"path" untrusted:"name"`
 	Why  executorkeep.LeftOutReason `json:"why"`
-	Size int64                      `json:"size,omitempty"`
+	Size *int64                     `json:"size"`
+}
+
+// RunMemoryLeftOut is what the newest take of a run's harness memory left out,
+// on the run's row.
+type RunMemoryLeftOut struct {
+	Files []HarnessLeftOutFile `json:"files"`
+	More  int                  `json:"more"`
 }
 
 // HarnessFileRow is what a harness file's row says of it, no contents.
@@ -132,8 +141,8 @@ type HarnessFileRow struct {
 	Size   int64                 `json:"size"`
 
 	// Binary is whether it is a store of its harness's, a SQLite file kept
-	// whole and never shown as text; absent for a file of text.
-	Binary bool `json:"binary,omitempty"`
+	// whole and never shown as text.
+	Binary bool `json:"binary"`
 
 	// WrittenBy is the actor of the record that last wrote the file, and
 	// WrittenAt the log's instant of it.
@@ -482,11 +491,30 @@ func leftOutRow(l *executordomain.HarnessLeftOut) *HarnessMemoryLeftOut {
 	if l == nil {
 		return nil
 	}
+	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: leftOutFiles(l.LeftOuts), More: l.More}
+}
+
+// leftOutFiles is each file l names as a client reads it.
+func leftOutFiles(l executorkeep.LeftOuts) []HarnessLeftOutFile {
 	files := make([]HarnessLeftOutFile, 0, len(l.Files))
 	for _, f := range l.Files {
-		files = append(files, HarnessLeftOutFile{Path: f.Path, Why: f.Why, Size: f.Size})
+		row := HarnessLeftOutFile{Path: f.Path, Why: f.Why}
+		if f.Size != 0 { // 0 is one not sized
+			row.Size = &f.Size
+		}
+		files = append(files, row)
 	}
-	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: files, More: l.More}
+	return files
+}
+
+// runMemoryLeftOut is what the newest take of run's memory left out, nil where
+// it left nothing out.
+func runMemoryLeftOut(run sandbox.PendingRun) *RunMemoryLeftOut {
+	l := run.MemoryLeftOut.LeftOuts()
+	if l == nil {
+		return nil
+	}
+	return &RunMemoryLeftOut{Files: leftOutFiles(*l), More: l.More}
 }
 
 // turnRead is what a turn had read as this surface shows it, or nil where the

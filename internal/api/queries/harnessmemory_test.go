@@ -372,9 +372,10 @@ func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
 	for _, set := range got.(queries.HarnessMemoryAnswer).Harnesses {
 		left[set.Harness] = set.LeftOut
 	}
+	size := int64(38 << 20)
 	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered},
-		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: 38 << 20}}
-	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !slices.Equal(l.Files, want) {
+		{Path: "state.sqlite", Why: executorkeep.LeftStoreRefused, Size: &size}}
+	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !reflect.DeepEqual(l.Files, want) {
 		t.Errorf("claude-code's set shows %+v left out, want %v by turn %s", l, want, turn)
 	}
 	if l, listed := left["codex"]; !listed || l != nil {
@@ -715,6 +716,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		reflect.TypeFor[queries.HarnessTurnRead](), reflect.TypeFor[queries.HarnessAuthor](),
 		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
 		reflect.TypeFor[queries.HarnessMemoryLeftOut](), reflect.TypeFor[queries.HarnessLeftOutFile](),
+		reflect.TypeFor[queries.RunMemoryLeftOut](),
 	} {
 		for i := range typ.NumField() {
 			field := typ.Field(i)

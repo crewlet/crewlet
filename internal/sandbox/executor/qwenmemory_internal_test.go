@@ -1170,9 +1170,9 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 		switch {
 		case !ok || c.Captured == nil || *c.Captured != want[0]:
 			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want[0])
-		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || c.Format != want[1]:
-			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its keyed base, unloaded, %s",
-				p, c.Base, c.Unloaded, c.Format, want[1])
+		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || !c.StateFile || c.Format != want[1]:
+			t.Errorf("%s comes back with base %v, unloaded %v, state %v, format %q: want its keyed base, unloaded, "+
+				"state, %s", p, c.Base, c.Unloaded, c.StateFile, c.Format, want[1])
 		}
 	}
 	if len(changes) != 3 {

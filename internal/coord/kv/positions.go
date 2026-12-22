@@ -600,6 +600,54 @@ func (f *FleetStore) CaptureStamps(ctx context.Context) ([]coord.CaptureStampRec
 	return out, err
 }
 
+// PutRecordReads writes a node's record of which fields it reads on a log at
+// its own key ([coord.RecordReadsKey]). A plain put: only the node writes it.
+func (f *FleetStore) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	if r.At.IsZero() {
+		r.At = time.Now().UTC()
+	}
+	body, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("coord: encode what node %s reads on %s: %w", r.NodeID, r.Log, err)
+	}
+	if _, err := f.positions.Put(ctx, coord.RecordReadsKey(r.Log, r.NodeID), body); err != nil {
+		return unavailable("record which fields the node reads", err)
+	}
+	return nil
+}
+
+// RecordReadsOf reads one node's record for one log, as the stream's leader
+// holds it: a node writes nothing where its own record still stands, and a
+// replica behind the leader would say so of one an earlier build replaced.
+//
+// REFUSED WHERE IT IS NO ANSWER: one that says nothing, or that another log or
+// node than its key wrote.
+func (f *FleetStore) RecordReadsOf(ctx context.Context, log, nodeID string) (coord.RecordReads, bool, error) {
+	key := coord.RecordReadsKey(log, nodeID)
+	entry, err := f.get(ctx, f.positions, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return coord.RecordReads{}, false, nil
+	case err != nil:
+		return coord.RecordReads{}, false, unavailable("read which fields a node reads", err)
+	}
+	var r coord.RecordReads
+	if err := json.Unmarshal(entry.Value(), &r); err != nil {
+		return coord.RecordReads{}, false, fmt.Errorf("coord: the record at %s does not decode: %w", key, err)
+	}
+	if err := r.Answers(); err != nil {
+		return coord.RecordReads{}, false, fmt.Errorf("coord: the record at %s is no answer: %w", key, err)
+	}
+	if r.Log != log || r.NodeID != nodeID {
+		return coord.RecordReads{}, false, fmt.Errorf("coord: the record at %s is node %q's for the log %q",
+			key, r.NodeID, r.Log)
+	}
+	return r, true, nil
+}
+
 // PutClock writes a node's clock row at its own key ([coord.ClockKey]). A
 // plain put: only the node writes its key.
 func (f *FleetStore) PutClock(ctx context.Context, c coord.NodeClock) error {

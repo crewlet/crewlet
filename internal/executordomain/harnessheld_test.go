@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // skillFile is a skill file's change from base to captured, nil for none.
@@ -51,7 +52,8 @@ func byPath(files []executorkeep.LeftOut) []executorkeep.LeftOut {
 // hold for a removal left out; hold for no naming of a take's; take a standing
 // file's line; write the turn's line over it; judge a skill's files alone; read
 // no file beside the turn's; pass a file another added; split a skill an older
-// build does not say the rest of.
+// build does not say the rest of; hold for a state file; record a skill whose
+// removal is held as archived.
 func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	t.Parallel()
 	const (
@@ -69,6 +71,12 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	records := func(base, captured *string) executorkeep.FileChange {
 		c := change(usage, executorkeep.HermesSkillUsage, base, captured)
 		c.Kind = executorkeep.FileSkill
+		return c
+	}
+	const dream = "projects/p/dream-baseline.json"
+	state := func(base, captured *string) executorkeep.FileChange {
+		c := memory(dream, base, captured)
+		c.StateFile = true
 		return c
 	}
 	turn := func(files ...executorkeep.FileChange) executordomain.HarnessTurn {
@@ -127,6 +135,34 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 			last: leaving(turn(index(some(xLine+yLine), some(xLine))), "memory/z.md", executorkeep.LeftNotText),
 			want: map[string]string{x: "x", y: "y", idx: xLine + yLine},
 			left: []executorkeep.LeftOut{held(idx), {Path: "memory/z.md", Why: executorkeep.LeftNotText}}},
+		{name: "text moved into a file the plan leaves out for its path", stored: []executordomain.HarnessTurn{two},
+			last: turn(memory("../z.md", nil, some("moved")), memory(y, some("y"), nil)),
+			want: map[string]string{x: "x", y: "y", idx: xLine + yLine},
+			left: []executorkeep.LeftOut{{Path: "../z.md", Why: executorkeep.LeftBadPath}, held(y)}},
+		{name: "text moved into a file that is not text", stored: []executordomain.HarnessTurn{two},
+			last: turn(memory("memory/z.md", nil, some("moved\xff")), memory(y, some("y"), nil)),
+			want: map[string]string{x: "x", y: "y", idx: xLine + yLine},
+			left: []executorkeep.LeftOut{held(y), {Path: "memory/z.md", Why: executorkeep.LeftNotText}}},
+		{name: "text moved into a file past its bound", stored: []executordomain.HarnessTurn{two},
+			last: turn(memory("memory/z.md", nil, some(strings.Repeat("z", executorkeep.HarnessFileMaxBytes+1))),
+				memory(y, some("y"), nil)),
+			want: map[string]string{x: "x", y: "y", idx: xLine + yLine},
+			left: []executorkeep.LeftOut{held(y), {Path: "memory/z.md", Why: executorkeep.LeftTooLarge}}},
+		{name: "a note removed beside a state file another changed",
+			stored: []executordomain.HarnessTurn{turn(state(nil, some("1")), memory(y, nil, some("y"))),
+				turn(state(some("1"), some("2")))},
+			last: turn(state(some("1"), some("3")), memory(y, some("y"), nil)),
+			want: map[string]string{dream: "2"},
+			left: []executorkeep.LeftOut{{Path: dream, Why: executorkeep.LeftStateFile}}},
+		{name: "a skill archived, its removal held",
+			stored: []executordomain.HarnessTurn{deploy, turn(records(nil, some(usageOf(1, "deploy", "review"))))},
+			last: leaving(turn(skillFile(page, some("page"), nil), skillFile(script, some("script"), nil),
+				records(some(usageOf(1, "deploy", "review")), some(usageOf(2, "deploy", "review")))),
+				"skills/.archive/deploy/SKILL.md", executorkeep.LeftTooLarge),
+			want: map[string]string{page: "page", script: "script",
+				usage: strings.Replace(usageOf(2, "deploy", "review"), `"note": "nn"`, `"note": "n"`, 1)},
+			left: []executorkeep.LeftOut{{Path: "skills/.archive/deploy/SKILL.md", Why: executorkeep.LeftTooLarge},
+				held(page), held(script)}},
 		{name: "an entry moved, another reworded, beside a file left out",
 			stored: []executordomain.HarnessTurn{turn(entries(nil, some("one\n§\ntwo\n§\nthree")))},
 			last: leaving(turn(entries(some("one\n§\ntwo\n§\nthree"), some("one\n§\nthree, reworded"))), page,
@@ -299,5 +335,43 @@ func TestAStoresRemovalIsHeldToo(t *testing.T) {
 	if _, ok := fileIn(harnessSet(t, n), path); !ok ||
 		!slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: path, Why: executorkeep.LeftRemovalHeld}) {
 		t.Errorf("the store is held %v and the apply left out %+v; want it held and named", ok, res.LeftOut.Files)
+	}
+}
+
+// A STANDING SKILL WHOSE NAME CANNOT BE READ MAY BE ANY RECORD'S, so no record
+// the turn removed goes: the record's skill may be the one that stands.
+//
+// Mutation: read an unknown name as another skill's.
+func TestAStandingSkillOfNoReadableNameKeepsEveryRecord(t *testing.T) {
+	t.Parallel()
+	const page = "skills/deploy/SKILL.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, backend := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	big := bigHermesSkillFile(page, "deploy")
+	usage := func(base, captured *string) executorkeep.FileChange {
+		c := change("skills/.usage.json", executorkeep.HermesSkillUsage, base, captured)
+		c.Kind = executorkeep.FileSkill
+		return c
+	}
+	both := some(usageOf(1, "deploy", "review"))
+	applyTurn(t, w, turnOf(newTurnID(), big, usage(nil, both)))
+	var names []string
+	if err := backend.List(t.Context(), func(o objstore.Info) error {
+		names = append(names, o.Name)
+		return nil
+	}); err != nil || len(names) == 0 {
+		t.Fatalf("the page is in no object to lose (%v)", err)
+	}
+	if err := backend.DeleteBatch(t.Context(), names); err != nil {
+		t.Fatal(err)
+	}
+	last := leaving(turnOf(newTurnID(), usage(both, some(usageOf(1, "review")))), page, executorkeep.LeftNoRoom)
+	last.Beside = executorkeep.SkillFilesBeside(nil, last.Files)
+	applyTurn(t, w, last)
+	for _, f := range harnessSet(t, n).Files {
+		if f.Path == "skills/.usage.json" && f.Content != *both {
+			t.Errorf("the records came to %q, want both kept", f.Content)
+		}
 	}
 }

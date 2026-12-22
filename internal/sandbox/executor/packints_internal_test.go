@@ -45,6 +45,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a store's sizes":                  storeSizesCommand("/home/user/s.sqlite"),
 		"other keys' sizes":                diskSizesCommand([]string{"/home/user/a"}),
 		"a store put in place":             placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
+		"a hash of Hermes's own skills":    hermesSumsCommand(hermesBundledSum, []string{"/home/user/a"}) + "\n" + hermesSumsCommand(hermesHubSum, []string{"/home/user/a"}),
 		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
 		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}

@@ -2428,7 +2428,7 @@ test("a push naming the next launch before the stream ends closes it and says th
  */
 test("a run's rail names what the take of its memory left out", () => {
   const files = [
-    { path: "notes.md", why: "unapplied" },
+    { path: "notes.md", why: "unapplied", size: null },
     { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
   ];
   const { container } = render(
