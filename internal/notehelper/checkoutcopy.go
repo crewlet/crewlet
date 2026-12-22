@@ -20,9 +20,10 @@ import (
 // crash-safe: its name is listed for removal (spec.Copied) before anything is
 // written, the copy is built outside the skills directory ([copyStaging]), its
 // SKILL.md renamed last, and the whole moved into place by one rename that
-// replaces nothing ([renameNoReplace]); one that never lands comes off the
-// list. A firing killed at any point leaves the final name absent or
-// complete, and nothing the next launch does not remove (its gate removes
+// replaces nothing ([renameNoReplace]; [landEach] where the filesystem knows
+// none); one that never lands comes off the list. A firing killed at any point
+// leaves the final name absent, complete or, by [landEach], without its SKILL.md,
+// which no harness lists, and nothing the next launch does not remove (its gate removes
 // every listed name, the state and the sibling staging). In a directory other
 // runs may share a copy is held, not listed (copyshare.go). A checkout's skills
 // are planned before its claim, and wait for a firing with room for them.
@@ -113,6 +114,59 @@ func (e *otherFilesystemError) Unwrap() error { return syscall.EXDEV }
 // ([renameNoReplace]); a test stands in for it to see the skills directory as
 // the copy lands, or a rename across filesystems.
 var renameCopy = renameNoReplace
+
+// landEntry moves the file from to to, or makes the directory it is there, over
+// nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING (NFS, CephFS and
+// 9p answer its flag with EINVAL), and a plain one is never used instead: there a
+// file goes by a link, which replaces nothing either.
+func landEntry(from, to string) error {
+	info, err := os.Lstat(from)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return os.Mkdir(to, info.Mode().Perm())
+	}
+	if err = renameCopy(from, to); !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	if err = os.Link(from, to); err != nil {
+		return err
+	}
+	if err = os.Remove(from); err != nil {
+		return errors.Join(err, os.Remove(to))
+	}
+	return nil
+}
+
+// landEach is the landing of the copy built at final where no rename moves it
+// there whole ([landEntry]): into a directory it makes, so none that is there, its
+// SKILL.md last, so no harness lists half of it. One that fails takes it out.
+func landEach(built, final string) error {
+	if err := os.Mkdir(final, 0o700); err != nil {
+		return err
+	}
+	var rels []string
+	err := filepath.WalkDir(built, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil || path == built {
+			return err
+		}
+		rel, err := filepath.Rel(built, path)
+		if rel != "SKILL.md" {
+			rels = append(rels, rel)
+		}
+		return err
+	})
+	for _, rel := range append(rels, "SKILL.md") {
+		if err == nil {
+			err = landEntry(filepath.Join(built, rel), filepath.Join(final, rel))
+		}
+	}
+	if err != nil {
+		return errors.Join(err, os.RemoveAll(final))
+	}
+	return os.RemoveAll(built)
+}
 
 // The bounds of one firing's copies (a launch is one firing): bytes, entries
 // (files and directories) and depth, well past the largest skill directory
@@ -431,7 +485,9 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 		if spec.copies != nil {
 			err = spec.copies.land(built, p.name, list)
 		} else {
-			err = renameCopy(built, final)
+			if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) {
+				err = landEach(built, final)
+			}
 		}
 		switch {
 		case errors.Is(err, syscall.EXDEV):

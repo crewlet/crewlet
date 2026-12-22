@@ -52,71 +52,164 @@ func asideOf(rel, text string, n int) string {
 	return rel + changedMark + fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:n]
 }
 
-// A LANDING THAT SETS FILES ASIDE MAY BE KILLED AT ANY STEP: the next one finds
-// each changed file at its place or aside, once and whole, and the copy lands
-// whole around them, one that landed meanwhile not taken for changed. Not
-// parallel: it stands in for renameCopy.
+// A LANDING MAY BE KILLED AT ANY STEP, one that sets files aside and one into
+// nothing, by one rename or, where the filesystem knows none that replaces
+// nothing, entry by entry: SKILL.md lands last, and the next landing finds each
+// changed file at its place or aside, once and whole, and lands the copy whole
+// around them, one that landed meanwhile not taken for changed. Not parallel: it
+// stands in for renameCopy.
 //
 // Mutations, each red: go by the list alone for what landed; keep an earlier
-// copy's line for a file the new one brings.
-func TestALandingKilledAsItSetsFilesAsideIsFinished(t *testing.T) {
+// copy's line for a file the new one brings; leave a skill out where no such
+// rename is known; land SKILL.md in its turn.
+func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 	t.Cleanup(func() { renameCopy = renameNoReplace })
-	want := map[string]string{"SKILL.md": "SKILL", "a": "A", "sub/b": "B", copyMark: copyMarkText,
-		asideOf("SKILL.md", "MINE", 8): "MINE", asideOf("sub/b", "MINE TOO", 8): "MINE TOO"}
-	steps := 1
-	for step := 0; step < steps; step++ {
-		for _, moved := range []bool{false, true} {
-			spec, built, list := changedCopy(t, map[string]string{"SKILL.md": "MINE", "sub/b": "MINE TOO"})
-			again := filepath.Join(filepath.Dir(built), "again")
-			if err := os.CopyFS(again, os.DirFS(built)); err != nil {
-				t.Fatal(err)
+	for name, c := range map[string]struct {
+		changed map[string]string
+		einval  bool
+		steps   int // the calls of a landing whole: a file's each, or the directory's
+	}{
+		"into nothing":                       {steps: 1},
+		"into nothing, entry by entry":       {einval: true, steps: 5},
+		"around changed files":               {changed: map[string]string{"SKILL.md": "MINE", "sub/b": "MINE TOO"}, steps: 6},
+		"around changed files, by links too": {changed: map[string]string{"SKILL.md": "MINE", "sub/b": "MINE TOO"}, einval: true, steps: 6},
+	} {
+		want := map[string]string{"SKILL.md": "SKILL", "a": "A", "sub/b": "B", copyMark: copyMarkText}
+		for rel, text := range c.changed {
+			want[asideOf(rel, text, 8)] = text
+		}
+		move := func(from, to string) error {
+			if c.einval {
+				return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EINVAL}
 			}
-			held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			at := 0
-			renameCopy = func(from, to string) error {
-				at++
-				if at-1 != step {
-					return renameNoReplace(from, to)
-				}
-				if moved {
-					if err := renameNoReplace(from, to); err != nil {
-						t.Error(err)
+			return renameNoReplace(from, to)
+		}
+		for step := range c.steps {
+			for _, moved := range []bool{false, true} {
+				spec, built, list := changedCopy(t, c.changed)
+				if c.changed == nil {
+					if err := os.RemoveAll(spec.Skills + copyLists); err != nil {
+						t.Fatal(err)
 					}
 				}
-				// Without its lock a landing undoes nothing, as a killed one does not.
-				if err := os.WriteFile(held.at+".lock", []byte("another"), 0o600); err != nil {
-					t.Error(err)
+				again := filepath.Join(filepath.Dir(built), "again")
+				if err := os.CopyFS(again, os.DirFS(built)); err != nil {
+					t.Fatal(err)
 				}
-				return syscall.EIO
-			}
-			if err = held.land(built, "repo:s", list); err == nil {
-				t.Fatalf("step %d: the landing went on", step)
-			}
-			held.release()
-			renameCopy = func(from, to string) error { at++; return renameNoReplace(from, to) }
-			if held, err = holdCopies(t.Context(), filepath.Dir(built), spec, 0); err != nil {
-				t.Fatal(err)
-			}
-			if err = held.land(again, "repo:s", list); err != nil {
-				t.Errorf("killed at step %d, moved %v: the next landing failed: %v", step, moved, err)
-			}
-			held.release()
-			if got := treeOf(t, filepath.Join(spec.Skills, "repo:s")); !maps.Equal(got, want) {
-				t.Errorf("killed at step %d, moved %v: the directory holds %q, want %q", step, moved, got, want)
-			}
-			if got, err := held.readList("repo:s"); err != nil || got.text() != list.text() {
-				t.Errorf("killed at step %d, moved %v: the list reads %q (%v), want the copy's own, %q", step, moved, got.lines, err, list.lines)
-			}
-			if !moved && step == 0 {
-				steps = at - 1 // the steps of a landing whole, which the second was
+				held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				at := 0
+				renameCopy = func(from, to string) error {
+					if at++; at-1 != step {
+						return move(from, to)
+					}
+					if moved {
+						if err := renameNoReplace(from, to); err != nil {
+							t.Error(err)
+						}
+					}
+					// Without its lock a landing undoes nothing, as a killed one does not.
+					if err := os.WriteFile(held.at+".lock", []byte("another"), 0o600); err != nil {
+						t.Error(err)
+					}
+					return syscall.EIO
+				}
+				if err = held.land(built, "repo:s", list); err == nil {
+					t.Fatalf("%s: step %d: the landing went on", name, step)
+				}
+				held.release()
+				final := filepath.Join(spec.Skills, "repo:s")
+				got := treeOf(t, final)
+				if got["SKILL.md"] == "SKILL" && (got["a"] != "A" || got["sub/b"] != "B") {
+					t.Errorf("%s: killed at step %d, moved %v: SKILL.md stands before all of its skill, %q", name, step, moved, got)
+				}
+				last := ""
+				renameCopy = func(from, to string) error { last = filepath.Base(to); return move(from, to) }
+				if held, err = holdCopies(t.Context(), filepath.Dir(built), spec, 0); err != nil {
+					t.Fatal(err)
+				}
+				if err = held.land(again, "repo:s", list); err != nil {
+					t.Errorf("%s: killed at step %d, moved %v: the next landing failed: %v", name, step, moved, err)
+				}
+				held.release()
+				if got = treeOf(t, final); !maps.Equal(got, want) {
+					t.Errorf("%s: killed at step %d, moved %v: the directory holds %q, want %q", name, step, moved, got, want)
+				}
+				if last != "" && last != "SKILL.md" && last != "repo:s" {
+					t.Errorf("%s: killed at step %d, moved %v: the next landing ended with %s, want SKILL.md", name, step, moved, last)
+				}
+				if got, err := held.readList("repo:s"); err != nil || got.text() != list.text() {
+					t.Errorf("%s: killed at step %d, moved %v: the list reads %q (%v), want the copy's own, %q", name, step, moved, got.lines, err, list.lines)
+				}
 			}
 		}
+		// The steps are all there are.
+		spec, built, list := changedCopy(t, c.changed)
+		if c.changed == nil {
+			if err := os.RemoveAll(spec.Skills + copyLists); err != nil {
+				t.Fatal(err)
+			}
+		}
+		held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := 0
+		renameCopy = func(from, to string) error { steps++; return move(from, to) }
+		if err = held.land(built, "repo:s", list); err != nil || steps != c.steps {
+			t.Errorf("%s: a landing has %d steps (%v), want %d", name, steps, err, c.steps)
+		}
+		held.release()
 	}
-	if steps != 6 { // two set aside; .crewlet-copy, a, sub/b and SKILL.md landed
-		t.Errorf("a landing has %d steps, want 6", steps)
+}
+
+// A SKILLS DIRECTORY WHOSE FILESYSTEM KNOWS NO RENAME THAT REPLACES NOTHING TAKES
+// A RUN'S COPIES ALL THE SAME, in a home of its own as in a shared one: whole, the
+// same as by one rename, nothing left built and nothing said; a name taken is
+// still left alone, and a copy that fails half way leaves nothing at its name. Not
+// parallel: it stands in for renameCopy.
+//
+// Mutations, each red: leave the skill out; make the directory where one may be;
+// leave half a copy.
+func TestACopyLandsWhereNoRenameReplacesNothing(t *testing.T) {
+	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\n---\n",
+		"repo/.codex/skills/s/sub/data": "DATA", "repo/.codex/skills/taken/SKILL.md": "---\nname: taken\n---\n",
+		"repo/.codex/skills/fails/SKILL.md": "---\nname: fails\n---\n", "repo/.codex/skills/fails/data": "DATA"})
+	writeAt(t, r.skills+"/repo:taken/own", "OWN")
+	renameCopy = func(from, to string) error {
+		if strings.HasSuffix(to, "repo:fails/SKILL.md") {
+			return syscall.EIO
+		}
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EINVAL}
+	}
+	t.Cleanup(func() { renameCopy = renameNoReplace })
+	said := r.launchSaying(t)
+	if strings.Contains(said, "skills/s is left out") || !strings.Contains(said, "hold repo:taken already") ||
+		!strings.Contains(said, "skills/fails is left out") {
+		t.Errorf("the launch said %q, want the taken name and the failed copy left out alone", said)
+	}
+	want := map[string]string{"repo:s/SKILL.md": "---\nname: \"repo:s\"\n---\n", "repo:s/sub/data": "DATA", "repo:taken/own": "OWN"}
+	if got := treeOf(t, r.skills); !maps.Equal(got, want) {
+		t.Errorf("the skills hold %q, want %q", got, want)
+	}
+	if _, err := os.Lstat(filepath.Join(r.skills, "repo:fails")); !os.IsNotExist(err) {
+		t.Errorf("a copy that failed left its directory (%v)", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.state, stagingDir)); !os.IsNotExist(err) {
+		t.Errorf("the staging is left (%v)", err)
+	}
+	built, empty := filepath.Join(r.state, "built"), filepath.Join(r.skills, "empty")
+	writeAt(t, built+"/SKILL.md", "SKILL")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := landEach(built, empty); !errors.Is(err, os.ErrExist) || len(treeOf(t, empty)) != 0 {
+		t.Errorf("a landing where a directory came meanwhile answered %v, want it left as it is", err)
+	}
+	if _, err := os.Lstat(empty); err != nil {
+		t.Errorf("the directory that came meanwhile went: %v", err)
 	}
 }
 

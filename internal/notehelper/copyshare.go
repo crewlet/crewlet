@@ -322,7 +322,10 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 		if err = h.writeList(name, list); err != nil {
 			break
 		}
-		if err = renameCopy(built, final); err != nil && h.ours() == nil {
+		if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) { // [landEntry]
+			err = h.fillNew(built, name, list)
+		}
+		if err != nil && h.ours() == nil {
 			err = errors.Join(err, os.Remove(h.listPath(name)))
 		}
 	case remainder, partCopy:
@@ -485,6 +488,23 @@ func (h *heldCopies) fill(built, name string, list copyList, at place) error {
 	return nil
 }
 
+// fillNew lands the copy built at name, where its list is written and nothing
+// stands, entry by entry ([heldCopies.fill]) into a directory it makes.
+func (h *heldCopies) fillNew(built, name string, list copyList) error {
+	final := filepath.Join(h.dir, name)
+	if err := os.Mkdir(final, 0o700); err != nil {
+		return err
+	}
+	at, err := h.stands(name, list)
+	if err == nil {
+		err = h.fill(built, name, list, at)
+	}
+	if err != nil && h.ours() == nil {
+		_ = os.Remove(final) // where nobody put anything in it meanwhile
+	}
+	return err
+}
+
 // changedMark, after a copied file's name and before the first digits of the
 // changed text's SHA-256, names what a run changed once it was set aside. No
 // harness reads one: each looks for a SKILL.md by that whole name, and the one
@@ -571,18 +591,6 @@ func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) 
 		fmt.Fprintf(&h.said, "%s, the oldest of more than %d set aside of that file, was removed\n", a.path, changedKept)
 	}
 	return nil
-}
-
-// landEntry moves the file from to to, or makes the directory it is there.
-func landEntry(from, to string) error {
-	info, err := os.Lstat(from)
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return os.Mkdir(to, info.Mode().Perm())
-	}
-	return renameCopy(from, to)
 }
 
 // gone takes the copy name out of the directory, by the executor's shell.
