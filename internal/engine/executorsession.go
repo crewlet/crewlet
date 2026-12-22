@@ -231,17 +231,25 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 // the media gate reads it while the node is offline. Once a process, since the
 // version is the build's. A node that cannot write it does not start, as
 // node.Node.Start does not when its queue does not: running on, it would be
-// read offline at what an earlier build under its id recorded. An election is
-// waited out, for a rolling upgrade restarts the broker's members as each node
-// starts: one at most, since ctx has no deadline ([jsprovision.ThroughElection]).
+// read offline at what an earlier build under its id recorded.
+//
+// ASKED AGAIN while nobody answers, for a rolling upgrade restarts the broker's
+// members as each node starts: at most [jsprovision.LookupBudget], past which a
+// group in any state answers. ctx ending ends the wait between puts and never a
+// put, which may be landing: each runs detached for the term it was given.
 func (e *Engine) recordCaptureStamp(ctx context.Context) error {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
 	}
-	_, err := jsprovision.ThroughElection(ctx, "positions register's", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, bootPut(e.backends.Fleet.PutCaptureStamp(ctx, coord.CaptureStampRecord{
+	asking, done := context.WithTimeout(ctx, jsprovision.LookupBudget)
+	defer done()
+	err := e.coordinationTopology().Timing().Ask(asking, func(ask context.Context) error {
+		until, _ := ask.Deadline()
+		put, release := context.WithDeadline(context.WithoutCancel(ask), until)
+		defer release()
+		return bootPut(e.backends.Fleet.PutCaptureStamp(put, coord.CaptureStampRecord{
 			NodeID: e.selfNode(), CaptureStampVersion: sandbox.CaptureStampVersion, At: time.Now().UTC()}))
-	})
+	}, nil)
 	if err != nil {
 		return fmt.Errorf("record this node's capture stamp version in the coordination store before it "+
 			"claims presence (start it again once the store answers): %w", err)
