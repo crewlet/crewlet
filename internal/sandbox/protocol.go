@@ -109,6 +109,12 @@ type Spec struct {
 	// never by a caller.
 	Conversation string
 
+	// SeatEpoch is the epoch of the lease the launch runs under, 0 for none: a
+	// kept home several nodes reach goes to the newest lease's launch of its
+	// turn ([KubeBoxes.ownClaim]). Set by [Coordinator.Launch], never by a
+	// caller.
+	SeatEpoch int64
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose

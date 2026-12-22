@@ -41,10 +41,12 @@ import (
 
 // The labels and annotations of a home claim, and its pod's: the claim it
 // mounts and, where the box took a kept home, the turn that left it
-// ([KubeBoxes.noteTook]).
+// ([KubeBoxes.noteTook]). Both name the epoch of the seat's lease the launch
+// that has the home ran under ([homeTaker]).
 const (
 	kubeAnnotateClaim     = "crewlet.ai/box-claim"
 	kubeAnnotateTook      = "crewlet.ai/box-took"
+	kubeAnnotateEpoch     = "crewlet.ai/box-seat-epoch"
 	kubeLabelFleet        = "crewlet.ai/box-fleet"
 	kubeLabelKept         = "crewlet.ai/kept"
 	kubeLabelKeptBox      = "crewlet.ai/kept-box"
@@ -381,27 +383,26 @@ func (k *KubeBoxes) createClaim(ctx context.Context, claim *corev1.PersistentVol
 // ownClaim gives claim to pod, its sole owner, so the collector deletes it
 // with a box that ends unkept. The owner does not block the pod's deletion: a
 // keep disowns the claim before its pod goes.
-// A taken claim goes to pod only while its record still names taker, the take's
-// turn ("" for a new claim), and no pod owns it that did not when the take read
-// it: another launch of the same turn, whose node took the seat meanwhile.
+// A taken claim goes to pod only while its record still names taker's turn, and
+// never from a launch of that turn made under a newer lease ([homeTaker]).
 func (k *KubeBoxes) ownClaim(ctx context.Context, claim *corev1.PersistentVolumeClaim, pod *corev1.Pod,
-	taker string) error {
+	taker homeTaker) error {
 	read := claimOwner(claim)
 	updated, err := k.rewriteClaim(ctx, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
-		if r, ok := claimRecord(c); taker != "" && (!ok || r.TakenBy != taker) {
+		if r, ok := claimRecord(c); taker.turn != "" && (!ok || r.TakenBy != taker.turn || !taker.mayOwn(c, read, pod.UID)) {
 			return errClaimMoved
 		}
-		if owner := claimOwner(c); taker != "" && owner != "" && owner != read && owner != pod.UID {
-			return errClaimMoved
+		if taker.epoch > 0 {
+			metav1.SetMetaDataAnnotation(&c.ObjectMeta, kubeAnnotateEpoch, strconv.FormatInt(taker.epoch, 10))
 		}
 		c.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID}}
 		c.Labels[kubeLabelKeptBox] = pod.Name
 		return nil
 	})
 	switch {
-	case taker != "" && apierrors.IsNotFound(err):
+	case taker.turn != "" && apierrors.IsNotFound(err):
 		return claimUnreachable{fmt.Errorf("sandbox: the kept home's claim %s was deleted meanwhile", claim.Name)}
-	case taker != "" && errors.Is(err, errClaimMoved):
+	case taker.turn != "" && errors.Is(err, errClaimMoved):
 		return homeTakenMeanwhile{fmt.Errorf("sandbox: the kept home's claim %s was taken meanwhile", claim.Name)}
 	case errors.Is(err, errClaimMoved):
 		return Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's home claim %s was deleted as it "+
@@ -411,6 +412,35 @@ func (k *KubeBoxes) ownClaim(ctx context.Context, claim *corev1.PersistentVolume
 	}
 	*claim = *updated
 	return nil
+}
+
+// homeTaker is the launch taking a kept home: its turn, "" for a new home's, and
+// the epoch of the lease it runs under, 0 for none. BY THE LEASE, not by who
+// came last: a node cut off from the fleet passes its own fence after its seat
+// went on, and its launch would end the pod of the one that has the turn now.
+type homeTaker struct {
+	turn  string
+	epoch int64
+}
+
+// mayOwn reports whether t's pod may own c: the newer lease's launch has it,
+// and where the leases do not part them the pod that owned it when the take
+// read it, or none, gives way.
+func (t homeTaker) mayOwn(c *corev1.PersistentVolumeClaim, read, pod types.UID) bool {
+	if held := epochOf(c); t.epoch > 0 && held > 0 && held != t.epoch {
+		return t.epoch > held
+	}
+	owner := claimOwner(c)
+	return owner == "" || owner == read || owner == pod
+}
+
+// epochOf is the lease epoch a claim or a pod names, 0 for none.
+func epochOf(o metav1.Object) int64 {
+	epoch, err := strconv.ParseInt(o.GetAnnotations()[kubeAnnotateEpoch], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return epoch
 }
 
 // claimOwner is the UID of the pod that owns c, "" for none.
@@ -424,10 +454,11 @@ func claimOwner(c *corev1.PersistentVolumeClaim) types.UID {
 // endOthersOn ends every pod but the one named mine that mounts claim, and
 // waits until each is gone, once mine owns it: an earlier launch of the turn
 // may still work in the home from the node its seat left, and a volume one
-// cluster node holds is mounted by every pod there. No launch gets the claim
-// after mine but one that ends mine so ([KubeBoxes.ownClaim]). A pod still
-// there past the take's wait ([kubeClaimTakeWait]) leaves the home unreachable.
-func (k *KubeBoxes) endOthersOn(ctx context.Context, claim, mine string) error {
+// cluster node holds is mounted by every pod there. A pod of a newer lease,
+// which comes to own the claim, is never ended: the home is that launch's. A
+// pod still there past the take's wait ([kubeClaimTakeWait]) leaves the home
+// unreachable.
+func (k *KubeBoxes) endOthersOn(ctx context.Context, claim, mine string, taker homeTaker) error {
 	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
 	pods, err := k.pods().List(bounded, metav1.ListOptions{LabelSelector: kubeLabelManagedBy + "=crewlet," +
 		kubeLabelComponent + "=box," + kubeLabelFor + "=run"})
@@ -439,6 +470,10 @@ func (k *KubeBoxes) endOthersOn(ctx context.Context, claim, mine string) error {
 		p := &pods.Items[i]
 		if p.Name == mine || p.Annotations[kubeAnnotateClaim] != claim || podStopped(p) {
 			continue
+		}
+		if taker.epoch > 0 && epochOf(p) > taker.epoch {
+			return homeTakenMeanwhile{fmt.Errorf("sandbox: the kept home's claim %s is taken by box %s, "+
+				"launched under a newer lease of the seat", claim, p.Name)}
 		}
 		if err := k.Kill(ctx, p.Name); err != nil {
 			return err
@@ -989,6 +1024,8 @@ func (s *kubeClaims) Keep(ctx context.Context, box KeptBox) error {
 		c.Labels[kubeLabelKept] = kubeKeptWaiting
 		if box.TakenBy != "" {
 			c.Labels[kubeLabelKept] = kubeKeptTaken
+		} else {
+			delete(c.Annotations, kubeAnnotateEpoch) // ITS NEXT TURN'S TAKE names its own
 		}
 		metav1.SetMetaDataAnnotation(&c.ObjectMeta, kubeAnnotateRecord, string(raw))
 		return nil

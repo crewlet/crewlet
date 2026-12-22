@@ -1176,6 +1176,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.TurnID = req.Turn.TurnID
 	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
 	req.Spec.Seat = req.Turn.AgentID
+	// AND UNDER ITS SEAT'S LEASE, by which a home several nodes reach goes to
+	// the newest launch of its turn ([Spec.SeatEpoch]).
+	req.Spec.SeatEpoch = fence.Epoch
 	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
 	req.Spec.Conversation = req.Turn.ConversationKey
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,

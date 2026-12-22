@@ -292,15 +292,15 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		}
 	}()
 	if claim != nil {
-		taker := ""
+		var taker homeTaker
 		if home.taking() {
-			taker = spec.TurnID
+			taker = homeTaker{turn: spec.TurnID, epoch: spec.SeatEpoch}
 		}
 		if err = k.ownClaim(ctx, claim, made, taker); err != nil {
 			return nil, err
 		}
 		if home.taking() {
-			if err = k.endOthersOn(ctx, claim.Name, made.Name); err != nil {
+			if err = k.endOthersOn(ctx, claim.Name, made.Name, taker); err != nil {
 				return nil, err
 			}
 		}
@@ -698,6 +698,9 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 		annotations[kubeAnnotateClaim] = claim.Name
 		if r, ok := claimRecord(claim); ok && r.TakenBy != "" {
 			annotations[kubeAnnotateTook] = r.Turn
+		}
+		if spec.SeatEpoch > 0 {
+			annotations[kubeAnnotateEpoch] = strconv.FormatInt(spec.SeatEpoch, 10)
 		}
 		homeVolume = corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name}}}

@@ -383,3 +383,18 @@ func TestALaunchNeverWaitsForABoxItHolds(t *testing.T) {
 		t.Error("the box is still held once its launch ended")
 	}
 }
+
+// A BOX IS MADE UNDER ITS LAUNCH'S LEASE, which a kept home several nodes reach
+// is judged by ([homeTaker]).
+//
+// Mutation: hand the spec no epoch, and this goes red.
+func TestALaunchsBoxNamesItsSeatsLease(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, launchReq("t1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := rig.provider.SpecOf(rig.get("t1").SandboxID).SeatEpoch; got != rigLease.Epoch || got == 0 {
+		t.Errorf("the box was made under epoch %d, want the seat's lease's %d", got, rigLease.Epoch)
+	}
+}

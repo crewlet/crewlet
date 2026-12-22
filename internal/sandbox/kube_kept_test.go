@@ -484,6 +484,159 @@ func TestALaunchLeavesAHomeItsTurnsLaterLaunchHas(t *testing.T) {
 	}
 }
 
+// A KEPT HOME GOES TO THE NEWEST LEASE'S LAUNCH OF ITS TURN, whichever comes
+// last: a node cut off from the fleet passes its own fence after its seat went
+// on. Its launch gets no claim the newer one has, ends no pod of it, not even
+// one yet to own the claim, and holds the claim against it no longer than the
+// newer one's next write.
+//
+// Mutation: judge a taker by who owned the claim when it read it, or end every
+// other pod whatever its lease, and a case goes red.
+func TestAKeptHomeGoesToTheNewestLeasesLaunch(t *testing.T) {
+	t.Parallel()
+	const (
+		epoch    = "crewlet.ai/box-seat-epoch"
+		stalePod = "box-0000000000a7"
+		newerPod = "box-0000000000b8"
+	)
+	under := func(lease int64) sandbox.Spec {
+		spec := conversing("t2")
+		spec.SeatEpoch = lease
+		return spec
+	}
+	taken := func(t *testing.T, err error) {
+		t.Helper()
+		var lost interface{ Loss() executorkeep.BoxLoss }
+		if !errors.As(err, &lost) || lost.Loss() != executorkeep.BoxTaken {
+			t.Fatalf("the stale launch's take = %v; want the home taken", err)
+		}
+	}
+	// onFirstOwn runs do as the first write giving the claim an owner goes out.
+	onFirstOwn := func(f *kubeFixture, do func()) {
+		var once atomic.Bool
+		f.cluster.API().Core.(*fake.Clientset).PrependReactor("update", "persistentvolumeclaims",
+			func(action k8stesting.Action) (bool, runtime.Object, error) {
+				pvc, ok := action.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim)
+				if ok && len(pvc.OwnerReferences) > 0 && once.CompareAndSwap(false, true) {
+					do()
+				}
+				return false, nil, nil
+			})
+	}
+	pod := func(f *kubeFixture, name, claim, lease string) *corev1.Pod {
+		f.cluster.Add(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: kubeNamespace,
+			Labels: map[string]string{"app.kubernetes.io/managed-by": "crewlet",
+				"app.kubernetes.io/component": "box", "crewlet.ai/box-for": "run"},
+			Annotations: map[string]string{"crewlet.ai/box-claim": claim, epoch: lease}}})
+		p, _ := f.cluster.Pod(name)
+		return &p
+	}
+	t.Run("the stale launch comes after it", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		stale, newer := f.homes(t, "f1eet/node-1"), f.homes(t, "f1eet/node-2")
+		_, record := keepOne(t, f, newer)
+		if _, err := newer.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+			t.Fatal(err)
+		}
+		claim := f.cluster.Claims()[0]
+		has, _, err := newer.TakeBox(t.Context(), record, under(8))
+		if err != nil {
+			t.Fatalf("the newer lease's take: %v", err)
+		}
+		_, _, err = stale.TakeBox(t.Context(), record, under(7))
+		taken(t, err)
+		if got := run(t, has, "cat notes.txt"); got != "kept" {
+			t.Errorf("the newer launch's home holds %q, want what was kept", got)
+		}
+		if c, ok := f.cluster.Claim(claim); !ok || len(c.OwnerReferences) != 1 || c.OwnerReferences[0].Name != has.ID() {
+			t.Errorf("the claim is owned by %+v, want the newer launch's pod %s", c.OwnerReferences, has.ID())
+		}
+	})
+	t.Run("the stale launch's pod came to own it first", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-2")
+		_, record := keepOne(t, f, homes)
+		if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+			t.Fatal(err)
+		}
+		claim := f.cluster.Claims()[0]
+		onFirstOwn(f, func() {
+			p := pod(f, stalePod, claim, "7")
+			f.cluster.SetClaim(claim, func(c *corev1.PersistentVolumeClaim) {
+				c.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: p.Name, UID: p.UID}}
+				c.Annotations[epoch] = "7"
+			})
+		})
+		has, _, err := homes.TakeBox(t.Context(), record, under(8))
+		if err != nil {
+			t.Fatalf("the newer lease's take = %v; want the stale launch to give way", err)
+		}
+		if _, there := f.cluster.Pod(stalePod); there || claimOfPod(t, f, has.ID()) != claim {
+			t.Errorf("the stale launch's pod is there (%v), want it ended and the home the newer one's", there)
+		}
+	})
+	t.Run("its pod does not own the claim yet", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		_, record := keepOne(t, f, homes)
+		if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+			t.Fatal(err)
+		}
+		claim := f.cluster.Claims()[0]
+		onFirstOwn(f, func() { pod(f, newerPod, claim, "8") })
+		_, _, err := homes.TakeBox(t.Context(), record, under(7))
+		taken(t, err)
+		if p, there := f.cluster.Pod(newerPod); !there || p.DeletionTimestamp != nil {
+			t.Error("the stale launch ended the newer launch's pod")
+		}
+	})
+}
+
+// A HOME KEPT AGAIN NAMES NO LEASE, so its next turn's take is judged by its own
+// launches alone: a seat whose coordination store was lost counts its leases
+// from one again.
+//
+// Mutation: leave the last taker's epoch on a kept claim, or name none on its
+// taker's pod, and this goes red.
+func TestAHomeKeptAgainNamesNoLease(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOne(t, f, homes)
+	if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+		t.Fatal(err)
+	}
+	spec := conversing("t2")
+	spec.SeatEpoch = 9
+	box, _, err := homes.TakeBox(t.Context(), record, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const epoch = "crewlet.ai/box-seat-epoch"
+	claim := claimOfPod(t, f, box.ID())
+	if c, _ := f.cluster.Claim(claim); c.Annotations[epoch] != "9" {
+		t.Fatalf("the taken claim names lease %q, want its taker's, 9", c.Annotations[epoch])
+	}
+	if p, _ := f.cluster.Pod(box.ID()); p.Annotations[epoch] != "9" {
+		t.Errorf("its taker's pod names lease %q, want 9", p.Annotations[epoch])
+	}
+	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := sandbox.KeptBox{Box: box.ID(), Turn: "t2", Placement: sandbox.Kubernetes, SetupKey: facts.SetupKey,
+		Bytes: facts.Bytes, BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())}
+	if err := homes.KeptRecords().Keep(t.Context(), again); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := f.cluster.Claim(claim); c.Annotations[epoch] != "" {
+		t.Errorf("the home kept again names lease %q, want none", c.Annotations[epoch])
+	}
+}
+
 // A TAKE WHOSE START FAILS LEAVES NO POD ON ITS HOME, and the home unowned
 // for the turn that took it: refused the claim's owner, or failing after the
 // pod owns it, the start removes its pod and gives the claim back to no owner
