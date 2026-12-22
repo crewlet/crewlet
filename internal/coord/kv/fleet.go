@@ -232,7 +232,7 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 // The fleet-shared state on JetStream KV.
 //
-// # Why TWENTY-SIX buckets and not one
+// # Why TWENTY-SEVEN buckets and not one
 //
 // A bucket's TTL is its stream's MaxAge and jetstream.KeyTTL is create-only
 // (package doc, "Per-key TTL cannot be used for this"), so retention belongs
@@ -273,7 +273,11 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	runs       none: a run parked on an answer waits days, and its record is
 //	           the only thing that knows a billed box exists
 
+//	harnessPending
+//	           none: a capture waits until a node can apply it, however long
+//	           none can, and the one that applies it purges it
 //	secrets    none: an expiring credential is an outage on a timer
+
 //	integrations
 //	           none, status and findings alike: an expired status
 //	           re-provisions a surface the loop had already agreed with
@@ -307,38 +311,39 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 // revisions rather than racing over a counter this engine keeps.
 
 const (
-	rateSuffix         = "_rate"
-	windowsSuffix      = "_counter_windows"
-	claimsSuffix       = "_claims"
-	spendsSuffix       = "_spends"
-	ledgerSuffix       = "_ledger"
-	statusSuffix       = "_status"
-	configSuffix       = "_config"
-	budgetSuffix       = "_token_windows"
-	meetsSuffix        = "_meets"
-	followsSuffix      = "_follows"
-	chatReadsSuffix    = "_chat_reads"
-	firesSuffix        = "_fires"
-	rebasesSuffix      = "_rebases"
-	runsSuffix         = "_sandbox_runs"
-	secretsSuffix      = "_secrets"
-	integrationsSuffix = "_integrations"
-	atlasSourcesSuffix = "_atlas_sources"
-	atlasCodeSuffix    = "_atlas_code_scans"
-	atlasRefreshSuffix = "_atlas_source_refreshes"
-	mailboxesSuffix    = "_mailboxes"
-	objectsSuffix      = "_objects"
-	custodySuffix      = "_custody"
-	uploadsSuffix      = "_uploads"
-	nodeStatusSuffix   = "_node_status"
-	deliveriesSuffix   = "_deliveries"
+	rateSuffix           = "_rate"
+	windowsSuffix        = "_counter_windows"
+	claimsSuffix         = "_claims"
+	spendsSuffix         = "_spends"
+	ledgerSuffix         = "_ledger"
+	statusSuffix         = "_status"
+	configSuffix         = "_config"
+	budgetSuffix         = "_token_windows"
+	meetsSuffix          = "_meets"
+	followsSuffix        = "_follows"
+	chatReadsSuffix      = "_chat_reads"
+	firesSuffix          = "_fires"
+	rebasesSuffix        = "_rebases"
+	runsSuffix           = "_sandbox_runs"
+	secretsSuffix        = "_secrets"
+	harnessPendingSuffix = "_harness_pending"
+	integrationsSuffix   = "_integrations"
+	atlasSourcesSuffix   = "_atlas_sources"
+	atlasCodeSuffix      = "_atlas_code_scans"
+	atlasRefreshSuffix   = "_atlas_source_refreshes"
+	mailboxesSuffix      = "_mailboxes"
+	objectsSuffix        = "_objects"
+	custodySuffix        = "_custody"
+	uploadsSuffix        = "_uploads"
+	nodeStatusSuffix     = "_node_status"
+	deliveriesSuffix     = "_deliveries"
 	// activationKey holds the pointer, which names the current revision's
 	// sealed body under [coord.BodyClass] — see [coord.ActivationRecord].
 	activationKey = "activation"
 )
 
 // FleetConfig is what a [FleetStore] needs at construction. Every duration is
-// a BUCKET's retention; see "Why TWENTY-SIX buckets" for why each has its own.
+// a BUCKET's retention; see "Why TWENTY-SEVEN buckets" for why each has its own.
 type FleetConfig struct {
 	// BucketPrefix names every bucket. Empty means "crewlet", matching the
 	// lease store; two companies on one NATS account take different prefixes.
@@ -472,31 +477,32 @@ func (c *FleetConfig) normalize() error {
 
 // FleetStore is the JetStream KV [coord.Fleet].
 type FleetStore struct {
-	rate         jetstream.KeyValue
-	windows      jetstream.KeyValue
-	claims       jetstream.KeyValue
-	spends       jetstream.KeyValue
-	ledger       jetstream.KeyValue
-	status       jetstream.KeyValue
-	config       jetstream.KeyValue
-	budgets      jetstream.KeyValue
-	meets        jetstream.KeyValue
-	follows      jetstream.KeyValue
-	chatReads    jetstream.KeyValue
-	secrets      jetstream.KeyValue
-	fires        jetstream.KeyValue
-	rebases      jetstream.KeyValue
-	runs         jetstream.KeyValue
-	integrations jetstream.KeyValue
-	atlasSources jetstream.KeyValue
-	atlasCode    jetstream.KeyValue
-	atlasRefresh jetstream.KeyValue
-	mailboxes    jetstream.KeyValue
-	objects      jetstream.KeyValue
-	custody      jetstream.KeyValue
-	uploads      jetstream.KeyValue
-	nodeStatus   jetstream.KeyValue
-	deliveries   jetstream.KeyValue
+	rate           jetstream.KeyValue
+	windows        jetstream.KeyValue
+	claims         jetstream.KeyValue
+	spends         jetstream.KeyValue
+	ledger         jetstream.KeyValue
+	status         jetstream.KeyValue
+	config         jetstream.KeyValue
+	budgets        jetstream.KeyValue
+	meets          jetstream.KeyValue
+	follows        jetstream.KeyValue
+	chatReads      jetstream.KeyValue
+	secrets        jetstream.KeyValue
+	fires          jetstream.KeyValue
+	rebases        jetstream.KeyValue
+	runs           jetstream.KeyValue
+	harnessPending jetstream.KeyValue
+	integrations   jetstream.KeyValue
+	atlasSources   jetstream.KeyValue
+	atlasCode      jetstream.KeyValue
+	atlasRefresh   jetstream.KeyValue
+	mailboxes      jetstream.KeyValue
+	objects        jetstream.KeyValue
+	custody        jetstream.KeyValue
+	uploads        jetstream.KeyValue
+	nodeStatus     jetstream.KeyValue
+	deliveries     jetstream.KeyValue
 
 	// positions is the register the ageless key classes share (log
 	// positions, trim holds, backup points, published floors, capacity
@@ -671,6 +677,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			cfg.RebaseRetention, claimHolding},
 		{&store.runs, runsSuffix,
 			"Crewlet detached sandbox runs; NO TTL — a parked run's box outlives any clock", 0, runsHolding},
+		{&store.harnessPending, harnessPendingSuffix,
+			"Crewlet harness memory no node has applied yet; NO TTL — it waits until one can", 0, harnessPendingHolding},
 		{&store.secrets, secretsSuffix,
 			"Crewlet sealed credentials; NO TTL: an expiring secret is an outage on a timer", 0, secretsHolding},
 		{&store.integrations, integrationsSuffix,
@@ -787,7 +795,7 @@ func (f *FleetStore) Allow(ctx context.Context, bucket string, limit int, window
 	if limit <= 0 || window <= 0 {
 		return false, nil
 	}
-	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-SIX buckets"):
+	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-SEVEN buckets"):
 	// one reaped before it closed restarts its count mid-window, so a longer
 	// window is refused loudly.
 	kv, lines := f.rate, &f.rates
@@ -2556,8 +2564,8 @@ func (f *FleetStore) RecordIntegrationPass(ctx context.Context, kind string, sta
 	}
 	key := coord.IntegrationFindingsKey(kind)
 	if b, ok := f.integrations.(settledBucket); ok {
-		if err := errors.Join(b.carriedBack(key, findings),
-			b.carriedBack(coord.IntegrationStatusKey(kind), status)); err != nil {
+		if err := errors.Join(b.carriedBack(key, len(findings)),
+			b.carriedBack(coord.IntegrationStatusKey(kind), len(status))); err != nil {
 			return err
 		}
 	}

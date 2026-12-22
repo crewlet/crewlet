@@ -761,7 +761,7 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 		found = append(found, kv.(settledBucket).holding)
 	}
 	for _, want := range []holding{runsHolding, configHolding, positionsHolding, uploadsHolding,
-		chatReadsHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
+		chatReadsHolding, harnessPendingHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
 		nodeStatusHolding, counterHolding, claimHolding, ledgerHolding, applyStatusHolding, chatterHolding,
 		objectsHolding, leaseHolding, epochsHolding} {
 		if !slices.ContainsFunc(found, want.same) {
@@ -902,6 +902,29 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	}
 	if len(c.writes) != 1 {
 		t.Errorf("the chat reads reached the client %d times, want once", len(c.writes))
+	}
+
+	// AND IN THE HARNESS PENDING BUCKET: a capture's head counts beside its
+	// body, so a body at the bound under any head is refused.
+	w := &deadlined{}
+	waiting, ok := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: w, bucket: "harness_pending"}, AcrossLink,
+		false, harnessPendingHolding).(headedWriter)
+	if !ok {
+		t.Fatal("a settled bucket states no header")
+	}
+	capture, head := coord.HarnessPendingKey(coord.HarnessPendingID{Handle: "ada", Harness: "codex",
+		TakenAt: time.UnixMilli(1), OpID: "op"}), headStated(`{"v":1}`)
+	body := make([]byte, coord.MaxHarnessPendingBytes)
+	_, err = waiting.update(t.Context(), capture, body, 1, head)
+	if !errors.Is(err, coord.ErrValueTooLarge) || !strings.Contains(err.Error(), "5242880") {
+		t.Errorf("a capture of %d bytes under a head of %d = %v, want coord.ErrValueTooLarge naming its bound, 5242880",
+			len(body), len(head), err)
+	}
+	if len(w.writes) != 0 {
+		t.Fatalf("the refused capture reached the client %d times, want never", len(w.writes))
+	}
+	if _, err := waiting.update(t.Context(), capture, body[len(head):], 1, head); err != nil {
+		t.Errorf("a capture at its bound = %v, want it written", err)
 	}
 
 	// AND IN THE SECRETS BUCKET, every key a credential's record: one past

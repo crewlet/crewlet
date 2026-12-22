@@ -317,6 +317,17 @@ var (
 		{keys: coord.DocumentFilter(coord.ChatReadClass), class: chatReadValue},
 	}, rest: smallValue}
 
+	// harnessPendingValue is a waiting capture of a seat's harness memory
+	// (ADR-0175, "The harness pending bucket declares its class"), head and
+	// body: a drain a launch waits on reads it whole.
+	harnessPendingValue = class{bound: coord.MaxHarnessPendingBytes, reply: replyDeciding}
+
+	// harnessPendingHolding is the harness pending bucket's: the captures. No
+	// key the store writes falls to the rest.
+	harnessPendingHolding = holding{classes: []keyClass{
+		{keys: coord.DocumentFilter(coord.HarnessPendingClass), class: harnessPendingValue},
+	}, rest: smallValue}
+
 	// secretValue is a credential's record (ADR-0175, "The secrets bucket
 	// declares its class"), whose reads decide the writes of a put, a
 	// create, a rekey and a grant's renewal.
@@ -516,43 +527,56 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, cluster
 		ask: jsprovision.Clustered(clustered).AskTerm()}
 }
 
-// budget is the budget of a write of key and value (none for a removal). A KV
-// write takes no publish options, so the client re-sends one nobody heard up to
-// [jsapi.WriteSends] times in the ONE context it is handed, each crossing the
-// link whole; every call waits the same whole bound ([jsapi.Sends.Whole]), the
-// request term plus a crossing per send, so a resend after an in-flight answer
-// gets nothing more. On an external broker the client checks no caller's
-// deadline behind the connection's lock or in the socket, so a write waits
-// behind each large one ahead on its connection (internal/queue/jetstream's
-// externalWriteDeadline each); a hold rides its own (ADR-0174).
-// No create is budgeted: [createKey], via the settled Update, is the one create;
-// the client's Create conditions on a marker the sweep may remove and asks a
-// replica (TestNothingCreatesThroughTheBucketHandleOrSweepsThroughTheClient).
-func (b settledBucket) budget(key string, value []byte) *jsapi.Sends {
-	return jsapi.Budget(b.js, sendCrossing(len(key), len(value), b.pace))
+// budget is the budget of a write of key and size bytes, a header's counted
+// ([stated]). A KV write takes no publish options, so the client re-sends one
+// nobody heard up to [jsapi.WriteSends] times in the ONE context it is handed,
+// each crossing the link whole; every call waits the whole bound
+// ([jsapi.Sends.Whole]), the request term and a crossing per send, so a resend
+// after an in-flight answer gets nothing more. On an external broker the client
+// checks no caller's deadline behind the connection's lock or in the socket, so
+// a write waits behind each large one ahead on its connection
+// (internal/queue/jetstream's externalWriteDeadline each); a hold rides its own
+// (ADR-0174). [createKey], via the settled Update, is the one create; the
+// client's conditions on a marker the sweep may remove and asks a replica
+// (TestNothingCreatesThroughTheBucketHandleOrSweepsThroughTheClient).
+func (b settledBucket) budget(key string, size int) *jsapi.Sends {
+	return jsapi.Budget(b.js, sendCrossing(len(key), size, b.pace))
 }
 
-// carriedBack refuses a value past the bound of key's class
+// carriedBack refuses a write of size bytes past the bound of key's class
 // ([holding.of]) as [coord.ErrValueTooLarge]: a definite answer, never an
 // outage, on every node alike since a value a member wrote is one a leaf
 // reads, in the time its class gives. Only a refusal names the bucket, which
 // a value that fits never asks the handle for.
-func (b settledBucket) carriedBack(key string, value []byte) error {
+func (b settledBucket) carriedBack(key string, size int) error {
 	bound := b.holding.of(key).bound
-	if len(value) <= bound {
+	if size <= bound {
 		return nil
 	}
-	return coord.HoldValue(b.Bucket()+"/"+key, len(value), bound)
+	return coord.HoldValue(b.Bucket()+"/"+key, size, bound)
+}
+
+// stated is what a write states in its message's headers beside its value, so
+// the two land at one revision or not at all: a run's standing
+// ([standingStated]) or a waiting capture's head ([headStated]).
+type stated interface {
+	// header is the headers to send, the message's own to change.
+	header() nats.Header
+	// counted is how many bytes of them the key's class holds beside the
+	// value: none of a header whose widest [kvHeaderBytes] counts on every
+	// write, the whole of any other, so no message outgrows what a leaf's
+	// read carries back.
+	counted() int
 }
 
 // Put writes a value whatever the key holds, held to what its leader's read
 // carries back ([settledBucket.carriedBack]), waiting as long as its bytes
 // take to cross ([settledBucket.budget]).
 func (b settledBucket) Put(ctx context.Context, key string, value []byte) (uint64, error) {
-	if err := b.carriedBack(key, value); err != nil {
+	if err := b.carriedBack(key, len(value)); err != nil {
 		return 0, err
 	}
-	send, done := b.budget(key, value).Whole(ctx)
+	send, done := b.budget(key, len(value)).Whole(ctx)
 	defer done()
 	return b.KeyValue.Put(send, key, value)
 }
@@ -565,23 +589,26 @@ func (b settledBucket) PutString(ctx context.Context, key string, value string) 
 
 // Update writes a value only while the key is still at revision, SETTLED, held
 // to what its leader's read carries back ([settledBucket.carriedBack]):
-// [settledBucket.update] stating no standing.
+// [settledBucket.update] stating nothing beside it.
 func (b settledBucket) Update(ctx context.Context, key string, value []byte, revision uint64) (uint64, error) {
 	return b.update(ctx, key, value, revision, nil)
 }
 
 // update is every conditional write of a value: ONE publish of the value and
-// the standing it states (nil: none) together, conditioned on revision, as the
-// client's own Update publishes (nats.go jetstream/kv.go updateRevision), so
-// the standing lands at the value's revision or not at all. A STANDING, never
-// any header: [kvHeaderBytes] counts its widest, so no message outgrows what a
-// leaf's read carries back. The client's Update takes no header, and a second
-// path beside it would part the two rules. Its refusal is mapped as the
-// client maps it (kv.go mapRevisionMismatch).
+// what it states beside it (nil: nothing) together, conditioned on revision, as
+// the client's own Update publishes (nats.go jetstream/kv.go updateRevision).
+// Only a [stated] header, whose bytes are counted, never any. The client's
+// Update takes no header, and a second path beside it would part the two
+// rules. Its refusal is mapped as the client maps it (kv.go
+// mapRevisionMismatch).
 func (b settledBucket) update(ctx context.Context, key string, value []byte, revision uint64,
-	standing *coord.RunStanding) (uint64, error) {
+	beside stated) (uint64, error) {
 
-	if err := b.carriedBack(key, value); err != nil {
+	size := len(value)
+	if beside != nil {
+		size += beside.counted()
+	}
+	if err := b.carriedBack(key, size); err != nil {
 		return 0, err
 	}
 	if !validKey(key) {
@@ -592,11 +619,13 @@ func (b settledBucket) update(ctx context.Context, key string, value []byte, rev
 		return 0, err
 	}
 	var rev uint64
-	err = b.settle(ctx, "update", key, value, func(ctx context.Context) error {
+	err = b.settle(ctx, "update", key, size, func(ctx context.Context) error {
 		// A HEADER OF ITS OWN each attempt: the publish stamps its
 		// expectation into the header it is handed.
 		sent := nats.Header{}
-		maps.Copy(sent, standingHeader(standing))
+		if beside != nil {
+			sent = beside.header()
+		}
 		ack, sendErr := b.js.PublishMsg(ctx, &nats.Msg{Subject: subject, Header: sent, Data: value},
 			jetstream.WithExpectLastSequencePerSubject(revision))
 		if sendErr != nil {
@@ -622,7 +651,7 @@ func revisionMismatch(err error) error {
 
 // Delete leaves a delete marker; one conditioned on a revision is SETTLED.
 func (b settledBucket) Delete(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
-	return b.settle(ctx, "delete", key, nil, func(ctx context.Context) error {
+	return b.settle(ctx, "delete", key, 0, func(ctx context.Context) error {
 		return b.KeyValue.Delete(ctx, key, opts...)
 	})
 }
@@ -630,20 +659,20 @@ func (b settledBucket) Delete(ctx context.Context, key string, opts ...jetstream
 // Purge leaves a purge marker and drops the key's history; one conditioned on
 // a revision is SETTLED.
 func (b settledBucket) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
-	return b.settle(ctx, "purge", key, nil, func(ctx context.Context) error {
+	return b.settle(ctx, "purge", key, 0, func(ctx context.Context) error {
 		return b.KeyValue.Purge(ctx, key, opts...)
 	})
 }
 
-// settle runs one write of key and value (none for a removal) until the
+// settle runs one write of key and size bytes (none for a removal) until the
 // stream leader DECIDES it, every attempt within the one whole bound
 // [settledBucket.budget] fixed at the start. A write naming no revision is
 // never answered in flight, so it runs once. op and key name an undecided
 // write in its error.
-func (b settledBucket) settle(ctx context.Context, op, key string, value []byte,
+func (b settledBucket) settle(ctx context.Context, op, key string, size int,
 	write func(context.Context) error) error {
 
-	sends := b.budget(key, value)
+	sends := b.budget(key, size)
 	err := jsinflight.Decide(ctx, sends, func(ctx context.Context) error {
 		send, done := sends.Whole(ctx)
 		defer done()

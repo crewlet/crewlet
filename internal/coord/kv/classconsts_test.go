@@ -44,7 +44,8 @@ func TestEveryKeyClassThePackageWritesWithIsDeclaredForItsBucket(t *testing.T) {
 // trace one back to, by file and enclosing function, with why it is no key
 // of a bucket there.
 var gateUnread = map[string]string{
-	"casline.go report": "the test seam's observer, set only by tests, which counts a batch by its key",
+	"casline.go report":  "the test seam's observer, set only by tests, which counts a batch by its key",
+	"markers.go through": "the subject a purge names, of the bucket its purger was opened on, which stores nothing",
 }
 
 // classGate is one reading of this package's source against its holdings.
