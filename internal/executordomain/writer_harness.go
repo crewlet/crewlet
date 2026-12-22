@@ -31,12 +31,13 @@ import (
 // seat's concurrent runs applies its own diff onto what the other kept.
 
 // HarnessObjects is what a write of a seat's harness files keeps a file's
-// content in where its record has no room for it inline, and reads a kept one
-// back from: the engine's [SessionStore], held by the writer
+// content in where its record has no room for it inline, reads a kept one back
+// from, and asks whether it holds an object: the engine's [SessionStore], held by the writer
 // ([WriterDeps.Objects]) so a write crosses the estate router as plain data.
 type HarnessObjects interface {
 	PutHarnessFile(ctx context.Context, handle, harness, path, content string) (executorkeep.SealedObject, error)
 	OpenHarnessFile(ctx context.Context, f HarnessFile) (string, error)
+	HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error)
 }
 
 // HarnessTurn is one turn's capture of a seat's harness files: what the turn
@@ -129,11 +130,15 @@ const opLandedStatement = `SELECT 1 FROM executor_ops WHERE op_id = ?`
 // ([HarnessResult.LeftOut]). An apply that keeps nothing is recorded all the
 // same: its operation must be held, or the same apply asked again would write
 // over what a person deleted since. One already landed answers what it left
-// out then. Refused [ErrInvalid] for a file of no known kind or format,
-// [ErrUploadStale] where its record would name an object too old to name, and
-// [ErrSeatRemoved] for a late one of a seat removed since.
+// out then. Refused [ErrUnknownFormat] for a format or kind of a newer build,
+// [ErrObjectNotHeld] where its record would name a database this node's object
+// store does not hold, [ErrUploadStale] where it would name an object too old to
+// name, and [ErrSeatRemoved] for a late one of a seat removed since.
 func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (HarnessResult, error) {
-
+	// FIRST: a newer build's file may break any check below that this build makes.
+	if err := w.checkKnown(t); err != nil {
+		return HarnessResult{}, err
+	}
 	if err := t.Provenance.Validate(); err != nil {
 		return HarnessResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -147,14 +152,6 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	for _, f := range t.Files {
 		if err := checkChange(f); err != nil {
 			return HarnessResult{}, err
-		}
-		if !f.Kind.Valid() {
-			return HarnessResult{}, invalid("file %q is of kind %q, not one of %s", f.Path, f.Kind,
-				words.Or(executorkeep.FileKinds))
-		}
-		if _, ok := w.formats[f.Format]; !ok {
-			return HarnessResult{}, invalid("file %q names format %q, which this build does not keep", f.Path,
-				f.Format)
 		}
 	}
 	turn := t.Provenance
@@ -262,6 +259,31 @@ func (w *Writer) takeLeftOut(ctx context.Context, handle, harness, opID string) 
 			"%s's %s files: %w", opID, handle, harness, err)
 	}
 	return left, kept, nil
+}
+
+// checkKnown refuses [ErrUnknownFormat] a capture naming a file's kind or
+// format, or an author's kind, this build does not know. One of no file is not
+// judged: nothing of it is lost by a refusal for good, so nothing waits for it.
+func (w *Writer) checkKnown(t HarnessTurn) error {
+	for _, f := range t.Files {
+		if !f.Kind.Valid() {
+			return fmt.Errorf("%w: file %q is of kind %q, not one of %s", ErrUnknownFormat, f.Path, f.Kind,
+				words.Or(executorkeep.FileKinds))
+		}
+		if _, ok := w.formats[f.Format]; !ok {
+			return fmt.Errorf("%w: file %q is of format %q", ErrUnknownFormat, f.Path, f.Format)
+		}
+	}
+	if len(t.Files) == 0 {
+		return nil
+	}
+	for _, a := range t.Provenance.Authors {
+		if a.Kind != "" && !a.Kind.Valid() {
+			return fmt.Errorf("%w: the turn's author is of kind %q, not one of %s", ErrUnknownFormat, a.Kind,
+				words.Or(iam.ActorKinds))
+		}
+	}
+	return nil
 }
 
 // checkBeside refuses files beside a capture's changes that no capture names:
@@ -402,6 +424,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	if turn != nil {
 		turnID = turn.Turn
 	}
+	held := map[objstore.Key]bool{}
 	for range harnessRounds {
 		snap, err := w.harnessSnapshot(ctx, handle, harness, turnID)
 		if err != nil {
@@ -427,6 +450,10 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if op != OpHarnessApply && len(record.Put)+len(record.Remove) == 0 {
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil
+		}
+		// BEFORE THE DECISION, which holds the write authority and asks no store.
+		if err = storesHeld(ctx, objects, record, write.sealed, held); err != nil {
+			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
 		// THE APPLY'S OWN TEST, here: a record it would refuse lands as a
 		// no-op every node agrees on, so a plan that fails it is this
@@ -490,6 +517,33 @@ func jobSince(removedAt time.Time, opID, unless string) bool {
 		started = final
 	}
 	return ok && started.After(removedAt)
+}
+
+// storesHeld refuses [ErrObjectNotHeld] a record naming a store's object its
+// capture sealed that objects does not hold: a capture may have waited while the
+// fleet moved to another object store, and the row it replaces names one that
+// opens. A store alone: a text file's object is read back for its merge, or was
+// put by this write. held is what an earlier round's plan was told.
+func storesHeld(ctx context.Context, objects HarnessObjects, record HarnessFiles,
+	sealed map[string]executorkeep.SealedObject, held map[objstore.Key]bool) error {
+	for _, put := range record.Put {
+		from, brought := sealed[uploadKey(put.Path, put.Digest)]
+		key := from.Object.Key
+		if !put.Binary || !brought || put.Object != key.String() || held[key] {
+			continue
+		}
+		holds, err := objects.HoldsHarnessObject(ctx, key)
+		switch {
+		case err != nil:
+			return fmt.Errorf("executordomain: ask whether the object store holds %s's %s file %q: %w",
+				record.Handle, record.Harness, put.Path, err)
+		case !holds:
+			return fmt.Errorf("%w: %s's %s file %q, object %s", ErrObjectNotHeld, record.Handle, record.Harness,
+				put.Path, key)
+		}
+		held[key] = true
+	}
+	return nil
 }
 
 // freshUploads refuses [ErrUploadStale] a record naming an object this write
@@ -563,7 +617,8 @@ func (w *Writer) planHarness(ctx context.Context, c Call, from harnessPlanner, e
 	}
 }
 
-// landedUnplanned is a write whose plan failed with planErr: that error, unless
+// landedUnplanned is a write whose plan failed with planErr, or named an object
+// its store does not hold ([storesHeld]): that error, unless
 // it is an apply whose earlier copy had landed, answered as one that collapsed,
 // since a caller told of the failure would name files the set keeps. The
 // publisher reads the ledger before it asks for a decision
