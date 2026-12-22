@@ -158,7 +158,7 @@ func TestARefusedBoardNamesWhatToChangeAndStoresNothing(t *testing.T) {
 func TestOnlyASeatedPersonSavesAHomeBoard(t *testing.T) {
 	t.Parallel()
 	agent := iam.Principal{Kind: iam.KindSeat, Seat: "agent-cto", Login: "agent-cto", Stage: iam.StageActive}
-	token := machine("ci", iam.AllGrants...)
+	token := machinePrincipal("ci", iam.AllGrants...)
 	for _, table := range []bool{true, false} {
 		fleet := coordmem.NewFleet()
 		var authorize builtin.Authorizer
