@@ -17,7 +17,25 @@ import { installConsoleGate, verdict } from "./console.ts";
 // the one-second default is a wall-clock budget on rendering work, and the
 // cases that had already outgrown it each carried an override of their own.
 // `bounds.ts` says what the figure is anchored to.
-configure({ asyncUtilTimeout: WAIT_BOUND_MS });
+//
+// AND NONE STARTS INSIDE AN OPEN `act`. Testing Library turns the act
+// environment off for the length of a wait, so while the act around it is
+// still open any state change makes React say the environment is "not
+// configured to support act(...)": a red case only when one happens to land
+// there. Nothing but an open act sets the flag in this suite (`testing.tsx`),
+// so a wait that finds it set is refused every time instead.
+configure(({ asyncWrapper }) => ({
+  asyncUtilTimeout: WAIT_BOUND_MS,
+  asyncWrapper: (wait) => {
+    const { IS_REACT_ACT_ENVIRONMENT: open } = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    if (!open) return asyncWrapper(wait);
+    return Promise.reject(
+      new Error(
+        "a findBy or waitFor was started inside act(): wait for the element first, then act on it",
+      ),
+    );
+  },
+}));
 
 // THE CONSOLE IS PART OF EVERY CASE'S RESULT: whatever a case writes to
 // `console.error` or `console.warn` fails it unless it declared it — see
