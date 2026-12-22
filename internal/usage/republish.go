@@ -12,22 +12,17 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 )
 
-// EVERY DAY AGAIN, after a reanchor of the usage log on any data node. A
-// RESTORED log is followed from its END, so the node that re-anchored never
-// applies what was published after the restore and before its reanchor. A day
-// published in that tail and not moved since would stay at its pre-restore
-// value there for the 181 days the history holds it, since a publisher sends a
-// day only when it moves. So every data node publishes every day its event log
-// still holds again (the floor in publish.go is the only limit) once any node's
-// generation rises past those it last answered.
-// The positions register shows the rise (internal/engine's heartbeat hands it
-// in as [PublisherDeps.Generations]); the applier a reanchor relaunches wakes
-// the publisher on its first drain ([Publisher.Nudge]). A day past the floor
-// keeps its pre-restore value on the re-anchoring node.
+// EVERY DAY AGAIN, after a reanchor of the usage log on any data node, or after a
+// snapshot replaced this node's rows ([Publisher.RowsReplaced]).
 //
-// AND AFTER A SNAPSHOT REPLACED THIS NODE'S ROWS ([Publisher.RowsReplaced]): a day
-// it published into a tail the log lost was in those rows and is in no log, so the
-// donor's can lack it, and no generation need rise to say so.
+// A RESTORED log is followed from its END, so the re-anchoring node never applies
+// what was published after the restore, and the donor of a snapshot can lack what
+// this node published into the tail the log lost. A publisher sends a day only when
+// it moves, so such a day would stay wrong for the 181 days the history holds it.
+// So each data node publishes every day its event log still holds again (the floor
+// in publish.go is the only limit). internal/engine's heartbeat hands in the rise
+// ([PublisherDeps.Generations]), and the applier a reanchor relaunches wakes the
+// publisher ([Publisher.Nudge]).
 
 // Generations is the usage log's generation on each data node, keyed by node
 // id, as the positions register states it. A RISE IS A REANCHOR, a mere change
