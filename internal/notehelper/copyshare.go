@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -76,9 +77,10 @@ const nestedLockWait = 5 * time.Second
 // copyShare is how a run shares its skills directory with other runs, nil for
 // a directory of the run's own: Held, the path its records begin with in the
 // work directory; Box, the box's id; Lock, the shell that takes the lock of
-// the path "$1", drops the entries of the dead but "$2", prints the lock's
-// token and holds it until its input ends; Gone, the shell that takes the copy
-// "$2" out of the directory "$1" under the lock held by the token "$3".
+// the path "$1", which has held "$4" for "$3" seconds already where that is not
+// "", drops the entries of the dead but "$2", prints the lock's token and holds it
+// until its input ends; Gone, the shell that takes the copy "$2" out of the
+// directory "$1" under the lock held by the token "$3".
 type copyShare struct {
 	Held string `json:"held"`
 	Box  string `json:"box"`
@@ -165,7 +167,7 @@ func holdCopies(ctx context.Context, state string, spec checkoutSpec, wait time.
 		}
 		h.entry = hex.EncodeToString(raw)
 	}
-	if err = h.take(ctx, wait); err != nil {
+	if err = h.take(ctx, state, wait); err != nil {
 		return nil, err
 	}
 	if err = h.record(state); err != nil {
@@ -175,16 +177,81 @@ func holdCopies(ctx context.Context, state string, spec checkoutSpec, wait time.
 	return h, nil
 }
 
-// take takes the lock ([takeSharedLock]), the entries of the dead dropped.
-func (h *heldCopies) take(ctx context.Context, wait time.Duration) (err error) {
-	h.lock, err = takeSharedLock(ctx, h.share.Lock, wait, h.at, h.entry)
+// take takes the lock ([takeSharedLock]), the entries of the dead dropped, going
+// on with what the run's earlier firings waited ([lockWait]).
+func (h *heldCopies) take(ctx context.Context, state string, wait time.Duration) (err error) {
+	waits := readLockWait(state)
+	h.lock, err = takeSharedLock(ctx, h.share.Lock, wait, h.at, h.entry, waits.stood(), waits.Lock)
 	if errors.Is(err, errLockKept) {
+		if waits.goOn(state, h.at+".lock") {
+			err = errLockAwaited
+		}
 		return fmt.Errorf("%w of the skills in %s for %s", err, h.dir, wait)
 	}
+	_ = os.Remove(filepath.Join(state, lockWaitFile))
 	if err != nil {
 		return fmt.Errorf("the lock of the skills in %s was not taken: %w", h.dir, err)
 	}
 	return nil
+}
+
+// A lockWait is what a run's firings have waited for its skills directory's lock
+// between them, under its state: since First, and the lock's content, Lock, that
+// has stood since Since. A firing waits [nestedLockWait], less than a lock stands
+// before one left by a killed run is broken, so without it none would ever break
+// one: each hands the shell how long the lock has stood ([copyShare]).
+type lockWait struct {
+	First time.Time `json:"first"`
+	Lock  string    `json:"lock"`
+	Since time.Time `json:"since"`
+}
+
+const lockWaitFile = "lockwait"
+
+// lockGiveUp is how long a run's firings wait for the lock between them before
+// their checkouts go without skills: as long as a launch's one wait
+// (internal/sandbox/executor's heldLockGiveUp), twice what breaks a dead run's.
+const lockGiveUp = 60 * time.Second
+
+// errLockAwaited is [errLockKept] where a later firing may still have the lock.
+var errLockAwaited = fmt.Errorf("%w", errLockKept)
+
+func readLockWait(state string) (w lockWait) {
+	raw, err := readBounded(filepath.Join(state, lockWaitFile), maxConfig)
+	if err != nil || json.Unmarshal(raw, &w) != nil {
+		return lockWait{}
+	}
+	return w
+}
+
+// stood is how many whole seconds the lock's content stood when last seen until
+// now, "" where no firing waited.
+func (w lockWait) stood() string {
+	if w.Since.IsZero() {
+		return ""
+	}
+	return strconv.Itoa(int(max(time.Since(w.Since), 0) / time.Second))
+}
+
+// goOn records one more wait for the lock at lock, and is whether a later firing
+// is to go on with it: not past [lockGiveUp], which ends the wait, nor where it
+// cannot be recorded.
+func (w lockWait) goOn(state, lock string) bool {
+	at := filepath.Join(state, lockWaitFile)
+	raw, _ := os.ReadFile(lock) //nolint:gosec // gone or unread since: "", which no lock holds
+	now := time.Now().UTC()
+	if w.First.IsZero() {
+		w.First = now
+	}
+	if now.Sub(w.First) >= lockGiveUp {
+		_ = os.Remove(at)
+		return false
+	}
+	if held := strings.TrimRight(string(raw), "\n"); w.Since.IsZero() || held != w.Lock {
+		w.Lock, w.Since = held, now
+	}
+	kept, err := json.Marshal(w)
+	return err == nil && os.WriteFile(at, kept, 0o600) == nil
 }
 
 // record reads the copies the run's entry names and, where it has no entry,

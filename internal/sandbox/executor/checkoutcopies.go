@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -31,11 +32,19 @@ var copyRecords = []string{heldTarget, heldToken, copyRetake}
 // copyLockShell is the shell the helper runs to hold the lock of the shared
 // directory's records ("$1") while it works: the entries of the dead but the
 // run's own ("$2") dropped, the lock's token printed, and the lock let go of
-// as its input ends, the helper's own end included.
+// as its input ends, the helper's own end included. "$3", where not "", is how
+// many seconds the lock has held "$4" as the run's earlier firings waited for it,
+// so one a killed run left is broken as soon as it stood long enough for them all.
 func copyLockShell() string {
-	return `k=$1 o=$2; ` + heldLock("the skills of the run's repositories were not copied") + `; ` + heldReap() +
-		`; ` + heldWhileRead
+	said := func(what string) string {
+		return `{ echo "crewlet: the skills of the run's repositories were not copied: ` + what + `" >&2; exit 1; }`
+	}
+	return `k=$1 o=$2; ` + heldLockFrom(fmt.Sprintf(`hlc=0 hlb=0 hls=; [ -z "${3-}" ] || hlb=$(($3*%d)) hls=:$4`, heldLockPolls),
+		said("$k.lockn.$hln could not be written"), said("$k.lock stayed taken")) + `; ` + heldReap() + `; ` + heldWhileRead
 }
+
+// heldLockPolls is how many [heldLockPoll]s a second is.
+const heldLockPolls = 10
 
 // heldWhileRead ends a shell the note helper holds a lock by ([heldLock]): it
 // prints the lock's token and keeps the lock until its input ends.

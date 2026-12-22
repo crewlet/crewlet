@@ -727,7 +727,9 @@ func readNested(path string) (nestedConfig, error) {
 // ([copyRoom]), planned before it is claimed ([planCheckoutSkills]); one that
 // does not fit waits for a later firing's fresh room, except that a fresh room
 // takes a checkout whose skills alone pass it with those that fit, and one with
-// no skills is claimed whatever is left, in its order. The claims
+// no skills is claimed whatever is left, in its order. One whose skills go to a
+// directory other runs share waits whole, unsaid, for a firing that has that
+// directory's lock too ([lockWait]). The claims
 // are recorded in state before anything is handed: each one's instructions
 // within the harness's limit, as a session started in it reads them, all of
 // theirs within firing ([fitFiring]), and its skills copied as
@@ -769,6 +771,26 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		was[name] = true
 	}
 	room, spent := newCopyRoom(), false
+	staging, stagingErr, asked := newCopyStaging(state, spec), error(nil), false
+	defer func() {
+		if spec.copies != nil {
+			said.sayAll(spec.copies.release())
+		}
+	}()
+	// lockable takes the shared directory's lock, once a firing, and is whether a
+	// checkout with skills may be claimed: where it was not had for a reason a
+	// later firing meets too, the skills are left out, said.
+	lockable := func() bool {
+		if spec.Share != nil && !asked {
+			asked = true
+			if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
+				if err := spec.copies.takeBack(state, staging, said); err != nil {
+					said.say("the copies the run made before could not be looked over: %v", err)
+				}
+			}
+		}
+		return !errors.Is(stagingErr, errLockAwaited)
+	}
 	var claimed []string
 	plans := map[string][]plannedSkill{}
 	parts := map[string][]instructionPart{}
@@ -817,7 +839,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		// before it is handed.
 		planSaid := &skips{stderr: io.Discard}
 		planned, past := planCheckoutSkills(filepath.Join(work, name), tags.peek(name), spec.handedTo(name), planSaid)
-		if (past || !room.fits(planned)) && room.used || !answers(name) {
+		if (past || !room.fits(planned)) && room.used || len(planned) > 0 && !lockable() || !answers(name) {
 			continue
 		}
 		said.sayAll(planSaid.lines)
@@ -846,16 +868,6 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return nil, err
 	}
 	handed := make([]handedCheckout, 0, len(claimed))
-	staging, stagingErr := newCopyStaging(state, spec), error(nil)
-	copies := slices.ContainsFunc(claimed, func(name string) bool { return len(plans[name]) > 0 })
-	if spec.Share != nil && copies {
-		if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
-			defer func() { said.sayAll(spec.copies.release()) }()
-			if err = spec.copies.takeBack(state, staging, said); err != nil {
-				said.say("the copies the run made before could not be looked over: %v", err)
-			}
-		}
-	}
 	var records []copyRecord
 	for _, name := range claimed {
 		root := filepath.Join(work, name)

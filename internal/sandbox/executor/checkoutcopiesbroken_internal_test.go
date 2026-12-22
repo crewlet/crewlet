@@ -2,6 +2,7 @@ package executor
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -75,6 +76,46 @@ func TestARemovalWhoseLockWasBrokenTakesNothingMore(t *testing.T) {
 			}
 			if got := copyNames(t, copied); strings.Join(got, " ") != strings.Join(stays, " ") {
 				t.Errorf("the copy holds %q, want %q", got, stays)
+			}
+		})
+	}
+}
+
+// A LOCK A KILLED RUN LEFT IS BROKEN BY FIRINGS THAT EACH WAIT LESS THAN IT STANDS:
+// the helper says how long the run saw it stand and with what holder, and the
+// shell goes on from there, so it is taken once the firings together waited as
+// long as one hold does; a holder come since is waited for from the start.
+//
+// Mutations, each red: count each wait from the start; count a new holder's from
+// the old one's; take a second for a poll.
+func TestALockIsBrokenByWhatARunsFiringsWaitedTogether(t *testing.T) {
+	t.Parallel()
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	for name, c := range map[string]struct {
+		stood, holder string
+		polls         int
+	}{
+		"the first firing":              {"", "", heldLockBreak},
+		"one that saw it stand 29 s":    {"29", "dead", heldLockPolls},
+		"one that saw it stand 30 s":    {"30", "dead", 0},
+		"one that saw another holder's": {"30", "gone", heldLockBreak},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tools, at := t.TempDir(), t.TempDir()+"/skills"+heldShared
+			putAt(t, tools+"/sleep", "#!/bin/sh\necho >> "+shellword.Quote(tools+"/polls")+"\n")
+			if err := os.Chmod(tools+"/sleep", 0o700); err != nil { //nolint:gosec // a program the case runs
+				t.Fatal(err)
+			}
+			putAt(t, at+".lock", "dead")
+			cmd := exec.CommandContext(t.Context(), sh, "-c", copyLockShell(), "crewlet-lock", at, "own", c.stood, c.holder)
+			cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"))
+			out, err := cmd.Output()
+			if token := strings.TrimSpace(string(out)); err != nil || len(token) != 16 {
+				t.Fatalf("the lock's shell answered %q (%v), want its token", out, err)
+			}
+			if polls := strings.Count(readAt(tools+"/polls"), "\n"); polls != c.polls {
+				t.Errorf("the lock was taken after %d polls, want %d", polls, c.polls)
 			}
 		})
 	}
