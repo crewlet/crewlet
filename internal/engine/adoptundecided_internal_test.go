@@ -334,6 +334,65 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	waitForSpendOf(t, eb, day)
 }
 
+// AN EVICTION OLDER THAN THE REANCHOR GIVES THE ROWS UP TOO, while it is in force: a node
+// nobody will wait for is evicted first, and the log re-anchored after. Taken back before
+// the reanchor, it gave nothing up: the node counted again, and nobody decided over what
+// it holds past that.
+//
+// Mutations: ask only for a standing newer than the reanchor's record; ask for any at all.
+func TestAnEvictionBeforeTheReanchorGivesTheRowsUpWhileItStands(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	from := running.runner.Committed().Generation
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	// Each reanchor leaves the same generation: one whose node was evicted is abandoned.
+	reanchor := func(gen uint32) {
+		t.Helper()
+		record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
+			Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-x", At: time.Now().UTC(),
+			Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt,
+				KeyedTo: stats.CreatedAt, Generation: from, Position: 15},
+		})
+		if err != nil {
+			t.Fatalf("encode generation %d's record: %v", gen, err)
+		}
+		zero := uint64(0)
+		if _, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+record.Subject.String(),
+			record.OpID, &zero, running.signer.Seal(record.Payload)); err != nil {
+			t.Fatalf("append generation %d's record: %v", gen, err)
+		}
+	}
+	keeps := func(gen uint32) bool {
+		t.Helper()
+		kept, err := s.unweighed(t.Context(), running.domain, running.log,
+			statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 20}, gen)
+		if err != nil {
+			t.Fatalf("read what the reanchor to generation %d knew of: %v", gen, err)
+		}
+		return kept != nil
+	}
+
+	reanchor(from + 1)
+	if !keeps(from + 1) {
+		t.Fatal("the premise: with no eviction, rows past the reanchor's 15 are not kept")
+	}
+	appendEviction(t, running, "op-evict", s.nodeID)
+	reanchor(from + 2)
+	if keeps(from + 2) {
+		t.Error("evicted before the reanchor, the node still keeps its rows")
+	}
+	appendReadmission(t, running, "op-readmit", s.nodeID)
+	reanchor(from + 3)
+	if !keeps(from + 3) {
+		t.Error("readmitted before the reanchor, the node gives its rows up over an eviction taken back")
+	}
+}
+
 // reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, giving up
 // what was written on one since the restore, and answers which.
 func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
