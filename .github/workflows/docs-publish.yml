@@ -21,8 +21,9 @@ name: Publish docs
 # Both the target repository and the token are secrets, so this file names
 # neither, and no trigger below can hand them to a fork. A workflow_run job runs
 # on the default branch, with the secrets main's jobs get, whatever triggered the
-# run it watched; what holds is that neither watched workflow runs for a pull
-# request: `main image` runs on a push to main and `release` on a v* tag.
+# run it watched, and it matches by NAME: a fork's pull request may bring its own
+# `release`. What holds is the condition below, which counts only this
+# repository's own pushes.
 # `compare` runs the image and checks main out, never the triggering ref, and
 # holds no secret; `notify` holds them and does nothing but POST a dispatch.
 #
@@ -43,10 +44,8 @@ on:
   # GITHUB_TOKEN, and GitHub starts no run from an event that token authored; and
   # a tag trigger would fire before the release's image exists.
   #
-  # Each name must match the `name:` of release.yml and of main-image.yml
-  # EXACTLY. GitHub reports no error when nothing matches, so a mismatch silently
-  # never fires, and nothing asserts the strings match: re-read all three on any
-  # workflow rename.
+  # Each is a workflow's `name:`. GitHub reports nothing when one matches none, so
+  # internal/docsgate holds them to the files.
   workflow_run:
     workflows: [release, main image]
     types: [completed]
@@ -60,19 +59,36 @@ permissions: {}
 # ONE GROUP PER TRIGGER. A newer image's run may cancel an older one's, since it
 # compares with what the site holds and so asks for whatever the older would
 # have. It may not cancel a release's, which asks for something it cannot see.
+#
+# A RUN THAT DOES NOT COUNT GETS A GROUP OF ITS OWN: the group is taken before
+# `compare`'s `if:` is read, so in a shared one it would cancel a publish and then
+# skip itself. What counts is written twice, since neither place can read the
+# other; internal/docsgate holds the two alike.
 concurrency:
-  group: publish-docs-${{ github.event.workflow_run.name || 'by hand' }}
+  group: >-
+    publish-docs-${{
+    github.event_name != 'workflow_run' && 'by hand' ||
+    (github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_repository.full_name == github.repository &&
+    (github.event.workflow_run.name == 'main image' ||
+    github.event.workflow_run.conclusion == 'success')) &&
+    github.event.workflow_run.name || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   compare:
     name: decide whether the site would change
-    # In this repository only: a fork has no site to publish. And only after a
-    # run that published: a failed or cancelled one moved no tag.
+    # In this repository only: a fork has no site to publish. A release counts once
+    # it succeeded, since only then is it published. An image's run counts however
+    # it ended: one that failed or was cancelled may already have moved `main`, and
+    # the comparison reads the image, not the run.
     if: >-
       github.repository == 'crewlet/crewlet' &&
       (github.event_name != 'workflow_run' ||
-       github.event.workflow_run.conclusion == 'success')
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.name == 'main image' ||
+      github.event.workflow_run.conclusion == 'success')))
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
     timeout-minutes: 10 # a history without blobs, one image pull and three runs of it

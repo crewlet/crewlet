@@ -27,7 +27,7 @@ name: main image
 # image of main and the releases rather than one image per push.
 #
 # ITS OWN WORKFLOW rather than a job in release.yml: docs-publish.yml reads
-# every completed push run of `release` as a new v* tag, and a completed run of
+# every push run of `release` that succeeds as a new v* tag, and a completed run of
 # this one, by its `name:`, as a new image the docs site's /engine/next/ may change with.
 
 on:

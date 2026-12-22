@@ -68,6 +68,14 @@
 // inventory to them both ways, because the atlas's buckets and the uploads
 // bucket each shipped missing from one of them with nothing to notice.
 //
+// # What publishes the pages is held to what it waits for
+//
+// docs-publish.yml asks the docs site to rebuild after other workflows, which
+// GitHub matches by name and reports nothing when none matches.
+// TestEveryWorkflowTheDocsWaitForExists holds each name to one file's `name:`, and
+// TestADocsRunThatDoesNothingCancelsNothing holds the two places that say which of
+// their runs count to one condition.
+//
 // # The instructions every agent loads stay small
 //
 // CLAUDE.md is in the context of every Claude Code session and subagent that
