@@ -1102,9 +1102,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
-  /** When the launch began waiting for its node's memory for its box's
-   *  harness run, which other runs hold; empty on every other row. */
-  memory_wait_since?: string;
+  /** When the launch began waiting for the memory and processors its run
+   *  needs on its node, which other runs hold; empty on every other row. */
+  room_wait_since?: string;
   /** What the run is held open for; null for one that is not, and absent on a
    *  live entry whose durable row has not been read yet. */
   hold?: RunHold | null;
