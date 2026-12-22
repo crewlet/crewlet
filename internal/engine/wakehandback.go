@@ -8,12 +8,14 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/workkey"
 )
 
@@ -122,8 +124,7 @@ func (s *runSteers) handBack(ctx context.Context, turnID, launch string, ids []s
 
 // markHandedBack records [handedBackKey] by every delivery of each of wakes, which
 // the run hands back, detail its turn, and refuses those the marks, read back,
-// show gone: dispatch dropped one first, or its own turn ran meanwhile
-// ([runSteers.deliveryGone]). A mark another run's hand-back made stands, and
+// show gone ([runSteers.deliveryGone]). A mark another run's hand-back made stands, and
 // starts the same one turn. A mark the ledger did not take, or does not show,
 // is an error.
 func (s *runSteers) markHandedBack(ctx context.Context, ident runIdentity, wakes []steer.Wake) error {
@@ -156,38 +157,88 @@ func (s *runSteers) markHandedBack(ctx context.Context, ident runIdentity, wakes
 }
 
 // deliveryGone refuses ([sandbox.HandBackDeliveryGone]) each of wakes no turn of
-// its own is left to run for: dispatch dropped its delivery as joined
-// ([Dispatcher.dropJoined]), or its own turn already ran, however that ended (a
-// settled delivery's keys name no turn, [Dispatcher.recordWorked]). One a run
-// that took it over answered is let go: its writer has the answer. So is one
-// this run's record shows handed back already. It answers what it read; a
-// ledger unread refuses nothing, and [runSteers.markHandedBack] then fails.
+// its own is left to run for ([runSteers.dropped]), and answers the marks it
+// read. A wake this run's record shows handed back already is let go, and so is
+// one a run that took it over answered: its writer has the answer. ASKED AGAIN
+// ONCE THE HAND-BACK IS MARKED ([runSteers.markHandedBack]): dispatch reads that
+// mark before it drops anything, so a drop that missed it was caused by a key
+// this second read sees, and no drop needs a record of its own.
 func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 	wakes []steer.Wake) (map[string]string, error) {
 	if s.completions == nil {
 		return nil, nil
 	}
+	handle := ident.turn.AgentHandle
+	// THE CONVERSATIONS' MARKS BEFORE THE LEDGER: a claim moves its own after
+	// it records the wake joined, so a mark a wake's own claim moved is never
+	// read without that join.
+	past := map[string]bool{}
 	keys := []string{}
 	for _, w := range wakes {
+		seen, err := s.seenPast(ctx, handle, w)
+		if err != nil {
+			return nil, fmt.Errorf("engine: reading how far the conversation of wake %s of turn %s was read: %w",
+				w.ID, ident.turn.TurnID, err)
+		}
+		past[w.ID] = seen
+		keys = append(keys, w.Keys...)
 		for _, t := range w.Triggers {
-			keys = append(keys, workkey.Derive([]string{t}), handedBackKey(t), handedBackWorkedKey(t))
+			keys = append(keys, workkey.Derive([]string{t}), joinedKey(t), steeredKey(t), absorbedKey(t),
+				handedBackKey(t), handedBackWorkedKey(t))
 		}
 	}
-	by := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
-	settled := func(key string) bool { turn, recorded := by[key]; return recorded && turn == "" }
+	by, err := s.completions.WorkedBy(ctx, handle, keys)
+	if err != nil {
+		return nil, fmt.Errorf("engine: reading the completion ledger for a hand-back of turn %s: %w",
+			ident.turn.TurnID, err)
+	}
 	refused := map[string]sandbox.HandBackWhy{}
 	for _, w := range wakes {
-		for _, t := range w.Triggers {
-			if !w.HandedBack && (by[handedBackKey(t)] == droppedAsJoined ||
-				settled(workkey.Derive([]string{t})) || settled(handedBackWorkedKey(t))) {
-				refused[w.ID] = sandbox.HandBackDeliveryGone
-			}
+		if !w.HandedBack && dropped(by, past[w.ID], w) {
+			refused[w.ID] = sandbox.HandBackDeliveryGone
 		}
 	}
 	if len(refused) > 0 {
 		return by, &sandbox.WakeRefused{Wakes: refused}
 	}
 	return by, nil
+}
+
+// dropped reports whether a delivery of w has left the seat's inbox, or will
+// with no turn, as the marks by and its conversation read past it say. One a
+// run joined is dropped where dispatch recorded so ([Dispatcher.dropJoined]) or
+// its own turn ran (a key that names no turn, [Dispatcher.recordWorked]). One
+// none did is dropped by any key [Dispatcher.dropWorked] drops it by.
+func dropped(by map[string]string, past bool, w steer.Wake) bool {
+	recorded := func(key string) bool { _, ok := by[key]; return ok }
+	settled := func(key string) bool { turn, ok := by[key]; return ok && turn == "" }
+	for _, t := range w.Triggers {
+		own := workkey.Derive([]string{t})
+		if by[handedBackKey(t)] == droppedAsJoined || settled(own) || settled(handedBackWorkedKey(t)) {
+			return true
+		}
+		if !recorded(joinedKey(t)) && (past || recorded(own) || recorded(steeredKey(t)) ||
+			recorded(absorbedKey(t)) || slices.ContainsFunc(w.Keys, recorded)) {
+			return true
+		}
+	}
+	return false
+}
+
+// seenPast reports whether dispatch would absorb w's delivery
+// ([Dispatcher.absorbed]): it asks nothing, and its conversation was read to or
+// past it.
+func (s *runSteers) seenPast(ctx context.Context, handle string, w steer.Wake) (bool, error) {
+	if s.seen == nil || w.OwesAnswer || w.Seen == "" || w.Partition == "" {
+		return false, nil
+	}
+	at, err := statelog.ParsePosition(w.Seen)
+	if err != nil {
+		// A position nothing reads absorbs nothing, as dispatch reads it.
+		return false, nil
+	}
+	mark, err := s.seen.Mark(ctx, handle, w.Partition, at.Stream)
+	return err == nil && !mark.IsZero() && !ledgerstore.Past(at, mark), err
 }
 
 // takenOver records [handedBackWorkedKey] by each delivery that another run
@@ -219,7 +270,13 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 	if len(keys) == 0 {
 		return
 	}
-	by := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
+	by, err := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
+	if err != nil {
+		log.WarnContext(ctx, "steer_wake_takeover_unrecorded", "turn_id", ident.turn.TurnID, "error", err.Error(),
+			"detail", "which of the messages the run answered another run had handed back could not be read: each "+
+				"that was also runs as its writer's own turn")
+		return
+	}
 	at := s.now().UTC()
 	for _, t := range triggers {
 		if !wasHandedBack(by, t) {
@@ -234,12 +291,12 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 	}
 }
 
-// answeredBy reports whether a turn that ended as end answered w: every answer
-// it owed was delivered, w's among them ([runSteers.turnReply]), or, for a wake
-// that owes none, the turn completed with it read.
+// answeredBy reports whether a turn that ended as end answered w: IT COMPLETED,
+// and delivered every answer it owed, w's among them, where w is owed one. Never
+// a turn that ended any other way, its Delivered true or not: a lost or stopped
+// one's is judged by what its job was launched owing ([Engine.runDelivered]),
+// which no wake read since is in.
 func answeredBy(end executorkeep.Ending, w steer.Wake) bool {
-	if turn.ParseReply(w.Owes).Awaited() {
-		return end.Delivered
-	}
-	return end.Outcome == executorkeep.OutcomeCompleted
+	return end.Outcome == executorkeep.OutcomeCompleted &&
+		(end.Delivered || !turn.ParseReply(w.Owes).Awaited())
 }

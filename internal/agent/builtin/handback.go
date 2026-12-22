@@ -129,7 +129,7 @@ func (t *HandBack) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	switch {
 	case errors.As(err, &refused):
 		return refusedBy(tools.RefusalNotFound, err, HandBackTool+" was refused: "+handBackRefusal(refused)+
-			". Nothing was handed back: answer those yourself, and hand back the rest without them."), nil
+			". None was taken off this run: answer those yourself, and hand back the rest without them."), nil
 	case errors.Is(err, sandbox.ErrWakeClosed):
 		return handBackNotRunning(), nil
 	case err != nil:

@@ -90,7 +90,7 @@ func TestARefusedHandBackNamesEachMessageAndWhy(t *testing.T) {
 		"stopped for an answer is not): \"w-new\" and \"w-old\";",
 		"said in a meet, which is answered in the meet, or left with leave_meet: \"w-meet\";",
 		"no longer waiting on your inbox, so this hand-back would start no turn for it: \"w-gone\".",
-		"Nothing was handed back: answer those yourself, and hand back the rest without them."} {
+		"None was taken off this run: answer those yourself, and hand back the rest without them."} {
 		if !strings.Contains(got.Output, want) {
 			t.Errorf("the refusal %q does not say %q", got.Output, want)
 		}

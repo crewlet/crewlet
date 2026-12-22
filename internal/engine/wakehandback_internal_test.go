@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -16,10 +17,12 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -99,7 +102,7 @@ func TestAMessageHandedBackRunsAsItsWritersOwnTurn(t *testing.T) {
 		t.Fatal("the hand-back marked no receipt")
 	}
 	key := handedBackKey(followUp.ID.String())
-	if by := r.ledger.WorkedBy(ctx, "swe", []string{key})[key]; by != "run-1" {
+	if by := r.marks(t, key)[key]; by != "run-1" {
 		t.Errorf("the ledger marks the follow-up handed back by %q, want run-1", by)
 	}
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
@@ -224,7 +227,7 @@ func TestAClaimAfterAHandBackDropsNothing(t *testing.T) {
 	if r.ledger.Worked(ctx, "swe", []string{joinedKey(followUp.ID.String())})[joinedKey(followUp.ID.String())] {
 		t.Error("a claim after the hand-back recorded the wake joined")
 	}
-	if mark := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
+	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
 		t.Errorf("a claim after the hand-back read the conversation through to %v", mark)
 	}
 	d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
@@ -495,8 +498,7 @@ func TestAHandBackWithOneDeliveryGoneMarksNone(t *testing.T) {
 	}
 	r.refusedAsGone(t, r.runs.handBack(ctx, "run-1", r.job, []string{burst.ID, other.ID}), "run-1", burst.ID)
 	for _, ev := range []*events.Event{first, second, whole} {
-		if key := handedBackKey(ev.ID.String()); wasHandedBack(r.ledger.WorkedBy(ctx, "swe", []string{key}),
-			ev.ID.String()) {
+		if key := handedBackKey(ev.ID.String()); wasHandedBack(r.marks(t, key), ev.ID.String()) {
 			t.Errorf("the refused hand-back marked delivery %s", ev.ID)
 		}
 	}
@@ -571,7 +573,256 @@ func TestAJoinedDeliveryTheLedgerCannotMarkDroppedIsKept(t *testing.T) {
 // ledgerUnread is a completion ledger that takes every record and shows none.
 type ledgerUnread struct{ ledgerstore.Completions }
 
-func (ledgerUnread) WorkedBy(context.Context, string, []string) map[string]string { return nil }
+func (ledgerUnread) WorkedBy(context.Context, string, []string) (map[string]string, error) {
+	return nil, nil
+}
+
+// marks is what the swe seat's ledger records under keys.
+func (r *routerRig) marks(t *testing.T, keys ...string) map[string]string {
+	t.Helper()
+	by, err := r.ledger.WorkedBy(t.Context(), "swe", keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return by
+}
+
+// errUnread is a mark the coordination store could not read.
+var errUnread = errors.New("the store did not answer")
+
+// marksFailing is a completion ledger that says which deliveries are worked and
+// fails to read who worked them.
+type marksFailing struct{ ledgerstore.Completions }
+
+func (marksFailing) WorkedBy(context.Context, string, []string) (map[string]string, error) {
+	return nil, errUnread
+}
+
+// seenFailing is a store of seen-through marks that answers none.
+type seenFailing struct{ coord.SeenMarks }
+
+func (seenFailing) SeenThrough(context.Context, string, string) (string, uint64, error) {
+	return "", 0, errUnread
+}
+
+// A DELIVERY WHOSE MARKS CANNOT BE READ IS KEPT. The ledger says it is worked and
+// not by whom: one its run handed back has no other turn, and one its run joined
+// may be handed back yet, which a drop with no record of itself would let
+// through. Each runs, a second time at worst.
+//
+// Mutation: read the marks as none on the error, and both are dropped.
+func TestADeliveryWhoseMarksCannotBeReadIsKept(t *testing.T) {
+	t.Parallel()
+	for name, handedBack := range map[string]bool{"joined": false, "handed back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			id := followUp.ID.String()
+			r.readWakes(t, 1)
+			if handedBack {
+				if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
+					t.Fatalf("handBack: %v", err)
+				}
+			}
+			d := &Dispatcher{Completions: marksFailing{r.ledger}, Ledgered: inbox.Ledgered}
+			if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 1 ||
+				len(skipped) != 0 {
+				t.Errorf("a delivery whose marks could not be read: %d run, skipped %v, want it run", len(surviving),
+					skipped)
+			}
+			if _, marked := r.marks(t, handedBackKey(id))[handedBackKey(id)]; marked != handedBack {
+				t.Errorf("a delivery kept is marked = %v, want %v", marked, handedBack)
+			}
+		})
+	}
+}
+
+// A HAND-BACK THAT CANNOT TELL WHETHER A DELIVERY IS GONE MARKS NOTHING, whether
+// the ledger or its conversation's mark went unread: the call fails and the run
+// still owes the message.
+//
+// Mutation: take either unread answer for none, and the hand-back is taken.
+func TestAHandBackThatCannotReadWhatDropsADeliveryMarksNothing(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]func(*routerRig){
+		"the ledger":            func(r *routerRig) { r.runs.claimingIn(marksFailing{r.ledger}) },
+		"its conversation read": func(r *routerRig) { r.runs.seeingThrough(ledgerstore.NewSeenThrough(seenFailing{})) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			aside := r.serveAside(t, r.publish(t, "lead", "chat:C1", "for your information", 7, false))
+			unread(r)
+			if err := r.runs.handBack(ctx, "run-1", r.job, []string{aside.ID}); !errors.Is(err, errUnread) {
+				t.Errorf("a hand-back that could not read what drops the delivery = %v, want %v", err, errUnread)
+			}
+			if len(r.marks(t, handedBackKey(aside.ID))) != 0 {
+				t.Error("it marked the delivery handed back")
+			}
+			if held := r.runs.carriedWakes(mustRow(t, r.store, "run-1")); len(held) != 1 || held[0].Wake.HandedBack {
+				t.Errorf("it marked the record: %+v", held)
+			}
+		})
+	}
+}
+
+// serveAside files ev on run-1's job as a wake that asks nothing and serves it,
+// its read unconfirmed: no claim of it is on the ledger.
+func (r *routerRig) serveAside(t *testing.T, ev *events.Event) steer.Wake {
+	t.Helper()
+	w := asideOf(ev)
+	if err := r.runs.fileWake(t.Context(), "run-1", r.job, w); err != nil {
+		t.Fatalf("filing wake %s: %v", w.ID, err)
+	}
+	r.serveWakes(t, 1)
+	return w
+}
+
+// asideOf is ev as a wake of its requester's that asks nothing.
+func asideOf(ev *events.Event) steer.Wake {
+	return steer.Wake{ID: ev.ID.String(), Triggers: []string{ev.ID.String()}, Keys: deliveryKeys(ev), By: "lead",
+		ByKind: iam.ActorHuman, Relation: steer.RelationRequester, At: ev.Timestamp, Text: "for your information",
+		Conversation: "chat:C1", Partition: "chat:C1", Seen: notify.TriggerOf(ev),
+		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+}
+
+// unjoinedDrops is every way dispatch drops a delivery no run's read joined: its
+// conversation read past it by a claim of a later message, its chat message
+// answered in its thread by a later turn, and either mark of a running turn's
+// triage.
+var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
+	"its conversation read past it": func(t *testing.T, r *routerRig, _ *events.Event) {
+		later := asideOf(r.publish(t, "lead", "chat:C1", "and one more thing", 8, false))
+		r.runs.claim(t.Context(), identityOfRun(mustRow(t, r.store, "run-1")), []steer.Wake{later})
+	},
+	"answered in its thread": func(t *testing.T, r *routerRig, ev *events.Event) {
+		keys := deliveryKeys(ev)
+		if len(keys) != 2 {
+			t.Fatalf("the message has keys %v, want its delivery's and its chat identity", keys)
+		}
+		if err := r.ledger.Record(t.Context(), "swe", keys[1], "", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"filed as a steer note": func(t *testing.T, r *routerRig, ev *events.Event) {
+		if err := r.runs.took(t.Context(), "swe", "run-1", steeredKey, asideOf(ev)); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"absorbed by triage": func(t *testing.T, r *routerRig, ev *events.Event) {
+		if err := r.runs.took(t.Context(), "swe", "run-1", absorbedKey, asideOf(ev)); err != nil {
+			t.Fatal(err)
+		}
+	},
+}
+
+// asideInChat posts a chat message that asks the swe seat nothing.
+func (r *routerRig) asideInChat(t *testing.T) *events.Event {
+	t.Helper()
+	ev := r.postChatlet(t, "lead", "chat:C1", "for your information", 7)
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok {
+		t.Fatal("the post is no notification")
+	}
+	n.Addressed, n.Owes = false, ""
+	if obliges(ev) {
+		t.Fatal("the message asks the seat for something")
+	}
+	return ev
+}
+
+// NO DROP FOLLOWS A HAND-BACK, WHICHEVER KEY WOULD DROP THE DELIVERY. Handed back
+// while served and never shown read, it has no key of its own on the ledger; the
+// tool said it runs as a turn of its own, so it does, once.
+//
+// Mutation: read the marks only of deliveries whose own key is worked, and the
+// first two are dropped.
+func TestNoDropFollowsAHandBackWhicheverKeyWouldDropIt(t *testing.T) {
+	t.Parallel()
+	for name, drop := range unjoinedDrops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			ev := r.asideInChat(t)
+			aside := r.serveAside(t, ev)
+			if err := r.runs.handBack(ctx, "run-1", r.job, []string{aside.ID}); err != nil {
+				t.Fatalf("handBack: %v", err)
+			}
+			drop(t, r, ev)
+			d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
+			if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 1 {
+				t.Fatalf("the handed-back message was dropped (%v)", skipped)
+			}
+			d.recordUnrun(ctx, "swe", []*events.Event{ev})
+			if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 0 {
+				t.Error("the handed-back message runs again after its own turn")
+			}
+		})
+	}
+}
+
+// NO HAND-BACK FOLLOWS A DROP, WHICHEVER KEY DROPPED THE DELIVERY, though such a
+// drop records nothing: the key that caused it stands, and the hand-back reads
+// it. Dropped before the call, or between the call's check and its mark.
+//
+// Mutation: ask deliveryGone of joined deliveries alone, and every case is
+// taken; drop markHandedBack's second ask, and every one dropped meanwhile is.
+func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
+	t.Parallel()
+	for name, drop := range unjoinedDrops {
+		for _, meanwhile := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: " meanwhile"}[meanwhile], func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				r := newRouterRig(t)
+				ev := r.asideInChat(t)
+				aside := r.serveAside(t, ev)
+				dropIt := func() {
+					drop(t, r, ev)
+					d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
+					if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 0 {
+						t.Fatal("dispatch kept the delivery, so the case drops nothing")
+					}
+				}
+				if meanwhile {
+					r.runs.claimingIn(&ledgerBetween{Completions: r.ledger, key: handedBackKey(aside.ID), first: dropIt})
+				} else {
+					dropIt()
+				}
+				err := r.runs.handBack(ctx, "run-1", r.job, []string{aside.ID})
+				var refused *sandbox.WakeRefused
+				if !errors.As(err, &refused) || refused.Wakes[aside.ID] != sandbox.HandBackDeliveryGone {
+					t.Errorf("handing back a message dispatch dropped = %v, want it refused", err)
+				}
+				if held := r.runs.carriedWakes(mustRow(t, r.store, "run-1")); len(held) != 1 ||
+					held[0].Wake.HandedBack {
+					t.Errorf("the refused hand-back marked the record: %+v", held)
+				}
+			})
+		}
+	}
+}
+
+// ledgerBetween is a completion ledger on which first happens just before key is
+// recorded.
+type ledgerBetween struct {
+	ledgerstore.Completions
+	key   string
+	first func()
+}
+
+func (l *ledgerBetween) Record(ctx context.Context, handle, key, turnID string, at time.Time) error {
+	if key == l.key && l.first != nil {
+		first := l.first
+		l.first = nil
+		first()
+	}
+	return l.Completions.Record(ctx, handle, key, turnID, at)
+}
 
 // A HAND-BACK THE LEDGER DOES NOT SHOW LETS GO OF NOTHING: taken and not read
 // back, the mark may name a drop, so the call fails and the run still owes the
@@ -625,28 +876,41 @@ func TestAMessageWhoseOwnTurnRanIsNotHandedBack(t *testing.T) {
 }
 
 // A MESSAGE TAKEN OVER IS SETTLED BY THE TURN'S END, NEVER BY THE READ. Run-1
-// handed it back and run-2 read it after. Run-2 ending with its answers
-// delivered, the writer's own turn runs nothing; ended any other way (lost,
-// stopped, abandoned, or done with the answer missed or unknown) that turn
-// still runs, so the writer is never left with no answer.
+// handed it back and run-2 read it after. Run-2 completing with its answers
+// delivered, the writer's own turn runs nothing; ended any other way, that turn
+// still runs. A lost or stopped end's `delivered` is what the run was launched
+// owing, true of one that owed nobody, and says nothing of this message.
 //
-// Mutation: record the message worked as run-2 reads it, or drop answeredBy's
-// question, and every case but the first goes red. Drop takenOver from ended,
-// and the first does.
+// Mutation: record the message worked as run-2 reads it, or answer true from
+// answeredBy, and every case but the first goes red; ask Delivered alone, and
+// those delivered are. Drop takenOver from ended, and the first is.
 func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 	t.Parallel()
+	e, _ := loggingEngine(t)
+	end := e.lostTurnEnding(t.Context(), sandbox.PendingRun{AgentHandle: "swe", Reply: turn.NoReply().String()},
+		sandbox.RunCalls{})
+	if end.Outcome != executorkeep.OutcomeLost || !end.Delivered {
+		t.Fatalf("a lost run that owed nobody ended %+v, want it lost with nothing undelivered", end)
+	}
+	owedNobody, err := json.Marshal(end)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		end  string
 		runs int
 	}{
-		"answered":              {`{"outcome":"completed","delivered":true}`, 0},
-		"answered, then broke":  {`{"outcome":"failed","delivered":true}`, 0},
-		"lost before answering": {`{"outcome":"lost"}`, 1},
-		"stopped":               {`{"outcome":"stopped"}`, 1},
-		"abandoned":             {`{"outcome":"failed"}`, 1},
-		"answer missed":         {`{"outcome":"completed"}`, 1},
-		"answer unknown":        {`{"outcome":"completed","delivery_unknown":true}`, 1},
-		"no end on the row":     {``, 1},
+		"answered":                  {`{"outcome":"completed","delivered":true}`, 0},
+		"answered, then broke":      {`{"outcome":"failed","delivered":true}`, 1},
+		"lost, its own answered":    {`{"outcome":"lost","delivered":true}`, 1},
+		"stopped, its own answered": {`{"outcome":"stopped","delivered":true}`, 1},
+		"lost, owing nobody":        {string(owedNobody), 1},
+		"lost before answering":     {`{"outcome":"lost"}`, 1},
+		"stopped":                   {`{"outcome":"stopped"}`, 1},
+		"abandoned":                 {`{"outcome":"failed"}`, 1},
+		"answer missed":             {`{"outcome":"completed"}`, 1},
+		"answer unknown":            {`{"outcome":"completed","delivery_unknown":true}`, 1},
+		"no end on the row":         {``, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -676,16 +940,20 @@ func TestAMessageTakenOverIsWorkedOnlyOnceAnswered(t *testing.T) {
 	}
 }
 
-// A WAKE THAT OWES NO ANSWER IS TAKEN OVER BY A TURN THAT COMPLETED: its
-// Delivered says nothing of a wake it owes nothing for, true of a lost turn too.
+// A WAKE THAT OWES NO ANSWER IS TAKEN OVER BY A TURN THAT COMPLETED, its own
+// answer delivered or not.
 //
-// Mutation: ask Delivered alone in answeredBy, and the lost turn answers it.
+// Mutation: ask Delivered of it too, and the turn that missed its own answer
+// takes nothing over.
 func TestAWakeOwingNothingIsAnsweredByATurnThatCompleted(t *testing.T) {
 	t.Parallel()
 	for outcome, want := range map[executorkeep.Outcome]bool{executorkeep.OutcomeCompleted: true,
 		executorkeep.OutcomeFailed: false, executorkeep.OutcomeStopped: false, executorkeep.OutcomeLost: false} {
-		if got := answeredBy(executorkeep.Ending{Outcome: outcome, Delivered: true}, steer.Wake{}); got != want {
-			t.Errorf("a turn that ended %s answered a wake that owes nothing = %v, want %v", outcome, got, want)
+		for _, delivered := range []bool{true, false} {
+			if got := answeredBy(executorkeep.Ending{Outcome: outcome, Delivered: delivered}, steer.Wake{}); got != want {
+				t.Errorf("a turn that ended %s (delivered %v) answered a wake that owes nothing = %v, want %v", outcome,
+					delivered, got, want)
+			}
 		}
 	}
 }

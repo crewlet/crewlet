@@ -331,8 +331,8 @@ var HandBackWhys = []HandBackWhy{HandBackNotHanded, HandBackInAMeet, HandBackDel
 // Valid reports whether w is one this build names.
 func (w HandBackWhy) Valid() bool { return slices.Contains(HandBackWhys, w) }
 
-// WakeRefused is the wakes a hand-back refused, by id, and why: nothing was
-// handed back ([PendingStore.HandBackWakes]).
+// WakeRefused is the wakes a hand-back refused, by id, and why: the record marks
+// none of the call's handed back ([PendingStore.HandBackWakes]).
 type WakeRefused struct {
 	Wakes map[string]HandBackWhy
 }

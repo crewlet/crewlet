@@ -376,7 +376,7 @@ func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T)
 	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")); !got.Equal(turn.NoReply()) {
 		t.Fatalf("a wake no step read binds the turn to %v, want nothing", got)
 	}
-	if mark := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
+	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
 		t.Fatalf("a wake no step read moved the conversation's mark to %v", mark)
 	}
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
@@ -391,7 +391,7 @@ func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T)
 		ReplyFor([]*events.Event{followUp}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn whose run read the follow-up owes %v, want the follow-up's own %v", got, want)
 	}
-	if mark := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); mark.Seq != 7 {
+	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); mark.Seq != 7 {
 		t.Fatalf("the conversation's mark is %v after the run read the record at 7", mark)
 	}
 	older := r.publish(t, "lead", "chat:C1", "fyi, the build is green", 6, false)
