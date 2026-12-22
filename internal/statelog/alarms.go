@@ -1175,13 +1175,15 @@ var table = []rule{
 		remedy: "First start every data node: one that has not reported since the " +
 			"restore is not counted, and what only it holds is lost. Then choose ONE " +
 			"node for the whole restore and run every line's command on it before " +
-			"anything else writes to the logs. The first one run already makes every " +
-			"other data node replace its whole database with that node's, its newer rows " +
-			"of the other logs included, and two nodes that each re-anchor a log can " +
-			"adopt from neither. `crewlet retention status` shows which node is ahead on " +
-			"which log. Where a line names another node, the chosen one has nothing to " +
-			"re-anchor if its own rows end within that log; if they don't, the command " +
-			"refuses there, and `-force` gives up what only the other node holds. Only the vectors and the " +
+			"anything else writes to the logs. Every other data node then replaces " +
+			"its whole database with that node's, but waits while its rows hold what " +
+			"another log lost, until the chosen node re-anchors that log too. Two nodes " +
+			"that each re-anchor a log can adopt from neither. `crewlet retention status` " +
+			"shows which node is ahead on which log. Where a line names another node, the " +
+			"chosen one has nothing to re-anchor if its own rows end within that log: stop " +
+			"the other node, move its replicated database aside and start it again. If they " +
+			"don't, the command refuses there, and `-force` gives up what only the other " +
+			"node holds. Only the vectors and the " +
 			"usage days are re-anchored on each data node, as their lines say. To give up " +
 			"a node's newer rows, while another data node still serves the log, move its " +
 			"replicated database aside and start it again, or evict it with `crewlet " +
