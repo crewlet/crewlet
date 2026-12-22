@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/runstep"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ClassStepRepeated is the owner's: one step of the agents' runs that went wrong
@@ -25,12 +26,11 @@ type MarkedStep struct {
 	Problem    string
 }
 
-// stepRepeated is one finding per problem that [minMarkedTurns] turns' reviews
-// or more put down to the setup or the agent, the seats it went wrong on inside
-// it. A turn counts once, under the cause THE NEWEST OF ITS REVIEWS to mark the
-// problem gave: that one judged the most of its work, and it is the one the
-// finding's page shows. The finding holds no word of a step: those are read off
-// the turns it names.
+// stepRepeated is one finding per problem that the reviews of [minMarkedTurns]
+// turns or more marked, the seats it went wrong on inside it. A turn counts once,
+// under the cause THE NEWEST OF ITS REVIEWS to mark the problem gave: that one
+// judged the most of its work, and it is the one the finding's page shows. The
+// finding holds no word of a step: those are read off the turns it names.
 func stepRepeated(c *config.Company, ev Evidence) []Finding {
 	type tally struct {
 		turns []string // newest first, as the marks are
@@ -44,7 +44,7 @@ func stepRepeated(c *config.Company, ev Evidence) []Finding {
 			continue
 		}
 		spoken[met{m.Problem, m.Turn}] = true
-		if m.Cause != runstep.CauseSetup && m.Cause != runstep.CauseAgent {
+		if !m.Cause.Valid() {
 			continue
 		}
 		t := problems[m.Problem]
@@ -63,19 +63,12 @@ func stepRepeated(c *config.Company, ev Evidence) []Finding {
 			continue
 		}
 		turns, seats := int64(len(t.turns)), int64(len(t.seats))
-		setup, agent := t.by[runstep.CauseSetup], t.by[runstep.CauseAgent]
+		setup, agent, crewlet := t.by[runstep.CauseSetup], t.by[runstep.CauseAgent], t.by[runstep.CauseCrewlet]
 		f := stallFinding(ClassStepRepeated, AreaSetup, Subject{Kind: SubjectCompany}, turnsOfAgents(turns, seats),
-			[]Fact{{Key: "turns", Value: turns}, {Key: "seats", Value: seats},
-				{Key: "setup_turns", Value: setup}, {Key: "agent_turns", Value: agent}},
+			[]Fact{{Key: "turns", Value: turns}, {Key: "seats", Value: seats}, {Key: "setup_turns", Value: setup},
+				{Key: "agent_turns", Value: agent}, {Key: "bug_turns", Value: crewlet}},
 			recordsOf(RecordTurn, t.turns),
-			Fix{Kind: FixAskCrewlet, Options: []Option{},
-				Sentence:  "Read the steps with Ask Crewlet, and let it draft the change that stops them.",
-				Unchanged: "Nothing changes until you approve what Ask Crewlet drafts.",
-				Prompt: fmt.Sprintf("In the last 7 days the same step went wrong in %s, and %s. Read this finding's "+
-					"steps, and the turns they are from where the steps say too little. Tell me what causes it, and "+
-					"draft the change to the company's settings that stops it: an instruction, a tool, an access, a "+
-					"model or a limit. If no setting can stop it, tell me exactly what I have to do. Show me the "+
-					"change before making it.", turnsOfAgents(turns, seats), pointedTo(setup, agent, seats))})
+			stepFix(turns, crewlet, turnsOfAgents(turns, seats)+", and "+pointedTo(setup, agent, crewlet, seats)))
 		f.Focus = problem
 		f.Seats = seatShares(c, t.seats, UnitTurns)
 		out = append(out, f)
@@ -83,17 +76,44 @@ func stepRepeated(c *config.Company, ev Evidence) []Finding {
 	return out
 }
 
-// pointedTo is what the reviews of a step's turns put it down to.
-func pointedTo(setup, agent, seats int64) string {
+// stepFix is what a person does about a step that went wrong as met says. Where
+// the reviews of MOST of its turns call it a bug in Crewlet no setting stops it,
+// so it is an issue to file. Short of that it is Ask Crewlet's to read first: a
+// question is private, and an issue on a slip of the agent's own is public.
+func stepFix(turns, crewlet int64, met string) Fix {
+	if 2*crewlet > turns {
+		return Fix{Kind: FixDraftIssue, Options: []Option{},
+			Sentence:  "Read the draft issue on this finding's page, take out anything private, and file it on GitHub.",
+			Unchanged: "Crewlet files nothing itself."}
+	}
+	return Fix{Kind: FixAskCrewlet, Options: []Option{},
+		Sentence:  "Read the steps with Ask Crewlet, and let it draft the change that stops them.",
+		Unchanged: "Nothing changes until you approve what Ask Crewlet drafts.",
+		Prompt: "In the last 7 days the same step went wrong in " + met + ". Read this finding's steps, and the " +
+			"turns they are from where the steps say too little. Tell me what causes it, and draft the change to " +
+			"the company's settings that stops it: an instruction, a tool, an access, a model or a limit. If no " +
+			"setting can stop it, tell me exactly what I have to do. Show me the change before making it."}
+}
+
+// pointedTo is what the reviews of a step's turns put it down to, with how many
+// turns' each where they differ.
+func pointedTo(setup, agent, crewlet, seats int64) string {
 	agents := "the agent"
 	if seats > 1 {
 		agents = "the agents"
 	}
-	switch {
-	case agent == 0:
-		return "their reviews point to the setup"
-	case setup == 0:
-		return "their reviews point to " + agents
+	type cause struct {
+		turns int64
+		to    string
 	}
-	return fmt.Sprintf("%d of their reviews point to the setup and %d to %s", setup, agent, agents)
+	causes := slices.DeleteFunc([]cause{{setup, "the setup"}, {agent, agents}, {crewlet, "a bug in Crewlet"}},
+		func(c cause) bool { return c.turns == 0 })
+	said := make([]words.Said, len(causes))
+	for i, c := range causes {
+		said[i] = words.Said(c.to)
+		if len(causes) > 1 {
+			said[i] = words.Said(fmt.Sprintf("%s (%d)", c.to, c.turns))
+		}
+	}
+	return "their reviews point to " + words.And(said)
 }

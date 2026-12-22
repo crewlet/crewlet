@@ -23,21 +23,21 @@ func marks(problem string, cause runstep.Cause, turns ...string) []advisor.Marke
 
 // A STEP THAT KEEPS GOING WRONG IS ONE FINDING WITH ITS SEATS INSIDE IT: one per
 // problem, from three turns, a turn once however many of its reviews marked it,
-// under the cause the newest of them gave. What a turn's newest review puts down
-// to Crewlet is nothing the company's settings change, so it counts for none.
+// under the cause the newest of them gave. A cause this build does not name is a
+// newer one's, so a turn whose newest review gave one counts for none.
 //
 // Mutations, each red: count marks for turns; raise at two turns; raise at four;
 // leave the problem out of the finding's key; count a turn under each cause its
-// reviews gave, or under its oldest; count one whose newest review blames
-// Crewlet.
+// reviews gave, or under its oldest; count one whose newest review gave a cause
+// this build does not name.
 func TestAStepThatKeepsGoingWrongIsOneFindingWithItsSeats(t *testing.T) {
 	t.Parallel()
-	setup, agent, crewlet := runstep.CauseSetup, runstep.CauseAgent, runstep.CauseCrewlet
+	setup, agent := runstep.CauseSetup, runstep.CauseAgent
 	found := stalls(t, stallShape, advisor.Evidence{Marks: slices.Concat(
 		marks("both", setup, "dev-9", "dev-9", "qa-1"), marks("both", agent, "dev-9", "dev-2"),
 		marks("many", agent, "ops-6", "ops-5", "ops-4", "ops-3", "ops-2", "ops-1"),
 		marks("twice", setup, "dev-9", "dev-9", "dev-9", "dev-2"),
-		marks("ours", crewlet, "dev-9"), marks("ours", setup, "dev-9", "dev-2", "qa-1"),
+		marks("newer", "vendor", "dev-9"), marks("newer", setup, "dev-9", "dev-2", "qa-1"),
 	)}, advisor.ClassStepRepeated)
 	if len(found) != 2 {
 		t.Fatalf("raised %d findings, want one for each problem of three turns: %+v", len(found), found)
@@ -46,8 +46,8 @@ func TestAStepThatKeepsGoingWrongIsOneFindingWithItsSeats(t *testing.T) {
 	if key := advisor.Key(both); key != "step.repeated:company#both" {
 		t.Errorf("the finding's key is %q, want its problem's own", key)
 	}
-	if want := "The same step went wrong in 3 turns of 2 agents this week, and 2 of their reviews point to the setup " +
-		"and 1 to the agents."; both.Headline != want {
+	if want := "The same step went wrong in 3 turns of 2 agents this week, and their reviews point to the setup (2) " +
+		"and the agents (1)."; both.Headline != want {
 		t.Errorf("leads with %q\nwant %q", both.Headline, want)
 	}
 	if want := "The same step went wrong in 6 turns of 1 agent this week, and their reviews point to the agent."; many.Headline != want {
@@ -67,6 +67,41 @@ func TestAStepThatKeepsGoingWrongIsOneFindingWithItsSeats(t *testing.T) {
 	}
 	if got := turns(many); !slices.Equal(got, []string{"turn ops-6", "turn ops-5", "turn ops-4", "turn ops-3", "turn ops-2"}) {
 		t.Errorf("names %v, want its five newest turns", got)
+	}
+}
+
+// WHAT MOST REVIEWS CALL A BUG IN CREWLET IS AN ISSUE TO DRAFT, since no setting
+// stops it, and the engine files nothing: the fix sends nothing, says so, and asks
+// no model. Half of the turns are not most: there Ask Crewlet reads the steps
+// first, told what each review put them down to.
+//
+// Mutations, each red: count no mark of Crewlet's; draft the issue at half the
+// turns; never draft one; leave Crewlet out of what the reviews point to.
+func TestAStepMostReviewsPutDownToCrewletIsAnIssueToDraft(t *testing.T) {
+	t.Parallel()
+	setup, crewlet := runstep.CauseSetup, runstep.CauseCrewlet
+	found := stalls(t, stallShape, advisor.Evidence{Marks: slices.Concat(
+		marks("half", crewlet, "dev-1", "qa-1"), marks("half", setup, "dev-2", "qa-2"),
+		marks("most", crewlet, "dev-1", "dev-2"), marks("most", setup, "qa-1"),
+		marks("ours", crewlet, "dev-1", "dev-2", "dev-3"),
+	)}, advisor.ClassStepRepeated)
+	if len(found) != 3 {
+		t.Fatalf("raised %d findings, want one a problem: %+v", len(found), found)
+	}
+	half, most, ours := found[0], found[1], found[2]
+	if half.Fix.Kind != advisor.FixAskCrewlet || !strings.Contains(half.Fix.Prompt,
+		"their reviews point to the setup (2) and a bug in Crewlet (2)") {
+		t.Errorf("with the reviews split the fix is %+v, want Ask Crewlet told of both", half.Fix)
+	}
+	for _, f := range []advisor.Finding{most, ours} {
+		if f.Fix.Kind != advisor.FixDraftIssue || len(f.Fix.Options) != 0 || f.Fix.Prompt != "" ||
+			f.Fix.Unchanged != "Crewlet files nothing itself." {
+			t.Errorf("%s: the fix is %+v, want an issue to draft and nothing sent", f.Focus, f.Fix)
+		}
+	}
+	if want := "The same step went wrong in 3 turns of 1 agent this week, and their reviews point to a bug in " +
+		"Crewlet."; ours.Headline != want {
+		t.Errorf("leads with %q\nwant %q", ours.Headline, want)
 	}
 }
 
