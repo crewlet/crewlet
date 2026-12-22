@@ -480,9 +480,12 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		MemoryAuthors: memoryAuthors(l.turn),
 		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
 		// member the launch picked (repoconfigtrust.go).
-		RepoConfig:  e.launchRepoConfig(ctx, l.turn, agent.Harness()),
-		Browser:     browserLaunch(company, settings, cell),
-		ProviderKey: member.Key,
+		RepoConfig: e.launchRepoConfig(ctx, l.turn, agent.Harness()),
+		// AND WHERE ITS REPOSITORIES ARE MIRRORED ON GITHUB, for a harness
+		// whose memory is GitHub's (githubmirrors.go).
+		GitHubMirrors: e.launchMirrors(ctx, CodeToolDeps(e), l.turn, agent.Harness(), grants.Repos),
+		Browser:       browserLaunch(company, settings, cell),
+		ProviderKey:   member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),

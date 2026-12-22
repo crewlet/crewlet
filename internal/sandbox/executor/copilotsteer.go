@@ -100,6 +100,11 @@ type copilotExtensionSettings struct {
 	Kept     string   `json:"kept"`
 	Sessions string   `json:"sessions"`
 	Armed    string   `json:"armed"`
+	// Mapping is the variable naming the git configuration Copilot alone is
+	// handed ([copilotMap]), "" for a run handed none; MapSeen the mark the
+	// extension writes where it holds that variable too.
+	Mapping string `json:"mapping,omitempty"`
+	MapSeen string `json:"mapSeen,omitempty"`
 	// Ending is the mark the script writes as the engine ends the run
 	// ([Paths.CopilotEnding]); GraceMs the most the extension stays past
 	// Copilot's SIGTERM ([sandbox.JobStopGrace]).

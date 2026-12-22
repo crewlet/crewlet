@@ -108,6 +108,8 @@ type launchHost struct {
 	roster func() gitlet.Roster
 	repos  map[string]gitlet.RepoRef
 	refs   map[string]map[string]string // repo id → whole ref → oid
+	// remotes is where each repository stands with other hosts, by its id.
+	remotes map[string]gitlet.RemoteState
 	// commits are the ids a read by object id expands an abbreviation to.
 	commits []string
 	// read, resolved and git are where each kind of read answers; floor is
@@ -155,7 +157,7 @@ func (h *launchHost) Read(_ context.Context, q gitlet.ReadQuery) (gitlet.ReadAns
 		return gitlet.ReadAnswer{}, err
 	}
 	repo.Position = h.read
-	return gitlet.ReadAnswer{Repo: &gitlet.RepoDetail{RepoSummary: gitlet.RepoSummary{RepoRef: repo}},
+	return gitlet.ReadAnswer{Repo: &gitlet.RepoDetail{RepoSummary: gitlet.RepoSummary{RepoRef: repo}, Remotes: h.remotes[repo.ID]},
 		Position: h.read, Level: q.Fresh.Level}, nil
 }
 

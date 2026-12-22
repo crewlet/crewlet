@@ -952,8 +952,7 @@
 // writer's ([openCodeCountRead]: no pair has been measured); a plugin other
 // than the engine's own, by a document or a folder, or a configuration
 // directory the listing did not cover, since a plugin runs in the server and
-// can compact the session or add to it before the first request, which no
-// read of a release's hooks rules out; a provider's contextManagement option;
+// can compact the session or add to it before the first request; a provider's contextManagement option;
 // a model nothing states the limit of (OpenCode's default record holds it to
 // 200,000 tokens, which may not be its server's window: stated means a
 // document states its limit, or the catalog listed it, which its record's
@@ -964,7 +963,7 @@
 //
 // NOTHING IS HANDED OVER BEFORE THE BRIEF: a continuation keeping its box's
 // copy re-imports it first, and an import keeps no record of what OpenCode
-// told the session, so the launch judges the count and the brief alone.
+// told the session.
 //
 // # A continued OpenCode session's standing instructions
 //
@@ -976,9 +975,8 @@
 // then, and `session import --standalone --directory "$PWD"`. No write to its
 // database's instruction state: the box has no client for it, and the schema
 // is OpenCode's. The resumed request then leads with this launch's text whole,
-// the history kept (measured), for about 3 seconds a continuation, three
-// standalone starts. Child sessions are deleted with the copy and not
-// imported, as on the carried path; nothing reads a finished run's children.
+// the history kept (measured), for about 3 seconds a continuation. Child sessions are deleted with the copy and not
+// imported: nothing reads a finished run's children.
 // A failure starts the minted session, saying why.
 //
 // # What Claude Code estimates a line's content at
@@ -1161,11 +1159,9 @@
 //
 // The count, the point and what a box hands over first are read only for the
 // OpenCode releases in one set ([openCodeCountReleases], [openCodeCountRead]),
-// each read in its shipped code and measured at the boundaries its rules
-// predict. A SET, NEVER A RANGE: a release beside these is none of them, since
-// any release may move a rule the count rests on (earlier OpenCode 2 releases
-// moved the share of the window held back and how a model's limits combine),
-// and nothing here can tell which one did.
+// each read in its shipped code and measured at its boundaries. A SET, NEVER A RANGE: a release beside these is none of them, since
+// any release may move a rule the count rests on, as earlier OpenCode 2
+// releases did.
 //
 // TO ADD A RELEASE, re-probe it: read its bundle, as data, at the point
 // function, the count, the estimator, the compaction check (whether `auto`
@@ -1193,8 +1189,7 @@
 // THE WRITER AND THE BOX ARE ONE RELEASE: a session one release wrote is
 // judged in a box of another only once a probe has continued that pair's
 // sessions (a text step, a tool step and a completed compaction) at the box's
-// point, which none has yet. So the set admits each release alone, and a pair
-// of two differing releases is none.
+// point, which none has yet.
 //
 // # Copilot's internal client
 //
@@ -1206,6 +1201,14 @@
 // needing it for checkouts alone runs but is not relaunched. A release moved
 // re-measures the client, the warningType, the store's tables.
 //
+// # Copilot's memory of a mirrored repository
+//
+// Copilot alone is handed a git configuration naming its checkout's
+// GitHub mirror ([copilotMap]). That a release keeps the variable from the
+// shell where it does from an extension is ASSUMED (1.0.129 does both): the
+// run's extension looks for it at each start, and a leak starts the run again
+// without the mirror.
+//
 // # A box's release is pinned
 //
 // A box is asked its harness's release before a run continues a session in it
@@ -1214,7 +1217,7 @@
 // the run runs, so:
 //   - Every read runs under its launch's switches ([releaseAsk]): the unsets
 //     and pins of the harness's [Harness.Output] and [Harness.Pins], never a
-//     list kept beside them. Copilot 1.0.129 with auto-update on runs a newer
+//     list beside them. Copilot 1.0.129 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
 //   - No release changes under a session: Claude Code updates itself in the

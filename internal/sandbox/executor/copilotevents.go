@@ -106,9 +106,13 @@ type copilotData struct {
 	// A launch attempt's lines ([copilotAttempts]): a relaunch's sets Kept of
 	// Sets, or that it Resumed its session out of a checkout, and a refusal's Reason, with the Session, the Node or the Message
 	// it names.
-	Kept    int    `json:"kept"`
-	Sets    int    `json:"sets"`
-	Resumed bool   `json:"resumed"`
+	Kept    int  `json:"kept"`
+	Sets    int  `json:"sets"`
+	Resumed bool `json:"resumed"`
+	// Mirror is a relaunch without the mapping to a GitHub mirror
+	// ([copilotMapSeen]), and Release the Copilot that needed it.
+	Mirror  bool   `json:"mirror"`
+	Release string `json:"release"`
 	Reason  string `json:"reason"`
 	Session string `json:"session"`
 	Node    string `json:"node"`
@@ -510,6 +514,11 @@ func (d *copilotEvents) Line(line []byte) {
 			how = "Copilot refused to resume the session in the repository it starts in: its static context passed the " +
 				"model's budget, so the run started again in its workspace; that repository's instructions arrive when a " +
 				"file in it is first viewed"
+		}
+		if data.Mirror {
+			how = fmt.Sprintf("GitHub Copilot CLI %s does not keep %s from what it starts, so the run started again "+
+				"without its repository's GitHub mirror, and is not offered the memory GitHub keeps for it",
+				data.Release, copilotMapVar)
 		}
 		d.transcript.add(activityline.Words(activityline.TagNote, how))
 	case copilotRefusedMark:

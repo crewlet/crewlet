@@ -125,6 +125,10 @@ func (b memoryBackground) Valid() bool {
 type memoryStore struct {
 	State memoryState
 
+	// ByGitHubRepository is a harness offered the memory GitHub keeps for the
+	// repository a run starts in ([RemembersByGitHubRepository]).
+	ByGitHubRepository bool
+
 	// Name is a memoryOn harness as its model knows itself: the seat's prompt
 	// names it among the harnesses that keep the seat's memory
 	// ([MemoryKeepers]).
@@ -497,16 +501,16 @@ func copilotProvidersFileModel(model string, env map[string]string) bool {
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
 // who wrote what it recalls, so the seat can judge exposure. "user" is what
 // every run is offered; "repository" only one whose first checkout, where it
-// starts, is a github.com one, which the prompt, written before the box
-// exists, cannot know, so it says both. Written before a launch picks the chain's member too, it says what
+// starts, is of github.com or push mirrored there (copilotmirror.go), which
+// the prompt, written before the box exists, cannot know, so it says both. Written before a launch picks the chain's member too, it says what
 // becomes of what Copilot saves, true for a run of any member and for a
 // Copilot run offered no memory tool, and names no tool (ADR-0214). The
 // account is the run's sign-in, its entry's unless the seat's env signs in
 // (entryEnv). Measured, testdata/copilot/1.0.129/memory/measured.txt; read,
 // GitHub's copilot-memory and `copilot help config`.
 const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
-	"as a \"user\" preference (\"repository\", offered only to a run started inside a github.com checkout, is " +
-	"kept for everyone who can read that repository). A preference sits on the GitHub account a Copilot run " +
+	"as a \"user\" preference (\"repository\", offered only to a run started inside a checkout of a github.com " +
+	"repository or one mirrored there, is kept for everyone who can read that GitHub repository). A preference sits on the GitHub account a Copilot run " +
 	"signs in as, usually its model entry's and so shared with other seats: every seat and person on that " +
 	"account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
 	"or Enterprise its organization's or enterprise's admins can see, export and delete it. What Copilot " +
@@ -622,15 +626,18 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in a " +
 			"message of their own under <memories> ahead of the brief, store_memory's and vote_memory's " +
 			"instructions in its system prompt; GitHub decides which and how many",
-		Told:  copilotMemoryTold,
-		Tools: []string{"store_memory", "vote_memory"},
+		Told: copilotMemoryTold,
+
+		ByGitHubRepository: true,
+		Tools:              []string{"store_memory", "vote_memory"},
 		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
 			"reads and deletes it at github.com/settings/copilot/memory.",
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
 			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
 			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
 			"github.com checkout (its origin's, else its only remote's), as a run does whose first checkout is " +
-			"one, never above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
+			"one or, push mirrored there, is read as one by Copilot's own process alone (copilotmirror.go), never " +
+			"above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
 			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
 			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
 			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
@@ -1064,6 +1071,11 @@ func CarriesMemory(runner string) bool {
 	_, on := memoryOf(runner)
 	return on
 }
+
+// RemembersByGitHubRepository reports whether runner is offered the memory
+// GitHub keeps for the repository a run starts in, so its launch reads where
+// the run's repositories are mirrored there ([sandbox.RunRequest.GitHubMirrors]).
+func RemembersByGitHubRepository(runner string) bool { return harnessMemory[runner].ByGitHubRepository }
 
 // formatOf is the format a file of row is merged by, the whole file where
 // the row names none: a path of Formats, or one its names match as
