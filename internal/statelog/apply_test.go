@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -180,6 +181,12 @@ type probeFetch struct {
 	// a restore may have replaced.
 	released  map[uint64]int
 	redeliver []statelog.Message
+
+	// behind has what is handed back arrive after everything queued, as a broker's
+	// does where a request already took the newer records; resumed counts the
+	// placements of the consumer ([statelog.Fetcher]), and unplaced how many still fail.
+	behind            bool
+	resumed, unplaced int
 
 	// log is every record offered, by sequence; a later offer REPLACES the
 	// earlier, as a broker restored from an older copy and written past a
@@ -392,7 +399,11 @@ func (f *probeFetch) Fetch(ctx context.Context, maxMessages, maxBytes int, wait 
 		}
 		// WHAT WAS HANDED BACK COMES FIRST, ahead of the undelivered.
 		if len(f.redeliver) > 0 {
-			f.queue, f.redeliver = slices.Concat(f.redeliver, f.queue), nil
+			if f.behind {
+				f.queue, f.redeliver = slices.Concat(f.queue, f.redeliver), nil
+			} else {
+				f.queue, f.redeliver = slices.Concat(f.redeliver, f.queue), nil
+			}
 		}
 		if deliverable := len(f.queue) - f.withhold; deliverable > 0 {
 			n := min(deliverable, maxMessages)
@@ -417,6 +428,28 @@ func (f *probeFetch) Fetch(ctx context.Context, maxMessages, maxBytes int, wait 
 		case <-time.After(time.Millisecond):
 		}
 	}
+}
+
+// ResumeAt begins again after `after` with every record of the log, unless nothing was
+// fetched yet.
+func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fetches == 0 {
+		return nil
+	}
+	if f.unplaced > 0 {
+		f.unplaced--
+		return errors.New("the probe broker did not place the consumer")
+	}
+	f.resumed++
+	f.queue, f.redeliver = nil, nil
+	for _, seq := range slices.Sorted(maps.Keys(f.log)) {
+		if seq > after {
+			f.queue = append(f.queue, f.log[seq])
+		}
+	}
+	return nil
 }
 
 func (f *probeFetch) Pending(context.Context) (uint64, error) {

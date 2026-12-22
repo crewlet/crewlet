@@ -253,3 +253,5 @@ func (noFetch) Fetch(context.Context, int, int, time.Duration) ([]statelog.Messa
 }
 
 func (noFetch) Pending(context.Context) (uint64, error) { return 0, nil }
+
+func (noFetch) ResumeAt(context.Context, uint64) error { return nil }

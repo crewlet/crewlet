@@ -329,6 +329,26 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	return nil
 }
 
+// ResumeAt implements [statelog.Fetcher]: the next fetch begins with the first record
+// after `after`. A consumer placed there and never pulled from since is there already,
+// as every open and every reset leaves one; any other is rebuilt ([DomainConsumer.Reset]),
+// because what it delivered and nobody consumed would come back behind newer records.
+func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
+	c.mu.Lock()
+	closed := c.closed
+	there := c.cons != nil && c.pull == nil &&
+		c.want.OptStartSeq == domainConsumerConfig(c.name, after).OptStartSeq
+	c.mu.Unlock()
+	switch {
+	case closed:
+		return fmt.Errorf("jetstream: %s's handle was closed; open the "+
+			"consumer again to read it: %w", c.name, errHandleClosed)
+	case there:
+		return nil
+	}
+	return c.Reset(ctx, after)
+}
+
 // consumerFor is the current broker-side consumer, created if a failed reset
 // left none: here because this is where the absence is found, and every
 // caller wants the last reset's position. Idempotent: a consumer the broker

@@ -1653,3 +1653,66 @@ func TestAGroupCreatedFromAStartBeginsThereAndAnExistingOneWhereItStands(t *test
 		t.Fatalf("a group created with no start delivered %d first, want the log's first record", d.Seq)
 	}
 }
+
+// A READER PUT BACK AT ITS CHECKPOINT HANDS OVER EVERYTHING PAST IT IN LOG ORDER, though
+// some of it was delivered, held and handed back while a request already had the newer
+// records. One never read from since it was placed is left alone.
+//
+// Mutations: the consumer kept as it is, and the records come back behind 5; the
+// placement always rebuilt, and every boot pays a delete and a create a log.
+func TestAReaderPutBackHandsOverInLogOrder(t *testing.T) {
+	t.Parallel()
+	q, log := openDomain(t, "CREWLET_RESUME_LOG", "crewlet.resume.log")
+	appendN(t, log, "crewlet.resume.log.task", 3)
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_RESUME_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	created := func() time.Time {
+		t.Helper()
+		info, infoErr := consumerInfo(t, cons)
+		if infoErr != nil {
+			t.Fatalf("info: %v", infoErr)
+		}
+		return info.Created
+	}
+	opened := created()
+	if err := cons.ResumeAt(t.Context(), 0); err != nil {
+		t.Fatalf("ResumeAt on a consumer nobody read: %v", err)
+	}
+	if !created().Equal(opened) {
+		t.Fatal("a consumer nobody read was rebuilt where it stood")
+	}
+
+	held := fetchAll(t, cons, 3)
+	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if got, fetchErr := cons.Fetch(short, 10, 0, 20*time.Second); len(got) != 0 {
+		t.Fatalf("a drained log answered %d record(s) (%v)", len(got), fetchErr)
+	}
+	appendN(t, log, "crewlet.resume.log.task", 2)
+	p, err := cons.standing()
+	if err != nil {
+		t.Fatalf("the standing pull: %v", err)
+	}
+	waitUntil(t, "the newer records to reach the pull's buffer", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.buffered) == 2
+	})
+	for _, m := range held[1:] {
+		if err := m.Release(); err != nil {
+			t.Fatalf("hand %d back: %v", m.Seq, err)
+		}
+	}
+	if err := cons.ResumeAt(t.Context(), 1); err != nil {
+		t.Fatalf("ResumeAt: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, cons, 4)); !slices.Equal(got, []uint64{2, 3, 4, 5}) {
+		t.Fatalf("a reader put back at 1 was handed %v, want 2 to 5 in order", got)
+	}
+	cons.Close()
+	if err := cons.ResumeAt(t.Context(), 1); !errors.Is(err, errHandleClosed) {
+		t.Fatalf("a closed handle was placed (%v)", err)
+	}
+}

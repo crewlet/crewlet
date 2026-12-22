@@ -450,3 +450,74 @@ func TestAReadPastAnotherNodesBarrierIsServed(t *testing.T) {
 			"commit of B's barrier is held", got, written.Position)
 	}
 }
+
+// A LOG WITH GAPS LOSES NO RECORD TO A RESTART. Records a loop held come back from the
+// broker behind the newer ones a request had already taken, and a compacted log's loop
+// has no hole to wait at: it applied the newer ones, its checkpoint passed the others,
+// and it acknowledged them as copies, their rows missing for good.
+//
+// Mutations: the records handed back in place of the consumer, and every case lacks 2
+// and 3; a placement that failed taken for one that didn't, and the last case does.
+func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		loopEnds bool
+		unplaced int
+	}{
+		"the loop ends and runs again":           {loopEnds: true},
+		"a fetch fails under what it holds":      {},
+		"the broker places the consumer the 3rd": {loopEnds: true, unplaced: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hold := storetest.HoldCommits(t)
+			h := newApplyHarnessOn(t, compactedDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
+			h.fetch.behind = true
+			h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+			loop := h.looping(t)
+			until(t, "the write before", func() bool { return h.fetch.ackCount(1) >= 1 })
+			defer hold.Release()
+
+			// HELD: 2 and 3, their transaction at its commit, with 5 and 6 behind them.
+			hold.Arm()
+			h.fetch.offerTogether(2, env(2, "edit", "o2", "op-2", 1), env(3, "edit", "o3", "op-3", 1))
+			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+				t.Fatalf("the write never reached its commit: %v", err)
+			}
+			if tc.loopEnds {
+				loop.cancel()
+				hold.ReleaseFailing(errors.New("the loop ended before the commit returned"))
+				if err := loop.stop(); err != nil {
+					t.Fatalf("the applier stopped with %v", err)
+				}
+			}
+			h.fetch.mu.Lock()
+			h.fetch.unplaced = tc.unplaced
+			h.fetch.mu.Unlock()
+			h.fetch.offerTogether(5, env(5, "edit", "o5", "op-5", 1), env(6, "edit", "o6", "op-6", 1))
+			if tc.loopEnds {
+				h.looping(t)
+			} else {
+				// The run is held for its retry, and the fetch that would fill it fails.
+				h.fetch.fail(1)
+				hold.ReleaseFailing(errors.New("the commit failed"))
+			}
+			until(t, "the loop to stand at the log's end", func() bool { return h.runner.Committed().Seq == 6 })
+			applied := map[uint64]bool{}
+			for _, at := range h.applier.seen() {
+				applied[at.Seq] = true
+			}
+			for _, seq := range []uint64{1, 2, 3, 5, 6} {
+				if !applied[seq] {
+					t.Errorf("the checkpoint passed %d, which is on the log and was never applied", seq)
+				}
+			}
+			h.fetch.mu.Lock()
+			resumed := h.fetch.resumed
+			h.fetch.mu.Unlock()
+			if resumed == 0 {
+				t.Error("the consumer was never put back at the checkpoint")
+			}
+		})
+	}
+}
