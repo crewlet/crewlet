@@ -153,7 +153,7 @@
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
 | `procgroup` | Signals a child process tree as one group, ends what left the group, tells whether a recorded group is still the same one, and sums a group's CPU |
-| `procfs` | What Linux's `/proc` says of this process: the mounts it sees and the control groups that may hold it to less than its machine has. |
+| `procfs` | What Linux's `/proc` says of a process: the mounts it sees, and the control groups it is in, what they hold it to and what they use. |
 | `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, measured against what the node may use of them. |
 | `nodememory` | The memory this node's processes may hold, the least of the machine's and every cgroup limit above the process: the one reader for every bound that is a share of it. |
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
