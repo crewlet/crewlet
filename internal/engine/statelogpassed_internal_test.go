@@ -105,9 +105,9 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 			"fleet's %d — every donor refuses an artefact from another generation",
 			got, own.Generation+1)
 	}
-	if got := want.Generations[vectorsName]; got != s.Domain(vectorsName).runner.Committed().Generation {
-		t.Fatalf("the join would ask for the vectors at generation %d, want this "+
-			"node's own — a peer ahead there is not a history this node lost", got)
+	if got, asked := want.Generations[vectorsName]; asked {
+		t.Fatalf("the join would ask for the vectors at generation %d, want none named: each "+
+			"node re-anchors its own copy, so a donor at another generation holds the same history", got)
 	}
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {

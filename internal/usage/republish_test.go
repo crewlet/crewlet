@@ -277,6 +277,57 @@ func TestAPassThatDidNotSettleIsAnsweredAgain(t *testing.T) {
 	}
 }
 
+// A SNAPSHOT THAT REPLACED THE ROWS OWES EVERY DAY AGAIN, with no generation risen:
+// a day this node published into a tail the log lost is in no log, and the donor's
+// rows can lack it. Told while it runs, or started after a crash that forgot what was
+// answered. A start that was told nothing sends none.
+func TestAReplacedCopyOwesEveryDayAgain(t *testing.T) {
+	t.Parallel()
+	own, peer := openStore(t), openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	older := daysBack(noon, 5, 10)
+	day := older.Format(time.DateOnly)
+	ev := &events{t: t, db: own}
+	ev.phase(older, "seat-2", "t2", "execute", "", 7, 1)
+
+	l := &fleetLog{t: t, own: own, peer: peer, peerFollow: true, held: map[string]bool{}}
+	seen := &seenGenerations{}
+	seen.set(usage.Generations{"node-a": 0, "node-b": 0})
+	c := &clock{t: noon}
+	p := fleetPublisher(t, own, l, c, seen)
+	flush := func(p *usage.Publisher, after time.Duration) int {
+		t.Helper()
+		l.reset()
+		c.set(noon.Add(after))
+		if err := p.Flush(t.Context()); err != nil {
+			t.Fatalf("the flush after %s: %v", after, err)
+		}
+		return l.sentOn(day)
+	}
+	if n := flush(p, 0); n == 0 {
+		t.Fatal("the premise: the first pass sent nothing five days back")
+	}
+	if n := flush(p, time.Minute); n != 0 {
+		t.Fatalf("a tick with nothing moved sent %d record(s) five days back", n)
+	}
+	p.RowsReplaced()
+	if n := flush(p, 2*time.Minute); n == 0 {
+		t.Error("a snapshot replaced the rows, and nothing five days back was sent again")
+	}
+	if n := flush(p, 3*time.Minute); n != 0 {
+		t.Errorf("the tick after the pass sent %d record(s) five days back again", n)
+	}
+	if n := flush(fleetPublisher(t, own, l, c, seen), 4*time.Minute); n != 0 {
+		t.Errorf("a restart that adopted nothing sent %d record(s) five days back", n)
+	}
+	if err := own.ForgetUsageRepublished(t.Context()); err != nil {
+		t.Fatalf("ForgetUsageRepublished: %v", err)
+	}
+	if n := flush(fleetPublisher(t, own, l, c, seen), 5*time.Minute); n == 0 {
+		t.Error("a start after an adoption sent nothing five days back")
+	}
+}
+
 // A NODE JOINING IS NOT A REANCHOR.
 //
 // A joining data node appears at its donor snapshot's generation and lacks

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -811,6 +812,77 @@ func TestAWriteFenceReadsTheFloorAtTheGenerationItNames(t *testing.T) {
 	if got, err := s.floorOf(doclet.Domain{}.Name())(t.Context(), generation); err != nil || got != 0 {
 		t.Fatalf("the pages fence reads the tracker's floor as %d (err %v), want 0",
 			got, err)
+	}
+}
+
+// A JOIN READS A FLOOR FROM THE GENERATION AHEAD ON A LOG EACH NODE RE-ANCHORS FOR
+// ITSELF, since its generations are one stream's; on every other log it is a dead
+// number space against a live one, and refuses. A floor from the generation before
+// licenses nothing on either.
+func TestAJoinReadsTheFloorAcrossTheGenerationsOfOneStream(t *testing.T) {
+	t.Parallel()
+	const generation = 4
+	read := publishedFloors{domains: map[string]domainFloor{}, at: time.Now()}
+	for _, domain := range registeredDomains() {
+		read.domains[domain.Name()] = domainFloor{found: true,
+			row: coord.TrimFloor{Domain: domain.Name(), Generation: generation, Floor: 700}}
+	}
+	for _, domain := range registeredDomains() {
+		if got, err := read.joining(domain, generation); err != nil || got != 700 {
+			t.Errorf("%s's floor at its own generation reads %d, %v, want 700", domain.Name(), got, err)
+		}
+		if got, err := read.joining(domain, generation+1); err != nil || got != 0 {
+			t.Errorf("%s's floor from the generation before reads %d, %v, want 0", domain.Name(), got, err)
+		}
+		got, err := read.joining(domain, generation-1)
+		if domain.ClaimsIdentity() && err == nil {
+			t.Errorf("%s's floor from the generation ahead reads %d, want a refusal", domain.Name(), got)
+		}
+		if !domain.ClaimsIdentity() && (err != nil || got != 700) {
+			t.Errorf("%s's floor from the generation ahead reads %d, %v, want 700", domain.Name(), got, err)
+		}
+	}
+}
+
+// AN ARTEFACT PAST THE END OF A LOG WHOSE GENERATION THE ASK LEFT OUT IS REFUSED:
+// it was taken before the log lost records, and nothing else about it says so.
+func TestAnArtefactPastTheEndOfALogEachNodeReanchorsIsRefused(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	artefact := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}
+	for _, domain := range registeredDomains() {
+		at := s.Domain(domain.Name()).runner.Committed()
+		artefact.Domains[domain.Name()] = statelog.DomainPosition{Stream: at.Stream, Seq: at.Seq,
+			Generation: at.Generation}
+	}
+	if err := s.stillUsable(t.Context(), s.openLogs(), artefact); err != nil {
+		t.Fatalf("the control, an artefact of this node's own positions: %v", err)
+	}
+	own := 0
+	for _, domain := range registeredDomains() {
+		if domain.ClaimsIdentity() {
+			continue
+		}
+		own++
+		name := domain.Name()
+		stats, err := s.Domain(name).log.Stats(t.Context())
+		if err != nil {
+			t.Fatalf("read %s's log: %v", name, err)
+		}
+		past := statelog.Manifest{Domains: maps.Clone(artefact.Domains)}
+		at := past.Domains[name]
+		// Far past it: this node goes on publishing to the log meanwhile.
+		at.Seq = stats.LastSeq + 1_000
+		past.Domains[name] = at
+		if err := s.stillUsable(t.Context(), s.openLogs(), past); err == nil ||
+			!strings.Contains(err.Error(), "past its end") {
+			t.Errorf("an artefact at %d of %s, which ends at %d, answers %v, want a refusal", at.Seq, name,
+				stats.LastSeq, err)
+		}
+	}
+	if own == 0 {
+		t.Fatal("no log is re-anchored by each node, so the case asks nothing")
 	}
 }
 

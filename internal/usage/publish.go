@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -350,6 +351,9 @@ type Publisher struct {
 	answeredRead bool
 	republishing Generations
 
+	// replaced is set by [Publisher.RowsReplaced] and taken by the next tick.
+	replaced atomic.Bool
+
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
 }
@@ -473,6 +477,15 @@ func (p *Publisher) Nudge() {
 	case p.nudge <- struct{}{}:
 	default:
 	}
+}
+
+// RowsReplaced tells the publisher that a peer's snapshot replaced this node's
+// rows. They can lack days it published into a tail the log lost, and it would not
+// send those again, since they did not move: the next tick starts a pass over every
+// day (republish.go). It never blocks.
+func (p *Publisher) RowsReplaced() {
+	p.replaced.Store(true)
+	p.Nudge()
 }
 
 // Run flushes at once and then every [PublisherDeps.Every] — [FlushInterval]

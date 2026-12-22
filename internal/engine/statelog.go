@@ -291,8 +291,9 @@ type stateLog struct {
 
 	// usagePublisher is this node's running usage publisher, else nil: the
 	// usage applier's first drain wakes it ([stateLog.onDrained]), which ends
-	// a reanchor of the usage log. Atomic: the engine arms and stops it while
-	// an applier runs.
+	// a reanchor of the usage log, and an adoption tells it that its rows were
+	// replaced ([stateLog.estateReplaced]). Atomic: the engine arms and stops it
+	// while an applier runs.
 	usagePublisher atomic.Pointer[usage.Publisher]
 
 	// donor is this node's donor once [Engine.startSnapshots] built it, nil
@@ -1400,6 +1401,21 @@ func (p publishedFloors) floor(domain string, generation uint32) (uint64, error)
 	return floorFor(row, found, domain, generation)
 }
 
+// joining is [publishedFloors.floor] for a join. On a log that claims no identity
+// the nodes stand at different generations of one stream, whose sequences are one
+// space, so a floor published above generation counts as it stands rather than
+// refusing the join.
+func (p publishedFloors) joining(domain statelog.Domain, generation uint32) (uint64, error) {
+	row, found, err := p.row(domain.Name())
+	if err != nil {
+		return 0, err
+	}
+	if !domain.ClaimsIdentity() {
+		generation = max(generation, row.Generation)
+	}
+	return floorFor(row, found, domain.Name(), generation)
+}
+
 // unread is why every unreadable domain failed, joined in name order; nil when
 // every key answered. For a reader that needs every domain at once.
 func (p publishedFloors) unread() error {
@@ -2048,8 +2064,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		Record: func(ctx context.Context, began time.Time, donor string,
 			m statelog.Manifest, phase statelog.AdoptionPhase) error {
 
-			return statelog.RecordAdoption(ctx, e.backends.Store, began,
-				donor, m, phase)
+			return e.recordAdoption(ctx, began, donor, m, phase)
 		},
 	})
 	if err != nil {
@@ -2102,6 +2117,21 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	// No line of its own: the adopter writes `statelog_adopted`, and a second
 	// here made one adoption read as two.
 	return joinAdopted, need, nil
+}
+
+// recordAdoption advances the adoption's history row, and BEFORE THE INSTALL has the
+// usage publisher owe every day again, so a crash after it still does: the donor's
+// rows can lack days this node published into a tail the log lost, and it sends a
+// day only when it moves ([usage.Publisher.RowsReplaced]).
+func (e *Engine) recordAdoption(ctx context.Context, began time.Time, donor string,
+	m statelog.Manifest, phase statelog.AdoptionPhase) error {
+
+	if phase == statelog.AdoptionScrubbed {
+		if err := e.backends.Store.ForgetUsageRepublished(ctx); err != nil {
+			return err
+		}
+	}
+	return statelog.RecordAdoption(ctx, e.backends.Store, began, donor, m, phase)
 }
 
 // joinOutcome is what a join concluded. "Adopted nothing" is several facts to a
@@ -2642,11 +2672,18 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if !found || reanchored {
 			generation = fleet[name]
 		}
-		floor, err := floors.floor(name, generation)
+		floor, err := floors.joining(domain, generation)
 		if err != nil {
 			return joinNeed{}, err
 		}
-		want.Generations[name] = generation
+		// NO GENERATION ASKED FOR ON A LOG EACH NODE RE-ANCHORS FOR ITSELF: donor
+		// and joiner can stand at two of them over one stream, and one that had
+		// nothing to re-anchor would refuse for good the snapshot of one that had.
+		// The stream's instant and the log's two ends hold such an artefact
+		// instead ([stateLog.stillUsable]).
+		if domain.ClaimsIdentity() {
+			want.Generations[name] = generation
+		}
 		want.StreamCreatedAt[name] = stats.CreatedAt
 		if usable := max(first, floor); usable > 0 {
 			want.Need[name] = usable - 1
@@ -2708,29 +2745,30 @@ func passedByAReanchor(domain statelog.Domain, at statelog.Position, found bool,
 func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.DomainLog,
 	m statelog.Manifest) error {
 
-	names := registeredNames()
-	for _, name := range names {
-		if _, named := m.Domains[name]; !named {
-			return fmt.Errorf("the artefact names no position for %s", name)
+	domains := registeredDomains()
+	for _, domain := range domains {
+		if _, named := m.Domains[domain.Name()]; !named {
+			return fmt.Errorf("the artefact names no position for %s", domain.Name())
 		}
 	}
 	floors := make(chan publishedFloors, 1)
 	go func() { floors <- s.readFloors(ctx) }()
-	stats := make([]jetstream.LogStats, len(names))
-	errs := make([]error, len(names))
+	stats := make([]jetstream.LogStats, len(domains))
+	errs := make([]error, len(domains))
 	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Go(func() { stats[i], errs[i] = logs[name].Stats(ctx) })
+	for i, domain := range domains {
+		wg.Go(func() { stats[i], errs[i] = logs[domain.Name()].Stats(ctx) })
 	}
 	wg.Wait()
 	read := <-floors
-	for i, name := range names {
+	for i, domain := range domains {
+		name := domain.Name()
 		at := m.Domains[name]
 		if errs[i] != nil {
 			return errs[i]
 		}
 		first := stats[i].FirstSeq
-		floor, err := read.floor(name, at.Generation)
+		floor, err := read.joining(domain, at.Generation)
 		if err != nil {
 			return err
 		}
@@ -2745,6 +2783,13 @@ func (s *stateLog) stillUsable(ctx context.Context, logs map[string]*jetstream.D
 				"adopting it would install a history this log does not have",
 				name, at.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
 				stats[i].CreatedAt.UTC().Format(time.RFC3339Nano))
+		}
+		// WHERE THE ASK NAMED NO GENERATION, an artefact from before a restore
+		// matches everything but the log's end, which it stands past.
+		if last := stats[i].LastSeq; !domain.ClaimsIdentity() && at.Seq > last {
+			return fmt.Errorf("%s's log ends at %d and the artefact is at %d, so it "+
+				"was taken before the log lost records and adopting it would install "+
+				"rows past its end", name, last, at.Seq)
 		}
 		// The floor is included here, unlike the behind test: a position
 		// the trim may delete will be gone by the time this node replays.

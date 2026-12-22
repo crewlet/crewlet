@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -56,28 +59,7 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	// snapshot its peers adopt.
 	ea, backA := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
-	var reanchored []string
-	for _, running := range a.running() {
-		name := running.domain.Name()
-		if err := running.runner.StreamIdentity(); err == nil {
-			continue
-		}
-		view, err := ea.ReanchorStatus(t.Context(), running.spec.Name)
-		if err != nil {
-			t.Fatalf("ReanchorStatus of %s: %v", name, err)
-		}
-		plan, err := ea.Reanchor(t.Context(), ReanchorRequest{
-			Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator,
-		})
-		if err != nil {
-			t.Fatalf("Reanchor of %s: %v", name, err)
-		}
-		reanchored = append(reanchored, name)
-		waitUntil(t, 10*time.Second, name+"'s applier to resume", func() bool {
-			at := running.runner.Committed()
-			return running.runner.StreamIdentity() == nil && at.Generation == plan.Generation && at.Seq > plan.Cursor
-		})
-	}
+	reanchored := reanchorWhatItIsAheadOn(t, ea)
 	if at := a.Domain(tracker).runner.Committed(); at.Generation != 1 {
 		t.Fatalf("A re-anchored %v and its tracker stands at %s, want generation 1", reanchored, at)
 	}
@@ -85,38 +67,12 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 		t.Fatalf("A re-anchored the knowledge base too (%s), so somebody decided about B's pages", at)
 	}
 	a.publishPositions(t.Context())
-	dir := filepath.Join(t.TempDir(), "snapshots")
-	lag := uint64(0)
-	var logs []statelog.Registered
-	for _, domain := range registeredDomains() {
-		logs = append(logs, statelog.Registered{Domain: domain, Spec: domain.Stream(),
-			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} }})
-	}
-	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
-		Domains: logs, File: a.estate(), Dir: dir, NodeID: d.a.Node.ID, EngineVersion: "v0.0.0-test",
-		Recipients: func(context.Context) (int, error) { return 1, nil }, Interval: 24 * time.Hour,
-	})
-	if err != nil {
-		t.Fatalf("NewSnapshotter: %v", err)
-	}
-	manifest, err := snapper.Take(t.Context())
-	if err != nil {
-		t.Fatalf("A's snapshot: %v", err)
-	}
+	offered := snapshotOf(t, ea, d.a.Node.ID)
 	ea.Stop(context.Background())
 	backA.Close(context.Background())
 
 	// B BOOTS on the restored broker with A's snapshot on offer.
-	eb, back := bootNodeWith(t, &d.b, d.cfg, func(back *Backends) {
-		q := back.Queue.(*jetstream.Queue)
-		claimPresences(t, back.Coord, map[string][]string{d.a.Node.ID: {"data"}})
-		serveDonor(t, nil, q.Conn(), statelog.DonorDeps{
-			NodeID: d.a.Node.ID,
-			Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
-			Newest: func() (statelog.Manifest, bool) { return manifest, true },
-			Path:   func(m statelog.Manifest) string { return filepath.Join(dir, m.Artifact) },
-		})
-	})
+	eb, back := bootNodeWith(t, &d.b, d.cfg, offered)
 	b := eb.core.Load().log
 	if n := held(eb); n != written {
 		t.Fatalf("B holds %d of the %d pages only it held, its tracker at %s and its knowledge base at %s (A "+
@@ -164,5 +120,169 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	if need, err = b.replayable(t.Context(), b.openLogs()); err != nil || len(need.kept) != 0 ||
 		!slices.Contains(need.passed, pages) {
 		t.Fatalf("replayable = %+v, %v once A re-anchored the knowledge base too, want nothing kept", need, err)
+	}
+}
+
+// reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, and
+// answers which.
+func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
+	t.Helper()
+	var reanchored []string
+	for _, running := range e.core.Load().log.running() {
+		name := running.domain.Name()
+		if err := running.runner.StreamIdentity(); err == nil {
+			continue
+		}
+		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+		if err != nil {
+			t.Fatalf("ReanchorStatus of %s: %v", name, err)
+		}
+		plan, err := e.Reanchor(t.Context(), ReanchorRequest{
+			Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator,
+		})
+		if err != nil {
+			t.Fatalf("Reanchor of %s: %v", name, err)
+		}
+		reanchored = append(reanchored, name)
+		waitUntil(t, 10*time.Second, name+"'s applier to resume", func() bool {
+			at := running.runner.Committed()
+			return running.runner.StreamIdentity() == nil && at.Generation == plan.Generation && at.Seq >= plan.Cursor
+		})
+	}
+	return reanchored
+}
+
+// snapshotOf takes a snapshot of e's rows as node, and answers what puts it on offer
+// to a node that boots ([bootNodeWith]).
+func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "snapshots")
+	lag := uint64(0)
+	var logs []statelog.Registered
+	for _, domain := range registeredDomains() {
+		logs = append(logs, statelog.Registered{Domain: domain, Spec: domain.Stream(),
+			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} }})
+	}
+	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
+		Domains: logs, File: e.core.Load().log.estate(), Dir: dir, NodeID: node, EngineVersion: "v0.0.0-test",
+		Recipients: func(context.Context) (int, error) { return 1, nil }, Interval: 24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("NewSnapshotter: %v", err)
+	}
+	manifest, err := snapper.Take(t.Context())
+	if err != nil {
+		t.Fatalf("%s's snapshot: %v", node, err)
+	}
+	return func(back *Backends) {
+		q := back.Queue.(*jetstream.Queue)
+		claimPresences(t, back.Coord, map[string][]string{node: {"data"}})
+		serveDonor(t, nil, q.Conn(), statelog.DonorDeps{
+			NodeID: node,
+			Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
+			Newest: func() (statelog.Manifest, bool) { return manifest, true },
+			Path:   func(m statelog.Manifest) string { return filepath.Join(dir, m.Artifact) },
+		})
+	}
+}
+
+// A NODE AT THE COPY'S AGE ADOPTS FROM ONE THAT RE-ANCHORED ITS USAGE DAYS.
+//
+// The ordinary restore: one node has the newer rows, the usage days' among them, and
+// re-anchors every log as told, that one too, or it takes no snapshot. The other has
+// nothing to re-anchor there and stays at the generation before, so asking for the
+// usage days at its OWN generation it refused that snapshot for good.
+func TestANodeAtTheCopysAgeAdoptsFromOneThatReanchoredItsUsageDays(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	days, tracker := usage.Domain{}.Name(), worklet.Domain{}.Name()
+
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	a := ea.core.Load().log
+	quietHeartbeat(a)
+	onDays := a.Domain(days)
+	stats, err := onDays.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the usage log: %v", err)
+	}
+	// A'S CHECKPOINT PAST THE USAGE LOG'S END, as its own days published after the
+	// copy leave it.
+	a.haltApplier(days)
+	if err := ea.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `
+			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
+			VALUES (?, 0, ?, ?, ?, 0)
+			ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
+			onDays.spec.Name, int64(stats.LastSeq+1_000),
+			store.EncodeTime(stats.CreatedAt), store.EncodeTime(time.Now().UTC()))
+		return err
+	}); err != nil {
+		t.Fatalf("move A's usage checkpoint: %v", err)
+	}
+	a.resumeApplier(t.Context(), days)
+	waitUntil(t, 10*time.Second, "A to find its usage rows past the log", func() bool {
+		a.publishPositions(t.Context())
+		return errors.Is(onDays.runner.StreamIdentity(), statelog.ErrAheadOfLog)
+	})
+	reanchored := reanchorWhatItIsAheadOn(t, ea)
+	if !slices.Contains(reanchored, days) || !slices.Contains(reanchored, tracker) {
+		t.Fatalf("A re-anchored %v, want the usage days and the tracker among them", reanchored)
+	}
+	a.publishPositions(t.Context())
+	offered := snapshotOf(t, ea, d.a.Node.ID)
+	ea.Stop(context.Background())
+	backA.Close(context.Background())
+
+	eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
+	b := eb.core.Load().log
+	for _, name := range []string{days, tracker} {
+		if at := b.Domain(name).runner.Committed(); at.Generation != 1 {
+			t.Errorf("B's %s stands at %s, want the generation A re-anchored it into (it re-anchored %v)",
+				name, at, reanchored)
+		}
+	}
+	if got := taskState(t, eb, "t-1"); got != d.before {
+		t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
+	}
+}
+
+// AN ADOPTION OWES THE USAGE DAYS AGAIN: durably before the install, whatever happens
+// after it, and at once in the publisher that is running.
+func TestAnAdoptionOwesEveryUsageDayAgain(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s, db := e.core.Load().log, e.backends.Store
+	answered := func() bool {
+		t.Helper()
+		_, ok, err := db.UsageRepublished(t.Context())
+		if err != nil {
+			t.Fatalf("UsageRepublished: %v", err)
+		}
+		return ok
+	}
+	waitUntil(t, 30*time.Second, "the publisher's first pass", func() bool {
+		s.publishPositions(t.Context())
+		if p := s.usagePublisher.Load(); p != nil {
+			p.Nudge()
+		}
+		return answered()
+	})
+	began := time.Now().UTC()
+	record := func(phase statelog.AdoptionPhase) {
+		t.Helper()
+		if err := e.recordAdoption(t.Context(), began, "node-a", statelog.Manifest{SHA256: "x"}, phase); err != nil {
+			t.Fatalf("record the adoption at %s: %v", phase, err)
+		}
+	}
+	record(statelog.AdoptionScrubbed)
+	if answered() {
+		t.Fatal("before the install the days still read as published")
+	}
+	s.estateReplaced()
+	waitUntil(t, 30*time.Second, "the running publisher to publish every day again", answered)
+	record(statelog.AdoptionInstalled)
+	record(statelog.AdoptionComplete)
+	if !answered() {
+		t.Error("the phases after the install forgot what was published since")
 	}
 }

@@ -716,6 +716,19 @@ func (d *DB) SetUsageRepublished(ctx context.Context, generations string) error 
 	return nil
 }
 
+// ForgetUsageRepublished forgets it, so the publisher publishes every day again:
+// a snapshot that replaces the rows can lack days this node published into a tail
+// the log lost.
+func (d *DB) ForgetUsageRepublished(ctx context.Context) error {
+	if d == nil || d.sql == nil {
+		return ErrNoEstate
+	}
+	if _, err := d.sql.ExecContext(ctx, `DELETE FROM usage_republished`); err != nil {
+		return fmt.Errorf("store: forget the usage generations republished under: %w", err)
+	}
+	return nil
+}
+
 // UsageDayWindow reads the window this node's usage publisher first cut the
 // company day `label` on ([DB.PinUsageDay]), and false when it has cut none.
 //

@@ -24,6 +24,10 @@ import (
 // in as [PublisherDeps.Generations]); the applier a reanchor relaunches wakes
 // the publisher on its first drain ([Publisher.Nudge]). A day past the floor
 // keeps its pre-restore value on the re-anchoring node.
+//
+// AND AFTER A SNAPSHOT REPLACED THIS NODE'S ROWS ([Publisher.RowsReplaced]): a day
+// it published into a tail the log lost was in those rows and is in no log, so the
+// donor's can lack it, and no generation need rise to say so.
 
 // Generations is the usage log's generation on each data node, keyed by node
 // id, as the positions register states it. A RISE IS A REANCHOR, a mere change
@@ -123,6 +127,9 @@ func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 	if !known {
 		return nil
 	}
+	if p.replaced.Swap(false) {
+		p.answered, p.republishing = nil, nil
+	}
 	current := p.answered
 	if p.republishing != nil {
 		current = p.republishing
@@ -158,12 +165,13 @@ func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor ti
 	if p.answered == nil {
 		// NO REANCHOR IS CLAIMED where this node's store records no pass at
 		// all: that is every data node's first start — whose event log holds
-		// nothing yet, so the pass costs nothing — or one that stopped before
-		// its first pass settled. Told a reanchor, an operator looking at a
-		// fresh fleet would go looking for one that never happened.
-		detail = "this node has not recorded publishing every day under any of " +
-			"the fleet's usage generations, so every day its event log holds is " +
-			"published under them"
+		// nothing yet, so the pass costs nothing — one that stopped before its
+		// first pass settled, or one that adopted a snapshot. Told a reanchor,
+		// an operator looking at a fresh fleet would go looking for one that
+		// never happened.
+		detail = "this node has not published every day since it started for the " +
+			"first time, or since a peer's snapshot last replaced its rows, so " +
+			"every day its event log holds is published"
 	}
 	p.deps.Logger.InfoContext(ctx, "usage_republish_started",
 		"generations", seen.String(), "answered", p.answered.String(), "from", first.Label,

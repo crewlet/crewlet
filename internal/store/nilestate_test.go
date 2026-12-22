@@ -116,6 +116,9 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 		"SetUsageRepublished": func(t *testing.T) {
 			wantErrNoEstate(t, d.SetUsageRepublished(ctx, "node-a@1"))
 		},
+		"ForgetUsageRepublished": func(t *testing.T) {
+			wantErrNoEstate(t, d.ForgetUsageRepublished(ctx))
+		},
 		"UsageDayWindow": func(t *testing.T) {
 			_, ok, err := d.UsageDayWindow(ctx, "2026-09-23")
 			wantErrNoEstate(t, err)
