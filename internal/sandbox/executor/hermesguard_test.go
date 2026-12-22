@@ -20,12 +20,16 @@ import (
 // path, a client certificate, an entry Hermes skips as suspicious or for its
 // cost table, a header beside the one header a row's run may send); and it
 // records NO_PROXY and no_proxy as Hermes's env load leaves them, the managed
-// .env last, in $HOME/observed.noproxy.
+// .env last, in $HOME/observed.noproxy, and the chat platforms its gateway
+// would connect in $HOME/observed.platforms.
 const hermesReach = `import json, os
 from hermes_cli.env_loader import load_hermes_dotenv
 load_hermes_dotenv(hermes_home=os.environ["HERMES_HOME"])
 with open(os.path.join(os.environ["HOME"], "observed.noproxy"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("NO_PROXY", "no_proxy")}, f)
+from gateway.config import load_gateway_config
+with open(os.path.join(os.environ["HOME"], "observed.platforms"), "w") as f:
+    json.dump(sorted(p.value for p, c in load_gateway_config().platforms.items() if c.enabled), f)
 from hermes_cli.config import load_config
 from tools.mcp_tool_common import mcp_server_enabled
 from tools.mcp_tool_config import _malformed_cost_table, _suspicious_mcp_issues
@@ -266,6 +270,67 @@ func TestEnablingTheRunsHermesPluginLeavesTheBoxsConfigurationAlone(t *testing.T
 	}
 	if want := []string{"home-plugin", "crewlet-runner"}; !slices.Equal(overlay.Plugins.Enabled, want) {
 		t.Errorf("the run enables the plugins %v, want the box's and then its own: %v", overlay.Plugins.Enabled, want)
+	}
+}
+
+// A RUN'S OWN GATEWAY CONNECTS TO NO CHAT PLATFORM, whichever shape of block,
+// `.env` or the environment configures it, a plugin's platform too. In a home in
+// the box a person's platforms are as they configured them. Nothing of it is
+// written to the linked home.
+//
+// Mutations, each red: state none off; state only `platforms.<name>`; only the
+// platforms a file configures; leave a plugin's out; state them off in a home
+// in the box.
+func TestTheGatewayOfARunsOwnHermesHomeConnectsNoChatPlatform(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		env   map[string]string
+		inBox string
+	}{
+		"a block under platforms":         {files: map[string]string{"config.yaml": `{"platforms": {"slack": {"enabled": true}}}`}, inBox: `["slack"]`},
+		"a block under gateway.platforms": {files: map[string]string{"config.yaml": `{"gateway": {"platforms": {"slack": {"enabled": true}}}}`}, inBox: `["slack"]`},
+		"a block under gateway":           {files: map[string]string{"config.yaml": `{"gateway": {"api_server": {"enabled": true}}}`}, inBox: `["api_server"]`},
+		"a block of its own":              {files: map[string]string{"config.yaml": `{"telegram": {"enabled": true}}`}, inBox: `["telegram"]`},
+		"a variable in .env":              {files: map[string]string{"config.yaml": `{}`, ".env": "TELEGRAM_BOT_TOKEN=t\n"}, inBox: `["telegram"]`},
+		"a variable of the box": {files: map[string]string{"config.yaml": `{}`}, env: map[string]string{"SLACK_BOT_TOKEN": "t"},
+			inBox: `["slack"]`},
+		"a plugin's platform": {files: map[string]string{"config.yaml": `{"platforms": {"their-chat": {"enabled": true}}}`,
+			"plugins/their-chat/plugin.yaml": ""}, inBox: `["their-chat"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, linked := range []bool{true, false} {
+				runner, box := hermesGuardBox(t)
+				home, want := box.Home()+"/.hermes", tc.inBox
+				if linked {
+					home, want = filepath.Join(t.TempDir(), "hermes"), `[]`
+				}
+				for rel, body := range tc.files {
+					if err := os.MkdirAll(filepath.Dir(filepath.Join(home, rel)), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if linked {
+					if err := os.Symlink(home, box.Home()+"/.hermes"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge, Env: tc.env}); !res.Success {
+					t.Fatalf("linked %v: the run failed: %s", linked, res.Error)
+				}
+				if got := boxFile(t, box, box.Home()+"/observed.platforms"); got != want {
+					t.Errorf("linked %v: the run's gateway connects %s, want %s", linked, got, want)
+				}
+				if got := boxFileIfAny(home + "/config.yaml"); got != tc.files["config.yaml"] {
+					t.Errorf("linked %v: the home's config.yaml reads %s after the run, want it as it was", linked, got)
+				}
+			}
+		})
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -94,13 +95,14 @@ func TestAHermesHomeLinkedOutOfTheBoxGivesTheRunAHomeOfItsOwn(t *testing.T) {
 					got = append(got, e.Name())
 				}
 			}
-			want := []string{".anthropic_oauth.json", ".env", "SOUL.md", "auth.json", "auth.lock", "config.yaml", "hooks",
-				"mcp-tokens", "memories", "plugin-data", "shared", "skills", "skins"}
+			want := []string{".anthropic_oauth.json", ".env", ".op.env", "ESTOP", "SOUL.md", "auth.json", "auth.lock",
+				"config.yaml", "hooks", "mcp-tokens", "memories", "memory_store.db", "pending", "plugin-data", "shared",
+				"shell-hooks-allowlist.json", "shell-hooks-allowlist.json.lock", "skill-bundles", "skills", "skins", "vault"}
 			if !slices.Equal(got, want) {
 				t.Errorf("the run's own home links %v, want %v", got, want)
 			}
 			for rel, body := range map[string]string{"auth.lock": "locked", "shared/nous_auth.json": "{}", "auth.json": "refreshed",
-				"mcp-tokens/one.json": "{}"} {
+				"mcp-tokens/one.json": "{}", "vault/vault.json.enc": "a login"} {
 				if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
 					t.Fatalf("writing %s through the run's own home: %v", rel, err)
 				}
@@ -214,12 +216,13 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 }
 
 // HERMES'S OWN PROGRAMS ARE LINKED WHERE THE LINKED HOME HOLDS THEM, so a run's
-// start prepares none again, and not where it holds none; its `installs` not
+// start prepares none again, and not where it holds none, with what a memory
+// provider, a local model and the like keep there alike; its `installs` not
 // where that home has profiles, whose plugins Hermes picks the environment there
 // by, so a run's start changes it for nobody.
 //
-// Mutations, each red: link neither; link one that is not there; link
-// `installs` beside profiles; keep a link once its directory is gone.
+// Mutations, each red: link neither, or drop a name; link one that is not
+// there; link `installs` beside profiles; keep a link once its directory is gone.
 func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.T) {
 	t.Parallel()
 	for _, sh := range boxShellsAndTools(t) {
@@ -253,6 +256,59 @@ func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.
 			if got := linked(); got != nil {
 				t.Errorf("with the programs gone the run links %v, want none", got)
 			}
+			for _, name := range []string{"honcho.json", "mem0.json", "supermemory.json", "hindsight/config.json", "byterover/one",
+				"models/one.gguf", "runtimes/llamacpp/server.json", "npmrc", "lsp/bin/gopls"} {
+				putAt(t, filepath.Join(person, name), "theirs")
+				home, _ := settled(t, sh.argv, paths)
+				if got := readAt(filepath.Join(home, name)); got != "theirs" {
+					t.Errorf("the run's own %s reads %q, want the linked home's", name, got)
+				}
+			}
+		})
+	}
+}
+
+// A SIGN-IN WHOSE WRITER REPLACES ITS LINK STAYS THE LINKED HOME'S: the Google
+// skill's, which a refresh in a run leaves as a file in the box, is linked anew
+// at the next launch, and goes from the box once the linked home has none. One
+// made in the box while the linked home has none stays in the box.
+//
+// Mutations, each red: link it only where the box has none; keep the box's file
+// once the linked home's is gone; remove one the box made itself.
+func TestASignInARunReplacedIsTheLinkedHomesAgain(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			const name = "google_token.json"
+			paths, person := linkedHermesHome(t, map[string]string{name: "theirs"})
+			replace := func(body string) {
+				t.Helper()
+				putAt(t, paths.HermesRunHome()+"/next", body)
+				if err := os.Rename(paths.HermesRunHome()+"/next", paths.HermesRunHome()+"/"+name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reads := func(when, want string) {
+				t.Helper()
+				home, _ := settled(t, sh.argv, paths)
+				if got := readAt(home + "/" + name); got != want {
+					t.Errorf("%s the run's sign-in reads %q, want %q", when, got, want)
+				}
+			}
+			reads("at first", "theirs")
+			replace("refreshed in the box")
+			reads("after a run refreshed it", "theirs")
+			replace("refreshed again")
+			if err := os.Remove(filepath.Join(person, name)); err != nil {
+				t.Fatal(err)
+			}
+			reads("once the linked home has none", "")
+			replace("the box's own")
+			reads("made in the box", "the box's own")
+			reads("at the launch after", "the box's own")
+			putAt(t, filepath.Join(person, name), "theirs anew")
+			reads("once the linked home has one again", "theirs anew")
 		})
 	}
 }
@@ -283,6 +339,30 @@ func TestALinkedHermesHomeThatTakesNoDirectoryRefusesTheRun(t *testing.T) {
 				t.Errorf("the launch answered %v, saying %q; want it refused naming shared", err, said)
 			}
 		})
+	}
+}
+
+// A RUN WHOSE OWN GATEWAY WOULD CONNECT A CHAT PLATFORM ALL THE SAME IS REFUSED,
+// naming it: here with a managed scope that states none off, as on a release
+// that read the statement no more. In a home in the box it is no reason.
+//
+// Mutation: drop the guard's own look, and the run starts.
+func TestARunWhoseOwnGatewayWouldConnectAChatPlatformIsRefused(t *testing.T) {
+	t.Parallel()
+	sh := boxShellsHere(t)[0]
+	bin, paths := hermesLauncherStandIn(t), Paths{Home: t.TempDir()}
+	putAt(t, paths.HermesCarry(), string(hermesCarryScript))
+	putAt(t, paths.HermesHome()+"/config.yaml", `{"platforms": {"telegram": {"enabled": true}}}`)
+	putAt(t, paths.HermesOverlay(), `{"plugins": {"enabled": ["`+hermesPluginName+`"]}}`)
+	for own, refused := range map[string]bool{"yes": true, "": false} {
+		script := "hhown=" + own + "\n" + hermesCarryRun(paths) + hermesGuard(sandbox.RunRequest{})
+		cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the script under test
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
+		out, err := cmd.CombinedOutput()
+		if got := err != nil && strings.Contains(string(out), "would connect to the chat platforms telegram"); got != refused {
+			t.Errorf("in a home of its own %q the launch answered %v, saying %q; want it refused: %v", own, err, out, refused)
+		}
 	}
 }
 

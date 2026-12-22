@@ -167,12 +167,11 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 // earlier run's gateway stopped; the checkouts handed in its system prompt
 // ([hermesCheckouts]); the session settled and the overlay installed
 // ([hermesSessionGate]); the store holding it and the seat's other sessions
-// alone ([hermesSearched]); the run refused where the box would switch
-// its own server, plugin or hook off ([hermesGuard]); the session recorded; the
-// client under the end protocol ([launchHarness]), again after a discard
-// Hermes asks for ([hermesDiscard]); the gateway stopped, the checkouts'
-// copies removed and their skips said; the session indexed, the plugin's
-// record and the round cap's line added; the session packed ([hermesFinish]).
+// alone ([hermesSearched]); the run refused where the guard says
+// ([hermesGuard]); the session recorded; the client under the end protocol
+// ([launchHarness]), again after a discard Hermes asks for ([hermesDiscard]);
+// the gateway stopped, the checkouts' copies removed and their skips said; the
+// session indexed, its record and the round cap's line added; it is packed ([hermesFinish]).
 func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times hermesTimes) string {
 	q := shellword.Quote
 	var b strings.Builder

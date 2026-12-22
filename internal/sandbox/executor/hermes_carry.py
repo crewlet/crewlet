@@ -44,8 +44,9 @@
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
-# own plugin or servers off. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
-# script reads of Hermes's own code for checkout handing, CONTRACT_INTERNALS what the rest reads.
+# own plugin or servers off, or `crewlet-carry connects <names>` where a home of the run's own would connect them.
+# Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the script reads of Hermes's own
+# code for checkout handing, CONTRACT_INTERNALS what the rest reads.
 #
 # A dump is JSON lines: the store's schema ({"ddl", "kind"}, never the full-text index's own tables, which
 # its triggers fill again), the store's own bookkeeping rows whole, then the session's rows ({"t", "r"}),
@@ -1245,6 +1246,9 @@ def put(path, data):
     os.replace(path + ".next", path)
 
 
+# Set where the run's Hermes home is one of its own (hermeshome.go's `hhown`).
+OWN_HOME = "CREWLET_HERMES_OWN_HOME"
+
 # NO_PROXY's entries as Hermes splits them (agent/proxy_bypass.no_proxy_entries), and the characters a host,
 # a host:port, a CIDR or a wildcard entry is made of: anything else is no host, and could not be written to a
 # .env unquoted.
@@ -1269,6 +1273,50 @@ def no_proxy(home_dir, box_env, hosts):
     return ",".join(out)
 
 
+def platforms_off(config, effective):
+    """config, the run's managed scope, with every chat platform and listener Hermes knows off: a run's own gateway
+    connects to no chat platform. A stated `enabled: false` wins over what the environment enables. Each is stated
+    under platforms, and where the box's effective configuration has a block of a shape Hermes reads after that one
+    (gateway.<name>, <name>). The names are Hermes's own and its plugins', never a list kept here, and never only those
+    a file configures, since the environment alone enables one (read in its code)."""
+    from gateway.config import Platform
+    from gateway.platform_registry import platform_registry
+    from hermes_cli.plugins import discover_plugins
+    discover_plugins()  # a person's plugin may bring a platform
+    config = copy.deepcopy(config)
+
+    def blocks(*path):
+        at = effective
+        for key in path:
+            at = at.get(key) if isinstance(at, dict) else None
+        return {str(k) for k, v in at.items() if isinstance(v, dict)} if isinstance(at, dict) else set()
+
+    def off(*path):
+        at = config
+        for key in path:
+            if not isinstance(at.get(key), dict):
+                at[key] = {}
+            at = at[key]
+        at["enabled"] = False
+
+    names = {p.value for p in Platform} | set(platform_registry.registered_names())
+    for name in sorted(names | blocks("platforms") | blocks("gateway", "platforms")):
+        if name == Platform.LOCAL.value:
+            continue
+        off("platforms", name)
+        if name in names and name in blocks("gateway"):
+            off("gateway", name)
+        if name in names and name in blocks():
+            off(name)
+    return config
+
+
+def platforms_on():
+    """The chat platforms and listeners a gateway started here would connect, by Hermes's own loader."""
+    from gateway.config import Platform, load_gateway_config
+    return sorted(p.value for p, c in load_gateway_config().platforms.items() if c.enabled and p != Platform.LOCAL)
+
+
 def overlay(staged_path, managed_dir, hosts):
     """The run's HERMES_MANAGED_DIR hides the box's own managed scope (Hermes's default, /etc/hermes: an
     administrator's config.yaml and .env), so MANAGED holds that scope, read through Hermes's loader as
@@ -1278,6 +1326,7 @@ def overlay(staged_path, managed_dir, hosts):
     measured: a home .env's NO_PROXY replaced the run's), so where hosts (comma-separated) names the run's own
     routes the managed .env states NO_PROXY and no_proxy, both the merged list ([no_proxy])."""
     os.environ.pop("HERMES_MANAGED_DIR", None)
+    os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     from hermes_cli import managed_scope
     from hermes_cli.config import load_config
     with open(staged_path, encoding="utf-8") as f:
@@ -1291,6 +1340,8 @@ def overlay(staged_path, managed_dir, hosts):
             box = box.get(key) if isinstance(box, dict) else None
             box = box if isinstance(box, list) else []
             config[part][key] = box + [v for v in own if v not in box]
+    if os.environ.get(OWN_HOME):
+        config = platforms_off(config, effective)
     box_dir = managed_scope.get_managed_dir()
     env = box_dir / ".env" if box_dir is not None else None
     data = env.read_bytes() if env is not None and env.is_file() else None
@@ -1458,6 +1509,8 @@ CONTRACT_INTERNALS = (
     ("gateway.session_local_recovery", "_live_rows"),
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
     ("gateway.session_local_recovery", "RESUME_HISTORY_BYTES"),
+    ("gateway.config", "Platform"), ("gateway.config", "load_gateway_config"),
+    ("gateway.platform_registry", "platform_registry"), ("hermes_cli.plugins", "discover_plugins"),
 )
 
 
@@ -1885,7 +1938,10 @@ def guard(plugin, servers, skills):
             held = (where(("plugins", "disabled"), lambda v: isinstance(v, list) and plugin in v) if plugin in disabled
                     else where(("plugins", "enabled"), lambda v: True))
             found.append("%s, so Hermes would not load the run's plugin %s: %s" % (held, plugin, verdict.error))
-    return "ok" if not found else "refused " + " | ".join(found).replace("\n", " ")
+    if found:
+        return "refused " + " | ".join(found).replace("\n", " ")
+    on = platforms_on() if os.environ.get(OWN_HOME) else []
+    return "connects " + ", ".join(on) if on else "ok"
 
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
