@@ -70,6 +70,9 @@ func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 		pm.Metadata[notify.BodyAuthorField] != "jane" || pm.Subject != "Launch deck" {
 		t.Errorf("pm's wake is %+v", pm)
 	}
+	if pm.Comment == nil || pm.Comment.On != "Slide 2: “Results”, version 3, at the text \"Revenue grew 40%\"" {
+		t.Errorf("the reply is declared %+v, want a comment on the slide it was made on", pm.Comment)
+	}
 	if routed[1].Metadata[artifactsdomain.MetaAddressed] != "" {
 		t.Errorf("the assignee's wake is addressed: %+v", routed[1].Metadata)
 	}

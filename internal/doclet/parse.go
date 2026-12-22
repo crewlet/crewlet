@@ -330,10 +330,15 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 	// THE PAGE IS NAMED by its title (package named), so a line about the
 	// wake links to it.
 	subject := named.Words("").Name(named.PageRef(n.PageID, n.Title))
+	var declared *types.NotificationComment
+	if n.Kind == ChangeComment {
+		declared = notify.Commented(meta, body, "")
+	}
 	return notify.Inbound{
 		Source:      Source,
 		EventType:   string(n.Kind),
 		Sender:      record.Actor,
+		Comment:     declared,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
 		Body:        body,

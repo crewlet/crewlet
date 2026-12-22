@@ -385,10 +385,16 @@ func inbound(h hook, reason string) notify.Inbound {
 	if h.Attrs.URL != "" {
 		meta["url"] = h.Attrs.URL
 	}
-	return notify.Inbound{
+	in := notify.Inbound{
 		Source: Backend, EventType: reason,
 		Sender: h.User.Username, Subject: subject, Body: body, Metadata: meta,
 	}
+	if h.Kind == "note" {
+		// A NOTE JUST MADE, as [bodyProvenance] names an author for that
+		// alone: an edit is whoever edited it.
+		in.Comment = notify.Commented(meta, body, "")
+	}
+	return in
 }
 
 // subjectAndBody is what the event is about, in the shape each kind carries.

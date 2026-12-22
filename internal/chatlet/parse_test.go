@@ -93,6 +93,11 @@ func TestOneRecordMakesOneWakePerHandleWithIdsOfTheirOwn(t *testing.T) {
 		t.Fatalf("a message concerning three seats woke %d: %+v",
 			len(routed), routed)
 	}
+	for _, r := range routed {
+		if r.Comment == nil {
+			t.Errorf("the message is not declared a comment to %s, so it reaches no run", r.To.Handle)
+		}
+	}
 
 	seen := map[string]bool{}
 	ids := map[string]bool{}

@@ -521,6 +521,10 @@ func (p *Parser) base(body, page, comment map[string]any, event, space, pageID s
 	if subject == "" {
 		subject = "Confluence " + event
 	}
+	var declared *types.NotificationComment
+	if event == "comment_created" && storageOf(comment) != "" {
+		declared = notify.Commented(meta, text, "")
+	}
 	return notify.Inbound{
 		Source:    Backend,
 		EventType: event,
@@ -528,6 +532,7 @@ func (p *Parser) base(body, page, comment map[string]any, event, space, pageID s
 		Subject:   subject,
 		Body:      excerpt(text),
 		Metadata:  meta,
+		Comment:   declared,
 	}, true
 }
 

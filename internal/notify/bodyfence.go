@@ -45,6 +45,18 @@ const (
 	BodyAuthorKindField = "body_author_kind"
 )
 
+// Commented is a parser's declaration ([Inbound.Comment]) of an event that is a
+// comment just made, on the part of its item on names: nil where body is empty
+// or meta names no author who is also the actor. WHO CAUSED AN EVENT IS NOT
+// ALWAYS WHO WROTE ITS WORDS, and a run is told its actor wrote them.
+func Commented(meta map[string]string, body, on string) *types.NotificationComment {
+	author := strings.TrimSpace(meta[BodyAuthorField])
+	if strings.TrimSpace(body) == "" || author == "" || author != strings.TrimSpace(meta[ActorField]) {
+		return nil
+	}
+	return &types.NotificationComment{On: on}
+}
+
 // Provenance is what a notification's body is and who wrote it, as its fence
 // labels them.
 type Provenance struct {
