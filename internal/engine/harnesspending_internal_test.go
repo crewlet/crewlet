@@ -167,9 +167,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 
 // WHAT ANOTHER NODE MAY STILL APPLY WAITS FOR IT: a capture of a format a newer
 // build knows, and one whose database this node's object store does not hold yet,
-// wait at the take and after every drain that meets the same refusal, and land
-// once a node can apply them. Mutations, each red: end the take at such a refusal;
-// drop the entry at one.
+// wait at the take and past the day a record nobody can read is kept, and land once
+// a node can apply them. Mutations, each red: end the take at such a refusal; drop
+// the entry at one.
 func TestWhatAnotherNodeMayApplyWaitsForIt(t *testing.T) {
 	t.Parallel()
 	for name, refuse := range map[string]error{
@@ -182,8 +182,9 @@ func TestWhatAnotherNodeMayApplyWaitsForIt(t *testing.T) {
 			c := r.run("t1")
 			r.log.refuse = refuse
 			r.take(c)
-			if err := r.drains(); !errors.Is(err, refuse) {
-				t.Fatalf("the drain answered %v, want the refusal it met", err)
+			r.now = r.now.Add(2 * harnessPendingUnread)
+			if _, err := r.sweep(t.Context()); !errors.Is(err, refuse) {
+				t.Fatalf("the sweep answered %v, want the refusal it met", err)
 			}
 			if said := r.says("t1"); said["t1.md"] != executorkeep.LeftPending || len(r.heads()) != 1 {
 				t.Fatalf("its run says %v with %d waiting, want it to wait and one", said, len(r.heads()))
@@ -576,6 +577,12 @@ func TestWhatThisNodeCannotEndIsLeftWaiting(t *testing.T) {
 			}
 			if said := r.says("t1"); said["t1.md"] != executorkeep.LeftPending {
 				t.Errorf("its run says %v, want that it waits", said)
+			}
+			// NEVER TAKEN FOR ONE NOBODY CAN READ, which goes after a day.
+			r.now = r.now.Add(2 * harnessPendingUnread)
+			if _, err := r.sweep(t.Context()); err == nil || len(r.log.ops) != 0 || len(r.heads()) != 1 {
+				t.Errorf("a sweep two days on answered %v, told the log %v and left %d waiting, want why, nothing "+
+					"and one", err, r.log.ops, len(r.heads()))
 			}
 		})
 	}
