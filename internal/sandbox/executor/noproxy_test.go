@@ -18,12 +18,11 @@ import (
 const deadProxy = "http://127.0.0.1:1"
 
 // harnessProxyKeys is, by runner, the harness's own proxy setting a home may
-// hold, planted at a dead proxy beside the environment's: Copilot's
-// `proxyUrl` and Pi's `httpProxy`, each measured to carry the bridge's calls
-// on the real harness (1.0.114, 1.6.0) until NO_PROXY named the bridge's host.
+// hold, planted at a dead proxy beside the environment's: Pi's `httpProxy`,
+// measured to carry the bridge's calls on the real harness (1.6.0) until
+// NO_PROXY named the bridge's host. Copilot 1.0.129's `proxyUrl` carries none.
 var harnessProxyKeys = map[string]map[string]string{
-	executor.CopilotName: {".copilot/settings.json": `{"proxyUrl":"` + deadProxy + `"}`},
-	executor.PiName:      {".pi/agent/settings.json": `{"httpProxy":"` + deadProxy + `"}`},
+	executor.PiName: {".pi/agent/settings.json": `{"httpProxy":"` + deadProxy + `"}`},
 }
 
 // EVERY RUN REACHES CREWLET'S OWN ROUTES PAST ANY PROXY. Each registered

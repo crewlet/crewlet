@@ -26,6 +26,7 @@ type checkoutHome struct {
 	agents                []string
 	agentsFrom            string
 	held, sections        string
+	box                   string // [Paths.Box]
 	skills, copied        string
 	gateCmd, afterLaunch  string
 	// fallback lists, a path a line, the files a harness loads in the home
@@ -232,7 +233,7 @@ type checkoutForm string
 const (
 	// checkoutFormClaude is Claude Code's walk of .claude/rules.
 	checkoutFormClaude checkoutForm = "claude"
-	// checkoutFormCopilot is Copilot 1.0.114's walk of .claude/rules.
+	// checkoutFormCopilot is Copilot 1.0.129's walk of .claude/rules.
 	checkoutFormCopilot checkoutForm = "copilot"
 	// checkoutFormQwen is Qwen Code's walk of .qwen/rules.
 	checkoutFormQwen checkoutForm = "qwen"
@@ -307,8 +308,8 @@ func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 // gate is the part of a run's script that hands the harness its checkouts'
 // instructions and skills before it starts, and sets hk where the box holds
 // the helper a nested hook runs: an earlier run's instructions put back
-// ([putBackHome]) and the home's own held afresh, whole ([heldPart]; a link
-// leading nowhere set aside whole, [heldLink]), the copies an earlier run
+// ([putBackHome]) and the home's own held afresh ([holdHomeAt]: the person's
+// own where another run holds it too), the copies an earlier run
 // listed and the state with its staging removed, checkout-launch run, and the
 // checkouts' sections written after the home's own (where the home has none,
 // after the first fallback file there, [checkoutHome]) through a link as the
@@ -378,8 +379,7 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 			strings.Join(words, " "), q(h.agents[0]))
 		line(`printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
 	}
-	line(`if [ -z "$ra" ]; then :; elif [ -e "$ra" ]; then cp "$ra" "$rha%s" && mv -f "$rha%s" "$rha"; elif [ -L "$ra" ]; then mv -f "$ra" "$rha%s"; `+
-		`else : > "$rha%s"; fi || exit 1`, heldPart, heldPart, heldLink, heldNone)
+	line(`[ -z "$ra" ] || %s || exit 1`, holdHomeAt(`"$ra"`, h.held, h.box))
 	if h.fallback != "" {
 		// THE TEXT THE HARNESS WOULD LOAD IN THE HOME FILE'S PLACE opens the
 		// one the run makes, so the person keeps it ([checkoutHome]).
@@ -491,7 +491,7 @@ func (h checkoutHome) putBack() string {
 	}
 	if len(h.agents) == 1 {
 		live := shellword.Quote(h.agents[0])
-		return "{ " + putBackHomeAt(live, h.held, sandbox.HomeLeftInstructions) + " && " + h.removeMade(live) + "; }"
+		return "{ " + putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions) + " && " + h.removeMade(live) + "; }"
 	}
 	q := shellword.Quote
 	at := q(h.held + heldLive)
@@ -499,10 +499,10 @@ func (h checkoutHome) putBack() string {
 	// copy nowhere to go: never written over a file the harness does not read.
 	// The made record goes with it, as no later live may be judged by it.
 	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
-		q(h.held + heldMade)}, " "),
+		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken)}, " "),
 		sandbox.HomeLeftInstructions, at)
 	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && %[3]s && rm -f %[1]s; `+
-		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
+		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, h.box, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
 		lostFile(at), lost, h.candidate(`"$rhl"`))
 }
 

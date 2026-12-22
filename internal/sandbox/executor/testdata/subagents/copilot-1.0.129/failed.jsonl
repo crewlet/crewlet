@@ -1,0 +1,47 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"model.call_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_88856d04069d","name":"task"}],"turnId":"0"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_88856d04069d","toolName":"task","arguments":{"name":"sub1","prompt":"SUBTASKMARK-1 run the steps, then answer","agent_type":"general-purpose","description":"sub 1","mode":"background"}}}
+{"type":"subagent.started","data":{"toolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_88856d04069d","success":true,"result":{"content":"Agent started in background with agent_id: cd0402d3-2eb5-4adb-a5a6-2858c879e9df. You'll be notified when it completes. Tell the user you're waiting and end your response, or continue unrelated work until notified. The agent supports multi-turn conversations. Use write_agent only for same-task follow-ups where retained context is useful. For unrelated work or the next independent batch item, use a fresh task when available rather than repurposing an existing agent."}}}
+{"type":"assistant.turn_end","data":{"turnId":"0"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"model.call_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_c1b3d8addb0e","name":"bash"}],"turnId":"1"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_c1b3d8addb0e","toolName":"bash","arguments":{"command":"sleep 100000","description":"long sleep","mode":"async"}}}
+{"type":"assistant.turn_start","data":{"turnId":"0","parentToolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"model.call_start","data":{"turnId":"0","parentToolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_c1b3d8addb0e","success":true,"result":{"content":"<command started in background with shellId: 0>","structuredContent":{"shellId":"0"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"1"}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"model.call_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_c7ac91c4ec95","name":"bash"}],"turnId":"2"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_c7ac91c4ec95","toolName":"bash","arguments":{"command":"echo m","description":"run it"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_c7ac91c4ec95","success":true,"result":{"content":"m\n<shellId: 1 completed with exit code 0>","structuredContent":{"shellId":"1"}},"shellExecution":{"exitCode":0}}}
+{"type":"assistant.turn_end","data":{"turnId":"2"}}
+{"type":"assistant.turn_start","data":{"turnId":"3"}}
+{"type":"model.call_start","data":{"turnId":"3"}}
+{"type":"assistant.message","data":{"content":"MAIN-DONE","toolRequests":[],"turnId":"3"}}
+{"type":"assistant.turn_end","data":{"turnId":"3"}}
+{"type":"assistant.idle","data":{}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_965ba54cb84b","name":"bash"}],"turnId":"0"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"tool.execution_start","data":{"toolCallId":"call_965ba54cb84b","toolName":"bash","arguments":{"command":"echo s1-1","description":"run it"}},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_965ba54cb84b","success":true,"result":{"content":"s1-1\n<shellId: 2 completed with exit code 0>","structuredContent":{"shellId":"2"}},"shellExecution":{"exitCode":0}},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"assistant.turn_end","data":{"turnId":"0","parentToolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"assistant.turn_start","data":{"turnId":"1","parentToolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"model.call_start","data":{"turnId":"1","parentToolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"assistant.turn_end","data":{"turnId":"1","parentToolCallId":"call_88856d04069d"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"session.error","data":{"errorType":"query","message":"400 stub refuses this request","statusCode":400},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"subagent.failed","data":{"toolCallId":"call_88856d04069d","error":"400 stub refuses this request"},"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}
+{"type":"system.notification","data":{"kind":{"type":"agent_completed","agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df","displayName":"sub1","agentType":"general-purpose","status":"failed","description":"sub 1","prompt":"SUBTASKMARK-1 run the steps, then answer"}}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"17b8c21a-74b2-43dc-aa6f-0b1dc5136e83","name":"read_agent"}]}}
+{"type":"tool.execution_start","data":{"toolCallId":"17b8c21a-74b2-43dc-aa6f-0b1dc5136e83","toolName":"read_agent","arguments":{"agent_id":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"17b8c21a-74b2-43dc-aa6f-0b1dc5136e83","success":false}}
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"model.call_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"content":"MAIN-DONE","toolRequests":[],"turnId":"0"}}
+{"type":"assistant.turn_end","data":{"turnId":"0"}}
+{"type":"assistant.idle","data":{}}
+{"type":"abort","data":{"reason":"user_initiated"}}
+{"type":"assistant.idle","data":{"aborted":true}}
+{"type":"crewlet.over"}

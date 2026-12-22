@@ -407,11 +407,15 @@ func (b *directBox) Job(ctx context.Context, commandID string) (JobState, error)
 // could name any of that user's pids, the engine's included: the request is
 // held to the recorded process group ([procgroup.Leader.SignalMember]), and a
 // pid outside it, or a handle the record no longer names, is
-// [ErrNotJobProcess] and is sent nothing.
+// [ErrNotJobProcess] and is sent nothing. No handle names the group recorded
+// now, whichever job's ([Sandbox.EndJob]).
 func (b *directBox) EndJob(ctx context.Context, commandID string, script int) error {
-	pid, err := strconv.Atoi(commandID)
-	if err != nil || pid <= 1 {
-		return localErrorf("local sandbox %s: job handle %q is not a process id", b.layout.id, commandID)
+	pid := 0
+	if commandID != "" {
+		var err error
+		if pid, err = strconv.Atoi(commandID); err != nil || pid <= 1 {
+			return localErrorf("local sandbox %s: job handle %q is not a process id", b.layout.id, commandID)
+		}
 	}
 	if script < 2 {
 		return fmt.Errorf("%w: pid %d is no process an end request is sent to", ErrNotJobProcess, script)
@@ -420,7 +424,7 @@ func (b *directBox) EndJob(ctx context.Context, commandID string, script int) er
 	if err != nil {
 		return fmt.Errorf("local sandbox %s: %w", b.layout.id, err)
 	}
-	if !found || leader.PID != pid {
+	if !found || (commandID != "" && leader.PID != pid) {
 		return fmt.Errorf("%w: local sandbox %s records no job %s", ErrNotJobProcess, b.layout.id, commandID)
 	}
 	if err := askEnd(leader, script); err != nil {

@@ -6591,7 +6591,7 @@ rather than shrinks.
 every harness with no measured rule.
 Codex 0.171.0 keeps the rollout's `session_meta` line and everything from its
 newest `compacted` line, whose replacement history its resume replays in place
-of every line before it (Measured, above). Copilot 1.0.114 keeps everything
+of every line before it (Measured, above). Copilot 1.0.129 keeps everything
 from the start of its newest compaction that applied and, before it, every
 event but the turns, tools, usage and bookkeeping that compaction replaced: its
 resume rebuilds the summary's request from every person's message and reads

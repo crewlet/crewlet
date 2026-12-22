@@ -128,37 +128,37 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 }
 
 // A CACHED NEWER COPILOT PACKAGE MOVES NEITHER READ OF A COPILOT BOX'S
-// RELEASE. Copilot 1.0.114 runs a newer package from its cache in place of its
+// RELEASE. Copilot 1.0.129 runs a newer package from its cache in place of its
 // own unless COPILOT_AUTO_UPDATE is `false` (measured); the stand-in does the
 // same, with a profile that turns it on. The carry check and the copy-continue
-// check each read the release the run runs, 1.0.114, and continue the session
+// check each read the release the run runs, 1.0.129, and continue the session
 // it wrote, never refusing it as one an older release would continue.
 //
 // Mutation: drop COPILOT_AUTO_UPDATE from Copilot's Pins, or run either read
-// without the launch's pins: the box reads 1.0.116 and refuses the session.
+// without the launch's pins: the box reads 1.0.131 and refuses the session.
 func TestACachedNewerCopilotPackageMovesNeitherRead(t *testing.T) {
 	t.Parallel()
 	_, b := realBox(t)
 	p := executor.PathsFor(b)
 	writeBoxStandIn(t, b, p.BinDir()+"/copilot", "#!/bin/sh\n"+
 		`[ "$1" = --version ] || exit 1`+"\n"+
-		`if [ "$COPILOT_AUTO_UPDATE" = false ]; then echo 'GitHub Copilot CLI 1.0.114.'; `+
-		`else echo 'GitHub Copilot CLI 1.0.116.'; fi`+"\n")
+		`if [ "$COPILOT_AUTO_UPDATE" = false ]; then echo 'GitHub Copilot CLI 1.0.129.'; `+
+		`else echo 'GitHub Copilot CLI 1.0.131.'; fi`+"\n")
 	if err := b.WriteFile(t.Context(), b.Home()+"/.profile", []byte("export COPILOT_AUTO_UPDATE=true\n")); err != nil {
 		t.Fatalf("write the profile: %v", err)
 	}
-	record := "id s-1\ncontinued yes\nwhy \nrelease GitHub Copilot CLI 1.0.114.\n"
+	record := "id s-1\ncontinued yes\nwhy \nrelease GitHub Copilot CLI 1.0.129.\n"
 	if err := b.WriteFile(t.Context(), p.SessionRecord(), []byte(record)); err != nil {
 		t.Fatal(err)
 	}
 	runner := executor.NewCopilot()
 	carried, err := runner.CheckCarry(t.Context(), b, sandbox.SessionArchive{Harness: executor.CopilotName,
-		SessionID: "s-1", Format: executor.Copilot{}.ArchiveFormat(), Version: "1.0.114"})
-	if err != nil || carried.Version != "1.0.114" || !carried.Continues {
-		t.Errorf("the carry check read %+v, %v; want 1.0.114, continuing the session it wrote", carried, err)
+		SessionID: "s-1", Format: executor.Copilot{}.ArchiveFormat(), Version: "1.0.129"})
+	if err != nil || carried.Version != "1.0.129" || !carried.Continues {
+		t.Errorf("the carry check read %+v, %v; want 1.0.129, continuing the session it wrote", carried, err)
 	}
 	kept, err := runner.CheckInPlace(t.Context(), b)
-	if err != nil || kept.Version != "1.0.114" || !kept.Continues {
-		t.Errorf("the copy-continue check read %+v, %v; want 1.0.114, continuing its copy", kept, err)
+	if err != nil || kept.Version != "1.0.129" || !kept.Continues {
+		t.Errorf("the copy-continue check read %+v, %v; want 1.0.129, continuing its copy", kept, err)
 	}
 }

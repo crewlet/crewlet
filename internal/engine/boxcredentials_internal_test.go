@@ -186,7 +186,7 @@ roles:
 
 // THE GITHUB APP'S TOKEN NEVER SIGNS COPILOT IN: Copilot takes GITHUB_TOKEN
 // (or GH_TOKEN) before the login its home keeps, an installation token
-// included (measured on 1.0.114), so a Copilot executor's box is handed no
+// included (measured on 1.0.129), so a Copilot executor's box is handed no
 // GITHUB_TOKEN, said at the seat, and keeps the token file git's helper and
 // gh read.
 //

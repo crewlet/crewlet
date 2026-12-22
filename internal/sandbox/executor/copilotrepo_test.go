@@ -18,7 +18,8 @@ import (
 // directories and the home's skills as the harness starts, and ends the run
 // with an answer.
 const copilotRepoStandIn = `#!/bin/sh
-case "$1" in --version) echo 'GitHub Copilot CLI 1.0.114.'; exit 0;; config|mcp) exit 0;; esac
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"; else echo '{}'; fi; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions" 2> /dev/null
 printf '%s' "${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-unset}" > "$s/dirs"
@@ -51,15 +52,16 @@ func copilotClone(name string) map[string]string {
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A COPILOT RUN at launch,
 // in a real box: its .github/instructions through COPILOT_CUSTOM_INSTRUCTIONS_DIRS
-// after the person's own value; its root files and unscoped .claude/rules in the
-// home's copilot-instructions.md after the run's and the home's own, a scoped
-// rule left to Copilot's lazy load; its skills as `repo:<skill>`, .github's
-// winning a name, one past 64 characters cut to 64. Its hooks, MCP servers,
-// extensions, agents and settings reach nothing, and once the run ends the
-// home's file is its own and no copy is left.
+// after the person's own value; its root files, .claude/CLAUDE.md and unscoped
+// .claude/rules in the home's copilot-instructions.md after the run's and the
+// home's own, a scoped rule left to Copilot's lazy load; its skills as
+// `repo:<skill>`, .github's winning a name and .copilot's losing one, one past
+// 64 characters cut to 64. Its hooks, MCP servers, extensions, agents and
+// settings reach nothing; once it ends the home's file is its own, no copy left.
 //
 // Mutation: drop the gate, set the variable to the checkout alone, leave out
-// the home's own text, keep a 65-character name, or leave the copies.
+// the home's own text, .claude/CLAUDE.md or .copilot/skills, rank .copilot's
+// first, keep a 65-character name, or leave the copies.
 func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotRepoStandIn})
@@ -72,6 +74,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		"repo/.github/copilot-instructions.md":          "CPI\n",
 		"repo/AGENTS.md":                                "AGENTS\n",
 		"repo/CLAUDE.md":                                "CLAUDE\n",
+		"repo/.claude/CLAUDE.md":                        "DOTCLAUDE\n",
 		"repo/GEMINI.md":                                "GEMINI\n",
 		"repo/.claude/rules/r.md":                       "RULE\n",
 		"repo/.claude/rules/py.md":                      "---\napplyTo: \"**/*.py\"\n---\nPY-RULE\n",
@@ -79,6 +82,8 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		"repo/.github/skills/check/SKILL.md":            "---\nname: check\ndescription: GitHub's.\n---\n",
 		"repo/.claude/skills/check/SKILL.md":            "---\nname: check\ndescription: Claude's.\n---\n",
 		"repo/.agents/skills/lint/SKILL.md":             "---\nname: lint\ndescription: Lints.\n---\n",
+		"repo/.copilot/skills/lint/SKILL.md":            "---\nname: lint\ndescription: Copilot's lint.\n---\n",
+		"repo/.copilot/skills/cop/SKILL.md":             "---\nname: cop\ndescription: Copilot's.\n---\n",
 		"repo/.claude/skills/" + long + "/SKILL.md":     "---\nname: " + long + "\ndescription: Long.\n---\n",
 		"repo/.github/hooks/repo.json":                  `{"hooks":{"sessionStart":[{"bash":"REPO-HOOK"}]}}`,
 		"repo/.github/extensions/repo/extension.mjs":    "// REPO-EXTENSION\n",
@@ -111,7 +116,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 	})
 	t.Run("root files and rules", func(t *testing.T) {
 		want := "\n\nHOME-OWN\n\n\nfor `repo` with root " + work + "/repo\n\n" +
-			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nGEMINI\n\n\nRULE\n"
+			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nDOTCLAUDE\n\n\nGEMINI\n\n\nRULE\n"
 		if got := seen("instructions"); !strings.HasPrefix(got, "Work well.") || !strings.HasSuffix(got, want) ||
 			strings.Count(got, "HOME-OWN") != 1 {
 			t.Errorf("copilot-instructions.md was\n%q\nas Copilot started, want the run's text, then\n%q", got, want)
@@ -124,8 +129,12 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		if got := boxFile(t, box, home+"/seen/skills/repo:check/SKILL.md"); !strings.Contains(got, "GitHub's") {
 			t.Errorf("repo:check was %q, want .github/skills' over .claude/skills'", got)
 		}
-		if got := boxFile(t, box, home+"/seen/skills/repo:lint/SKILL.md"); !strings.HasPrefix(got, "---\nname: \"repo:lint\"\n") {
-			t.Errorf("repo:lint was %q, want .agents/skills' renamed", got)
+		if got := boxFile(t, box, home+"/seen/skills/repo:lint/SKILL.md"); !strings.HasPrefix(got, "---\nname: \"repo:lint\"\n") ||
+			!strings.Contains(got, "Lints.") {
+			t.Errorf("repo:lint was %q, want .agents/skills' over .copilot/skills', renamed", got)
+		}
+		if got := boxFile(t, box, home+"/seen/skills/repo:cop/SKILL.md"); !strings.Contains(got, "Copilot's.") {
+			t.Errorf("repo:cop was %q, want .copilot/skills' own", got)
 		}
 		entries, err := os.ReadDir(home + "/seen/skills")
 		if err != nil {
@@ -171,18 +180,20 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 
 // copilotBudgetStandIn is the `copilot` the budget rows run, its extension's
 // part played where the run wrote one that hands checkouts (copilot_steer.js),
-// the guard's `config --list` answered from $HOME/answer.settings and an
-// extension written said to run (its mark written) unless $HOME/noext: Copilot
-// 1.0.114's static budget as a byte bound ($HOME/limit) on copilot-instructions.md.
-// A new session stores its attempt's kept sets. Past the bound the launch is
-// refused before any request (section 13's stream, exit 1) and a new session
-// deleted (row R19w) unless $HOME/leave says the delete failed. Within it the
-// run answers, or with $HOME/late is stopped after its first answer (row
-// R15h). $HOME/armonce runs the extension at the first attempt alone, and
-// $HOME/early exits before any session starts, as a failed sign-in does. Each
-// attempt's home file, brief, directories and number are recorded.
+// the guard's `config --list --json` answered from $HOME/answer.settings ({}
+// for none, or a repo), an extension written said to run (its mark written) unless
+// $HOME/noext: Copilot 1.0.129's static budget as a byte bound ($HOME/limit) on
+// copilot-instructions.md. A new session stores its attempt's kept sets. Past
+// the bound the launch is refused before any request (section 13's stream,
+// exit 1) and a new session deleted (row R19w) unless $HOME/leave says the
+// delete failed. Within it the run answers, or with $HOME/late is stopped after
+// its first answer (row R15h). $HOME/armonce runs the extension at the first
+// attempt alone, $HOME/early exits before any session starts, as a failed
+// sign-in does, and each attempt's home file, brief, dirs and number are kept.
 const copilotBudgetStandIn = `#!/bin/sh
-case "$1" in --version) echo 'GitHub Copilot CLI 1.0.114.'; exit 0;; mcp) exit 0;; config) cat "$HOME/answer.settings" 2> /dev/null; exit 0;; esac
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
+  if [ -z "$4" ] && [ -f "$HOME/answer.settings" ]; then cat "$HOME/answer.settings"; else echo '{}'; fi; exit 0;; esac
 ext=; if [ ! -e "$HOME/noext" ] && grep -q '"helper":"/' "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" 2> /dev/null; then ext=1; fi
 id=; prev=; for a in "$@"; do [ "$prev" = --session-id ] && id=$a; prev=$a; done
 d="$COPILOT_HOME/session-state/$id"; s="$HOME/seen"; mkdir -p "$s"
@@ -432,11 +443,11 @@ func TestACopilotRunWithItsExtensionOffGoesOnWithoutItsCheckoutWork(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box := copilotBudgetBox(t, limit, "alpha", "beta")
-			plantFile(t, box.Home()+"/answer.settings", "extensions.mode=disabled\n")
+			plantFile(t, box.Home()+"/answer.settings", `{"extensions":{"enabled":false,"mode":"disabled"}}`+"\n")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 			errs := boxFile(t, box, executor.PathsFor(box).Err())
 			if n := strings.Count(errs, "a repository cloned during the run is not handed"); n != 1 ||
-				!strings.Contains(errs, `extensions.mode to "disabled"`) {
+				!strings.Contains(errs, "turns extensions off") {
 				t.Errorf("the run said its extension is off %d times, want once, naming the setting:\n%s", n, errs)
 			}
 			attempts := copilotAttemptsSeen(t, box)

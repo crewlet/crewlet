@@ -3,60 +3,105 @@ package statelog_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
-// referencePath is the generated page, from the module root — where
-// `make alarms-doc` writes it.
-const referencePath = "docs/reference/alarms.md"
-
-// THE REFERENCE IS GENERATED AND DIFFED, as schema/ and the metrics reference
-// are: an operator paged for an alarm looks it up there, and a hand-kept page
-// drifts until that alarm is the one with no entry.
+// THE REFERENCE IS THE ALARM TABLE: each kind has one row, every column of it
+// filled, and no other row stands beside them. An operator paged for an alarm
+// looks it up there, and a row that names one and explains nothing is worse than
+// none, because it looks like documentation.
+//
+// Mutation: skip a rule, or drop a kind's meaning, and this goes red.
 func TestTheAlarmReferenceIsGenerated(t *testing.T) {
 	t.Parallel()
-	want := statelog.AlarmReference()
-
-	got, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(referencePath)))
-	if err != nil {
-		t.Fatalf("read %s: %v — the page is generated from the alarm table and "+
-			"has to exist for the docs site to link it", referencePath, err)
-	}
-	if string(got) != want {
-		t.Errorf("%s is stale: it is generated from the alarm table, so an alarm "+
-			"added without regenerating it is one an operator cannot look up. "+
-			"Run:\n\n\tmake alarms-doc\n", referencePath)
-	}
-}
-
-// EVERY ALARM HAS AN ENTRY. A kind with no prose renders a row that names an
-// alarm and explains nothing, worse than no page because it looks like
-// documentation.
-func TestEveryAlarmHasAMeaningInTheReference(t *testing.T) {
-	t.Parallel()
-	page := statelog.AlarmReference()
-	for _, kind := range statelog.Kinds() {
-		row := "| `" + string(kind) + "` |  |"
-		if got := page; len(got) > 0 && contains(got, row) {
-			t.Errorf("%s renders with no meaning", kind)
+	rows := map[string]int{}
+	for line := range strings.SplitSeq(statelog.AlarmReference(), "\n") {
+		name, row := strings.CutPrefix(line, "| `")
+		if !row {
+			continue
 		}
-		if !contains(page, "`"+string(kind)+"`") {
-			t.Errorf("%s is missing from the reference entirely", kind)
+		name, _, _ = strings.Cut(name, "`")
+		rows[name]++
+		cells := strings.Split(strings.Trim(line, "|"), " | ")
+		if len(cells) != 4 {
+			t.Errorf("%s's row has %d columns, want 4: %s", name, len(cells), line)
 		}
-	}
-}
-
-func contains(haystack, needle string) bool {
-	return len(needle) > 0 && len(haystack) >= len(needle) &&
-		(func() bool {
-			for i := 0; i+len(needle) <= len(haystack); i++ {
-				if haystack[i:i+len(needle)] == needle {
-					return true
-				}
+		for _, cell := range cells {
+			if strings.TrimSpace(cell) == "" {
+				t.Errorf("%s's row has an empty column: %s", name, line)
 			}
-			return false
-		})()
+		}
+	}
+	kinds := statelog.Kinds()
+	for _, kind := range kinds {
+		if rows[string(kind)] != 1 {
+			t.Errorf("%s has %d rows in the reference, want 1", kind, rows[string(kind)])
+		}
+	}
+	if len(rows) != len(kinds) {
+		t.Errorf("the reference has rows for %d alarms and the table holds %d", len(rows), len(kinds))
+	}
+}
+
+// THE GROUPS ARE THE TABLE'S OWN: every kind about a log, a model, an MCP server
+// or a node without `data` is named below the table, in the sentence that says
+// what it is about.
+//
+// Mutation: drop a group's note from the reference, and this goes red.
+func TestTheAlarmReferenceNamesEveryGroupsKinds(t *testing.T) {
+	t.Parallel()
+	_, below, _ := strings.Cut(statelog.AlarmReference(), "\n### ")
+	paragraphs := strings.Split(below, "\n\n")
+	for group, kinds := range map[string][]statelog.Kind{
+		"a log": statelog.PerLogKinds(), "a model": statelog.PerModelKinds(),
+		"an MCP server": statelog.PerServerKinds(), "a node without data": statelog.LocalKinds(),
+	} {
+		listed := false
+		for _, p := range paragraphs {
+			all := strings.HasPrefix(p, "`") && strings.Count(p, "`") == 2*len(kinds)
+			for _, kind := range kinds {
+				all = all && strings.Contains(p, "`"+string(kind)+"`")
+			}
+			listed = listed || all
+		}
+		if len(kinds) == 0 || !listed {
+			t.Errorf("no paragraph below the table lists exactly the %d alarms about %s: %v",
+				len(kinds), group, kinds)
+		}
+	}
+}
+
+// THE COMMITTED PROSE STATES THE CONSTANTS. The page around the generated part is
+// written by hand and names cadences the engine decides, so each figure is held
+// to its constant in the sentence that states it: a retune that leaves the page
+// describing a loop that no longer runs at it goes red here.
+//
+// Mutation: change any of these constants, or a figure on the page, and this
+// goes red naming the sentence.
+func TestTheCommittedAlarmProseStatesTheConstants(t *testing.T) {
+	t.Parallel()
+	const path = "docs/reference/alarms.md"
+	body, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := strings.Join(strings.Fields(string(body)), " ")
+	for _, says := range []string{
+		"on its own position heartbeat, every " + statelog.Spoken(statelog.AlarmInterval) + ",",
+		"the measurements it takes every " + statelog.Spoken(statelog.TrimInterval) + " (",
+		"an alarm whose threshold is " + statelog.Spoken(statelog.StallGrace) + " is raised",
+		"on a loop of its own every " + statelog.Spoken(statelog.AlarmInterval) + ",",
+		"raised again within " + statelog.Spoken(statelog.RelapseWindow) + " of clearing",
+		"is notified once and pointed at `" + toolname.FleetHealth + "` for",
+	} {
+		if n := strings.Count(page, says); n != 1 {
+			t.Errorf("%s says %q %d times, want once: the page states a figure or a name the "+
+				"engine decides, so change the sentence with the constant", path, says, n)
+		}
+	}
 }

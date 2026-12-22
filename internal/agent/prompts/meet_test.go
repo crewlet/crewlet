@@ -10,14 +10,15 @@ import (
 // THE MEET CONTRACT IS TOLD ONLY TO A RUN OFFERED THE TOOLS IT NAMES. A run
 // offered none of the meet tools reads no meet section; one offered the tools
 // used inside a meet reads how to read a colleague's message and how a meet
-// ends; only one offered `call_meet` too reads when to call one rather than
-// write, what to do when it cannot start, and to call before answering a
-// question open to a meet. A surface that holds `call_meet` for a rebuild
-// without offering it, as at the depth limit, is told nothing of calling.
+// ends; only one offered `call_meet` too reads what to weigh before writing
+// rather than meeting and what to do when a meet cannot start. A surface that
+// holds `call_meet` for a rebuild without offering it, as at the depth limit,
+// is told nothing of calling. No section tells a run to act on a mark in a
+// colleague's words: whether to meet is weighed, never read off the text.
 //
 // Mutation: gate the section on the surface's universe (AvailableTools), render
-// the call's paragraphs whatever the offer, or drop when to meet, and this goes
-// red.
+// the call's paragraphs whatever the offer, drop when to meet, or tell a run
+// to meet whoever marks a question open to one, and this goes red.
 func TestTheMeetContractIsToldOnlyToARunOfferedTheToolsItNames(t *testing.T) {
 	t.Parallel()
 	every := append(MeetTools(), toolname.CallMeet)
@@ -41,11 +42,14 @@ func TestTheMeetContractIsToldOnlyToARunOfferedTheToolsItNames(t *testing.T) {
 			if !strings.Contains(text, MeetWeigh) || !strings.Contains(text, "`"+toolname.AnswerMeetOutcome+"`") {
 				t.Errorf("the section does not say how a message is read and how a meet ends:\n%s", text)
 			}
-			for _, want := range []string{"`" + toolname.CallMeet + "`", MeetWhen, "say it is open to a meet",
-				"call that meet before you answer in writing"} {
+			for _, want := range []string{"`" + toolname.CallMeet + "`", MeetWhen,
+				"write your question where you would without a meet"} {
 				if strings.Contains(text, want) != tc.call {
 					t.Errorf("the section says %q %v, want %v:\n%s", want, !tc.call, tc.call, text)
 				}
+			}
+			if strings.Contains(text, "open to a meet") {
+				t.Errorf("the section asks for a mark to be written or obeyed in a colleague's words:\n%s", text)
 			}
 		})
 	}
