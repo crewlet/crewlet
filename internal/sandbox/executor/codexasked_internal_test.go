@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -115,5 +116,43 @@ func TestACodexRunIsChargedWhatItsMemorySpent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// CODEX'S OWN LOG IS READ: every request of a run whose memory summarised two
+// earlier threads and wrote the memory in two rounds, as 0.171.0 logged them
+// beside a stub model (testdata/codex/0.171.0/memory), the run's own reply
+// recorded in its rollout. All five are charged, that one once.
+//
+// Mutation: read the line's keys in another order than Codex writes them.
+func TestCodexsOwnLogOfItsMemorysRequestsIsRead(t *testing.T) {
+	t.Parallel()
+	read := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.171.0", "memory", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()), read("server.log.jsonl"))
+	out, said, code := codexShell(t, paths.Home, unreadRecordShell+codexAskedRead(paths))
+	if code != 0 || said != "" || strings.Count(out, "\n") != 10 {
+		t.Fatalf("the read ended %d, saying %q, and wrote %q, want a line for each request and each reply", code, said, out)
+	}
+	stream := `{"type":"thread.started","thread_id":"01a29d77-a5c4-7fb1-a141-172d37204993"}` + "\n" + `{"type":"` +
+		codexRolloutEvent + `","line":` + strings.TrimSpace(read("rollout.jsonl")) + "}\n" + `{"type":"turn.completed"}` + "\n"
+	d := &codexEvents{}
+	if err := eachLine(strings.NewReader(stream+out), d, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	res := d.Result()
+	if spent, ok := d.runSpend(); ok {
+		res = spent.on(res)
+	}
+	if gap, _ := d.spendGap(); res.InputTokens != 1100750 || res.OutputTokens != 11075 || gap != "" {
+		t.Errorf("the run is charged %d in, %d out, gap %q; Codex's log has 1100750 in, 11075 out, none unanswered",
+			res.InputTokens, res.OutputTokens, gap)
 	}
 }

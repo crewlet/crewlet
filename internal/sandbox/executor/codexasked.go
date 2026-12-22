@@ -14,7 +14,10 @@ import (
 // and no rollout records is theirs.
 
 // codexRequestLog is the server's log filter for those lines, at the one of
-// Codex's two telemetry targets that names no account, prompt or output.
+// Codex's two telemetry targets that names no account, prompt or output. A
+// failed request's line holds the provider's error there, which may quote the
+// request, so no line is ever handed on: [codexRequestLines] takes numbers, an
+// id and a model's name out of the ones that succeeded.
 const codexRequestLog = "codex_otel.trace_safe=info"
 
 // codexRequestEvent is the type of the line a run's script writes for each
