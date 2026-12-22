@@ -311,7 +311,8 @@ func codexStepped(turns ...string) string {
 // one handed the same message during a tool, or whose replies were all kept, does
 // not. What tells Codex's is what its server logged against what its threads hold.
 //
-// Mutation: read either of a dropped reply's two sides short, and a row goes red.
+// Mutations, each red: read either of a dropped reply's two sides short; count the
+// steps of a turn no thread holds, as Codex's memory's agent keeps none.
 func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 	t.Parallel()
 	// calls is a request answered with a call and the call's result; told, the
@@ -340,6 +341,8 @@ func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 		{"its connection reset mid-reply, with no message", executor.CodexName,
 			codexStepped("t") + codexRetry("Connection reset by peer (os error 104)") + "\n" + codexStepped("t"),
 			opens("t") + calls("t", "1") + codexTurn("t", "2", codexAnswered) + codexFinished, "", false},
+		{"beside an agent that keeps no session", executor.CodexName, codexStepped("m", "t", "m", "t"),
+			opens("t") + calls("t", "1") + told("t"), "", false},
 		{"the message came during a tool", executor.CodexName, codexStepped("t", "t"), opens("t") + calls("t", "1") + told("t"), "", false},
 		{"a compaction a thread holds again", executor.CodexName, codexStepped("t", "t", "t"),
 			opens("t") + calls("t", "1") + codexTurn("t", "c", codexAnswered) + codexCompacted + told("t"),

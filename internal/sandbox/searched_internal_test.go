@@ -246,6 +246,99 @@ func TestAHarnessIsHandedNoSessionTooFreshForIt(t *testing.T) {
 	}
 }
 
+// boundedLog is the executor log as this build's data node reads it: what was
+// kept within the window, newest first, at its bounds. Past reads of it fail.
+type boundedLog struct {
+	*searchedLog
+	reads int
+}
+
+func (l *boundedLog) Searched(_ context.Context, _, _, _ string, kept executorkeep.SearchedKept) (SearchedRows, error) {
+	if l.asked = append(l.asked, kept); len(l.asked) > l.reads {
+		return SearchedRows{}, errors.New("no data node answers")
+	}
+	var out SearchedRows
+	for _, turn := range l.order {
+		switch row := l.rows[turn]; {
+		case !kept.Holds(row.CapturedAt, row.EndedAt):
+		case len(out.Rows) < executorkeep.SearchedMaxSessions:
+			out.Rows = append(out.Rows, row)
+		case len(out.Cut) < executorkeep.SearchedMaxSessions:
+			out.Cut = append(out.Cut, turn)
+		default:
+			out.CutUnread++
+		}
+	}
+	return out, nil
+}
+
+// A SESSION ITS HARNESS HAS USED TAKES NO OTHER'S PLACE: where the newest the log
+// answers are used, it is asked for older ones, two kept at one instant both
+// read, until as many as it answers are handed or it cut none. An older read
+// that fails leaves the run what the others found.
+//
+// Mutations, each red: ask once; ask for what was kept strictly before; hand
+// past the bound, or leave those unnamed; hand none where a later read fails; or
+// stop at an older read that repeats one row and has no other used.
+func TestAUsedSessionTakesNoOthersPlace(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	log := &searchedLog{keptRestore: &keptRestore{rows: map[string]executorkeep.TurnRow{}, archives: map[string][]byte{}}}
+	used := searchingRunner{searches: true, learned: map[string]time.Time{}}
+	for i := range 40 {
+		turn, kept := strconv.Itoa(i), at.Add(-time.Duration(i)*time.Hour)
+		if i == 16 {
+			kept = at.Add(-15 * time.Hour)
+		}
+		key, body := objstore.KeyAt(at.Add(time.Duration(i)*time.Minute)), []byte("archive of "+turn)
+		log.rows[turn] = executorkeep.TurnRow{Handle: "swe", Turn: turn, ConversationKey: "chat:" + turn, Harness: "hermes",
+			HarnessVersion: "0.23.3", SessionID: "s-" + turn, ArchiveFormat: 1, PlainBytes: 1, CapturedAt: kept,
+			Object: objstore.Object{Key: key, Hash: objstore.HashOf(body), Size: int64(len(body))}}
+		log.archives[key.String()] = body
+		log.order = append(log.order, turn)
+		if i < 20 && i != 16 {
+			used.learned["s-"+turn] = kept
+		}
+	}
+	ids := func(prefix string, from, to int) (out []string) {
+		for i := from; i <= to; i++ {
+			out = append(out, prefix+strconv.Itoa(i))
+		}
+		return out
+	}
+	for reads, want := range map[int]struct{ handed, cut []string }{
+		3: {handed: append([]string{"s-16"}, ids("s-", 20, 34)...), cut: ids("", 35, 39)},
+		2: {handed: append([]string{"s-16"}, ids("s-", 20, 30)...), cut: ids("", 31, 39)},
+	} {
+		log.asked = nil
+		c := &Coordinator{now: time.Now, searches: &boundedLog{searchedLog: log, reads: reads}, restore: log.keptRestore}
+		set := c.searchedSessions(t.Context(), searchedRequest, used, nil, "")
+		if got := handedOf(t, set); !slices.Equal(got, want.handed) {
+			t.Errorf("after %d reads the run is handed %v, want %v", reads, got, want.handed)
+		}
+		var cut []string
+		for _, out := range set.record.LeftOut {
+			cut = append(cut, out.Turn)
+		}
+		if !slices.Equal(cut, want.cut) || set.record.CutUnread != 0 {
+			t.Errorf("after %d reads the launch names %v and %d more left out, want %v", reads, cut, set.record.CutUnread, want.cut)
+		}
+		if len(log.asked) != 3 {
+			t.Errorf("the log was asked %d times, want 3", len(log.asked))
+		}
+	}
+	// THE FIRST PAGE USED WHOLE: the next opens at its last row, and is one short.
+	for i := 16; i < 20; i++ {
+		delete(used.learned, "s-"+strconv.Itoa(i))
+	}
+	log.asked = nil
+	c := &Coordinator{now: time.Now, searches: &boundedLog{searchedLog: log, reads: 3}, restore: log.keptRestore}
+	set := c.searchedSessions(t.Context(), searchedRequest, used, nil, "")
+	if got, want := handedOf(t, set), ids("s-", 16, 31); !slices.Equal(got, want) {
+		t.Errorf("past a page used whole the run is handed %v, want %v", got, want)
+	}
+}
+
 // A HARNESS THAT SEARCHES ONLY WHAT IS NEW IS HANDED ONLY THAT, EACH WITH WHEN
 // IT WAS KEPT, AND NOTHING IS READ WHERE IT SEARCHES NONE: the log is asked for
 // what was kept after the harness's instant, and one an older data node answers
