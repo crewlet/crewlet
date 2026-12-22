@@ -61,7 +61,6 @@ import base64
 import fnmatch
 import copy
 import hashlib
-import io
 import json
 import os
 import re
@@ -1568,10 +1567,13 @@ def plugoff(plugin):
 
 
 def plugon(plugin):
-    """plugin first in the plugins.enabled of the run home's config.yaml, whole or not at all, through a link too: ok,
-    or refused and why. Never `hermes plugins enable`, which has Hermes's package manager settle the install's
-    environment and can build another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a
-    start counts none (read in 0.23.3, 0.23.4 and 1.0.0)."""
+    """plugin first in the plugins.enabled of the run home's config.yaml: ok, or refused and why. THE FILE BEFORE AND
+    AFTER, READ BY HERMES'S OWN YAML READER, DIFFER BY THAT NAME ALONE, or nothing is written; what is written is
+    whole, in the file's mode, through a link too (one out of the box has the run a home of its own, hermeshome.go).
+
+    Never `hermes plugins enable`, which has Hermes's package manager settle the install's environment and can build
+    another (read in 0.23.3's code); a plugin without Python dependencies needs none, and a start counts none (read in
+    0.23.3, 0.23.4 and 1.0.0)."""
     from hermes_cli.config import get_config_path
     from hermes_yaml import safe_load
     from utils import atomic_write_text
@@ -1587,67 +1589,71 @@ def plugon(plugin):
     config = {} if config is None else config
     section = config.get("plugins") if isinstance(config, dict) else config
     section = {} if section is None else section
-    held = section.get("enabled") if isinstance(section, dict) else None
-    if not isinstance(section, dict) or not isinstance(held, (list, str, type(None))):
-        return "refused the plugins.enabled of %s is no list of names" % home_file(path)
-    if isinstance(held, list) and plugin in held:
+    held = section.get("enabled") if isinstance(section, dict) else section
+    held = [] if held is None else held
+    if not isinstance(held, list):
+        return "refused the plugins.enabled of %s is no list of names, so Hermes loads no plugin by it (fix it)" % home_file(path)
+    if plugin in held:
         return "ok"
-    names = [plugin] + (held if isinstance(held, list) else [n for n in toolset_names(held) if n])
-    config["plugins"] = dict(section, enabled=names)
-    for edit in enabled_inserted, enabled_rewritten:
-        try:
-            edited = edit(text, names)
-            whole = edited is not None and repr(safe_load(edited)) == repr(config)
-        except Exception:
-            whole = False  # an edit that does not read back, or no edit of this file
-        if whole:
-            os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
-            atomic_write_text(path, edited, preserve_mode=True, create_mode=0o600)
-            return "ok"
-    return "refused %s could not take %s in its plugins.enabled with the rest as it is (add it there yourself)" % (
-        home_file(path), plugin)
+    config["plugins"] = dict(section, enabled=[plugin] + held)
+    try:
+        edited = enabled_in(text, plugin)
+        alone = as_told(safe_load(edited)) == as_told(config)
+    except Exception:
+        alone = False  # no such place, or a file that no longer reads
+    if not alone:
+        return "refused %s cannot take %s in its plugins.enabled without another change (add it there yourself)" % (
+            home_file(path), plugin)
+    os.makedirs(os.path.dirname(os.path.realpath(path)), 0o700, exist_ok=True)  # a link to no file yet
+    atomic_write_text(path, edited, preserve_mode=True, create_mode=0o600)
+    return "ok"
 
 
-def enabled_inserted(text, names):
-    """text with names[0] first in its plugins.enabled list, or that list at its end, every other byte as it was, by
-    the places Hermes's own YAML editor gives; None where it holds the key otherwise. Not that editor's dump, which
-    lays the whole file out anew and on 0.23.3 reads back a plain `y` as true (measured)."""
+def as_told(value):
+    """value as a file tells it, for a comparison: a map in any order, true apart from 1, a not-a-number like itself."""
+    if isinstance(value, dict):
+        return "map", sorted((repr(k), as_told(v)) for k, v in value.items())
+    return ("list", [as_told(v) for v in value]) if isinstance(value, list) else repr(value)
+
+
+def enabled_in(text, plugin):
+    """text, a config.yaml, with plugin in its plugins.enabled where Hermes's own YAML editor says that list, its
+    section or the file's end is, every other byte as it was. NEVER THAT EDITOR'S DUMP, which lays the whole file out
+    anew and on 0.23.3 reads a plain `y` back as true (measured). A place it does not know, plugon refuses."""
     from hermes_yaml import roundtrip_yaml
     doc = roundtrip_yaml().load(text)
-    section = doc.get("plugins") if doc is not None else None
     lines = text.split("\n")
     end = "\r" if lines[0].endswith("\r") else ""
-    if section and isinstance(section.get("enabled"), list):
-        at = section["enabled"].lc
-        line = lines[at.line]
-        if line[at.col] == "[":
-            lines[at.line] = line[:at.col + 1] + names[0] + (", " if names[1:] else "") + line[at.col + 1:]
-        else:
-            lines.insert(at.line, " " * at.col + "- " + names[0] + end)
+
+    def under(line, col, rows):
+        lines[line:line] = [" " * (col + 2 * deep) + row + end for deep, row in enumerate(rows)]
         return "\n".join(lines)
-    if doc is not None and ("plugins" in doc or lines[doc.lc.line][doc.lc.col] == "{"):
-        return None
-    if lines[-1]:
-        lines[-1] += end
-        lines.append("")
-    pad = " " * (doc.lc.col if doc is not None else 0)
-    return "\n".join(lines) + "".join(pad + row + end + "\n" for row in
-                                      ["plugins:", "  enabled:"] + ["    - " + name for name in names])
 
+    def within(held, entry):
+        line, at = lines[held.lc.line], held.lc.col + 1
+        lines[held.lc.line] = line[:at] + entry + (", " if held else "") + line[at:]
+        return "\n".join(lines)
 
-def enabled_rewritten(text, names):
-    """text with names for its plugins.enabled, as Hermes's own YAML editor writes a file it edits: comments, order and
-    quotes kept, lists indented its way."""
-    from hermes_yaml import roundtrip_yaml
-    editor = roundtrip_yaml()
-    doc = editor.load(text)
-    if doc.get("plugins"):
-        doc["plugins"]["enabled"] = names
-    else:
-        doc["plugins"] = {"enabled": names}
-    out = io.StringIO()
-    editor.dump(doc, out)
-    return out.getvalue()
+    def bracketed(held):
+        return held is not None and lines[held.lc.line][held.lc.col] in "[{"
+
+    if bracketed(doc) and "plugins" not in doc:
+        return within(doc, '"plugins": {"enabled": ["%s"]}' % plugin)
+    if doc is None or "plugins" not in doc:
+        if lines[-1]:
+            lines[-1] += end
+            lines.append("")
+        return under(len(lines) - 1, doc.lc.col if doc else 0, ["plugins:", "enabled:", "- " + plugin])
+    section, (line, col) = doc["plugins"], doc.lc.key("plugins")
+    if section is None:
+        return under(line + 1, col + 2, ["enabled:", "- " + plugin])
+    if "enabled" not in section:
+        return within(section, '"enabled": ["%s"]' % plugin) if bracketed(section) else \
+            under(line + 1, section.lc.col, ["enabled:", "- " + plugin])
+    held, (line, col) = section["enabled"], section.lc.key("enabled")
+    if bracketed(held):
+        return within(held, '"%s"' % plugin)
+    return under(line + 1, held.lc.col if held else col + 2, ["- " + plugin])
 
 
 # WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the

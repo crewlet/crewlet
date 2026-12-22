@@ -516,63 +516,102 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 }
 
 // hermesYAMLStandIn is Hermes's reader and editor of YAML, for JSON and for block
-// maps and lists of scalars with comments: the editor gives the place of each
-// list as ruamel.yaml does, and its dump lays the file out anew, a plain `y` read
-// back as true, as 0.23.3's does (measured).
-const hermesYAMLStandIn = `import json
+// maps, lists of scalars and lists on one line, with comments: the editor gives
+// the place of each map, list and key as ruamel.yaml does.
+const hermesYAMLStandIn = `import json, re
 class Mark:
-    def __init__(self, line, col):
-        self.line, self.col = line, col
+    def __init__(self, text, pos):
+        self.line, self.col = place(text, pos)
+        self.keys = {}
+    def key(self, name):
+        return self.keys[name]
 class Map(dict):
-    lc = Mark(0, 0)
-class Seq(list):
-    lc = Mark(0, 0)
-class Plain(str):
     pass
-def scalar(word, line, col):
-    if word[:1] == "[" and word[-1:] == "]":
-        out = Seq(scalar(w.strip(), line, col) for w in word[1:-1].split(",") if w.strip())
-        out.lc = Mark(line, col)
-        return out
+class Seq(list):
+    pass
+def place(text, pos):
+    return text.count("\n", 0, pos), pos - text.rfind("\n", 0, pos) - 1
+def made(kind, text, pos):
+    out = kind()
+    out.lc = Mark(text, pos)
+    return out
+def scalar(word):
     try:
-        return json.loads(word)
+        return json.loads(word) if word else None
     except ValueError:
-        return Plain(word) if word else None
-def block(rows):
-    line, col, body = rows[0]
-    out = Seq() if body[:2] == "- " else Map()
-    out.lc = Mark(line, col)
-    while rows and rows[0][1] == col and (rows[0][2][:2] == "- ") == isinstance(out, Seq):
-        line, _, body = rows.pop(0)
-        if isinstance(out, Seq):
-            out.append(scalar(body[2:].strip(), line, col + 2))
+        return word
+def skip(text, pos):
+    while text[pos].isspace():
+        pos += 1
+    return pos
+def flow(text, pos):
+    pos = skip(text, pos)
+    if text[pos] == '"':
+        return json.JSONDecoder().raw_decode(text, pos)
+    if text[pos] not in "{[":
+        word = re.compile(r"[^][{}:,\s]+").match(text, pos)
+        if word is None:
+            raise ValueError("no value at %d" % pos)
+        return scalar(word[0]), word.end()
+    out, close = (made(Map, text, pos), "}") if text[pos] == "{" else (made(Seq, text, pos), "]")
+    pos = skip(text, pos + 1)
+    while text[pos] != close:
+        start = pos
+        value, pos = flow(text, pos)
+        if close == "]":
+            out.append(value)
+        else:
+            pos = skip(text, pos)
+            if text[pos] != ":":
+                raise ValueError("no key at %d" % start)
+            out.lc.keys[value] = place(text, start)
+            out[value], pos = flow(text, pos + 1)
+        pos = skip(text, pos)
+        if text[pos] == ",":
+            pos = skip(text, pos + 1)
+    return out, pos + 1
+def inline(text, pos):
+    rest = text[pos:].split("\n", 1)[0]
+    return flow(text, pos)[0] if rest[:1] and rest[0] in '{["' else scalar(re.split(r"(?:^|\s)#", rest)[0].strip())
+def block(text, rows):
+    start, col, body = rows[0]
+    item = body[:2] == "- "
+    out = made(Seq if item else Map, text, start)
+    while rows and rows[0][1] == col and (rows[0][2][:2] == "- ") == item:
+        start, _, body = rows.pop(0)
+        if item:
+            out.append(inline(text, start + 2))
             continue
-        key, found, word = body.partition(":")
-        if not found:
-            raise ValueError("no key on line %d" % line)
-        nested = rows and (rows[0][1] > col or rows[0][1] == col and rows[0][2][:2] == "- ")
-        out[key] = block(rows) if not word and nested else scalar(word.strip(), line, col + body.find(word.strip() or ":", len(key) + 1))
+        key = re.match(r"([\w.-]+):(?: +|$)", body)
+        if key is None:
+            raise ValueError("no key at %d" % start)
+        out.lc.keys[key[1]] = place(text, start)
+        nested = key.end() == len(body) and rows and (rows[0][1] > col or rows[0][1] == col and rows[0][2][:2] == "- ")
+        out[key[1]] = block(text, rows) if nested else inline(text, start + key.end())
     return out
 def load(text):
-    if text.lstrip()[:1] == "{":
-        return json.loads(text, object_hook=Map)
-    rows = [(n, len(l) - len(l.lstrip()), l.split(" #")[0].strip()) for n, l in enumerate(text.splitlines())]
-    rows = [r for r in rows if r[2] and r[2][0] != "#"]
-    out = block(rows) if rows else None
+    rows, pos = [], 0
+    for line in text.split("\n"):
+        body = re.split(r"(?:^|\s)#", line)[0].strip()
+        if body:
+            col = len(line) - len(line.lstrip())
+            rows.append((pos + col, col, body))
+        pos += len(line) + 1
+    if not rows:
+        return None
+    if rows[0][2][0] == "{":
+        out, pos = flow(text, rows[0][0])
+        rows = [r for r in rows if r[0] >= pos]
+    else:
+        out = block(text, rows)
     if rows:
-        raise ValueError("line %d belongs to no key" % rows[0][0])
+        raise ValueError("what stands at %d belongs to no key" % rows[0][0])
     return out
-def safe_load(stream):
-    return json.loads(json.dumps(load(stream)))
+def safe_load(text):
+    return json.loads(json.dumps(load(text)))
 class Editor:
     def load(self, text):
         return load(text)
-    def dump(self, doc, out):
-        def anew(v):
-            if isinstance(v, dict):
-                return {k: anew(w) for k, w in v.items()}
-            return [anew(w) for w in v] if isinstance(v, list) else True if v == "y" and isinstance(v, Plain) else v
-        out.write(json.dumps(anew(doc)))
 def roundtrip_yaml():
     return Editor()
 `

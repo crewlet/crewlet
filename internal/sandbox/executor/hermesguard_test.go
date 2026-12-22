@@ -2,10 +2,14 @@ package executor_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -308,70 +312,165 @@ func TestTheRunnersPluginIsEnabledInTheCopyOfALinkedHermesConfiguration(t *testi
 	}
 }
 
+// hermesSeededConfig is what Hermes 0.23.3's installer puts into a new Hermes
+// home, its first settings and those of its lists, with comments of our own.
+const hermesSeededConfig = `# What this home is set to.
+_config_version: 54
+
+# ---- storage ----
+database:
+  journal_mode: "wal"  # or "delete"
+runtime:
+  nofile_soft_limit: 4096
+attachments:
+  storage: "hermes-home"
+
+# ---- plugins ----
+plugins:
+  # How long an install may take, in seconds.
+  # Raise it on a slow line.
+  clone_timeout_seconds: 300
+
+# ---- the model ----
+model:
+  # What a session starts on.
+  default: "anthropic/claude-opus-4.6"
+  provider: "auto"
+  base_url: "https://openrouter.ai/api/v1"
+terminal:
+  backend: "local"
+  cwd: "."  # where hermes starts
+  client_env_passthrough: []  # names
+  container_cpu: 1              # cores
+compression:
+  threshold: 0.50
+  codex_responses_compact_threshold: null
+agent:
+  max_turns: 500
+  personalities: {}
+gateway:
+  # platforms:
+platform_toolsets:
+  cli: [hermes-cli]
+  telegram: [hermes-telegram]
+display:
+  busy_input_mode: interrupt
+# the end
+`
+
 // A LAUNCH ADDS THE RUNNER'S PLUGIN TO THE LIST OF THOSE HERMES LOADS AND CHANGES
-// NOTHING ELSE of the home's config.yaml, comments, order, spelling and line ends
-// kept, through a link that stays inside the box too; and it runs no `hermes
-// plugins`, whose enabling settles the environment of the whole install. A later
-// launch leaves the file alone. What would change the rest is refused, the file
-// as it was.
+// NOTHING ELSE of the home's config.yaml: read as YAML the file differs by that
+// name alone, every other byte and its mode stay, through a link inside the box
+// too, and a file that holds the name is not written. No launch runs `hermes
+// plugins`, whose enabling settles the environment of the whole install. Where
+// the name cannot go in alone the run is refused, the file as it was.
 //
-// Mutations, each red: run `hermes plugins enable`; write Hermes's own dump of
-// the file first; write an edit that reads back otherwise; add the name again;
-// replace the link; keep no record that the plugin is enabled.
+// Mutations, each red: run `hermes plugins enable`; write an edit that reads back
+// otherwise; add the name again; replace the link; drop the line ends or the
+// mode; write the list under the section's own comment; keep no record of it.
 func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) {
 	t.Parallel()
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
-	const added = "plugins:\n  enabled:\n    - crewlet-runner\n"
+	const list = "  enabled:\n    - crewlet-runner\n"
+	const alone, noList = "/.hermes/config.yaml cannot take crewlet-runner in its plugins.enabled without another change (add it there yourself)",
+		"/.hermes/config.yaml is no list of names, so Hermes loads no plugin by it (fix it)"
 	for name, tc := range map[string]struct{ before, after, says string }{
-		"no list yet":              {before: "# mine\ndisplay: y  # plain\n\n# more\n", after: "# mine\ndisplay: y  # plain\n\n# more\n" + added},
-		"comments alone":           {before: "# mine", after: "# mine\n" + added},
-		"an empty file":            {after: added},
-		"a list, its comments":     {before: "plugins:\n  enabled:  # mine\n    # first\n    - one  # why\n    # last\ndisplay: y\n", after: "plugins:\n  enabled:  # mine\n    # first\n    - crewlet-runner\n    - one  # why\n    # last\ndisplay: y\n"},
-		"a list at its key's edge": {before: "plugins:\n  enabled:\n  - one\ndisplay: y\n", after: "plugins:\n  enabled:\n  - crewlet-runner\n  - one\ndisplay: y\n"},
-		"a list on one line":       {before: "plugins:\n  enabled: [one, two]   # mine\ndisplay: y\n", after: "plugins:\n  enabled: [crewlet-runner, one, two]   # mine\ndisplay: y\n"},
-		"an empty list":            {before: "plugins:\n  enabled: []\ndisplay: y\n", after: "plugins:\n  enabled: [crewlet-runner]\ndisplay: y\n"},
-		"line ends of Windows":     {before: "plugins:\r\n  enabled:\r\n    - one\r\ndisplay: y\r\n", after: "plugins:\r\n  enabled:\r\n    - crewlet-runner\r\n    - one\r\ndisplay: y\r\n"},
-		"the plugin there":         {before: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n", after: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n"},
-		"a list written as a string": {before: `{"plugins": {"enabled": "['one', 'two']"}, "display": 1}`,
-			after: `{"plugins": {"enabled": ["crewlet-runner", "one", "two"]}, "display": 1}`},
-		"what Hermes's own editor would change": {before: "display: y\nplugins:\n  disabled: []\n", after: "display: y\nplugins:\n  disabled: []\n",
-			says: "/.hermes/config.yaml could not take crewlet-runner in its plugins.enabled with the rest as it is (add it there yourself)"},
-		"no list of names": {before: "plugins:\n  enabled:\n    one: 1\n", after: "plugins:\n  enabled:\n    one: 1\n",
-			says: "the plugins.enabled of "},
+		"as Hermes's installer writes it": {before: hermesSeededConfig, after: strings.Replace(hermesSeededConfig, "\nplugins:\n", "\nplugins:\n"+list, 1)},
+		"no plugins":                      {before: "# mine\ndisplay: y  # plain\n\n# more\n", after: "# mine\ndisplay: y  # plain\n\n# more\nplugins:\n" + list},
+		"comments alone":                  {before: "# mine", after: "# mine\nplugins:\n" + list},
+		"an empty file":                   {after: "plugins:\n" + list},
+		"plugins with nothing under it":   {before: "plugins:  # none\ndisplay: y\n", after: "plugins:  # none\n" + list + "display: y\n"},
+		"a list with nothing under it":    {before: "plugins:\n  enabled:  # none\ndisplay: y\n", after: "plugins:\n  enabled:  # none\n    - crewlet-runner\ndisplay: y\n"},
+		"a list and its comments": {before: "plugins:\n  enabled:  # mine\n    # first\n    - one  # why\n    # last\ndisplay: y\n",
+			after: "plugins:\n  enabled:  # mine\n    - crewlet-runner\n    # first\n    - one  # why\n    # last\ndisplay: y\n"},
+		"a list as far left as its key": {before: "plugins:\n  enabled:\n  - one\ndisplay: y\n", after: "plugins:\n  enabled:\n  - crewlet-runner\n  - one\ndisplay: y\n"},
+		"a list on one line":            {before: "plugins:\n  enabled: [one, two]   # mine\n", after: "plugins:\n  enabled: [\"crewlet-runner\", one, two]   # mine\n"},
+		"an empty list":                 {before: "plugins:\n  enabled: []\ndisplay: y\n", after: "plugins:\n  enabled: [\"crewlet-runner\"]\ndisplay: y\n"},
+		"plugins on one line":           {before: "plugins: {disabled: [one]}\n", after: "plugins: {\"enabled\": [\"crewlet-runner\"], disabled: [one]}\n"},
+		"JSON":                          {before: "{\n  \"display\": 1\n}\n", after: "{\"plugins\": {\"enabled\": [\"crewlet-runner\"]}, \n  \"display\": 1\n}\n"},
+		"line ends of Windows":          {before: "plugins:\r\n  enabled:\r\n    - one\r\n", after: "plugins:\r\n  enabled:\r\n    - crewlet-runner\r\n    - one\r\n"},
+		"the plugin there":              {before: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n", after: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n"},
+		"no place for it":               {before: `{"plugins": {"enabled": null}}`, says: alone},
+		"a list written as a string":    {before: "plugins:\n  enabled: \"['one']\"\n", says: noList},
+		"a map for a list":              {before: "plugins:\n  enabled:\n    one: 1\n", says: noList},
+		"a word for plugins":            {before: "plugins: all\n", says: noList},
 	} {
+		if tc.says != "" {
+			tc.after = tc.before
+		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			if tc.says == "" && !strings.Contains(tc.before, "crewlet-runner") {
+				checkOneNameMore(t, tc.before, tc.after)
+			}
 			for _, linked := range []bool{false, true} {
 				runner, box := hermesGuardBox(t)
-				at := box.Home() + "/.hermes/config.yaml"
+				at, file := box.Home()+"/.hermes/config.yaml", box.Home()+"/.hermes/config.yaml"
 				if linked {
 					plant(t, box, map[string]string{".hermes/.env": "", "dotfiles/hermes.yaml": tc.before})
+					file = box.Home() + "/dotfiles/hermes.yaml"
 					if err := os.Symlink("../dotfiles/hermes.yaml", at); err != nil {
 						t.Fatal(err)
 					}
 				} else {
 					plant(t, box, map[string]string{".hermes/config.yaml": tc.before})
 				}
-				for range 2 {
+				if err := os.Chmod(file, 0o640); err != nil { //nolint:gosec // a mode Hermes would not give it
+					t.Fatal(err)
+				}
+				for launch := range 2 {
+					was, err := os.Stat(file)
+					if err != nil {
+						t.Fatal(err)
+					}
 					_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
 					if res.Success != (tc.says == "") || !strings.Contains(res.Error, tc.says) {
 						t.Fatalf("linked %v: the run answered %v, %q, want it refused with %q, or none", linked, res.Success, res.Error, tc.says)
 					}
-					if got := boxFile(t, box, at); got != tc.after {
+					if got := boxFile(t, box, file); got != tc.after {
 						t.Errorf("linked %v: the config.yaml reads %q, want %q", linked, got, tc.after)
 					}
-				}
-				if _, err := os.Stat(executor.PathsFor(box).HermesEnabled()); (err == nil) != (tc.says == "") {
-					t.Errorf("linked %v: the record that the plugin is enabled: %v", linked, err)
+					is, err := os.Stat(file)
+					if err != nil || is.Mode().Perm() != 0o640 {
+						t.Errorf("linked %v: the config.yaml is %v (%v), want its mode kept", linked, is.Mode(), err)
+					}
+					if (launch == 1 || tc.before == tc.after) && !os.SameFile(was, is) {
+						t.Errorf("linked %v: a file with nothing to add was written anew", linked)
+					}
 				}
 				if to, err := os.Readlink(at); linked && to != "../dotfiles/hermes.yaml" {
 					t.Errorf("the config.yaml leads to %q (%v), want the link kept", to, err)
+				}
+				if _, err := os.Stat(executor.PathsFor(box).HermesEnabled()); (err == nil) != (tc.says == "") {
+					t.Errorf("linked %v: the record that the plugin is enabled: %v", linked, err)
 				}
 				if got := boxFileIfAny(box.Home() + "/observed.plugins"); got != "" {
 					t.Errorf("linked %v: the launch ran hermes %s, want no `hermes plugins`", linked, got)
 				}
 			}
 		})
+	}
+}
+
+// checkOneNameMore fails where before and after, read as YAML, differ by anything
+// but crewlet-runner first in plugins.enabled.
+func checkOneNameMore(t *testing.T, before, after string) {
+	t.Helper()
+	want, got := map[string]any{}, map[string]any{}
+	if err := errors.Join(yaml.Unmarshal([]byte(before), &want), yaml.Unmarshal([]byte(after), &got)); err != nil {
+		t.Fatal(err)
+	}
+	if want == nil {
+		want = map[string]any{}
+	}
+	plugins, _ := want["plugins"].(map[string]any)
+	if plugins == nil {
+		plugins = map[string]any{}
+	}
+	held, _ := plugins["enabled"].([]any)
+	plugins["enabled"], want["plugins"] = append([]any{"crewlet-runner"}, held...), plugins
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the case's config.yaml reads %v once written, want %v", got, want)
 	}
 }
 
