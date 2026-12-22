@@ -1278,7 +1278,9 @@ def platforms_off(config, effective):
     connects to no chat platform. A stated `enabled: false` wins over what the environment enables. Each is stated
     under platforms, and where the box's effective configuration has a block of a shape Hermes reads after that one
     (gateway.<name>, <name>). The names are Hermes's own and its plugins', never a list kept here, and never only those
-    a file configures, since the environment alone enables one (read in its code)."""
+    a file configures, since the environment alone enables one (read in its code).
+    The commands a run's model starts keep this scope: `hermes gateway restart` typed there is no refused command, and
+    the gateway it starts connects none either (read)."""
     from gateway.config import Platform
     from gateway.platform_registry import platform_registry
     from hermes_cli.plugins import discover_plugins
