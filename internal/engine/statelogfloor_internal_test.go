@@ -38,6 +38,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -1150,4 +1151,51 @@ func (u *oneFloorUnread) Floor(ctx context.Context, domain string) (coord.TrimFl
 			"does not decode", coord.ErrFloorUnreadable, domain)
 	}
 	return u.fleetRegister.Floor(ctx, domain)
+}
+
+// A FLOOR PAST THE END OF A LOG EACH NODE RE-ANCHORS FOR ITSELF GOES WITH THE NEXT TRIM,
+// at whatever generation it stands: it is from before the log came back shorter. Kept,
+// every read of that log here is refused as behind, and no node adopts anything, since
+// no snapshot reaches it.
+//
+// Mutation: carry the row by its generation alone, and the floor stays at 900.
+func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
+	t.Parallel()
+	days := usage.Domain{}.Name()
+	for name, gen := range map[string]uint32{"at this node's generation": 0, "at a higher one": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			s := e.core.Load().log
+			running, fleet := s.Domain(days), e.backends.Fleet
+			// The case ticks the trim itself: a tick of the node's own that read the
+			// floor before this one was put would publish over it.
+			trim := quietRetention(t, e)
+			waitUntil(t, 20*time.Second, "the usage log to drain", func() bool { return running.runner.Drained() })
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
+				At: time.Now().UTC(), By: "node-gone"}); err != nil {
+				t.Fatal(err)
+			}
+			var got coord.TrimFloor
+			waitUntil(t, 20*time.Second, "this node's trim to publish over it", func() bool {
+				trim.tick(t.Context())
+				got, _, err = fleet.Floor(t.Context(), days)
+				return err == nil && got.By != "node-gone"
+			})
+			if stats, err = running.log.Stats(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got.Floor > stats.LastSeq+1 || got.Generation != gen {
+				t.Errorf("the floor is %d at generation %d over a log that ends at %d, want it on the log, at generation %d",
+					got.Floor, got.Generation, stats.LastSeq, gen)
+			}
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || need.want.Need[days] > stats.LastSeq {
+				t.Errorf("a join asks for the usage log at %d (%v), past its end at %d", need.want.Need[days], err, stats.LastSeq)
+			}
+		})
+	}
 }

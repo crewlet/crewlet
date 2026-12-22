@@ -893,7 +893,8 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 
 	decision := statelog.Trim(in.Terms())
 	r.gauges(name, statelog.ReservationOf(running.domain), stats, decision, shared)
-	first, err := r.apply(ctx, running.log, running.domain, generation, decision, stats.FirstSeq, shared)
+	first, err := r.apply(ctx, running.log, running.domain, generation, decision,
+		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, shared)
 	if err != nil {
 		return statelog.Position{}, err
 	}
@@ -1057,19 +1058,19 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 // `behind` meanwhile ([statelog.FloorReplaying]). It answers the log's first
 // surviving sequence, the floor [retention.sweepAnchors] removes below.
 func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, domain statelog.Domain,
-	generation uint32, decision statelog.TrimDecision, first uint64, shared fleetInputs) (uint64, error) {
+	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, shared fleetInputs) (uint64, error) {
 
-	if err := r.publish(ctx, domain, generation, decision, first, shared); err != nil {
+	if err := r.publish(ctx, domain, generation, decision, ends, shared); err != nil {
 		return 0, err
 	}
-	if decision.Blocked() || decision.To <= first {
-		return first, nil
+	if decision.Blocked() || decision.To <= ends.First {
+		return ends.First, nil
 	}
 	if err := stream.Purge(ctx, decision.To); err != nil {
 		return 0, fmt.Errorf("purge below %d: %w", decision.To, err)
 	}
 	log.InfoContext(ctx, "retention_trimmed", "domain", domain.Name(),
-		"trim_to", decision.To, "was", first, "generation", generation)
+		"trim_to", decision.To, "was", ends.First, "generation", generation)
 	return decision.To, nil
 }
 
@@ -1078,16 +1079,19 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 // to the log's own first sequence. Never lowered: what was removed is gone, and a
 // lower floor would tell a node that lacks it that it holds everything.
 //
-// A LOWER generation's row is not carried: its sequences name a dead number space,
-// or one from before a restore, past the log's end, where no node reaches it. A
+// A LOWER generation's row is not carried: its sequences name a dead number space. A
 // HIGHER one's refuses: publishing over it would put a floor nobody on the live
 // generation can read where theirs was ([floorFor]). But on a log each node
-// re-anchors for itself (eachOwn) the generations are one stream's, so there it is
-// carried, and published again at its generation.
-func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, to, first uint64) (
+// re-anchors for itself (eachOwn) a higher row is carried, at its generation, unless
+// it stands past the log's end: that one is from before the log came back shorter,
+// whichever node's generation it has, and no node would ever reach it. One past the
+// end is not: a log purged empty begins there.
+func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, to uint64, ends statelog.LogEnds) (
 	floor uint64, at uint32, err error) {
 
-	floor = max(to, first)
+	floor = max(to, ends.First)
+	case eachOwn && previous.Floor > ends.Last+1:
+		return floor, previous.Generation, nil
 	switch {
 	case !had || previous.Generation < generation:
 	case previous.Generation > generation && !eachOwn:
@@ -1111,11 +1115,11 @@ func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, t
 // even once a week, which is the bug the field exists to close. The floor is
 // the other, and it is carried for the reason [nextFloor] gives.
 func (r *retention) publish(ctx context.Context, domain statelog.Domain, generation uint32,
-	decision statelog.TrimDecision, first uint64, shared fleetInputs) error {
+	decision statelog.TrimDecision, ends statelog.LogEnds, shared fleetInputs) error {
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
-	floor, at, err := nextFloor(previous, had, !domain.ClaimsIdentity(), generation, decision.To, first)
+	floor, at, err := nextFloor(previous, had, !domain.ClaimsIdentity(), generation, decision.To, ends)
 	if err != nil {
 		return err
 	}

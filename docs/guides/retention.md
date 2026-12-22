@@ -349,7 +349,9 @@ what it lacks is gone from the log. Two properties make the floor reliable:
 - **It never moves down within a generation.** A tick that is blocked, or whose
   lowest counted node is lower than last time (a readmitted node, one restored
   from an old backup, one that came up on its own history because no peer could
-  donate) leaves the floor where it was. Deleted records do not come back.
+  donate) leaves the floor where it was. Deleted records do not come back. The one
+  floor that goes is one past the end of the vectors' or the usage days' log: it
+  is from before that log came back shorter, and no node could reach it.
 
 What the last tick itself concluded is `trim_to` on the retention answer: zero
 while the trim is blocked, and below the floor whenever the lowest counted node
