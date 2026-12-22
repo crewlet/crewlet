@@ -220,8 +220,8 @@ func TestAStatusRecordCarriesTheResumesWaitingForAnOperator(t *testing.T) {
 // node draws a server with no schedule from the silence, so an empty one must not
 // travel as a schedule that never took a backup.
 //
-// Mutation: leave either owed part or the tests off the wire, or write a zero
-// Newest as the year one, and a case goes red.
+// Mutation: leave either owed part or the tests off the wire, or write a date that is
+// not there as the year one, and a case goes red.
 func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
@@ -250,8 +250,12 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: read back %+v, want %+v", name, got.Backups, s)
 		}
-		if _, sent := wireOf(t, want)["backups"]; sent != (s != nil) {
+		written, sent := wireOf(t, want)["backups"]
+		if sent != (s != nil) {
 			t.Errorf("%s: a schedule was written: %t", name, sent)
+		}
+		if strings.Contains(fmt.Sprint(written), "0001-01-01") {
+			t.Errorf("%s: a date that is not there was written: %v", name, written)
 		}
 	}
 	if got := decoded(t, map[string]any{"epoch": 2, "backups": "off"}); got.Backups != nil {
