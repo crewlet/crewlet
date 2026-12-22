@@ -17,6 +17,7 @@ import type {
   AdvisorStep,
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
+import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
 
 const NOW = Date.now();
@@ -84,6 +85,7 @@ let engine: {
   finding: AdvisorFindingDetail;
   steps: AdvisorSteps;
   reports?: IssueReportsAnswer;
+  errors?: EngineErrorsAnswer;
   refuses?: string;
 };
 
@@ -117,7 +119,9 @@ function mount(
           ? engine.steps
           : name === "issue_reports"
             ? engine.reports
-            : {},
+            : name === "engine_errors"
+              ? engine.errors
+              : {},
     );
   };
   const control: AssistantControl = {
@@ -609,6 +613,58 @@ test("a draft somebody wrote stays once the engine has reported the bug itself",
   mountDefect({ status: "filed", issue: "https://github.com/crewlet/crewlet/issues/42" });
   expect(await screen.findByRole("link", { name: /issue #42/ })).toBeDefined();
   expect(description().value).toBe("Mine.");
+});
+
+/** The page of an error the engine keeps logging, `errors` being what the nodes logged. */
+function mountError(errors: EngineErrorsAnswer): void {
+  mount(detail({ class: "engine.error", item: "code_repos_not_applied" }));
+  engine.errors = errors;
+}
+
+const logged = (name: string, ...nodes: [node: string, lines: number, said: string][]) => ({
+  name,
+  component: "gitlet",
+  lines: nodes.reduce((sum, [, lines]) => sum + lines, 0),
+  recurring: true,
+  nodes: nodes.map(([node, lines, said]) => ({
+    node,
+    lines,
+    since: ago(120),
+    last: ago(3),
+    said,
+  })),
+});
+
+// AN ERROR THAT KEEPS COMING BACK SHOWS WHAT EACH SERVER SAID, under its own name: the
+// name alone tells nobody what to do, and two servers can log it for two causes.
+//
+// Mutations, each red: show the first error there is; show one server's words for all.
+test("an error that keeps coming back shows each server's own words", async () => {
+  mountError({
+    errors: [
+      logged("schedule_claim_failed", ["node-a", 90, "no responders"]),
+      logged("code_repos_not_applied", ["node-b", 7, "no space left"], ["node-a", 1, ""]),
+    ],
+    silent: [],
+  });
+  const said = await screen.findByRole("region", { name: "What the servers said" });
+  const rows = within(said).getAllByRole("listitem");
+  expect(rows.map((r) => r.textContent)).toEqual([
+    "node-b7 times in the last hour, last 3m agono space left",
+    "node-a1 time in the last hour, last 3m ago",
+  ]);
+  expect(within(said).queryByText(/not heard from/)).toBeNull();
+});
+
+// ONE THAT STOPPED SAYS SO until the Advisor's next check closes it, and a server that
+// has just started is named: its silence is no sign that the error is over.
+//
+// Mutations, each red: draw an empty list; leave out who has not said.
+test("an error that stopped says so, and names who has not said yet", async () => {
+  mountError({ errors: [], silent: ["node-c"] });
+  expect(await screen.findByText(/it may be over/)).toBeDefined();
+  expect(screen.getByText(/not heard from yet: node-c/)).toBeDefined();
+  expect(screen.queryByRole("listitem", { name: /node-c/ })).toBeNull();
 });
 
 // ONLY A STEP'S FINDING ASKS FOR STEPS. Mutation: ask for every class.
