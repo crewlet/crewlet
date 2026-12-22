@@ -891,6 +891,29 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
+// openLaunch writes a launch's row ([PendingStore.BeginLaunch]) with the seat's
+// slot reserved in the same step, or nothing is written: a seat at its cap, or
+// with the conversation worked by another of its runs, starts no run
+// (seatcap.go). A relaunch of a run still held takes none. HELD FROM ITS
+// ANSWER, before anything after it can fail or the turn can return (see
+// [Coordinator.Launch]); every later failure gives it back through
+// [Coordinator.abandon]. An open the store refused, or did not answer, counts
+// nothing: a row it wrote all the same is counted where a recount reads it.
+func (c *Coordinator) openLaunch(ctx context.Context, row PendingRun, from string, fence Fence) (PendingRun, error) {
+	write, err := c.reservingCount(PendingRun{TurnID: row.TurnID, AgentHandle: row.AgentHandle,
+		ConversationKey: row.ConversationKey}, from, StatusLaunching)
+	if err != nil {
+		return PendingRun{}, fmt.Errorf("sandbox: launching %s on %s: %w", row.TurnID, row.AgentHandle, err)
+	}
+	defer c.settleWrite(write)
+	opened, err := c.pending.BeginLaunch(ctx, row, fence)
+	c.mu.Lock()
+	moved := c.wroteCountLocked(write, err == nil)
+	c.mu.Unlock()
+	moved()
+	return opened, err
+}
+
 // Launch provisions a box, starts the harness detached, and persists the row
 // that outlives the turn, holding the seat from the moment that row is written.
 // The order is the contract: the row is created and the box attached before the
@@ -961,16 +984,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if c.framing(req.Turn.TurnID) {
 		from = StatusResumed
 	}
-	// AND THE SEAT'S SLOT RESERVED IN THE SAME STEP, or nothing is written: a
-	// seat at its cap, or with the conversation worked by another of its runs,
-	// starts no run (seatcap.go). A relaunch of a run still held takes none.
-	write, err := c.reservingCount(PendingRun{TurnID: req.Turn.TurnID, AgentHandle: req.Turn.AgentHandle,
-		ConversationKey: req.Turn.ConversationKey}, from, StatusLaunching)
-	if err != nil {
-		return LaunchResult{}, fmt.Errorf("sandbox: launching %s on %s: %w", req.Turn.TurnID, req.Turn.AgentHandle, err)
-	}
-	defer c.settleWrite(write)
-	opened, err := store.BeginLaunch(ctx, PendingRun{
+	// AND THE SEAT'S SLOT RESERVED IN THE SAME STEP ([Coordinator.openLaunch]).
+	row := PendingRun{
 		TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		WorkSince:   req.Turn.WorkSince,
 		AgentHandle: req.Turn.AgentHandle,
@@ -1044,16 +1059,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Repos: req.Spec.Repos, CodeFloor: req.CodeFloor, CodeCeiling: req.CodeCeiling,
 		CodeWorkingFor: req.CodeWorkingFor,
 		CreatedAt:      now(),
-	}, fence)
-	// HELD FROM HERE, before anything below can fail or the turn can
-	// return (see [Coordinator.Launch]). Every failure past this point
-	// gives it back through [Coordinator.abandon]. An open the store
-	// refused, or did not answer, counts nothing: a row it wrote all the
-	// same is counted where a recount reads it.
-	c.mu.Lock()
-	moved := c.wroteCountLocked(write, err == nil)
-	c.mu.Unlock()
-	moved()
+	}
+	opened, err := c.openLaunch(ctx, row, from, fence)
+	if errors.Is(err, ErrPassesRunning) {
+		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
+		// this job would take: its reservation settled, the frame waits for
+		// them and collects them, then opens again ([Coordinator.awaitPasses]).
+		if err = c.awaitPasses(ctx, m, req.Turn.TurnID); err == nil {
+			opened, err = c.openLaunch(ctx, row, from, fence)
+		}
+	}
 	if err != nil {
 		// A ROW THAT MAY NAME THE JOB WITH NO LOG OPENED TO IT is ended, that
 		// job alone ([UnopenedLaunchError]): left launching, nothing polls or
@@ -1160,12 +1175,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// once a checkout answers need the job's credential; and it lives in this frame alone: the spec
 	// is never persisted, and a job that continues the run hours later is
 	// launched anew, with credentials of its own.
-	env, gitAccess, err := launchEnv(req, opened.LaunchID, m.EngineHost(req.Spec.Placement))
+	env, added, err := launchEnv(req, opened.LaunchID, m.EngineHost(req.Spec.Placement))
 	if err != nil {
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, fmt.Errorf("sandbox: the run's environment: %w", err)
 	}
 	req.Spec.Env = env
+	gitAccess := added.GitAccess
 	if gitAccess != "" {
 		// THE CREDENTIAL'S FILE, named to the job by its path in the box once the
 		// box is known, and the credential kept for the session's scrub: in no
@@ -1369,6 +1385,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
+		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same
@@ -1672,6 +1689,9 @@ type LaunchEnv struct {
 	// [GitAccessFileVar], never put in any environment, and kept for the
 	// session's scrub; "" for none.
 	GitAccess string
+	// GitOwn is Env's git variables as they are without the operator's entries
+	// Env keeps beside the engine's ([RunRequest.GitOwn]); nil for none.
+	GitOwn map[string]string
 }
 
 // launchEnv is the environment of THIS LAUNCH's box: the spec's run
@@ -1686,19 +1706,17 @@ type LaunchEnv struct {
 // A COPY, never the spec's own map, which the caller's [Spec] goes on holding:
 // what a box, its setup or its runner does with the map it is handed never
 // reaches the configuration the next launch is built from.
-func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[string]string, gitAccess string, err error) {
+func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[string]string, added LaunchEnv, err error) {
 	defer origin.Stamp(&err)
-	var added LaunchEnv
 	if req.RunEnv != nil {
-		var err error
 		if added, err = req.RunEnv(launchID, host); err != nil {
-			return nil, "", err
+			return nil, LaunchEnv{}, err
 		}
 	}
 	out := make(map[string]string, len(req.Spec.Env)+len(added.Env))
 	maps.Copy(out, req.Spec.Env)
 	maps.Copy(out, added.Env)
-	return out, added.GitAccess, nil
+	return out, added, nil
 }
 
 // reclaimPrior kills the turn's previous box through the cell that holds it.
@@ -1982,12 +2000,12 @@ func followUpOf(c *Continuation) FollowUpReason {
 // memorySetupOf is where a job's listing of what its box's setup left comes
 // from ([MemorySetup]): a box made for it, or one kept or restored from its
 // seal that its take ran the steps again in, lists it, with the scopes that
-// take's revert lost; the turn's own carries the record of the job it was made
+// take's revert could not bring back; the turn's own carries the record of the job it was made
 // for.
 func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
 	switch {
 	case took.box != nil:
-		return MemorySetup{Made: true, Lost: took.setupLost}
+		return MemorySetup{Made: true, Reverted: took.reverted}
 	case reused:
 		return MemorySetup{From: prior.MemoryLaunch}
 	}

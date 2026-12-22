@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -85,6 +87,12 @@ const (
 	// over: the answer can still arrive, and the work re-seeds from the pushed
 	// branch.
 	StatusReseed = "reseed"
+
+	// StatusFinishing — the run's turn has ended and its ending waits on the
+	// harness's own passes, which its box runs on ([RunPasses]). The seat is
+	// FREE: the passes are the harness's, never the agent's, and only the
+	// run's own conversation waits on them, bounded.
+	StatusFinishing = "finishing"
 )
 
 // Claimable are the statuses whose tail has not run yet.
@@ -143,15 +151,9 @@ type Release struct {
 	// To is the status the claim took the run out of, one of [Claimable].
 	To string
 
-	// Charged is whether the run's spend is on the token counter, recorded by
-	// the release itself ([PendingRun.Charged]).
-	Charged bool
-
-	// CompanyCharged is the same for the company's share where the seat's is
-	// not ([PendingRun.CompanyCharged]), and ChargedIn the windows the charge
-	// counted in ([PendingRun.ChargedIn]).
-	CompanyCharged bool
-	ChargedIn      []BudgetWindow
+	// Charge is what the claim's charges counted, recorded by the release itself
+	// ([PendingRun.Charge]).
+	Charge ChargedMark
 
 	// Published is the same for the launch's `executor_collected` record
 	// ([LaunchRecord.Published]).
@@ -404,6 +406,24 @@ type RecordedEnding struct {
 	Reclaim bool `json:"reclaim,omitempty"`
 }
 
+// EndFacts is what the frame that ended a turn knows of its end, for the run's
+// ending, and the executor log does not keep ([PendingStore.OweEnd]).
+type EndFacts struct {
+	// Stop is who stopped the turn under its frame; nil where nobody did, or
+	// the stop is the run's own ([PendingRun.Stop]).
+	Stop *FrameStop
+
+	// Answered is the wakes, by id, whose owed answer the turn delivered. One
+	// left out counts as unanswered.
+	Answered []string
+}
+
+// FrameStop is who stopped a turn under its own frame, as their pause names them.
+type FrameStop struct {
+	By     string `json:"by"`
+	ByKind string `json:"by_kind,omitempty"`
+}
+
 // RunStop is who ENDED a run by pausing its seat with a stop
 // ([Coordinator.StopSeat]), and what the ending read of the run before it
 // reclaimed the box, recorded on the row ([PendingRun.Stop]).
@@ -461,14 +481,73 @@ type StopCollection struct {
 	// SpendGap is how they fall short of what the run spent ([RunStop.SpendGap]).
 	SpendGap types.SpendGap
 
-	// Charged, CompanyCharged, ChargedIn and Published are
-	// [PendingRun.Charged], [PendingRun.CompanyCharged], [PendingRun.ChargedIn]
-	// and [LaunchRecord.Published], recorded in the
-	// same write so a retry after a crash neither charges nor publishes twice.
-	Charged        bool
-	CompanyCharged bool
-	ChargedIn      []BudgetWindow
-	Published      bool
+	// Charge and Published are [PendingRun.Charge] and [LaunchRecord.Published],
+	// recorded in the same write so a retry after a crash neither charges nor
+	// publishes twice.
+	Charge    ChargedMark
+	Published bool
+}
+
+// ChargedMark is what a launch's spend has put on the fleet's token counters:
+// the tokens on the seat's and on the company's, and the windows the first
+// charge counted in, one per period, so every later share counts in them too
+// and a charge either side of midnight counts in one day on both counters and
+// in usage. Labels, never instants ([BudgetWindow]).
+//
+// The company's counter is charged first, so Company is never below Seat; a
+// Company above it is a charge that reached the company and failed on the seat
+// ([coord.SeatUncountedError]), KEPT, never undone: the next charge settles the
+// seat's share first, in the same windows ([Coordinator.charge]).
+type ChargedMark struct {
+	Seat    int64          `json:"seat,omitempty"`
+	Company int64          `json:"company,omitempty"`
+	In      []BudgetWindow `json:"in,omitempty"`
+}
+
+// raised is m with what other recorded beside it: each counter at the most
+// either says, and the windows of the first that named any. RECORDED, NEVER
+// LOWERED: a charge an earlier attempt made stays made.
+func (m ChargedMark) raised(other ChargedMark) ChargedMark {
+	m.Seat, m.Company = max(m.Seat, other.Seat), max(m.Company, other.Company)
+	if len(m.In) == 0 {
+		m.In = other.In
+	}
+	return m
+}
+
+// PassCollection is what the collection at OVER of a run's passes did
+// ([PendingStore.CollectPasses]).
+type PassCollection struct {
+	// Launch is the job whose passes were read ([PendingRun.LaunchID]).
+	Launch string
+	// Ending is the [RecordedEnding.ID] this is a step of, empty for the
+	// passes of a job whose turn resumed and whose run has no ending decided.
+	Ending string
+	// Over is how the engine ended the passes where it ended them at the read
+	// ([RunPasses.Over]), empty where they had ended, or were ended, before it.
+	Over PassOutcome
+	Why  string
+	// Charge is what the charges made so far have counted ([PendingRun.Charge]),
+	// and Published [LaunchRecord.Published], both made before the write.
+	Charge    ChargedMark
+	Published bool
+	// Collector is the claim the collection was made under
+	// ([PendingStore.ClaimPasses]).
+	Collector string
+}
+
+// PassRelease is what a collection of a job's passes that recorded nothing
+// hands back with its claim ([PendingStore.ReleasePasses]).
+type PassRelease struct {
+	// Launch is the job whose passes were claimed ([PendingRun.LaunchID]).
+	Launch string
+	// Collector is the claim dropped ([PendingStore.ClaimPasses]).
+	Collector string
+	// Charge is what the collection's charges counted before it stopped
+	// ([PendingRun.Charge]), and Published whether it published the launch's
+	// record ([LaunchRecord.Published]).
+	Charge    ChargedMark
+	Published bool
 }
 
 // announces reports whether a run's decided ending makes an announcement: a
@@ -556,8 +635,10 @@ var Awaiting = []string{StatusAwaiting, StatusReseed}
 // RESUMED is here so boot recovery SEES a tail that died mid-flight; LAUNCHING
 // because a node dying mid-launch left a box; ANSWERED so the resume it owes is
 // found again by the seat's next holder.
+// FINISHING because its box runs on, and the ending it waits on is the seat's
+// next holder's to finish.
 var Active = []string{
-	StatusLaunching, StatusRunning, StatusAwaiting, StatusReseed, StatusAnswered, StatusResumed,
+	StatusLaunching, StatusRunning, StatusAwaiting, StatusReseed, StatusAnswered, StatusResumed, StatusFinishing,
 }
 
 // BridgeCall is one tool call a bridged run made.
@@ -719,6 +800,19 @@ type BridgeCall struct {
 	// [OwedCall]) appends only where the log does not hold this id. Empty on
 	// every bridge call. Additive on the wire.
 	HeldID string `json:"held_id,omitempty"`
+
+	// WrittenAt is when the model wrote an Approved call: when the call it was
+	// made for was held ([HeldCall.HeldAt]), long before a person let it be made.
+	// Zero on every other call, written as it started ([BridgeCall.Written]).
+	// Additive on the wire.
+	WrittenAt time.Time `json:"written_at,omitzero"`
+
+	// Clock is the incarnation of the process whose clock read when the call was
+	// written ([BridgeCall.Written]): the one its bridge ran in, and an Approved
+	// call's the one that held it ([HeldCall.HeldClock]). Empty where not known,
+	// and on an entry in flight, whose bound names it ([BridgeCall.UntilClock]).
+	// Additive on the wire.
+	Clock string `json:"clock,omitempty"`
 
 	// Committed is the kinds of change the call committed to its turn
 	// (types.CommittedChange), which the run's collection settles the turn's
@@ -900,6 +994,16 @@ func (c BridgeCall) Ends() bool { return EndsRun(c.Name) || c.Held }
 // an over-count no operation id reads, since no builtin is held and only a
 // builtin derives one.
 func (c BridgeCall) Withheld() bool { return c.Held || c.Approved }
+
+// Written is when the model wrote the call: an approved one's own instant
+// ([BridgeCall.WrittenAt]), else its start. Zero where neither is known, an
+// approved call's start among them, which says when a person let it be made.
+func (c BridgeCall) Written() incarnation.Instant {
+	if c.Approved {
+		return incarnation.Instant{At: c.WrittenAt, Clock: c.Clock}
+	}
+	return incarnation.Instant{At: c.StartedAt, Clock: cmp.Or(c.Clock, c.UntilClock)}
+}
 
 // MaxCodeHolds bounds [PendingRun.CodeHolds]: internal/agent/turnctx's
 // MaxHolds, so a turn's whole set always fits its row. This package imports
@@ -1106,6 +1210,11 @@ type PendingRun struct {
 	// crash between the clear and the delete (or a delete refused for a reply
 	// still owed) would decide the end again and answer its colleague twice.
 	EndRecorded bool `json:"end_recorded,omitempty"`
+
+	// FrameStop is who stopped the turn while its own frame ran, written with
+	// the end that frame owed ([EndFacts.Stop]). Never [PendingRun.Stop], a
+	// stop decided on the run, which the ending announces and reads back.
+	FrameStop *FrameStop `json:"frame_stop,omitempty"`
 
 	// BoxDone says the run's ending decided on its box, one it might keep for its
 	// conversation's next turn ([PendingStore.MarkBoxDone]): kept, its own record
@@ -1547,39 +1656,18 @@ type PendingRun struct {
 	// ([PendingStore.GrantRepo]).
 	CodeWorkingFor *types.WorkingFor `json:"code_working_for,omitempty"`
 
-	// Charged is whether this launch's collected tokens are on the fleet's token
-	// counter.
+	// Charge is what this launch's spend has put on the fleet's token counters
+	// so far ([ChargedMark]): each later collection of the launch (its passes'
+	// at OVER, a stop's, a loss's) charges only what its read found past it.
 	//
-	// ON THE ROW, not in memory: the charge sits in the RETRIED part of the tail (a
-	// failed resume hands the claim back and the retry, here or on the seat's next
-	// owner, collects the finished job again), so without a record every retry
-	// charged the seat's and company's budgets again. WRITTEN BY THE RELEASE handing
-	// the claim back ([Release]), the only write a retry passes through; recorded
-	// separately, a refused write then accepted release charged twice. Launch-scoped:
+	// ON THE ROW, not in memory: a retry, here or on the seat's next owner,
+	// collects the finished job again and would charge it again. WRITTEN BY THE
+	// CLAIM'S OWN WRITE where its turn resumes while the box runs on
+	// ([PendingStore.RecordAnswerRead]), BY A RELEASE ([Release], [PassRelease])
+	// and by each later collection's record in the same write: recorded apart, a
+	// refused write then an accepted release charged twice. Launch-scoped:
 	// [PendingStore.BeginLaunch] clears it, nothing else.
-	Charged bool `json:"charged,omitempty"`
-
-	// CompanyCharged is whether this launch's collected tokens are on the
-	// COMPANY's counter while the seat's write failed ([coord.SeatUncountedError]);
-	// meaningful only while Charged is not.
-	//
-	// The partial is KEPT, never undone: an undo left the spend on neither counter
-	// whenever the resume then succeeded, since only a failed resume brings a
-	// collected run back to be charged. Recorded here, the retry finishes the
-	// seat's share alone rather than counting the company twice; a successful
-	// resume leaves only the seat short by this run.
-	//
-	// Written and cleared exactly as Charged is.
-	CompanyCharged bool `json:"company_charged,omitempty"`
-
-	// ChargedIn is the windows the first charge of this launch's tokens to
-	// reach a counter counted in, one per period: the seat's share a retry
-	// records goes into them, never into the windows of the retry's own
-	// instant, and the launch's record names their day. So a charge either
-	// side of midnight counts in one day on both counters and in usage.
-	// Labels, never instants ([BudgetWindow]). Written and cleared exactly
-	// as Charged is.
-	ChargedIn []BudgetWindow `json:"charged_in,omitempty"`
+	Charge ChargedMark `json:"charge,omitzero"`
 
 	PauseTTLSeconds float64 `json:"pause_ttl_seconds"`
 
@@ -1719,6 +1807,12 @@ type PendingRun struct {
 	// person is shown ([RunHold]). Nil until it is asked about or chosen for, and
 	// another job's read through [PendingRun.JobHold], which answers none.
 	Hold *RunHold `json:"hold,omitempty"`
+
+	// Passes is the harness's own passes after the job's turn, from when its
+	// box says it is FINISHING to its collection at OVER ([RunPasses]); nil for
+	// a job that ran none, and another job's read through
+	// [PendingRun.JobPasses], which answers none.
+	Passes *RunPasses `json:"passes,omitempty"`
 
 	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
 	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
@@ -2052,6 +2146,32 @@ func (l BridgeLog) LastSeq() int {
 	return last
 }
 
+// beforeLast is the instant just before the last n of the round's calls started,
+// by their places, those in flight included: what n calls of one conversation all
+// started after. Calls it does not count (a subagent's, one the session's record
+// does not show yet) only make it later. Zero where the log holds fewer, or lacks
+// one among them ([BridgeLog.Elided], a withdrawn call's place), and where two
+// processes' clocks dated them, whose first is not known.
+func (l BridgeLog) beforeLast(n int) incarnation.Instant {
+	calls := slices.DeleteFunc(slices.Concat(l.Calls, l.InFlight), func(c BridgeCall) bool { return c.Seq == 0 })
+	if n <= 0 || len(calls) < n {
+		return incarnation.Instant{}
+	}
+	slices.SortFunc(calls, func(a, b BridgeCall) int { return cmp.Compare(a.Seq, b.Seq) })
+	last := calls[len(calls)-n:]
+	first := last[0].Written()
+	for i, c := range last {
+		if c.StartedAt.IsZero() || c.Seq != last[0].Seq+i || !c.Written().SameClock(first) {
+			return incarnation.Instant{}
+		}
+		if first.After(c.Written()) {
+			first = c.Written()
+		}
+	}
+	first.At = first.At.Add(-time.Nanosecond)
+	return first
+}
+
 // Appends is how many calls the round's log has taken: listed plus counted
 // without listing ([BridgeLog.Elided]). One writer adds to either, a call at a
 // time ([BridgeLog.appendCall]), and a new round's log starts from none, taking
@@ -2176,7 +2296,8 @@ type PendingStore interface {
 	// second launch has the same turn id but is another job; left alone the row kept the
 	// tail's `resumed` status and the settle tore down the new job's box. OWNED BY THE
 	// LEASE THAT LAUNCHED IT (the fence stamps Owner and OwnerEpoch); a refused reset is
-	// an error ([ErrSeatNotHeld] first, then [ErrRunEnding]), a failure past a write that
+	// an error ([ErrSeatNotHeld] first, then [ErrRunEnding], then [ErrPassesRunning] while
+	// the last job's passes run on in its box), a failure past a write that
 	// may have named the job wraps [UnopenedLaunchError]. Code holds are UNIONED; grants
 	// are the job's own; notes, base and leads are KEPT, the brief's notes recorded READ BY THE JOB in this write.
 	BeginLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error)
@@ -2282,7 +2403,8 @@ type PendingStore interface {
 	// recorded ([PendingRun.EndRecorded]) takes none. ON A ROW IN ANY STATE, its
 	// ending decided included: a loss's or stop's end is decided by that ending's
 	// own steps. A gone row takes nothing, no error.
-	OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error)
+	// facts go in the same write and only with it, so they are this end's.
+	OweEnd(ctx context.Context, turnID string, ending json.RawMessage, facts EndFacts) (PendingRun, bool, error)
 
 	// ClearEnd removes the end a row owes once the executor log has taken it
 	// ([PendingRun.OwedEnd]), only where the row still owes exactly owed, so a
@@ -2307,15 +2429,16 @@ type PendingStore interface {
 
 	// ReleaseClaim hands a claimed run back to the status it was claimed from, reporting
 	// whether this call did; only while the claim still stands ([Release]). Recorded in
-	// the same write: the claim's charge, which no release clears ([PendingRun.Charged]),
+	// the same write: the claim's charge, which no release lowers ([PendingRun.Charge]),
 	// and the harness's end ([Release.HarnessEnd]), a recorded cut-off standing as
 	// [PendingStore.MarkHarnessEnd] keeps it. A recorded answer the claim's turn took is
 	// the run's again ([RecordedAnswer.TakenAt] cleared), never one its agent took while
 	// held ([RunHold.AnswerTaken]); a claim whose answer an ending let go is not released
-	// to [StatusAnswered]. A release holding the resume ([Release.Hold]) records the
-	// completion as owed in the same write ([LaunchRecord.RefusalOwed]). False is not an
-	// error; a release to a status outside [Claimable], or a hold whose condition exceeds
-	// [MaxOwedConditionBytes], is. See the package doc, "Releasing a claim".
+	// to [StatusAnswered]. Passes the claim took whole ([PendingRun.collectsWhole]) are
+	// given back, to be announced again, by a release to running of a job no claim read.
+	// A release holding the resume ([Release.Hold]) records the completion as owed
+	// ([LaunchRecord.RefusalOwed]). False is not an error; a release to a status outside
+	// [Claimable], or a hold over [MaxOwedConditionBytes], is. See "Releasing a claim".
 	ReleaseClaim(ctx context.Context, turnID string, release Release) (bool, error)
 
 	// LiftHold clears the hold a release put on a run's resume
@@ -2375,7 +2498,7 @@ type PendingStore interface {
 	// ONE WRITE because the three are one fact about one read: an attempt finishing
 	// after a crash reads the row to learn whether the box was read, and "read" without
 	// "charged" would leave the charge to nobody. The charge and publish still precede the
-	// write ([Release.Charged]), so a crash can only charge twice, never lose it. ONLY ON
+	// write ([Release.Charge]), so a crash can only charge twice, never lose it. ONLY ON
 	// A ROW WHOSE DECIDED ENDING IS THE ONE NAMED with a stop not yet collected; a second
 	// collection is refused. FALSE IS NOT AN ERROR.
 	CollectStop(ctx context.Context, turnID string, c StopCollection) (PendingRun, bool, error)
@@ -2384,6 +2507,80 @@ type PendingStore interface {
 	// run's box or let it go ([PendingRun.BoxDone]), reporting whether this call did. FALSE IS
 	// NOT AN ERROR: recorded already, the run gone, or its ending another.
 	MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error)
+
+	// MarkFinishing records that the running job launch's box says it is
+	// FINISHING ([RunPasses]): its passes, and their bound from now on the store's
+	// clock. ONCE PER JOB: a second keeps the first's times, so a host that
+	// restarts or a second host times them as the first did. Answers the row
+	// IFF THIS CALL WROTE IT. FALSE IS NOT AN ERROR: marked already, another
+	// job, a run not running, or one whose ending is decided. Passes other than
+	// [NamedPasses] gives, or more than [PassesMax], are an error.
+	MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass, bound time.Duration,
+	) (PendingRun, bool, error)
+
+	// RecordAnswerRead records, on the CLAIMED run of job launch, what the read of
+	// its turn's answer while the job's passes run charged ([PendingRun.Charge])
+	// and found spent ([RunPasses.Answer]), and how the run ended
+	// ([RunPasses.Verdict]): the claim's own write, landed before its turn
+	// resumes, which no release follows. FENCED BY THE CLAIM: a row a
+	// newer lease owns refuses it with [ErrSeatNotHeld], so a stale claimant
+	// never writes over its successor's record. The charge RAISED, NEVER LOWERED
+	// ([ChargedMark]); the spend and the verdict the first read's. FALSE IS NOT AN ERROR: another
+	// job, a claim no longer held, or nothing new.
+	RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence, read AnswerRead) (bool, error)
+
+	// MoveToFinishing moves a run whose decided ending is the one named, and
+	// whose job's passes still run, to [StatusFinishing]: a STEP of that ending,
+	// which then waits on the passes before it keeps or reclaims the box. FALSE
+	// IS NOT AN ERROR: moved already, the passes collected, the run gone, or its
+	// ending another.
+	MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error)
+
+	// HastenPasses brings the bound of job launch's passes forward to within
+	// from now on the store's clock, for a message waiting on them
+	// ([RunPasses.ForMail]): a FINISHING run's, or a RESUMED one's, whose caller
+	// says that its frame waits on them ([Coordinator.FinishingOn]). ONCE PER JOB,
+	// so the first message times it and no later one, and no next holder of the
+	// seat, puts it off. FALSE IS NOT AN ERROR: brought forward already, due
+	// sooner, ended, or another job's.
+	HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error)
+
+	// EndPasses records the engine's end of job launch's passes ([RunPasses.Over]):
+	// their bound, a stop, a loss. THE FIRST END STANDS. FALSE IS NOT AN ERROR:
+	// ended already, collected, or another job's.
+	EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome, why string) (bool, error)
+
+	// ClaimPasses records collector as the one collection of job launch's
+	// passes ([RunPasses.Collector]), made before its box read, so ONE COLLECTS
+	// AT A TIME across the fleet and nothing is charged or published twice,
+	// returning the row IFF THIS CALL WON. It wins where no collection holds
+	// them, where collector's own does (an attempt of this coordinator's that
+	// left it), or where the one that does holds an older lease than
+	// collector's, whose holder has moved on as a claimed run's does. UNDER
+	// THE CLAIMANT'S LEASE: a newer lease refuses it with [ErrSeatNotHeld].
+	// FALSE IS NOT AN ERROR: another's collection, collected, or another job's.
+	ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector) (PendingRun, bool, error)
+
+	// ReleasePasses drops r.Collector's claim on job r.Launch's passes, made by
+	// a collection that recorded nothing ([PendingStore.ClaimPasses]), and
+	// keeps what it did before it stopped: the charge RAISED, NEVER LOWERED
+	// ([ChargedMark]), and the launch's record published. Those land whoever
+	// holds the claim now, as the counters moved either way, so no later
+	// collection charges or publishes them again. FALSE IS NOT AN ERROR:
+	// another job's, or nothing to drop or keep.
+	ReleasePasses(ctx context.Context, turnID string, r PassRelease) (bool, error)
+
+	// CollectPasses records that the collection at OVER read job c.Launch's box
+	// ([RunPasses.Collected]) and what its passes' spend left charged and whether
+	// the launch's record is published, in ONE WRITE as [PendingStore.CollectStop]
+	// does, its claim dropped ([PendingStore.ClaimPasses]), returning the row IFF
+	// THIS CALL WROTE IT. ONLY UNDER THE CLAIM IT NAMES: a collection that lost
+	// its claim writes nothing. The collection is a STEP of the decided ending
+	// named, or, named none, of a run with none decided (its turn resumed while
+	// its box ran on). THE CHARGE AND THE RECORD LAND ON ANY ROW OF THE JOB,
+	// whatever its ending: they were made, and an ending decided since must not
+	// make them again. FALSE IS NOT AN ERROR: another's claim, or another job's.
+	CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error)
 
 	// Finish deletes the record of a run whose ending is decided (the ending named,
 	// and only once it owes the seat nothing) and hands back the deleted record.
@@ -2431,7 +2628,9 @@ type PendingStore interface {
 	// job, [StatusResumed] under fence, and the node whose host its box is on. A
 	// running job is the waiter's to judge ([PendingStore.MarkLost]); any
 	// other claim, or a gone row, is false with no error. A zero loss.At is the
-	// store's clock.
+	// store's clock. PASSES STILL RUNNING GO WITH THEIR JOB in the same write, lost
+	// and collected: the claim publishes the launch and carries its round on, so no
+	// later collection may publish it again, nor the relaunch wait for them.
 	MarkClaimLost(ctx context.Context, turnID, launch string, loss JobLoss, fence Fence) (bool, error)
 
 	// AttachSandbox records the box and command a run is using. An attach naming a command
@@ -2912,6 +3111,26 @@ type PendingStore interface {
 	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
 	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
+
+	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
+	// as joined to turnID's run, beside the record and for as long as it stands
+	// ([coord.RunDropped]), and reports whether it is kept: false, with no
+	// error, where the run has no record left to keep it or its ending took the
+	// copies already. One already kept for the wake stands. A copy the part has
+	// no room for is [ErrDroppedFull].
+	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
+
+	// TakeDropped takes the copies kept beside turnID's record for its ending to
+	// publish: in ONE WRITE it closes them to every later [KeepDropped] and
+	// [ForgetDropped], keeps those of wakes and removes the rest, and answers
+	// those kept, oldest first. Taken once: an ending repeated is answered the
+	// same copies, whatever wakes it names.
+	TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error)
+
+	// ForgetDropped removes the copy kept for wake beside turnID's record, whose
+	// delivery was not dropped after all; none there is no error. One the run's
+	// ending TOOK first stays, answered with true: the ending publishes it.
+	ForgetDropped(ctx context.Context, turnID, wake string) (taken DroppedCopy, ok bool, err error)
 
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is in it already, has
@@ -3939,7 +4158,7 @@ type LaunchRecord struct {
 
 	// Published is whether the job's own `executor_collected` record went out.
 	//
-	// ONCE PER JOB, on the row, for [PendingRun.Charged]'s reason: the publish sits in
+	// ONCE PER JOB, on the row, for [PendingRun.Charge]'s reason: the publish sits in
 	// the retried part of the completion tail, the retry may run on another node or
 	// after a restart, and every reader (spend rollup, each data node's daily usage)
 	// counts the record as spend, so a second copy is a second charge everywhere.
@@ -4357,5 +4576,6 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft}
+		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft,
+		InPasses: r.JobPasses() != nil}
 }

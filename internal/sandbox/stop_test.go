@@ -323,8 +323,11 @@ func TestEveryStopEndsItsTurnFromTheRunsEnding(t *testing.T) {
 
 // PARKED WORK STAYS HELD BEHIND THE PAUSE, and a claimed tail is the turn's own:
 // a stop ends only what is out in a box running. A run waiting on a person's
-// answer does no work, and a resumed run is a turn the turn's own fence stops at
-// its next round.
+// answer does no work, a resumed run is a turn the turn's own fence stops at
+// its next round, and a finishing run's turn is over, its ending its own: only
+// its harness's passes are stopped ([Coordinator.stopPasses]).
+//
+// Mutation: drop the stop of a finishing run's passes, and they run on.
 func TestAStopLeavesEveryRunItDoesNotEndAsItWas(t *testing.T) {
 	t.Parallel()
 	for _, status := range Active {
@@ -343,15 +346,28 @@ func TestAStopLeavesEveryRunItDoesNotEndAsItWas(t *testing.T) {
 			if err != nil || !found {
 				t.Fatalf("a %s run was ended by the stop (found=%v, err=%v)", status, found, err)
 			}
-			if after.Status != before.Status || after.Ending != nil || after.Stop != nil {
+			if after.Status != before.Status || !sameEnding(after, before) || after.Stop != nil {
 				t.Fatalf("a %s run became %s (ending %+v): a stop ends only launching and running runs",
 					status, after.Status, after.Ending)
+			}
+			if p := before.JobPasses(); p != nil {
+				if got := after.JobPasses(); got == nil || got.Over != PassStopped {
+					t.Fatalf("a %s run's passes read %+v after the stop, want them stopped", status, got)
+				}
 			}
 			if len(rig.stopAnnouncements()) != 0 {
 				t.Fatalf("announced a stop of a %s run", status)
 			}
 		})
 	}
+}
+
+// sameEnding reports whether a and b hold the same decided ending, or none.
+func sameEnding(a, b PendingRun) bool {
+	if a.Ending == nil || b.Ending == nil {
+		return a.Ending == nil && b.Ending == nil
+	}
+	return a.Ending.ID == b.Ending.ID
 }
 
 // A COMPLETION CLAIMED FIRST WINS. The stop's license names the job in the

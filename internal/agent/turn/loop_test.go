@@ -1640,4 +1640,11 @@ func TestARoundSentBackAfterDeliveringIsNotMadeToDeliverAgain(t *testing.T) {
 	if res.Delivered {
 		t.Error("Result.Delivered reports the last round as having delivered")
 	}
+	// AND ROUND ONE'S ANSWER IS KEPT, which a message that round read is judged by.
+	if !slices.ContainsFunc(res.Answered, func(r turn.RoundAnswers) bool {
+		return r.Round == 1 && slices.ContainsFunc(r.Answers,
+			func(a turn.GivenAnswer) bool { return a.Reply.Equal(turn.ToolReply("work")) })
+	}) {
+		t.Errorf("Result.Answered is %+v, want round one's answer on the tracker", res.Answered)
+	}
 }

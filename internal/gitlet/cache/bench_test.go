@@ -1029,7 +1029,7 @@ func BenchmarkColdJoin(b *testing.B) {
 // full page of refs (gitlet.MaxSnapshotItems of a gitlet.MaxRefsPerRepo
 // repository), plus a millisecond for the estate's crossing
 // (internal/gitlet/gitletcluster's package doc). coldReaderConns is store's
-// defaultReaderConns, max(8, GOMAXPROCS), on the smallest data node.
+// ReaderConns, max(8, GOMAXPROCS), on the smallest data node.
 // coldOtherEvery and coldOtherServe are the lane's other traffic: 200 reads a
 // second, each a millisecond's crossing and a millisecond's read.
 const (

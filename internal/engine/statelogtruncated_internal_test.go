@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -118,13 +119,89 @@ func TestANodeWhosePeerSaysTheLogDivergedRefusesItsWrites(t *testing.T) {
 	requireTruncatedRefusal(t, err, d.a.Node.ID)
 }
 
+// A NODE'S OWN READS DO NOT LIFT THE REFUSAL WHILE THE PEER IS DOWN.
+//
+// Reads go on, and their barriers carry the log's end over A's checkpoint. A is
+// down and never says the log diverged, so only the record now held there tells B
+// that nothing was decided. Let through, B's writes are what A's reanchor discards.
+//
+// ONE ALARM FOR THIS LOG ON EACH NODE meanwhile, since the restore cut others too:
+// B's stays `log_truncated`, over its restart as well, and A's is `log_stopped`.
+//
+// Mutation: ask only whether a record is there, or only of the peer found before,
+// and B's writes and alarm go, after enough reads or after its restart.
+func TestReadsDoNotLiftTheRefusalOverAPeerThatIsDown(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	publishLoaded(t, d, d.checkpoint.at)
+
+	eb, backB := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+	raised := func(e *Engine, want, not statelog.Kind) {
+		t.Helper()
+		r := quietRetention(t, e)
+		later := time.Now().Add(statelog.StallGrace + statelog.AlarmInterval)
+		r.now = func() time.Time { return later }
+		rep := r.Report(t.Context())
+		if log := (worklet.Domain{}).Name(); !alarmedOver(rep, want, log) || alarmedOver(rep, not, log) {
+			t.Errorf("%s raised %+v, want %s over %s and no %s", r.nodeID, rep.Alarms, want, log, not)
+		}
+	}
+	s := eb.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	s.publishPositions(t.Context())
+	if err := running.runner.Truncated(); !errors.Is(err, statelog.ErrLogTruncated) {
+		t.Fatalf("the premise: node B's truncation is %v", err)
+	}
+	for range 50 {
+		if endOf(t, running) > d.checkpoint.at.Seq {
+			break
+		}
+		if _, err := running.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadLinearizable},
+			func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatalf("node B's read, which a peer's rows do not refuse: %v", err)
+		}
+	}
+	if end := endOf(t, running); end <= d.checkpoint.at.Seq {
+		t.Fatalf("the premise: node B's reads left the log ending at %d, at or below node A's checkpoint %d",
+			end, d.checkpoint.at.Seq)
+	}
+	s.publishPositions(t.Context())
+	if err := running.runner.Truncated(); err == nil || !strings.Contains(err.Error(), "another record") {
+		t.Fatalf("node B's truncation is %v once its reads passed node A's checkpoint, want another record there", err)
+	}
+	title := "refused"
+	_, err := eb.native.Load().writer.UpdateTask(t.Context(), "op-b-refused", "t-1", "ENG",
+		worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+	requireTruncatedRefusal(t, err, d.a.Node.ID)
+	raised(eb, statelog.KindLogTruncated, statelog.KindLogStopped)
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// STARTED AGAIN, B remembers nothing, and by its sequence A is a node behind.
+	again, backAgain := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats again", hydrated(t, again))
+	again.core.Load().log.publishPositions(t.Context())
+	_, err = again.native.Load().writer.UpdateTask(t.Context(), "op-b-restarted", "t-1", "ENG",
+		worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+	requireTruncatedRefusal(t, err, d.a.Node.ID)
+	raised(again, statelog.KindLogTruncated, statelog.KindLogStopped)
+	again.Stop(context.Background())
+	backAgain.Close(context.Background())
+
+	ea, _ := bootNode(t, &d.a, d.cfg)
+	diverged := ea.core.Load().log.Domain(worklet.Domain{}.Name()).runner
+	waitUntil(t, 20*time.Second, "node A to find the log diverged", diverged.Diverged)
+	raised(ea, statelog.KindLogStopped, statelog.KindLogTruncated)
+}
+
 // WHICH PEERS COUNT, ASKED OF THE REGISTER ROWS DIRECTLY.
 //
-// Only a peer on this node's keyed stream, in its generation, and either past
-// the log's end (confirmed against the log, since a lagging member's end is
-// below a healthy peer's position too) or flagging divergence. A position in
-// another space says nothing about this log, and a record at the peer's
-// checkpoint means the end was a stale member's.
+// Only a peer on this node's keyed stream, in its generation, and past the log's
+// end, flagging divergence, or at a checkpoint the log holds ANOTHER record for.
+// A position in another space says nothing about this log, the peer's own record
+// there means the end was a stale member's, and none there decides nothing: a peer
+// down for longer than the log keeps its records would stop every write.
 func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -143,6 +220,16 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 	at := running.runner.Committed()
 	end := stats.LastSeq
 	keyed := running.runner.KeyedTo()
+	_, _, stored, held, err := running.log.At(t.Context(), end-1)
+	if err != nil || !held {
+		t.Fatalf("read the record at %d: held %v, %v", end-1, held, err)
+	}
+	named := func(at time.Time) func(*coord.DomainPosition) {
+		return func(p *coord.DomainPosition) { p.CheckpointStoredAt = at }
+	}
+	found := func(seq uint64) *statelog.Truncation {
+		return &statelog.Truncation{Peer: "node-peer", Seq: seq, Last: seq - 1}
+	}
 	peer := func(seq uint64, mutate func(*coord.DomainPosition)) []coord.NodePositions {
 		pos := coord.DomainPosition{Seq: seq, Generation: at.Generation, StreamCreatedAt: keyed}
 		if mutate != nil {
@@ -154,9 +241,12 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		}}
 	}
 	for name, tc := range map[string]struct {
-		rows  []coord.NodePositions
-		last  uint64
-		wants bool
+		rows     []coord.NodePositions
+		first    uint64
+		last     uint64
+		standing *statelog.Truncation
+		wants    bool
+		diverged bool
 	}{
 		"a peer past the log's end": {rows: peer(end+5, nil), last: end, wants: true},
 		"a peer past a stale member's end, on a record the log holds": {
@@ -165,8 +255,43 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		"a peer at the end": {rows: peer(end, nil), last: end},
 		"a peer saying the log diverged from its rows": {
 			rows: peer(end-1, func(p *coord.DomainPosition) { p.LogDiverged = true }),
-			last: end, wants: true,
+			last: end, wants: true, diverged: true,
 		},
+		"a peer past a stale member's end, on another record": {
+			rows: peer(end-1, named(stored.Add(time.Second))), last: end - 2, wants: true, diverged: true,
+		},
+		"the peer found before, on another record since written there": {
+			rows: peer(end-1, named(stored.Add(time.Second))), last: end, standing: found(end - 1),
+			wants: true, diverged: true,
+		},
+		"the peer found before, on the record the log holds": {
+			rows: peer(end-1, named(stored)), last: end, standing: found(end - 1),
+		},
+		"the peer found before, naming no record": {
+			rows: peer(end-1, nil), last: end, standing: found(end - 1),
+		},
+		"the peer found before, on a record the member asked does not hold": {
+			rows: peer(end+5, named(stored)), last: end + 6, standing: found(end + 5), wants: true,
+		},
+		"the peer found before, replaced by rows the member asked does not reach": {
+			rows: peer(end+5, named(stored)), last: end + 6, standing: found(end + 6),
+		},
+		"the peer found before, started again with no rows": {
+			rows: peer(0, nil), last: end, standing: found(end + 5),
+		},
+		"the peer found before, on a record trimmed since": {
+			rows: peer(end+5, named(stored)), first: end + 6, last: end + 7, standing: found(end + 5), wants: true,
+		},
+		"a peer not asked about, on another record": {
+			rows: peer(end-1, named(stored.Add(time.Second))), last: end, wants: true, diverged: true,
+		},
+		"a peer not asked about, on the record the log holds": {
+			rows: peer(end-1, named(stored)), last: end,
+		},
+		"a peer not asked about, on a record trimmed since": {
+			rows: peer(end+5, named(stored)), first: end + 6, last: end + 7,
+		},
+		"a peer not asked about, naming no record": {rows: peer(end-1, nil), last: end},
 		"a peer past the end in another generation": {
 			rows: peer(end+5, func(p *coord.DomainPosition) { p.Generation++ }), last: end,
 		},
@@ -178,18 +303,92 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := s.truncation(t.Context(), running, tc.rows, at, tc.last)
+			got, err := s.truncation(t.Context(), running, truncationReading{
+				rows: tc.rows, at: at, first: tc.first, last: tc.last, standing: tc.standing, looks: &peerLooks{},
+			})
 			if err != nil {
 				t.Fatalf("truncation: %v", err)
 			}
 			if (got != nil) != tc.wants {
 				t.Fatalf("truncation = %+v, want a finding: %v", got, tc.wants)
 			}
-			if got != nil && got.Peer != "node-peer" {
-				t.Fatalf("the finding names %q, want node-peer", got.Peer)
+			if got != nil && (got.Peer != "node-peer" || got.Diverged != tc.diverged) {
+				t.Fatalf("the finding is %+v, want node-peer, diverged %v", got, tc.diverged)
 			}
 		})
 	}
+
+	// WHEN A PEER AT OR BELOW THE END IS ASKED ABOUT: once after a start, and once
+	// its row stands still. The other record stands for an answer nobody asked for.
+	t.Run("asked once, and again once it stands still", func(t *testing.T) {
+		looks, other := peerLooks{}, stored.Add(time.Second)
+		beat := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+		for i, step := range []struct {
+			says    string
+			ctx     context.Context
+			after   time.Duration
+			record  time.Time
+			finds   bool
+			failing bool
+		}{
+			{"a first read that fails settles nothing", cancelled(t), 0, other, false, true},
+			{"so the next beat asks", t.Context(), 0, other, true, false},
+			{"a finding settles nothing either", t.Context(), 0, other, true, false},
+			{"its own record settles it", t.Context(), 0, stored, false, false},
+			{"the same row is not asked about again", t.Context(), 0, other, false, false},
+			{"nor is a peer that goes on reporting", t.Context(), 10 * time.Second, other, false, false},
+			{"until its row stands still", t.Context(), 10 * time.Second, other, true, false},
+		} {
+			rows := peer(end-1, named(step.record))
+			rows[0].At = beat.Add(step.after)
+			got, err := s.truncation(step.ctx, running, truncationReading{rows: rows, at: at, last: end, looks: &looks})
+			if (err != nil) != step.failing || (got != nil) != step.finds {
+				t.Fatalf("beat %d, %s: truncation = %+v, %v", i, step.says, got, err)
+			}
+		}
+	})
+}
+
+// A PEER SETTLED BEFORE THE RESTORE IS STILL HELD TO ITS FINDING: down, its row is
+// the one the log answered for, so only its being the peer found before asks again.
+func TestAFindingIsAskedAboutPastAnAnswerFromBeforeIt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "gone-1"); err != nil ||
+		res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("a write: %+v, %v", res, err)
+	}
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the log: %v", err)
+	}
+	_, _, stored, held, err := running.log.At(t.Context(), stats.LastSeq)
+	if err != nil || !held {
+		t.Fatalf("read the record at %d: held %v, %v", stats.LastSeq, held, err)
+	}
+	at, looks := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC), peerLooks{}
+	looks.settle("node-peer", at)
+	got, err := s.truncation(t.Context(), running, truncationReading{
+		rows: []coord.NodePositions{{NodeID: "node-peer", At: at, Domains: map[string]coord.DomainPosition{
+			worklet.Domain{}.Name(): {Seq: stats.LastSeq, Generation: running.runner.Committed().Generation,
+				StreamCreatedAt: running.runner.KeyedTo(), CheckpointStoredAt: stored.Add(time.Second)},
+		}}},
+		at: running.runner.Committed(), last: stats.LastSeq + 1, looks: &looks,
+		standing: &statelog.Truncation{Peer: "node-peer", Seq: stats.LastSeq, Last: stats.LastSeq - 1},
+	})
+	if err != nil || got == nil || !got.Diverged {
+		t.Errorf("truncation = %+v, %v, want the divergence", got, err)
+	}
+}
+
+// cancelled is a context whose every read fails.
+func cancelled(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	return ctx
 }
 
 // wrappedFleet is the coordination store a test wraps, under a name of its own:

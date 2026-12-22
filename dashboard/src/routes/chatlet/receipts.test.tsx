@@ -94,6 +94,7 @@ describe("the words", () => {
           { handle: "qa", reason: "mention" },
           { handle: "sre", reason: "mention" },
           { handle: "ops", reason: "follow" },
+          { handle: "dev", reason: "mention" },
         ],
       },
       [{ handle: "sre", message_id: "m-2", at: "2026-01-01T00:02:00Z" }],
@@ -104,6 +105,7 @@ describe("the words", () => {
         { handle: "qa", as: "absorbed", at: "2026-01-01T00:01:00Z" },
         { handle: "sre", as: "joined", at: "2026-01-01T00:01:00Z" },
         { handle: "ops", as: "handed_back", at: "2026-01-01T00:01:00Z" },
+        { handle: "dev", as: "stopped", at: "2026-01-01T00:03:00Z" },
       ],
     );
     expect(got).toEqual([
@@ -127,6 +129,13 @@ describe("the words", () => {
         reason:
           "following the thread, handed back by its running work, waiting for a turn of its own",
         answered: false,
+      },
+      {
+        id: "dev",
+        name: "dev",
+        reason: undefined,
+        answered: true,
+        answeredAt: "ended with the stop, before an answer at 00:03",
       },
     ]);
   });

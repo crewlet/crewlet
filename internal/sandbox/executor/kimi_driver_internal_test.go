@@ -81,8 +81,11 @@ type kimiProbe struct {
 	sentOnce     sync.Once
 	// idle is sent a value, by each steer and each note or hand posted as a
 	// prompt (the turn it joins or opens ending), for a `:wait` to return idle;
-	// with none sent every wait is held open until its request ends.
-	idle chan struct{}
+	// with none sent every wait is held open until its request ends, but one
+	// after an idle answered, nothing posted since (rested), is answered at once,
+	// as 2.7.2 answers one outside a turn.
+	idle   chan struct{}
+	rested bool
 	// servers are the run's MCP servers its settings name, and listed KAP's
 	// answer to the guard's listing of them (an envelope's data, or listCode
 	// and its message where that is not 0).
@@ -319,6 +322,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			recorded = "crewlet-hold " + recorded[max(len(recorded)-8, 0):]
 			p.holds = append(p.holds, prompt.ID+" "+prompt.Content[0].Text)
 		}
+		p.rested = false
 		p.calls = append(p.calls, "prompt "+recorded)
 		p.posted = append(p.posted, prompt.ID+" "+prompt.Content[0].Text)
 		if strings.HasPrefix(prompt.ID, "crewlet-brief-") {
@@ -406,6 +410,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.Unmarshal(body, &steer)
 		p.mu.Lock()
+		p.rested = false
 		p.calls = append(p.calls, "steer "+steer.ID)
 		p.handDisabled = append(p.handDisabled, disabledOf(steer.Disabled))
 		p.steers = append(p.steers, steer.ID+" "+steer.Content[0].Text)
@@ -426,8 +431,15 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"prompt_id": steer.ID, "status": "running"})
 	case path == "/api/v1/sessions/session_probe:wait":
 		p.record("wait")
+		idle := p.idle
+		p.mu.Lock()
+		if p.rested && len(p.idle) == 0 {
+			idle = make(chan struct{})
+			close(idle)
+		}
+		p.mu.Unlock()
 		select {
-		case <-p.idle:
+		case <-idle:
 			// The records grow before the wait counts, so the notes it
 			// releases (late) are asked only once the records hold its growth.
 			p.mu.Lock()
@@ -443,7 +455,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			p.mu.Lock()
 			p.idled++
-			p.live = ""
+			p.live, p.rested = "", activity == "idle"
 			last := "completed"
 			if p.keepHands {
 				last = "failed"

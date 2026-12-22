@@ -296,7 +296,7 @@ func TestANoteAHookKeptFromKimisModelIsNeverRead(t *testing.T) {
 	later := `{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[],"id":"` +
 		KimiNoteID("later") + `"}}` + "\n" + `{"type":"usage.record","agentId":"main","usage":{"inputOther":1},"usageScope":"turn"}` + "\n"
 	held, err := kimiNotesHeld(t.Context(), strings.NewReader(kept+later), kimiServed("kept", "later"), nil)
-	if err != nil || !slices.Equal(held, []string{"later"}) {
+	if err != nil || !slices.Equal(inboxesOf(held), []string{"later"}) {
 		t.Errorf("held = %v (%v), want the later note alone", held, err)
 	}
 }

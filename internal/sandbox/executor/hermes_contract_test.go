@@ -559,13 +559,14 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 // result budget for a large window and of its subdirectory hint tracker, which
 // answers a call naming {"hint": n} with n characters of hints from the run's
 // working directory (TERMINAL_CWD), and prints the room a result of argv[2]
-// characters has in a batch of argv[3] calls, the call naming argv[5].
+// characters has in a batch of argv[3] calls, the call naming argv[5], the
+// budget in the module argv[6], or in none.
 const hermesRoomProbe = `import importlib.util, os, sys
 stand = sys.argv[4]
 for package in ("tools", "agent"):
     os.makedirs(os.path.join(stand, package), exist_ok=True)
     open(os.path.join(stand, package, "__init__.py"), "w").close()
-with open(os.path.join(stand, "tools", "budget_config.py"), "w") as f:
+with open(os.path.join(stand, sys.argv[6] or "nowhere.py"), "w") as f:
     f.write("class B:\n    default_result_size = 100000\n    turn_budget = 200000\n"
             "    def resolve_threshold(self, tool):\n        return 100000\n"
             "def budget_for_context_window(context_length):\n    return B()\n")
@@ -592,25 +593,30 @@ print(m._room("terminal", {"hint": int(sys.argv[5])}, "x" * int(sys.argv[2]), 26
 // run's working directory, answers for the call, since Hermes adds them
 // after the hand and past that budget spills the batch's largest result
 // first (measured on 0.23.3: our 86,283-character clone result was spilled).
+// The same wherever a release keeps the budget, and 8,000 where none is found.
 //
-// Mutation: ignore the batch, leave no room for the hints, count one hint
+// Mutation: leave one of the budget's places out, or the floor; ignore the batch, leave no room for the hints, count one hint
 // whatever the call names, or spare a single call the turn budget, and a row
 // goes red.
 func TestAHermesHandKeepsToItsShareOfTheTurnBudgetLessHermessHints(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
 	plugin, _ := hermesPluginOf(t, sandbox.RunRequest{})
-	for _, c := range []struct{ result, calls, hint, want string }{
-		{"6", "1", "0", "99994"}, {"6", "5", "0", "39994"}, {"6", "5", "32400", "7594"},
-		{"1000", "2", "64800", "34200"}, {"6", "1", "129600", "70394"},
-	} {
-		out, err := exec.Command(python, "-I", "-c", hermesRoomProbe, plugin, c.result, c.calls, t.TempDir(), c.hint).Output()
+	type row struct{ result, calls, hint, want, budget string }
+	rows := []row{{"6", "1", "0", "7994", ""}, {"6", "5", "32400", "7994", ""}}
+	for _, budget := range []string{"tools/budget_config.py", executor.HermesModules["0.23.6"]["tools/budget_config.py"]} {
+		rows = append(rows, row{"6", "1", "0", "99994", budget}, row{"6", "5", "0", "39994", budget},
+			row{"6", "5", "32400", "7594", budget}, row{"1000", "2", "64800", "34200", budget},
+			row{"6", "1", "129600", "70394", budget})
+	}
+	for _, c := range rows {
+		out, err := exec.Command(python, "-I", "-c", hermesRoomProbe, plugin, c.result, c.calls, t.TempDir(), c.hint, c.budget).Output()
 		if err != nil {
 			t.Fatalf("the probe: %v", err)
 		}
 		if got := strings.TrimSpace(string(out)); got != c.want {
-			t.Errorf("a %s-character result in a batch of %s with %s characters of hints has room %s, want %s",
-				c.result, c.calls, c.hint, got, c.want)
+			t.Errorf("a %s-character result in a batch of %s with %s characters of hints, its budget in %q, has room %s, want %s",
+				c.result, c.calls, c.hint, c.budget, got, c.want)
 		}
 	}
 }

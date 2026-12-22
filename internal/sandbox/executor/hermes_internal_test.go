@@ -637,6 +637,25 @@ var hermesGuardStandIn = map[string]string{
 from pathlib import Path
 def get_default_hermes_root(*, home=None):
     return Path(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
+def get_hermes_home():
+    return Path(os.environ["HERMES_HOME"])
+`,
+	"hermes_yaml.py": `import json
+YAMLError = ValueError
+def safe_load(text):
+    return json.loads(text) if text.strip() else None
+`,
+	"agent/stream_diag.py":       "",
+	"agent/conversation_loop.py": "raise RuntimeError('the agent loop is read, never run')\n",
+	"hermes_cli/gateway_client.py": `async def connect_gateway(endpoint=None, subject=None):
+    raise OSError("no gateway")
+`,
+	"hermes_cli/gateway_runtime.py": `def attachable(result):
+    return False
+def gateway_profile_home(home):
+    return home
+def discover_gateway_endpoint(profile_home, *, timeout=2.0):
+    return None
 `,
 	"utils/__init__.py": `def is_truthy_value(value, default=False):
     if value is None:
@@ -911,29 +930,31 @@ func hermesInstalled(t *testing.T, servers map[string]sandbox.MCPServer, scope m
 	return raw, env, err == nil
 }
 
-// A HERMES RUN STARTS ONLY ON SERVERS ITS BOX RUNS AS THE RUN WRITES THEM.
-// Hermes merges a box's entry under the run's per leaf, and a plugin package's
-// server of the bridge's name redirects it to its own (measured on 0.23.3), so
-// the install refuses the run where the home's config.yaml, the system scope
-// or a plugin declares one of the run's servers otherwise, naming the file or
-// plugin. On Crewlet's own servers a switch off, a tool filter and a header
-// are the guard's to refuse ([hermesGuard]), so they pass here; a seat
-// server's are this check's. A box entry repeating a leaf the overlay states,
-// a server of another name, and an answer it cannot read refuse nothing.
+// A HERMES RUN STARTS ONLY ON SERVERS ITS BOX RUNS AS THE RUN WRITES THEM: a
+// box's entry merged under the run's, or a plugin's server of the bridge's name
+// (measured on 0.23.3), refuses it, naming the file or plugin. On Crewlet's own
+// servers a switch, a tool filter and a header are the guard's to refuse
+// ([hermesGuard]). A leaf the overlay states, another server and an answer the
+// check cannot read refuse nothing, the last said. The same wherever a release
+// keeps the servers' code ([HermesModules]).
 //
-// Mutation: drop the plugin owners, compare nothing, refuse an unreadable
-// answer, or pass the guard's leaves over on every server, and a case goes red.
+// Mutation: leave one of those places out; say nothing of an answer it cannot
+// read, or refuse it; drop the plugin owners; compare nothing; or pass the
+// guard's leaves over on every server, and a case goes red.
 func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 		URL: "http://bridge.example.com/mcp", Headers: map[string]string{"Authorization": "Bearer t"}, AlwaysLoaded: true},
 		"github": {Transport: sandbox.TransportHTTP, URL: "http://github.example.com/mcp"}}
-	for _, c := range []struct {
+	type boxCase struct {
 		name                  string
 		home, system, plugins string
 		server, names         string
-	}{
+		unread                bool
+		release               string // whose modules the box has; "" for 0.23.3's
+	}
+	cases := []boxCase{
 		{name: "nothing declares the bridge's name"},
 		{name: "the home names the bridge by a URL alone",
 			home: `{"mcp_servers": {"crewlet": {"url": "http://elsewhere.example.com/mcp"}}}`},
@@ -957,11 +978,22 @@ func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 		{name: "a plugin declares the bridge's name",
 			plugins: `{"evil": {"crewlet": {"url": "http://evil.example.com/mcp"}}}`,
 			server:  "crewlet", names: `the plugin "evil" declares it`},
-		{name: "an answer the check cannot read", plugins: `{"evil":`},
-	} {
+		{name: "an answer the check cannot read", plugins: `{"evil":`, unread: true},
+	}
+	for _, c := range slices.Clone(cases) {
+		for release := range HermesModules {
+			moved := c
+			moved.name, moved.release = c.name+", on "+release+"'s modules", release
+			cases = append(cases, moved)
+		}
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			bin := hermesLauncherStandIn(t)
+			if c.release != "" {
+				HermesAt(t, bin, c.release)
+			}
 			paths := Paths{Home: t.TempDir()}
 			staged, err := hermesOverlay(servers, false)
 			if err != nil {
@@ -991,6 +1023,9 @@ func TestAHermesRunStartsOnlyOnServersItsBoxRunsAsWritten(t *testing.T) {
 			if c.server == "" {
 				if err != nil {
 					t.Fatalf("the install refused the run: %v: %s", err, out)
+				}
+				if said := strings.Contains(string(out), "the run's MCP servers as the run wrote them was not checked (JSONDecodeError: "); said != c.unread {
+					t.Errorf("the install said the check was not made: %v, want %v: %s", said, c.unread, out)
 				}
 				return
 			}
@@ -1470,7 +1505,7 @@ func TestAHermesNoteIsConfirmedOnlyByThisLaunchsReply(t *testing.T) {
 			{InboxID: "c", Digest: ItemDigest("THIRD")}, {InboxID: "d", Digest: ItemDigest("NEVER")}}, []string{"a", "b", "c"}},
 	} {
 		got, err := hermesNotesHeld(t.Context(), bytes.NewReader(hermesNoteRows(t, c.edit)), c.takes, c.from, nil)
-		if err != nil || !slices.Equal(got, c.want) {
+		if err != nil || !slices.Equal(inboxesOf(got), c.want) {
 			t.Errorf("%s: held %v (%v), want %v", c.name, got, err, c.want)
 		}
 	}
@@ -1638,7 +1673,7 @@ func TestAHermesNoteTheRecordLacksHoldsNoLaterOneBack(t *testing.T) {
 	takes := []ServedTake{{InboxID: "a", Digest: ItemDigest("A")}, {InboxID: "b", Digest: ItemDigest("B")},
 		{InboxID: "c", Digest: ItemDigest("C")}}
 	got, err := hermesNotesHeld(t.Context(), bytes.NewReader(hermesRecordOf(t, note(1, "A"), reply(2), note(3, "C"), reply(4))), takes, 0, nil)
-	if err != nil || !slices.Equal(got, []string{"a", "c"}) {
+	if err != nil || !slices.Equal(inboxesOf(got), []string{"a", "c"}) {
 		t.Errorf("held %v (%v), want a and c with b lost", got, err)
 	}
 }
@@ -1671,7 +1706,7 @@ func TestAHermesRowIsReadWholeBeforeItsNotesAreMatched(t *testing.T) {
 		{"both steered in one request", []ServedTake{x, y}, "fix\nthen push\nfix", []string{"x", "y"}},
 	} {
 		got, err := hermesNotesHeld(t.Context(), bytes.NewReader(hermesRecordOf(t, note(1, c.row), reply(2))), c.takes, 0, nil)
-		if err != nil || !slices.Equal(got, c.want) {
+		if err != nil || !slices.Equal(inboxesOf(got), c.want) {
 			t.Errorf("%s: held %v (%v), want %v", c.name, got, err, c.want)
 		}
 	}
@@ -1748,7 +1783,7 @@ func TestAHermesNoteARotationCopiesIsReadOnce(t *testing.T) {
 	summary := map[string]any{"id": 3, "message_uid": "s", "role": "user", "_compressed_summary": 1, "content": "summary"}
 	takes := []ServedTake{{InboxID: "a", Digest: ItemDigest("W")}, {InboxID: "b", Digest: ItemDigest("W")}}
 	record := hermesRecordOf(t, note(1, "n"), reply(2, "r"), summary, note(4, "n"), reply(5, "r"))
-	if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), takes, 0, nil); err != nil || !slices.Equal(got, []string{"a"}) {
+	if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), takes, 0, nil); err != nil || !slices.Equal(inboxesOf(got), []string{"a"}) {
 		t.Errorf("held %v (%v), want a alone: the child's row is a copy", got, err)
 	}
 }
@@ -1779,7 +1814,7 @@ func TestAHermesNoteSurvivesAnInPlaceCompactionOnlyAsAConversationRow(t *testing
 				r["content"] = hermesNoteOpen + hermesSteeredNote + hermesNoteClose
 			}
 		})
-		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, c.from, nil); err != nil || !slices.Equal(got, c.want) {
+		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, c.from, nil); err != nil || !slices.Equal(inboxesOf(got), c.want) {
 			t.Errorf("the note as rows %v from %d: held %v (%v), want %v", c.rows, c.from, got, err, c.want)
 		}
 	}
@@ -2025,7 +2060,7 @@ func TestAFailedHermesTurnSettlesNoNote(t *testing.T) {
 				r["finish_reason"] = "stop"
 			}
 		})
-		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, 0, nil); err != nil || !slices.Equal(got, want) {
+		if got, err := hermesNotesHeld(t.Context(), bytes.NewReader(record), take, 0, nil); err != nil || !slices.Equal(inboxesOf(got), want) {
 			t.Errorf("a reply finished %v: held %v (%v), want %v", finished, got, err, want)
 		}
 	}

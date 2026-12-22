@@ -90,11 +90,9 @@ func TestADutyIsNotTakenBackAsTheNodeStops(t *testing.T) {
 // held is the lease on resource, nil while nobody holds it.
 func held(t *testing.T, leases coord.Backend, resource string) *coord.Lease {
 	t.Helper()
-	lease, err := leases.Get(t.Context(), resource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lease
+	return askStore(t, "the lease on "+resource, func(ctx context.Context) (*coord.Lease, error) {
+		return leases.Get(ctx, resource)
+	})
 }
 
 // A DECLINED DUTY'S LEASE IS GIVEN BACK, and only this incarnation's: the

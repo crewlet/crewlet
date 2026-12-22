@@ -360,13 +360,6 @@ func SetMaintenanceBudget(c *Cache, n int64) {
 	c.maint.setBudget(n)
 }
 
-// MemoryReserve is what a node of memory bytes, whose git pool admits
-// transfers transfers and has cores read slots and keeps engine bytes beside
-// Gitlet, keeps from background work.
-func MemoryReserve(transfers, cores int, memory, engine int64) int64 {
-	return memoryReserve(transfers, cores, memory, engine)
-}
-
 // ShortPoolsRemedy and ShortRemedy are what code_cache_memory_short says follows
 // and how to fix it: the engine's pools past what the node leaves the Go
 // runtime, or its git lanes past the rest.

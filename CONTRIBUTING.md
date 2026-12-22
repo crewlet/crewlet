@@ -1899,12 +1899,13 @@ the full process is in [RELEASING.md](RELEASING.md).
 `main` has a signed image too, `ghcr.io/crewlet/crewlet:main`, rebuilt on
 every push to `main`, the only tag it pushes
 ([RELEASING.md](RELEASING.md#images-from-main)). Its binary reports
-`main-<the first 12 hex digits of the commit>`. A newer push cancels the run
-before it, so only the newest of close pushes is built, and a commit that starts
-no push run is never built: Dependabot's bumps, merged with `GITHUB_TOKEN`,
-start none, so `main` stays on the last pushed commit's image until the next
-push. That image is **not a release**: no Release, no notes, nothing owed below;
-a deployment that runs `main` has opted out of the compatibility a tag promises.
+`main-<the first 12 hex digits of the commit>`. One build runs at a time and
+finishes, and only the newest push waits behind it, so not every commit of close
+pushes is built. A commit that starts no push run is never built: Dependabot's
+bumps, merged with `GITHUB_TOKEN`, start none, so `main` stays on the last pushed
+commit's image until the next push. That image is **not a release**: no Release,
+no notes, nothing owed below; a deployment that runs `main` has opted out of the
+compatibility a tag promises.
 
 ### Nothing is released until a tag ships it
 
@@ -2024,12 +2025,15 @@ text, because code, `examples/`, absolute docs.crewlet.com links and
 relative markdown links: grep the tree for a heading and its slug before
 changing it.
 
-A page reads whole on GitHub, with one exception: `docs/reference/metrics.md` and
-`alarms.md` commit their prose and, where the generated tables go, a marker
+A page reads whole on GitHub, with one exception: `docs/reference/metrics.md`,
+`alarms.md` and `memory.md` commit their prose and, where the generated tables
+go, a marker
 (`<!-- crewlet reference metrics -->`) with a sentence saying where to read them.
 The docs site's build replaces that paragraph with what `crewlet reference
-metrics` prints for the version, so a new metric or alarm touches only its Go
-catalogue. Link the page or a heading it commits: `internal/docsgate` refuses a
+metrics` prints for the version, so a new metric or alarm, or a memory figure that
+moves, touches only Go. Prose names a memory line by its term in `memory.md` and
+links it, and never states its figure. Link the page or a heading it commits:
+`internal/docsgate` refuses a
 link into the generated part.
 
 `docs/` is written for people *running* Crewlet. Reasoning aimed at people

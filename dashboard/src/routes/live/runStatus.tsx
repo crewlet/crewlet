@@ -15,7 +15,7 @@ import { firstBlockText } from "~/lib/markdownText.ts";
 import type { ExecutorEnding, ExecutorRow, ExecutorStatus, RunHold } from "~/protocol/index.ts";
 
 /**
- * THE ENGINE'S OWN SIX WORDS, and only those: `sandbox.Active`, in
+ * THE ENGINE'S OWN SEVEN WORDS, and only those: `sandbox.Active`, in
  * `internal/sandbox/pending.go`, is the list. A word the engine cannot write
  * would match nothing, and the two states the executor page exists to show,
  * `awaiting_clarification` and `reseed`, must never fall through to the
@@ -33,6 +33,9 @@ const STATUS_TONE: Record<ExecutorStatus, "success" | "warning" | "danger" | "in
   // A person's reply is recorded as the answer and the engine is launching
   // the executor again with it: nobody is waited on any more.
   answered: "info",
+  // The turn is over and its harness still runs its own passes after it in
+  // the box (ADR-2865): engine work, nobody waited on.
+  finishing: "info",
 };
 
 /**
@@ -97,6 +100,15 @@ export function RunStatus({
    */
   hold: RunHold | null | undefined;
 }) {
+  if (status === "finishing") {
+    // ITS TURN IS OVER, its ending waiting on the harness's own passes after
+    // it (ADR-2865): still at work in its box, so not drawn as ending.
+    return (
+      <Tag variant={STATUS_TONE.finishing} dot>
+        finishing
+      </Tag>
+    );
+  }
   if (ending) {
     // OVER, whatever status it was ended in: the engine's own word for it
     // (the row's `ending`), and nothing to act on.

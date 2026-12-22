@@ -480,10 +480,12 @@ describe("a round that reached nobody", () => {
     expect(record.emptyAnswerRounds).toBe(2);
   });
 
-  // A REVIEW'S MARKS REACH ITS CARD, each with the step it is of. One that names
-  // no step or no cause says nothing, so is none, and every other phase has none.
+  // A REVIEW'S MARKS REACH ITS CARD, each with the step it is of and what ran it.
+  // One that names no step or no cause says nothing, so is none, and every other
+  // phase has none.
   //
-  // Mutation: read the marks off no key, or keep one with no step.
+  // Mutation: read the marks off no key, or keep one with no step, or leave out
+  // what ran it.
   test("a review's marks are read with the steps they are of", () => {
     const step = {
       tool: "Bash",
@@ -494,6 +496,9 @@ describe("a round that reached nobody", () => {
       at: 4,
       of: 9,
       first: "exit code 127: gh: command not found",
+      harness: "claude-code",
+      release: "2.1.300",
+      run_in: "container",
     };
     const marks = [
       { step, cause: "setup", why: "gh is not in the box" },
@@ -510,6 +515,9 @@ describe("a round that reached nobody", () => {
         worked: false,
         first: "exit code 127: gh: command not found",
         last: "",
+        harness: "claude-code",
+        release: "2.1.300",
+        runIn: "container",
         cause: "setup",
         why: "gh is not in the box",
       },

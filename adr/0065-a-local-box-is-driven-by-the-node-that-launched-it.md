@@ -164,7 +164,7 @@ hearing silence.
   start would not. So the registration is wider than what the host holds
   (`boxReadAnswers`: 64 reading, 64 waiting, and 64 more for the answers made
   at once — busy, another node's, refused), the host makes at most 64 reads at
-  once (`boxReadsHeld`, as the registration's own slots bounded it), keeps at
+  once (`BoxReadsHeld`, as the registration's own slots bounded it), keeps at
   most 64 more waiting inside the answer with their wait counted
   (`boxReadsWaiting`, a judgment anchored to one more round of reads), and
   answers BUSY (`BoxReadReply.Busy`, `sandbox.ErrBoxHostBusy`) past those, or

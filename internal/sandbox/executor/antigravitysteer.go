@@ -132,6 +132,7 @@ func (AntigravityCLI) readMainThread(ctx context.Context, box sandbox.Sandbox, p
 		switch {
 		case held[claudeTakeToken(asked.Take)]:
 			receipts.Held = append(receipts.Held, asked.Take)
+			receipts.Saw(asked.Take, asked.At)
 		case ask.Ended:
 			receipts.Absent = append(receipts.Absent, asked.Take)
 		}

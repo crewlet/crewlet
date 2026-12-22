@@ -447,6 +447,18 @@ type RunHandle struct {
 	// holds the file it read ([Runner.Collect]); nil reads from the first
 	// byte. Never persisted, and never read again once handed over.
 	Reading LiveReading
+
+	// InPasses says the job entered its harness's passes after its turn
+	// ([PendingRun.JobPasses]), so its answer was whole before them: the run is
+	// judged as it stood then, by the exit status its marker states and the
+	// requests its stream shows, and nothing the passes met since (an end asked
+	// of them, their own requests) fails it.
+	InPasses bool
+
+	// Finishing says the job is still FINISHING ([JobFinishing]) and this read
+	// collects its answer alone: its harness runs on, and its script is yet to
+	// pack the session. Set beside InPasses, never persisted.
+	Finishing bool
 }
 
 // Result is one launch's outcome.
@@ -600,7 +612,8 @@ type Result struct {
 	// harness exits whatever its status (Captured), so a session it packed
 	// after a harness that was killed may end mid-record, its last call with
 	// no result, as one the engine packs of a job still working does
-	// ([SessionCapture.Interrupted]).
+	// ([SessionCapture.Interrupted]). Of a job asked to end its harness's passes
+	// ([RunHandle.InPasses]) it is judged on the status its turn ended with.
 	HarnessCutOff bool
 
 	// ScriptFinished says the job's wrapper recorded its exit status, which it
@@ -647,6 +660,11 @@ type Result struct {
 	// ([cutShort]), so the seat is told whatever the person was. Set by the
 	// collection, never by a runner.
 	Withdrawn string `json:"withdrawn,omitempty"`
+
+	// Passes is how the job's passes after its turn ended, as its box recorded
+	// them ([PassReport]), read by the collection at OVER; nil for a job that
+	// ran none or left none. Set by the runner.
+	Passes *PassReport `json:"passes,omitempty"`
 
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
@@ -1198,6 +1216,10 @@ const (
 	// still reads what the run spent and packs its session, work with a bound
 	// where the harness's has none ([JobEndWait]).
 	JobClosing JobState = "closing"
+	// JobFinishing is a job whose agent is done and whose harness runs only its
+	// own passes after the turn ([PassRunner], passes.go): its answer is
+	// collected now, and the job runs on to its passes' bound.
+	JobFinishing JobState = "finishing"
 	// JobEnded is a job that is over and was seen to end: it wrote its done
 	// marker, or its process went while an engine that had watched it run was
 	// still there.
@@ -1208,8 +1230,8 @@ const (
 	JobLost JobState = "lost"
 )
 
-// JobStates are the four.
-var JobStates = []JobState{JobRunning, JobClosing, JobEnded, JobLost}
+// JobStates are the five.
+var JobStates = []JobState{JobRunning, JobFinishing, JobClosing, JobEnded, JobLost}
 
 // Valid reports whether this build knows s.
 func (s JobState) Valid() bool { return slices.Contains(JobStates, s) }
@@ -1420,13 +1442,25 @@ type MemorySetup struct {
 	// Made is a box whose setup steps just ran, made for this job or kept or
 	// restored and reverted: the runner lists it before its clear.
 	Made bool
-	// Lost is each shared scope, stored, the taken box's revert could not
-	// bring back to its last setup: named, neither restored nor taken.
-	Lost []string
+	// Reverted is what the taken box's revert answered.
+	Reverted SetupReverted
 	// From is the digest of the record ([RunHandle.MemoryLaunch]) of the job
 	// the box was made for, or that carried its listing on; empty where that
 	// job recorded none.
 	From string
+}
+
+// SetupReverted is each shared scope, stored, a revert ([SetupReverter]) could
+// not bring back to the box's last setup: named, neither restored nor taken.
+type SetupReverted struct {
+	// Lost is each with a file of the setup's that changed and had no copy to
+	// put back: it is gone, and the launch lists the scope afresh.
+	Lost []string
+	// Unseen is each that lay outside the box's home or was hidden, at the revert
+	// or as its setup was listed: nothing tells the setup's files, the seat's and
+	// a person's apart in it, so no launch lists or empties it while the box is
+	// kept.
+	Unseen []string
 }
 
 // RunRequest is one launch's inputs.
@@ -1508,6 +1542,13 @@ type RunRequest struct {
 	RefusedBrief string
 
 	Env map[string]string
+
+	// GitOwn is the variables that give the run's git its access to Gitlet
+	// ([BoxGit.Env]) as they are over no operator's configuration. A runner
+	// whose harness keeps variables from its model's commands hands them these,
+	// never Env's, which hold the operator's own entries too, one of which may
+	// be a credential. Nil for a run with no access to Gitlet.
+	GitOwn map[string]string
 
 	Limits Limits
 

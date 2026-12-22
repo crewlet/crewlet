@@ -4,23 +4,21 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime/metrics"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
-	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -62,8 +60,8 @@ func runtimeOverhead() int64 {
 }
 
 // A GITLET NODE'S RESERVE AND ITS GO MEMORY LIMIT KEEP THE SAME LINES, at every
-// shape the concept page's table sizes that holds what it keeps, each booted at
-// the transfers its row says (gitletRows): Gitlet keeps the runtime's share,
+// shape the reference page's table sizes that holds what it keeps, each booted
+// at its default transfers (defaultTransfers): Gitlet keeps the runtime's share,
 // the page cache and the read lane from its background work, its serving share
 // giving way for the budget's floor; the limit takes out the page cache, the
 // read lane, git's transfers, that budget and a seats node's rebuilds, so it
@@ -72,10 +70,9 @@ func runtimeOverhead() int64 {
 // Mutations, each red: drop the read lane, the page cache or the tenth from
 // what Gitlet keeps, or the read lane, the page cache or the rebuilds from what
 // the limit takes out; size the limit by the node's whole memory; boot a shape
-// at the fixture's transfers instead of its row's.
+// at the fixture's transfers instead of its default ones.
 func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 	t.Parallel()
-	rows := gitletRows(t)
 	every, withoutSeats := []string(nil), []string{"data", "gitlet", "ingress", "workers"}
 	for _, shape := range []struct {
 		roles  []string
@@ -84,16 +81,12 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 	}{
 		{withoutSeats, 1, 2 << 30}, {every, 2, 8 << 30}, {every, 4, 12 << 30}, {withoutSeats, 8, 16 << 30},
 	} {
-		row, ok := rows[gitletShape{shape.cores, shape.memory, shape.roles == nil}]
-		if !ok {
-			t.Fatalf("docs/concepts/gitlet.md has no row of %d cores, %d bytes, seats %v", shape.cores,
-				shape.memory, shape.roles == nil)
-		}
+		lane := defaultTransfers(t, shape.roles, shape.cores, shape.memory)
 		t.Run(fmt.Sprintf("%d cores %d bytes roles %v", shape.cores, shape.memory, shape.roles), func(t *testing.T) {
 			t.Parallel()
 			var l limitsSet
 			e := bootSizedCodeNode(t, shape.roles, shape.memory, l.option, func(o *Options) {
-				o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = shape.cores, row
+				o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = shape.cores, lane
 			})
 			n := e.native.Load()
 			if n == nil || n.gitCache == nil {
@@ -101,7 +94,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 			}
 			boot := testBootstrap(t)
 			boot.Node.Roles = shape.roles
-			transfers := int64(row) * gitproc.TransferMemory
+			transfers := int64(lane) * gitproc.TransferMemory
 			lines := e.budgetNode(&boot).WithSets(shape.memory, shape.cores, transfers+cache.MaintenanceFloor())
 			kept := lines.Kept()
 			left := max(0, shape.memory-kept)
@@ -118,7 +111,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 				t.Errorf("the node set limits %v, want [%d]: nine tenths of the memory less the transfers, the "+
 					"budget, the page cache, the read lane and its stores' rebuilds (%d)", got, limit, lines.Rebuild)
 			}
-			pools := gitWork(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
+			pools := nodeshape.Work(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
 			if overhead := runtimeOverhead(); limit < pools+overhead {
 				t.Errorf("the limit %d is short of the pools %d with the runtime's overhead %d", limit, pools,
 					overhead)
@@ -127,63 +120,21 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 	}
 }
 
-// gitletShape is a row of docs/concepts/gitlet.md's table of Gitlet nodes at
-// their default lanes: its cores, its memory and whether it runs seats.
-type gitletShape struct {
-	cores  int
-	memory int64
-	seats  bool
-}
-
-// gitletRows reads the transfers each row of the concept page's table of
-// Gitlet nodes derives at its default lanes (its Transfers column, found by
-// its header), as gitlet/cache's docs test holds them to the cache's figures.
-func gitletRows(t *testing.T) map[gitletShape]int {
+// defaultTransfers is the transfers a Gitlet node of roles runs at its default
+// lanes on cores and memory bytes, as the reference page prints them.
+func defaultTransfers(t *testing.T, roles []string, cores int, memory int64) int {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "gitlet.md"))
+	boot := testBootstrap(t)
+	boot.Node.Roles = roles
+	d, err := nodeshape.Divide(nodeshape.Node(boot.Profile("node-a"), &boot, cores), config.Gitlet{}, memory, cores)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the premise: %d cores, %d bytes, roles %v size no lanes: %v", cores, memory, roles, err)
 	}
-	cells := func(line string) []string {
-		c := strings.Split(strings.Trim(line, "|"), "|")
-		for i := range c {
-			c[i] = strings.TrimSpace(c[i])
-		}
-		return c
+	if d.Short() > 0 {
+		t.Fatalf("the premise: %d cores, %d bytes, roles %v are refused at boot, %d bytes short", cores, memory,
+			roles, d.Short())
 	}
-	words := map[string]int{"one": 1, "two": 2, "four": 4, "eight": 8}
-	rows, lane := map[gitletShape]int{}, -1
-	for line := range strings.Lines(string(raw)) {
-		line = strings.TrimSpace(line)
-		if lane < 0 {
-			if strings.HasPrefix(line, "| Node | Seats |") && strings.Contains(line, "| Background budget |") {
-				lane = slices.Index(cells(line), "Transfers")
-			}
-			continue
-		}
-		if !strings.HasPrefix(line, "|") {
-			break
-		}
-		if strings.HasPrefix(line, "|---") {
-			continue
-		}
-		c := cells(line)
-		var gib int64
-		var cores string
-		if _, err := fmt.Sscanf(c[0], "%d GiB, %s", &gib, &cores); err != nil || words[cores] == 0 {
-			t.Fatalf("docs/concepts/gitlet.md's table of Gitlet nodes has a row %q this reads no shape of", line)
-		}
-		n, err := strconv.Atoi(c[lane])
-		if err != nil {
-			t.Fatalf("docs/concepts/gitlet.md's row %q: transfers: %v", line, err)
-		}
-		rows[gitletShape{words[cores], gib << 30, c[1] == "yes"}] = n
-	}
-	if len(rows) == 0 {
-		t.Fatal("docs/concepts/gitlet.md has no table of Gitlet nodes with a Transfers and a Background " +
-			"budget column")
-	}
-	return rows
+	return int(d.Lanes.Transfers)
 }
 
 // A GITLET NODE'S DEFAULT LANES ARE SIZED BEFORE ITS SETS OF STAGE BUFFERS
@@ -387,7 +338,7 @@ func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	bootSizedCodeNode(t, roles, 4<<30, l.option)
 	boot := testBootstrap(t)
 	boot.Node.Roles = roles
-	cached := store.PageCacheShare(0, storeOptions(&boot, 0).NodeConnections(heldLogs(&boot)))
+	cached := store.PageCacheShare(0, storeOptions(&boot, 0).NodeConnections(nodeshape.HeldLogs(&boot)))
 	rebuilds := executorkeep.StoreRoomMemoryBytes
 	if got, want := l.seen(), []int64{(m.Bytes - cached - rebuilds) / 10 * 9}; !slices.Equal(got, want) {
 		t.Errorf("a node without the gitlet role set limits %v, want %v (nine tenths of %d less its %d of "+

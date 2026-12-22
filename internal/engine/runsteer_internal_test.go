@@ -172,7 +172,7 @@ func TestAnUnsealedNoteOnARowReachesNoModel(t *testing.T) {
 	if notes, _ := inbox.Wait(t.Context(), 0); len(notes) != 1 || notes[0].ID != "n-good" {
 		t.Errorf("a poll answered %+v, want the sealed note alone", notes)
 	}
-	if err := inbox.Read(t.Context(), []string{"planted"}); err != nil {
+	if err := inbox.Read(t.Context(), []string{"planted"}, nil); err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 	if _, waiting := recordedNotes(t, store, "run-1"); !slices.Contains(waiting, "planted") {
@@ -189,7 +189,7 @@ func TestAnUnsealedNoteOnARowReachesNoModel(t *testing.T) {
 	// MARKED READ BY A WRITER THAT TOOK THE STORE'S WORD, it is still no
 	// segment's carry, beside the sealed note read with it.
 	if _, err := store.TakeNotes(t.Context(), "run-1", sandbox.NoteTake{IDs: []string{"planted", "n-good"},
-		Launch: launch, Statuses: steerTakeStatuses,
+		Launch: launch, Statuses: sandbox.ItemStatuses,
 		Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch", Launch: launch}}); err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestAConfirmationOfANoteUnderAnUnheldKeyWaitsForANodeThatHoldsIt(t *testing
 	inbox := boundInbox(t, keyless, store, "run-1", launch)
 	viewHolds(t, inbox, 1)
 	for try := range 2 {
-		if err := inbox.Read(ctx, []string{"n-old", "n-new"}); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+		if err := inbox.Read(ctx, []string{"n-old", "n-new"}, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 			t.Fatalf("confirmation %d of a note this node cannot open answered %v, want ErrNoteUntaken",
 				try+1, err)
 		}
@@ -384,7 +384,7 @@ func TestAConfirmationOfANoteUnderAnUnheldKeyWaitsForANodeThatHoldsIt(t *testing
 
 	// MADE AGAIN WHERE THE KEY IS HELD, the confirmation is recorded, and
 	// reported there.
-	if err := served.Read(ctx, []string{"n-old", "n-new"}); err != nil {
+	if err := served.Read(ctx, []string{"n-old", "n-new"}, nil); err != nil {
 		t.Fatalf("the confirmation made again where the key is held answered %v", err)
 	}
 	if read := readOn(ctx, store, "run-1", "n-old"); read == nil || read.Launch != launch ||
@@ -398,7 +398,7 @@ func TestAConfirmationOfANoteUnderAnUnheldKeyWaitsForANodeThatHoldsIt(t *testing
 	})
 
 	// ONCE MORE ON THE NODE WITHOUT THE KEY, the note read: no such note.
-	if err := inbox.Read(ctx, []string{"n-old"}); err != nil {
+	if err := inbox.Read(ctx, []string{"n-old"}, nil); err != nil {
 		t.Errorf("a confirmation of a note this node cannot open that waits no more answered %v, "+
 			"want it done", err)
 	}
@@ -424,7 +424,7 @@ func TestAConfirmationOfANoteUnderAnUnheldKeyWaitsForANodeThatHoldsIt(t *testing
 	}); err != nil || !ok {
 		t.Fatalf("write the other job's item: %v %v", ok, err)
 	}
-	if err := inbox.Read(ctx, []string{"i-before"}); err != nil {
+	if err := inbox.Read(ctx, []string{"i-before"}, nil); err != nil {
 		t.Errorf("a confirmation naming another job's item this node cannot open answered %v, want it done", err)
 	}
 
@@ -484,7 +484,7 @@ func TestAConfirmationIsTurnedAwayOnlyForANoteItNamesThatWaitsForItsKey(t *testi
 	inbox := boundInbox(t, keyless, store, "run-1", launch)
 	viewHolds(t, inbox, 1)
 	for try := range 2 {
-		if err := inbox.Read(ctx, []string{"n-new"}); err != nil {
+		if err := inbox.Read(ctx, []string{"n-new"}, nil); err != nil {
 			t.Fatalf("confirmation %d, naming no note that waits for its key, answered %v, want it done",
 				try+1, err)
 		}
@@ -556,7 +556,7 @@ func TestEveryNoteThatWaitsForItsKeyIsSaidOnceWhereverItsConfirmationIsTurnedAwa
 		sandbox.Fence{}); err != nil || !ok {
 		t.Fatalf("ClaimForResume = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, ids); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := inbox.Read(ctx, ids, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Fatalf("a confirmation its job's record no longer takes answered %v, want ErrNoteUntaken", err)
 	}
 	if got := said(); !slices.Equal(got, []string{"n-old-1", "n-old-2"}) {
@@ -569,7 +569,7 @@ func TestEveryNoteThatWaitsForItsKeyIsSaidOnceWhereverItsConfirmationIsTurnedAwa
 		sandbox.Release{Launch: launch, To: sandbox.StatusRunning}); err != nil || !ok {
 		t.Fatalf("ReleaseClaim = %v, %v", ok, err)
 	}
-	if err := inbox.Read(ctx, ids); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
+	if err := inbox.Read(ctx, ids, nil); !errors.Is(err, mcpbridge.ErrNoteUntaken) {
 		t.Fatalf("the confirmation made again answered %v, want ErrNoteUntaken", err)
 	}
 	if read := readOn(ctx, store, "run-1", "n-new"); read == nil || read.Launch != launch ||
@@ -842,7 +842,7 @@ func TestAResumedTurnCarriesItsNotesInTheOrderRead(t *testing.T) {
 			id    string
 		}{{ahead, "use-postgres"}, {behind, "use-sqlite"}} {
 			taken, err := read.store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{read.id},
-				Launch: launch, Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute",
+				Launch: launch, Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute",
 					Iteration: 1, Round: 1, Boundary: string(types.SteerBoundaryToolBatch), Launch: launch}})
 			if err != nil || len(taken) != 1 {
 				t.Fatalf("the take of %s = %v, %v", read.id, taken, err)

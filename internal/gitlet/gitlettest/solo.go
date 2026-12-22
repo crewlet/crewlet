@@ -118,12 +118,12 @@ type Fleet interface {
 	// Restart what that process comes back as over the same files.
 	Kill(t testing.TB, node string)
 	Restart(t testing.TB, node string)
-	// PauseApplier stops the data node's applier until resume.
+	// PauseApplier stops the data node's applier until resume, which returns
+	// once its rows hold every record the log then held ([Fleet.Level]): a
+	// linearizable read waits only its own budget for an applier catching up.
 	PauseApplier(t testing.TB, node string) (resume func())
 	// Level waits until the data node's rows hold every record the code
-	// log held when asked ([DataNode.Level]): what a case awaits after
-	// resuming an applier, before it reads the rows the applier catches up
-	// to.
+	// log held when asked ([DataNode.Level]).
 	Level(ctx context.Context, node string) error
 	// Objects is the object store's backend.
 	Objects() objstore.Backend
@@ -945,7 +945,13 @@ func (f *SoloFleet) Restart(t testing.TB, _ string) {
 // PauseApplier stops the data node's applier until resume (Fleet).
 func (f *SoloFleet) PauseApplier(t testing.TB, _ string) (resume func()) {
 	t.Helper()
-	return f.data.PauseApplier(t)
+	held := f.data.PauseApplier(t)
+	return func() {
+		held()
+		if err := f.data.Level(t.Context()); err != nil {
+			t.Errorf("gitlettest: the data node catching up once resumed: %v", err)
+		}
+	}
 }
 
 // Level waits until the data node has reached the code log's end (Fleet).

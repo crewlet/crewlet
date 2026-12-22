@@ -175,7 +175,7 @@ func TestEveryFilingOnARunsRecordIsAnsweredInItsOwnWords(t *testing.T) {
 			}
 		}
 		if _, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: ids, Launch: launch,
-			Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
+			Statuses: sandbox.ItemStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
 				Launch: launch}}); err != nil {
 			t.Fatal(err)
 		}

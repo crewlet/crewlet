@@ -35,6 +35,7 @@ import type {
   AdvisorReportList,
   AdvisorRunSummary,
   AdvisorSnapshot,
+  AdvisorSteps,
 } from "./advisorFindings.ts";
 import type {
   ModelCheck,
@@ -937,7 +938,7 @@ export interface ExecutorEntry {
    */
   task?: string;
   /** The run record's own word: `launching`, `running`,
-   *  `awaiting_clarification`, `reseed` or `answered`. */
+   *  `awaiting_clarification`, `reseed`, `answered` or `finishing`. */
   status: string;
   started_at: string;
   /**
@@ -975,7 +976,7 @@ export interface ExecutorEntry {
 }
 
 /**
- * The six statuses a run record can hold.
+ * The seven statuses a run record can hold.
  *
  * THERE IS NO `done` OR `failed` HERE, and that is the engine's shape rather
  * than an omission: a run's record is DELETED once the run settles and its box
@@ -985,7 +986,13 @@ export interface ExecutorEntry {
  * reason, or an `executor_stopped` naming who stopped it — never on this row.
  */
 export type ExecutorStatus =
-  "launching" | "running" | "awaiting_clarification" | "reseed" | "answered" | "resumed";
+  | "launching"
+  | "running"
+  | "awaiting_clarification"
+  | "reseed"
+  | "answered"
+  | "resumed"
+  | "finishing";
 
 /** One executor's durable row, as the `executors` query answers it. */
 /** A file a take of a run's harness memory left out, and why (the engine's
@@ -4696,9 +4703,11 @@ export interface ChatAnswer {
 
 /** What a seat's running turn did with a message it took instead of a turn
  *  of its own: took it into the work (`joined`), read it there, finding it
- *  asks nothing (`absorbed`), or read it and handed it back to wait for a turn
- *  of its own, which answers it (`handed_back`, replacing `joined`). OPEN. */
-export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | (string & {});
+ *  asks nothing (`absorbed`), read it and handed it back to wait for a turn of
+ *  its own, which answers it (`handed_back`, replacing `joined`), or read it and
+ *  was stopped by its sender before answering (`stopped`, replacing
+ *  `joined` or `handed_back`). OPEN. */
+export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | "stopped" | (string & {});
 
 /** A seat's running turn having taken a message it was reached by, while it
  *  has not answered it. */
@@ -9143,6 +9152,7 @@ export interface QueryMap {
   advisor_analysis: AdvisorAnalysisAnswer;
   advisor_findings: AdvisorFindingList;
   advisor_finding: AdvisorFindingDetail;
+  advisor_finding_steps: AdvisorSteps;
   advisor_run: AdvisorRunSummary;
   advisor_notices: AdvisorNoticesAnswer;
   advisor_reports: AdvisorReportList;
