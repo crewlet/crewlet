@@ -1146,7 +1146,7 @@ func TestAFIFOSwappedInAfterThePlanNeverBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if _, err := copyPlanned(plan, codexSpec(r.skills), filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
+	if _, err := copyPlanned(t.Context(), plan, codexSpec(r.skills), filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
 		t.Errorf("a copy built over a FIFO succeeded")
 	}
 	if _, err := os.Lstat(filepath.Join(r.skills, "repo:s")); !os.IsNotExist(err) {
@@ -1200,7 +1200,7 @@ func TestAFileSwappedAfterThePlanIsNeverReadThrough(t *testing.T) {
 			swap(t, filepath.Join(root, ".codex/skills/s/data"))
 			spec := codexSpec(r.skills)
 			var errs bytes.Buffer
-			if _, err := copyPlanned(plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
+			if _, err := copyPlanned(t.Context(), plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: &errs}); err == nil {
 				t.Errorf("a copy built over a swapped file succeeded")
 			}
 			if _, err := os.Lstat(filepath.Join(r.skills, "repo:s")); !os.IsNotExist(err) {
@@ -1428,7 +1428,7 @@ func TestACopyAcrossFilesystemsIsLeftOutSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	var other *otherFilesystemError
-	if _, err = copyPlanned(plan, codexSpec(r.skills), staging, &skips{stderr: io.Discard}); !errors.As(err, &other) ||
+	if _, err = copyPlanned(t.Context(), plan, codexSpec(r.skills), staging, &skips{stderr: io.Discard}); !errors.As(err, &other) ||
 		!errors.Is(err, syscall.EXDEV) {
 		t.Errorf("the copy failed with %v, want an otherFilesystemError that is EXDEV", err)
 	}
@@ -1639,7 +1639,7 @@ func TestARunsCopyIsBuiltWhereNoOtherRunBuilds(t *testing.T) {
 		if err != nil || filepath.Dir(staging) != filepath.Dir(filepath.Dir(from)) {
 			t.Errorf("the second run builds in %q (%v), want it beside the first's %q", staging, err, from)
 		}
-		if _, err = copyPlanned(plan, spec, staging, &skips{stderr: io.Discard}); err == nil {
+		if _, err = copyPlanned(t.Context(), plan, spec, staging, &skips{stderr: io.Discard}); err == nil {
 			t.Error("the second run's copy of a changed file was made, so this case shows nothing")
 		}
 		return renameNoReplace(from, to)

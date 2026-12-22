@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,19 +15,17 @@ import (
 	"syscall"
 )
 
-// THE SKILL COPY: a checkout's skill is the checkout's own content, copied
-// whole into the run's skills directory within one firing's bound
-// ([copyRoom]), never through a link that leads out of the checkout, and
-// crash-safe: its name is listed for removal (spec.Copied) before anything is
-// written, the copy is built outside the skills directory ([copyStaging]), its
-// SKILL.md renamed last, and the whole moved into place by one rename that
-// replaces nothing ([renameNoReplace]; [landEach] where the filesystem knows
-// none); one that never lands comes off the list. A firing killed at any point
-// leaves the final name absent, complete or, by [landEach], without its SKILL.md,
-// which no harness lists, and nothing the next launch does not remove (its gate removes
-// every listed name, the state and the sibling staging). In a directory other
-// runs may share a copy is held, not listed (copyshare.go). A checkout's skills
-// are planned before its claim, and wait for a firing with room for them.
+// THE SKILL COPY: a checkout's skill is the checkout's own content, copied whole
+// into the run's skills directory within one firing's bound ([copyRoom]), never
+// through a link that leads out of the checkout, and crash-safe: its name is
+// listed for removal (spec.Copied) before anything is written, the copy is built
+// outside the skills directory ([copyStaging]) and moved into place by one rename
+// that replaces nothing ([renameNoReplace]; [landEach] where none is known); one
+// that never lands comes off the list. A firing killed at any point leaves the
+// final name absent, complete or without its SKILL.md, which no harness lists, and
+// nothing the next launch's gate does not remove (every listed name, the state,
+// the sibling staging). In a directory other runs may share a copy is held, not
+// listed (copyshare.go). A checkout's skills are planned before its claim.
 
 // stagingDir is the directory under a run's checkout state a copy is built
 // in, outside every skills directory and every harness's own: Grok Build
@@ -455,7 +454,7 @@ func planEntry(d skillDir, realRoot, name string, bare, unnamed bool) (plannedSk
 
 // copyPlanned copies p to spec.Skills, built in staging, crash-safe (the
 // file's header), saying each entry left out of it, and is it as listed.
-func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips) (handedSkill, error) {
+func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging string, said *skips) (handedSkill, error) {
 	// ONE FIRING PLANS EVERY CHECKOUT BEFORE IT COPIES ANY, so another
 	// checkout's copy this firing made can take the name only now; and
 	// NOTHING THE RUN DID NOT MAKE IS LISTED AS ITS COPY, as the run's end
@@ -483,7 +482,7 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 	}
 	if err == nil {
 		if spec.copies != nil {
-			err = spec.copies.land(built, p.name, list)
+			err = spec.copies.land(ctx, built, p.name, list)
 		} else {
 			if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) {
 				err = landEach(built, final)

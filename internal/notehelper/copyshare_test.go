@@ -161,7 +161,7 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 			}
 			return renameNoReplace(from, to)
 		}
-		err = held.land(built, "repo:s", list)
+		err = held.land(t.Context(), built, "repo:s", list)
 		held.release()
 		if (err != nil) != (c.wrong != nil) || c.err != nil && !errors.Is(err, c.err) {
 			t.Errorf("%s: the landing answered %v", name, err)

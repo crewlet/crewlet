@@ -116,7 +116,7 @@ func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 					}
 					return syscall.EIO
 				}
-				if err = held.land(built, "repo:s", list); err == nil {
+				if err = held.land(t.Context(), built, "repo:s", list); err == nil {
 					t.Fatalf("%s: step %d: the landing went on", name, step)
 				}
 				held.release()
@@ -130,7 +130,7 @@ func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 				if held, err = holdCopies(t.Context(), filepath.Dir(built), spec, 0); err != nil {
 					t.Fatal(err)
 				}
-				if err = held.land(again, "repo:s", list); err != nil {
+				if err = held.land(t.Context(), again, "repo:s", list); err != nil {
 					t.Errorf("%s: killed at step %d, moved %v: the next landing failed: %v", name, step, moved, err)
 				}
 				held.release()
@@ -158,7 +158,7 @@ func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 		}
 		steps := 0
 		renameCopy = func(from, to string) error { steps++; return move(from, to) }
-		if err = held.land(built, "repo:s", list); err != nil || steps != c.steps {
+		if err = held.land(t.Context(), built, "repo:s", list); err != nil || steps != c.steps {
 			t.Errorf("%s: a landing has %d steps (%v), want %d", name, steps, err, c.steps)
 		}
 		held.release()
@@ -250,7 +250,7 @@ func TestWhatIsSetAsideIsNamedByItsTextAndBounded(t *testing.T) {
 		if err = os.CopyFS(again, os.DirFS(built)); err != nil {
 			t.Fatal(err)
 		}
-		if err = held.land(again, "repo:s", list); err != nil {
+		if err = held.land(t.Context(), again, "repo:s", list); err != nil {
 			t.Fatal(err)
 		}
 		return held.release()
@@ -296,7 +296,7 @@ func TestOnlyAFileIsSetAside(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = held.land(built, "repo:s", list); err == nil || !strings.Contains(err.Error(), "hold repo:s/a, ") {
+		if err = held.land(t.Context(), built, "repo:s", list); err == nil || !strings.Contains(err.Error(), "hold repo:s/a, ") {
 			t.Errorf("%s: the landing answered %v, want the skill left out naming it", name, err)
 		}
 		held.release()

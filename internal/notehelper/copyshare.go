@@ -352,7 +352,7 @@ func (h *heldCopies) used(name string) (bool, error) {
 // The entry names the copy before it lands, so no copy of a live run is ever
 // unnamed, and the lock is held throughout, so no two runs land into one
 // directory at once.
-func (h *heldCopies) land(built, name string, list copyList) error {
+func (h *heldCopies) land(ctx context.Context, built, name string, list copyList) error {
 	if err := h.ours(); err != nil {
 		return err
 	}
@@ -368,7 +368,7 @@ func (h *heldCopies) land(built, name string, list copyList) error {
 				"the next run after it ends gets its own", name)
 		}
 		if at.there == otherCopy {
-			if err = h.gone(name); err == nil {
+			if err = h.gone(ctx, name); err == nil {
 				at, err = h.stands(name, list)
 			}
 		}
@@ -660,12 +660,13 @@ func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) 
 	return nil
 }
 
-// gone takes the copy name out of the directory, by the executor's shell.
-func (h *heldCopies) gone(name string) error {
+// gone takes the copy name out of the directory, by the executor's shell, NOT ENDED
+// WITH ctx, as the lock is not ([takeSharedLock]).
+func (h *heldCopies) gone(ctx context.Context, name string) error {
 	if err := h.ours(); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(context.Background(), "sh", "-c", h.share.Gone, //nolint:gosec // the engine's own shell
+	out, err := exec.CommandContext(context.WithoutCancel(ctx), "sh", "-c", h.share.Gone, //nolint:gosec // the engine's own shell
 		"crewlet-copies", h.dir, name, h.lock.token).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("the copy of %s no run uses could not be taken out: %w: %s", name, err, bytes.TrimSpace(out))
@@ -894,7 +895,7 @@ func retakeCopies(ctx context.Context, c copiesConfig, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	err = held.takeBack(c.State, newCopyStaging(c.State, c.Spec), said)
+	err = held.takeBack(ctx, c.State, newCopyStaging(c.State, c.Spec), said)
 	said.sayAll(held.release())
 	return err
 }
@@ -902,7 +903,7 @@ func retakeCopies(ctx context.Context, c copiesConfig, stderr io.Writer) error {
 // takeBack holds again every copy the run recorded that its entry no longer
 // names, another run having dropped the entry; one it cannot have back is said
 // once and forgotten.
-func (h *heldCopies) takeBack(state string, staging *copyStaging, said *skips) error {
+func (h *heldCopies) takeBack(ctx context.Context, state string, staging *copyStaging, said *skips) error {
 	c, err := readCopies(filepath.Join(state, copyRecords))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -915,7 +916,7 @@ func (h *heldCopies) takeBack(state string, staging *copyStaging, said *skips) e
 		if slices.Contains(h.names, r.Name) {
 			return false
 		}
-		err := staging.with(func(dir string) error { return h.retake(r, dir) })
+		err := staging.with(func(dir string) error { return h.retake(ctx, r, dir) })
 		if err != nil {
 			said.say("the run's copy of %s was given up while the run stood still past its lease and is lost to it: %v", r.Name, err)
 		}
@@ -929,7 +930,7 @@ func (h *heldCopies) takeBack(state string, staging *copyStaging, said *skips) e
 
 // retake holds r again: joined where it stands whole, and otherwise made anew
 // as it was and landed ([heldCopies.land]).
-func (h *heldCopies) retake(r copyRecord, staging string) error {
+func (h *heldCopies) retake(ctx context.Context, r copyRecord, staging string) error {
 	built := filepath.Join(staging, r.Name)
 	if at, err := h.stands(r.Name, r.list()); err == nil && at.there == wholeCopy {
 		h.names = append(h.names, r.Name)
@@ -954,7 +955,7 @@ func (h *heldCopies) retake(r copyRecord, staging string) error {
 	if list.sum != r.list().sum {
 		return fmt.Errorf("%s changed since it was copied", r.Src)
 	}
-	err = h.land(built, r.Name, list)
+	err = h.land(ctx, built, r.Name, list)
 	if errors.Is(err, fs.ErrExist) {
 		return errors.New("the home's skills hold " + r.Name + " now")
 	}
