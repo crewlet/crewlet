@@ -1,7 +1,6 @@
 package homecache
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,10 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // scanChunk is how much of a file the scan holds at once: a home's files run
@@ -33,7 +35,7 @@ func (c *Cache) publish(home string, key Key, secrets []string) error {
 			return fmt.Errorf("homecache: dropping %s from a built home: %w", rel, err)
 		}
 	}
-	dirs, files, err := walk(home, needlesOf(secrets), true, func(_, said string) error {
+	dirs, files, err := walk(home, knownOf(secrets), true, func(_, said string) error {
 		return &secretAt{path: said}
 	})
 	if err != nil {
@@ -75,7 +77,7 @@ func (c *Cache) publish(home string, key Key, secrets []string) error {
 // without write permission is opened for a removal in it and given its mode
 // back after.
 func Scrub(home string, secrets []string) (removed []string, kept int64, err error) {
-	_, files, err := walk(home, needlesOf(secrets), false, func(rel, said string) error {
+	_, files, err := walk(home, knownOf(secrets), false, func(rel, said string) error {
 		path := filepath.Join(home, rel)
 		info, lerr := os.Lstat(path)
 		if lerr != nil {
@@ -121,11 +123,11 @@ type homeFile struct {
 // walk reads home once, for a publish and a [Scrub] alike: every directory and
 // every regular file, each file read in [scanChunk] pieces, never whole, and
 // named where name says ([digest]); each path whose name, link target or
-// contents hold one of needles handed to hit with what a reader is told of it
+// contents hold a value of known handed to hit with what a reader is told of it
 // (a name holding the value as its directory's "(a name in it)"). hit's error
 // ends the walk, but [fs.SkipDir] for a directory it removed. A socket, pipe or
 // device a process left is removed: nothing a copy can make.
-func walk(home string, needles [][]byte, name bool, hit func(rel, said string) error) ([]dirMode, []homeFile, error) {
+func walk(home string, known *redact.Known, name bool, hit func(rel, said string) error) ([]dirMode, []homeFile, error) {
 	var files []homeFile
 	var dirs []dirMode
 	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
@@ -136,7 +138,7 @@ func walk(home string, needles [][]byte, name bool, hit func(rel, said string) e
 		if err != nil || rel == "." {
 			return err
 		}
-		if containsAny([]byte(rel), needles) {
+		if known.Within([]byte(rel)) {
 			// The name itself holds the value, so only its directory is said.
 			return hit(rel, filepath.Join(filepath.Dir(rel), "(a name in it)"))
 		}
@@ -153,12 +155,12 @@ func walk(home string, needles [][]byte, name bool, hit func(rel, said string) e
 			if lerr != nil {
 				return lerr
 			}
-			if containsAny([]byte(target), needles) {
+			if known.Within([]byte(target)) {
 				return hit(rel, rel)
 			}
 			return nil
 		case t.IsRegular():
-			object, size, found, derr := digest(path, needles, name)
+			object, size, found, derr := digest(path, known, name)
 			if derr != nil {
 				return derr
 			}
@@ -206,30 +208,24 @@ func (e *secretAt) Error() string {
 	return fmt.Sprintf("homecache: a build left a credential value at %s in the home", e.path)
 }
 
-// needlesOf is every value of secrets at least [minSecretBytes] long, as bytes.
-func needlesOf(secrets []string) [][]byte {
-	var needles [][]byte
-	for _, s := range secrets {
-		if len(s) >= minSecretBytes {
-			needles = append(needles, []byte(s))
-		}
-	}
-	return needles
-}
+// spelledMost bounds the text read for one value, and so what a scan holds of a
+// file beside its chunk ([digest]): several times a credential's own length,
+// which a launch bounds (sandbox.MaxHandedBytes).
+const spelledMost = scanChunk
 
-func containsAny(b []byte, needles [][]byte) bool {
-	for _, n := range needles {
-		if bytes.Contains(b, n) {
-			return true
-		}
-	}
-	return false
+// knownOf finds every value of secrets at least [minSecretBytes] long, as it is
+// and as any JSON encoder writes it: a tool that printed one into a file of the
+// home may have printed a document.
+func knownOf(secrets []string) *redact.Known {
+	return redact.NewKnown(slices.DeleteFunc(slices.Clone(secrets), func(s string) bool {
+		return len(s) < minSecretBytes
+	}), spelledMost)
 }
 
 // digest reads the file at path once: its object name where name says (its
 // content's digest and its permissions, which every hard link of it shares),
-// its size, and whether it holds one of needles, across chunk boundaries too.
-func digest(path string, needles [][]byte, name bool) (string, int64, bool, error) {
+// its size, and whether it holds a value of known, across chunk boundaries too.
+func digest(path string, known *redact.Known, name bool) (string, int64, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", 0, false, err
@@ -239,10 +235,7 @@ func digest(path string, needles [][]byte, name bool) (string, int64, bool, erro
 		return "", 0, false, err
 	}
 	defer func() { _ = f.Close() }()
-	keep := 0
-	for _, n := range needles {
-		keep = max(keep, len(n)-1)
-	}
+	keep := max(0, known.Longest()-1)
 	h := sha256.New()
 	buf := make([]byte, scanChunk)
 	window := make([]byte, 0, scanChunk+keep)
@@ -254,7 +247,7 @@ func digest(path string, needles [][]byte, name bool) (string, int64, bool, erro
 				h.Write(buf[:n])
 			}
 			window = append(append(window[:0], tail...), buf[:n]...)
-			if containsAny(window, needles) {
+			if known.Within(window) {
 				return "", 0, true, nil
 			}
 			tail = append(tail[:0], window[max(0, len(window)-keep):]...)
