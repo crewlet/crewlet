@@ -312,8 +312,8 @@ func TestPastABoundTheNewestIsRefusedByName(t *testing.T) {
 				}
 			}
 		},
-		"company": func(r *pendingRig) { r.store = weighed{r.fleet, harnessPendingBound(1), nil} },
-		"unread":  func(r *pendingRig) { r.store = weighed{r.fleet, 0, errors.New("the store is silent")} },
+		"company": func(r *pendingRig) { r.store = weighedPendings{r.fleet, harnessPendingBound(1), nil} },
+		"unread":  func(r *pendingRig) { r.store = weighedPendings{r.fleet, 0, errors.New("the store is silent")} },
 		"room": func(r *pendingRig) {
 			r.room = func(context.Context, int64) error { return errors.New("the broker is full") }
 		},
@@ -346,14 +346,14 @@ func (r *pendingRig) queued() harnessMemoryWrites {
 	return w
 }
 
-// weighed is a store that says it holds bytes, or refuses to say.
-type weighed struct {
+// weighedPendings is a store that says it holds bytes, or refuses to say.
+type weighedPendings struct {
 	coord.HarnessPendings
 	bytes int64
 	err   error
 }
 
-func (s weighed) HarnessPendingBytes(context.Context) (int64, error) { return s.bytes, s.err }
+func (s weighedPendings) HarnessPendingBytes(context.Context) (int64, error) { return s.bytes, s.err }
 
 // TWO TAKES ON ONE NODE NEVER BOTH TAKE THE LAST PLACE. Mutation: file without
 // the lock.
@@ -593,15 +593,15 @@ func TestTheSampleSaysTheFullestSeatAndTheOldest(t *testing.T) {
 	}
 }
 
-// roomyQueue is a queue whose broker states room.
-type roomyQueue struct {
+// statedRoomQueue is a queue whose broker states room.
+type statedRoomQueue struct {
 	queue.EventQueue
 	room  int64
 	holds bool
 	err   error
 }
 
-func (q roomyQueue) CoordinationRoom() (int64, bool, error) { return q.room, q.holds, q.err }
+func (q statedRoomQueue) CoordinationRoom() (int64, bool, error) { return q.room, q.holds, q.err }
 
 // A RECORD LEAVES THE COORDINATION RECORDS THEIR OWN ROOM, three quarters of
 // the floor to the byte; a broker elsewhere is its operator's to size, and one
@@ -615,10 +615,10 @@ func TestAWaitingRecordLeavesTheCoordinationRecordsRoom(t *testing.T) {
 		queue queue.EventQueue
 		fits  bool
 	}{
-		"to the byte":      {roomyQueue{room: keeps + size, holds: true}, true},
-		"a byte short":     {roomyQueue{room: keeps + size - 1, holds: true}, false},
-		"holds no streams": {roomyQueue{}, true},
-		"unread":           {roomyQueue{err: errors.New("no answer")}, false},
+		"to the byte":      {statedRoomQueue{room: keeps + size, holds: true}, true},
+		"a byte short":     {statedRoomQueue{room: keeps + size - 1, holds: true}, false},
+		"holds no streams": {statedRoomQueue{}, true},
+		"unread":           {statedRoomQueue{err: errors.New("no answer")}, false},
 		"states no figure": {struct{ queue.EventQueue }{}, true},
 	} {
 		e := &Engine{backends: &Backends{Queue: c.queue}}
