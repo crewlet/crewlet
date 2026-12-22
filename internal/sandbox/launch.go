@@ -2010,12 +2010,12 @@ func followUpOf(c *Continuation) FollowUpReason {
 // memorySetupOf is where a job's listing of what its box's setup left comes
 // from ([MemorySetup]): a box made for it, or one kept or restored from its
 // seal that its take ran the steps again in, lists it, with the scopes that
-// take's revert lost; the turn's own carries the record of the job it was made
+// take's revert could not bring back; the turn's own carries the record of the job it was made
 // for.
 func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
 	switch {
 	case took.box != nil:
-		return MemorySetup{Made: true, Lost: took.setupLost}
+		return MemorySetup{Made: true, Reverted: took.reverted}
 	case reused:
 		return MemorySetup{From: prior.MemoryLaunch}
 	}

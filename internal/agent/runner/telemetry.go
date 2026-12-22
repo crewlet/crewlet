@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -760,6 +761,9 @@ type phaseRecord struct {
 	// missing tools.
 	Notes string
 
+	// Marks is what the reviewer said of the run's steps; nil on any other phase.
+	Marks []runstep.Mark
+
 	// Available is the tools whose schemas were passed in the call.
 	Available []string
 
@@ -840,6 +844,7 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		Decision:             rec.Decision,
 		RescueFired:          rec.Rescued,
 		Notes:                recordedText(rec.Notes, notesBytes),
+		StepMarks:            rec.Marks,
 		ToolsAvailable:       available,
 		ToolsAvailableElided: availableElided,
 		ConversationKey:      e.turn.ConversationKey,

@@ -63,6 +63,7 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     rescueFired: false,
     decision: "",
     notes: "",
+    stepMarks: [],
     conversationKey: "",
     toolsAvailable: [],
     harness: "",
@@ -616,6 +617,49 @@ describe("an executor round's launches", () => {
     render(<PhaseCard record={phase()} launches={[asked, broke]} defaultOpen />);
     expect(screen.getByText("stopped to ask: which branch?")).toBeDefined();
     expect(screen.getByText("the harness exited with status 1")).toBeDefined();
+  });
+
+  // A REVIEW'S MARKS ARE SAID TO BE ITS OPINION, each with whose fault, which step
+  // and why: a reader who took one for a finding of the engine's would act on a
+  // model's reading of what a tool printed. A review that marked none says nothing.
+  //
+  // Mutation: drop the marks, or the word that says whose they are.
+  test("says what a review marked, as the reviewer's opinion", () => {
+    const review = { key: "turn-1|review|1", phase: "review" };
+    render(
+      <PhaseCard
+        record={phase({
+          ...review,
+          stepMarks: [
+            {
+              tool: "Bash",
+              call: "gh pr create",
+              made: 3,
+              failed: 3,
+              worked: false,
+              first: "exit code 127: gh: command not found",
+              last: "",
+              cause: "setup",
+              why: "gh is not in the box",
+            },
+          ],
+        })}
+        defaultOpen
+      />,
+    );
+    expect(screen.getByText(/the reviewer’s opinion/)).toBeDefined();
+    for (const said of [
+      "Setup problem",
+      "Bash: gh pr create",
+      "gh is not in the box",
+      "exit code 127: gh: command not found",
+    ]) {
+      expect(screen.getByText(said)).toBeDefined();
+    }
+    expect(screen.getByText(/Failed all 3 times/)).toBeDefined();
+    cleanup();
+    render(<PhaseCard record={phase(review)} defaultOpen />);
+    expect(screen.queryByText(/reviewer’s opinion/)).toBeNull();
   });
 
   // THE BADGE IS THE RUN'S OWN FACT: the card names the harness wherever the

@@ -1203,18 +1203,20 @@ func kubeKeepScan(secrets []string) (string, error) {
 			strings.Join(patterns, "\n") + "\n" + end + "\n[ -s \"$P\" ] || exit 1\n")
 		// Names first, deepest first, so a directory's own name is judged
 		// after what it holds; then links by their target, files by their
-		// contents. grep's status 2 (unreadable) removes too.
+		// contents. A file grep cannot read (status 2) goes too; a name or a
+		// link the scan cannot read fails it.
 		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '
 P=$1; H=$2; shift 2
 gone() { rm -rf "$1" && printf "removed %s\n" "$2" || exit 1; }
 for f; do
-  [ -e "$f" ] || [ -L "$f" ] || continue
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
-  if printf "%s\n" "$n" | grep -qF -f "$P"; then
-    gone "$f" "${r:+$r/}(a name in it)"; continue
-  fi
+  if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || exit 1; continue; fi
+  printf "%s\n" "$n" | grep -qF -f "$P"
+  case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) exit 1 ;; esac
   if [ -L "$f" ]; then
-    if ls -ld "$f" | grep -qF -f "$P"; then gone "$f" "${f#"$H"/}"; fi; continue
+    l=$(ls -ld "$f") || exit 1
+    printf "%s\n" "$l" | grep -qF -f "$P"
+    case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) exit 1 ;; esac; continue
   fi
   [ -f "$f" ] || continue
   grep -qF -f "$P" "$f" 2> /dev/null; s=$?

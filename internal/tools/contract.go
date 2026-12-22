@@ -23,10 +23,10 @@ import (
 //     boolean, a truncated fraction, "5 days" read as 5): a note after the
 //     write is too late, so the call is refused.
 //   - OUTSIDE is a value the schema refuses and the tool decides on itself
-//     (missing required, not in an enum, past a bound): the tool runs.
+//     (missing required, not in an enum, past a bound, a wrong type in an
+//     argument it drops ([Dropping])): the tool runs.
 //   - UNKNOWN is an undeclared key, which tools ignore: noted, logged, counted.
-// Lossless leniencies (a number for a string, a comma-separated list) are not
-// findings.
+// Lossless leniencies (a number for a string, a comma list) are no findings.
 
 // Finding is what an [ArgFault] is: a named string, so a value off the wire
 // is one a reader can branch on and [Finding.Valid] can judge.
@@ -56,6 +56,12 @@ type ArgFault struct {
 	Path    string
 	Finding Finding
 	Message string
+}
+
+// in reports whether f is about the argument key, or a value inside it.
+func (f ArgFault) in(key string) bool {
+	rest, ok := strings.CutPrefix(f.Path, key)
+	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
 }
 
 // CheckArgs holds a call's arguments to its tool's advertised schema, naming

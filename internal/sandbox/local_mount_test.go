@@ -538,14 +538,27 @@ func TestAFakeRuntimeIsExecutableWhenItIsHandedOver(t *testing.T) {
 	}
 }
 
+// setDirMode sets a directory's mode, whose exec bit is its search bit. Anything
+// else is refused: an executable is [writeExecutable]'s.
+func setDirMode(dir string, mode os.FileMode) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is no directory", dir)
+	}
+	return os.Chmod(dir, mode)
+}
+
 // EVERY EXECUTABLE THIS SUITE WRITES IS WRITTEN UNDER THE FORK LOCK, by
 // writeExecutable, or a fork can make its first exec fail ETXTBSY.
 //
 // Across this package's test files, the external suite's included, it refuses
 // every os.WriteFile, os.OpenFile and os.Chmod whose mode has an exec bit, and
-// every mode that is not a literal. It requires writeExecutable's own write
-// ([programtest.WriteFile]) to be found, or a reader that recognised nothing
-// would pass on any tree.
+// every mode that is not a literal, but in setDirMode, which refuses all but a
+// directory. It requires writeExecutable's own write ([programtest.WriteFile])
+// to be found, or a reader that recognised nothing would pass on any tree.
 //
 // Mutation: write the paused-container stub with os.WriteFile(…, 0o700)
 // again, and this names the line.
@@ -566,6 +579,9 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 		}
 		for _, decl := range file.Decls {
 			fn, isFunc := decl.(*ast.FuncDecl)
+			if isFunc && fn.Recv == nil && fn.Name.Name == "setDirMode" {
+				continue
+			}
 			helper := isFunc && fn.Recv == nil && fn.Name.Name == "writeExecutable"
 			ast.Inspect(decl, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)

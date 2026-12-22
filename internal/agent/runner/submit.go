@@ -120,6 +120,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -379,13 +380,22 @@ type reviewPayload struct {
 	Notes         string         `json:"notes"`
 	CompletedWork string         `json:"completed_work"`
 	FinalArtifact string         `json:"final_artifact"`
+
+	// Marks is as it was sent, WHATEVER IT IS: read once the decision is taken
+	// ([readMarks]), so that it is no reason to refuse one.
+	Marks any `json:"marks"`
 }
 
 func decodeReview(args map[string]any) (reviewPayload, error) {
 	var r reviewPayload
-	if err := structured.Remarshal(args, &r); err != nil {
+	// WITHOUT THE MARKS, whose own words no decision's decode may meet: a number
+	// past what one holds would refuse them both.
+	decided := maps.Clone(args)
+	delete(decided, marksArg)
+	if err := structured.Remarshal(decided, &r); err != nil {
 		return r, err
 	}
+	r.Marks = args[marksArg]
 	// AGAINST [phase.ReviewDecisions], never a spelling of it, so a rename or
 	// an addition reaches this and the schema's enum ([reviewDecisionEnum])
 	// together. phase.Skipped is absent on purpose: a skip is the ENGINE's
