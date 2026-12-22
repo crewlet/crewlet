@@ -836,7 +836,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			changed = []string{token + "/dream-baseline.json", token + "/memory/first.md", token + "/meta.json"}
 			left = map[string]executorkeep.LeftOutReason{token + "/undeclared.json": executorkeep.LeftNeverCarried}
 			if rec.Places[qwenProjects] != "" { // else the launch restored nothing the run could change
-				left[token+"/meta.json"] = executorkeep.LeftHeldBySeat
+				left[token+"/meta.json"] = executorkeep.LeftStateFile // held by the seat, and no note's text
 			}
 			kept = filepath.Join(paths.Home, qwenProjects, dir)
 		}
