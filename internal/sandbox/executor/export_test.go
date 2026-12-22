@@ -218,6 +218,7 @@ const (
 	ClaudeArchiveFormat   = claudeArchiveFormat
 	OpenCodeArchiveFormat = openCodeArchiveFormat
 	QwenArchiveFormat     = qwenArchiveFormat
+	CodexArchiveFormat    = codexArchiveFormat
 )
 
 // HeldPlainMax is the most plaintext a pack beside a working harness packs

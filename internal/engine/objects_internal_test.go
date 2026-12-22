@@ -170,7 +170,9 @@ func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newSandboxNode(t, parseCompany(t, arm.doc))
+			turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
+			e := newSandboxNodeWith(t, parseCompany(t, arm.doc),
+				func(o *Options) { o.collectorWait = turns.wait })
 			n := e.native.Load()
 			if n == nil || e.core.Load() == nil {
 				t.Fatal("the premise: the company runs a state log, and this node runs none")
@@ -198,22 +200,56 @@ func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 			if _, err := collect.Sources(references.All, estates...); err != nil {
 				t.Fatalf("the collector cannot be built from this runtime's estates: %v", err)
 			}
-			// AND IT RUNS: the duty's first pass, taken at boot, records a
-			// collection where every node reads it.
+			// AND IT RUNS: the loop started at boot completes a collection and
+			// records it where every node reads it.
 			if e.objects == nil || e.objects.duty.Load() == nil {
 				t.Fatal("the node started no object collector")
 			}
-			var report CollectionReport
-			waitUntil(t, 20*time.Second, "the collector's first pass to be recorded", func() bool {
-				r, found, err := e.backends.ObjectCollection(t.Context())
-				report = r
-				return err == nil && found
-			})
-			if !report.Status.Collect.Completed {
-				t.Errorf("the collector's first pass did not complete: %+v", report.Status.Collect)
-			}
+			turns.collect(t, e)
 		})
 	}
+}
+
+// collectorTurns is an [Options.collectorWait] that holds the collector after
+// each of its turns until the case asks for the next.
+type collectorTurns struct{ over, next chan struct{} }
+
+func (c collectorTurns) wait(ctx context.Context, _ time.Duration) {
+	select {
+	case c.over <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-c.next:
+	case <-ctx.Done():
+	}
+}
+
+// collect asks e's collector for turns until one has recorded a completed
+// collection.
+//
+// NEVER THE BOOT'S TURN ALONE: one the broker did not answer in time, which a
+// machine short of CPU or disk makes happen, ends with no pass run or with a
+// failed one, and the next that collects is a [collectorPoll] or a
+// [collectorRetry] away. Ten such turns are a collector that does not collect.
+func (c collectorTurns) collect(t *testing.T, e *Engine) {
+	t.Helper()
+	for range 10 {
+		<-c.over
+		report, found, err := e.backends.ObjectCollection(t.Context())
+		if err == nil && found && report.Status.Collect.Completed {
+			return
+		}
+		t.Logf("a turn completed no collection: recorded %v, %+v (reading it: %v)", found,
+			report.Status.Collect, err)
+		duty := e.objects.duty.Load()
+		duty.mu.Lock()
+		duty.collected = time.Time{} // due at the next turn, however this one ended
+		duty.mu.Unlock()
+		c.next <- struct{}{}
+	}
+	t.Fatal("ten turns of the collector completed no collection")
 }
 
 // A NODE WHOSE TRACKER LOG IS NOT RUNNING GETS NO COLLECTOR, not one over the

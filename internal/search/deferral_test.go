@@ -210,6 +210,13 @@ func (l *sliceLog) Fetch(ctx context.Context, maxMessages, _ int, wait time.Dura
 	return out, nil
 }
 
+func (l *sliceLog) ResumeAt(_ context.Context, after uint64) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.delivered = min(int(after), len(l.messages))
+	return nil
+}
+
 func (l *sliceLog) Pending(context.Context) (uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -231,9 +231,10 @@ type Sources struct {
 	Coord coord.Backend
 
 	// NodeStatuses is the fleet's node status records: each node's MCP,
-	// model and runner rows, counted against the lease table's presence
-	// ([coord.LiveNodeStatuses]). Nil, or a nil Coord, leaves the questions
-	// that draw those rows unregistered.
+	// model and runner rows and what its machine is doing, counted against the
+	// lease table's presence ([coord.LiveNodeStatuses]). Nil, or a nil Coord,
+	// leaves the questions that draw those rows unregistered, and `fleet`
+	// without the machines.
 	NodeStatuses NodeStatusReader
 
 	// Builtins is the engine's own tools as this node's revision offers its

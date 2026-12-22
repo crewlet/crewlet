@@ -413,6 +413,13 @@ func (f *heldLogFetch) Fetch(ctx context.Context, maxMessages, _ int,
 	return out, nil
 }
 
+func (f *heldLogFetch) ResumeAt(_ context.Context, after uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next = after + 1
+	return nil
+}
+
 func (f *heldLogFetch) Pending(ctx context.Context) (uint64, error) {
 	end, err := f.log.End(ctx)
 	if err != nil {

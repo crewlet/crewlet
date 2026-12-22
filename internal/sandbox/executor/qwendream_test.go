@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -95,7 +96,7 @@ func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 				meta = `{"version":1,"lastDreamAt":"` + at + `","lastDreamSessionId":"dreamed"` + capacity + `}`
 				dream = `{"through":"` + at + `"}`
 			}
-			search, searches := executor.NewQwenCode().SessionSearch(qwenMemoryOf(meta, dream), tc.Continues, now)
+			search, searches := executor.NewQwenCode().SessionSearch(qwenMemoryOf(meta, dream), nil, tc.Continues, now)
 			handed := 0
 			for _, kept := range tc.Kept {
 				//fixedwait:stated a case's hours before this test's own fixed now, against the instant the runner read from one
@@ -167,7 +168,7 @@ func TestAQwenRunIsHandedNoSessionWhileItsDreamIsNotDue(t *testing.T) {
 			`"lastDreamSessionId":"other","lastCapacityDream":{"completedAt":"2026-12-21T01:00:00.000Z","sessionId":"run"}}`, ""),
 			false, time.Time{}, sameAgain, "run"},
 	} {
-		search, _ := executor.NewQwenCode().SessionSearch(tc.memory, tc.goesOn, now)
+		search, _ := executor.NewQwenCode().SessionSearch(tc.memory, nil, tc.goesOn, now)
 		if (search.None == "") != tc.due || !search.Kept.After.Equal(tc.after) || !strings.Contains(search.None, tc.why) {
 			t.Errorf("%s: the launch searches %+v, want due %v, after %v, saying %q", name, search, tc.due, tc.after, tc.why)
 		}
@@ -394,10 +395,10 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 	meta := func(session string) string {
 		return `{"lastDreamAt":"` + dreamt.Format("2006-01-02T15:04:05.000Z") + `","lastDreamSessionId":"` + session + `"}`
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), record), "", next); search.None != "" || !search.Kept.After.Equal(kept) {
+	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), record), nil, "", next); search.None != "" || !search.Kept.After.Equal(kept) {
 		t.Errorf("after the run handed them dreamed the launch searches %+v, want after %v (%s)", search, kept, record)
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf("", record), "", dreamt); search.None == "" {
+	if search, _ := runner.SessionSearch(qwenMemoryOf("", record), nil, "", dreamt); search.None == "" {
 		t.Errorf("within a day of a launch that brought no dream the next searches %+v (%s)", search, record)
 	}
 
@@ -406,7 +407,7 @@ func TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch(t *testing.T) {
 	if again.SessionID != res.SessionID {
 		t.Fatalf("the second run went on in %s, want the first's session %s", again.SessionID, res.SessionID)
 	}
-	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), dreamRecordOf(t, runner, box)), "", next); search.None != "" ||
+	if search, _ := runner.SessionSearch(qwenMemoryOf(meta(res.SessionID), dreamRecordOf(t, runner, box)), nil, "", next); search.None != "" ||
 		!search.Kept.After.IsZero() {
 		t.Errorf("after a dream of the session's later run, handed none, the launch searches %+v, want all the seat's", search)
 	}
@@ -451,18 +452,7 @@ exit 0
 	if err := os.WriteFile(filepath.Join(box.Home(), "dream"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { //fixedwait:liveness
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			break
-		}
-		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
-			t.Fatal("the run never finished")
-		}
-	}
+	qwenRunOver(t, runner, box, handle)
 	if got := chatTexts(t, filepath.Join(box.Home(), "dreamt")); !slices.Contains(got, "a\n") {
 		t.Errorf("past the answer the dream searched %q, want the earlier session among them", got)
 	}
@@ -479,9 +469,70 @@ exit 0
 			taken[change.Path] = *change.Captured
 		}
 	}
-	search, _ := runner.SessionSearch(qwenMemoryOf(taken[qwenMetaStored], taken[qwenDreamStored]), "", time.Now().Add(48*time.Hour))
+	search, _ := runner.SessionSearch(qwenMemoryOf(taken[qwenMetaStored], taken[qwenDreamStored]), nil, "", time.Now().Add(48*time.Hour))
 	if search.None != "" || !search.Kept.After.Equal(kept) {
 		t.Errorf("two days on the launch searches %+v, want after %v (%v)", search, kept, taken)
+	}
+}
+
+// qwenRunOver waits until handle's run, its harness's passes included, is over.
+func qwenRunOver(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handle sandbox.RunHandle) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { //fixedwait:liveness
+		state, err := runner.Poll(t.Context(), box, handle)
+		if err != nil {
+			t.Fatalf("Poll: %v", err)
+		}
+		if state.Over() {
+			return
+		}
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
+			t.Fatal("the run never finished")
+		}
+	}
+}
+
+// A DREAM CUT SHORT LEAVES NONE OF THE EARLIER SESSIONS BEHIND: asked to end
+// while its dream works, as a waiting message has it, the run removes each it
+// was handed as a dream that ended would, and keeps its own.
+//
+// Mutation: remove what was placed only where the harness ended by itself.
+func TestAQwenDreamCutShortLeavesNoEarlierSession(t *testing.T) {
+	t.Parallel()
+	runner, box, chats := qwenDreamBox(t, `
+printf '{"type":"crewlet_qwen_session","session_id":"%s"}\n' "$s"
+echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
+trap 'exit 0' TERM
+f=$(sed -n 's/.*"finishing":"\([^"]*\)".*/\1/p' "$3")
+echo '{"v":1,"code":0,"passes":["memory"],"bound_s":300}' > "$f.next" && mv "$f.next" "$f"
+n=0; while [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done
+echo dreamt > "$HOME/dreamt"; exit 3
+`)
+	kept := time.Date(2026, 12, 20, 7, 30, 0, 0, time.UTC)
+	handle, err := runner.Start(t.Context(), box, qwenDreamRequest(qwenMemoryOf("", ""),
+		qwenSearchedOf(qwenEarlierA, kept, qwenChatOf(t, qwenEarlierA, "a\n")),
+		qwenSearchedOf(qwenEarlierB, kept, qwenChatOf(t, qwenEarlierB, "b\n"))))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForFile(t, executor.PathsFor(box).Finishing(), "the answer")
+	if got := chatsIn(t, chats); len(got) != 3 {
+		t.Fatalf("with its dream at work the run's chats are %v, want its own and the two it was handed", got)
+	}
+	handle.Finishing = true
+	answer, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil || !answer.Success {
+		t.Fatalf("the answer's read is %+v (%v), want a run that answered", answer, err)
+	}
+	if _, err := runner.AskEnd(t.Context(), box, handle); err != nil {
+		t.Fatalf("AskEnd: %v", err)
+	}
+	qwenRunOver(t, runner, box, handle)
+	if _, err := os.Stat(filepath.Join(box.Home(), "dreamt")); err == nil {
+		t.Fatal("the dream ended by itself: the case cut nothing")
+	}
+	if got := chatsIn(t, chats); !slices.Equal(got, []string{answer.SessionID + ".jsonl"}) {
+		t.Errorf("the cut run leaves the chats %v, want its own", got)
 	}
 }
 
@@ -507,41 +558,66 @@ func TestAQwenRunNamesEachEarlierSessionItsHelperCouldNotFile(t *testing.T) {
 	}
 }
 
-// WHAT A KILLED RUN PLACED GOES BEFORE THE NEXT RUN BEGINS; a record line that
-// names anything but a chat of the store removes nothing.
+// WHAT A KILLED RUN PLACED GOES BEFORE THE NEXT RUN BEGINS, and the debug log it
+// left, each by its own record; a record line that names anything but a chat of the
+// store removes nothing. In a `~/.qwen` linked out of the box another's chats and
+// logs stay.
 //
-// Mutations, each red: drop the removal from the clear; keep the record; take a
-// line's path unchecked.
+// Mutations, each red: drop either removal from the clear; keep the record; take a
+// line's path unchecked; clear a linked directory whole.
 func TestAChatAKilledQwenRunPlacedGoesBeforeTheNextRun(t *testing.T) {
 	t.Parallel()
-	runner, box, chats := qwenDreamBox(t, "")
-	placed, err := filepath.Rel(box.Home(), chats)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := executor.PathsFor(box)
-	record, err := filepath.Rel(box.Home(), p.QwenPlaced())
-	if err != nil {
-		t.Fatal(err)
-	}
-	plant(t, box, map[string]string{
-		placed + "/" + qwenEarlierA + ".jsonl":         "{}\n",
-		placed + "/" + qwenEarlierB + ".jsonl.placing": "{",
-		placed + "/" + qwenEarlierC + ".jsonl":         "the box's own\n",
-		"outside.jsonl":                                "a person's\n",
-		record: "d1 " + placed + "/" + qwenEarlierA + ".jsonl\nd2 " + placed + "/" + qwenEarlierB + ".jsonl\n" +
-			"d3 outside.jsonl\nd4 " + placed + "/../../../../outside.jsonl\nd5 .qwen/projects/../../outside.jsonl\nd6\n\n" +
-			"d7 " + filepath.Dir(placed) + "/" + qwenEarlierC + ".jsonl\n",
-	})
-	runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin"})
-	if got := chatsIn(t, filepath.Join(box.Home(), "seen")); !slices.Equal(got, []string{qwenEarlierC + ".jsonl"}) {
-		t.Errorf("the next run began beside %v, want the box's own chat alone", got)
-	}
-	if boxFile(t, box, box.Home()+"/outside.jsonl") != "a person's\n" {
-		t.Error("the record's lines removed a file outside the store")
-	}
-	if _, err := os.Lstat(p.QwenPlaced()); !os.IsNotExist(err) {
-		t.Errorf("the record is left (%v)", err)
+	for name, linked := range map[string]bool{"in the box": false, "linked out": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, chats := qwenDreamBox(t, "")
+			p := executor.PathsFor(box)
+			if linked {
+				if err := os.Symlink(t.TempDir(), p.QwenDir()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var within [3]string
+			for i, at := range []string{chats, p.QwenPlaced(), p.QwenDebugged()} {
+				rel, err := filepath.Rel(box.Home(), at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				within[i] = rel
+			}
+			placed, record, debugged := within[0], within[1], within[2]
+			plant(t, box, map[string]string{
+				placed + "/" + qwenEarlierA + ".jsonl":         "{}\n",
+				placed + "/" + qwenEarlierB + ".jsonl.placing": "{",
+				placed + "/" + qwenEarlierC + ".jsonl":         "another's\n",
+				".qwen/debug/" + qwenEarlierA + ".txt":         "the killed run's\n",
+				".qwen/debug/" + qwenEarlierC + ".txt":         "another's\n",
+				"outside.jsonl":                                "a person's\n",
+				debugged:                                       qwenEarlierA + "\n",
+				record: "d1 " + placed + "/" + qwenEarlierA + ".jsonl\nd2 " + placed + "/" + qwenEarlierB + ".jsonl\n" +
+					"d3 outside.jsonl\nd4 " + placed + "/../../../../outside.jsonl\nd5 .qwen/projects/../../outside.jsonl\nd6\n\n" +
+					"d7 " + filepath.Dir(placed) + "/" + qwenEarlierC + ".jsonl\n",
+			})
+			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin"})
+			if got := chatsIn(t, filepath.Join(box.Home(), "seen")); !slices.Equal(got, []string{qwenEarlierC + ".jsonl"}) {
+				t.Errorf("the next run began beside %v, want the chat no run placed alone", got)
+			}
+			if boxFile(t, box, box.Home()+"/outside.jsonl") != "a person's\n" {
+				t.Error("the record's lines removed a file outside the store")
+			}
+			logs := chatsIn(t, p.QwenDebugDir())
+			if slices.Contains(logs, qwenEarlierA+".txt") {
+				t.Errorf("the killed run's debug log is left: %v", logs)
+			}
+			if linked && !slices.Contains(logs, qwenEarlierC+".txt") {
+				t.Errorf("the linked directory's logs are %v, want another's among them", logs)
+			}
+			for _, at := range []string{p.QwenPlaced(), p.QwenDebugged()} {
+				if _, err := os.Lstat(at); !os.IsNotExist(err) {
+					t.Errorf("the record %s is left (%v)", at, err)
+				}
+			}
+		})
 	}
 }
 
@@ -580,6 +656,58 @@ func TestAPlacedChatThatStaysRefusesNoRun(t *testing.T) {
 	}
 	if got := boxFile(t, box, p.QwenPlaced()); got != line {
 		t.Errorf("the record of the chat that stays is %q, want %q", got, line)
+	}
+}
+
+// A PLACED CHAT IS FORGOTTEN ONLY ONCE IT IS GONE: while a clear cannot remove it in
+// a `~/.qwen` linked out of the box ([outOfReach]), the record stands, and the first
+// clear that can removes the chat and then the record. In the home, a store that is
+// gone took its chats along.
+//
+// Mutations, each red: pass over a line whose directory is not there; drop the record
+// with a chat left; keep it for a store gone from the home.
+func TestAPlacedChatIsForgottenOnlyOnceItIsGone(t *testing.T) {
+	t.Parallel()
+	const chat = "projects/a-key/chats/" + qwenEarlierA + ".jsonl"
+	for _, how := range []string{"nowhere", "unmounted", "closed", "in the home"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			runner, box, _ := qwenDreamBox(t, "")
+			p, theirs := executor.PathsFor(box), filepath.Join(t.TempDir(), "qwen")
+			record, err := filepath.Rel(box.Home(), p.QwenPlaced())
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := "d1 .qwen/" + chat + "\n"
+			files := map[string]string{record: line}
+			if how != "in the home" {
+				if err := errors.Join(os.Mkdir(theirs, 0o700), os.Symlink(theirs, p.QwenDir())); err != nil {
+					t.Fatal(err)
+				}
+				files[".qwen/"+chat] = "{}\n"
+			}
+			plant(t, box, files)
+			cleared := func() {
+				t.Helper()
+				if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if how != "in the home" {
+				back := outOfReach(t, how, theirs, filepath.Dir(chat))
+				cleared()
+				if got := boxFile(t, box, p.QwenPlaced()); got != line {
+					t.Errorf("with the chat out of reach the clear left the record %q, want %q", got, line)
+				}
+				back()
+			}
+			cleared()
+			for _, at := range []string{filepath.Join(theirs, chat), p.QwenPlaced()} {
+				if _, err := os.Lstat(at); !os.IsNotExist(err) {
+					t.Errorf("%s is left (%v)", at, err)
+				}
+			}
+		})
 	}
 }
 

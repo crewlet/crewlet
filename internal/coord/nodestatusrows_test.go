@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -85,13 +86,28 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	for i := range widestHarnessKeys {
 		reads.Keys = append(reads.Keys, fmt.Sprintf("%0*d", secrets.MaxStreamKeyIDBytes, i))
 	}
+	widest := -1.2345678901234567e-300
+	reading := &machine.Reading{At: widestInstant, CPU: &machine.CPU{Cores: widest, Limited: true, Used: &widest,
+		IOWait: &widest, Steal: &widest, LoadAverage: &[3]float64{widest, widest, widest}},
+		Memory: &machine.Memory{Total: math.MinInt64, Used: math.MinInt64, Available: math.MinInt64,
+			SwapTotal: new(int64(math.MinInt64)), SwapUsed: new(int64(math.MinInt64))},
+		Network:  &machine.Network{In: math.MinInt64, Out: math.MinInt64},
+		Pressure: &machine.Pressure{CPU: &widest, Memory: &widest, IO: &widest},
+		System:   machine.System{OS: long, Kernel: long, Arch: "loong64", BootedAt: widestInstant}}
+	for range 4 * coord.MaxMachineVolumes {
+		reading.Volumes = append(reading.Volumes, machine.Volume{Mount: long, Holds: machine.Holdings,
+			Total: math.MinInt64, Used: math.MinInt64, Free: math.MinInt64, Read: new(int64(math.MinInt64)),
+			Written: new(int64(math.MinInt64))})
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
 			Bucket: long, Region: long, Endpoint: long},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
-		Growth:         growth, HarnessReads: reads,
+		Growth:         growth,
+		Machine:        reading,
+		HarnessReads:   reads,
 	}
 }
 
@@ -101,10 +117,11 @@ const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyI
 // EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it:
 // a node's own row with every runner cell, infra text and server at what its
 // writer keeps, an MCP row with every count, text and note at its most, a
-// model row likewise, and a growth row of two full lists, every text stored
-// at exactly its bound. Each row's texts are held to their bounds AS STORED,
-// so the whole row is held to the sum, under coord.MaxNodeStatusRowBytes; an
-// MCP row past it only by its unlisted keys, which are cut by count.
+// model row likewise, a growth row of two full lists, and a machine row of
+// every volume holding every thing, every text stored at exactly its bound.
+// Each row's texts are held to their bounds AS STORED, so the whole row is held
+// to the sum, under coord.MaxNodeStatusRowBytes; an MCP row past it only by its
+// unlisted keys, which are cut by count.
 //
 // Mutation: raise MaxGrowthSignals to 35, and the growth row is refused
 // (16,652 bytes).
@@ -137,6 +154,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a growth product":    {len(read.Growth.ClockSkews[0].Product), coord.MaxGrowthSignalBytes},
 		"an infra address":    {len(read.Infra.Address), coord.MaxInfraText},
 		"a runner cell's fix": {len(read.Runners.Container.Fix), coord.MaxModelSaidBytes},
+		"a volume's mount":    {len(read.Machine.Volumes[0].Mount), coord.MaxMachineNameBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -424,6 +442,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 	for _, k := range []coord.NodeStatusRowKey{
 		{Class: coord.NodeStatusOwn, Node: "n1"},
 		{Class: coord.NodeStatusGrowth, Node: "pod.example.com"},
+		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},
 	} {

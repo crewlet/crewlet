@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,4 +101,53 @@ func placedThroughALink(t *testing.T, box Sandbox) (person, record string) {
 	}
 	writeFile(t, at, record)
 	return person, record
+}
+
+// A PLACED FILE BEHIND A LINK THAT CANNOT BE FOLLOWED IS NOT COUNTED AS GONE: the
+// box goes, its record with it, so the log names what may stand there still. One
+// whose directory is there and holds it no more, or whose directory is gone from the
+// home itself, is gone.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: take every file not there for gone, or for one that may stand.
+func TestAPlacedFileOutOfReachIsNamedAsItsBoxGoes(t *testing.T) {
+	for name, c := range map[string]struct {
+		link  string // what the home's store links to, below a directory outside, "" for no link
+		named bool
+	}{
+		"a link leading nowhere": {"away", true},
+		"an empty mount point":   {"empty", true},
+		"its directory, empty":   {"there", false},
+		"gone from the home":     {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			local := newDirect(t)
+			box := mustCreate(t, local, Spec{})
+			home := layoutOf(t, box).home()
+			outside := t.TempDir()
+			for _, dir := range []string{"empty", "there/chats"} {
+				if err := os.MkdirAll(filepath.Join(outside, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.link != "" {
+				if err := os.Symlink(filepath.Join(outside, c.link), filepath.Join(home, "store")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := filepath.Join(home, filepath.FromSlash(PlacedRecord))
+			if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, at, strings.Repeat("0", 64)+" store/chats/placed\n")
+			if err := box.Close(t.Context()); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if got := strings.Contains(logs.String(), "local_sandbox_placed_left"); got != c.named {
+				t.Errorf("the log names the file: %v, want %v:\n%s", got, c.named, logs.String())
+			}
+		})
+	}
 }

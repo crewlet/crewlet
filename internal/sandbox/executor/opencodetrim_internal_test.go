@@ -604,10 +604,10 @@ func TestEveryOpenCodePackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewOpenCode().PackSave(t.Context(), box, "node:1", session); err != nil {
 		t.Fatal(err)
 	}
-	execs := box.Execs()
+	saved := packedBy(t, box)
 	for _, want := range []string{trimRelVar + "=" + shellword.Quote(openCodeRelease()) + "\n",
 		trimStartVar + "=" + cursor + "\n"} {
-		if len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, strings.ReplaceAll(want, "'", `'\''`)) {
+		if !strings.Contains(saved, want) {
 			t.Errorf("a save names no %q off its record to trim by", want)
 		}
 	}

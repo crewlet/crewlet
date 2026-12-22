@@ -140,6 +140,20 @@ describe("why a backup was not taken", () => {
     expect(refusal.message).not.toMatch(/api_backup_failed/);
   });
 
+  // A DISK WITH NO ROOM keeps nothing of the backup, so the reader is told how
+  // much it needs, in the engine's hint, and not to look at what was left there.
+  // Mutation: let it fall to the copy-failed sentence, or to the fleet's.
+  test("a backup with no room is said in the engine's hint", () => {
+    const hint = "the backup needs 5 GiB free on the disk it goes to, which has 3 GiB";
+    expect(backupRefusal(engine(507, { error: "backup_no_room", hint }))).toEqual({
+      field: false,
+      message: "The backup needs 5 GiB free on the disk it goes to, which has 3 GiB.",
+    });
+    expect(backupRefusal(engine(507, { error: "backup_no_room" })).message).toBe(
+      "A disk has no room for this backup. Nothing of it was kept.",
+    );
+  });
+
   // AN OBJECT STORE THAT DID NOT ANSWER is the fleet's state, and the engine's
   // hint says what to check — a clause, said as a sentence of its own before
   // the one that follows it rather than run into it.

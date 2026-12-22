@@ -13,6 +13,8 @@
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
   - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
+  - `internal/sandbox/executor.TestAQwenSeatTurnsItsOwnMemoryOnAndOff`
+  - `internal/sandbox/executor.TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository`
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
@@ -165,8 +167,12 @@ order, naming `env_overlay` after `user_config`). No overlay reaches a run:
 it strips `GROK_CONFIG` and `GROK_CONFIG_PATH`. Nor could one set memory
 either way: its allowlist holds no memory key.
 A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
-own settings outrank. Each runner says whether its memory makes model calls of
-its own: none, off, counted or uncounted.
+own settings outrank. A memory feature its harness ships off by default (Qwen
+Code's structured recall, team memory and local memory) is neither turned on
+nor held off: a person's setting for it stands, and what it keeps in the
+workspace is carried, unless the workspace is itself a repository's checkout,
+whose files are the repository's (`in_checkout`). Each runner says whether its
+memory makes model calls of its own: none, off, counted or uncounted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can

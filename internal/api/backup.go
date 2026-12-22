@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -118,7 +119,11 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 			// path is this host's: a fixed hint, the reason in the log.
 			refusal = unnamedDestination
 		}
+		var short *backup.NoRoomError
 		switch {
+		case errors.As(err, &short):
+			httpjson.FailWithFields(w, http.StatusInsufficientStorage, httpjson.CodeBackupNoRoom,
+				noRoomDetail(short, named))
 		case refusal.retryAfter > 0:
 			// A STATE THAT CLEARS, with the wait it clears in: a 503
 			// carrying its Retry-After, through the one writer that sets
@@ -225,6 +230,38 @@ func backupRefusal(err error) refusal {
 				" in this node's log"}
 	}
 	return refusal{status: http.StatusInternalServerError, code: httpjson.CodeBackupFailed}
+}
+
+// noRoomDetail is how a backup with no room is answered: which disk is short
+// and by how much, in words and in bytes. NEVER A PATH, which is the log's:
+// named says whether the caller chose the directory, and so whether another one
+// is theirs to choose or the deployment's.
+func noRoomDetail(short *backup.NoRoomError, named bool) httpjson.Detail {
+	needs, free := short.Sizes()
+	elsewhere := "name a directory on another disk"
+	if !named {
+		elsewhere = "point operate.backup_dir at another disk"
+	}
+	detail := httpjson.Detail{"free_bytes": short.Free}
+	if short.Needs == 0 {
+		full := "the disk the backup goes to"
+		if short.Temporary {
+			full += ", or the one this node's temporary files go to,"
+		}
+		detail["hint"] = fmt.Sprintf("%s ran out of room part-way, and what was written is removed; "+
+			"the backup's disk had %s free when it began; make room there, or %s", full, free, elsewhere)
+		return detail
+	}
+	detail["needed_bytes"] = short.Needs
+	if short.Database != "" {
+		detail["hint"] = fmt.Sprintf("the disk this node keeps its databases on has %s free, and "+
+			"copying them holds back about %s of log there while it runs; make room on it, or "+
+			"take the backup while the node writes less", free, needs)
+		return detail
+	}
+	detail["hint"] = fmt.Sprintf("the backup needs %s free on the disk it goes to, which has %s; "+
+		"make room there, or %s", needs, free, elsewhere)
+	return detail
 }
 
 // auditBackup publishes the backup's runtime audit record: who asked, through

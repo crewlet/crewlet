@@ -30,7 +30,8 @@ const placingSuffix = ".placing"
 // (one still being written, by its name): the list is the run's to rewrite, and
 // a listed path may lead into a person's own files. NEVER A CONTAINER'S OR A
 // POD'S: its links are the box's own to resolve, not this host's, and nothing it
-// places leaves it. A teardown's, so what stays is logged.
+// places leaves it. A teardown's, so what stays is logged, and what it cannot
+// see behind a link, which may be back once the box is gone.
 func sweepPlaced(l boxLayout) {
 	record, err := readHomeFile(l, filepath.FromSlash(PlacedRecord), PlacedRecord, placedRecordMax)
 	if err != nil {
@@ -44,6 +45,9 @@ func sweepPlaced(l boxLayout) {
 		}
 		at := filepath.Join(l.home(), filepath.FromSlash(rel))
 		err := removePlaced(at, sum)
+		if _, statErr := os.Stat(filepath.Dir(at)); err == nil && statErr != nil && throughLink(l.home(), filepath.Dir(filepath.FromSlash(rel))) {
+			err = fmt.Errorf("its directory cannot be reached, so it may stand there still: %w", statErr)
+		}
 		if info, statErr := os.Lstat(at + placingSuffix); err == nil && statErr == nil && info.Mode().IsRegular() {
 			err = os.Remove(at + placingSuffix)
 		}
@@ -51,6 +55,17 @@ func sweepPlaced(l boxLayout) {
 			localLog.Warn("local_sandbox_placed_left", "sandbox_id", l.id, "path", at, "error", err.Error())
 		}
 	}
+}
+
+// throughLink reports whether the directory rel, below home, is reached through a
+// link.
+func throughLink(home, rel string) bool {
+	for ; rel != "."; rel = filepath.Dir(rel) {
+		if info, err := os.Lstat(filepath.Join(home, rel)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // removePlaced removes the regular file at whose SHA-256 is sum, and leaves

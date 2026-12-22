@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -35,7 +36,7 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models and Growth are nil where not read.
+// ([NodeStatusRead]): MCP, Models, Growth and Machine are nil where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -94,6 +95,44 @@ type NodeStatusRecord struct {
 	// nothing, or one that does not say. ON THE RECORD because only the node
 	// whose process met the vendor knows, and its clock is its own.
 	Growth *GrowthSignals
+
+	// Machine is what this node's machine is doing, as its meter last read it
+	// (internal/machine): its processors, memory, volumes and network. Nil is a
+	// node that has not read it yet, or one that does not say. ON THE RECORD
+	// because a node's kernel answers that node alone.
+	Machine *machine.Reading
+}
+
+// Bounds on a machine's row. MaxMachineVolumes is past what a node writes to,
+// one volume for each of [machine.Holdings] at most, and MaxMachineNameBytes
+// holds a mount's path or a system's name: a longer one is cut, never the row
+// refused. At their widest they store 10,212 bytes.
+const (
+	MaxMachineVolumes   = 16
+	MaxMachineNameBytes = 256
+)
+
+// fitMachine is m within its row's bounds.
+func fitMachine(m machine.Reading) machine.Reading {
+	m.Volumes = slices.Clone(m.Volumes[:min(len(m.Volumes), MaxMachineVolumes)])
+	for i := range m.Volumes {
+		m.Volumes[i].Mount = fitBytes(m.Volumes[i].Mount, MaxMachineNameBytes)
+	}
+	m.System.OS = fitWithin(m.System.OS, MaxMachineNameBytes)
+	m.System.Kernel = fitWithin(m.System.Kernel, MaxMachineNameBytes)
+	return m
+}
+
+// machineFromRow reads a node's machine row, nil where it holds no reading this
+// build can read.
+func machineFromRow(raw []byte) *machine.Reading {
+	var row struct {
+		Machine *machine.Reading `json:"machine"`
+	}
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return nil
+	}
+	return row.Machine
 }
 
 // GrowthSignals is a node's growth signals as its record carries them, each
