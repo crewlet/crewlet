@@ -345,42 +345,48 @@ var harnessPendingCases = []fleetCase{{
 		h.filed(p)
 	},
 }, {
-	// A SEAT'S MEMORY IS DELETED WITH WHAT WAITS OF IT: every record under its
-	// keys, or one harness's where one is named, and never another seat's, one
-	// whose handle begins with its own included. No marker is left.
+	// AN UNREAD RECORD IS REMOVED BY THE LISTING'S OWN WORD: its key, at the
+	// version it was listed at, so one written since stays, and no other key.
+	// One no listing could have named is refused: a wildcard would take every
+	// record with it. No marker is left.
 	//
-	// Mutation: match the keys by the handle's own prefix, or take no notice of
-	// the harness, and this is red.
-	name: "a seat's waiting captures are removed by its keys alone",
+	// Mutations: purge whatever version the key holds; leave a wildcard, or a
+	// key of another class, to the broker.
+	name: "a record is removed by the key and version it was listed at",
 	fn: func(h *fleetHarness) {
-		for _, p := range []coord.HarnessPending{
-			pendingCapture("ada", "codex", 1), pendingCapture("ada", "codex", 2), pendingCapture("ada", "claude", 3),
-			pendingCapture("ada2", "codex", 4),
-		} {
-			h.filed(p)
+		p, other := pendingCapture("ada", "codex", 1), pendingCapture("ada", "codex", 2)
+		h.filed(p)
+		h.filed(other)
+		listed := coord.UnreadHarnessPending{Key: coord.HarnessPendingKey(p.ID), Version: h.waiting(p.ID).Version}
+		p.Version = listed.Version
+		if _, updated, err := h.f.UpdateHarnessPending(h.ctx, p); err != nil || !updated {
+			h.t.Fatalf("write the record again = (%t, %v), want written", updated, err)
 		}
-		for _, step := range []struct {
-			handle, harness string
-			gone            int
-			left            string
-		}{
-			{"ada", "codex", 2, "ada/claude/op-3 ada2/codex/op-4"},
-			{"ada", "codex", 0, "ada/claude/op-3 ada2/codex/op-4"},
-			{"ada", "", 1, "ada2/codex/op-4"},
-			{"ada2", "", 1, ""},
-		} {
-			gone, err := h.f.PurgeSeatHarnessPending(h.ctx, step.handle, step.harness)
-			heads, listed := h.f.HarnessPendingHeads(h.ctx)
-			if got := pendingOps(heads); err != nil || listed != nil || gone != step.gone || got != step.left {
-				h.t.Fatalf("deleting %s's %q removed %d and left %q (%v, %v), want %d and %q", step.handle,
-					step.harness, gone, got, err, listed, step.gone, step.left)
+		if removed, err := h.f.PurgeUnreadHarnessPending(h.ctx, listed); err != nil || removed {
+			h.t.Errorf("removing it at the version before = (%t, %v), want the newer one kept", removed, err)
+		}
+		listed.Version = h.waiting(p.ID).Version
+		for _, key := range []string{"", coord.HarnessPendingClass, coord.HarnessPendingClass + ".>",
+			coord.HarnessPendingClass + ".ada.*", "runs.ada"} {
+			removed, err := h.f.PurgeUnreadHarnessPending(h.ctx, coord.UnreadHarnessPending{Key: key,
+				Version: listed.Version + 100})
+			if err == nil || removed {
+				h.t.Errorf("removing %q = (%t, %v), want it refused", key, removed, err)
 			}
 		}
-		if left := h.pendingBytes(); left != 0 {
-			h.t.Errorf("with every capture gone the bucket stores %d bytes, want none: a marker is left", left)
+		for _, want := range []bool{true, false} {
+			if removed, err := h.f.PurgeUnreadHarnessPending(h.ctx, listed); err != nil || removed != want {
+				h.t.Errorf("removing it as listed = (%t, %v), want %t", removed, err, want)
+			}
 		}
-		if gone, err := h.f.PurgeSeatHarnessPending(h.ctx, "", "codex"); err == nil {
-			h.t.Errorf("no seat's captures removed %d, want a refusal: an empty handle is a caller's mistake", gone)
+		if got := h.waiting(other.ID); !samePending(got, other) {
+			h.t.Error("the other capture does not read as it was filed")
+		}
+		if removed, err := h.f.PurgeHarnessPending(h.ctx, other.ID, h.waiting(other.ID).Version); err != nil || !removed {
+			h.t.Fatalf("remove the other = (%t, %v), want it gone", removed, err)
+		}
+		if left := h.pendingBytes(); left != 0 {
+			h.t.Errorf("with both gone the bucket stores %d bytes, want none: a marker is left", left)
 		}
 	},
 }, {

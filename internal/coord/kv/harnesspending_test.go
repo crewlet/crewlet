@@ -20,10 +20,10 @@ import (
 // fails a listing of heads alone, and the error says where it is. The listing
 // a drain works from names it instead, at the version a purge takes it at,
 // beside every head that read, so one record never holds up another seat's.
-// Deleting the seat's memory takes it, whatever its key names.
+// It is removed as it was listed, whatever its key names.
 //
 // Mutation: skip a record whose head does not read, end the drain's listing at
-// it, or delete only what reads, and this is red.
+// it, or remove only a key that names a capture, and this is red.
 func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -77,8 +77,8 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 			if heads, err := f.SeatHarnessPendingHeads(t.Context(), "ada"); err == nil {
 				t.Errorf("the seat's listing answered %+v, want an error", heads)
 			}
-			if gone, err := f.PurgeSeatHarnessPending(t.Context(), "ada", ""); err != nil || gone != 1 {
-				t.Errorf("deleting the seat's memory = (%d, %v), want the unread record gone", gone, err)
+			if removed, err := f.PurgeUnreadHarnessPending(t.Context(), unread); err != nil || !removed {
+				t.Errorf("removing the unread record as listed = (%t, %v), want it gone", removed, err)
 			}
 			if heads, err := f.HarnessPendingHeads(t.Context()); err != nil || len(heads) != 1 {
 				t.Errorf("after it %d heads list (%v), want the other seat's alone", len(heads), err)
@@ -159,10 +159,11 @@ func TestASilentStoreNeverReadsAsNothingWaiting(t *testing.T) {
 	_, objects := coord.HarnessPendingObjects(t.Context(), f)
 	_, _, read := f.HarnessPending(t.Context(), p.ID)
 	_, purged := f.PurgeHarnessPending(t.Context(), p.ID, 1)
-	_, deleted := f.PurgeSeatHarnessPending(t.Context(), p.ID.Handle, "")
+	_, dropped := f.PurgeUnreadHarnessPending(t.Context(),
+		coord.UnreadHarnessPending{Key: coord.HarnessPendingKey(p.ID), Version: 1})
 	_, sized := f.HarnessPendingBytes(t.Context())
 	for what, err := range map[string]error{"a listing": listed, "the drain's listing": drained,
-		"the collector's read": objects, "a read": read, "a purge": purged, "a seat's deletion": deleted, "the size": sized} {
+		"the collector's read": objects, "a read": read, "a purge": purged, "an unread record's": dropped, "the size": sized} {
 		if !errors.Is(err, coord.ErrUnavailable) {
 			t.Errorf("%s with no store = %v, want coord.ErrUnavailable", what, err)
 		}
@@ -196,15 +197,16 @@ func TestTheHarnessQueueIsKeptOnlyWhereTheBrokerHasRoom(t *testing.T) {
 		_, found, read := early.HarnessPending(ctx, p.ID)
 		size, sized := early.HarnessPendingBytes(ctx)
 		purged, purging := early.PurgeHarnessPending(ctx, p.ID, 1)
-		gone, deleting := early.PurgeSeatHarnessPending(ctx, p.ID.Handle, "")
+		dropped, dropping := early.PurgeUnreadHarnessPending(ctx,
+			coord.UnreadHarnessPending{Key: coord.HarnessPendingKey(p.ID), Version: 1})
 		at := p
 		at.Version = 1
 		_, updated, updating := early.UpdateHarnessPending(ctx, at)
 		_, swept := early.SweepMarkers(ctx, time.Now())
-		if err := errors.Join(listed, read, sized, purging, deleting, updating, swept); err != nil ||
-			len(listing.Heads) != 0 || found || size != 0 || purged || gone != 0 || updated {
-			t.Fatalf("%s: (%d heads, found %t, %d bytes, purged %t, %d gone, updated %t, %v), want an empty queue's",
-				why, len(listing.Heads), found, size, purged, gone, updated, err)
+		if err := errors.Join(listed, read, sized, purging, dropping, updating, swept); err != nil ||
+			len(listing.Heads) != 0 || found || size != 0 || purged || dropped || updated {
+			t.Fatalf("%s: (%d heads, found %t, %d bytes, purged %t, dropped %t, updated %t, %v), want an empty queue's",
+				why, len(listing.Heads), found, size, purged, dropped, updated, err)
 		}
 		created, err := early.CreateHarnessPending(ctx, p)
 		if created || !errors.Is(err, coord.ErrNoHarnessPendingRoom) || errors.Is(err, coord.ErrUnavailable) {

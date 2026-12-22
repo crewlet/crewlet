@@ -308,6 +308,19 @@ func (f *FleetStore) PurgeHarnessPending(ctx context.Context, id coord.HarnessPe
 	if err := id.Validate(); err != nil {
 		return false, err
 	}
+	return f.purgePending(ctx, coord.HarnessPendingKey(id), version)
+}
+
+// PurgeUnreadHarnessPending removes the record listed as u, by its key alone.
+func (f *FleetStore) PurgeUnreadHarnessPending(ctx context.Context, u coord.UnreadHarnessPending) (bool, error) {
+	if err := u.Validate(); err != nil {
+		return false, err
+	}
+	return f.purgePending(ctx, u.Key, u.Version)
+}
+
+// purgePending removes the record under key at or below version.
+func (f *FleetStore) purgePending(ctx context.Context, key string, version uint64) (bool, error) {
 	if version == 0 {
 		return false, nil
 	}
@@ -322,53 +335,11 @@ func (f *FleetStore) PurgeHarnessPending(ctx context.Context, id coord.HarnessPe
 	if err != nil {
 		return false, err
 	}
-	removed, err := purge.through(ctx, coord.HarnessPendingKey(id), version)
+	removed, err := purge.through(ctx, key, version)
 	if err != nil {
 		return false, unavailable("remove harness memory that waited", err)
 	}
 	return removed > 0, nil
-}
-
-// PurgeSeatHarnessPending removes what waits under handle's keys, whatever it
-// holds ([coord.HarnessPendings]). A record that does not go holds up no other.
-func (f *FleetStore) PurgeSeatHarnessPending(ctx context.Context, handle, harness string) (int, error) {
-	of, err := coord.HarnessPendingOf(handle, harness)
-	if err != nil {
-		return 0, err
-	}
-	bucket, err := openPending(ctx, f.harnessPending)
-	switch {
-	case errors.Is(err, coord.ErrNoHarnessPendingRoom):
-		return 0, nil
-	case err != nil:
-		return 0, err
-	}
-	purge, err := newLeaderPurge(f.js, bucket)
-	if err != nil {
-		return 0, err
-	}
-	listed := map[string]uint64{}
-	err = listHeadersUnder(ctx, f.js, bucket, coord.DocumentFilter(of...),
-		"the harness memory that waits for "+handle, func(kve jetstream.KeyValueEntry) error {
-			listed[kve.Key()] = kve.Revision()
-			return nil
-		})
-	if err != nil {
-		return 0, err
-	}
-	gone := 0
-	var failed []error
-	for key, version := range listed {
-		removed, err := purge.through(ctx, key, version)
-		if err != nil {
-			failed = append(failed, unavailable("remove the harness memory that waits under "+key, err))
-			continue
-		}
-		if removed > 0 {
-			gone++
-		}
-	}
-	return gone, errors.Join(failed...)
 }
 
 // HarnessPendingBytes is what the bucket's stream stores, as its leader counts.
