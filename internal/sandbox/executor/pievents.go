@@ -29,7 +29,7 @@ type piLine struct {
 	// Result is a tool's result on tool_execution_end and a compaction's on
 	// compaction_end, each read on its own type.
 	Result json.RawMessage `json:"result"`
-	// Entry is an entry an extension appended (entry_appended).
+	// Entry is an entry pi or an extension appended (entry_appended).
 	Entry *piEntry `json:"entry"`
 	// Aborted is agent_settled's and compaction_end's; Reason, ErrorMessage and
 	// WillRetry a compaction's or a retry's.
@@ -65,6 +65,14 @@ type piUsage struct {
 	CacheWrite int `json:"cacheWrite"`
 }
 
+// add adds o's usage to u.
+func (u *piUsage) add(o piUsage) {
+	u.Input += o.Input
+	u.Output += o.Output
+	u.CacheRead += o.CacheRead
+	u.CacheWrite += o.CacheWrite
+}
+
 // piEntry is one session entry (session format 3), as the record holds it and
 // entry_appended prints it: its tree place, its type, and each type's fields
 // read here.
@@ -84,6 +92,8 @@ type piEntry struct {
 	// TargetID is a context_edit's: the entry it takes out of what the model
 	// reads, or replaces.
 	TargetID string `json:"targetId"`
+	// Usage is a usage entry's: what a request no message carries spent.
+	Usage *piUsage `json:"usage"`
 }
 
 // inbox is the inbox id a note's details carry, "" for none.
@@ -180,8 +190,8 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // piEvents decodes a Pi run's stream ([Decoder]): its answer, the last
 // assistant message's text; how it ended, off the last assistant message, the
 // extension's entries and agent_settled; the calls for its transcript; and its
-// own spend, every assistant message's usage and every compaction's (the stream
-// carries this process's messages alone, a resumed run's included).
+// own spend, every assistant message's usage, every compaction's and every usage
+// entry's (the stream carries this process's messages alone, a resumed run's included).
 type piEvents struct {
 	// lost is whether pi sent again a request no status refused ([requestLoser]).
 	lost bool
@@ -318,10 +328,7 @@ func (d *piEvents) assistant(m piMessage) {
 	d.counted(m.StopReason)
 	if m.Usage != nil {
 		u := *m.Usage
-		d.spent.Input += u.Input
-		d.spent.Output += u.Output
-		d.spent.CacheRead += u.CacheRead
-		d.spent.CacheWrite += u.CacheWrite
+		d.spent.add(u)
 		if whole := int64(u.Input + u.CacheRead + u.CacheWrite); whole > 0 {
 			d.last = whole
 		}
@@ -341,10 +348,17 @@ func (d *piEvents) assistant(m piMessage) {
 	}
 }
 
-// entry reads one entry the run appended: the extension's own, and a note it
-// handed over.
+// entry reads one entry the run appended: the extension's own, a note it
+// handed over, and the spend of a request no message carries. That is pi's own
+// where it sends its last prompt again to keep the provider's cache warm
+// (`cache_warm`, on by default), or another extension's (`pi.appendUsage`), and
+// EVERY KIND IS SPEND: pi counts each in its session's totals and asks a reader
+// to take one it does not know for ordinary usage. It is no turn of the
+// agent's, so [piEvents.Requests] and the newest prompt leave it out.
 func (d *piEvents) entry(e piEntry) {
 	switch {
+	case e.Type == "usage" && e.Usage != nil:
+		d.spent.add(*e.Usage)
 	case e.Type == "custom" && e.CustomType == piArmedType:
 		d.armed = true
 	case e.Type == "custom" && e.CustomType == piCapType:
@@ -371,10 +385,7 @@ func (d *piEvents) compacted(ev piLine) {
 		Usage *piUsage `json:"usage"`
 	}
 	if json.Unmarshal(ev.Result, &result) == nil && result.Usage != nil {
-		d.spent.Input += result.Usage.Input
-		d.spent.Output += result.Usage.Output
-		d.spent.CacheRead += result.Usage.CacheRead
-		d.spent.CacheWrite += result.Usage.CacheWrite
+		d.spent.add(*result.Usage)
 	}
 	if ev.ErrorMessage != "" && !ev.Aborted && ev.Reason == "overflow" {
 		d.overflowFailed = ev.ErrorMessage
@@ -431,8 +442,8 @@ func piSubject(raw json.RawMessage) string {
 }
 
 // runSpend is the run's own spend ([runSpender]): every request the stream
-// shows this process making, each assistant message's usage and each
-// compaction's, stated wherever a request was read.
+// shows this process making, each assistant message's usage, each compaction's
+// and each usage entry's, stated wherever a request was read.
 func (d *piEvents) runSpend() (runSpend, bool) {
 	if !d.sawEvent {
 		return runSpend{}, false

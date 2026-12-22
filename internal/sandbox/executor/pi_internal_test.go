@@ -713,3 +713,42 @@ func TestAPiRequestsFailedAttemptsCountOnce(t *testing.T) {
 		}
 	}
 }
+
+// A REQUEST NO MESSAGE CARRIES IS CHARGED: pi sends its last prompt again to
+// keep the provider's cache warm, and an extension may make requests of its
+// own; pi writes each as a usage entry. Its tokens are the run's spend, of
+// whatever kind it is, and neither a turn of the agent's nor the prompt the
+// context meter reads.
+//
+// Mutations, each red: drop the usage case; take `cache_warm` alone; count one
+// as a request; measure the newest prompt off one.
+func TestAPiRunIsChargedTheRequestsNoMessageCarries(t *testing.T) {
+	t.Parallel()
+	usage := func(kind, tokens string) string {
+		return `{"type":"entry_appended","entry":{"type":"usage","id":"f6a7b8c9","parentId":"e5f6a7b8",` +
+			`"timestamp":"2026-12-22T09:00:00.000Z","kind":"` + kind + `","provider":"anthropic",` +
+			`"model":"claude-sonnet-5-6","usage":` + tokens + `}}`
+	}
+	lines := []string{
+		`{"type":"session","version":3,"id":"33333333-3333-4333-8333-333333333333"}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"stop",` +
+			`"usage":{"input":100,"output":20,"cacheRead":3000,"cacheWrite":400}}}`,
+		usage("cache_warm", `{"input":3,"output":1,"cacheRead":50000,"cacheWrite":7}`),
+		usage("review", `{"input":40,"output":5,"cacheRead":600,"cacheWrite":0}`),
+		`{"type":"entry_appended","entry":{"type":"usage","id":"a7b8c9d0","kind":"unstated"}}`,
+	}
+	dec := &piEvents{}
+	if err := eachLine(strings.NewReader(strings.Join(lines, "\n")), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	want := runSpend{input: 143, output: 26, cacheRead: 53600, cacheWrite: 407}
+	if got, stated := dec.runSpend(); !stated || got != want {
+		t.Errorf("the run is charged %+v (stated %v), want %+v", got, stated, want)
+	}
+	if dec.Requests() != 1 {
+		t.Errorf("%d requests counted, want the agent's one", dec.Requests())
+	}
+	if got := dec.request().measure.Tokens; got != 3500 {
+		t.Errorf("the newest prompt measures %d tokens, want the message's 3500", got)
+	}
+}
