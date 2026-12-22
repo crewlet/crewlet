@@ -850,6 +850,44 @@ func TestAHomeKeptAgainNamesNoLease(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT ENDS AN EARLIER BOX ON ITS HOME SAYS SO, naming both boxes and
+// the lease each was launched under: the box ended may be another node's, whose
+// own log says only that its pod went.
+//
+// Not parallel: it captures the process-wide logger ([sandbox.CaptureLogs]).
+//
+// Mutation: end it unsaid, and this goes red.
+func TestALaunchThatEndsAnEarlierBoxOnItsHomeSaysSo(t *testing.T) {
+	logs := sandbox.CaptureLogs(t)
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOne(t, f, homes)
+	if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+		t.Fatal(err)
+	}
+	spec := conversing("t2")
+	spec.SeatEpoch = 7
+	earlier, _, err := homes.TakeBox(t.Context(), record, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := logs.String(); strings.Contains(said, "kubernetes_home_earlier_box_ended") {
+		t.Errorf("the first launch said it ended a box: %s", said)
+	}
+	spec.SeatEpoch = 8
+	later, _, err := homes.TakeBox(t.Context(), record, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := logs.String()
+	for _, want := range []string{"kubernetes_home_earlier_box_ended", "turn_id=t2", " sandbox_id=" + later.ID(),
+		" epoch=8", "earlier_sandbox_id=" + earlier.ID(), "earlier_epoch=7"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the later launch said %q; want it to say %q", said, want)
+		}
+	}
+}
+
 // A TAKE WHOSE START FAILS LEAVES NO POD ON ITS HOME, and the home unowned
 // for the turn that took it: refused the claim's owner, or failing after the
 // pod owns it, the start removes its pod and gives the claim back to no owner

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -396,5 +397,35 @@ func TestALaunchsBoxNamesItsSeatsLease(t *testing.T) {
 	}
 	if got := rig.provider.SpecOf(rig.get("t1").SandboxID).SeatEpoch; got != rigLease.Epoch || got == 0 {
 		t.Errorf("the box was made under epoch %d, want the seat's lease's %d", got, rigLease.Epoch)
+	}
+}
+
+// A LAUNCH THAT WAITS FOR A BOX SAYS SO, naming its turn and the box, as it may
+// wait as long as the launch that has it takes; one whose box is free says
+// nothing.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: log no wait, or every one, and this goes red.
+func TestALaunchThatWaitsForABoxSaysSo(t *testing.T) {
+	logs := captureLogs(t)
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	var claims boxClaims
+	launch := launchHolds{of: &claims, turn: "t1"}
+	defer launch.end()
+	if _, ok := claims.try("held"); !ok {
+		t.Fatal("a box nobody has is held")
+	}
+	if err := launch.wait(t.Context(), "free"); err != nil {
+		t.Fatalf("holding a free box: %v", err)
+	}
+	if err := launch.wait(over, "held"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped launch's wait = %v, want its stop", err)
+	}
+	said := logs.String()
+	if strings.Count(said, "sandbox_launch_waits_for_box") != 1 || !strings.Contains(said, "sandbox_id=held") ||
+		!strings.Contains(said, "turn_id=t1") {
+		t.Errorf("the launch said %q; want its one wait, naming the turn and the box", said)
 	}
 }

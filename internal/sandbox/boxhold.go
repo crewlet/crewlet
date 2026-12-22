@@ -25,7 +25,9 @@ func (b *boxClaims) try(box string) (release func(), ok bool) {
 	return release, release != nil
 }
 
-// wait holds box once nothing else does, within ctx.
+// wait holds box once nothing else does, within ctx: a poll's refresh ends in
+// [pollBound], and an earlier launch of the turn in that launch's whole length,
+// which nothing here bounds, so only the waiting turn's own end stops the wait.
 func (b *boxClaims) wait(ctx context.Context, box string) (release func(), err error) {
 	for {
 		release, held := b.take(box)
@@ -68,6 +70,8 @@ func (c *Coordinator) HoldBox(box string) (release func(), ok bool) { return c.b
 // launchHolds are the boxes one launch holds until it returns.
 type launchHolds struct {
 	of *boxClaims
+	// turn is the launch's, for the log.
+	turn string
 	// fence is the launch's own ([LaunchRequest.Fence]), nil for none.
 	fence   func() error
 	release map[string]func()
@@ -81,9 +85,14 @@ func (h *launchHolds) wait(ctx context.Context, box string) error {
 	if h.release[box] != nil {
 		return nil
 	}
-	release, err := h.of.wait(ctx, box)
-	if err != nil {
-		return err
+	release, free := h.of.try(box)
+	if !free {
+		log.InfoContext(ctx, "sandbox_launch_waits_for_box", "turn_id", h.turn, "sandbox_id", box, "detail",
+			"the box's last poll or an earlier launch of the turn still writes in it; the launch goes on once it returns")
+		var err error
+		if release, err = h.of.wait(ctx, box); err != nil {
+			return err
+		}
 	}
 	if h.release == nil {
 		h.release = map[string]func(){}

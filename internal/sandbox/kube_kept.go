@@ -496,6 +496,10 @@ func (k *KubeBoxes) endOthersOn(ctx context.Context, home *kubeHome, claim, mine
 		others = append(others, p)
 	}
 	for _, p := range others {
+		log.InfoContext(ctx, "kubernetes_home_earlier_box_ended", "turn_id", taker.turn, "claim", claim,
+			"sandbox_id", mine, "epoch", taker.epoch, "earlier_sandbox_id", p.Name, "earlier_epoch", epochOf(p),
+			"earlier_turn_id", p.Annotations[kubeAnnotateTurn], "detail", "one box works in a kept home at a time; "+
+				"the launch waits until the earlier one's pod is gone")
 		if err := home.ask(bounded, func() error { return k.Kill(bounded, p.Name) }); err != nil {
 			return home.unmet(bounded, err)
 		}
