@@ -39,21 +39,15 @@ const linkedStart = cutOnce + `c=$HOME/` + linkedDir + `; rm -rf "$c/seen"; mkdi
 while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/entries"
 `
 
-// linkedEntry is one home entry kept as a link: entry, under the home, links
-// to a copy holding file (relative to the entry, "" where the entry is the
-// file) with own in it. lands is a part of what the run lays there, which the
-// harness finds as it starts, "" for an entry the run lays nothing in; engine
-// says the launch itself holds or writes it, before its script runs, so a link
-// it could not be written through refuses the launch; stays says a run leaves
-// what it laid for the box's later runs, as Hermes Agent's plugin, enabled once
-// a box, is left.
-//
-// in is the one of `container` and `kubernetes` whose case links it inside the
-// home, the other's out of it ([linkedEntry.inside]); `direct` links it both ways.
-// apart is own as a run leaves it in the home of a box that is no person's, ""
-// where every box leaves it as it is, as any does out of its home. unwritten says
-// the launch holds it and writes nothing in it, so one closed to writes refuses no
-// launch.
+// linkedEntry is one home entry kept as a link: entry, under the home, links to a
+// copy holding file (relative to it, "" where the entry is the file) with own in it.
+// lands is a part of what the run lays there, "" for none; engine says the launch
+// holds or writes it before its script runs, so a link closed to writes refuses the
+// launch, unless unwritten: held, and nothing written in it. stays says a run leaves
+// what it laid for the box's later runs. in is the one of `container` and `kubernetes`
+// whose case links it inside the home, the other's out of it ([linkedEntry.inside]);
+// `direct` links it both ways. apart is own as a run leaves it in the home of a box
+// that is no person's, "" where every box leaves it as it is.
 type linkedEntry struct {
 	entry, file, own, lands string
 	apart                   string

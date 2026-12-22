@@ -33,21 +33,15 @@ func recordLaunched(ctx context.Context, box sandbox.Sandbox, paths Paths, body 
 	return nil
 }
 
-// launchedStands defines a run's script's `ownhome [STEP]`, which holds the
-// home's settings file live, held at held, to what this run's launch wrote
-// ([Paths.LaunchedSettings]) before the harness reads it: a second launch over
-// the same linked file writes its own there while this script is still on its
-// way to its harness. Where the two differ the run's own is written again,
-// through the link, under the shared hold's lock where one stands
-// ([heldLock]), and the script ends naming the file where it cannot be. STEP,
-// a function of the script's own that writes further into the file, runs under
-// the same lock, the record then what it left.
-//
-// THE FILE HOLDS THE RUN'S BRIDGE TOKEN, so a copy of it made here is its
-// owner's alone, as the launch's own writes are (hostbox.FileMode).
-//
-// What a launch writes between the last look and the harness's own read of the
-// file is not seen: no harness says when it has read it.
+// launchedStands defines a run's script's `ownhome [STEP]`, which holds the home's
+// settings file live, held at held, to what this run's launch wrote
+// ([Paths.LaunchedSettings]) before the harness reads it: a second launch over one
+// linked file writes its own there meanwhile. Where they differ the run's is written
+// again, through the link, under the shared hold's lock where one stands ([heldLock]),
+// or the script ends naming the file. STEP, a function of the script's that writes
+// further into it, runs under that lock, the record then what it left. A copy made
+// here is its owner's alone, since THE FILE HOLDS THE RUN'S BRIDGE TOKEN. What a
+// launch writes after the last look is not seen: no harness says when it has read it.
 func launchedStands(live, held string, paths Paths) string {
 	q := shellword.Quote
 	return strings.NewReplacer("LIVE", q(live), "RECORD", q(paths.LaunchedSettings()), "NONE", q(paths.LaunchedSettings()+heldNone),
