@@ -1,57 +1,45 @@
 package programtest_test
 
 import (
-	"os/exec"
+	"bytes"
+	"io"
+	"os"
 	"path/filepath"
-	"strconv"
-	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/programtest"
 )
 
-// A PROGRAM RUNS THE MOMENT IT IS WRITTEN, whatever this process is forking
-// meanwhile. Eight goroutines fork beside 64 programs written and run at once:
-// the forks are the point, since only a descriptor a fork took refuses the run.
+// NO CHILD IS FORKED WHILE A PROGRAM IS OPEN FOR WRITING, so none holds a copy
+// of its descriptor when the case runs it. The name is a FIFO, which holds the
+// write open: it opens only with a reader, and takes less than is written, so
+// the program is open for writing from the case's own open until it reads.
 //
-// Mutation: write without the fork lock, and a share of the programs is
-// refused as the file being busy.
-func TestAProgramRunsTheMomentItIsWritten(t *testing.T) {
-	t.Parallel()
-	stop := make(chan struct{})
-	var forkers sync.WaitGroup
-	for range 8 {
-		forkers.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-					_ = exec.Command("/bin/sh", "-c", ":").Run() //nolint:noctx // a fork, not a subject
-				}
-			}
-		})
+// Mutation: write without the fork lock, and a fork is let in.
+func TestNoChildIsForkedWhileAProgramIsWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "program")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { close(stop); forkers.Wait() })
+	program := bytes.Repeat([]byte("#"), 1<<20)
+	written := make(chan error, 1)
+	go func() { written <- programtest.WriteFile(path, program, 0o700) }()
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
 
-	dir := t.TempDir()
-	var runs sync.WaitGroup
-	refused := make(chan error, 64)
-	for i := range 64 {
-		runs.Go(func() {
-			path := filepath.Join(dir, "program-"+strconv.Itoa(i))
-			err := programtest.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700)
-			if err == nil {
-				err = exec.Command(path).Run() //nolint:noctx // the program's one run
-			}
-			if err != nil {
-				refused <- err
-			}
-		})
+	if syscall.ForkLock.TryLock() {
+		syscall.ForkLock.Unlock()
+		t.Error("a child could be forked while the program was open for writing")
 	}
-	runs.Wait()
-	close(refused)
-	if n := len(refused); n > 0 {
-		t.Fatalf("%d of 64 programs could not be run the moment they were written: %v", n, <-refused)
+	got, err := io.ReadAll(reader)
+	if err != nil || !bytes.Equal(got, program) {
+		t.Errorf("read %d bytes of the program (%v), want the %d written", len(got), err, len(program))
+	}
+	if err := <-written; err != nil {
+		t.Errorf("writing the program: %v", err)
 	}
 }
