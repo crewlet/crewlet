@@ -377,13 +377,15 @@ func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
 }
 
 // runsStart is swe's place in a meet of lead's once swe, called and recorded
-// joined in the turn run-1, has had that turn run.
+// joined in the turn run-1, has had that turn run. qa is called too, so the meet
+// is open whichever of the others leaves it first: a hold on the company takes
+// lead out as well.
 func (r *meetRig) runsStart(t *testing.T) meet.Participant {
 	t.Helper()
 	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
 		Conversation: "chatlet:c1"}
-	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled}},
-		time.Now())
+	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled},
+		{Seat: "qa", State: meet.StateCalled}}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
