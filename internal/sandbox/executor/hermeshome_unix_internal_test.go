@@ -532,7 +532,8 @@ func TestARunsOwnHermesHomeSharesTheProgramsInstalledInTheLinkedHome(t *testing.
 				t.Errorf("with the programs gone the run links %v, want none", got)
 			}
 			for _, name := range []string{"honcho.json", "mem0.json", "supermemory.json", "hindsight/config.json", "byterover/one",
-				"models/one.gguf", "runtimes/llamacpp/server.json", "npmrc", "lsp/bin/gopls"} {
+				"models/one.gguf", "runtimes/llamacpp/server.json", "npmrc", "lsp/bin/gopls", "auth/google_oauth.json",
+				"home/.gitconfig", "scripts/job.py", "relay-plugins.toml", "context_length_cache.yaml", "context_length_cache.yaml.lock"} {
 				putAt(t, filepath.Join(person, name), "theirs")
 				home, _ := settled(t, sh.argv, paths)
 				if got := readAt(filepath.Join(home, name)); got != "theirs" {

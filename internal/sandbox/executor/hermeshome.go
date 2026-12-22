@@ -35,10 +35,13 @@ var (
 	// start, which has no profiles, would pick another for everybody (read in its
 	// code). The Google skill puts a new file in its link's place (read in its
 	// code), so a sign-in made in a box whose linked home has none stays there.
-	// The rest is what a memory provider, a managed local model, npm and the
-	// language servers keep at the top of a Hermes home.
+	// `home` is the HOME of the commands Hermes runs in a container. The rest is
+	// what a memory provider, a managed local model, npm, the language servers, a
+	// Google sign-in (`auth`), a scheduled job's script and Hermes's relay keep at
+	// the top of a Hermes home, and the windows it learned of models.
 	hermesFoundLinks = []string{"installs", "tools", "google_token.json", "google_client_secret.json", "honcho.json",
-		"mem0.json", "supermemory.json", "hindsight", "byterover", "models", "runtimes", "npmrc", "lsp"}
+		"mem0.json", "supermemory.json", "hindsight", "byterover", "models", "runtimes", "npmrc", "lsp", "auth",
+		"home", "scripts", "relay-plugins.toml", "context_length_cache.yaml", "context_length_cache.yaml.lock"}
 )
 
 // hermesOwnHome is the part of a run's script that settles the Hermes home it
