@@ -98,10 +98,15 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
 			carrier.Grants = &none
 		}
-	case "RecordEnvelope.Op take":
-		// THE ENGINE'S TAKE OF THE MESSAGE, on a seat's receipt for it.
+	case "RecordEnvelope.Op take", "ReceiptTake.As handed_back":
+		// THE ENGINE'S TAKE OF THE MESSAGE, on a seat's receipt for it: joined,
+		// or handed back, which replaces a join.
+		as := chatlet.TakenJoined
+		if field.Name == "ReceiptTake.As handed_back" {
+			as = chatlet.TakenHandedBack
+		}
 		take, err := json.Marshal(chatlet.ReceiptTake{V: chatlet.DocumentVersion, MessageID: post.MessageID,
-			Handle: "colleague", As: chatlet.TakenJoined})
+			Handle: "colleague", As: as})
 		if err != nil {
 			return nil, err
 		}

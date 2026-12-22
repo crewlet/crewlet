@@ -1144,8 +1144,7 @@ host keeps no seat's memory; in a box it is the seat's own, on as in a person's
 session and carried between its runs
 ([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
 Where a run compacts its context is left to its harness, which knows its model's
-window; only Codex's runs are still held to a window of the engine's
-([What a continued launch costs](code-sandbox.md#what-a-continued-launch-costs)).
+window ([What a continued launch costs](code-sandbox.md#what-a-continued-launch-costs)).
 See [A Claude
 Code run's session](code-sandbox.md#a-claude-code-runs-session) and [An
 OpenCode run's session](code-sandbox.md#an-opencode-runs-session).

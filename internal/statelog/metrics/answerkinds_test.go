@@ -50,7 +50,7 @@ func TestTheAnswerWaitNamesEveryAnswerKind(t *testing.T) {
 		case 1:
 		case 0:
 			t.Errorf("%s's list of kinds never names %q, a kind the node's answer budget "+
-				"holds for: name it, quoted, then run `make metrics-doc`",
+				"holds for: name it, quoted",
 				metrics.QueueAnswerWait, kind)
 		default:
 			t.Errorf("%s's list of kinds names %q %d times: name it once",

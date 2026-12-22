@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet"
 	"github.com/crewlet/crewlet/internal/enginedocs"
+	"github.com/crewlet/crewlet/internal/reference"
 )
 
 // The engine's own docs and decision records as two docs tools, answered in
@@ -28,9 +29,10 @@ const (
 
 // engineDocs is the tree's index, built once, at the first search or read: an
 // index of the whole tree is a few megabytes, and a turn that never reads the
-// documentation never pays for it.
+// documentation never pays for it. A generated page is indexed whole, its tables
+// this build's own.
 var engineDocs = sync.OnceValues(func() (*enginedocs.Index, error) {
-	return enginedocs.New(crewlet.Docs)
+	return enginedocs.New(crewlet.Docs, reference.Expand)
 })
 
 func engineDocTools() []Tool {

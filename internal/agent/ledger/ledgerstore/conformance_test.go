@@ -118,8 +118,9 @@ func TestRecordingTwiceIsNotAnError(t *testing.T) {
 			}
 			// AND WHICH TURN WORKED IT is the first record's, which a skipped
 			// delivery names.
-			if by := s.WorkedBy(ctx, "ceo", []string{"wk-1", "wk-2"}); by["wk-1"] != "t1" || len(by) != 1 {
-				t.Errorf("the keys read worked by %v, want wk-1 by the first record's t1 alone", by)
+			by, err := s.WorkedBy(ctx, "ceo", []string{"wk-1", "wk-2"})
+			if err != nil || by["wk-1"] != "t1" || len(by) != 1 {
+				t.Errorf("the keys read worked by %v (%v), want wk-1 by the first record's t1 alone", by, err)
 			}
 		})
 	}
@@ -208,8 +209,10 @@ func TestAFailedCompletionReadAnswersNOTHINGRatherThanAPartialSet(t *testing.T) 
 	if got := s.WorkedAt(ctx, "ceo", []string{"wk-1", "wk-2", "wk-3"}); len(got) != 0 {
 		t.Errorf("a failed read of when keys were worked answered %v, want nothing known", got)
 	}
-	if got := s.WorkedBy(ctx, "ceo", []string{"wk-1", "wk-2", "wk-3"}); len(got) != 0 {
-		t.Errorf("a failed read of who worked keys answered %v, want nothing known", got)
+	// WHO WORKED THEM IS NEVER ANSWERED AS NOBODY: a caller about to drop a
+	// delivery reads its marks here, and an unread one is not an absent one.
+	if got, err := s.WorkedBy(ctx, "ceo", []string{"wk-1", "wk-2", "wk-3"}); !errors.Is(err, ledger.fail) || len(got) != 0 {
+		t.Errorf("a failed read of who worked keys answered %v, %v, want its failure", got, err)
 	}
 	ledger.fail = nil
 	if got := s.Worked(ctx, "ceo", []string{"wk-1"}); len(got) != 1 {

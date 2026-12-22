@@ -1,0 +1,25 @@
+# qwen code 0.30.9. none: a realpath past 255 UTF-16 units, where the session failed whole, memory on or
+# off (ENAMETOOLONG on its chats directory under ~/.qwen/projects/, keyed by the uncut sanitized path).
+# realpath<TAB>directory, split at the line's last tab: the directory under ~/.qwen-memory/projects/ a real
+# run of the release made, started by the run's helper in the realpath with managed memory on and
+# QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace; Real.Target entered through a symlink, repo holding a .git.
+/tmp/probe/home/workspace	-tmp-probe-home-workspace-f84f15b200a536ba
+/tmp/probe/keys/plain	-tmp-probe-keys-plain-d9787ca3e5ef8ae7
+/tmp/probe/keys/A.B_c d+e@f	-tmp-probe-keys-A-B-c-d-e-f-87463ec566f9e42a
+/tmp/probe/keys/x--y-	-tmp-probe-keys-x--y--6c3eec3f1e854b6d
+/tmp/probe/keys/café	-tmp-probe-keys-caf--384530549153bbf7
+/tmp/probe/keys/Real.Target	-tmp-probe-keys-Real-Target-badfbb4eed6f6648
+/tmp/probe/keys/repo	-tmp-probe-keys-repo-575560b32a310219
+/tmp/probe/keys/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq	-tmp-probe-keys-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq-af3607e2b8742b61
+/tmp/probe/keys/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr	none
+/tmp/probe/keys/UPPER.lower~1	-tmp-probe-keys-UPPER-lower-1-a4cf377a4eef6e5c
+/tmp/probe/keys/repo/sub	-tmp-probe-keys-repo-sub-3d8226824d379e40
+/tmp/probe/keys/smile😀x	-tmp-probe-keys-smile--x-d1f7ffcaf81da4ed
+/tmp/probe/keys/tab	x	-tmp-probe-keys-tab-x-9acc902b76e47597
+/tmp/probe/keys/sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss	-tmp-probe-keys-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss-a83df56b225c7d5b
+/tmp/probe/keys/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt	none
+/tmp/probe/keys/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-tmp-probe-keys-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-d961203770445c9d
+/tmp/probe/keys/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb	-tmp-probe-keys-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-f86abe194144d271
+/tmp/probe/keys/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc😀	-tmp-probe-keys-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc--eef4cab45eee8fa4
+/tmp/probe/keys/éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé	-tmp-probe-keys----------------------------------------------------------------------------------------------------------eab937ff3f4a6818
+/tmp/probe/keys/uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww	none

@@ -88,6 +88,11 @@ type Company struct {
 	// epoch with no builtins.
 	FinishTool tools.Callable
 
+	// HandBackTool is `hand_back_message`, through which an executor's run hands a
+	// message it was given back to its writer ([runner.Config.HandBack]), held
+	// apart for AskTool's reason. Nil on an epoch with no builtins.
+	HandBackTool tools.Callable
+
 	// CheckoutTool is `code_checkout`, an executor's run's checkout of a
 	// Gitlet repository (ADR-0093), on that run's surface alone
 	// ([runner.Config.Checkout]) for AskTool's reason: it grants to the
@@ -388,6 +393,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		RepoTrust: repoTrust,
 		Browser:   browserWait,
 		Finish:    c.FinishTool,
+		HandBack:  c.HandBackTool,
 		Hold:      c.HoldTool,
 		Runs:      c.RunsAround,
 		Meets:     c.Meets,
@@ -399,12 +405,14 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 // RunToolNames is the names of the tools this epoch hands an executor's run
 // beside its registry's ([Company.RunnerFor]): ask_and_wait, its checkout, a
 // browser seat's wait for its browser, finish_run, which a run's bridge lists
-// only where its box asks, the tools for the runs around it and the meet
-// tools. No registry holds them, so a tool's description, read as a run reads
-// it, is rendered among them and the registry's ([tools.DescriptionAmong]).
+// only where its box asks, hand_back_message, the tools for the runs around it
+// and the meet tools. No registry holds them, so a tool's description, read as
+// a run reads it, is rendered among them and the registry's
+// ([tools.DescriptionAmong]).
 func (c *Company) RunToolNames() []string {
 	var out []string
-	for _, tool := range []tools.Callable{c.AskTool, c.CheckoutTool, c.BrowserWaitTool, c.FinishTool} {
+	for _, tool := range []tools.Callable{c.AskTool, c.CheckoutTool, c.BrowserWaitTool, c.FinishTool,
+		c.HandBackTool} {
 		if tool != nil {
 			out = append(out, tool.Name())
 		}

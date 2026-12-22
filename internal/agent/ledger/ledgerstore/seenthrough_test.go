@@ -32,11 +32,11 @@ func TestASeenThroughMarkMovesForwardOnly(t *testing.T) {
 		if err := seen.Advance(ctx, "pm", "worklet:W-1", step.advance); err != nil {
 			t.Fatalf("advance to %v: %v", step.advance, err)
 		}
-		if got := seen.Mark(ctx, "pm", "worklet:W-1", "worklet"); got != step.want {
+		if got, err := seen.Mark(ctx, "pm", "worklet:W-1", "worklet"); err != nil || got != step.want {
 			t.Errorf("after %v the mark is %v, want %v", step.advance, got, step.want)
 		}
 	}
-	if got := seen.Mark(ctx, "pm", "worklet:W-1", "chatlet"); got.Seq != 7 {
+	if got, err := seen.Mark(ctx, "pm", "worklet:W-1", "chatlet"); err != nil || got.Seq != 7 {
 		t.Errorf("the other log's mark is %v, want its own position 7", got)
 	}
 	if err := seen.Advance(ctx, "pm", "worklet:W-1", statelog.Position{}); err != nil {

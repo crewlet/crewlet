@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet"
 	"github.com/crewlet/crewlet/internal/enginedocs"
+	"github.com/crewlet/crewlet/internal/reference"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -30,7 +31,7 @@ var tree = fstest.MapFS{
 
 func index(t *testing.T) *enginedocs.Index {
 	t.Helper()
-	ix, err := enginedocs.New(tree)
+	ix, err := enginedocs.New(tree, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestTheBinaryCarriesEveryPageTheTreeHas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ix, err := enginedocs.New(crewlet.Docs)
+	ix, err := enginedocs.New(crewlet.Docs, reference.Expand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +146,31 @@ func TestTheBinaryCarriesEveryPageTheTreeHas(t *testing.T) {
 	}
 	if hits := ix.Search("request_access grant hours", 5); len(hits) == 0 {
 		t.Error("the shipped documentation answers nothing about an agent's access request")
+	}
+}
+
+// A page is indexed as it is served: what whole makes of it, and an error of its
+// own names the page rather than leaving it out.
+func TestAPageIsIndexedAsItIsServed(t *testing.T) {
+	t.Parallel()
+	ix, err := enginedocs.New(tree, func(body string) (string, error) {
+		return strings.Replace(body, "A level is standing access.", "| `census` | a row |", 1), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits := ix.Search("census", 1); len(hits) != 1 || hits[0].Where() != "docs/guides/access.md#levels" {
+		t.Errorf("a word only the served page holds finds %+v", hits)
+	}
+	broken := errors.New("no such generated page")
+	_, err = enginedocs.New(tree, func(body string) (string, error) {
+		if strings.HasPrefix(body, "# Access") {
+			return "", broken
+		}
+		return body, nil
+	})
+	if !errors.Is(err, broken) || !strings.Contains(err.Error(), "docs/guides/access.md") {
+		t.Errorf("a page that cannot be made whole answers %v, want its error naming it", err)
 	}
 }
 

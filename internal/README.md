@@ -210,6 +210,7 @@
 | `research` | The web pages Ask Crewlet reads: any public `https` page, `GET` with no credentials, redirects only to public `https` addresses, 2 MiB in 15 s through the guarded dial, text in 12 KiB parts, cached ten minutes per node. |
 | `assistant/exec` | The ordinary request an assistant tool call becomes: `Request`, `Response`, and the `Dispatcher` and `Grant` seams, a leaf `api/auth` implements |
 | `enginedocs` | The engine's own `docs/` and `adr/` pages, embedded (the module root's `Docs`), searched with `textindex`'s BM25 and read by section; `Anchor` is the one GitHub-slug rule the docs gate also uses. |
+| `reference` | The reference pages this build generates (`crewlet reference`), and the marker that places each in the page `docs/` commits. |
 | `assistant/cards` | Turns a tool's answer into the engine-built cards the Dashboard Assistant shows (table, entity, open in app, error, notice), never authored by the model |
 | `assistant/proposal` | The pure logic of a Dashboard Assistant proposal: the digest binding an approval to the previewed request, the legal state moves, expiry, and the card's rows drawn from the server's preview. No I/O (ADR-0051) |
 | `assistant/plan` | Builds plan cards: an integration's setup from its own setup, and a goal's typed steps bound as the person, each step's state read anew (ADR-0183, ADR-0184) |

@@ -500,8 +500,8 @@ const RejoinRetryCeiling = 5 * time.Minute
 var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 
 // errJoinUnable reports a runtime join that ended on a fault of this node's own
-// before anything was installed ([statelog.ErrJoinerFault]). Retried like
-// [errNoDonor]; separate so the retry's line says whose fault it was.
+// before anything was installed ([statelog.ErrJoinerFault]), which it wraps.
+// Retried like [errNoDonor]; separate so the retry's line says whose fault it was.
 var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
 	"snapshot, for a fault of its own")
 
@@ -667,10 +667,11 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 
 	// Adopt before any applier runs: a join replaces the replicated file,
 	// which needs no transaction holding it open (an applier mid-batch would
-	// write into an unnamed inode). Each runner is built after this.
-	if _, _, err := e.join(ctx, s, logs); err != nil {
+	// write into an unnamed inode). Each runner is built after this. A fault of
+	// this node's own ([joinUnable]) is no failure of the boot: `join` logged it.
+	if outcome, _, joinErr := e.join(ctx, s, logs); joinErr != nil && outcome != joinUnable {
 		s.Stop()
-		return nil, err
+		return nil, joinErr
 	}
 
 	// A second ceiling over the consumer creates: the join transfers a
@@ -2050,7 +2051,7 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"refused it; it comes up on the history it has, as when nobody "+
 				"could donate, and asks again on a widening interval, meeting the "+
 				"same fault until what the error names is fixed")
-		return joinUnable, want, nil
+		return joinUnable, want, err
 	case err != nil:
 		return "", statelog.OfferRequest{}, fmt.Errorf("engine: this node cannot "+
 			"replay its way to the fleet on %s and the join failed: %w",
@@ -2085,7 +2086,8 @@ const (
 
 	// joinUnable: this node is behind and could not adopt, for a fault of
 	// its own before anything was installed ([statelog.ErrJoinerFault]).
-	// Rows untouched, so it stands where [joinNoDonor] leaves a node.
+	// Rows untouched, so it stands where [joinNoDonor] leaves a node. The one
+	// answer with an error beside it: the fault.
 	joinUnable joinOutcome = "unable"
 )
 
@@ -2213,6 +2215,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 
 	outcome, want, err := e.join(ctx, s, s.openLogs())
 	switch {
+	case outcome == joinUnable:
+		// Nothing was installed and the live file never replaced, so nothing
+		// is announced: as [joinNoDonor], and the retry widens.
+		return fmt.Errorf("%w: %w", errJoinUnable, err)
 	case err != nil:
 		// Only a join that may have put another file in place, or left none
 		// open, announces the rows replaced: [statelog.ErrEstateNotRestored].
@@ -2224,10 +2230,6 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		return err
 	case outcome == joinNoDonor:
 		return errNoDonor
-	case outcome == joinUnable:
-		// Nothing was installed and the live file never replaced, so nothing
-		// is announced: as [joinNoDonor], and the retry widens.
-		return errJoinUnable
 	}
 	// Against the instant the join judged the artefact by, not a fresh read
 	// that could fail and leave a runner keyed to the replaced history.

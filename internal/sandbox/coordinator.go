@@ -510,8 +510,9 @@ type CoordinatorOptions struct {
 	// (told again by a later launch's brief), UNCONFIRMED (handed to a harness,
 	// never confirmed), MISSED (a take whose answer was lost recorded them read,
 	// no later job told them), EXPIRED (still WAITING, [RunSteer], or first read
-	// by a job that never started). The engine implements it: only it opens a
-	// note's seal. A STEP OF THE ENDING like CloseStopped, repeated after a crash
+	// by a job that never started). And what became of every wake the record
+	// holds, a run holding wakes alone included. The engine implements it: only
+	// it opens a note's seal. A STEP OF THE ENDING like CloseStopped, repeated after a crash
 	// under identities from the run, ending and note ([RecordedEnding.ID],
 	// [RecordedEnding.At]); an error keeps the ending for retry. A note filed once
 	// the ending is decided is refused ([PendingStore.FileNote]). Nil publishes
@@ -2076,7 +2077,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// the claim was read before that write, and the resume on this claim (a round
 	// a replaced sign-in carries on in the box) reads it here. The same for the
 	// newest request's size ([LaunchRecord.Context]), the harness's count, its
-	// provider and release ([LaunchRecord.counted]: what the copy may have
+	// anchor and release ([LaunchRecord.counted]: what the copy may have
 	// compacted away) and its next-request estimate ([LaunchRecord.nextRequested]),
 	// each by the rule its record follows.
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
@@ -2084,8 +2085,8 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
 	run.Launch.FellBackRefusal = cmp.Or(run.Launch.FellBackRefusal, result.FellBackRefusal)
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
-	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
-		result.ResumedCount, result.CountProvider, result.HarnessVersion)
+	run.Launch.ResumedCount, run.Launch.CountAnchor, run.Launch.CountRelease = run.Launch.counted(
+		result.ResumedCount, result.CountAnchor, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
 	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 	run.Launch = c.publishCollected(ctx, run, result)
@@ -2483,15 +2484,15 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// retired by the same collection.
 	at.spent = sessionSpent(asCollected(run, result, ended))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
-	// (mainthread.go): the harness's count of the session and its provider (an
-	// OpenCode count's reply), and its next-request estimate, kept on the result
-	// and written with how the harness ended after the take; and the receipts of
+	// (mainthread.go): the harness's count of the session with its anchor, and
+	// its next-request estimate, kept on the result and written with how the
+	// harness ended after the take; and the receipts of
 	// its hooks' serves, settled BEFORE the take, a verdict the store does not
 	// answer handing the read back box-answered ([boxAnsweredError]).
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)
-	result.ResumedCount, result.CountProvider, result.NextRequest = reading.Count, reading.Provider, reading.Next
+	result.ResumedCount, result.CountAnchor, result.NextRequest = reading.Count, reading.Anchor, reading.Next
 	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
 	}
@@ -2516,7 +2517,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
-		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
+		Count: result.ResumedCount, CountAnchor: result.CountAnchor, CountRelease: result.HarnessVersion,
 		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())

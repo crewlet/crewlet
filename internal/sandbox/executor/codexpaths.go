@@ -11,6 +11,10 @@ func (p Paths) CodexSocket() string { return p.WorkDir() + "/codex.sock" }
 // and the requests it lost ([codexRetryLog]), read and removed as the run ends.
 func (p Paths) CodexServerLog() string { return p.WorkDir() + "/codex-server.log" }
 
+// CodexPoint is where the question of where the box's Codex compacts leaves its
+// answers ([Codex.readBoxPoint]), removed as it ends and by every clear.
+func (p Paths) CodexPoint() string { return p.WorkDir() + "/codex-point" }
+
 // CodexThread is where a Codex run's script writes the thread id `exec
 // --json` reported (`thread.started`), for the note helper to steer that
 // thread: one line, moved into place whole.

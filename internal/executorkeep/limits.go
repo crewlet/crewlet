@@ -57,6 +57,12 @@ const (
 	// longer than this is refused rather than cut.
 	WordMaxBytes = 32
 
+	// DeliveredMaxSurfaces bounds the surfaces an ending names a reply owed on
+	// ([Ending.DeliveredTo] and [Ending.DeliveredAlso] together): the answers a
+	// turn can owe, internal/sandbox's MaxOwedAnswers, which a test there
+	// holds it to, so an ending names every one.
+	DeliveredMaxSurfaces = 43
+
 	// NodeIDMaxBytes bounds the node an ending names as keeping its turn's
 	// box ([Ending.KeptOn]): the longest id a node runs under (config's
 	// node id pattern, held to this by its TestANodeIDFitsTheExecutorLog).

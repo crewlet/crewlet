@@ -1528,9 +1528,8 @@ const museChargeBytes sandbox.Charge = 1
 // sessionTraits is how a relaunch judges a Muse Code session, each value the
 // one that never under-counts its next request, since Muse compacts at its
 // catalogue's window for the model (api.meta.ai's, behind a sign-in), which
-// the session's record does not hold (measured on 1.4.25):
-//   - in its box (its profile's first_request), with no point its box can
-//     say: the relaunch always hands the summarized telling;
+// the session's record does not hold (measured on 1.4.25). Its box says no
+// point, so the relaunch always hands the summarized telling.
 //   - CallKeyingNone: no reading of the session thins a telling;
 //   - [museChargeBytes].
 func (Muse) sessionTraits() sandbox.SessionTraits {

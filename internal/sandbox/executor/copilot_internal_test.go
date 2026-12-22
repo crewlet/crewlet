@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -1622,12 +1621,10 @@ func TestACopilotInboxIDIsTheJobsAndTheNotes(t *testing.T) {
 // judged in a box that can say no compaction point, so it is always told
 // summarized; no reading thins its tellings; a brief counts a token a byte.
 //
-// Mutation: judge it by no rule (FirstRequestNone), which holds it whole
-// whatever its brief, or give it a point reader — the case fails.
+// Mutation: charge its brief at 4, or give it a point reader — the case fails.
 func TestACopilotSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	got := SessionTraits(CopilotName)
-	want := sandbox.SessionTraits{FirstRequest: harnessprofile.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: 1}
+	want := sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: 1}
 	if got != want {
 		t.Fatalf("sessionTraits = %+v, want %+v", got, want)
 	}

@@ -279,17 +279,6 @@ func (m *meter) turnedOver(w sandbox.BudgetWindow) bool {
 	return false
 }
 
-// carriedBy is why one request under w cannot carry the session f continues, ""
-// where it can or f continues none.
-func (f launchFloor) carriedBy(w sandbox.ExecutorWindow) string {
-	if f.context <= 0 || w.Carries(f.context, f.brief) {
-		return ""
-	}
-	return fmt.Sprintf("a launch that continues the session sends %d tokens first (the session %d, "+
-		"and its brief about %d), more than one request under the %d-token window the launch's run is "+
-		"pinned to can carry", f.context+int64(f.brief), f.context, f.brief, w.Tokens)
-}
-
 // floorRefusal is a launch refused below its floor: a budget refusal
 // ([toolloop.ErrBudgetExhausted]) that carries the floor and what the seat had
 // left, so the hold that waits on it waits for room for THIS launch.

@@ -78,7 +78,7 @@ func TestACommentAloneDoesNotAnswerAPickup(t *testing.T) {
 func TestAPickupsItemRoundTripsThroughTheStoredReply(t *testing.T) {
 	t.Parallel()
 	want := pickupReply()
-	if got := turn.ParseReply(want.String()); got != want || !got.Valid() {
+	if got := turn.ParseReply(want.String()); !got.Equal(want) || !got.Valid() {
 		t.Errorf("ParseReply(%q) = %+v, want %+v", want.String(), got, want)
 	}
 	// AN OLDER BUILD'S PARSE: everything before the first `:` is the kind.
