@@ -53,10 +53,8 @@ func (d runHandBacks) HandBack(ctx context.Context, turnID, launch string, ids [
 // then the record. It refuses as the record's write would
 // ([sandbox.PendingRun.HandBackRefused]), refuses a meet's message and one
 // whose delivery is gone ([runSteers.deliveryGone]), and fails on a wake this
-// node cannot open.
-// Then it records [handedBackKey] by each delivery
-// ([runSteers.markHandedBack]), marks the wakes on the record
-// ([sandbox.PendingStore.HandBackWakes]), marks their messages' receipts and
+// node cannot open. Then it records [handedBackKey] by each delivery, marks the
+// wakes on the record ([sandbox.PendingStore.HandBackWakes]) and receipts, and
 // publishes them handed_back. In that order a write lost between the two runs a
 // message twice at worst, never drops it: dispatch keeps a delivery the ledger
 // says was handed back, and a record marked with no ledger mark would let the
