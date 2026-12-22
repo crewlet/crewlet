@@ -3736,17 +3736,6 @@ answered to no person and no seat, and a closed or merged change takes no facts
 (`change_closed`, `change_merged`). `crewlet.code.conversation.writes` counts
 them under `op` `revise`.
 
-During a rolling upgrade, a home of this build sends when it read the facts and
-the globs each owner matched, which a data node of an earlier build refuses
-unread, so a home's facts wait while no data node of its build serves them
-(only a roll upgrading homes before data nodes meets this). A data node of an
-earlier build holds back each revise carrying them, and every later record of
-its repository, until upgraded, and past the deferral grace takes its copy of
-the code log out of service ([Which records an upgrade holds
-back](../guides/replication.md#which-records-an-upgrade-holds-back)). A roll
-upgrading every data node before any Gitlet node holds none back, and any other
-finishes inside the grace.
-
 ### Change classes
 
 A change's **class** says what a review of it need not read. A class only ever

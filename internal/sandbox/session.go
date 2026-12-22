@@ -1998,7 +1998,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 	if at.spent != "" {
 		// REFUSED UNTAKEN: no launch would continue it, and its upload could release
 		// another conversation's session against the seat's budget. Stamped, so the
-		// end names it ([unkeptOf]) and the row stops naming anything older.
+		// end names it ([unkeptOf]) and says the turn went on past any older session.
 		return nil, refuse(nil, at.spent, spentNotKept(at.spent))
 	}
 	// A TAKER LEASE THE CAPTURE CAN BE TAKEN UNDER, asked before the take: a

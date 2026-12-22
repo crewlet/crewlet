@@ -2291,26 +2291,6 @@ it as far as the engine knows and may not hold the last of what it did
 its harness was still working, or as or after it was stopped
 (`prompts.InterruptedSession`), which is true of both.
 
-**What an upgrade costs.** A node at version 3 holds back an end that carries
-`went_on`, and with it every later record whose scope meets it: every capture
-is scoped to its whole seat, so every later record of that seat. Writes whose
-scope it covers are answered `Unavailable` there and served by another data
-node; its backup refuses while one is in its tail; and its collector's pass
-stops judging, so objects no row names wait for the upgrade to finish. Such
-ends are those of turns whose last word was not kept — a final capture refused,
-whether or not an earlier one was kept; a stop or a loss whose box was already
-gone after a capture taken while its job worked, or after an earlier launch's;
-a relaunch that ran and kept nothing — which are rarer than losses, and the
-stalls they cause last until every node runs this build, seat by seat. And an
-end that a node of this build without `data` routes to a data node still at
-version 3 loses `went_on` and `last_word` on the way: the estate router's server
-decodes a write's arguments into its own build's types, which drop a key it does
-not know, so that node writes the end without them. A session beside a newer
-capture not kept still reads as one the turn went on past, though the older
-node takes it off its own row, so the two keep different rows; and one with
-none beside it is kept without a word that the turn went on past it. Both last
-for as long as such a data node serves the seat's ends.
-
 **The alternative**, releasing only where the turn's last launch ran a session
 other than the one the row names and absorbing nothing after a release, keeps
 the release for that case and needs the end to say which session the last
