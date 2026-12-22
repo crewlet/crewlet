@@ -1459,12 +1459,12 @@ def box_layers():
 
 def home_config():
     """The home's config.yaml and its content, read without Hermes's own readers: empty where there is none."""
-    import yaml
+    import hermes_yaml
     path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
     if not os.path.lexists(path):
         return path, {}
     with open(path, encoding="utf-8") as f:
-        doc = yaml.safe_load(f.read())
+        doc = hermes_yaml.safe_load(f.read())
     return path, doc if isinstance(doc, dict) else {}
 
 

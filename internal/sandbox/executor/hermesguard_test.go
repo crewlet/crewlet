@@ -472,7 +472,7 @@ func TestAHermesRunNeverSwitchesItsPluginOnOverADisable(t *testing.T) {
 			runner, box, bin := hermesGuardBoxAt(t)
 			executor.HermesRenamed(t, bin, "hermes_cli/config.py", "read_raw_config")
 			if tc.noYAML {
-				executor.HermesModule(t, bin, "yaml.py", "raise ImportError('no yaml here')\n")
+				executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('no yaml here')\n")
 			}
 			if tc.config != "" {
 				plant(t, box, map[string]string{".hermes/config.yaml": tc.config})
