@@ -62,7 +62,7 @@ func summaryRig(t *testing.T, text string) (*coordRig, *sessionWrites, *sessionK
 func endOf(t *testing.T, rig *coordRig, writes *sessionWrites, turnID string) EndRecord {
 	t.Helper()
 	if _, err := rig.coordinator.OweEnd(t.Context(), turnID, executorkeep.Ending{
-		Outcome: executorkeep.OutcomeCompleted}); err != nil {
+		Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 		t.Fatalf("OweEnd: %v", err)
 	}
 	if _, err := rig.coordinator.publishEnd(t.Context(), rig.get(turnID)); err != nil {

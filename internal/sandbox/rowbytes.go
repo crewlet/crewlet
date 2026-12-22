@@ -69,7 +69,7 @@ const (
 	// [mediaRowBytes], [browserHoldRowBytes], [meetsRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes
 
 	// homeLeftRowBytes is the figure of what the clear before the job's launch
 	// could not take out of its harness's home ([LaunchRecord.HomeLeft]),
@@ -85,6 +85,13 @@ const (
 	// which half a KiB leaves a little over (TestTheWholeRowFitsItsBudget
 	// weighs them).
 	meetsRowBytes = 512
+
+	// frameStopRowBytes is the figure of who stopped the turn in its frame
+	// ([PendingRun.FrameStop]), moved out of the room a later build adds keys
+	// in: a name at the 128 bytes a stop's is, in markup, and its kind, 850
+	// bytes at most with the fields' names (TestTheWholeRowFitsItsBudget
+	// weighs it).
+	frameStopRowBytes = 1 << 10
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]

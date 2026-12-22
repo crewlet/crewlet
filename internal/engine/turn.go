@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -1494,7 +1495,7 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 // dropWorkedTelling is [Dispatcher.dropWorked], and the run that read each event
 // it keeps and ended without answering it ([earlierRun]), for the turn it runs.
 func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
-	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID]earlierRun) {
+	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID]steer.EarlierRun) {
 
 	var worked map[string]bool
 	if d.Completions != nil {
@@ -1543,7 +1544,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 	}
 	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
 	out := make([]*events.Event, 0, len(evs))
-	skipped, earlier := map[uuid.UUID]skipCause{}, map[uuid.UUID]earlierRun{}
+	skipped, earlier := map[uuid.UUID]skipCause{}, map[uuid.UUID]steer.EarlierRun{}
 	for _, ev := range evs {
 		cause, dropped := drops[ev.ID]
 		id := ev.ID.String()

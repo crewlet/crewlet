@@ -293,11 +293,12 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 }
 
 // answeredBy reports whether a turn that ended as end answered w: IT COMPLETED,
-// and delivered every answer it owed, w's among them, where w is owed one. Never
+// and delivered the answer w is owed, where it is owed one: every answer the
+// turn owed, or w's as its end marked it ([steer.Wake.Answered]). Never
 // a turn that ended any other way, its Delivered true or not: a lost or stopped
 // one's is judged by what its job was launched owing ([Engine.runDelivered]),
 // which no wake read since is in.
 func answeredBy(end executorkeep.Ending, w steer.Wake) bool {
 	return end.Outcome == executorkeep.OutcomeCompleted &&
-		(end.Delivered || !turn.ParseReply(w.Owes).Awaited())
+		(end.Delivered || w.Answered || !turn.ParseReply(w.Owes).Awaited())
 }

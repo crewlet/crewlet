@@ -692,7 +692,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}}
+				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -1081,7 +1081,8 @@ func worstRow(t *testing.T) PendingRun {
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,
-		Launch: launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
+		FrameStop: &FrameStop{By: markup(128), ByKind: plain(32)},
+		Launch:    launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
 		TaskDescription: keptTitle(markup(1 << 20)), Label: keptTitle(markup(1 << 20)),
 		Reply: plain(64), PartitionKey: markup(512), ConversationKey: markup(512),
 		ReplyAlso: slices.Repeat([]string{plain(64)}, MaxOwedAnswers-1),
@@ -1335,6 +1336,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutMeets.Meets = nil
 	if meets := whole - encoded(t, withoutMeets); meets == 0 || meets > meetsRowBytes {
 		t.Errorf("the meets the run is in weigh %d, past their figure %d or none", meets, meetsRowBytes)
+	}
+	withoutFrameStop := run
+	withoutFrameStop.FrameStop = nil
+	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
+		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
 	}
 	withoutHold := run
 	withoutHold.Hold = nil

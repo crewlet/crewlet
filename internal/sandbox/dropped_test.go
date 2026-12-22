@@ -51,3 +51,38 @@ func TestACopyOfADroppedDeliveryLastsAsLongAsItsRun(t *testing.T) {
 		t.Errorf("after forgetting one the run keeps %+v (%v), want the other", got, err)
 	}
 }
+
+// WHO STOPPED A TURN IN ITS FRAME IS KEPT WITH THE END THAT FRAME OWED, and only
+// that end's: a second end, dropped because the first stands, leaves the first
+// one's stopper.
+//
+// Mutation: write the facts whether or not the end is taken, and a stop refused
+// names its stopper for an end that was no stop.
+func TestAnEndsFactsAreTheDecidedEnds(t *testing.T) {
+	t.Parallel()
+	for name, first := range map[string]*sandbox.FrameStop{
+		"stopped first": {By: "ana", ByKind: "human"}, "ended first": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+			if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
+				CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, stop := range []*sandbox.FrameStop{first, {By: "bob", ByKind: "human"}} {
+				if _, _, err := store.OweEnd(ctx, "t1", []byte(`{"outcome":"stopped"}`),
+					sandbox.EndFacts{Stop: stop}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run, _, err := store.Get(ctx, "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := run.FrameStop; (got == nil) != (first == nil) || got != nil && *got != *first {
+				t.Errorf("the row names the stopper %+v, want the first end's, %+v", got, first)
+			}
+		})
+	}
+}

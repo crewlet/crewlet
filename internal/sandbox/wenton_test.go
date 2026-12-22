@@ -86,7 +86,7 @@ func TestAnEndOfATurnThatEndedOnASaveSaysItWentOn(t *testing.T) {
 				rig.resumer.during = func(ctx context.Context, r PendingRun) {
 					if _, err := rig.coordinator.OweEnd(ctx, r.TurnID, executorkeep.Ending{
 						Outcome: executorkeep.OutcomeFailed,
-						Failure: "the executor's round was lost with its host too often to start again"}); err != nil {
+						Failure: "the executor's round was lost with its host too often to start again"}, EndFacts{}); err != nil {
 						t.Errorf("OweEnd: %v", err)
 					}
 				}
@@ -208,7 +208,7 @@ func TestAnEndOfATurnWhoseLaterLaunchKeptNothingSaysItWentOn(t *testing.T) {
 					t.Fatalf("the premise: the relaunch's job started %v, want %v", started, c.started)
 				}
 				if _, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-					Outcome: executorkeep.OutcomeFailed}); err != nil {
+					Outcome: executorkeep.OutcomeFailed}, EndFacts{}); err != nil {
 					t.Fatalf("OweEnd: %v", err)
 				}
 				if _, err := rig.coordinator.publishEnd(ctx, rig.get("t1")); err != nil {
@@ -272,7 +272,7 @@ func TestAnEndWithoutWentOnNeverCarriesAnUnkeptCaptureNewerThanItsRow(t *testing
 				collectHeld(t, rig, "t1")
 				ctx := t.Context()
 				if _, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-					Outcome: executorkeep.OutcomeCompleted}); err != nil {
+					Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 					t.Fatalf("OweEnd: %v", err)
 				}
 				run := rig.get("t1")
@@ -397,7 +397,7 @@ func TestACaptureTheLogTookAfterARelaunchSettledItStaysTheTurnsSession(t *testin
 			t.Fatalf("stamping the relaunch's refused capture = %v, %v", took, err)
 		}
 		if _, err := rig.coordinator.OweEnd(ctx, turn, executorkeep.Ending{
-			Outcome: executorkeep.OutcomeCompleted}); err != nil {
+			Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 			t.Fatalf("OweEnd: %v", err)
 		}
 		if _, err := rig.coordinator.publishEnd(ctx, rig.get(turn)); err != nil {
@@ -554,7 +554,7 @@ func TestALastWordTheLogTookAfterItsSettleIsReadAsTheTurnsLastWord(t *testing.T)
 				// THE TURN'S END, as its ending's own retry records it: owed, its
 				// wait for the turn's captures settling node-a's, and published.
 				if _, err := rig.coordinator.OweEnd(ctx, turn, executorkeep.Ending{
-					Outcome: executorkeep.OutcomeCompleted, Decision: "done"}); err != nil {
+					Outcome: executorkeep.OutcomeCompleted, Decision: "done"}, EndFacts{}); err != nil {
 					t.Fatalf("OweEnd: %v", err)
 				}
 				waited, found, err := rig.coordinator.awaitCapture(ctx, rig.get(turn), SessionCaptureBudget,

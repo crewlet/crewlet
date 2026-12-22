@@ -404,6 +404,24 @@ type RecordedEnding struct {
 	Reclaim bool `json:"reclaim,omitempty"`
 }
 
+// EndFacts is what the frame that ended a turn knows of its end, for the run's
+// ending, and the executor log does not keep ([PendingStore.OweEnd]).
+type EndFacts struct {
+	// Stop is who stopped the turn under its frame; nil where nobody did, or
+	// the stop is the run's own ([PendingRun.Stop]).
+	Stop *FrameStop
+
+	// Answered is the wakes, by id, whose owed answer the turn delivered. One
+	// left out counts as unanswered.
+	Answered []string
+}
+
+// FrameStop is who stopped a turn under its own frame, as their pause names them.
+type FrameStop struct {
+	By     string `json:"by"`
+	ByKind string `json:"by_kind,omitempty"`
+}
+
 // RunStop is who ENDED a run by pausing its seat with a stop
 // ([Coordinator.StopSeat]), and what the ending read of the run before it
 // reclaimed the box, recorded on the row ([PendingRun.Stop]).
@@ -1106,6 +1124,11 @@ type PendingRun struct {
 	// crash between the clear and the delete (or a delete refused for a reply
 	// still owed) would decide the end again and answer its colleague twice.
 	EndRecorded bool `json:"end_recorded,omitempty"`
+
+	// FrameStop is who stopped the turn while its own frame ran, written with
+	// the end that frame owed ([EndFacts.Stop]). Never [PendingRun.Stop], a
+	// stop decided on the run, which the ending announces and reads back.
+	FrameStop *FrameStop `json:"frame_stop,omitempty"`
 
 	// BoxDone says the run's ending decided on its box, one it might keep for its
 	// conversation's next turn ([PendingStore.MarkBoxDone]): kept, its own record
@@ -2273,7 +2296,8 @@ type PendingStore interface {
 	// recorded ([PendingRun.EndRecorded]) takes none. ON A ROW IN ANY STATE, its
 	// ending decided included: a loss's or stop's end is decided by that ending's
 	// own steps. A gone row takes nothing, no error.
-	OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error)
+	// facts go in the same write and only with it, so they are this end's.
+	OweEnd(ctx context.Context, turnID string, ending json.RawMessage, facts EndFacts) (PendingRun, bool, error)
 
 	// ClearEnd removes the end a row owes once the executor log has taken it
 	// ([PendingRun.OwedEnd]), only where the row still owes exactly owed, so a

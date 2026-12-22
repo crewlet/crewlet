@@ -3462,7 +3462,7 @@ back. A repeat changes nothing; there is no undo.
 
 Another of the seat's runs may read a message after it was handed back, and owes
 its answer as for any it reads. Only that run's end settles it: a turn that
-completed with its answers delivered has the message recorded worked, and its
+completed with its answer delivered has the message recorded worked, and its
 writer's own turn runs nothing. A run lost, stopped or abandoned leaves that
 turn to run, whatever it had answered, and so does one that parks past the inbox
 being let go: answered twice at worst, never not at all.
@@ -3470,16 +3470,17 @@ being let go: answered twice at worst, never not at all.
 **A run that ends without answering a message it read gives it back**, so it runs
 once as its writer's own turn: every one it read when it is lost, stopped or
 abandoned, and, when its turn completed, each owed an answer that was not
-delivered. A turn that owed several answers and missed one gives back each of
-them. Not a message it handed back already, nor a meet's. A person who stops a
-run ends their own messages with it: they start no turn, their receipt says
-`stopped` and `agent_turn_joined` records them `stopped`. Everybody else's is
-given back, and so is a stopper's where the engine cannot match the two by name
-and kind.
+delivered. A message is answered by a delivery where its writer waits, made in
+the round that read it or a later one; one answer there counts for everybody
+waiting there. Not a message it handed back already, nor a meet's. A person who
+stops a run, or the turn it came back to, ends their own messages with it: they
+start no turn, their receipt says `stopped` and `agent_turn_joined` records them
+`stopped`. Everybody else's is given back, and so is a stopper's where the engine
+cannot match the two by name and kind.
 
-Its turn is told which turn read the message, how that ended, who stopped it, and
-that it may already have acted on what it read; what is left to do is its own to
-judge.
+Whoever reads the message next, its own turn or another run it joins, is told
+which turn read it before, how that ended, who stopped it, and that it may
+already have acted on what it read; what is left to do is the reader's to judge.
 
 Usually the delivery is still on the seat's inbox, and the ledger's hand-back
 mark is all it needs. A run parked on a person's answer lets the inbox go, though,

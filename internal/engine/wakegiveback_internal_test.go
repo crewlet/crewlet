@@ -12,7 +12,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -210,35 +212,160 @@ func TestALostRunGivesBackWhatAskedForNothing(t *testing.T) {
 	}
 }
 
-// THE STOPPER'S OWN MESSAGE ENDS WITH THE STOP, and says so: given back, it would
-// start again the work its writer just stopped. Everybody else's in the same run
-// is given back.
+// THE STOPPER'S OWN MESSAGE ENDS WITH THE STOP, and says so, whether the stop
+// landed on the run or under the resumed turn's own frame: given back, it would
+// start again the work its writer just stopped. Stopped by anybody else in either
+// place, it is given back.
 //
-// Mutation: drop giveBack's stoppedByWriter case, and it runs.
+// Mutations: drop giveBack's stoppedByWriter case, or have stoppedByWriter read
+// the run's stop alone, and a stopper's own message runs.
 func TestAStoppersOwnMessageEndsWithTheStop(t *testing.T) {
+	t.Parallel()
+	inFrame := func(by string) sandbox.EndFacts {
+		return stopFacts(&stopError{pause: coord.SeatPause{By: by, ByKind: iam.ActorHuman}, handle: "swe"})
+	}
+	for name, tc := range map[string]struct {
+		by    string
+		stop  *sandbox.RunStop
+		facts sandbox.EndFacts
+		runs  bool
+	}{
+		"on the run, by its writer":           {by: "lead", stop: stopBy("lead")},
+		"in the turn's frame, by its writer":  {by: "lead", facts: inFrame("lead")},
+		"on the run, by somebody else":        {by: "pm", stop: stopBy("pm"), runs: true},
+		"in the turn's frame, by another one": {by: "pm", facts: inFrame("pm"), runs: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			own := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			r.readWakes(t, 1)
+			row := r.owedRow(t, `{"outcome":"stopped","stopped_by":"`+tc.by+`"}`, tc.facts)
+			row.Stop = tc.stop
+			if err := r.runs.ended(ctx, row); err != nil {
+				t.Fatalf("ended: %v", err)
+			}
+			kept, _ := r.keeps(ctx, r.dispatcher(), own)
+			if runs := len(kept) == 1; runs != tc.runs {
+				t.Errorf("the message runs a turn of its own: %v, want %v", runs, tc.runs)
+			}
+			outcome, as := types.JoinStopped, chatlet.TakenStopped
+			if tc.runs {
+				outcome, as = types.JoinHandedBack, chatlet.TakenHandedBack
+			}
+			if got := r.joinedAs()[own.ID.String()]; got != outcome {
+				t.Errorf("agent_turn_joined records it %q, want %q", got, outcome)
+			}
+			select {
+			case got := <-r.handed:
+				if got.as != as || len(got.wakes) != 1 || got.wakes[0].ID != own.ID.String() {
+					t.Errorf("its receipt is marked %+v, want %q", got, as)
+				}
+			default:
+				t.Error("its receipt says nothing of the stop")
+			}
+		})
+	}
+}
+
+// owedRow is run-1's row as its ending finds it once its turn's frame owed end
+// with facts beside it, through the store.
+func (r *routerRig) owedRow(t *testing.T, end string, facts sandbox.EndFacts) sandbox.PendingRun {
+	t.Helper()
+	row, wrote, err := r.store.OweEnd(t.Context(), "run-1", []byte(end), facts)
+	if err != nil || !wrote {
+		t.Fatalf("OweEnd: %v, %v", wrote, err)
+	}
+	row.Ending = &sandbox.RecordedEnding{ID: "e-1", At: time.Now().UTC()}
+	return row
+}
+
+// A COMPLETED TURN GIVES BACK ONLY THE MESSAGES IT DID NOT ANSWER, one by one: a
+// message is answered by a delivery where its writer waits in the round that read
+// it or a later one, the last or not, never by an earlier one or by one
+// elsewhere.
+//
+// Mutations: mark every wake by the turn's Delivered alone, and a message a
+// sent-back round answered runs again; count any round's answer, and one that
+// arrived after the answer is lost.
+func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
+	t.Parallel()
+	chat, tracker := turn.ToolReply("chatlet"), turn.ToolReply("work")
+	at := func(round int, answers ...turn.Reply) turn.RoundAnswers {
+		return turn.RoundAnswers{Round: round, Answers: answers}
+	}
+	for name, tc := range map[string]struct {
+		answered []turn.RoundAnswers
+		back     bool
+	}{
+		"answered in the round that read it, then sent back": {answered: []turn.RoundAnswers{at(2, chat)}},
+		"answered in a later round":                          {answered: []turn.RoundAnswers{at(3, chat, tracker)}},
+		"answered only before it was read":                   {answered: []turn.RoundAnswers{at(1, chat)}, back: true},
+		"only somebody waiting elsewhere answered":           {answered: []turn.RoundAnswers{at(2, tracker)}, back: true},
+		"nobody answered":                                    {back: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			asked := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			r.readWakes(t, 1)
+			run := mustRow(t, r.store, "run-1")
+			for i, n := range run.Steer.Notes {
+				if n.IsWake() {
+					read := *n.Read
+					read.Iteration, read.Phase = 2, string(types.PhaseExecute)
+					run.Steer.Notes[i].Read = &read
+				}
+			}
+			row := r.owedRow(t, `{"outcome":"completed"}`,
+				sandbox.EndFacts{Answered: r.runs.answeredWakes(run, tc.answered)})
+			if err := r.runs.ended(ctx, row); err != nil {
+				t.Fatalf("ended: %v", err)
+			}
+			if kept, _ := r.keeps(ctx, r.dispatcher(), asked); (len(kept) == 1) != tc.back {
+				t.Errorf("the message runs again: %v, want %v", len(kept) == 1, tc.back)
+			}
+		})
+	}
+}
+
+// A RUN THAT READS A GIVEN-BACK MESSAGE IS TOLD OF THE RUN BEFORE IT, as the
+// message's own turn is: filed from the ledger's fact and sealed with the
+// message. While the ledger does not answer the message stays queued, since a run
+// not told could do the work twice.
+//
+// Mutations: file the wake without the fact, or go on past an unread ledger, and
+// the run is told nothing.
+func TestARunIsToldOfTheRunThatReadItsMessageBefore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
-	own := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	again := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	fact := `{"turn":"run-0","outcome":"stopped","stopped_by":"pm"}`
+	if err := r.ledger.Record(ctx, "swe", givenBackKey(again.ID.String()), fact, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	r.runs.claimingIn(marksFailing{r.ledger})
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	if got := r.filed(t); len(got) != 0 {
+		t.Fatalf("the run was handed %v while the ledger did not answer", got)
+	}
+	r.runs.claimingIn(r.ledger)
 	r.readWakes(t, 1)
-	if err := r.runs.ended(ctx, r.endingRow(t, `{"outcome":"stopped","stopped_by":"lead"}`,
-		stopBy("lead"))); err != nil {
-		t.Fatalf("ended: %v", err)
-	}
-	if kept, _ := r.keeps(ctx, r.dispatcher(), own); len(kept) != 0 || len(r.republished()) != 0 {
-		t.Error("the stopper's own message starts the work again")
-	}
-	if got := r.joinedAs()[own.ID.String()]; got != types.JoinStopped {
-		t.Errorf("agent_turn_joined records it %q, want stopped", got)
-	}
-	select {
-	case got := <-r.handed:
-		if got.as != chatlet.TakenStopped || len(got.wakes) != 1 || got.wakes[0].ID != own.ID.String() {
-			t.Errorf("its receipt is marked %+v, want stopped", got)
+	for _, n := range mustRow(t, r.store, "run-1").Steer.Notes {
+		for _, w := range r.runs.openWakes("run-1", n) {
+			said := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
+			for _, want := range []string{"run-0", "pm stopped it.", "may already have acted"} {
+				if !strings.Contains(said, want) {
+					t.Errorf("the run is told %q, want it to say %q", said, want)
+				}
+			}
+			return
 		}
-	default:
-		t.Error("its receipt says nothing of the stop")
 	}
+	t.Fatal("the message was not filed once the ledger answered")
 }
 
 // AN ENDING AFTER THE DROP'S MARK EXPIRED STILL FINDS THE COPY. The ledger keeps a

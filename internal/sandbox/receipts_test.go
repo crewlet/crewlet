@@ -557,7 +557,7 @@ func TestALossEndingReportsWhatItsReadConfirmed(t *testing.T) {
 		launched := rig.launching("t1")
 		serveNote(t, rig.pending, launched.LaunchID, "n1", types.SteerBoundaryToolBatch)
 		rig.runner.MainThread = sessionShows("take-n1").read
-		if _, wrote, err := rig.pending.OweEnd(t.Context(), "t1", []byte(`{"outcome":"failed"}`)); err != nil ||
+		if _, wrote, err := rig.pending.OweEnd(t.Context(), "t1", []byte(`{"outcome":"failed"}`), EndFacts{}); err != nil ||
 			!wrote {
 			t.Fatalf("OweEnd = %v, %v", wrote, err)
 		}

@@ -93,7 +93,7 @@ func stampOutIn(ctx context.Context, t *testing.T, rig *coordRig, turnID string,
 func owingEnd(t *testing.T, rig *coordRig, turnID string) PendingRun {
 	t.Helper()
 	if owed, err := rig.coordinator.OweEnd(t.Context(), turnID, executorkeep.Ending{
-		Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+		Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 		t.Fatalf("OweEnd = %v, %v", owed, err)
 	}
 	return rig.get(turnID)

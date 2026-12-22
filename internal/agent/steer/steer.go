@@ -140,6 +140,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -434,6 +435,15 @@ func Record(turn Turn, note Note, end End) types.AgentTurnSteered {
 // the rendering names ([Wake.Cut]).
 const MaxWakeRunes = 1000
 
+// EarlierRun is a run of the seat's that read a message and ended without
+// answering it: the facts whoever reads the message next is told, which judges
+// them. The zero value is none.
+type EarlierRun struct {
+	Turn      string               `json:"turn"`
+	Outcome   executorkeep.Outcome `json:"outcome"`
+	StoppedBy string               `json:"stopped_by" untrusted:"name"`
+}
+
 // Wake is somebody's message about a running turn's work, handed to the turn's
 // run as an item of its job and opened from the engine's seal: who wrote it,
 // where and for whom, whether it asks for an answer, its words, and the
@@ -512,6 +522,15 @@ type Wake struct {
 	// (`hand_back_message`), off its record in the clear: its delivery runs as
 	// a turn of its own, so the run neither claims it nor owes its answer.
 	HandedBack bool
+
+	// Answered says the turn whose run read it delivered the answer it owes,
+	// off its record in the clear (sandbox.SealedWake's): written with the
+	// turn's end, so false on a run still to end.
+	Answered bool
+
+	// Earlier is the run that read it before this one and ended without
+	// answering it, the zero value for none.
+	Earlier EarlierRun
 
 	// Meet and Seq are the meet it was said in and its place in the meet's one
 	// order, "" and 0 for a wake from no meet.

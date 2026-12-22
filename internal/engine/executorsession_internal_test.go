@@ -676,11 +676,13 @@ func TestAResumeThatParksAgainRecordsNoEndUntilItsTurnEnds(t *testing.T) {
 // run's record for the run's ending to record, with who stopped it and why.
 //
 // Mutation: drop the end from the resumed turn's stop, or record it from the
-// frame and again from the ending, and the turn ends nowhere, or twice.
+// frame and again from the ending, and the turn ends nowhere, or twice; owe it
+// without who stopped it, and their own messages start the work again.
 func TestAResumedTurnStoppedAtItsFirstRoundEndsAsStopped(t *testing.T) {
 	t.Parallel()
 	e, spy := loggingEngine(t)
-	rig := rigRuns(t, e, halfwayPlay)
+	owed := &owedFacts{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
+	rig := rigRunsOn(t, e, owed, halfwayPlay)
 	parkOnRun(t, e)
 	var once sync.Once
 	for _, runner := range rig.runners {
@@ -700,6 +702,35 @@ func TestAResumedTurnStoppedAtItsFirstRoundEndsAsStopped(t *testing.T) {
 		ends[0].Ending.StoppedBy != "jane" || ends[0].Ending.StopReason != "wrong repository" {
 		t.Fatalf("recorded %+v, want the turn's one end, stopped by Jane for her reason", ends)
 	}
+	pause := janeStops()
+	if by := owed.stopper(); by == nil || by.By != pause.By || by.ByKind != string(pause.ByKind) {
+		t.Errorf("the end is owed with the stopper %+v, want Jane as her pause names her", by)
+	}
+}
+
+// owedFacts is a run store that keeps who stopped the turn as its frame owed the
+// end.
+type owedFacts struct {
+	sandbox.PendingStore
+	mu   sync.Mutex
+	stop *sandbox.FrameStop
+}
+
+func (s *owedFacts) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts sandbox.EndFacts) (sandbox.PendingRun, bool, error) {
+
+	s.mu.Lock()
+	if facts.Stop != nil {
+		s.stop = facts.Stop
+	}
+	s.mu.Unlock()
+	return s.PendingStore.OweEnd(ctx, turnID, ending, facts)
+}
+
+func (s *owedFacts) stopper() *sandbox.FrameStop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stop
 }
 
 // A SEND-BACK WHOSE RELAUNCHED RUN IS STOPPED BEFORE ITS PARK ENDS ON THE

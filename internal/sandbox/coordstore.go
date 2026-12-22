@@ -931,7 +931,9 @@ func (s *CoordStore) RetireSessions(ctx context.Context, turnID string, loss exe
 // THROUGH THE WRITE EVERY STATE TAKES ([CoordStore.mutateAny]): a loss's or
 // stop's end is decided by that ending's own steps, on a row whose ending is
 // decided.
-func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	if len(bytes.TrimSpace(ending)) == 0 {
 		return PendingRun{}, false, fmt.Errorf("sandbox: run %s is owed an end with no ending", turnID)
 	}
@@ -943,7 +945,8 @@ func (s *CoordStore) OweEnd(ctx context.Context, turnID string, ending json.RawM
 		if len(run.OwedEnd) > 0 || run.EndRecorded {
 			return false
 		}
-		run.OwedEnd = bytes.Clone(ending)
+		run.OwedEnd, run.FrameStop = bytes.Clone(ending), facts.Stop
+		run.Steer.Notes = withAnswered(run.Steer.Notes, facts.Answered)
 		return true
 	})
 	if err != nil || won {

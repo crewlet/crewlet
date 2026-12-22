@@ -38,10 +38,15 @@ func EarlierRuns(runs []EarlierRun, fence provenance.Boundary) string {
 		case r.Of > 1:
 			read = fmt.Sprintf("%d of these %d messages", r.Messages, r.Of)
 		}
-		lines = append(lines, fmt.Sprintf("Your turn %s read %s while it was working and ended without answering. "+
-			"%s It may already have acted on what it read.", r.Turn, read, endedAs(r, fence)))
+		lines = append(lines, earlierRead(r, read, fence))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// earlierRead is the engine's statement on r, which read what read names.
+func earlierRead(r EarlierRun, read string, fence provenance.Boundary) string {
+	return fmt.Sprintf("Your earlier turn %s read %s while it was working and ended without answering. %s It "+
+		"may already have acted on what it read.", r.Turn, read, endedAs(r, fence))
 }
 
 // endedAs is how r ended, as a sentence.

@@ -967,7 +967,7 @@ func (e *Engine) resumeGuarded(ctx context.Context, req sandbox.ResumeRequest,
 	err := e.guardResume(ctx, req.Run, func() error { return run(ctx, req) })
 	var panicked *turn.PanicError
 	if began.Load() && errors.As(err, &panicked) {
-		e.oweExecutorEnd(ctx, req.Run, panickedEnding(panicked))
+		e.oweExecutorEnd(ctx, req.Run, panickedEnding(panicked), sandbox.EndFacts{})
 	}
 	return err
 }
@@ -1541,7 +1541,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		e.observe(ctx, turnStoppedEvent(in.Turn.Handle(), role, agentID,
 			in.Run.TurnID, in.Run.WorkKey, pause, tracing.TraceOf(ctx)))
 		if !stoppedByRun(stop) {
-			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop))
+			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop), stopFacts(stop))
 		}
 		return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, why, stop)
 	}
@@ -1575,7 +1575,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			// the box reclaimed and the record deleted, so nothing is
 			// coming back for this turn — and the executor log is told
 			// how it ended.
-			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, fate.abandon, err))
+			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, fate.abandon, err),
+				sandbox.EndFacts{})
 			return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, fate.abandon, err)
 		}
 		// A RUN WHOSE ENDING IS DECIDED, or whose record is gone, ends the
@@ -1583,7 +1584,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		// ([Engine.judgeResumeFailure]).
 		if fate.runEnded {
 			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply,
-				"its relaunch failed, and its run was ended with it", err))
+				"its relaunch failed, and its run was ended with it", err), sandbox.EndFacts{})
 			return fmt.Errorf("%w (the resumed turn's relaunch failed and its run was ended with it): %w",
 				sandbox.ErrResumeAbandoned, err)
 		}
@@ -2204,7 +2205,8 @@ func limitedBeforeWork(ctx context.Context, in resumeInput, spent bool) *runner.
 // unknown, never that the turn did not reply.
 func (e *Engine) recordResume(ctx context.Context, in resumeInput, res turn.Result, reply turn.Reply) {
 	if !res.Suspended {
-		e.oweExecutorEnd(ctx, in.Run, resumedEnding(in, res, reply))
+		e.oweExecutorEnd(ctx, in.Run, resumedEnding(in, res, reply),
+			sandbox.EndFacts{Answered: e.runSteers.answeredWakes(in.Run, res.Answered)})
 	}
 }
 

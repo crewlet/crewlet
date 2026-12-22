@@ -395,7 +395,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the end a turn's frame decided, owed on its run's record",
 		call: func(t *testing.T, rig *coordRig) {
 			if _, err := rig.coordinator.OweEnd(t.Context(), "t1",
-				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil {
+				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
 				t.Logf("OweEnd: %v", err)
 			}
 		},
@@ -1857,11 +1857,13 @@ func (s *refusingStore) RetireSessions(ctx context.Context, turnID string, loss 
 	return s.inner.RetireSessions(ctx, turnID, loss, sessions)
 }
 
-func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage) (PendingRun, bool, error) {
+func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.RawMessage,
+	facts EndFacts) (PendingRun, bool, error) {
+
 	if s.called("OweEnd") {
 		return PendingRun{}, false, errRefusedCall
 	}
-	return s.inner.OweEnd(ctx, turnID, ending)
+	return s.inner.OweEnd(ctx, turnID, ending, facts)
 }
 
 func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {

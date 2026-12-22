@@ -31,7 +31,8 @@ const wakeNameMax = steer.MaxNameRunes
 // saying who they are to this turn, whom they wrote for and whose permissions
 // the run holds ([wakeWho]); its line saying where it was written (in the
 // conversation this turn works in, or another it names), whether it asks for
-// an answer, how many characters of it are not shown (w.Cut) and its id, or
+// an answer, how many characters of it are not shown (w.Cut), the earlier run
+// that read it and never answered (w.Earlier) and its id, or
 // that the run handed it back ([wakeHandle]); then the writer's words inside
 // their fence (w.Label). STATEMENTS, as [SteerMessage]'s
 // are, decided by the engine from identity, and never a note's: it neither
@@ -54,6 +55,10 @@ func WakeMessage(w steer.Wake, b provenance.Boundary, conversation string) strin
 	if w.Cut > 0 {
 		line += " It runs " + strconv.Itoa(w.Cut) + " characters past what is shown here, and the rest is " +
 			"where it was written."
+	}
+	if r := w.Earlier; r.Turn != "" {
+		line += " " + earlierRead(EarlierRun{Turn: r.Turn, Outcome: r.Outcome, StoppedBy: r.StoppedBy},
+			"this message", b)
 	}
 	line += " " + wakeHandle(w)
 	fenced := provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text)

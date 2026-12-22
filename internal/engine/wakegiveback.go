@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -57,31 +59,66 @@ func givenBackID(turnID, wake string) uuid.UUID {
 }
 
 // givenBackKey is the completion-ledger key whose detail says what became of
-// the run that read trigger's delivery and gave it back ([earlierRun]).
+// the run that read trigger's delivery and gave it back ([steer.EarlierRun]).
 func givenBackKey(trigger string) string {
 	return workkey.Derive([]string{"wake-given-back", trigger})
 }
 
-// earlierRun is the run that read a message and ended without answering it: the
-// facts the message's own turn is told, which judges them.
-type earlierRun struct {
-	Turn      string               `json:"turn"`
-	Outcome   executorkeep.Outcome `json:"outcome,omitempty"`
-	StoppedBy string               `json:"stopped_by,omitempty" untrusted:"name"`
-}
-
 // earlierRunOf is the run detail, a [givenBackKey] mark's, names; false for none.
-func earlierRunOf(detail string) (earlierRun, bool) {
-	var run earlierRun
+func earlierRunOf(detail string) (steer.EarlierRun, bool) {
+	var run steer.EarlierRun
 	if detail == "" || json.Unmarshal([]byte(detail), &run) != nil || run.Turn == "" {
-		return earlierRun{}, false
+		return steer.EarlierRun{}, false
 	}
 	return run, true
 }
 
+// earlierRun is the run that read wake, a message on handle's inbox, before and
+// gave it back; the zero value for none. AN ERROR LEAVES THE WAKE QUEUED: filed
+// without the fact, the run that reads it could do the work twice.
+func (s *runSteers) earlierRun(ctx context.Context, handle, wake string) (steer.EarlierRun, error) {
+	if s.completions == nil {
+		return steer.EarlierRun{}, nil
+	}
+	key := givenBackKey(wake)
+	by, err := s.completions.WorkedBy(ctx, handle, []string{key})
+	if err != nil {
+		return steer.EarlierRun{}, fmt.Errorf("engine: reading whether a run gave message %s back: %w", wake, err)
+	}
+	run, _ := earlierRunOf(by[key])
+	return run, nil
+}
+
+// answeredWakes is which wakes run's steps read had their answer delivered, by
+// id, for the turn's end to mark on the record ([sandbox.EndFacts.Answered]):
+// each whose answer a round delivered ([turn.Result.Answered]) no earlier than
+// the round that read it, or, for one the round's review read, after that. ONE
+// ANSWER COUNTS FOR EVERYBODY WAITING ON ITS SURFACE, as the turn is held to
+// one there. A wake left out is given back: it runs again at worst.
+func (s *runSteers) answeredWakes(run sandbox.PendingRun, answered []turn.RoundAnswers) []string {
+	var out []string
+	for _, n := range run.Steer.Notes {
+		if !n.IsWake() || n.WakeEnd() != types.JoinDelivered || n.Read == nil || n.Read.Iteration <= 0 {
+			continue
+		}
+		from := n.Read.Iteration
+		if n.Read.Phase != string(types.PhaseExecute) {
+			from++
+		}
+		for _, w := range s.openWakes(run.TurnID, n) {
+			if !w.HandedBack && slices.ContainsFunc(answered, func(r turn.RoundAnswers) bool {
+				return r.Round >= from && slices.ContainsFunc(r.Answers, turn.ParseReply(w.Owes).Equal)
+			}) {
+				out = append(out, w.ID)
+			}
+		}
+	}
+	return out
+}
+
 // earlierRunsOf is earlier as a turn on evs is told it: one a run, in evs' order,
 // with how many of them it read.
-func earlierRunsOf(evs []*events.Event, earlier map[uuid.UUID]earlierRun) []prompts.EarlierRun {
+func earlierRunsOf(evs []*events.Event, earlier map[uuid.UUID]steer.EarlierRun) []prompts.EarlierRun {
 	var out []prompts.EarlierRun
 	at := map[string]int{}
 	for _, ev := range evs {
@@ -200,7 +237,7 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 	if len(back) == 0 {
 		return nil
 	}
-	detail, err := json.Marshal(earlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy})
+	detail, err := json.Marshal(steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy})
 	if err != nil {
 		return fmt.Errorf("engine: encoding how turn %s ended: %w", run.TurnID, err)
 	}
@@ -238,11 +275,20 @@ type sandboxWake struct {
 	job  string
 }
 
-// stoppedByWriter reports whether w's writer is who stopped run: the same name
-// of the same kind, as both were recorded. A stopper that cannot be matched
-// counts as somebody else, whose stop ends nobody's message.
+// stoppedByWriter reports whether w's writer is who stopped run, on the run
+// ([sandbox.PendingRun.Stop]) or under its turn's own frame
+// ([sandbox.PendingRun.FrameStop]): the same name of the same kind, as both were
+// recorded. A stopper that cannot be matched counts as somebody else, whose stop
+// ends nobody's message.
 func stoppedByWriter(run sandbox.PendingRun, w steer.Wake) bool {
-	return run.Stop != nil && w.By != "" && w.By == run.Stop.By && string(w.ByKind) == run.Stop.ByKind
+	by, kind := "", ""
+	switch {
+	case run.Stop != nil:
+		by, kind = run.Stop.By, run.Stop.ByKind
+	case run.FrameStop != nil:
+		by, kind = run.FrameStop.By, run.FrameStop.ByKind
+	}
+	return w.By != "" && w.By == by && string(w.ByKind) == kind
 }
 
 // markGivenBack records, by each of triggers, how the run that read it ended
