@@ -3,6 +3,7 @@ package harnessprofile
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -182,7 +183,7 @@ func (r FileRule) decode(content []byte) (map[string]any, error) {
 	if r.toml() {
 		doc := map[string]any{}
 		if _, err := toml.Decode(string(content), &doc); err != nil {
-			return nil, fmt.Errorf("not TOML: %w", err)
+			return nil, fmt.Errorf("not TOML%s", TOMLFault(err))
 		}
 		return doc, nil
 	}
@@ -194,6 +195,21 @@ func (r FileRule) decode(content []byte) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	return jsonObject(body)
+}
+
+// TOMLFault is where err, a person's file refused as TOML, says the fault is:
+// ` (line 3, at the key "model")`, empty where it does not say. NEVER THE
+// PARSER'S OWN WORDS, which quote what it tripped on: a credential whose
+// quotes were forgotten.
+func TOMLFault(err error) string {
+	var at toml.ParseError
+	if !errors.As(err, &at) {
+		return ""
+	}
+	if at.LastKey == "" {
+		return fmt.Sprintf(" (line %d)", at.Position.Line)
+	}
+	return fmt.Sprintf(" (line %d, at the key %q)", at.Position.Line, at.LastKey)
 }
 
 // encode writes doc in the file's format and in like's layout, like being the
