@@ -425,7 +425,7 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 	}
 
 	j := &scriptJob{t: t, dir: dir, home: home, paths: paths, exited: make(chan error, 1), alive: alive}
-	args := append(append([]string{}, argv[1:]...), "-c", script)
+	args := append(append([]string{}, argv[1:]...), scriptFile(t, script))
 	j.cmd = exec.Command(argv[0], args...) //nolint:gosec // the script under test
 	j.cmd.Dir = dir
 	j.cmd.Env = append(append([]string{
@@ -515,7 +515,7 @@ func startPieces(t *testing.T, sh boxShell, body string) *scriptJob {
 		argv = []string{"sh"}
 	}
 	j := &scriptJob{t: t, dir: dir, home: dir, paths: executor.Paths{Home: dir}, exited: make(chan error, 1)}
-	args := append(append([]string{}, argv[1:]...), "-c", sh.prelude+body)
+	args := append(append([]string{}, argv[1:]...), scriptFile(t, sh.prelude+body))
 	j.cmd = exec.Command(argv[0], args...) //nolint:gosec // the pieces under test
 	j.cmd.Dir = dir
 	j.cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FAKE_DIR=" + dir}

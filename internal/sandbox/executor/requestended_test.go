@@ -765,7 +765,7 @@ func selectorShells(t *testing.T) []selectorShell {
 
 // command runs script under sh, with its tools.
 func (sh selectorShell) command(t *testing.T, script string) *exec.Cmd {
-	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(sh.argv[1:len(sh.argv):len(sh.argv)], "-c", script)...) //nolint:gosec // the script under test
+	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(sh.argv[1:len(sh.argv):len(sh.argv)], scriptFile(t, script))...) //nolint:gosec // the script under test
 	if sh.dir != "" {
 		cmd.Env = append(os.Environ(), "PATH="+sh.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
