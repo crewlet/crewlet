@@ -99,13 +99,13 @@ func whenRead(r io.Reader, n int) <-chan time.Time {
 	at := make(chan time.Time, 1)
 	go func() {
 		buf := make([]byte, 4096)
-		total := 0
+		total, told := 0, false
 		for {
 			k, err := r.Read(buf)
 			total += k
-			if total >= n && at != nil {
+			if total >= n && !told {
 				at <- time.Now()
-				at = nil
+				told = true
 			}
 			if err != nil {
 				return
