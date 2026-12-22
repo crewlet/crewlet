@@ -9,16 +9,21 @@ package executor
 // reads each from.
 func (p Paths) CopilotHome() string { return p.Home + "/.copilot" }
 
-// CopilotSettings is the home's user-level settings file, which every run
-// sets its own keys in, keeping the rest ([copilotSettings]), and puts back
-// as the home had it once it ends ([Copilot.homeRestore]).
+// CopilotConfig is the home's config.json: the login Copilot signs in from and
+// the state it keeps itself, its trusted folders among them, where a run
+// trusts its start directory ([copilotTrustedConfig]).
+func (p Paths) CopilotConfig() string { return p.CopilotHome() + "/config.json" }
+
+// CopilotSettings is the home's user-level settings file, which the run reads
+// as the home has it and Copilot saves the run's `--experimental` into, put
+// back as the home had it once the run ends ([Copilot.homeRestore]).
 func (p Paths) CopilotSettings() string { return p.CopilotHome() + "/settings.json" }
 
 // CopilotInstructions is where a Copilot run's standing instructions are
 // written, the home's own and its checkouts' sections after them
 // ([Copilot.checkoutHome]): Copilot appends this file to its own system prompt
 // after its tool list and before the repository's instructions, and renders it
-// afresh on every resume (measured on 1.0.114), so a continued run is told by
+// afresh on every resume (measured on 1.0.129), so a continued run is told by
 // its own launch. The home's file is held and put back.
 func (p Paths) CopilotInstructions() string { return p.CopilotHome() + "/copilot-instructions.md" }
 
@@ -27,7 +32,8 @@ func (p Paths) CopilotInstructions() string { return p.CopilotHome() + "/copilot
 func (p Paths) CopilotHeldInstructions() string { return p.WorkDir() + "/copilot-home-instructions.md" }
 
 // CopilotHeldSettings is the home's own [Paths.CopilotSettings], held while
-// the run's keys stand in it ([holdHome], [Copilot.homeRestore]).
+// Copilot's save of the run's `--experimental` stands in it ([holdHome],
+// [Copilot.homeRestore]).
 func (p Paths) CopilotHeldSettings() string { return p.WorkDir() + "/copilot-home-settings.json" }
 
 // CopilotExtension is the directory of the run's notes extension
@@ -56,13 +62,14 @@ func (p Paths) CopilotExtensionFresh() string { return p.WorkDir() + "/copilot-e
 // run's other artefacts, cleared before every run ([Copilot.artifactFiles]).
 func (p Paths) CopilotNotesState() string { return p.WorkDir() + "/copilot-notes-state.json" }
 
-// CopilotGuardSettings is where the launch writes the settings the guard asks
-// the box's Copilot about ([copilotGuard]), which the guard's shell moves into
-// a home of its own. Beside the run's other artefacts, never in the home.
-func (p Paths) CopilotGuardSettings() string { return p.WorkDir() + "/copilot-guard-settings.json" }
+// CopilotGuardDir is the guard's scratch ([copilotGuardCommand]): a home of
+// its own the box's Copilot is asked about, holding a copy of the home's
+// settings.json, and what it said on stderr. Beside the run's other artefacts,
+// never in the home, removed as each ask ends and by the clear.
+func (p Paths) CopilotGuardDir() string { return p.WorkDir() + "/copilot-guard" }
 
 // CopilotSkills is the home's skills directory, which Copilot lists every
-// `<dir>/SKILL.md` of at launch (measured on 1.0.114), where a run copies its
+// `<dir>/SKILL.md` of at launch (measured on 1.0.129), where a run copies its
 // checkouts' skills ([Copilot.checkoutHome]).
 func (p Paths) CopilotSkills() string { return p.CopilotHome() + "/skills" }
 
@@ -111,6 +118,11 @@ func (p Paths) CopilotExtensionOff() string { return p.WorkDir() + "/copilot-ext
 // turn Copilot Memory off ([copilotMemoryOff]): the script then starts the
 // run without --enable-memory. Its text names the file and the key.
 func (p Paths) CopilotMemoryOff() string { return p.WorkDir() + "/copilot-memory-off" }
+
+// CopilotSettingsAside is the file a launch writes where it holds the home's
+// settings.json aside, Copilot applying none of it ([copilotSettingsAside]):
+// the script says its text on the run's error stream.
+func (p Paths) CopilotSettingsAside() string { return p.WorkDir() + "/copilot-settings-aside" }
 
 // CopilotArmed is the mark the run's extension writes as its session starts,
 // removed before every attempt: its absence says the extension never ran

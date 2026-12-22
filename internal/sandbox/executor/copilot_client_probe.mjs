@@ -1,9 +1,9 @@
 // The stand-in of the Copilot SDK's main module (`@microsoft/copilot-sdk`) the
 // suite installs beside copilot_steer_probe.mjs: the second client the notes
 // extension opens to delete a launch attempt Copilot refused. It holds the
-// extension to the contract Copilot 1.0.114 kept (measured): a client is made
+// extension to the contract Copilot 1.0.129 kept (measured): a client is made
 // with mode "coding-agent" and `_internalConnection: {kind: "parent-process"}`,
-// which start() refuses otherwise as 1.0.114 does (row R19g); its rpc answers
+// which start() refuses otherwise as 1.0.129 does (row R19g); its rpc answers
 // only once started ("Client is not connected", row R17a); and
 // `rpc.sessions.bulkDelete({sessionIds})` deletes those sessions (rows R17d,
 // R19w). Reports, one JSON object a line on stdout: `client` (the options),

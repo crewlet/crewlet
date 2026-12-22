@@ -32,7 +32,7 @@ func codexCheckouts(limit int) checkoutSpec {
 // beside the run ([codexRestoreHome]), and CODEX_HOME's skills, each copied as
 // `<repository>:<skill>`.
 func (Codex) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.CodexRepo(), helper: paths.CodexNoteHelper(), launch: paths.CodexCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.CodexRepo(), helper: paths.CodexNoteHelper(), launch: paths.CodexCheckoutLaunch(),
 		agents: []string{paths.CodexHome() + "/AGENTS.md"}, held: paths.CodexHomeInstructions(), sections: paths.CodexRepoAgents(),
 		skills: paths.CodexSkills(), copied: paths.CodexRepoSkills()}
 }

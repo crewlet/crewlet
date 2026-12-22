@@ -400,7 +400,7 @@ func TestAHomeFileKeptThroughALinkIsWrittenThroughIt(t *testing.T) {
 			wrote, _ := box.ReadFile(t.Context(), live)
 			var shell bool
 			for _, e := range box.Execs() {
-				shell = shell || strings.Contains(e.Command, "> "+shellword.Quote(live))
+				shell = shell || !strings.HasPrefix(e.Command, "if [ -L ") && strings.Contains(e.Command, shellword.Quote(live))
 			}
 			if tc.through && (wrote != nil || !shell) {
 				t.Errorf("through a link the box wrote %q at the path, and its shell wrote through it: %v; "+

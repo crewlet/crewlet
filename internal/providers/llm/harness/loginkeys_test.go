@@ -157,7 +157,7 @@ func TestASettingsFileIsNeitherExportedNorLoggedOut(t *testing.T) {
 }
 
 // BOTH OF COPILOT'S LOGIN ENTRIES ARE ITS LOGIN. On its first use of a login
-// under copilotTokens, Copilot 1.0.114 adds the same token under authTokens,
+// under copilotTokens, Copilot 1.0.129 adds the same token under authTokens,
 // and signs in from authTokens alone (measured, see the profile). A config.json
 // holding either is carried out as a login, and is no settings file a logout
 // keeps; holding neither, it is the harness's settings alone.
@@ -184,7 +184,7 @@ func TestBothOfCopilotsLoginEntriesAreItsLogin(t *testing.T) {
 		"its first entry": {`{"copilotTokens": {"https://github.com:someone": "placeholder"}}`, true},
 		"its second entry alone": {`{"copilotTokens": {}, "authTokens": ` +
 			`{"https://github.com:someone:github": {"token": "placeholder"}}}`, true},
-		"both, as 1.0.114 leaves it": {`{"copilotTokens": {"https://github.com:someone": "placeholder"}, ` +
+		"both, as 1.0.129 leaves it": {`{"copilotTokens": {"https://github.com:someone": "placeholder"}, ` +
 			`"authTokens": {"https://github.com:someone:github": {"token": "placeholder"}}}`, true},
 		"neither": {`{"firstLaunchAt": "2026-11-22T00:00:00.000Z", "authTokens": {}}`, false},
 	} {

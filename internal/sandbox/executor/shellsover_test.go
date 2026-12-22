@@ -44,16 +44,16 @@ func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 		over string
 	}{
 		{executor.ClaudeCodeName, "claude-code-2.1.310/shell", "25 26 27 28 "},
-		{"copilot", "copilot-1.0.114/shell", "56 57 "},
-		{"copilot", "copilot-1.0.114/again", "87 88 "},
-		{"copilot", "copilot-1.0.114/againcut", ""},
-		{"copilot", "copilot-1.0.114/busy", ""},
-		{"copilot", "copilot-1.0.114/mid", "39 "},
-		{"copilot", "copilot-1.0.114/grand", "74 75 "},
-		{"copilot", "copilot-1.0.114/failed", "44 45 "},
-		{"copilot", "copilot-1.0.114/wf", "51 "},
-		{"copilot", "copilot-1.0.114/foreground", "77 78 "},
-		{"copilot", "copilot-1.0.114/noresult", "29 30 31 32 "},
+		{"copilot", "copilot-1.0.129/shell", "56 57 58 59 "},
+		{"copilot", "copilot-1.0.129/again", "87 88 89 90 "},
+		{"copilot", "copilot-1.0.129/againcut", ""},
+		{"copilot", "copilot-1.0.129/busy", "75 76 77 78 "},
+		{"copilot", "copilot-1.0.129/mid", "39 "},
+		{"copilot", "copilot-1.0.129/grand", "74 75 76 77 "},
+		{"copilot", "copilot-1.0.129/failed", "44 45 46 47 "},
+		{"copilot", "copilot-1.0.129/wf", "51 "},
+		{"copilot", "copilot-1.0.129/foreground", "77 78 79 80 "},
+		{"copilot", "copilot-1.0.129/noresult", "29 30 31 32 33 38 39 40 41 "},
 		{executor.ClaudeCodeName, "claude-code-2.1.310/default", ""},
 		{executor.ClaudeCodeName, "claude-code-2.1.310/ceiling", ""},
 	} {
@@ -126,7 +126,7 @@ func TestARunIsNotOverWithASubAgentAtWork(t *testing.T) {
 // Mutation: take the sub-agent as at work from its own turn alone.
 func TestACopilotRunIsNotOverWithWorkJustGiven(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.114", "again.jsonl"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.129", "again.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

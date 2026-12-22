@@ -18,7 +18,7 @@ import (
 // copilotTrimSession is the session [copilotPackRun] packs.
 const copilotTrimSession = "77777777-7777-4777-8777-777777777777"
 
-// copilotUnreadKinds are the events the measurement found a 1.0.114 resume
+// copilotUnreadKinds are the events the measurement found a 1.0.129 resume
 // never reads before its newest applied compaction, written out apart from
 // [copilotTrimmedKinds], which the pack cuts by.
 var copilotUnreadKinds = []string{"assistant.message", "assistant.turn_start", "assistant.turn_end",
@@ -26,7 +26,7 @@ var copilotUnreadKinds = []string{"assistant.message", "assistant.turn_start", "
 	"hook.end", "session.shutdown", "session.resume", "session.usage_checkpoint", "session.compaction_start",
 	"session.compaction_complete"}
 
-// copilotResumeLoads is what a 1.0.114 resume of journal loads, read as the
+// copilotResumeLoads is what a 1.0.129 resume of journal loads, read as the
 // measurement read it (each line's own type and data, decoded): every line
 // from the `session.compaction_start` of the newest compaction that applied
 // on, and before it every line but those of [copilotUnreadKinds]; journal
@@ -108,7 +108,7 @@ const copilotTrimMember = copilotSessionState + "/" + copilotTrimSession + "/eve
 
 // A TRIMMED COPILOT PACK KEEPS WHAT ITS RESUME LOADS: past the point, the packed
 // journal is every line from its newest applied compaction's start on and,
-// before it, every line a 1.0.114 resume reads (its first, every person's
+// before it, every line a 1.0.129 resume reads (its first, every person's
 // message and instruction update), as the measured resume reads them; the
 // workspace and checkpoints go beside it whole, and the pack says what it
 // kept beside the archive.
@@ -184,7 +184,7 @@ func TestACopilotPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 // point.
 //
 // Mutation: drop the release's check, or trim on a release that reads as
-// 1.0.114's prefix, and a case goes red.
+// 1.0.129's prefix, and a case goes red.
 func TestOnlyTheMeasuredCopilotReleaseIsTrimmed(t *testing.T) {
 	t.Parallel()
 	journal := copilotFixture(t, "compacted-twice.events.jsonl")
@@ -228,8 +228,8 @@ func TestEveryCopilotPackTrimsAtTheTakesBounds(t *testing.T) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}
-	for printed, want := range map[string]string{"GitHub Copilot CLI 1.0.114.": "1.0.114",
-		"GitHub Copilot CLI 1.0.114-beta.1.": "", "": ""} {
+	for printed, want := range map[string]string{"GitHub Copilot CLI 1.0.129.": "1.0.129",
+		"GitHub Copilot CLI 1.0.129-beta.1.": "", "": ""} {
 		out, _, code := codexShell(t, t.TempDir(), "v="+shellword.Quote(printed)+"\n"+bareReleaseShell(trimRelVar)+
 			`printf '%s' "$`+trimRelVar+`"`)
 		if code != 0 || out != want || releaseOf(printed) != want {

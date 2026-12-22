@@ -54,7 +54,7 @@ func hermesCheckouts(paths Paths) checkoutSpec {
 // and the home's skills, each copy `<repository>:<skill>`. A launch's gate is
 // [hermesLaunchHome]'s.
 func (Hermes) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.HermesCheckouts(), helper: paths.HermesNoteHelper(),
+	return checkoutHome{box: paths.Box, state: paths.HermesCheckouts(), helper: paths.HermesNoteHelper(),
 		launch: paths.HermesCheckoutLaunch(), sections: paths.HermesCheckoutSections(), skills: paths.HermesSkills(),
 		copied: paths.HermesCheckoutSkillsCopied()}
 }

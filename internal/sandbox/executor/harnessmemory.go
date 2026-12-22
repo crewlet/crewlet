@@ -461,24 +461,20 @@ const qwenVariableAbove = "the harness's environment, above every settings tier:
 	"settings `env` sets it on, or whose settings `env` names a variable for it, as Qwen Code fills a variable " +
 	"its environment lacks from them (0.28.4, read; measured, testdata/qwen/0.28.4/memory/measured.txt)"
 
-// copilotProviderModel reports whether a run handed model under env runs on a
-// providers file's model, which 1.0.114 offers no memory tool: one written
-// `<provider>/<id>`, as --model or, without it, COPILOT_MODEL names it; or none
-// named beside COPILOT_PROVIDERS_CONFIG, whose provider then runs. A bare id is
-// GitHub's, a providers file's or not (all measured, measured.txt). With
-// neither, the run's home decides (its settings.json's model, its
-// providers.json), which the engine does not see: judged offered, as the
-// seat's note says only what becomes of what Copilot saves, true of a run
-// that saves nothing.
-func copilotProviderModel(model string, env map[string]string) bool {
-	if model == "" {
-		model = env["COPILOT_MODEL"]
+// copilotProvidersFileModel reports whether a run handed model under env runs
+// on the model its providers file chooses, which 1.0.129 offers no memory tool:
+// none named, by --model or COPILOT_MODEL, beside COPILOT_PROVIDERS_CONFIG. A
+// model named, `<provider>/<id>` or GitHub's bare id, is offered it (all
+// measured, measured.txt). With neither, the run's home decides (its
+// settings.json's model, its providers.json), which the engine does not see:
+// judged offered, as the seat's note says only what becomes of what Copilot
+// saves, true of a run that saves nothing.
+func copilotProvidersFileModel(model string, env map[string]string) bool {
+	if model != "" || env["COPILOT_MODEL"] != "" {
+		return false
 	}
-	if model == "" {
-		_, file := env["COPILOT_PROVIDERS_CONFIG"]
-		return file
-	}
-	return strings.Contains(model, "/")
+	_, file := env["COPILOT_PROVIDERS_CONFIG"]
+	return file
 }
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
@@ -490,7 +486,7 @@ func copilotProviderModel(model string, env map[string]string) bool {
 // becomes of what Copilot saves, true for a run of any member and for a
 // Copilot run offered no memory tool, and names no tool (ADR-0214). The
 // account is the run's sign-in, its entry's unless the seat's env signs in
-// (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt; read,
+// (entryEnv). Measured, testdata/copilot/1.0.129/memory/measured.txt; read,
 // GitHub's copilot-memory and `copilot help config`.
 const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
 	"as a \"user\" preference (\"repository\", offered only to a run started inside a github.com checkout, is " +
@@ -600,16 +596,16 @@ var harnessMemory = map[string]memoryStore{
 	CopilotName: {State: memoryVendor,
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
-				"\"memory\": false (measured, testdata/copilot/1.0.114/memory/measured.txt), so it is left off " +
+				"\"memory\": false (measured, testdata/copilot/1.0.129/memory/measured.txt), so it is left off " +
 				"where the user's settings.json sets memory false (copilotMemoryOff), the one tier that sets it; " +
 				"above it only GitHub's own, the account's choice and its enterprise's, organization's and " +
 				"repository's policies (read, GitHub's manage-for-yourself page)"}},
 		Background: backgroundNone,
 		OffWhen:    []string{"COPILOT_PROVIDER_BASE_URL"},
-		OffModel:   copilotProviderModel,
-		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in its " +
-			"system prompt under <memories> beside store_memory's and vote_memory's instructions; GitHub " +
-			"decides which and how many",
+		OffModel:   copilotProvidersFileModel,
+		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in a " +
+			"message of their own under <memories> ahead of the brief, store_memory's and vote_memory's " +
+			"instructions in its system prompt; GitHub decides which and how many",
 		Told:  copilotMemoryTold,
 		Tools: []string{"store_memory", "vote_memory"},
 		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
@@ -621,10 +617,10 @@ var harnessMemory = map[string]memoryStore{
 			"shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
 			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
 			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
-			"nor is a run on a providers file's model, `<provider>/<id>` by --model or COPILOT_MODEL or none " +
-			"named beside COPILOT_PROVIDERS_CONFIG, while that file beside a GitHub-hosted model leaves it on " +
-			"(measured, " +
-			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory and its expiry " +
+			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
+			"`<provider>/<id>` included, is offered both and recalls what GitHub serves, though there " +
+			"store_memory fails without the Copilot token a GitHub-hosted model's run holds (measured, " +
+			"testdata/copilot/1.0.129/memory/measured.txt); who sees and deletes a memory and its expiry " +
 			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
 		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
