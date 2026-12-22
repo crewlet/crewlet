@@ -7525,7 +7525,7 @@ node that answered runs a build that does not say. Each has the file's `path`,
 `why` it was left out (the reasons are [the
 take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
 newer build's is sent as it came), how many `takes` left it out, the last such
-take's turn (`turn_id`) and when the log applied that take (`at`), which may be
+take's turn (`turn_id`) and when the log recorded that take (`at`), which may be
 long after its run. `newest` says the set's newest take is one of them, so where
 it is false of every line, the newest take left nothing out. A line with an
 empty `path` and `why` is the files its takes could not name, `files` of them in
