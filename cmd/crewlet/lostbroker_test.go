@@ -57,6 +57,8 @@ secrets:
       material: %s
 api:
   port: 0
+backup:
+  enabled: false
 `, filepath.Join(dir, "crewlet.db"), srv.URL(), token, testKeyMaterial(t)))
 
 	args, err := json.Marshal([]string{"-config", boot, "-log-format", "json"})
@@ -202,9 +204,9 @@ api:
 	}
 
 	// AND THE START SAID WHAT ITS TIER A IS WORTH KNOWING before it built
-	// the engine: this document names no backup owner, so it carries that
-	// advisory, and a node booted from it logs the line whether or not
-	// anybody ever ran `crewlet validate` on the file.
+	// the engine: this document leaves its backups to somebody it does not name,
+	// so it carries that advisory, and a node booted from it logs the line
+	// whether or not anybody ever ran `crewlet validate` on the file.
 	if order := logOrder(output.String(), "config_advisory", "engine_starting"); !slices.IsSorted(order) ||
 		slices.Contains(order, -1) {
 		t.Errorf("config_advisory and engine_starting logged at lines %v, want the "+

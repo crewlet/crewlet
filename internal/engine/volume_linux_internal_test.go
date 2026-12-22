@@ -6,7 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
-	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/machine"
 )
 
 // ANOTHER FILESYSTEM IS ANOTHER VOLUME, read off the machine, not a fake:
@@ -16,15 +16,15 @@ import (
 // is the one directory known to be another filesystem on every Linux machine;
 // the arithmetic is held on every platform by the cases beside it.
 //
-// Mutation: make store.SameVolume answer true whatever it reads, and both halves go
+// Mutation: make machine.SameVolume answer true whatever it reads, and both halves go
 // red.
 func TestAnotherFilesystemIsAnotherVolume(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if store.SameVolume(dir, "/proc") {
+	if machine.SameVolume(dir, "/proc") {
 		t.Fatalf("%s and /proc read as one volume", dir)
 	}
-	if !store.SameVolume(dir, filepath.Join(dir, "beside")) {
+	if !machine.SameVolume(dir, filepath.Join(dir, "beside")) {
 		t.Fatalf("two directories of %s read as two volumes", dir)
 	}
 
@@ -35,7 +35,7 @@ func TestAnotherFilesystemIsAnotherVolume(t *testing.T) {
 	defer layout.Release()
 	size, err := codeCacheBudget(&b, layout, 16, cacheVolume{
 		free:   func(string) (int64, error) { return 100 * gib, nil },
-		same:   store.SameVolume,
+		same:   machine.SameVolume,
 		broker: noBroker,
 	})
 	if err != nil {

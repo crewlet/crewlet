@@ -14,7 +14,11 @@
 // ErrUndeclaredCodeCache).
 package nodememory
 
-import "context"
+import (
+	"context"
+
+	"github.com/crewlet/crewlet/internal/procfs"
+)
 
 // Reader reads the memory this node's processes may hold: [Read], or a test's.
 type Reader func() (Memory, error)
@@ -40,10 +44,13 @@ func Declared(ctx context.Context) Reader {
 type declaredKey struct{}
 
 // Memory is the memory this node's processes may hold, and From the file or
-// call that bound it, which an operator reads to see why.
+// call that bound it, which an operator reads to see why. Group is the control
+// group that sets it, whose use counts against it (internal/machine), the zero
+// Group where the memory is the machine's own.
 type Memory struct {
 	Bytes int64
 	From  string
+	Group procfs.Group
 }
 
 // The sources of a machine's own memory, as [Memory.From] names them where

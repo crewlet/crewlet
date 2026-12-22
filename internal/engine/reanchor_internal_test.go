@@ -1509,9 +1509,9 @@ func notReanchored(t *testing.T, e *Engine, domain string, before cursorRow, dur
 }
 
 // takenOfItsOwn reports a record a log takes on a booting node whatever a
-// reanchor does: every alarm the node raises (a fresh node's backup_age among
-// them) is kept as an episode on the Advisor's log ([advisordomain.KindAlarm]),
-// a write no reanchor of another log makes.
+// reanchor does: every alarm the node raises is kept as an episode on the
+// Advisor's log ([advisordomain.KindAlarm]), a write no reanchor of another log
+// makes.
 func takenOfItsOwn(domain string, env statelog.Envelope) bool {
 	return domain == (advisordomain.Domain{}).Name() && env.Kind == string(advisordomain.KindAlarm)
 }

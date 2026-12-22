@@ -50,6 +50,11 @@ func (p Paths) AgyBrain() string { return p.AgyHome() + "/brain" }
 // 1.5.30). Crewlet's own: agy names no such directory.
 func (p Paths) AgyGiven() string { return p.AgyHome() + "/" + agyGivenDir }
 
+// AgyGivenStaged records the name, in [Paths.AgyGiven], of the file a run writes
+// its roots to before its conversation has an id ([agyStageRoots]), of one shape
+// ([agyStagedShape]).
+func (p Paths) AgyGivenStaged() string { return p.WorkDir() + "/agy-given-staged" }
+
 // AgyLogs is where each Antigravity CLI process writes a log of its own, named
 // for the second it started (measured on 1.5.30).
 func (p Paths) AgyLogs() string { return p.AgyHome() + "/log" }

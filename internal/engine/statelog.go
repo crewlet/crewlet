@@ -336,7 +336,7 @@ type stateLog struct {
 	// donor) run under, and stop ends them. Held rather than re-derived: a
 	// goroutine started under the caller's context is one stop cannot end,
 	// and the wait then blocks for ever (package doc, "The core runtime").
-	// done is every one of them but the snapshot loop ([Engine.snapshots]).
+	// done is every one of them but the snapshot loop ([Engine.storeCopies]).
 	run  context.Context
 	stop context.CancelFunc
 	done sync.WaitGroup
@@ -774,7 +774,7 @@ func (s *stateLog) startLog(ctx, consumerCtx context.Context, host domainHost,
 }
 
 // Stop ends every loop this node started and waits for them, but for the
-// snapshot loop, which [Engine.waitSnapshots] joins. The appliers are
+// snapshot loop, which [Engine.waitCopies] joins. The appliers are
 // halted last, after [stateLog.done] drains: a runtime rejoin is in that group
 // and relaunches them on its way out ([Engine.rejoin]), so halting first let a
 // Stop mid-rejoin return with a relaunched set running against a store its
@@ -3345,34 +3345,9 @@ func (e *Engine) startSnapshots(ctx context.Context, boot *config.Bootstrap, s *
 	if snapErr != nil {
 		return
 	}
-	e.snapshots.Go(func() {
+	e.storeCopies.Go(func() {
 		e.snapshotLoop(s, snapshotter, root, snapshotWaitsFor(interval))
 	})
-}
-
-// waitSnapshots returns once the snapshot loop, which the state log's stop
-// ended, has returned. The store cannot cut a copy, so that is as long as the
-// copy it is in takes: it says so as often as the store's close does.
-func (e *Engine) waitSnapshots(ctx context.Context) {
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		e.snapshots.Wait()
-	}()
-	began := time.Now()
-	tick := time.NewTicker(store.CloseWaitReport)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ended:
-			return
-		case <-tick.C:
-			log.WarnContext(ctx, "statelog_snapshot_stop_waiting",
-				"waited", time.Since(began).String(),
-				"detail", "the stop goes on once the snapshot still copying the "+
-					"replicated estate has ended; a node killed now loses only that copy")
-		}
-	}
 }
 
 // donorDeps is this node's donor: it answers every request with its newest
@@ -3626,9 +3601,9 @@ func reportForSkip(reason, reported statelog.SkipReason, holds bool) noSnapshotR
 			Reason: reason,
 			Detail: "this node is the only member the fleet counts, so there " +
 				"is nobody to donate a snapshot to and none is taken; a single " +
-				"node is recovered from a backup (retention.backup_owner) " +
-				"rather than a donor snapshot, and this ends when a second node " +
-				"joins",
+				"node is recovered from a backup, which it takes of itself " +
+				"(`backup`), rather than a donor snapshot, and this ends when a " +
+				"second node joins",
 		}
 	}
 	return noSnapshotReport{

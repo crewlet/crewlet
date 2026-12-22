@@ -623,6 +623,10 @@ type DomainInputs struct {
 	// backup-age alarm ages. Nil where no backup covers the log.
 	BackupAge *time.Duration
 
+	// CreatedAt is when the log was made ([Runner.StreamCreatedAt]), and zero
+	// where that is unknown: how long one no backup covers has gone without.
+	CreatedAt time.Time
+
 	// SnapshotSkip is this node's snapshot loop's own reason for taking
 	// none, empty when it is taking them.
 	SnapshotSkip SkipReason
@@ -911,16 +915,14 @@ func (in ReportInputs) remedy(t Term) string {
 			"running, or a crashed one is still heartbeating. It clears itself " +
 			"when the holder finishes or goes stale."
 	case TermBackupFloor:
+		said := "No complete backup inside `backup_max_age`. Run `crewlet backup`, then " +
+			"find why the data nodes' own schedule took none (`backup_schedule_skipped` " +
+			"or `backup_schedule_failed` in their logs, unless `backup.enabled` is " +
+			"false); or set `backup_floor: operator` and run `crewlet retention ack`."
 		if in.BackupOwner != "" {
-			return fmt.Sprintf("No complete backup inside `backup_max_age`. Run "+
-				"`crewlet backup`, or set `backup_floor: operator` and run "+
-				"`crewlet retention ack`. This company's backup owner is %q.",
-				in.BackupOwner)
+			said += fmt.Sprintf(" This company's backup owner is %q.", in.BackupOwner)
 		}
-		return "No complete backup inside `backup_max_age`. Run `crewlet backup`, " +
-			"or set `backup_floor: operator` and run `crewlet retention ack`. No " +
-			"backup owner is configured: set `retention.backup_owner` so the " +
-			"next person reading this knows whose job it is."
+		return said
 	case TermSnapshotFloor:
 		return fmt.Sprintf("Fewer than %d nodes hold a verified snapshot. The "+
 			"snapshot block names each node and its loop's own skip reason.",
@@ -1158,6 +1160,9 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			perDomain.TrimBlockedFor = in.At.Sub(d.BlockedSince)
 		}
 		perDomain.BackupAge = held.BackupAge
+		if !held.CreatedAt.IsZero() {
+			perDomain.LogAge = Age(in.At.Sub(held.CreatedAt))
+		}
 		fired := Evaluate(perDomain)
 		// Folded only where both fire on this log: the trim_blocked raised
 		// on the backup term and the log's own backup_age.

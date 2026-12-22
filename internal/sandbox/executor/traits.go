@@ -135,7 +135,9 @@ func (r routeRole) Valid() bool {
 	return false
 }
 
-// routeVar is one variable a [router] declares, and its role.
+// routeVar is one variable a [router] declares, and its role: by name, or, as
+// a profile's identity_env writes one, by how a harness's variable per model
+// begins and a "*".
 type routeVar struct {
 	Name string
 	Role routeRole
@@ -228,6 +230,15 @@ type homeMender interface {
 // since a harness may leave directories alone (Pi).
 type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
+}
+
+// homeStager is a harness whose run writes a file of its own in the harness's
+// directory in the home, which other boxes may share, under a name it draws and
+// first records in the work directory: stagedGone is the shell removing the one
+// that record names, run by the clear before the record goes
+// ([Runner.ClearArtifacts]), a run killed outright having left both.
+type homeStager interface {
+	stagedGone(p Paths) string
 }
 
 // homeArtifactDirHolder is a harness whose directory in the home holds

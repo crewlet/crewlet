@@ -93,11 +93,13 @@ const codexListenWait = 60 * time.Second
 type codexTimes struct {
 	listen, stop time.Duration
 	clock        string
+	memory       codexMemoryWait
 }
 
 // codexRunTimes is the waits every run's script runs at.
 func codexRunTimes() codexTimes {
-	return codexTimes{listen: codexListenWait, stop: sandbox.JobStopGrace, clock: openCodeClock}
+	return codexTimes{listen: codexListenWait, stop: sandbox.JobStopGrace, clock: openCodeClock,
+		memory: codexMemoryWaits()}
 }
 
 // Script is the run's script ([codexScript]), run under sh as every runner's
@@ -165,14 +167,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
 		q(paths.CodexHome()))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
+	watch, unwatch := watcher("tpid", `while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; `+
+		`while kill -0 $$ 2> /dev/null; do spawned; `+watcherPoll+`; done`)
 	b.WriteString(goneFunction)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
 	// THEN what the nested hook left out said ([checkoutHome.saySkipped]) and
 	// THE HOME'S OWN CONFIGURATION BACK once the server is gone ([codexRestoreHome]).
-	line(`stop() { end "$tpid"; end "$gpid"; end "$hpid"; end "$apid" again; tpid= gpid= hpid= apid=; rm -f %s; %s; %s; }`,
-		sock, Codex{}.checkoutHome(paths).saySkipped(), codexRestoreHome(paths))
+	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; %s; %s; }`,
+		strings.TrimSpace(unwatch), sock, Codex{}.checkoutHome(paths).saySkipped(), codexRestoreHome(paths))
 	// THE THREAD, off the stream's first line past [recordsDueMark], the one
 	// `exec --json` prints as the server starts the thread, before its turn:
 	// written for the helper and reported for collection, with where the run
@@ -184,7 +188,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexAborted(paths))
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %s; exit "$1"; }`, serverLog)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; %s; thread || :; stop; finish; %s; rm -f %s; exit "$1"; }`,
+		strings.TrimSpace(unwatch), codexMemoryCut(paths, times.memory), serverLog)
 	// said: the end of what the server printed, its retries' records left out. A
 	// line that is no JSON record is not the form asked for, so nothing tells
 	// whether it is a retry's: it is not said, only that it was there. `said all`
@@ -264,9 +269,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ([codexPointer]), then its sub-agents' as they start ([codexSpawnedPointer]).
 	b.WriteString(codexPointer(paths))
 	b.WriteString(codexSpawnedPointer(paths))
-	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do spawned; sleep %s; done ) &`,
-		spawnedRecordsPoll)
-	line(`tpid=$!`)
+	b.WriteString(watch)
 
 	if helped {
 		b.WriteString(codexStartHelper(req, session, paths))
@@ -279,7 +282,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0),
 	// and the run held open until its sub-agents are done ([codexRun]).
-	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != ""))
+	b.WriteString(codexMemoriesConfig(paths, times.memory))
+	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != "", times.memory))
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	if helped {
@@ -288,11 +292,12 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
 			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	}
-	// The watcher stopped before the last read, so no two writers race on the
-	// report's staging file; the rollout read too, for the count of a run
-	// whose first turn failed and never reached the loop that reads it.
-	line(`end "$tpid"; tpid=; thread || :; rollout || :`)
-	b.WriteString(codexSettledLine(paths))
+	// The watcher over before the last read ([watcher]), so no two writers race
+	// on a staging file; the rollout read too, for the count of a run whose
+	// first turn failed and never reached the loop that reads it.
+	b.WriteString(unwatch)
+	line(`thread || :; rollout || :`)
+	line(`[ -e %s ] || settled`, q(paths.Finishing()))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn
 		// was aborted by an interrupt: a turn whose Nth response was its final
@@ -301,6 +306,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 			q(paths.CodexCapFired()), codexCappedEvent, limit)
 	}
 	b.WriteString(codexAskOwnThread(paths))
+	b.WriteString(codexMemoryCounted(paths, times.memory))
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)
@@ -540,37 +546,52 @@ func codexAborted(paths Paths) string {
 		shellword.Quote(paths.CodexSessions()))
 }
 
-// codexFinish defines the script's `finish`, run once Codex and everything
-// beside it have stopped, on the run's own end and a teardown's alike: the
-// session is the thread Codex reported, else the one it continued, as
-// collection reads it ([Runner.ReportedSession]); the rollout lines the run
-// appended of the kinds the result reads go to the stream
-// ([codexRolloutEvent]), each told by the kind its line opens with, as
-// [codexRolloutKinds] matches it, a rollout that is there and cannot be read
-// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]) and
-// the shells that ended with it ([codexShells]); its memory's baseline is named
-// ([codexBaselineKept]); and the session is packed ([codexCapture]).
+// codexFinish defines what a run's script reads and packs of what its Codex
+// left: `settled`, the count of its sub-agents; `answered`, all of its turns';
+// and `finish`, run once Codex and everything beside it have stopped, on the
+// run's own end and a teardown's alike, which runs `answered` where the run did
+// not itself, held for its memory ([codexPasses]). The session is the thread
+// Codex reported, else the one it continued, as collection reads it
+// ([Runner.ReportedSession]).
+//
+// `answered` appends the rollout lines the run wrote of the kinds the result
+// reads ([codexRolloutEvent], [codexRolloutKinds]), a rollout that is there and
+// cannot be read said ([unreadRecordShell]), its sub-agents' spend
+// ([codexSpawned]) and the shells that ended with it ([codexShells]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	sessions := shellword.Quote(paths.CodexSessions())
+	lost := lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n"
 	b.WriteString(unreadRecordShell)
-	b.WriteString("finish() {\n")
-	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
-	fmt.Fprintf(&b, `rr=; r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
-		shellword.Quote(paths.CodexSessions()))
+	line(`settled() {`)
+	b.WriteString(codexSettledLine(paths))
+	line(`}`)
+	line(`found() { [ -z "$tid" ] || sid=$tid; r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); }`,
+		sessions)
+	line(`answered() {`)
+	line(`found; rr=`)
 	b.WriteString(codexRequestsOpen())
-	fmt.Fprintf(&b, `if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
-if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
-		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
-		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+	line(`if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
+if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`,
+		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexRequestsRead(paths))
-	b.WriteString(codexAskedRead(paths))
 	b.WriteString(codexShells(paths))
-	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
+	b.WriteString(lost)
 	b.WriteString(recordsRead())
+	line(`}`)
+	// WHAT THE MEMORY ASKED FOR is read once the server is gone, and so is a
+	// request of its that was lost.
+	line(`finish() {`)
+	line(`if [ -e %s ]; then`, shellword.Quote(paths.Finishing()))
+	b.WriteString(lost)
+	line(`else answered; fi`)
+	line(`found`)
+	b.WriteString(codexAskedRead(paths))
 	b.WriteString(codexBaselineKept(paths))
 	b.WriteString(codexCapture(paths))
-	b.WriteString("}\n")
+	line(`}`)
 	return b.String()
 }
 
@@ -635,20 +656,20 @@ const codexStep = `s/` + codexRecordOpens + codexStepOpens + `,"turn_id":"\([^" 
 // until the response's token_usage_record or the turn's end, a refused one's
 // included. A DROPPED REPLY LEAVES NO RECORD, SO A TURN'S STEPS OUTNUMBER ITS
 // RECORDS, less each compaction's own, the one before its `compacted`, and one
-// whose calls had not ended. Counted, never ordered by time: a rollout's line is
-// stamped as it is written. Measured on 0.171.0.
+// whose calls had not ended, of a turn a rollout names alone: the memory's agent
+// keeps none. Counted, never by time. Measured on 0.171.0.
 var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = 0; l = "" } `+
 	`$1 == "file" { over(); f = 1; next } !f { if ($1 == "step") s[$2]++; next } `+
 	`/^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"/ { `+
 	`if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call"/) n++; `+
 	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call_output"/) { if (n > 0) n--; o = !n } `+
-	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = 1 } `+
+	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = 1; own[key("turn_id")] = 1 } `+
 	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/) o = !n; `+
 	`else if (/^[^}]*"type":"compacted"/) { if (l != "") r[l]--; l = "" } `+
 	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) o = 0; `+
 	`else if (/^[^}]*"type":"token_usage_record"/) { o = 0; l = ""; i = key("response_id"); if (!(i in seen)) { seen[i] = 1; l = key("turn_id"); r[l]++ } } } `+
 	`function key(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `+
-	`END { over(); for (t in s) if (s[t] > r[t] + 0) d = 1; `+
+	`END { over(); for (t in s) if ((t in own) && s[t] > r[t] + 0) d = 1; `+
 	`if (u) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+` }`)
 
 // codexRequestsRead is the part of `finish` that runs [codexRequests] over the
@@ -764,7 +785,8 @@ func (Codex) artifactFiles(p Paths) []string {
 		// Where the last run began is the next run's to write once it knows its
 		// thread: until then a take of a continued session reads none, never
 		// the earlier run's start ([codexRunFrom]).
-		p.CodexRunStart(), p.CodexRunStart() + ".next"}
+		p.CodexRunStart(), p.CodexRunStart() + ".next",
+		p.CodexMemories(), p.CodexMemoryTurns(), p.CodexMemoryTurns() + ".said"}
 }
 
 // artifactDirs is the directory a Codex run's launch leaves in its box. Never

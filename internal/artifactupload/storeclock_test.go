@@ -83,20 +83,57 @@ func TestARetriedPublishRunsOnlyOnceTheStoreSaysTheFirstEnded(t *testing.T) {
 	}
 }
 
-// renewals is the store's leases on the harness's clock with each renewal
-// answered as its case says (renew): every renewal asked once the clock
-// reached after is told on settled as it returns.
+// renewals is the store's leases on the harness's clock with each renewal of
+// the one run holding through it answered as its case says (renew). settled
+// closes once the run took in the answer to a renewal it asked with the clock
+// at after or past it.
+//
+// THE NEXT CALL IS THE SIGNAL, never a call's own return: a run stamps a
+// renewal's asking before the call and keeps its answer after it, on the one
+// goroutine that asks them all. So a call asked past after is one that follows
+// another made there, and its answer is in once the run asks again.
 type renewals struct {
 	h       *harness
 	renew   func(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error)
 	after   time.Time
 	settled chan struct{}
-	once    sync.Once
+
+	mu sync.Mutex
+	// reached is whether the clock was at after as the last call was made, and
+	// taken how many calls were asked past it.
+	reached bool
+	taken   int
 }
 
 func newRenewals(h *harness, after time.Time,
 	renew func(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error)) *renewals {
-	return &renewals{h: h, renew: renew, after: after, settled: make(chan struct{})}
+	s := &renewals{h: h, renew: renew, after: after, settled: make(chan struct{})}
+	s.reached = s.atAfter()
+	return s
+}
+
+func (s *renewals) atAfter() bool {
+	return !s.h.clock.Now().Before(s.after) //fixedwait:stated the harness's clock, which only the case moves
+}
+
+// asked counts one renewal's asking, closing settled on the first after one
+// asked past after.
+func (s *renewals) asked() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reached {
+		if s.taken++; s.taken == 2 {
+			close(s.settled)
+		}
+	}
+	s.reached = s.atAfter()
+}
+
+// answered is a renewal the store answers however late: the run's own bound on
+// a call is real time, which a busy machine outlasts on a clock that stands
+// still.
+func (h *harness) answered(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error) {
+	return h.leases.Renew(context.WithoutCancel(ctx), resource, owner, epoch, ttl)
 }
 
 // unanswered is a renewal the store never answers: none returns but its
@@ -112,12 +149,8 @@ func (s *renewals) TryAcquire(ctx context.Context, resource string, opts coord.A
 }
 
 func (s *renewals) Renew(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error) {
-	late := !s.h.clock.Now().Before(s.after) //fixedwait:stated the harness's clock, which only the case moves
-	renewed, err := s.renew(ctx, resource, owner, epoch, ttl)
-	if late {
-		s.once.Do(func() { close(s.settled) })
-	}
-	return renewed, err
+	s.asked()
+	return s.renew(ctx, resource, owner, epoch, ttl)
 }
 
 func (s *renewals) Release(ctx context.Context, resource, owner string, epoch int64) (bool, error) {
@@ -170,7 +203,7 @@ func TestARunWhoseRenewalsGoUnansweredWritesNoVersion(t *testing.T) {
 			past := caseTTL - caseEvery/2
 			renew := unanswered
 			if answered {
-				renew = h.leases.Renew
+				renew = h.answered
 			}
 			leases := newRenewals(h, h.clock.Now().Add(past), renew)
 			node := h.nodeWith(leases)
@@ -223,7 +256,7 @@ func TestARenewalCertifiesFromItsAsking(t *testing.T) {
 			return unanswered(ctx, resource, owner, epoch, ttl)
 		}
 		h.clock.advance(caseTTL - caseEvery - caseEvery/2)
-		return h.leases.Renew(ctx, resource, owner, epoch, ttl)
+		return h.answered(ctx, resource, owner, epoch, ttl)
 	}
 	leases := newRenewals(h, h.clock.Now(), slow)
 	node := h.nodeWith(leases)

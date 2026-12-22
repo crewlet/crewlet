@@ -31,5 +31,9 @@ func startLoop(ctx context.Context, wait func(context.Context, time.Duration),
 
 func (l *loop) stop() {
 	l.cancel()
-	<-l.done
+	l.wait()
 }
+
+// wait returns once a cancelled loop has: [loop.stop] in two halves, for a run
+// long enough that what the caller stops meanwhile should not wait for it.
+func (l *loop) wait() { <-l.done }

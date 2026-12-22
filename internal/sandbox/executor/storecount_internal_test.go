@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -136,7 +137,7 @@ const endsWithin = 10 * time.Second
 // A HARNESS THAT NEVER ANSWERS WHERE IT COMPACTS ENDS IN ITS BOX AT THE BOUND,
 // and leaves no point: an exec's timeout would leave it running there. The box's
 // exec is given far longer, so its return before then is the bound's doing.
-// Mutation: ask either without the bound, and the exec answers its own timeout.
+// Mutation: ask any without the bound, and the exec answers its own timeout.
 func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 	t.Parallel()
 	for program, c := range map[string]struct {
@@ -145,6 +146,7 @@ func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 	}{
 		"claude": {NewClaudeCode(), claudePointWithin},
 		"codex":  {NewCodex(), codexPointWithin},
+		"qwen":   {NewQwenCode(), qwenPointWithin},
 	} {
 		t.Run(program, func(t *testing.T) {
 			t.Parallel()
@@ -163,13 +165,20 @@ func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 			pids := t.TempDir() + "/pids"
 			WriteHostProgram(t, PathsFor(box).BinDir()+"/"+program, "#!/bin/sh\necho $$ > "+shellword.Quote(pids)+
 				"\nexec sleep 1000000\n")
-			point, err := c.ask(t.Context(), box, sandbox.PointAsk{}, time.Second)
-			if err != nil || point.Mark != sandbox.PointUnread || strings.Contains(point.Why, "124") {
-				t.Fatalf("the point reads %+v, %v; want it unread, by the bound", point, err)
-			}
-			raw, err := os.ReadFile(pids)
-			if err != nil {
-				t.Fatal(err)
+			node := prereqtest.OnPath(t, "node", "Qwen Code's question runs under it", "install any current node")
+			WriteHostProgram(t, PathsFor(box).BinDir()+"/node", "#!/bin/sh\nexec "+shellword.Quote(node)+` "$@"`+"\n")
+			var raw []byte
+			// A machine that had not started the harness by the bound is asked
+			// again under a longer one.
+			for wait := time.Second; len(raw) == 0; wait *= 4 {
+				point, err := c.ask(t.Context(), box, sandbox.PointAsk{Model: "m"}, wait)
+				if err != nil || point.Mark != sandbox.PointUnread || strings.Contains(point.Why, "124") {
+					t.Fatalf("the point reads %+v, %v; want it unread, by the bound", point, err)
+				}
+				raw, err = os.ReadFile(pids)
+				if err != nil && wait > harnessVersionWait {
+					t.Fatalf("the %s asked never started: %v", program, err)
+				}
 			}
 			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 			if err != nil {

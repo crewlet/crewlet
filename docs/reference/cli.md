@@ -13,7 +13,7 @@ subcommand below is served by it.
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
-| `crewlet backup -dir PATH [config]` | Copy a running node's store files **and** stream estate into one verified directory on the *engine's* host, the only way to copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
+| `crewlet backup -dir PATH [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
 | `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
@@ -383,7 +383,7 @@ document, `crewlet run` logs too: once per start, at `WARN`, one
 `config_advisory` line each, in the order `validate` lists them.
 
 ```json
-{"level":"WARN","msg":"config_advisory","component":"cli","config":"bootstrap","path":"retention.backup_owner","detail":"nobody is named as this deployment's backup owner. The trim stops when the newest backup ages past `stream.tracker_retention.backup_max_age`, and the alarm that says so has nobody to name"}
+{"level":"WARN","msg":"config_advisory","component":"cli","config":"bootstrap","path":"retention.backup_owner","detail":"this node runs no backup schedule of its own, and nobody is named as the backup owner who takes one instead. The trim stops when the newest backup ages past `stream.tracker_retention.backup_max_age`, and the alarm that says so has nobody to name. Name the owner, or let the engine back itself up (`backup.enabled`)"}
 ```
 
 Most deployments never run `validate` (an image, Helm chart or operator renders
@@ -1157,7 +1157,9 @@ crewlet backup [<config.yaml>] -dir <absolute path> [-api URL] [-wait DURATION]
 Copies what a running node holds (its own store file, the replicated estate's
 file on a node with the `data` role, and every JetStream stream and coordination
 bucket) into one directory, and verifies each store copy before calling it a
-backup.
+backup. Every data node does so by itself every few hours
+([the schedule](../guides/backup.md#every-data-node-backs-itself-up)); this is
+for one more, now or somewhere else.
 
 **It writes to the engine's host, not yours.** `-dir` is resolved where the node
 runs; nothing is downloaded. A relative path is refused, and so is a destination
@@ -1197,8 +1199,9 @@ backup, and nothing more is asked.
 the copy: the engine finishes what it started, so an expired wait would leave a
 good backup called a failure. It is set far past any plausible duration.
 
-One backup runs at a time on a node: asked while another runs, the node answers
-`409 backup_running`, writes nothing, and the command says so. A disk with no
+One backup runs at a time on a node, its own schedule's among them: asked while
+another runs, the node answers `409 backup_running`, writes nothing, and the
+command says so. A disk with no
 room for the backup answers `507 backup_no_room`: the command prints how much the
 backup needs and how much is free, and nothing of the backup is kept. Refusals
 caused by the fleet's state print the node's hint:
@@ -2111,7 +2114,7 @@ report's own rule. Each alarm's measurement and remedy go to **stderr**, so a cr
 capturing stdout still gets the reason. An alarm
 that stands on logs names them: one measurement in its headline with the logs
 it was taken on (`log_headroom on usage: 3% of the log's byte ceiling for
-ordinary writes is left`, or a fleet with no backup yet as `backup_age on
+ordinary writes is left`, or a fleet that never had a backup as `backup_age on
 tracker, vectors, pages, iam, usage, …: no verified backup has been
 recorded, …`, once, since every log measured it in the same words), several as
 a line each with the term holding the log's trim (`  tracker (backup_floor): the
