@@ -58,6 +58,8 @@
 // listing and gone by its signal, so the kill lists again at once while one
 // finds somebody new, and asks a child subreaper's own children first
 // ([Children]), where the process running is, before it reads the whole table.
+// Measured on two cores with 2,500 idle processes and six busy loops: 42 of 45
+// chains outlasted half a second of whole listings alone, 7 of 45 with it.
 // Sent in time, one SIGKILL ends the chain: the kernel fails a fork of a
 // process that has one pending. Measured on Linux 7.0: of 200 processes forking
 // without a pause, none had a child born after its kill had returned. A stopped
