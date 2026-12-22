@@ -129,6 +129,17 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("No backup of %s has passed a test restore in the %s since one was due.", who,
 				countSaid(int(n("due_hours")), "hour", "hours"))
 		},
+		ClassBackupUncopied: func(_ Finding, who string, n func(string) int64) string {
+			return fmt.Sprintf("%s has had a backup waiting %s to be copied to its bucket.", who,
+				countSaid(int(n("uncopied_hours")), "hour", "hours"))
+		},
+		ClassBackupNotOffsite: func(_ Finding, _ string, n func(string) int64) string {
+			servers := "server"
+			if held := n("backup_nodes"); held > 1 {
+				servers = fmt.Sprintf("%d servers", held)
+			}
+			return fmt.Sprintf("The only backups Crewlet knows of are on the company's own %s.", servers)
+		},
 		ClassSandboxOutOfMemory: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s's sandbox ran out of memory in %s this week.", who,
 				countSaid(int(n("runs")), "run", "runs"))

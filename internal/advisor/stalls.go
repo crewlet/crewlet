@@ -147,6 +147,12 @@ var stallWords = map[Class]said{
 		"A backup that would not restore is found out on the day it is needed. Each node reads its " +
 			"newest back once a day, as a restore would. On this one none has passed for a day since one was " +
 			"due, or two in a row failed."},
+	ClassBackupUncopied: {"A node's backups are not reaching their bucket.",
+		"A backup beside what it backs up is lost with it. This node is told to copy each one to a " +
+			"bucket, and one has waited more than a day."},
+	ClassBackupNotOffsite: {"Your company's backups are only on its own servers.",
+		"A server that is lost takes the backups on it along. With one server that is the whole company. " +
+			"With several, each holds all of it, so it takes losing every one of them."},
 	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
 		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
 			"agents' runs, so each launch queued until one ended."},
