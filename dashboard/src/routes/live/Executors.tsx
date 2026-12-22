@@ -435,9 +435,9 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
 
 /**
  * What the take of a run's harness memory left out, file by file. What an
- * applied take left out also stays on the seat's Memory tab; one no data node
- * applied is read here and in a node's log alone. Nothing where the take left
- * nothing out.
+ * applied or dropped take left out also stays on the seat's Memory tab; one the
+ * log never held is read here and in a node's own log alone. Nothing where the
+ * take left nothing out.
  */
 export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
   const left = run.memory_left_out;
@@ -448,7 +448,7 @@ export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
     <section className="col gap-2">
       <div className="t-label">Memory left out</div>
       {files.map((f) => (
-        <span key={f.path} className="t-caption">
+        <span key={`${f.why} ${f.path}`} className="t-caption">
           <InlineCode close=":">{f.path}</InlineCode> {leftOutWords(f)}
         </span>
       ))}

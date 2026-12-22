@@ -48,8 +48,8 @@ type HarnessObjects interface {
 // THE ROUTED REQUEST, NEVER A RECORD: the record its apply publishes is
 // [HarnessFiles], which a changed shape here leaves as it is. A data node of
 // an older build refuses a turn carrying a field it does not declare
-// (internal/estate's wire rule), and the capture names it unapplied
-// ([executorkeep.LeftUnapplied]).
+// (internal/estate's wire rule), and the capture waits for one that takes it
+// ([executorkeep.LeftPending]).
 type HarnessTurn struct {
 	Handle     string
 	Harness    string
