@@ -2544,7 +2544,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// a turn's end could read a capture still to be kept as abandoned. The keep
 	// reads the spool and the claim's copy of the run only. A stop's read is the
 	// last anything makes of the box.
-	at := readCapture(read, result, over)
+	at := readCapture(read, result.ofItsTurn(run), over)
 	// WHETHER IT SPENT ITS SESSION is judged on the run as its collection
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then

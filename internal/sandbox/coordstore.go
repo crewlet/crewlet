@@ -1957,7 +1957,7 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		next := *p
 		next.Collector = nil
 		if ending == c.Ending && !p.Collected {
-			next.Collected = true
+			next.Collected, next.CollectedAt = true, s.clock()
 			if next.Over == "" {
 				next.Over, next.Why = c.Over, textcut.Within(c.Why, PassWhyMax)
 			}

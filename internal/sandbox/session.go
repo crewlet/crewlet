@@ -1546,6 +1546,16 @@ func readCapture(read BoxRead, result Result, over bool) capturePoint {
 		cutOff: !over || result.Captured == nil || result.HarnessCutOff || result.JobEnd != ""}
 }
 
+// ofItsTurn is r as the capture of run's session judges it ([readCapture]): of a
+// job in its harness's passes, a request ended the passes and never the turn,
+// whose session was whole by then, so a next turn is told of no cut.
+func (r Result) ofItsTurn(run PendingRun) Result {
+	if run.JobPasses() != nil {
+		r.JobEnd = ""
+	}
+	return r
+}
+
 // spentNotKept is why a job that spent its session by loss ([sessionSpent])
 // left no capture: what its launch's record and the log say.
 func spentNotKept(loss executorkeep.Loss) string {

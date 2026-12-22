@@ -100,10 +100,13 @@ func TestAnEndingWaitsInFinishingForItsPassesAndGoesOnAtTheirEnd(t *testing.T) {
 
 // A MESSAGE THE ENDING GIVES BACK LEAVES THE PASSES THIRTY SECONDS, as mail set
 // aside does (ADR-2865): the ending waits on them, and the message with it. A
-// run that gives none back leaves them the bound their harness gave.
+// run that gives none back leaves them the bound their harness gave. BEFORE THE
+// RUN IS MOVED to finishing, or a node that stopped in between would leave a run
+// its next holder asks nothing of.
 //
 // Mutation: move the run to finishing and hasten nothing, and the message waits
-// an hour; hasten without asking, and every turn's passes are cut short.
+// an hour; hasten without asking, and every turn's passes are cut short; hasten
+// after the move, and the run is moved with its passes as they were.
 func TestAMessageTheEndingGivesBackShortensThePasses(t *testing.T) {
 	t.Parallel()
 	for name, back := range map[string]bool{"one given back": true, "none given back": false} {
@@ -111,14 +114,36 @@ func TestAMessageTheEndingGivesBackShortensThePasses(t *testing.T) {
 			t.Parallel()
 			rig := newCoordRig(t)
 			rig.coordinator.givesBack = func(run PendingRun) bool { return back && run.TurnID == "t1" }
+			moves := &movedAs{PendingStore: rig.pending}
+			rig.coordinator.pending = moves
 			before := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it"}).JobPasses()
 			after := rig.get("t1").JobPasses()
 			if after == nil || after.ForMail != back || after.Until.Equal(before.Until) == back {
 				t.Errorf("the passes read %+v once the turn ended, were %+v; want them brought forward: %v",
 					after, before, back)
 			}
+			if len(moves.forMail) != 1 || moves.forMail[0] != back {
+				t.Errorf("the run was moved to finishing with its passes brought forward %v, want once, %v",
+					moves.forMail, back)
+			}
 		})
 	}
+}
+
+// movedAs is a store that reads, as a run is moved to finishing, whether its
+// passes had been brought forward for a message.
+type movedAs struct {
+	PendingStore
+	forMail []bool
+}
+
+func (s *movedAs) MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error) {
+	run, _, err := s.Get(ctx, turnID)
+	if err != nil {
+		return false, err
+	}
+	s.forMail = append(s.forMail, run.JobPasses().ForMail)
+	return s.PendingStore.MoveToFinishing(ctx, turnID, ending)
 }
 
 // THE COLLECTION AT OVER CHARGES ONLY PAST THE ANSWER, AND PUBLISHES THE LAUNCH

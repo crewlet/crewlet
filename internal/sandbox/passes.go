@@ -170,6 +170,11 @@ type RunPasses struct {
 	// the run's mark ([PendingRun.Charge]).
 	Collected bool `json:"collected,omitempty"`
 
+	// CollectedAt is when that collection was recorded, on its node's clock as an
+	// ending's own time is ([RecordedEnding.At]): when an ending that waited on
+	// the passes could first go on. Zero where a claim took them with the answer.
+	CollectedAt time.Time `json:"collected_at,omitzero"`
+
 	// Collector is the collection under way, which alone reads the box,
 	// charges and publishes ([PendingStore.ClaimPasses]); nil when none is.
 	Collector *PassCollector `json:"collector,omitempty"`

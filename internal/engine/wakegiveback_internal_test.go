@@ -886,6 +886,71 @@ func TestAnEndingWaitsForAMessagesKeyAndNotForEver(t *testing.T) {
 	}
 }
 
+// THE KEY'S FIFTEEN MINUTES RUN FROM THE PASSES' END where the ending waited for
+// the run's harness to finish its own: it asked for no key before.
+//
+// Mutation: count them from the ending's decision, and long passes give the
+// message up at the first try.
+func TestAMessagesKeyIsWaitedForFromThePassesEnd(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	keyless, _ := steersOver(t, recordseal.OneKey("k-other", "another fleet's key material"), r.store)
+	keyless.claimingIn(r.ledger)
+	row := r.endingRow(t, `{"outcome":"completed"}`, nil)
+	now := row.Ending.At
+	row.Ending = &sandbox.RecordedEnding{ID: "e-1", At: now.Add(-2 * lostKeyWait)}
+	row.Passes = &sandbox.RunPasses{Launch: row.LaunchID, Over: sandbox.PassDone, Collected: true, CollectedAt: now}
+	if err := keyless.ended(ctx, row); !errors.Is(err, errWakeKeyUnknown) {
+		t.Fatalf("ended as the passes were collected = %v, want it to wait for the key", err)
+	}
+	row.Passes.CollectedAt = now.Add(-2 * lostKeyWait)
+	if err := keyless.ended(ctx, row); err != nil {
+		t.Errorf("ended two waits after the passes were collected = %v, want it done without the message", err)
+	}
+}
+
+// EVERY MESSAGE THE ENDING WILL WAIT ON SHORTENS THE PASSES IT WAITS BEHIND, the
+// coordinator's question asked as the ending judges: one given back as the turn's
+// end was never owed, and one that cannot be opened yet. An ending the log has
+// already gives nothing back.
+//
+// Mutation: say no of a row that owes no end, or of a message under a key this
+// node lacks, and it waits the passes' whole bound; say yes of an end the log has.
+func TestEveryMessageAnEndingWaitsOnShortensThePasses(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		keyless bool
+		owed    string
+		logged  bool
+		waits   bool
+	}{
+		"its turn's end never owed":     {waits: true},
+		"its turn's end on the log":     {logged: true},
+		"a message it cannot open yet":  {keyless: true, owed: `{"outcome":"completed"}`, waits: true},
+		"none, the log having them all": {keyless: true, logged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRouterRig(t)
+			r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			r.readWakes(t, 1)
+			runs := r.runs
+			if tc.keyless {
+				runs, _ = steersOver(t, recordseal.OneKey("k-other", "another fleet's key material"), r.store)
+				runs.claimingIn(r.ledger)
+			}
+			row := r.endingRow(t, tc.owed, nil)
+			row.EndRecorded = tc.logged
+			if got := runs.givesBack(row); got != tc.waits {
+				t.Errorf("a message waits on the ending: %v, want %v", got, tc.waits)
+			}
+		})
+	}
+}
+
 // WITH ITS KEY BACK IN TIME THE MESSAGE IS GIVEN BACK as any other, the wait
 // having written nothing.
 //

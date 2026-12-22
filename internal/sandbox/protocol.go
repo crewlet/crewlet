@@ -611,7 +611,8 @@ type Result struct {
 	// harness exits whatever its status (Captured), so a session it packed
 	// after a harness that was killed may end mid-record, its last call with
 	// no result, as one the engine packs of a job still working does
-	// ([SessionCapture.Interrupted]).
+	// ([SessionCapture.Interrupted]). Of a job asked to end its harness's passes
+	// ([RunHandle.InPasses]) it is judged on the status its turn ended with.
 	HarnessCutOff bool
 
 	// ScriptFinished says the job's wrapper recorded its exit status, which it

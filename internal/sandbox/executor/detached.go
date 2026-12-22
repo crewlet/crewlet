@@ -1940,7 +1940,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// packed after it whatever its status: one killed while the wrapper lived
 	// on — a signal, its memory limit — may end mid-record, and so may one
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
+	// A request that ended only its passes explains the wrapper's status, so
+	// the turn's own is judged.
 	result.HarnessCutOff = wrapped != "0"
+	if handle.InPasses && result.JobEnd != "" {
+		result.HarnessCutOff = code != "0"
+	}
 	result.ScriptFinished = wrapped != ""
 	if handle.Finishing {
 		// ITS ANSWER ALONE: the harness runs on, and its script packs the

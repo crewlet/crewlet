@@ -89,10 +89,10 @@ const (
 	// passesRowBytes is the figure of the job's passes after its turn
 	// ([PendingRun.Passes]), moved out of the room a later build adds keys in:
 	// [PassesMax] passes, the engine's sentence at [PassWhyMax] in the bytes that
-	// escape the most, two store stamps, a collection's claim at the widest
-	// incarnation and lease, the answer's spend at the widest counts, and its
-	// verdict, the failure at [AnswerErrorMax] in the bytes that escape the most.
-	// 5.5 KiB for the worst, about 5,300 bytes (TestTheWholeRowFitsItsBudget).
+	// escape the most, two store stamps and the collection's own, its claim at
+	// the widest incarnation and lease, the answer's spend at the widest counts,
+	// and its verdict, the failure at [AnswerErrorMax] in the bytes that escape the
+	// most. 5.5 KiB for the worst, about 5,350 bytes (TestTheWholeRowFitsItsBudget).
 	passesRowBytes = 5<<10 + 512
 
 	// frameStopRowBytes is the figure of who stopped the turn in its frame

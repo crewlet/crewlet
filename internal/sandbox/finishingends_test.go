@@ -220,3 +220,87 @@ func TestAJobLostAtItsAnswersReadTakesItsPassesWithIt(t *testing.T) {
 		t.Fatalf("published %+v, want the launch's record once", recs)
 	}
 }
+
+// AN ENDING WHOSE STEP FAILS AFTER ITS PASSES WERE COLLECTED IS FINISHED BY THIS
+// NODE'S OWN RETRY (ADR-2865), as any ending is: the row says collected, so no
+// copy of the announcement brings it round again, nor does a watch.
+//
+// Mutation: hand the failure back with the announcement and keep nothing, and the
+// run waits in finishing until its seat moves.
+func TestAnEndingThatFailsAfterItsPassesWereCollectedIsRetried(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]func(*coordRig) (mend func()){
+		"its record not deleted": func(rig *coordRig) func() {
+			rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Finish"}}
+			return func() { rig.coordinator.pending = rig.pending }
+		},
+		"a message not given back": func(rig *coordRig) func() {
+			rig.coordinator.steersEnded = func(context.Context, PendingRun) error {
+				return errors.New("the ledger did not answer")
+			}
+			return func() { rig.coordinator.steersEnded = nil }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100})
+			mend := fails(rig)
+			passesOver(t, rig, run, PassDone, "", Result{Success: true, Text: "fixed it", InputTokens: 150})
+			if got := rig.get("t1"); got.Status != StatusFinishing || !got.JobPasses().Collected {
+				t.Fatalf("the run reads %s with passes %+v, want it finishing, its passes collected", got.Status,
+					got.JobPasses())
+			}
+			mend()
+			rig.fireRetries()
+			if _, found, err := rig.pending.Get(t.Context(), "t1"); err != nil || found {
+				t.Fatalf("the run is found %v (%v) after its ending's retry, want it over", found, err)
+			}
+			if count := rig.coordinator.SeatCount("swe"); count.Waiting != 0 || count.Holding != 0 {
+				t.Errorf("the seat counts %+v once the run is over, want nothing", count)
+			}
+			if recs := rig.collected(); len(recs) != 1 || recs[0].TotalTokens != 150 {
+				t.Errorf("published %+v, want the launch's record once, of 150 tokens", recs)
+			}
+		})
+	}
+}
+
+// PASSES CUT SHORT LEAVE THE SESSION WHOLE (ADR-2865): the request ended the
+// passes, after the turn had ended by itself, so the conversation's next turn is
+// told of no cut.
+//
+// Mutation: judge the session by the job's end, and every quick reply tells the
+// next turn that its session may end in the middle of a call.
+func TestPassesCutShortLeaveTheSessionWhole(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		ctx := t.Context()
+		rig, _, _ := keepingRig(t)
+		run := rig.launchKept(t, "t1")
+		if _, won, err := rig.pending.MarkFinishing(ctx, "t1", run.LaunchID, []HarnessPass{PassMemory},
+			time.Hour); err != nil || !won {
+			t.Fatalf("MarkFinishing = %v, %v", won, err)
+		}
+		if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassCut, passesForMail); err != nil || !won {
+			t.Fatalf("EndPasses = %v, %v", won, err)
+		}
+		rig.runner.EndsAs(Result{Success: true, Text: "fixed it", SessionID: "s-1", HarnessVersion: "2.1.310",
+			Captured: &rig.runner.Session.Archive, ScriptFinished: true})
+		if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), rigLease, passesAt{}); err != nil {
+			t.Fatalf("collectPasses: %v", err)
+		}
+		rig.awaitKeeps()
+		if rig.runner.Asks() == 0 {
+			t.Fatal("the premise: the job was never asked to end its passes")
+		}
+		got := rig.get("t1")
+		if got.Kept == nil || got.Kept.Interrupted || got.Launch.HarnessEnd != HarnessEndOwnRun {
+			t.Fatalf("the row keeps %+v of a job that ended %q, want a whole session and its own run", got.Kept,
+				got.Launch.HarnessEnd)
+		}
+	})
+}

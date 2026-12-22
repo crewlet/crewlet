@@ -478,10 +478,12 @@ func TestAQwenRunIsCountedByTheLargerOfItsStreamAndChatFile(t *testing.T) {
 // before the passes began. Neither the end the engine asks of them, which the box
 // records and the wrapper's exit status shows, nor their own requests, which the
 // chat file counts beside the turn's, fails the run it answered. A turn past its
-// cap by its own stream fails, and so does a run ended on request with no passes.
+// cap by its own stream fails, and so does a run ended on request with no passes,
+// whose session alone is one cut off.
 //
 // Mutation: fail a run in its passes on its job's end or its wrapper's status,
-// or judge its cap by the chat file's count, and a case goes red.
+// judge its cap by the chat file's count, or call its session cut off for the
+// request that ended its passes, and a case goes red.
 func TestAQwenRunInItsPassesIsJudgedByItsTurn(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.QwenCode{})
@@ -526,7 +528,7 @@ func TestAQwenRunInItsPassesIsJudgedByItsTurn(t *testing.T) {
 					res.TurnCapExceeded, res.Error, c.success, c.exceeded)
 			}
 			if res.JobEnd != sandbox.JobEnd(c.ended) || res.ScriptFinished != (c.ended != "") ||
-				res.HarnessCutOff != (c.ended != "") {
+				res.HarnessCutOff != (c.ended != "" && !c.handle.InPasses) {
 				t.Errorf("the job's end reads %q, its script finished %v, its session cut off %v; want the box's "+
 					"record of each", res.JobEnd, res.ScriptFinished, res.HarnessCutOff)
 			}

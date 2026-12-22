@@ -33,19 +33,18 @@ func passesEndOf(run PendingRun) (PassOutcome, string) {
 // that announces nothing (its turn came back) moves the run to FINISHING and
 // waits there, holding no slot ([PendingStore.MoveToFinishing], a counted write):
 // [errPassesRunning]. A MESSAGE THE ENDING GIVES BACK waits with it, so it leaves
-// the passes [PassesMailWait], as mail set aside on the run does. Every other ending ends the passes with its own verdict
-// ([passesEndOf]); then, or once the row holds one, the passes are collected
-// ([Coordinator.collectPasses]), a box read made only off the frame (mayAsk).
+// the passes [PassesMailWait], as mail set aside on the run does. Every other
+// ending ends the passes with its own verdict ([passesEndOf]); then, or once the
+// row holds one, the passes are collected ([Coordinator.collectPasses]), a box
+// read made only off the frame (mayAsk).
 // THE ROW'S VERDICT FIRST: a verdict recorded is taken as it stands. fence is the
 // lease the ending is finished under.
 func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fence, mayAsk bool) (PendingRun, error) {
 	p := run.JobPasses()
 	if p.Over == "" && !run.announces() {
-		if run.Status != StatusFinishing {
-			if err := c.moveToFinishing(ctx, run); err != nil {
-				return run, err
-			}
-		}
+		// BEFORE THE MOVE: a run found finishing waits for the passes' end and is
+		// asked nothing more ([Coordinator.recoverRun]), so one moved and not
+		// hastened would hold the message for their whole bound.
 		if c.givesBack != nil && c.givesBack(run) {
 			callCtx, callDone := c.endingCall(ctx)
 			_, err := c.pending.HastenPasses(callCtx, run.TurnID, run.LaunchID, PassesMailWait)
@@ -53,6 +52,11 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fenc
 			if err != nil {
 				return run, fmt.Errorf("sandbox: ending run %s, whose harness's passes hold up a message "+
 					"it gives back and could not be brought forward: %w", run.TurnID, err)
+			}
+		}
+		if run.Status != StatusFinishing {
+			if err := c.moveToFinishing(ctx, run); err != nil {
+				return run, err
 			}
 		}
 		return run, errPassesRunning
@@ -153,7 +157,10 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 	switch {
 	case err != nil:
 		return run, fmt.Errorf("sandbox: reading run %s to collect its harness's passes: %w", run.TurnID, err)
-	case !found || current.LaunchID != run.LaunchID || !current.passesRunning():
+	case !found:
+		c.passesSettled(run.TurnID)
+		return run.passesGone(), nil
+	case current.LaunchID != run.LaunchID || !current.passesRunning():
 		c.passesSettled(run.TurnID)
 		return current, nil
 	}
@@ -185,18 +192,18 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 		collection.Ending = run.Ending.ID
 	}
 	var result Result
-	read := p.Over != PassLost
+	read, unread := p.Over != PassLost, fmt.Errorf("the job's passes were lost: %s", p.Why)
 	if read {
 		asked := c.now()
 		result, _, err = c.boxResult(ctx, run, BoxReadPasses)
 		switch {
 		case errors.Is(err, ErrBoxGone):
-			read = false
+			read, unread = false, err
 			if collection.Over == "" {
 				collection.Over, collection.Why = PassLost, "its box was gone when they were collected"
 			}
 		case err != nil && (at.giveUp || c.passesGivenUp(run, asked, err)):
-			read = false
+			read, unread = false, err
 			sayPassesGivenUp(ctx, run, err)
 			if collection.Over == "" {
 				collection.Over, collection.Why = PassLost, "its box could not be read past their bound"
@@ -207,6 +214,12 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 	}
 	if !read {
 		result = answerOnly(p)
+		// WHAT THEY CHANGED OF ITS HARNESS'S MEMORY IS NAMED, untaken, while the
+		// row is there to say it ([Coordinator.memoryUnread]).
+		if err = c.memoryUnread(ctx, run, fmt.Errorf("the box its harness's passes ran in was not read: %w",
+			unread)); err != nil {
+			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
+		}
 	}
 	// THE LAUNCH'S ONE RECORD NAMES ITS PUSHES, box or no box: the push record is
 	// Gitlet's. Nothing is opened: the answer's read decided that. Then held to
@@ -253,14 +266,22 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 	case err != nil:
 		return run, fmt.Errorf("sandbox: reading run %s after collecting its harness's passes: %w", run.TurnID, err)
 	case !found:
-		collected := p
-		collected.Collected = true
-		run.Passes = &collected
-		return run, nil
+		return run.passesGone(), nil
 	case current.LaunchID == run.LaunchID && current.passesRunning():
 		return current, errPassesBusy
 	}
 	return current, nil
+}
+
+// passesGone is run as a collection leaves it where its record is gone, with
+// nothing left of its passes to collect.
+func (r PendingRun) passesGone() PendingRun {
+	if p := r.JobPasses(); p != nil {
+		gone := *p
+		gone.Collected = true
+		r.Passes = &gone
+	}
+	return r
 }
 
 // releasePasses drops this coordinator's claim on turnID's passes, taken by a
@@ -291,12 +312,15 @@ func answerOnly(p RunPasses) Result {
 }
 
 // OnPassesOver handles the announcement that a job's passes ended
-// ([types.ExecutorPassesOver]), on the node that holds the seat: the ending
-// waiting on them in [StatusFinishing] goes on, its passes collected as its own
-// step ([Coordinator.passesStep]). A turn that resumed while its box ran on is
-// announced nothing: its frame reads the row ([Coordinator.awaitPasses]). The
-// ROW'S VERDICT is the authority and the announcement only a nudge: a row gone,
-// of another job, collected or not waiting spends it.
+// ([types.ExecutorPassesOver]), on the node that holds the seat: the passes the
+// ending in [StatusFinishing] waits for are collected ([Coordinator.passesStep]),
+// and the ending goes on ([Coordinator.endRecord]). A turn that resumed while its
+// box ran on is announced nothing: its frame reads the row
+// ([Coordinator.awaitPasses]). The ROW'S VERDICT is the authority and the
+// announcement only a nudge: a row gone, of another job, collected or not waiting
+// spends it. SO THE ANNOUNCEMENT CARRIES THE COLLECTION ALONE: once the row says
+// collected, no copy of it brings the ending round again, and a step that fails
+// after it is this node's own retry's, as every ending's is.
 func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPassesOver, _ *events.Event) error {
 	run, found, err := c.pending.Get(ctx, over.TurnID)
 	switch {
@@ -310,12 +334,10 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 	if !held {
 		return notHeld(ctx, run.AgentHandle, run.TurnID, "finishing the run once its passes ended")
 	}
-	finished, err := c.finishOnce(ctx, run, fence, true, true)
+	run, err = c.passesStep(ctx, run, fence, true)
 	switch {
-	case !finished:
-		// ANOTHER ATTEMPT HERE IS FINISHING IT, and may have read the row
-		// before the verdict: handed back, so the announcement comes again.
-		return errEndingBusy
+	case errors.Is(err, errPassesRunning):
+		return nil
 	case errors.Is(err, ErrBoxHostSilent):
 		// ANNOUNCED AGAIN, by that host or, once it has left the fleet, by the
 		// launch-node watch ([Waiter.goneAfter]), until it answers or is given up
@@ -323,8 +345,14 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 		log.InfoContext(ctx, "sandbox_passes_read_waits", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 			"node", run.LaunchNode, "error", err.Error())
 		return nil
-	case err != nil && !errors.Is(err, errPassesRunning):
-		return fmt.Errorf("sandbox: finishing run %s once its harness's passes ended: %w", run.TurnID, err)
+	case err != nil:
+		return fmt.Errorf("sandbox: finishing run %s once its harness's passes ended: %w", over.TurnID, err)
+	}
+	if _, err := c.endRecord(ctx, run, ending{fence: fence, whileIn: Active, launch: EveryLaunch,
+		counted: true}); err != nil {
+		log.WarnContext(ctx, "sandbox_ending_kept", "turn_id", over.TurnID, "error", err.Error(),
+			"detail", "the run's harness's passes are collected and its ending could not be finished yet; "+
+				"this node finishes it, and the seat's mail waits behind it")
 	}
 	return nil
 }

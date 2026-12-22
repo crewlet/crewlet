@@ -37,6 +37,11 @@
   - `internal/sandbox.TestAJobLostAtItsAnswersReadTakesItsPassesWithIt`
   - `internal/sandbox.TestAMessageShortensThePassesARelaunchWaitsOn`
   - `internal/sandbox.TestAJobWhosePassesWereEndedIsAskedToEndOnce`
+  - `internal/sandbox.TestAMessageTheEndingGivesBackShortensThePasses`
+  - `internal/sandbox.TestAnEndingThatFailsAfterItsPassesWereCollectedIsRetried`
+  - `internal/sandbox.TestPassesCutShortLeaveTheSessionWhole`
+  - `internal/sandbox.TestPassesLostWithTheirBoxNameTheMemoryUntaken`
+  - `internal/engine.TestEveryMessageAnEndingWaitsOnShortensThePasses`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -61,6 +66,7 @@ and which report it gave are settled as its answer is read, and kept on the row
 session and memory. Asking a job in its passes to end is how the engine ends the
 passes, never an end of the run: a job in them is judged by the status its
 marker states and its turn's own requests, so what it asked a person stands. The
+Nor does it cut the session off, which the turn had ended by itself. The
 row holds the report's digest, not its text: a report the box no longer holds as
 it was is left out of the record, which says so.
 
@@ -71,7 +77,9 @@ aside as behind a run parked on another (ADR-0176), the box is kept from every
 sweep and counted in the kept-box budget, and the ending goes on at their end:
 the box read whole (`BoxReadPasses`), what the passes spent charged past what
 the answer charged, the launch's one record published with the whole job's
-spend, then kept or reclaimed. Every other ending (a stop, a loss, the cap, the
+spend, then kept or reclaimed. The announcement carries the collection alone: an
+ending whose later step fails is kept for the node's own retry, as every ending
+is, since no copy of the announcement finds passes to collect. Every other ending (a stop, a loss, the cap, the
 deadline) ends the passes with its own verdict and reads them in its own read.
 
 **A relaunch of the same turn waits in its frame.** The store refuses a launch
@@ -96,7 +104,8 @@ holder makes again, as it does an answer read's (#2872).
 **A box nobody can read is given up**, by the collecting node's clock: a host
 silent for the host grace, as a stop's read gives it up, any other failure after
 a running job's give-up window. The passes are then collected unread, with the
-answer's spend, a lower bound. Only the launching node announces an end, so once
+answer's spend, a lower bound, and what the harness's memory changed named
+untaken. Only the launching node announces an end, so once
 it has left the fleet for the host grace the launch-node watch announces it, a
 verdict written before it went included. A claim that took the passes whole and
 read no box gives them back with its release, and a job lost at its answer's read
@@ -117,7 +126,10 @@ node reads as it reads the harness's own. A later message, or the seat's next
 holder, moves nothing. Mail that waited while the run worked is judged again as
 the run comes to finishing, so a message the run read and answered cuts nothing.
 One it read and never answered is given back by the ending, which waits on the
-passes, so it leaves them the same 30 seconds from the turn's end. The passes a
+passes, so it leaves them the same 30 seconds from the turn's end, written
+before the run moves to `finishing`, where a next holder asks nothing of it. So
+does one sealed under a key the node does not hold, whose wait for the key runs
+from the passes' end. The passes a
 relaunch waits on are shortened the same way, from when its frame starts to wait.
 
 **How a pause and its kin end them.** A pause that stops running work stops

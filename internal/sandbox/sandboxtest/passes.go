@@ -94,6 +94,9 @@ func testARelaunchAndADeleteWaitForThePassesCollected(t *testing.T, s sandbox.Pe
 		Collector: collector}); err != nil || !won {
 		t.Fatalf("CollectPasses = %v, %v", won, err)
 	}
+	if p := mustGet(t, s, "t1").JobPasses(); p == nil || !p.Collected || p.CollectedAt.IsZero() {
+		t.Fatalf("the collected passes read %+v, want them collected, and when", p)
+	}
 	relaunched, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{})
 	if err != nil {
 		t.Fatalf("a relaunch after the collection: %v", err)
