@@ -81,12 +81,18 @@ type eventSignature struct {
 	Integrations map[string]string `json:"integrations"`
 	Paused       []string          `json:"paused"`
 	Defects      []string          `json:"defects"`
+	// Errors is the name of each error that keeps coming back, never how often: that moves
+	// with every line. Silent is each live node that has not said what it logged: a run
+	// closes none of these findings while one is, so another follows once it has spoken.
+	Errors []string `json:"errors"`
+	Silent []string `json:"silent"`
 }
 
 // Signature is a digest of the company's revision, each integration's last
-// reconcile, every paused seat and every defect of the engine's own the project has
-// not been told of. An integration's findings are read by the digest its status
-// names, never themselves: the signature is read every duty tick.
+// reconcile, every paused seat, every defect of the engine's own the project has not
+// been told of and every error that keeps coming back. An integration's findings are
+// read by the digest its status names, never themselves: the signature is read every
+// duty tick.
 func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 	if o.s.Config == nil {
 		return "", nil
@@ -96,7 +102,7 @@ func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 		return "", err
 	}
 	sig := eventSignature{Revision: revision, Integrations: map[string]string{}, Paused: []string{},
-		Defects: []string{}}
+		Defects: []string{}, Errors: []string{}, Silent: []string{}}
 	if states, known := o.s.reconcileStatuses(ctx); known {
 		for kind, state := range states {
 			sig.Integrations[kind] = state.FindingsRecord.SHA256
@@ -121,6 +127,19 @@ func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 			sig.Defects = append(sig.Defects, fmt.Sprintf("%s held=%t", d.Fingerprint, d.Held))
 		}
 		slices.Sort(sig.Defects)
+	}
+	if o.s.Coord != nil && o.s.NodeStatuses != nil {
+		var logged EngineErrorsAnswer
+		if logged, err = o.s.readEngineErrors(ctx); err != nil {
+			return "", err
+		}
+		for _, e := range logged.Errors {
+			if e.Recurring {
+				sig.Errors = append(sig.Errors, e.Name)
+			}
+		}
+		slices.Sort(sig.Errors)
+		sig.Silent = logged.Silent
 	}
 	raw, err := json.Marshal(sig)
 	if err != nil {

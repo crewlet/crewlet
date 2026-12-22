@@ -382,6 +382,8 @@ const (
 	UnreadGoneNodes = "gone_nodes"
 	// UnreadDefects is the defects the engine found in itself.
 	UnreadDefects = "engine_defects"
+	// UnreadErrors is what the nodes logged at error, by name.
+	UnreadErrors = "engine_errors"
 )
 
 // Inputs is what one answer is read from.

@@ -370,8 +370,10 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 	loud := advisor.Evidence{Until: monday,
 		Own: advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-1", Failed: 2}},
 			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: 2},
-		Gone: []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Logs: 14}}}
-	waits := []advisor.Class{advisor.ClassBackupNotOffsite, advisor.ClassBackupUncopied, advisor.ClassBackupUnproven}
+		Errors: []advisor.EngineError{{Name: "backup_failed", Lines: 9, Nodes: 1}},
+		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Logs: 14}}}
+	waits := []advisor.Class{advisor.ClassBackupNotOffsite, advisor.ClassBackupUncopied, advisor.ClassBackupUnproven,
+		advisor.ClassEngineError}
 	var stored []advisor.Stored
 	for _, f := range advisor.ReadWithEvidence(in, loud).Findings {
 		if slices.Contains(waits, f.Class) || f.Class == advisor.ClassNodeGone {
@@ -382,8 +384,9 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 		t.Fatalf("premise: %d findings of the %d classes", len(stored), len(waits)+1)
 	}
 	// NOBODY SAYS ANY OF IT NOW, one of them because it has not spoken.
-	quiet := advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Silent: []string{"data-1"},
-		Unproven: []advisor.UnprovenBackups{{Node: "data-2", Failed: 3}}}}
+	quiet := advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Silent: []string{"data-1"}},
+		ErrorsSilent: []string{"data-1", "seats-2"},
+		Errors:       []advisor.EngineError{{Name: "code_repos_not_applied", Lines: 5, Nodes: 1}}}
 	closed := func(a advisor.Answer) (out []advisor.Class) {
 		r := evidenceRun()
 		r.Cuts = a.Partial
@@ -396,8 +399,8 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 		return out
 	}
 	a := advisor.ReadWithEvidence(in, quiet)
-	if !hasClass(a, advisor.ClassBackupUnproven) {
-		t.Error("while one server is silent another's backups that never passed a test are not found")
+	if !hasClass(a, advisor.ClassEngineError) {
+		t.Error("while one server is silent the error another keeps logging is not found")
 	}
 	if got := closed(a); !slices.Equal(got, []advisor.Class{advisor.ClassNodeGone}) {
 		t.Errorf("while one server is silent the run closes %q, want the gone server's alone", got)
@@ -409,7 +412,7 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 			t.Errorf("%s says nothing of the server it waits for: %+v", class, a.Silent)
 		}
 	}
-	quiet.Own.Silent = nil
+	quiet.Own.Silent, quiet.ErrorsSilent = nil, nil
 	if got := closed(advisor.ReadWithEvidence(in, quiet)); len(got) != len(waits)+1 {
 		t.Errorf("once every server has spoken the run closes %q, want all of them", got)
 	}

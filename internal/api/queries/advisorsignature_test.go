@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
@@ -103,5 +105,55 @@ func TestANewDefectMovesTheAdvisorsSignature(t *testing.T) {
 		IssueReports: untold{err: errors.New("no quorum")}}
 	if sig, err := s.AdvisorSignature(t.Context()); err == nil {
 		t.Errorf("a record that could not be read signed %q", sig)
+	}
+}
+
+// A RUN STARTS EARLY FOR AN ERROR THAT BEGINS TO COME BACK, and for one that is over,
+// never for another line of it: a run a minute for as long as a fault lasts would find
+// what the first did. One starts too once a live node says what it logged that had not,
+// since a run before then left the errors unread for it. A fleet that cannot be read is no
+// signature at all.
+//
+// Mutations: leave the errors out of the signature; sign how often each came; sign those
+// that came up once; leave out who is silent; sign a failed read.
+func TestAnErrorThatComesBackMovesTheAdvisorsSignature(t *testing.T) {
+	t.Parallel()
+	surface, _ := configSurface(t, companyDoc)
+	signed := func(record *coord.NodeStatusRecord) string {
+		t.Helper()
+		backend := coordmemory.New()
+		presentNodeAsWritten(t, backend, "node-a", record)
+		s := errorSources(backend)
+		s.Config = surface
+		sig, err := s.AdvisorSignature(t.Context())
+		if err != nil {
+			t.Fatalf("signature: %v", err)
+		}
+		return sig
+	}
+	logged := func(lines int, recurring bool, names ...string) *coord.NodeStatusRecord {
+		var out coord.NodeStatusRecord
+		for _, name := range names {
+			out.Errors = append(out.Errors, coord.NodeError{Name: name, Lines: lines, Recurring: recurring})
+		}
+		return &out
+	}
+	quiet, one := signed(logged(0, false)), signed(logged(7, true, "aa"))
+	if one == quiet || one == signed(logged(7, true, "aa", "bb")) {
+		t.Error("an error that began to come back, or that is over, left the signature as it was")
+	}
+	if one != signed(logged(90, true, "aa")) || quiet != signed(logged(1, false, "aa")) {
+		t.Error("another line of an error moved the signature")
+	}
+	if signed(logged(7, true, "aa", "bb")) != signed(logged(7, true, "bb", "aa")) {
+		t.Error("the same errors in another order are signed as others")
+	}
+	if signed(nil) == quiet {
+		t.Error("a node that has said nothing is signed as one that logged nothing")
+	}
+	s := errorSources(coordmemory.New())
+	s.Config, s.NodeStatuses = surface, unreadableRecords{}
+	if sig, err := s.AdvisorSignature(t.Context()); err == nil {
+		t.Errorf("a fleet that could not be read signed %q", sig)
 	}
 }

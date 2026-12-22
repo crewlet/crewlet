@@ -3,10 +3,12 @@ package queries
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/errorcount"
 )
@@ -95,4 +97,23 @@ func (s Sources) readEngineErrors(ctx context.Context) (EngineErrorsAnswer, erro
 	})
 	slices.Sort(out.Silent)
 	return out, nil
+}
+
+// recurringErrors is every error that keeps coming back, and each live node that has said
+// nothing yet: read as clear, it would close what the last run found on it.
+func (s Sources) recurringErrors(ctx context.Context) ([]advisor.EngineError, []string, error) {
+	if s.Coord == nil || s.NodeStatuses == nil {
+		return nil, nil, errors.New("queries: this node reads no status record to tell what the nodes logged at error")
+	}
+	answer, err := s.readEngineErrors(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []advisor.EngineError
+	for _, e := range answer.Errors {
+		if e.Recurring {
+			out = append(out, advisor.EngineError{Name: e.Name, Lines: e.Lines, Nodes: len(e.Nodes)})
+		}
+	}
+	return out, answer.Silent, nil
 }

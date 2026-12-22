@@ -203,6 +203,10 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		log.WarnContext(ctx, "advisor_engine_defects_unreadable", "error", err.Error())
 		ev.DefectsUnread = true
 	}
+	if ev.Errors, ev.ErrorsSilent, err = s.recurringErrors(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_engine_errors_unreadable", "error", err.Error())
+		ev.ErrorsUnread = true
+	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
 		ev.PausesUnread = true
