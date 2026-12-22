@@ -76,7 +76,7 @@ func leftovers(t *testing.T, dir string) []string {
 // Read compressed, the gate's renew and every pack would read no line.
 //
 // Mutation: skip the decode, drop the Chtimes or the Chmod, keep the `.zst`,
-// or match any thread, and a check below fails.
+// match any thread, or walk the link itself, and a check below fails.
 func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *testing.T) {
 	t.Parallel()
 	plain, err := os.ReadFile(codexRolloutFixture)
@@ -88,7 +88,12 @@ func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *tes
 		t.Fatal(err)
 	}
 	aged := time.Now().Add(-8 * 24 * time.Hour).Truncate(time.Second)
-	sessions, z := compressedSessions(t, codexFixtureThread, compressed, aged)
+	kept, z := compressedSessions(t, codexFixtureThread, compressed, aged)
+	// A PERSON MAY KEEP THE DIRECTORY AS A LINK, which the walk enters.
+	sessions := filepath.Join(t.TempDir(), "sessions")
+	if err = os.Symlink(kept, sessions); err != nil {
+		t.Fatal(err)
+	}
 	other := filepath.Join(filepath.Dir(z), "rollout-2026-11-21T18-33-59-01a20695-0000-7000-8000-000000000000.jsonl.zst")
 	if err = os.WriteFile(other, compressed, 0o600); err != nil {
 		t.Fatal(err)
@@ -116,7 +121,7 @@ func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *tes
 	if _, err = os.Stat(other); err != nil {
 		t.Errorf("another thread's compressed rollout was touched: %v", err)
 	}
-	if left := leftovers(t, sessions); len(left) != 0 {
+	if left := leftovers(t, kept); len(left) != 0 {
 		t.Errorf("left behind %q", left)
 	}
 }

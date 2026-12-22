@@ -69,6 +69,6 @@ func codexShells(paths Paths) string {
 	judge := fmt.Sprintf("awk -v max=%d -v event=%s %s", sandbox.MaxShellsNamed, codexShellsEvent,
 		shellword.Quote(codexShellsJudge))
 	return fmt.Sprintf(`[ -z "$r" ] || ! crplain "$r" || crpast "$before" "$r" | %[3]s
-[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crplain "$sf" || ! grep -q -F '"session_id":"'"$sid"'"' "$sf" 2> /dev/null || %[3]s < "$sf"; done
+[ -z "$sid" ] || [ ! -e %[2]s ] || find -H %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crplain "$sf" || ! grep -q -F '"session_id":"'"$sid"'"' "$sf" 2> /dev/null || %[3]s < "$sf"; done
 `, shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), judge)
 }

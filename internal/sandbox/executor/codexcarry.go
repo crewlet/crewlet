@@ -194,7 +194,7 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
 	repack := fmt.Sprintf(`tar -czf %s -C %s %s < /dev/null > /dev/null 2>> %s`, capture, in, member, errs)
 	line(`pf= pn=0 pz= zw=`)
-	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
+	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find -H %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find -H %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
 		q(paths.CodexSessions()), q(paths.CodexNoteHelper()), q(codexCompressedNoHelper),
 		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()))
 	line(`if [ -n "$pf" ] && [ -f "$pf" ] && [ ! -L "$pf" ]; then pn=$(wc -l < "$pf" 2> /dev/null | tr -d ' '); fi`)
@@ -395,7 +395,7 @@ func codexRestore(paths Paths, thread string) string {
 		"tar -xzf " + q(paths.SessionCarried()) + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		"[ -f " + q(from) + " ]",
 		"[ ! -L " + q(from) + " ]",
-		"find " + q(paths.CodexSessions()) + " -type f \\( -name " + q("rollout-*-"+thread+".jsonl") +
+		"find -H " + q(paths.CodexSessions()) + " -type f \\( -name " + q("rollout-*-"+thread+".jsonl") +
 			" -o -name " + q("rollout-*-"+thread+".jsonl.zst") + " \\) -exec rm -f {} +",
 		"mv " + q(from) + " " + q(codexRestoredRollout(paths, thread)),
 	}, " && ")
