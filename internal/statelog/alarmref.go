@@ -69,10 +69,18 @@ var alarmMeaning = map[Kind]string{
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
 		"up or do not fit this node, or this node could not install one, or it has failed for " +
 		"more than a minute to find out whether one is coming.",
+	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
+		"a minute, as after a broker restored from an older copy. No rows were " +
+		"deleted. A node with such rows refuses the log's reads and writes, every " +
+		"other data node its writes, and each raises this, naming the node whose rows " +
+		"reach furthest, until somebody chooses which history to keep. On the vectors' " +
+		"and the usage days' logs, where each node keeps its own copy, only a node with " +
+		"such rows does. A node that also stopped " +
+		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
-		"over what `log_stopped` judges is not counted, whether that alarm is raised or " +
-		"holds off.",
+		"over what `log_stopped` or `log_truncated` judges is not counted, whether " +
+		"that alarm is raised or holds off.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
 		"waits on) is spending a quarter of the whole read budget.",
 	KindLogHeadroom: "A log is within a tenth of the byte ceiling its " +
