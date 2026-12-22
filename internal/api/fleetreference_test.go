@@ -63,10 +63,15 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 			Alarms:          []coord.AlarmMark{{Kind: "backup_age", Since: at.Add(-4 * time.Minute)}},
 		}.Meta(),
 	})
-	claim(coord.SeatResource(uuid.New()), "core-1:8f2a", nil)
+	seat := uuid.New()
+	claim(coord.SeatResource(seat), "core-1:8f2a", nil)
 	claim(coord.WorkerResource("maintenance"), "core-1:8f2a", nil)
 
 	plane := coordmemory.NewFleet()
+	if err := plane.PutSeatBoxUse(t.Context(), coord.SeatBoxUse{Seat: seat, Boxes: []coord.BoxUse{
+		{CPUMillicores: 3900, CPUAverageMillicores: 800, MemoryMiB: 3171, At: at}}}); err != nil {
+		t.Fatal(err)
+	}
 	// AND WHAT ITS MACHINE IS DOING, every figure measured, on the status record
 	// the node wrote under its presence.
 	present, err := backend.ListLive(t.Context(), coord.ClassNode)
@@ -95,7 +100,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 
 	registry := queries.NewRegistry()
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Coord: backend, Plane: plane, NodeStatuses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
+		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
 		Now: func() time.Time { return at },
 	})
 	// ASKED AS A CREDENTIAL HOLDING ADMIN, which the fleet view takes: this
@@ -144,6 +149,8 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	example, _ := documented["activation"].(map[string]any)
 	holdFields(t, "the activation", example, activation)
 	holdEveryField(t, "a node's machine", node["machine"], firstEntry(t, rendered, "nodes")["machine"])
+	holdEveryField(t, "a seat's last runs", firstEntry(t, documented, "seats")["last_runs"],
+		firstEntry(t, rendered, "seats")["last_runs"])
 }
 
 // wholeReading is a reading with every figure a machine can give, none zero: one

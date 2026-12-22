@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -40,8 +39,11 @@ var errReserve = errors.New("this node needs what is left of the disk")
 // that is short.
 type NoRoomError struct {
 	// Dir is a directory on the disk that is short: the one the backup goes
-	// to, or the one Database is in.
+	// to, the one Database is in, or the scratch of a test restore.
 	Dir string
+
+	// Testing reports a test restore ([Service.Test]) rather than a backup.
+	Testing bool
 
 	// Database is the database whose own disk is short of room for the
 	// write-ahead log its copy holds back, and empty where the disk is the
@@ -65,6 +67,10 @@ type NoRoomError struct {
 
 func (e *NoRoomError) Error() string {
 	needs, free := e.Sizes()
+	what, elsewhere := "this backup", "name a directory on another disk"
+	if e.Testing {
+		what, elsewhere = "a test restore", "set backup.dir to a directory on another disk"
+	}
 	switch {
 	case e.Database != "":
 		return fmt.Sprintf("backup: the disk holding %s has %s free, and a copy of it holds "+
@@ -73,17 +79,17 @@ func (e *NoRoomError) Error() string {
 			"make room on it, or take the backup while the node writes less",
 			e.Database, free, needs)
 	case e.Needs == 0:
-		return fmt.Sprintf("backup: stopped for want of room, with %s free on the disk holding "+
-			"%s when it began; what it had written is removed, so make room or name a "+
-			"directory on another disk: %v", free, e.Dir, e.err)
+		return fmt.Sprintf("backup: %s stopped for want of room, with %s free on the disk holding "+
+			"%s when it began; what it had written is removed, so make room or %s: %v",
+			what, free, e.Dir, elsewhere, e.err)
 	}
 	var leaves string
 	if e.Leaves > 0 {
 		leaves = fmt.Sprintf(", %s of it to stay free because this node writes to that disk too",
 			sizeWords(e.Leaves))
 	}
-	return fmt.Sprintf("backup: the disk holding %s has %s free and this backup needs %s%s; make "+
-		"room there, or name a directory on another disk", e.Dir, free, needs, leaves)
+	return fmt.Sprintf("backup: the disk holding %s has %s free and %s needs %s%s; make "+
+		"room there, or %s", e.Dir, free, what, needs, leaves, elsewhere)
 }
 
 func (e *NoRoomError) Unwrap() error { return e.err }
@@ -383,8 +389,7 @@ func (d *disk) spend(n int) error {
 // ranOut is a backup's failure, told as [NoRoomError] where a disk filled under
 // it or it came to the node's reserve, with what it wrote removed.
 func (d *disk) ranOut(err error) error {
-	short := errors.Is(err, errReserve) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
-	if !short {
+	if !errors.Is(err, errReserve) && !filled(err) {
 		return err
 	}
 	told := &NoRoomError{Dir: d.dir, Leaves: d.leave, Free: d.free, err: errors.Join(err, removeParts(d.dir))}

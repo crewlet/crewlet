@@ -13,17 +13,17 @@ subcommand below is served by it.
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
-| `crewlet backup -dir PATH [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
+| `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
 | `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
-| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node holds a live presence lease or its lease cannot be read (`-force` overrides both). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
+| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node holds a live presence lease or its lease cannot be read (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
 | `crewlet retention set-capacity <stream> <bytes> -confirm <bytes>` | Change a log's byte ceiling, up or down, in a fleet-wide maintenance window costing three restarts (a Tier A ceiling is only the value the stream is created with). A raise the broker has no room for is refused **before** the window opens; one refused at the apply is reported as a refusal, not an unknown outcome |
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
 | `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs (a live presence lease, or a broker the metadata group hears) |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node. One of the vectors' or the usage log is refused where the log no longer holds records this node's rows lack, unless `-force` goes on without them |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -1151,7 +1151,7 @@ records nobody.
 ## `crewlet backup`
 
 ```
-crewlet backup [<config.yaml>] -dir <absolute path> [-api URL] [-wait DURATION]
+crewlet backup [<config.yaml>] [-dir <absolute path>] [-api URL] [-wait DURATION]
 ```
 
 Copies what a running node holds (its own store file, the replicated estate's
@@ -1164,6 +1164,9 @@ for one more, now or somewhere else.
 **It writes to the engine's host, not yours.** `-dir` is resolved where the node
 runs; nothing is downloaded. A relative path is refused, and so is a destination
 that already holds something (no merging), so each run needs its own directory.
+With no `-dir` the copy goes with the node's scheduled ones, in a directory of its
+own that the report names and the schedule removes in its turn; a node that keeps
+no schedule refuses that, and so does every node an empty `-dir ""`.
 
 Like [`budgets`](#crewlet-budgets), it goes through the node, for a doubled
 reason. The store is locked to the engine's process and the driver supports no
@@ -2508,7 +2511,11 @@ The three cases are where the log is followed **from**:
   written past it since, so the rows already hold every record the copy kept
   and it is followed from its end (one below the generation record the verb
   appends, so a record written while it ran is not applied past it either);
-  none is applied again. If the log
+  none is applied again. The vectors' and the usage log, of which every data
+  node keeps its own copy, are followed from the first record written since the
+  restore instead, and nothing on them is discarded. Where a trim has removed
+  some of those already, the node adopts a peer's snapshot by itself, and the
+  verb refuses unless `-force` goes on without them. If any other log
   also holds records the rows do **not** (written after the restore, by a node
   whose rows were the copy's age), they would be applied on no node, so the
   verb names the newest and refuses unless you pass `-discard`. The

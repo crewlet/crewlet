@@ -472,6 +472,25 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 			}(),
 			want: statelog.ReanchorRestored, cursor: 9_000,
 		},
+		// WHERE EACH NODE FOLLOWS ITS OWN ROWS, from the first record written
+		// since the restore, and never past the log's end.
+		"a restored log each node follows from its own rows": {
+			in: func() statelog.ReanchorInputs {
+				in := restored()
+				in.LastSeq, in.Diverged, in.ClaimsIdentity = in.Position+50, true, false
+				in.Start = 8_970
+				return in
+			}(),
+			want: statelog.ReanchorRestored, cursor: 8_969,
+		},
+		"such a log over rows that name no record": {
+			in: func() statelog.ReanchorInputs {
+				in := restored()
+				in.LastSeq, in.ClaimsIdentity, in.Start = in.Position-50, false, in.Position+1
+				return in
+			}(),
+			want: statelog.ReanchorRestored, cursor: 8_950,
+		},
 		// A REBUILT STREAM holds another record at every sequence, and it is
 		// the instant that says so first.
 		"a recreated stream is never read as a divergence": {

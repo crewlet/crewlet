@@ -27,6 +27,8 @@ type BoxUse struct {
 	// or Check the check attempt it is for.
 	TurnID, Seat, Check string
 	Placement           Placement
+	// Kept is whether that run is over, and the box kept for its conversation's next.
+	Kept bool
 	// Made is when the box was made, which Use counts from. Use is nil where it
 	// could not be told.
 	Made time.Time
@@ -60,7 +62,7 @@ func MachineUse(ctx context.Context, m *Manager) (own *procgroup.Use, boxes []Bo
 				continue
 			}
 			boxes = append(boxes, BoxUse{SandboxID: r.layout.id, TurnID: r.run.TurnID, Seat: r.run.Seat,
-				Check: r.run.Check, Placement: r.run.Placement, Made: made})
+				Check: r.run.Check, Placement: r.run.Placement, Kept: r.run.Kept, Made: made})
 		}
 	}
 	direct, contained := map[string]bool{}, []string(nil)

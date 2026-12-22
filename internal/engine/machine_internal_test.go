@@ -154,11 +154,12 @@ func TestAMachinesVolumesAreWhereTheNodeKeepsThings(t *testing.T) {
 // handle, or by its seat's id where the company holds no such seat any more, and a
 // check's by the check's name, or by its record as it stands where this build reads
 // no attempt in it. Each says when it was made, by which one's first reading has
-// rates. A node that makes no boxes has none, which is not one that could not say.
+// rates, and whether it is kept, by which what its run used is told. A node that makes
+// no boxes has none, which is not one that could not say.
 //
 // Mutation: name a run by the seat its box records, or a check by its record, and the
-// reader sees what only the engine reads; leave out when a box was made, and the last
-// loop finds none.
+// reader sees what only the engine reads; leave out when a box was made, or that one is
+// kept, and the last loop finds it.
 func TestABoxIsNamedByWhoseItIs(t *testing.T) {
 	t.Parallel()
 	seats := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Analyst", DeclaredHandle: "dana"}}}
@@ -183,21 +184,28 @@ func TestABoxIsNamedByWhoseItIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]machine.Box{}
+	want, kept := map[string]machine.Box{}, ""
 	for _, made := range []struct {
 		of sandbox.Spec
 		as machine.Box
 	}{
 		{sandbox.Spec{TurnID: "t1", Seat: dana.String()}, machine.Box{Agent: "dana", TurnID: "t1"}},
 		{sandbox.Spec{TurnID: "t2", Seat: gone}, machine.Box{Agent: gone, TurnID: "t2"}},
+		{sandbox.Spec{TurnID: "kept", Seat: dana.String()}, machine.Box{Agent: "dana", TurnID: "kept"}},
 		{sandbox.Spec{Check: string(attempt)}, machine.Box{Check: "lint"}},
 		{sandbox.Spec{Check: "a later build's"}, machine.Box{Check: "a later build's"}},
 	} {
-		box, err := local.Create(t.Context(), made.of)
+		box, _, err := local.CreateProvisioned(t.Context(), made.of, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = local.Kill(context.WithoutCancel(t.Context()), box.ID()) })
+		if made.of.TurnID == "kept" {
+			if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+				t.Fatal(err)
+			}
+			kept = box.ID()
+		}
 		made.as.ID = box.ID()
 		want[box.ID()] = made.as
 	}
@@ -218,6 +226,9 @@ func TestABoxIsNamedByWhoseItIs(t *testing.T) {
 		got[b.ID] = b.Box
 		if b.Made.IsZero() || !b.Made.Equal(made[b.ID]) {
 			t.Errorf("box %s is said to be made at %s, want %s", b.ID, b.Made, made[b.ID])
+		}
+		if b.Kept != (b.ID == kept) {
+			t.Errorf("turn %q's box is said to be kept: %v", b.TurnID, b.Kept)
 		}
 	}
 	if !maps.Equal(got, want) {
@@ -289,7 +300,7 @@ func TestTheMetricsSayAMachinesReadingAndWithdrawWhatItLacks(t *testing.T) {
 			Runs:   &machine.Together{Count: 3, Share: machine.Share{Cores: new(1.5), Memory: new(int64(30))}},
 			Checks: &machine.Together{Share: machine.Share{Cores: new(0.0), Memory: new(int64(0))}}},
 	}
-	moved := machine.Moved{Network: &machine.Bytes{In: 11, Out: 12},
+	moved := machine.Since{Network: &machine.Bytes{In: 11, Out: 12},
 		Disks: []machine.Disk{{Holds: whole.Volumes[0].Holds, Bytes: machine.Bytes{In: 5, Out: 6}},
 			{Holds: whole.Volumes[1].Holds, Bytes: machine.Bytes{In: 50, Out: 60}}}}
 	recordMachine(rec, whole, moved)
@@ -322,7 +333,7 @@ func TestTheMetricsSayAMachinesReadingAndWithdrawWhatItLacks(t *testing.T) {
 		}
 	}
 
-	recordMachine(rec, machine.Reading{}, machine.Moved{Network: &machine.Bytes{In: 1}})
+	recordMachine(rec, machine.Reading{}, machine.Since{Network: &machine.Bytes{In: 1}})
 	stands := map[string]float64{"network.in_bytes": 12, "network.out_bytes": 12}
 	for series, v := range want {
 		if strings.HasPrefix(series, "volume.read_bytes") || strings.HasPrefix(series, "volume.written_bytes") {

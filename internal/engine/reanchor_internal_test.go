@@ -1230,8 +1230,8 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// A restored usage log is followed from its end, so the re-anchoring node
-// misses what data nodes published since and a day unmoved after stays stale.
+// What a node published into the records a restored usage log lost is in its own
+// rows alone, and a day unmoved after stays stale on every other node.
 // Its reanchor is a rise in its generation, which every data node's publisher
 // answers by republishing every day its event log holds (internal/usage's
 // republish.go). The heartbeat hands the publisher each data node's generation

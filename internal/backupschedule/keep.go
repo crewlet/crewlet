@@ -84,13 +84,9 @@ func givesBack(ctx context.Context, dirs []string) ([]int64, error) {
 }
 
 // Holds is how much of its disk the backups under a node's own directory take
-// up, one a stop cut short included: what the disk has again once they have
-// given way, for whatever the node sizes from its free space
+// up, one a stop cut short and a test restore's copy included: what the disk has
+// again once they have given way, for whatever the node sizes from its free space
 // ([Options.Dir]).
-//
-// THE COMPANY'S FILES COUNT ONCE, as the newest finished one's manifest sums
-// them: the backups share them, and a company may keep a million, whose names no
-// start should wait to read.
 func Holds(dir string) (int64, error) {
 	entries, err := os.ReadDir(dir)
 	switch {
@@ -99,18 +95,30 @@ func Holds(dir string) (int64, error) {
 	case err != nil:
 		return 0, fmt.Errorf("backupschedule: read %s: %w", dir, err)
 	}
-	var own, shared int64
+	var dirs []string
 	for _, entry := range entries {
-		if _, err := time.Parse(Layout, entry.Name()); err != nil || !entry.IsDir() {
-			continue
+		_, err := time.Parse(Layout, entry.Name())
+		if entry.IsDir() && (err == nil || entry.Name() == scratchDir) {
+			dirs = append(dirs, filepath.Join(dir, entry.Name()))
 		}
-		at := filepath.Join(dir, entry.Name())
-		bytes, err := unshared(at)
+	}
+	return takeUp(dirs)
+}
+
+// takeUp is how much of the disk the backups at dirs take up, the oldest first.
+//
+// THE COMPANY'S FILES COUNT ONCE, as the newest finished one's manifest sums
+// them: the backups share them, and a company may keep a million, whose names no
+// start should wait to read.
+func takeUp(dirs []string) (int64, error) {
+	var own, shared int64
+	for _, dir := range dirs {
+		bytes, err := unshared(dir)
 		if err != nil {
 			return 0, err
 		}
 		own += bytes
-		if m, err := backup.ReadManifest(at); err == nil && m.Objects != nil && m.Objects.Dir != "" {
+		if m, err := backup.ReadManifest(dir); err == nil && m.Objects != nil && m.Objects.Dir != "" {
 			shared = m.Objects.Bytes
 		}
 	}

@@ -676,7 +676,7 @@ A turn killed that way leaves its trigger **unacknowledged** rather than NAK'd, 
 4. on a node whose seats' executor runs had a tool call still running on the bridge as the seats were released: `mcp_bridge_calls_draining` with the count and the runs, then `mcp_bridge_calls_drained` once each is recorded;
 5. on a node serving git when the turns finished: `git_draining` with the count of git requests still running, then `git_drain_complete`;
 6. `api_stopped`;
-7. on a node still copying a database, for a snapshot or a scheduled backup: `store_copy_stop_waiting` every 10 seconds, with how long it has waited;
+7. on a node still copying a database, for a snapshot or a scheduled backup, or checking the copy a test restore opened: `store_copy_stop_waiting` every 10 seconds, with how long it has waited;
 8. on a node whose store is still read as it closes, by the copy of a backup somebody asked for above all: `store_close_waiting` every 10 seconds, with the file and how many connections are open on it;
 9. `engine_stopped`.
 

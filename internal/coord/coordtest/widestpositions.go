@@ -136,7 +136,7 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
-		TrimTo: math.MaxUint64, Floor: math.MaxUint64, BlockedBy: plain(coord.MaxTrimTermNameBytes),
+		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
 		BlockedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),
@@ -292,7 +292,8 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	uses := coord.SeatBoxUse{Seat: seat}
 	for range coord.MaxSeatBoxUses {
-		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, MemoryMiB: math.MaxInt64, At: widestAt})
+		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, CPUAverageMillicores: math.MaxInt64,
+			MemoryMiB: math.MaxInt64, At: widestAt})
 	}
 	add(PositionsWidest{Class: coord.BoxUseClass, Key: coord.BoxUseKey(seat), Bound: coord.SmallValueBytes,
 		Record: uses,

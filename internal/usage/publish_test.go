@@ -42,7 +42,7 @@ func newPublisher(t *testing.T, node string, own, into *store.DB, now time.Time)
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return now },
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact(node),
 	})
 	if err != nil {
 		t.Fatalf("build the publisher: %v", err)
@@ -433,7 +433,7 @@ func newLoggedPublisher(t *testing.T, node string, own, into *store.DB, now time
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return now },
 		Logger:      slog.New(slog.NewTextHandler(lines, nil)),
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact(node),
 	})
 	if err != nil {
 		t.Fatalf("build the publisher: %v", err)
@@ -600,7 +600,7 @@ func TestTheTicksTodayIsTheBudgetsDay(t *testing.T) {
 				NodeID: "node-a", Caught: caught, Generations: unseen,
 				Zone:        func() *time.Location { return santiago },
 				Now:         func() time.Time { return tc.raw },
-				FireHistory: fireHistory,
+				FireHistory: fireHistory, Records: intact("node-a"),
 			})
 			if err != nil {
 				t.Fatalf("build the publisher: %v", err)

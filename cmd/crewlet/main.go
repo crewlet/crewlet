@@ -280,8 +280,9 @@ Usage:
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state
-  crewlet backup -dir PATH    Copy this node's store and stream estate, through
-                              the running engine, to a path on ITS host
+  crewlet backup [-dir PATH]  Copy this node's store and stream estate, through
+                              the running engine, to a path on ITS host, or
+                              beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
                               engine stopped (-dry-run reports, -force replaces)
   crewlet retention <cmd>     What the state log is holding, why it is not
@@ -2040,6 +2041,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Each node's MCP, model and runner rows, on its status record
 			// beside its presence, counted against Coord's.
 			NodeStatuses: e.Backends().Fleet,
+			SeatUses:     e.Backends().Fleet,
 			Plane:        e.Backends().Fleet,
 			// Each person's Home board, the fleet's record, so it follows
 			// them to whichever node serves their browser.
