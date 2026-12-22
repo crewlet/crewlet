@@ -362,9 +362,7 @@ func testFailedTurnUnder(t *testing.T, argv []string, errText string) {
 		asked := filepath.Join(paths.Home, "asked")
 		helper := fmt.Sprintf("#!/bin/sh\n: > %s\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(asked),
 			shellword.Quote(errText), c.status)
-		if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
-			t.Fatal(err)
-		}
+		writeHostProgram(t, paths.CodexNoteHelper(), []byte(helper), 0o700)
 		script := fmt.Sprintf(`tf=%s; tk=%d; `, codexNoteFailedEvent, c.held) + codexTurnLost(paths) +
 			`printf '{"type":"%s"}\n' "$tf"`
 		out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).Output() //nolint:gosec // the case's own script
@@ -420,9 +418,7 @@ func TestARunWhoseServerIsGoneAsksItNothingAsItSettles(t *testing.T) {
 				}
 				asked := filepath.Join(paths.Home, "asked")
 				helper := "#!/bin/sh\n: > " + shellword.Quote(asked) + "\n"
-				if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
-					t.Fatal(err)
-				}
+				writeHostProgram(t, paths.CodexNoteHelper(), []byte(helper), 0o700)
 				for _, f := range []string{paths.CodexThread(), paths.CountRecord()} {
 					if err := os.WriteFile(f, []byte("x\n0\n"), 0o600); err != nil {
 						t.Fatal(err)

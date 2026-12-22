@@ -137,6 +137,9 @@ const programRuns = 128
 func writeHostProgram(t *testing.T, path string, body []byte, mode os.FileMode) {
 	t.Helper()
 	source, next := path+".source", path+".next"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(source, body, 0o600); err != nil {
 		t.Fatalf("writing %s: %v", source, err)
 	}

@@ -390,10 +390,7 @@ func TestQwensKeyRuleTurnsAtTheReleaseThatFirstHashedIt(t *testing.T) {
 // release the launch reads ([memoryFacts.Release]).
 func setQwenRelease(t *testing.T, paths Paths, printed string) {
 	t.Helper()
-	put(t, paths.BinDir(), "qwen", "#!/bin/sh\nprintf '%s\\n' '"+printed+"'\n")
-	if err := os.Chmod(filepath.Join(paths.BinDir(), "qwen"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "qwen"), []byte("#!/bin/sh\nprintf '%s\\n' '"+printed+"'\n"), 0o700)
 }
 
 // qwenUnkeyedLaunch restores a seat's user and project notes into box and

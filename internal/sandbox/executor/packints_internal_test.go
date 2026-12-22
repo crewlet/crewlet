@@ -187,9 +187,7 @@ func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
 		// lists, then tc.size.
 		fake := "#!/bin/sh\nif [ \"$1\" = -c ] && [ $# -gt 1 ]; then shift; n=1; for f; do echo \"$n $f\"; " +
 			"n=" + tc.size + "; done; exit 0; fi\nexec " + wc + " \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(bin, "wc"), []byte(fake), 0o755); err != nil { //nolint:gosec // the box's stand-in
-			t.Fatal(err)
-		}
+		writeHostProgram(t, filepath.Join(bin, "wc"), []byte(fake), 0o755)
 		script := `PATH=` + bin + `:$PATH; export PATH; set -- a.jsonl b.jsonl; ` + claudeHeldTar(cfg, staged)
 		_, errText, _ := codexShell(t, dir, script)
 		said, _ := os.ReadFile(filepath.Join(staged, "error"))
