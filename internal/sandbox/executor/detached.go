@@ -658,11 +658,12 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	// or write, so are matched by a glob outside the quotes, else one whose
 	// writer stopped part way would stay for the box's life.
 	work := shellword.Quote(p.WorkDir())
-	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + ")"
+	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + "); {\n" +
+		clearHomeDirs(p) + "}"
 	for _, glob := range clearGlobs {
 		cmd += "; rm -rf " + work + "/" + glob
 	}
-	if _, err := sourced(ctx, box, p, cmd+"\n"+clearHomeDirs(p)); err != nil {
+	if _, err := sourced(ctx, box, p, cmd); err != nil {
 		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
 	return left, nil
@@ -672,6 +673,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 // directories, each judged by where the directory it stands in really lies
 // ([homeInsideShell]), so a link a run left in its place goes as one. NOT KNOWN TO
 // BE INSIDE COUNTS AS OUTSIDE: what stands there may be a person's.
+// One that stays fails no clear, as no listed file does.
 func clearHomeDirs(p Paths) string {
 	var b strings.Builder
 	b.WriteString(homeInsideShell(p.Home))
