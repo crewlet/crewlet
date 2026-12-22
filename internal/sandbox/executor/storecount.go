@@ -33,9 +33,28 @@ type storeTally struct {
 	names    []string
 }
 
+// named is the logs in names and how many more there are.
+func (t storeTally) named() string {
+	names := strings.Join(t.names, ", ")
+	if n := t.unplaced - len(t.names); n > 0 {
+		names += fmt.Sprintf(" and %d more", n)
+	}
+	return names
+}
+
 // errStoreAnswer is a store the box answered for with no count: a file that is
 // not the store its harness writes, which a retry would read again.
 var errStoreAnswer = errors.New("executor: the run's session store does not read as its harness writes it")
+
+// uncountedStore is an [errStoreAnswer] whose store says why, for the failure of
+// a capped run ([uncountedCapWhat]).
+type uncountedStore struct{ what string }
+
+func (e *uncountedStore) Error() string {
+	return "executor: the record of the run's requests " + e.what
+}
+
+func (e *uncountedStore) Unwrap() error { return errStoreAnswer }
 
 // storeCountWait bounds one count asked of the box, which answers
 // [errStoreAnswer] past it: 32 s, as [sandbox.FailureReadWait] bounds the

@@ -1652,8 +1652,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
-		// uncounted is a store the box could not read, which leaves the stream's
-		// count: requests, a session's title among them, and no agents' steps.
+		// uncounted is a store that gave no count, which leaves the stream's: requests, a session's title among them, and no agents' steps.
 		uncounted bool
 		// tally is the store's count where a log of its could not be told to
 		// be the run's ([storeTally]).
@@ -1758,7 +1757,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			}
 		case err == nil:
 			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
-			// stream's count stands, a lower bound, never none.
+			// stream's count stands, never none, and no cap is judged by it.
+			uncounted = true
 			if handle.TurnCap > 0 && unheld == "" {
 				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
 			}
@@ -1771,6 +1771,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 				Reason: reason})
 			if handle.TurnCap > 0 && unheld == "" {
 				unheld = uncountedCap(handle.TurnCap, reason)
+				var named *uncountedStore
+				if errors.As(err, &named) {
+					unheld = uncountedCapWhat(handle.TurnCap, named.what)
+				}
 			}
 			if spent == nil && !gap.Gapped() {
 				gap, gapWhy = types.SpendUnknown, types.SpendWhyRecordRefused

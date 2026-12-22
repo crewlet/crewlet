@@ -173,13 +173,20 @@ func grokDaemonLines(paths Paths, exprs, unplaced string) string {
 // bounds none (measured at a cap of 3: 3 steps, the title and a capture, 5
 // requests). Counted as it starts, so a step cut off unanswered counts; its
 // line names no request, so one written twice would count twice, which no run
-// showed. A log not known to be the run's is an x line, its name after it.
+// showed. A log not known to be the run's is an x line, its name after it, as
+// one that could not be read is after its mark ([grokNamedUnread]).
 func grokCapLines(paths Paths) string {
 	q := shellword.Quote
 	return grokDaemonLines(paths, `-e `+q("s/^"+sedLiteral(grokStepPrefix)+".*/s/p")+` -e `+
-		q("s/^"+sedLiteral(grokUsagePrefix)+".*/u/p"),
-		`printf 'x %s\n' "$(printf %s "${f##*/}" | tr -c 'A-Za-z0-9._-' '?')"`)
+		q("s/^"+sedLiteral(grokUsagePrefix)+".*/u/p")+` -e `+q("/^"+unreadRecordMark+" /p"),
+		`printf 'x %s\n' "$(crname)"`)
 }
+
+// grokNamedUnread is [unreadRecordShell] whose mark is followed by the name of
+// the daemon log at hand ([grokDaemonLogs]), where one is.
+const grokNamedUnread = unreadRecordShell + `f=; crname() { printf %s "${f##*/}" | tr -c 'A-Za-z0-9._-' '?'; }
+crunread() { printf '\n%s\n' '` + unreadRecordMark + `'"${f:+ $(crname)}"; }
+`
 
 // sedLiteral is s as a basic regular expression that matches it alone, with
 // sed's address delimiter escaped.
@@ -230,39 +237,37 @@ const grokUnmarkedWhat = "showed answered requests and no agent's step"
 const grokUnmarkedNote = "Grok Build's daemon logs show requests answered and no agent's step, as Grok " +
 	"Build 2.0.15 logs one, so this run's turn count is unknown and its turn cap was not held"
 
-// grokUnplacedNamed is how many logs [grokUnplacedNote] names: a person's own
-// Grok adds one each time it starts.
+// grokUnplacedNamed is how many logs a sentence names ([storeTally.named]): a
+// person's own Grok adds one each time it starts.
 const grokUnplacedNamed = 3
 
 // grokUnplacedNote is what the transcript of a capped run says where a daemon
 // log could not be told to be its own or another's ([grokCharged]).
 func grokUnplacedNote(held storeTally) string {
-	more := ""
-	if n := held.unplaced - len(held.names); n > 0 {
-		more = fmt.Sprintf(" and %d more", n)
-	}
-	return fmt.Sprintf("Grok Build's daemon logs %s%s do not say whether this run's Grok wrote them, so this run's "+
+	return fmt.Sprintf("Grok Build's daemon logs %s do not say whether this run's Grok wrote them, so this run's "+
 		"turn count is unknown: its turn cap was judged by the %d agent step(s) known to be its own",
-		strings.Join(held.names, ", "), more, held.requests)
+		held.named(), held.requests)
 }
 
 // storeRequests implements [storeCounted]: the agents' steps the turn cap
 // counts in what the daemon logs gained since the launch ([grokCapLines]); ok
 // is false until the script has recorded the logs' sizes. A log, or the sizes,
-// the box cannot read, or not within [storeCountWait], is [errStoreAnswer],
-// never a lower count; answered requests and no step, [errGrokUnmarked]. ONE THAT
+// the box cannot read, or not within [storeCountWait], is [errStoreAnswer], the
+// log named ([uncountedStore]), never a lower count; answered requests and no step, [errGrokUnmarked]. ONE THAT
 // DOES NOT SAY WHOSE IT IS ([grokCharged]) is told beside the count, not in it:
 // most likely a person's own Grok, whose work fails no run. With no step known to
-// be the run's it may be the run's own, and the count is [errStoreAnswer]. ONE
+// be the run's it may be the run's own, and fails the count as one unread. ONE
 // EXEC A READ, as a box lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (storeTally, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	res, err := box.Exec(ctx, boundedInBox(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then s=$(sed -n 's/^id //p' `+
+	res, err := box.Exec(ctx, boundedInBox(grokNamedUnread+`crthere `+start+` || exit 0; if crplain `+start+`; then s=$(sed -n 's/^id //p' `+
 		q(paths.SessionRecord())+` 2> /dev/null); `+grokCapLines(paths)+`; else crunread; fi`+
-		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { r = 1 } $0 == "s" { n++ } $0 == "u" { a++ } `+
-		`/^x / { if (++x <= `+strconv.Itoa(grokUnplacedNamed)+`) names = names " " substr($0, 3) } `+
-		`END { if (r || x && !n && !a) print "unread"; else if (a && !n) print "unmarked"; else print "requests " n + 0 (x ? " " x names : "") }'`,
+		` | awk -v unread=`+q(unreadRecordMark)+` -v most=`+strconv.Itoa(grokUnplacedNamed)+` '$1 == unread { r = 1; `+
+		`if (NF > 1 && !seen[$2]++ && ++b <= most) bad = bad " " $2 } $0 == "s" { n++ } $0 == "u" { a++ } `+
+		`/^x / { if (++x <= most) names = names " " $2 } `+
+		`END { if (r) print "unread", b + 0 bad; else if (x && !n && !a) print "unplaced", x names; `+
+		`else if (a && !n) print "unmarked"; else print "requests", n + 0 (x ? " " x names : "") }'`,
 		storeCountWait), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return storeTally{}, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
@@ -274,26 +279,43 @@ func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths)
 	case out == "unmarked" && res.ExitCode == 0:
 		return storeTally{}, true, errGrokUnmarked
 	}
-	held, said := grokTally(strings.Fields(out))
-	if !said {
+	held, said := grokTally(out)
+	switch {
+	case !said:
 		return storeTally{}, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs answered %q: %s: %w",
 			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit), errStoreAnswer)
+	case strings.HasPrefix(out, "unread ") && held.unplaced > 0:
+		return storeTally{}, false, &uncountedStore{what: "could not be read where the run left it (" + held.named() + ")"}
+	case strings.HasPrefix(out, "unread "):
+		return storeTally{}, false, &uncountedStore{what: "could not be read where the run left it"}
+	case strings.HasPrefix(out, "unplaced "):
+		return storeTally{}, false, &uncountedStore{what: "shows no step known to be its own (" + held.named() +
+			" may be another Grok's)"}
 	}
 	return held, true, nil
 }
 
-// grokTally is a count's answer by its words: `requests`, the steps known to be
-// the run's and, where a log could not be placed, how many and the first's names.
-func grokTally(words []string) (storeTally, bool) {
-	if len(words) < 2 || words[0] != "requests" {
-		return storeTally{}, false
-	}
+// grokTally is a count's answer: `requests` and the steps known to be the run's,
+// or `unread` or `unplaced` for no count, then the logs it could not place or
+// read, how many and the first's names.
+func grokTally(out string) (storeTally, bool) {
+	words := strings.Fields(out)
 	var held storeTally
 	var err, bad error
-	held.requests, err = strconv.Atoi(words[1])
-	if len(words) > 2 {
-		held.unplaced, bad = strconv.Atoi(words[2])
-		held.names = words[3:]
+	switch {
+	case len(words) < 2:
+		return storeTally{}, false
+	case words[0] == "requests":
+		held.requests, err = strconv.Atoi(words[1])
+		words = words[2:]
+	case words[0] == "unread", words[0] == "unplaced":
+		words = words[1:]
+	default:
+		return storeTally{}, false
+	}
+	if len(words) > 0 {
+		held.unplaced, bad = strconv.Atoi(words[0])
+		held.names = words[1:]
 	}
 	return held, err == nil && bad == nil && held.requests >= 0 && held.unplaced >= len(held.names)
 }
