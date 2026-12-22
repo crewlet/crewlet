@@ -7,8 +7,8 @@
 // THE LIST IS SET, NEVER ADDED TO ([Kept], [Set]): a box's config.json
 // outlives a run, so an entry an earlier start wrote, or a run wrote itself,
 // would go on trusting a repository its seat no longer trusts (ADR-0215). Every
-// start keeps the person's entries, drops what is the engine's to decide, and
-// adds the checkout it starts in only where the seat trusts it now.
+// start lists the checkout it starts in only where the seat trusts it now, and
+// beside it, on a direct box alone, the person's own entries.
 //
 // EVERY OTHER BYTE IS KEPT, since the file holds the login too: Copilot's
 // leading `//` lines, and keys nothing here knows. A file Copilot could not
@@ -40,28 +40,26 @@ const MaxBytes = 1 << 20
 
 // Run is what a start decides trust by: Workspace, the directory its
 // checkouts sit in; Start, the checkout it starts in, "" for none; Trusted,
-// whether the seat trusts Start's config as it stands; and Person, whether an
-// entry above the workspace is the person's own answer, honoured, as on a
-// direct box, or an earlier run's.
+// whether the seat trusts Start's config as it stands; and Person, whether the
+// file is a person's own, a direct box's, so that what it lists outside the
+// workspace is their answer; in any other box it is an earlier run's.
 type Run struct {
 	Workspace, Start string
 	Trusted, Person  bool
 }
 
-// Kept is listed as r's start leaves it: the entries that are not the
-// engine's to decide, in their order, then Start where it is trusted. Dropped
-// are an entry at or below the workspace or naming Start; one above either,
-// where it is no person's; and one that is no absolute path, since what it
-// trusts would follow the directory Copilot starts in. Links are followed
-// either way, as Copilot follows them, and a `..` after one is taken both ways
-// ([within]): an entry is kept only where no reading of it is the engine's.
+// Kept is listed as r's start leaves it: the person's entries that are not the
+// engine's to decide, in their order, then Start where it is trusted. NO ENTRY
+// STAYS IN A BOX THAT IS NO PERSON'S: Copilot starts in the workspace or below
+// it, so one elsewhere gives a run nothing, and none there is anybody's answer.
+// Of a person's, dropped are an entry at or below the workspace or naming
+// Start, whichever way a `..` after a link in it is taken ([within]), and one
+// that is no absolute path, since what it trusts would follow the directory
+// Copilot starts in.
 func Kept(listed []string, r Run) []string {
 	var kept []string
 	for _, e := range listed {
-		switch {
-		case !filepath.IsAbs(e), within(e, r.Workspace), r.Start != "" && within(e, r.Start):
-		case !r.Person && (within(r.Workspace, e) || r.Start != "" && within(r.Start, e)):
-		default:
+		if r.Person && filepath.IsAbs(e) && !within(e, r.Workspace) && (r.Start == "" || !within(e, r.Start)) {
 			kept = append(kept, e)
 		}
 	}
@@ -79,8 +77,8 @@ func Trusts(folders []string, dir string) bool {
 
 // within reports whether p is dir or lies below it, as either is written or
 // as its links resolve, a `..` in p dropping the name before it as written or
-// stepping up from where that name leads. Directories are compared as files too, so a spelling
-// in another case on a file system that folds it is the same directory.
+// stepping up from where that name leads. Directories are compared as files too,
+// so a spelling in another case on a file system that folds it is the same one.
 func within(p, dir string) bool {
 	d := resolved(dir)
 	info, err := os.Stat(d)

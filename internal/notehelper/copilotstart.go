@@ -205,7 +205,7 @@ func readTrusts(path string) ([]byte, error) {
 	return raw, nil
 }
 
-// trustsStaged is the pattern of the file a start writes the trusted folders'
+// trustsStaged opens the name of the file a start writes the trusted folders'
 // next content to, beside them. It holds the login too, so the next start
 // removes one a start cut short left.
 const trustsStaged = ".crewlet-trusts-"
@@ -214,6 +214,9 @@ const trustsStaged = ".crewlet-trusts-"
 // THE FILE IS THE LOGIN'S TOO: it is replaced whole, in its own mode, where its
 // links lead, by a rename no cut leaves half done, and one another program
 // wrote meanwhile, a sign-in refreshed, is read again rather than written over.
+// WHAT IS WRITTEN BETWEEN THAT READING AND THE RENAME IS STILL LOST: Copilot
+// takes no lock another program could wait on, so the gap is kept small, never
+// closed.
 func (rc *launchRepoConfig) setTrusts(r copilottrust.Run) ([]string, error) {
 	file, missing, err := rc.trustsFile()
 	if err != nil {
@@ -230,20 +233,31 @@ func (rc *launchRepoConfig) setTrusts(r copilottrust.Run) ([]string, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), trustsStaged) {
+		if strings.HasPrefix(e.Name(), trustsStaged) && e.Type().IsRegular() {
 			if err = os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
 		}
 	}
-	const tries = 5 // a write in the instant between the reading and the rename, five times over, is a program at fault
-	for range tries {
-		folders, done, err := setTrustsOnce(file, r)
+	return untilUnchanged(file, func() ([]string, bool, error) { return setTrustsOnce(file, r) })
+}
+
+// trustsTries is how often a start sets the folders of a file that changed
+// meanwhile: a write in the instant it takes to stage the next content, five
+// times over, is no refreshed sign-in but a program that keeps writing.
+const trustsTries = 5
+
+// untilUnchanged is the folders once set in file, asked again while the file
+// changed meanwhile and refused, naming it, after [trustsTries].
+func untilUnchanged(file string, once func() ([]string, bool, error)) ([]string, error) {
+	for range trustsTries {
+		folders, done, err := once()
 		if err != nil || done {
 			return folders, err
 		}
 	}
-	return nil, fmt.Errorf("%s changed each of the %d times its folders were set: another program keeps writing it", file, tries)
+	return nil, fmt.Errorf("%s changed each of the %d times its folders were set: another program, or another run's "+
+		"start, keeps writing it", file, trustsTries)
 }
 
 // setTrustsOnce sets the folders of the config.json file for r, false where

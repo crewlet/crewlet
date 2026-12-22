@@ -61,11 +61,10 @@ load that checkout whatever its trust.
 config its trust gates is what Copilot loads there only in a trusted folder
 (`repoconfig.Roots`), its hooks and `.mcp.json` servers among it; the
 instructions, skills and agents Copilot reads there load either way. Its gate
-is the folder's own entry in Copilot's `trustedFolders`. At every
-start the entries at or below the workspace are set to exactly what the seat's
-trust says then, whoever wrote them. A person's own entry above the workspace
-is honoured on a `direct` box, whose risk is theirs; every other box drops it
-from its own copy. No other checkout's config loads.
+is the folder's own entry in Copilot's `trustedFolders`, a list every start
+sets to exactly what the seat's trust says then, whoever wrote it. On a
+`direct` box, whose risk is the person's, their entries outside the workspace
+stay beside it, and one above it is honoured. No other checkout's config loads.
 
 **The run is told whose config did not load, and why.** An untrusted
 checkout's instructions and skills are text, and still reach the run: handed

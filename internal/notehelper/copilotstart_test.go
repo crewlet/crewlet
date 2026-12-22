@@ -90,9 +90,9 @@ func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, firs
 // START SETS WHAT COPILOT TRUSTS TO WHAT THE SEAT TRUSTS NOW: one box's starts
 // in turn, each on the config.json the one before left. A trust withdrawn, a
 // config changed since, another first checkout and an entry the run added
-// itself (the workspace, another checkout, its home) each leave no entry the
-// seat's trust does not give, and the login beside them stays. The person's
-// own entry above the workspace counts on a box that is theirs.
+// itself (the workspace, another checkout, its home, a folder elsewhere) each
+// leave no entry the seat's trust does not give, and the login beside them
+// stays. The person's own entry counts on a box that is theirs.
 //
 // Mutations, each red: only ever add the start's entry; keep the home's on a
 // box that is not the person's; start in the workspace where the first
@@ -125,7 +125,7 @@ func TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow(t *testing.T
 		{name: "another first checkout", trusted: both, first: []string{"lib"}, start: lib, marked: true,
 			folders: []string{lib}},
 		{name: "the first one again, not trusted", trusted: both[:1], start: app},
-		{name: "entries the run added", adds: []string{app, work, home}, start: app},
+		{name: "entries the run added", adds: []string{app, work, home, "/srv/other"}, start: app},
 		{name: "the person's own home", adds: []string{home}, person: true, start: app, marked: true,
 			folders: []string{home}},
 		{name: "the same home, not the person's", start: app},
@@ -165,9 +165,10 @@ func TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow(t *testing.T
 // named by its line and the list saying its config did not load, trusted or
 // not; and a session records it, so its resume starts there too.
 //
-// Mutations, each red: give the attempt that leaves the start the other's list; hand the start's section as well; hand no skill of an
-// untrusted start; leave out the list; start in the checkout with its set
-// dropped; start there on the resume.
+// Mutations, each red: give the attempt that leaves the start the other's list;
+// hand the start's section as well; hand no skill of an untrusted start; leave
+// out the list; start in the checkout with its set dropped; start there on the
+// resume.
 func TestACopilotStartIsHandedOnlyWhatCopilotDoesNotRead(t *testing.T) {
 	t.Parallel()
 	r := newCopilotRig(t, "app", "lib")
@@ -274,7 +275,8 @@ func TestACopilotStartWithNoInstructionsCanBeLeft(t *testing.T) {
 // another program put there meanwhile.
 //
 // Mutations, each red: read a part; write into the file; give it one mode;
-// put a file in the link's place; leave the leftover; rename without looking.
+// put a file in the link's place; leave the leftover; rename without looking;
+// try once; try for ever; go on after the last try.
 func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	rig := func(t *testing.T, content string) (copilotRig, string, string) {
@@ -304,7 +306,7 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 		content := `{` + login + `,"trustedFolders":["/srv/mine"]}`
 		r, file, before := rig(t, content)
 		app := filepath.Join(r.workdir(t), "app")
-		if _, marked, folders := r.start(t, false, []launchTrust{r.trust(t, "app")}, nil); !marked ||
+		if _, marked, folders := r.start(t, true, []launchTrust{r.trust(t, "app")}, nil); !marked ||
 			strings.Join(folders, " ") != "/srv/mine "+app {
 			t.Errorf("the start is marked %t, trusting %q", marked, folders)
 		}
@@ -335,6 +337,22 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 		}
 		if read(t, file) != content {
 			t.Error("the refused file was changed")
+		}
+	})
+	t.Run("written each time", func(t *testing.T) {
+		t.Parallel()
+		asked := 0
+		answers := func(last int) func() ([]string, bool, error) {
+			asked = 0
+			return func() ([]string, bool, error) { asked++; return []string{"/w/app"}, asked == last, nil }
+		}
+		if folders, err := untilUnchanged("/h/config.json", answers(trustsTries)); err != nil || len(folders) != 1 {
+			t.Errorf("a file unchanged at the last try sets %q (%v), want its folders", folders, err)
+		}
+		folders, err := untilUnchanged("/h/config.json", answers(0))
+		if err == nil || !strings.Contains(err.Error(), "/h/config.json") || folders != nil || asked != trustsTries {
+			t.Errorf("a file that changes each time sets %q after %d tries (%v), want it refused by name after %d",
+				folders, asked, err, trustsTries)
 		}
 	})
 	t.Run("written meanwhile", func(t *testing.T) {

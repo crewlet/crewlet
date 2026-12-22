@@ -12,11 +12,12 @@ import (
 
 // EVERY START SETS THE ENTRIES IT DECIDES TO WHAT THE SEAT TRUSTS NOW: one an
 // earlier start or a run left goes, whichever checkout it names and however it
-// spells it; the person's own stay, one above the workspace only on a box that
-// is theirs.
+// spells it. The person's own stay on a box that is theirs, and on any other
+// nothing does.
 //
 // Mutations, each red: only ever add the start's entry; compare an entry as
-// written alone; take a `..` after a link one way alone; keep one that is no absolute path; drop the person's.
+// written alone; take a `..` after a link one way alone; keep one that is no
+// absolute path; drop the person's; keep an entry in another box.
 func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -55,24 +56,30 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 		{"below the start", []string{app + "/sub"}, Run{Start: app}, nil},
 		{"a link to the start", []string{toApp}, Run{Start: app}, nil},
 		{"a trailing slash and a step up", []string{app + "/", work + "/../workspace/app"}, Run{Start: app}, nil},
-		{"a step up from where a link leads", []string{below + "/../app"}, Run{Start: app, Person: true}, nil},
-		{"a step up past a link's own name", []string{out + "/../app"}, Run{Start: app, Person: true}, nil},
-		{"a step up in the person's own", []string{away + "/other/../mine"}, Run{Start: app}, []string{away + "/other/../mine"}},
-		{"no absolute path", []string{".", "app", "~", ""}, Run{Start: app, Person: true}, nil},
-		{"the home, left by a run", []string{home, "/", toHome}, Run{Start: app}, nil},
-		{"the home, the person's", []string{home, toHome}, Run{Start: app, Person: true}, []string{home, toHome}},
+		{"a step up from where a link leads", []string{below + "/../app"}, Run{Start: app}, nil},
+		{"a step up past a link's own name", []string{out + "/../app"}, Run{Start: app}, nil},
+		{"a step up elsewhere", []string{away + "/other/../mine"}, Run{Start: app}, []string{away + "/other/../mine"}},
+		{"no absolute path", []string{".", "app", "~", ""}, Run{Start: app}, nil},
+		{"the home", []string{home, toHome}, Run{Start: app}, []string{home, toHome}},
 		{"an unrelated folder", []string{other, app}, Run{Start: app}, []string{other}},
 		{"a name the start's opens", []string{filepath.Join(away, "repo-old")}, Run{Start: linked},
 			[]string{filepath.Join(away, "repo-old")}},
-		{"a start that is a link, its trust withdrawn", []string{filepath.Join(away, "repo")},
-			Run{Start: linked, Person: true}, nil},
+		{"a start that is a link, its trust withdrawn", []string{filepath.Join(away, "repo")}, Run{Start: linked}, nil},
 		{"a start that is a link, trusted", nil, Run{Start: linked, Trusted: true}, []string{filepath.Join(away, "repo")}},
-		{"above a start that is a link", []string{away}, Run{Start: linked}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.run.Workspace = work
+			tc.run.Workspace, tc.run.Person = work, true
 			if got := Kept(tc.listed, tc.run); !slices.Equal(got, tc.want) {
 				t.Errorf("a start keeps %q of %q, want %q", got, tc.listed, tc.want)
+			}
+			// IN ANY OTHER BOX, the trusted start alone, whatever is listed.
+			tc.run.Person, tc.want = false, nil
+			if tc.run.Trusted {
+				tc.want = []string{resolved(tc.run.Start)}
+			}
+			listed := append([]string{home, "/", toHome, other, out + "/../../user"}, tc.listed...)
+			if got := Kept(listed, tc.run); !slices.Equal(got, tc.want) {
+				t.Errorf("in a box that is no person's a start keeps %q of %q, want %q", got, listed, tc.want)
 			}
 		})
 	}
