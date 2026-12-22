@@ -1200,17 +1200,12 @@ func TestAHistoryRowKeepsAppsOnlyFromTheVersionThatSaysSo(t *testing.T) {
 }
 
 // A HISTORY ROW KEEPS WHOM AN AGENT'S WRITE WAS MADE FOR (ADR-0109), the same
-// on every node: a version-13 record's carrier as JSON, and NULL for a record
-// carrying none or below the carrier's version (an older applier had no
-// column to fill), whatever it holds. Filled from the carrier's first build,
-// before anything read it, because a replicated migration runs on each node
-// when it opens, not at a log position: a column a later build began filling
-// would differ between nodes that applied these records before and after.
+// on every node: the record's carrier as JSON, and NULL for a record carrying
+// none.
 //
 // Mutation: drop the fill, and the record made for ada keeps NULL on both
 // nodes; fill the column from a record that carries nobody, and it keeps
-// "null" rather than NULL; drop the fill's version arm, and the record below
-// the carrier's version keeps ada.
+// "null" rather than NULL.
 func TestAHistoryRowKeepsWhomAnAgentsWriteWasMadeFor(t *testing.T) {
 	t.Parallel()
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
@@ -1218,20 +1213,18 @@ func TestAHistoryRowKeepsWhomAnAgentsWriteWasMadeFor(t *testing.T) {
 	nodes := map[string]*applyHarness{"node-a": newApplyHarness(t), "node-b": newApplyHarness(t)}
 	for _, c := range []struct {
 		id         string
-		v          int
 		workingFor *types.WorkingFor
 		want       sql.NullString
 	}{
-		{"made-for-ada", worklet.WorkingForVersion, ada,
+		{"made-for-ada", ada,
 			sql.NullString{String: `{"kind":"seat","seat":"ada"}`, Valid: true}},
-		{"made-for-nobody", worklet.WorkingForVersion, nil, sql.NullString{}},
-		{"below-the-carriers-version", worklet.WorkingForVersion - 1, ada, sql.NullString{}},
+		{"made-for-nobody", nil, sql.NullString{}},
 	} {
 		for node, h := range nodes {
 			task := newTask(c.id)
 			rec := taskRecord(c.id, worklet.OpCreate, task,
 				worklet.Wake{Kind: worklet.ChangeCreated, After: task}.Notify(nil))
-			rec.V, rec.Actor, rec.ActorKind = c.v, "dev", worklet.AuthorAgent
+			rec.Actor, rec.ActorKind = "dev", worklet.AuthorAgent
 			rec.WorkingFor = c.workingFor
 			if _, err := h.apply(rec, at); err != nil {
 				t.Fatalf("%s on %s: apply: %v", c.id, node, err)

@@ -4403,9 +4403,8 @@ is said as released rather than as a loss: see below.
 **A row that keeps no session says why**, one of four: nothing of the turn's
 session was captured (yet, while it runs); its newest capture was not kept, and
 none before it was — its end said so, with the reason the store or the log gave,
-redacted; an end an earlier version of the engine recorded took an older capture
-off the row too, where one of this version keeps it and says the turn
-[went on past it](turn-engine.md#how-a-turn-ends-on-the-executor-log);
+redacted (a row that kept an older one names it, and says the turn
+[went on past it](turn-engine.md#how-a-turn-ends-on-the-executor-log));
 a run [ran out of context](conversation-sessions.md#a-session-that-ran-out-of-context-is-retired)
 in its session, which retired it; or the seat's session budget released it to
 make room for newer ones — a session its turn went on past included, which only

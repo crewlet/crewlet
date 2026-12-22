@@ -1786,8 +1786,7 @@ type TurnThread struct {
 	// WorkingFor maps a message's id to whom its post was written for, for
 	// every message of the thread whose document holds a carrier
 	// ([Message.WorkingFor]). A message missing from it was written for
-	// nobody else: a person's, a room event, an agent's own work, or a post
-	// below the carrier's version.
+	// nobody else: a person's, a room event, or an agent's own work.
 	WorkingFor map[string]*types.WorkingFor `json:"working_for,omitempty"`
 
 	// Carried says the serving reader read WorkingFor. Only it sets it, so

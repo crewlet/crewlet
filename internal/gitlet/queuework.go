@@ -104,8 +104,8 @@ type QueueWorkEntry struct {
 	CloseTask  bool              `json:"close_task,omitempty"`
 	EnqueuedBy Principal         `json:"enqueued_by"`
 	// WorkingFor is whom the enqueue was made for (ADR-0109), as its row
-	// keeps it ([storedCarrier]): nil for an enqueue made for nobody, a
-	// person's, or one applied before the carrier's build. The home closes the
+	// keeps it ([storedCarrier]): nil for an enqueue made for nobody or a
+	// person's. The home closes the
 	// landed change's work item for them, within what they may use
 	// (internal/engine's queue close), as the enqueuing turn's write made late.
 	//

@@ -26,7 +26,7 @@ import (
 // applyChangeOpen opens the change o names: its row, numbered next_change and
 // advancing it; its body, where it has one; its owner as its first author; and
 // its first revision, the head its decide read off the source branch, keeping
-// whom the open was made for ([keptCarrier]).
+// whom the open was made for ([types.WorkingFor.Kept]).
 func (a *Applier) applyChangeOpen(ctx context.Context, tx *sql.Tx, at applyContext, o ChangeOpen) (int, error) {
 	owner, kind := o.Owner.party()
 	if owner == "" {
@@ -70,7 +70,7 @@ func (a *Applier) applyChangeOpen(ctx context.Context, tx *sql.Tx, at applyConte
 	if _, err := tx.ExecContext(ctx, addAuthorSQL, o.ChangeID, owner, string(kind), 1, at.packed); err != nil {
 		return 0, fmt.Errorf("gitlet: write change %s's owner as its author at %s: %w", o.ChangeID, at.position, err)
 	}
-	madeFor, columnErr := carrierColumn(keptCarrier(at, o.WorkingFor))
+	madeFor, columnErr := carrierColumn(o.WorkingFor.Kept())
 	if columnErr != nil {
 		return 0, columnErr
 	}
@@ -224,7 +224,7 @@ func (a *Applier) applyChangeWrite(ctx context.Context, tx *sql.Tx, at applyCont
 	}
 	if revision != nil {
 		by, kind := revision.By.party()
-		madeFor, columnErr := carrierColumn(keptCarrier(at, revision.WorkingFor))
+		madeFor, columnErr := carrierColumn(revision.WorkingFor.Kept())
 		if columnErr != nil {
 			return 0, columnErr
 		}

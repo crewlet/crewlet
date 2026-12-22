@@ -509,7 +509,7 @@ func serviceInstruments() []Instrument {
 				"`reason` (the loss: `too_large`, `keep_failed`, " +
 				"`no_spool_room`, `store_refused`, `log_refused`, " +
 				"`capture_late`, `release_floor`, `box_refused`, " +
-				"`restore_failed`, `box_lost`, and the deliberate " +
+				"`restore_failed`, `box_lost`, `unstated`, and the deliberate " +
 				"`context_exhausted`, `request_refused`, `resume_refused`, " +
 				"`roots_withheld`, `history_too_large`, " +
 				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +
