@@ -67,8 +67,8 @@ var alarmMeaning = map[Kind]string{
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
-		"up or do not fit this node, or this node could not install one, or failed twice " +
-		"in a row to find out whether one is coming.",
+		"up or do not fit this node, or this node could not install one, or it has failed for " +
+		"more than a minute to find out whether one is coming.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
 		"over what `log_stopped` judges is not counted, whether that alarm is raised or " +

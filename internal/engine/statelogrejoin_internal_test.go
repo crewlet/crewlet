@@ -994,12 +994,13 @@ func TestARejoinThatFailedBeforeItAskedReplacesNothing(t *testing.T) {
 	}
 	// NOBODY SAID WHETHER A SNAPSHOT IS COMING, which somebody is told from the second
 	// ask in a row; then the same of the beats, which no ask is made without.
-	if halt, stands := running.runner.Halted(); stands {
+	lasted := func() time.Time { return time.Now().Add(2 * statelog.StallGrace) }
+	if halt, stands := running.runner.Halted(lasted()); stands {
 		t.Errorf("Halted = %+v after one failed ask, want none yet", halt)
 	}
 	untold := func(what string) {
 		t.Helper()
-		if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotAsked {
+		if halt, stands := running.runner.Halted(lasted()); !stands || halt.Cause != statelog.StopNotAsked {
 			t.Errorf("Halted = %+v (%v) after %s, want %s", halt, stands, what, statelog.StopNotAsked)
 		}
 	}
@@ -1068,7 +1069,7 @@ func TestARejoinThatCouldNotOpenWhatItInstalledSaysTheRowsWereReplaced(t *testin
 			"store would not open it", err, statelog.ErrEstateNotRestored)
 	}
 	// AND THE ALARM SAYS IT ONCE A PEER RE-ANCHORED THE LOG, or only a log line does.
-	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Errorf("Halted = %+v (%v) with the database lost, want %s", halt, stands, statelog.StopNotInstalled)
 	}
 	if refuse.refused.Load() == 0 {

@@ -1251,7 +1251,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	next := *held
-	next.holder, next.vanished, next.unread = holder, vanished, 0
+	next.holder, next.vanished, next.unread = holder, vanished, failures{}
 	if r.passed != held || next == *held {
 		return false, nil
 	}
@@ -1261,9 +1261,10 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
 
 // PassedUnread records a heartbeat that could not read who holds the generation a
 // passed verdict names, which [Runner.RecheckPassed] judges by. The verdict stays
-// as it was; [Runner.Halted] speaks from the second in a row.
+// as it was ([failures]).
 func (r *Runner) PassedUnread() {
-	r.updatePassed(func(p *passedGeneration) { p.unread++ })
+	at := r.now()
+	r.updatePassed(func(p *passedGeneration) { p.unread = p.unread.another(at) })
 }
 
 // SnapshotAsked records what this node's ask for a snapshot came to:
@@ -1272,13 +1273,14 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, 0 })
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, failures{} })
 }
 
 // SnapshotUnasked records an ask that failed before anybody answered it, so it
-// says nothing of whether a snapshot is coming ([passedGeneration.waitsOver]).
+// says nothing of whether a snapshot is coming ([failures]).
 func (r *Runner) SnapshotUnasked() {
-	r.updatePassed(func(p *passedGeneration) { p.unasked++ })
+	at := r.now()
+	r.updatePassed(func(p *passedGeneration) { p.unasked = p.unasked.another(at) })
 }
 
 // SnapshotFound records that a node offers a snapshot this one can use, before it
@@ -1287,7 +1289,7 @@ func (r *Runner) SnapshotUnasked() {
 // clearing it would raise the alarm afresh on every ask.
 func (r *Runner) SnapshotFound() {
 	r.updatePassed(func(p *passedGeneration) {
-		p.unasked = 0
+		p.unasked = failures{}
 		if p.waits == StopNoDonor {
 			p.waits = ""
 		}
@@ -2363,11 +2365,11 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			}
 			r.mu.Lock()
 			r.passedLocked(observed)
-			verdict := *r.passed
+			verdict, rebuilt := *r.passed, r.foreign != nil
 			r.mu.Unlock()
 			return nil, r.stop(ctx, fmt.Errorf("%w: the record at sequence %d, "+
 				"written in generation %d, is not applied: %w", ErrStopped, m.Seq,
-				env.Gen, verdict.err(r.domain.Name(), r.spec.Name)))
+				env.Gen, verdict.err(r.domain.Name(), r.spec.Name, rebuilt)))
 		}
 		out = append(out, Record{
 			Envelope: env,

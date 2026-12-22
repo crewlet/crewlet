@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // StopCause is why an applier stopped, told apart by what ends the stop: the
@@ -122,18 +123,21 @@ var stopWords = map[StopCause][2]string{
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
 	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
 		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
-		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, and " +
-		"`crewlet retention status` on the peer why that takes none. If the peer is gone for good, evict " +
+		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
+		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
+		"that takes none. If the peer is gone for good, evict " +
 		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
 		"`crewlet retention reanchor -stream %s`"},
 	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
 		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
 		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
-		"not use what it was offered, and `crewlet retention status` on the peer why that takes none. If " +
+		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
+		"retention status` on the peer why that takes none. If " +
 		"no live node holds the generation that peer opened, " + rebuiltRemedy},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
-		"`statelog_adoption_refused` or `statelog_estate_lost`: it asks again and adopts the snapshot by itself"},
+		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +
+		"later ask failed: it asks again and adopts the snapshot by itself"},
 	StopNotAsked: {"a peer re-anchored the log past this node's rows, and this node keeps failing to find out " +
 		"whether a snapshot of what it continues from is coming", "Fix what this node's log names on " +
 		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
@@ -187,7 +191,7 @@ func (h Halt) said() string {
 		strings.ReplaceAll(words[1], "%s", h.At.Stream))
 }
 
-// Halted is the stop this applier stays at until somebody acts, and false for
+// Halted is the stop this applier stays at, at now, until somebody acts, and false for
 // one that is running or that needs nobody: a loop its context ended stopped at
 // nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
 // that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
@@ -196,7 +200,7 @@ func (h Halt) said() string {
 //
 // The verdicts first, in the refusals' own order ([findingOf]), since each
 // refuses the rows before the loop meets it.
-func (r *Runner) Halted() (Halt, bool) {
+func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at := r.cursor
@@ -209,7 +213,7 @@ func (r *Runner) Halted() (Halt, bool) {
 		if r.passed.holder != passedByPeer {
 			return halt(StopPassed), true
 		}
-		cause := r.passed.waitsOver()
+		cause := r.passed.waitsOver(now)
 		if cause == StopNoDonor && r.foreign != nil {
 			cause = StopNoDonorRebuilt
 		}

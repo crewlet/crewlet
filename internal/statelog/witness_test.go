@@ -363,7 +363,7 @@ func TestARetainedRecordThatFailsUnderItsArrivedKeyStopsTheNode(t *testing.T) {
 	}
 	// AND THE STOP IS SAID, though it came before the loop consumed anything: an
 	// error the loop returned unrecorded raised no alarm and refused no read.
-	if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopForged {
+	if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopForged {
 		t.Errorf("Halted = %+v (%v) after the stop, want %s", halt, stands, statelog.StopForged)
 	}
 	if err := h.runner.Stopped(); !errors.Is(err, statelog.ErrStopped) {

@@ -224,6 +224,7 @@ func TestALogAPeerReanchoredIsJudgedByItsAsksAlone(t *testing.T) {
 	second.progress.mu.Unlock()
 	second.runner.SnapshotUnasked()
 	second.runner.SnapshotUnasked()
+	r.now = func() time.Time { return time.Now().Add(2 * statelog.StallGrace) }
 	if logs := stopped(); !slices.Contains(logs, second.domain.Name()) {
 		t.Errorf("log_stopped names %v once the asks for a drained log fail, want that log too", logs)
 	}

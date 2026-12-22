@@ -177,7 +177,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// it holds off over (a peer's snapshot is coming) needs nobody. The worst
 		// of the others, because the reading describes one NODE: averaging would
 		// hide the one log that is behind.
-		if halt, halted := running.runner.Halted(); halted {
+		if halt, halted := running.runner.Halted(now); halted {
 			d.Stopped = &halt
 		} else if _, judged := running.runner.Judged(); !judged {
 			applyLag = max(applyLag, applyLagOf(health,

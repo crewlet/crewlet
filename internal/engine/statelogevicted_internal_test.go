@@ -107,7 +107,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	// nothing else would, since no beat asks for a rejoin.
 	waitUntil(t, 60*time.Second, "log_stopped to say no node donates", func() bool {
 		s.publishPositions(t.Context())
-		halt, stands := running.runner.Halted()
+		halt, stands := running.runner.Halted(time.Now())
 		return stands && halt.Cause == statelog.StopNoDonor
 	})
 	confirm := statelog.ConfirmationOf(live)

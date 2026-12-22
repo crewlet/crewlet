@@ -338,24 +338,46 @@ type passedGeneration struct {
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
 	vanished bool
 
-	// unasked and unread are how many times in a row this node failed to find out
-	// whether a snapshot is coming: asks of the fleet that ended before anybody
-	// answered ([Runner.SnapshotUnasked]), and heartbeats that could not read who
-	// holds the generation ([Runner.PassedUnread]), without which none is made.
-	unasked, unread int
+	// unasked and unread are this node's failures to find out whether a snapshot is
+	// coming: asks of the fleet that ended before anybody answered
+	// ([Runner.SnapshotUnasked]), and heartbeats that could not read who holds the
+	// generation ([Runner.PassedUnread]), without which no ask is made.
+	unasked, unread failures
+}
+
+// failures is how often in a row something failed, and since when.
+type failures struct {
+	count int
+	since time.Time
+}
+
+// another is f after one more failure, at.
+func (f failures) another(at time.Time) failures {
+	if f.count == 0 {
+		f.since = at
+	}
+	f.count++
+	return f
+}
+
+// lasting is whether f is worth somebody's attention at now. MORE THAN ONE, since
+// asks can be minutes apart and one that failed says nothing of the next; AND FOR
+// LONGER THAN [StallGrace], since heartbeats are seconds apart and a broker that
+// restarts fails several.
+func (f failures) lasting(now time.Time) bool {
+	return f.count > 1 && now.Sub(f.since) > StallGrace
 }
 
 // waitsOver is what a node a peer re-anchored past waits for somebody over, and
-// empty while nobody has to act.
+// empty while nobody has to act at now.
 //
 // WHAT THIS NODE LAST LEARNED STANDS until it learns otherwise, so a failure to
-// find out speaks only where nothing else does. FROM THE SECOND IN A ROW, since
-// one is what a broker electing a leader costs.
-func (p passedGeneration) waitsOver() StopCause {
+// find out speaks only where nothing else does.
+func (p passedGeneration) waitsOver(now time.Time) StopCause {
 	switch {
 	case p.vanished:
 		return StopNoDonor
-	case p.waits == "" && max(p.unasked, p.unread) > 1:
+	case p.waits == "" && (p.unasked.lasting(now) || p.unread.lasting(now)):
 		return StopNotAsked
 	}
 	return p.waits
