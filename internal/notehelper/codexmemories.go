@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHEN CODEX'S MEMORY WORK IS OVER (codex-memories). Codex starts it beside each
@@ -137,7 +139,7 @@ func readJobs(ctx context.Context, files storeFiles, stores []string, thread str
 		}
 	}
 	if !there {
-		return nil, fmt.Errorf("no database of Codex's memory stands at %s", strings.Join(stores, " or "))
+		return nil, fmt.Errorf("no database of Codex's memory stands at %s", words.Or(stores))
 	}
 	return jobs, nil
 }
