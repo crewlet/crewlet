@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A RUN'S LEASE OUTLASTS A BOX AT ITS PROCESS LIMIT, UNDER EVERY SHELL A BOX MAY
