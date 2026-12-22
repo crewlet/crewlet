@@ -639,6 +639,14 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		admit:          e.nudgeAdmission,
 		clock:          e.fleetTime,
 	}
+	// What this build reads on each log, before an applier runs and before
+	// the node claims presence: started under a newer build's id, it would
+	// otherwise apply while its record still says the newer's fields.
+	if err = s.recordReads(ctx); err != nil {
+		s.Stop()
+		return nil, fmt.Errorf("record which fields this node's build reads in the coordination "+
+			"store before it applies a record (start it again once the store answers): %w", err)
+	}
 	// Provision every log first, then decide whether this node can replay
 	// from where it is: the join reads each stream's first surviving
 	// sequence, and a stream created a moment ago reports 0, "nothing was
@@ -3613,9 +3621,56 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		return
 	}
 	s.clock.wrote(at)
+	// Behind the row, so a store slow to answer never holds the position back.
+	if err := s.recordReads(ctx); err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_reads_not_recorded",
+			"node", s.nodeID, "error", err.Error(),
+			"detail", "whether the coordination store still holds which record fields this "+
+				"node reads could not be settled this beat; the next heartbeat retries")
+	}
 	// A row the trim now counts releases the pin an adoption held for exactly
 	// this moment, once written.
 	s.releaseCountedTail(ctx, tail, row)
+}
+
+// recordReads writes this node's record of which fields its build reads on each
+// log ([coord.RecordReads]), where the store holds none or holds another
+// build's: at boot, and on every heartbeat, so a register lost or remade under a
+// running fleet says it again with no restart.
+//
+// ONE READ A LOG A BEAT when nothing is wrong, beside the read of the log's end
+// the beat already makes. Cheaper signs miss a case: this node's own row still
+// standing says nothing of a record beside it.
+//
+// The logs at once, so a slow store holds the beat for one record's time and
+// never for every log's. Each failure is returned.
+func (s *stateLog) recordReads(ctx context.Context) error {
+	domains := registeredDomains()
+	failed := make([]error, len(domains))
+	var wg sync.WaitGroup
+	for i, domain := range domains {
+		wg.Go(func() {
+			if err := s.recordReadsOn(ctx, domain); err != nil {
+				failed[i] = fmt.Errorf("%s: %w", domain.Name(), err)
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(failed...)
+}
+
+// recordReadsOn is [stateLog.recordReads] for one log. A store that did not
+// answer the read is not written to; a record that no longer decodes is replaced.
+func (s *stateLog) recordReadsOn(ctx context.Context, domain statelog.Domain) error {
+	name, fields := domain.Name(), domain.RecordFields().Names()
+	held, said, err := s.fleet.RecordReadsOf(ctx, name, s.nodeID)
+	if errors.Is(err, coord.ErrUnavailable) {
+		return err
+	}
+	if err == nil && said && held.Says(fields) {
+		return nil
+	}
+	return s.fleet.PutRecordReads(ctx, coord.RecordReads{Log: name, NodeID: s.nodeID, Fields: fields})
 }
 
 // positionGauges publishes each domain's progress on the beat the register row

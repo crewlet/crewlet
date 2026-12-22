@@ -644,6 +644,34 @@ func aRunningNodeBooted(t *testing.T, company string, opts Options,
 	amendBoot func(*config.Bootstrap), amend func(*Backends)) (*Engine, natsjs.JetStream) {
 
 	t.Helper()
+	e, err := aNodeBooted(t, company, opts, amendBoot, amend)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	return e, jetStreamOf(t, e.backends)
+}
+
+// jetStreamOf is the broker back's stream runs on.
+func jetStreamOf(t *testing.T, back *Backends) natsjs.JetStream {
+	t.Helper()
+	q, ok := back.Queue.(interface{ Conn() *nats.Conn })
+	if !ok {
+		t.Fatalf("the stream is %T, not the JetStream backend — there is no "+
+			"broker to read or rebuild a log on", back.Queue)
+	}
+	js, err := natsjs.New(q.Conn())
+	if err != nil {
+		t.Fatalf("jetstream: %v", err)
+	}
+	return js
+}
+
+// aNodeBooted is [aRunningNodeBooted]'s node, or why it did not start.
+func aNodeBooted(t *testing.T, company string, opts Options,
+	amendBoot func(*config.Bootstrap), amend func(*Backends)) (*Engine, error) {
+
+	t.Helper()
 	b := testBootstrap(t)
 	if amendBoot != nil {
 		amendBoot(&b)
@@ -668,20 +696,10 @@ func aRunningNodeBooted(t *testing.T, company string, opts Options,
 	RequireNodeGit(t, &b, cfg)
 	e, err := New(brokertest.GitletMemoryIn(t.Context()), opts)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		return nil, err
 	}
 	t.Cleanup(func() { e.Stop(context.Background()) })
-	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
-	q, ok := back.Queue.(interface{ Conn() *nats.Conn })
-	if !ok {
-		t.Fatalf("the stream is %T, not the JetStream backend — there is no "+
-			"broker to rebuild a log on", back.Queue)
-	}
-	js, err := natsjs.New(q.Conn())
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	return e, js
+	return e, nil
 }
 
 // rebuildLog deletes a domain's stream and makes it again under the same name:
