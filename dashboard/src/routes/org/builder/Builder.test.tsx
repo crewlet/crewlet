@@ -910,7 +910,7 @@ describe("checking the draft", () => {
    */
   test("the banner and the review say the same warnings, each class once, in a person's words", async () => {
     const engine = new Engine(company());
-    const triaging = (seat: string, at: number) => ({
+    const intakeOn = (seat: string, at: number) => ({
       kind: "advisory",
       ref: "",
       path: `roles[${at}].llm_intake`,
@@ -940,8 +940,8 @@ describe("checking the draft", () => {
             class: "sandbox.direct_box",
             person: "Agents run their work directly on the engine's own server.",
           },
-          triaging("ceo", 0),
-          triaging("designer", 1),
+          intakeOn("ceo", 0),
+          intakeOn("designer", 1),
         ],
       });
     engine.script = (r, e) =>

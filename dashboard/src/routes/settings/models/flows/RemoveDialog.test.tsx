@@ -97,8 +97,8 @@ afterEach(() => {
 /**
  * The dialog on `sonnet`, Ask Crewlet's model, with `big` one a helper can run
  * on or not. Every place already runs on `big` somewhere: the Backend Engineer
- * reviews on it, QA triages on it, and the Advisor explains with it, so it is
- * the one model a removal may move all of them to unasked.
+ * reviews on it, QA decides its intake on it, and the Advisor explains with it,
+ * so it is the one model a removal may move all of them to unasked.
  */
 function open(bigRunsAHelper: boolean) {
   const data = modelsData({
