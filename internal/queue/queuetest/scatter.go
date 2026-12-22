@@ -189,6 +189,48 @@ func (s *suite) runScatter(t *testing.T) {
 		}
 	})
 
+	// EVERY REPLY HERE WHEN THE ASK ENDS IS HANDED OVER, however late its
+	// asker looks: one held in each, or on a busy node, comes back to a
+	// deadline passed and the fleet's answers waiting. A backend that looks
+	// at the deadline first reports nodes that answered as silent.
+	//
+	// EIGHT ANSWER, so one that takes a reply or the deadline at random gets
+	// through all of them once in 128 runs, not every other.
+	//
+	// Mutation: return on the passed deadline without reading what is here.
+	t.Run("a_reply_here_when_the_deadline_passes_is_handed_over", func(t *testing.T) {
+		t.Parallel()
+		q := s.start(ctx, t)
+		subject := ns(t) + ".ask"
+		var (
+			want    []string
+			written []<-chan struct{}
+		)
+		for i := range 8 {
+			name := fmt.Sprintf("node-%d", i)
+			answerer, wrote := reported(echo(name))
+			serve(ctx, t, q, subject, answerer)
+			want, written = append(want, name+":q"), append(written, wrote)
+		}
+		deadline, pass := passable(ctx)
+		defer pass()
+		var got []string
+		err := q.AskEach(deadline, subject, []byte("q"), func(reply []byte) bool {
+			if got = append(got, string(reply)); len(got) == 1 {
+				delivered(deadline, q, subject, written...)
+				pass()
+			}
+			return true
+		})
+		if err != nil {
+			t.Fatalf("ask each: %v", err)
+		}
+		if !sameSet(got, want) {
+			t.Fatalf("%d replies were here when the deadline passed and the ask handed over %v",
+				len(want), got)
+		}
+	})
+
 	t.Run("an_answerer_that_ignores_its_context_does_not_hold_the_asker", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
@@ -913,6 +955,56 @@ func ask(ctx context.Context, t *testing.T, q queue.EventQueue, subject string, 
 		t.Fatalf("ask %s: %v", subject, err)
 	}
 	return replies
+}
+
+// passable is a context whose deadline passes when the case calls pass, so an
+// ask's time is up on what has happened and never on how fast it did; on a
+// backend that never gets there it passes by itself after stallFor.
+func passable(ctx context.Context) (context.Context, context.CancelFunc) {
+	bounded, pass := context.WithTimeout(ctx, stallFor)
+	return passed{bounded}, pass
+}
+
+// passed reads its context's end as a deadline's, whichever ended it.
+type passed struct{ context.Context }
+
+func (p passed) Err() error {
+	if p.Context.Err() == nil {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
+// reported is h, and a channel closed once its first answer is written to the
+// transport or dropped: read off a hold of an answer budget of its own, which
+// the backend gives back exactly then ([queue.Replying]).
+func reported(h queue.AnswerFunc) (queue.AnswerFunc, <-chan struct{}) {
+	meter := &freedMeter{freed: make(chan struct{})}
+	budget := queue.NewAnswerBudget(meter)
+	return func(ctx context.Context, req []byte) ([]byte, error) {
+		release, err := budget.Acquire(ctx, queue.AnswerHistory, 1)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		return h(ctx, req)
+	}, meter.freed
+}
+
+// delivered waits until every answer written reports is in its asker's hands:
+// written, and then a round trip to the broker on q's own connection, whose
+// answer comes back behind every reply that connection sent before it. For
+// answerers q itself serves. It ends with ctx.
+func delivered(ctx context.Context, q queue.EventQueue, subject string, written ...<-chan struct{}) {
+	for _, wrote := range written {
+		select {
+		case <-wrote:
+		case <-ctx.Done():
+			return
+		}
+	}
+	// An ask nobody serves: over as soon as the broker has said so.
+	_, _ = q.Ask(ctx, subject+".unserved", []byte("round trip"), 1)
 }
 
 // echo answers "<name>:<request>", so a reply names which answerer produced it.
