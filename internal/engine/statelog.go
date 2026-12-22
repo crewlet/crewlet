@@ -639,14 +639,6 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		admit:          e.nudgeAdmission,
 		clock:          e.fleetTime,
 	}
-	// What this build reads on each log, before an applier runs and before
-	// the node claims presence: started under a newer build's id, it would
-	// otherwise apply while its record still says the newer's fields.
-	if err = s.recordReads(ctx); err != nil {
-		s.Stop()
-		return nil, fmt.Errorf("record which fields this node's build reads in the coordination "+
-			"store before it applies a record (start it again once the store answers): %w", err)
-	}
 	// Provision every log first, then decide whether this node can replay
 	// from where it is: the join reads each stream's first surviving
 	// sequence, and a stream created a moment ago reports 0, "nothing was
@@ -659,6 +651,17 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// spend the creates' budget.
 	provisionCtx, cancelProvision := context.WithTimeout(ctx, host.Clustered().SequenceBudget())
 	defer cancelProvision()
+
+	// What this build reads on each log, before an applier runs and before
+	// the node claims presence: started under a newer build's id, it would
+	// otherwise apply while its record still says the newer's fields. Inside
+	// the ceiling, so a store that does not answer adds nothing to the time a
+	// boot is given.
+	if err = s.recordReads(provisionCtx); err != nil {
+		s.Stop()
+		return nil, fmt.Errorf("record which fields this node's build reads in the coordination "+
+			"store before it applies a record (start it again once the store answers): %w", err)
+	}
 
 	// The estate's file first: the join below asks each log's rows where they
 	// stand, and an estate that is not open answers nothing.
