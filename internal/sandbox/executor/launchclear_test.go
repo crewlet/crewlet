@@ -212,8 +212,8 @@ func hostFile(t *testing.T, path string) string {
 // as the person has it and no held copy, so the person's next edit is what the
 // next run starts on and what its end puts back, never the refused run's copy.
 //
-// Mutation: drop a runner's deferred put-back from its WriteConfig, and its
-// case goes red.
+// Mutation: arm the launch's put-back only once WriteConfig has answered, and
+// each case goes red.
 func TestAStartThatFailsPastItsHoldPutsTheHomeFileBack(t *testing.T) {
 	t.Parallel()
 	muse := "#!/bin/sh\ncase \"$1\" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)';; esac\n"

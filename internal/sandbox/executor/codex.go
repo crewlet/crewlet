@@ -158,12 +158,6 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(""))
-	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)
-	b.WriteString(codexReleaseRead)
-	b.WriteString(codexReleaseParse())
-	b.WriteString(codexReleaseRefusal())
-	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
-		q(paths.CodexHome()))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
 	b.WriteString(goneFunction)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
@@ -192,9 +186,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// says why it ended in plain words.
 	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
 		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
-	// The server's log goes however the script ends, before the run as after it.
+	// The server's log goes, and the home's own configuration comes back,
+	// however the script ends: armed before anything below can end it.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
+	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)
+	b.WriteString(codexReleaseRead)
+	b.WriteString(codexReleaseParse())
+	b.WriteString(codexReleaseRefusal())
+	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
+		q(paths.CodexHome()))
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
 	if session.Continues && req.FreshWiring != nil {
 		b.WriteString(codexFreshRoutes(req, paths))

@@ -174,8 +174,18 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	// WHAT A FIRING LEFT OUT SAID, THEN THE BOX'S OWN SETTINGS AND
+	// ~/.grok/AGENTS.md BACK and the checkouts' copies gone, however the script
+	// exits, a release it refuses included, each step whatever came of the
+	// others ([everyStep]); a run killed outright leaves them to the next
+	// run's clear ([homeKeeper]).
+	home := Grok{}.checkoutHome(paths)
+	line(`grokput() { %s; %s; }; trap grokput EXIT`, home.saySkipped(), Grok{}.homeRestore(paths))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
+	// A TEARDOWN'S SIGNAL ends grok first, then puts the home back.
+	line(`grokquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; grokput; exit "$1"; }`)
+	line(`trap 'grokquit 143' TERM; trap 'grokquit 130' INT; trap 'grokquit 129' HUP`)
 	b.WriteString(grokRelease)
 	line(`if [ -z "$n" ] || ! at %s; then printf 'crewlet: this box runs Grok Build %%s, and this runner runs Grok Build %s or newer (a release it cannot read counts as older): install Grok Build %s\n' "${r:-that prints no release}" >&2; exit 1; fi`,
 		floorArgs(grokSupported()), grokSupported(), grokSupported())
@@ -196,20 +206,10 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	}
 	// IN THE BOX HOME, the run's working directory.
 	line(`cd %s || { echo 'crewlet: the box home could not be entered' >&2; exit 1; }`, q(paths.Home))
-	// THE GUARD, in the run's directory and environment, before Grok starts: a
-	// refused run puts the box's settings back as an ended one does.
+	// THE GUARD, in the run's directory and environment, before Grok starts.
 	b.WriteString(grokGuard(paths))
-	b.WriteString(`grokguard || { ` + grokPutBackConfig(paths) + "; exit 1; }\n")
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Grok.checkoutHome]), and once
-	// grok has stopped, on a failure before and on a teardown's signal, what
-	// a firing left out said, then the box's own settings and
-	// ~/.grok/AGENTS.md back and the copies gone, each whatever came of the
-	// others ([everyStep]); a run killed outright leaves the put-back to the
-	// next run's clear ([homeKeeper]).
-	home := Grok{}.checkoutHome(paths)
-	line(`grokput() { %s; %s; }`, home.saySkipped(), Grok{}.homeRestore(paths))
-	line(`grokquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; grokput; exit "$1"; }`)
-	line(`trap grokput EXIT; trap 'grokquit 143' TERM; trap 'grokquit 130' INT; trap 'grokquit 129' HUP`)
+	line(`grokguard || exit 1`)
+	// THE CHECKOUTS BELOW THE START DIRECTORY ([Grok.checkoutHome]).
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
 	b.WriteString(home.gate())
 	b.WriteString(grokNestedOff())
