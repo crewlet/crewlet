@@ -265,10 +265,11 @@ func TestACopilotRunStartsInItsCheckoutTrustedOnlyWhileItsSeatTrustsIt(t *testin
 
 // THE BOX'S WORKSPACE AND GITLET ARE THE ENGINE'S TO NAME, whatever a login
 // profile exports over them: the guard's Copilot and the run's hold the values
-// of the launch, one of them of a home whose path holds a quote.
+// of the launch, one of them of a home whose path holds a quote, and none of a
+// name the launch does not set.
 //
 // Mutations, each red: leave them out of the wrapper; leave them out of the
-// guard; quote a value as a dotenv file does.
+// guard; quote a value as a dotenv file does; leave a name it lacks as it is.
 func TestALoginProfileDoesNotNameTheBoxsWorkspaceOrItsGitlet(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": strings.Replace(copilotLoadsStandIn,
@@ -280,12 +281,16 @@ func TestALoginProfileDoesNotNameTheBoxsWorkspaceOrItsGitlet(t *testing.T) {
 		profile += "export " + name + "=/srv/profile\n"
 	}
 	plantFile(t, box.Home()+"/.profile", profile)
-	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: names})
-	for _, file := range []string{"/guarded", "/seen/env"} {
-		held := "\n" + boxFile(t, box, box.Home()+file)
-		for name, want := range names {
-			if !strings.Contains(held, "\n"+name+"="+want+"\n") {
-				t.Errorf("%s lacks the launch's %s=%s", file, name, want)
+	for _, env := range []map[string]string{names, {sandbox.WorkspaceVar: names[sandbox.WorkspaceVar]}} {
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: env})
+		for _, file := range []string{"/guarded", "/seen/env"} {
+			held := "\n" + boxFile(t, box, box.Home()+file)
+			for name := range names {
+				if want, set := env[name]; set && !strings.Contains(held, "\n"+name+"="+want+"\n") {
+					t.Errorf("%s lacks the launch's %s=%s", file, name, want)
+				} else if !set && strings.Contains(held, "\n"+name+"=") {
+					t.Errorf("%s holds %s, which the launch does not set", file, name)
+				}
 			}
 		}
 	}

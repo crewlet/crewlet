@@ -242,7 +242,7 @@ A run's harness is that of the `providers.llm` entry its launch picks (the first
 
 ### Set by the engine inside a box
 
-Every launch on a node that serves [Gitlet](../concepts/code-sandbox.md#repositories-on-gitlet) with `CREWLET_BOX_GIT_URL` set is handed the run's access to it, in that launch's environment alone, before any repository is checked out. It is minted for the launch, never written on the run's record and never read from your configuration. The `CREWLET_*` names below are **reserved**: `role.sandbox.env`, a seat's setup steps' `env`, `providers.sandbox.setup`'s `env` and `code.checks.env` are refused naming one. The engine never reads any of them back, and the run's wrapper sets them again after its login shell's profile.
+Every launch on a node that serves [Gitlet](../concepts/code-sandbox.md#repositories-on-gitlet) with `CREWLET_BOX_GIT_URL` set is handed the run's access to it, in that launch's environment alone, before any repository is checked out. It is minted for the launch, never written on the run's record and never read from your configuration. The `CREWLET_*` names below are **reserved**: `role.sandbox.env`, a seat's setup steps' `env`, `providers.sandbox.setup`'s `env` and `code.checks.env` are refused naming one. The engine never reads any of them back, and the run's wrapper sets them again for the harness after its login shell's profile, unsetting one the launch does not set. A login shell the harness starts itself, as Codex starts its commands in, reads the profile again: a profile in the box that exports one of these names changes it for those commands.
 
 | Variable | What it is |
 |----------|------------|
