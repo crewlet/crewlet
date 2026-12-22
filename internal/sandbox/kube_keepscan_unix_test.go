@@ -38,17 +38,15 @@ func scanTools(t *testing.T) map[string]string {
 
 // THE KEEP SCAN COVERS EVERY FILE OF THE HOME WHATEVER THEIR NUMBER, AND FAILS
 // WHERE IT CANNOT, with each kind of tool a box has: more files than one command
-// may name are all read and counted, and a batch that does not run, of either of
-// its passes, fails it.
+// may name are all read and counted, and a batch that does not run, of any of its
+// passes, fails it.
 //
-// Mutations, each red: go on past the first pass's failure, or the second's.
+// Mutations, each red: go on past the failure of the names' pass, the contents' or
+// the count's.
 func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 	t.Parallel()
 	const word, every = "a-word-of-its-own", 10
-	script, err := kubeKeepScan([]string{word})
-	if err != nil {
-		t.Fatal(err)
-	}
+	script, values := kubeKeepScan([]string{word})
 	// The sweep before it ends processes, so the scan alone is run.
 	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
 	_, scan, ok := strings.Cut(script, from)
@@ -60,9 +58,10 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 			files   int
 			refused string // the words of the batches that do not run
 		}{
-			"more files than a command names":  {files: 1500},
-			"a first batch that does not run":  {files: every, refused: "sh -c"},
-			"a second batch that does not run": {files: every, refused: "ls -ln"},
+			"more files than a command names":        {files: 1500},
+			"a batch of names that does not run":     {files: every, refused: "-L"},
+			"a batch of contents that does not run":  {files: every, refused: "held -F"},
+			"a batch of the count that does not run": {files: every, refused: "ls -ln"},
 		} {
 			t.Run(tools+"/"+name, func(t *testing.T) {
 				t.Parallel()
@@ -82,10 +81,12 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				// The least stack bounds a command to 128 KiB.
-				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -s 512; exec /bin/sh -c \"$1\"", "sh", //nolint:gosec // the scan's own script
-					xargs+"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
-				cmd.Env = append(os.Environ(), "PATH="+search)
+				// The least stack bounds a command to 128 KiB. uutils' wc needs more
+				// for itself, and is handed no file's name.
+				const wc = `wc() { (ulimit -S -s "$(ulimit -H -s)"; command wc "$@"); }` + "\n"
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -S -s 512; exec /bin/sh -c \"$1\"", "sh", //nolint:gosec // the scan's own script
+					xargs+wc+"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
+				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
 				out, err := cmd.Output()
 				if tc.refused != "" {
 					if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) {
@@ -94,7 +95,9 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 					return
 				}
 				if err != nil {
-					t.Fatalf("the scan failed: %v", err)
+					said := (*exec.ExitError)(nil)
+					_ = errors.As(err, &said)
+					t.Fatalf("the scan failed: %v: %s", err, cmp.Or(said, &exec.ExitError{}).Stderr)
 				}
 				removed, bytes, err := kubeScanSaid(string(out))
 				left, readErr := os.ReadDir(home)
@@ -105,6 +108,56 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 				if want := int64((tc.files - gone) * len("text\n")); len(removed) != gone || len(left) != tc.files-gone || bytes != want {
 					t.Errorf("the scan removed %d files and left %d of %d bytes, want %d, %d and %d", len(removed), len(left),
 						bytes, gone, tc.files-gone, want)
+				}
+			})
+		}
+	}
+}
+
+// EACH NAME IS JUDGED ALONE WHERE THE LOOK AT ITS BATCH FAILS, with each kind of
+// tool a box has: the grep that looks at all of them, or one name's way into it.
+// The scan still passes, and removes the file whose name holds a value.
+//
+// Mutation: read a grep that fails as finding nothing, or go on past a name that was
+// not handed over, and a case goes red.
+func TestTheKeepScanJudgesEachNameWhereItsLookAtABatchFails(t *testing.T) {
+	t.Parallel()
+	const word = "a-word-of-its-own"
+	script, values := kubeKeepScan([]string{word})
+	// The sweep before it ends processes, so the scan alone is run.
+	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
+	_, scan, ok := strings.Cut(script, from)
+	const names = "shift 3\nholds() {"
+	if !ok || strings.Count(scan, names) != 1 {
+		t.Fatalf("the premise: the scan no longer begins with %q, or its names' pass with %q", from, names)
+	}
+	for tools, search := range scanTools(t) {
+		// Each fails once: the first call is the batch's.
+		for name, stub := range map[string]string{
+			"its grep":             `grep() { [ -e "$P.once" ] && { command grep "$@"; return; }; : > "$P.once"; cat > /dev/null; return 2; }`,
+			"a name's way into it": `printf() { [ -e "$P.once" ] && { command printf "$@"; return; }; : > "$P.once"; return 1; }`,
+		} {
+			t.Run(tools+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home, state := t.TempDir(), t.TempDir()
+				// Its directory's name follows it in the batch, and gets there.
+				dir := filepath.Join(home, "dir")
+				if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, word), nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", //nolint:gosec // the scan's own script
+					"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+
+						strings.Replace(scan, names, "shift 3\n"+stub+"\nholds() {", 1))
+				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("the scan failed: %v: %s", err, out)
+				}
+				if _, err := os.Stat(filepath.Join(state, "scan.once")); err != nil {
+					t.Fatalf("the premise: the look at the batch did not fail: %v", err)
+				}
+				if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+					t.Errorf("the scan left %v (%v), want the file named by a value removed: %s", left, err, out)
 				}
 			})
 		}
@@ -122,10 +175,7 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 	t.Parallel()
 	const word = "a-word-of-its-own"
-	script, err := kubeKeepScan([]string{word})
-	if err != nil {
-		t.Fatal(err)
-	}
+	script, values := kubeKeepScan([]string{word})
 	// The sweep before it ends processes, so the scan alone is run.
 	from := "H=" + shellword.Quote(DefaultHome) + "; P=" + shellword.Quote(KubeBoxStateDir+"/keep-scan") + "\n"
 	_, scan, ok := strings.Cut(script, from)
@@ -147,7 +197,10 @@ func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 			"by where it leads":      {plant: func(dir string) error { return os.Symlink(word, filepath.Join(dir, "a")) }},
 			"nothing to remove":      {plant: func(dir string) error { return os.WriteFile(filepath.Join(dir, "a"), nil, 0o600) }, passes: true},
 			"a link it cannot reach": {plant: leads, mode: 0o400},
-			"no list to search for":  {plant: leads, before: `find() { rm -f "$P"; command find "$@"; }` + "\n"},
+			"no list to search for":  {plant: leads, before: `find() { rm -f "$P" "$C"; command find "$@"; }` + "\n"},
+			"no patterns for a name that holds a core": {plant: func(dir string) error {
+				return os.WriteFile(filepath.Join(dir, "a word"), nil, 0o600)
+			}, before: `find() { rm -f "$P"; command find "$@"; }` + "\n"},
 		} {
 			t.Run(tools+"/"+name, func(t *testing.T) {
 				t.Parallel()
@@ -160,7 +213,7 @@ func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 				t.Cleanup(func() { _ = setDirMode(dir, 0o700) })
 				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", //nolint:gosec // the scan's own script
 					"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+tc.before+scan)
-				cmd.Env = append(os.Environ(), "PATH="+search)
+				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
 				out, err := cmd.Output()
 				exit := (*exec.ExitError)(nil)
 				if failed := errors.As(err, &exit); failed == tc.passes || (err != nil && !failed) {

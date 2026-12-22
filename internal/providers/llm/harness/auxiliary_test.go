@@ -195,6 +195,18 @@ func TestTheScrubLeavesTheHarnessOwnWords(t *testing.T) {
 	}
 }
 
+// A HANDED VALUE IS SCRUBBED AS THE HARNESS'S OWN ENCODER WRITES IT, in a
+// document it prints of what it rejected.
+//
+// Mutation: look for the value as it is alone.
+func TestAHandedValueIsScrubbedAsAnEncoderWritesIt(t *testing.T) {
+	t.Parallel()
+	got := scrubAuxiliary(`rejected {"value":"p\u0026ss\/w0rd","at":3} at login`, `{"stored":"p&ss/w0rd"}`)
+	if want := `rejected {"value":"` + scrubMarker + `","at":3} at login`; got != want {
+		t.Errorf("scrubbed to %q, want %q", got, want)
+	}
+}
+
 // A PIECE OF A HANDED CREDENTIAL IS SCRUBBED, not only the whole of one. A harness
 // that cannot parse its input quotes the window it stopped in, which takes one
 // token whole out of a truncated document — matched by no whole-text
