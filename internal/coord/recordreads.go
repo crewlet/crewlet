@@ -12,17 +12,18 @@ import (
 // is written when it is, and why no record is never an answer, is
 // internal/statelog's package doc ("Retention rests on the ENVELOPE").
 //
-// NO AGE AND NO REMOVAL, as the positions rows beside it: who counts is the
-// log's counted set, never which records exist.
+// NO AGE, NO REMOVAL AND NO LISTING: who counts is the log's counted set, never
+// which records exist, so a reader asks for those nodes' records by key. A
+// listing would answer every node id that ever ran, and grow with each.
 
 // MaxReadFields and MaxReadFieldBytes bound one record: the fields of one log,
 // and one field's name. A log's table is held to them by its suite
 // (statelog.RecordFields.Check).
 //
 // 96 IS NEARLY THREE TIMES THE LONGEST TABLE, and what a reader has room for: a
-// record at its widest is about 5 KiB, so listing one log's for the widest fleet
-// (MaxMaintenanceParticipants nodes) crosses a link at the slowest pace allowed,
-// 30 s a mebibyte, in 4.6 s: 0.22 s a reply and a read term. At 128 it is 5.6 s.
+// record at its widest is about 5 KiB, 0.22 s across a link at the slowest pace
+// allowed, 30 s a mebibyte, so reading the widest fleet's for one log
+// (MaxMaintenanceParticipants nodes) crosses one in 3.6 s. At 128 it is 4.6 s.
 const (
 	MaxReadFields     = 96
 	MaxReadFieldBytes = 48
@@ -90,7 +91,7 @@ func (r RecordReads) Answers() error {
 func (r RecordReads) Says(fields []string) bool { return slices.Equal(r.Fields, fields) }
 
 // RecordReadsClass is the key class a node's record for a log is filed under in
-// the positions register, the log before the node so one log lists alone.
+// the positions register.
 const RecordReadsClass = "record_reads"
 
 // RecordReadsKey is one node's record for one log.
@@ -108,7 +109,4 @@ type RecordReadsRegister interface {
 	// RecordReadsOf reads one node's record for one log, false where there is
 	// none.
 	RecordReadsOf(ctx context.Context, log, nodeID string) (RecordReads, bool, error)
-
-	// RecordReads reads every node's record for one log.
-	RecordReads(ctx context.Context, log string) ([]RecordReads, error)
 }

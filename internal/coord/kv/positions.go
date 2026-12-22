@@ -619,49 +619,33 @@ func (f *FleetStore) PutRecordReads(ctx context.Context, r coord.RecordReads) er
 	return nil
 }
 
-// RecordReadsOf reads one node's record for one log.
+// RecordReadsOf reads one node's record for one log, as the stream's leader
+// holds it: a node writes nothing where its own record still stands, and a
+// replica behind the leader would say so of one an earlier build replaced.
+//
+// REFUSED WHERE IT IS NO ANSWER: one that says nothing, or that another log or
+// node than its key wrote.
 func (f *FleetStore) RecordReadsOf(ctx context.Context, log, nodeID string) (coord.RecordReads, bool, error) {
 	key := coord.RecordReadsKey(log, nodeID)
-	entry, err := f.positions.Get(ctx, key)
+	entry, err := f.get(ctx, f.positions, key)
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound):
 		return coord.RecordReads{}, false, nil
 	case err != nil:
 		return coord.RecordReads{}, false, unavailable("read which fields a node reads", err)
 	}
-	r, err := decodeRecordReads(key, entry.Value())
-	return r, err == nil, err
-}
-
-// RecordReads reads every node's record for one log.
-//
-// A DECODE FAILURE IS RAISED: a record skipped here is a node a waiter would
-// report as not having said, for as long as the record stands.
-func (f *FleetStore) RecordReads(ctx context.Context, log string) ([]coord.RecordReads, error) {
-	var out []coord.RecordReads
-	err := f.eachPositionPrefix(ctx, []string{coord.RecordReadsClass, log},
-		"what each node reads on "+log,
-		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
-			r, err := decodeRecordReads(key, value)
-			if err != nil {
-				return err
-			}
-			out = append(out, r)
-			return nil
-		})
-	return out, err
-}
-
-// decodeRecordReads decodes the record at key, refusing one that says nothing.
-func decodeRecordReads(key string, value []byte) (coord.RecordReads, error) {
 	var r coord.RecordReads
-	if err := json.Unmarshal(value, &r); err != nil {
-		return coord.RecordReads{}, fmt.Errorf("coord: the record at %s does not decode: %w", key, err)
+	if err := json.Unmarshal(entry.Value(), &r); err != nil {
+		return coord.RecordReads{}, false, fmt.Errorf("coord: the record at %s does not decode: %w", key, err)
 	}
 	if err := r.Answers(); err != nil {
-		return coord.RecordReads{}, fmt.Errorf("coord: the record at %s is no answer: %w", key, err)
+		return coord.RecordReads{}, false, fmt.Errorf("coord: the record at %s is no answer: %w", key, err)
 	}
-	return r, nil
+	if r.Log != log || r.NodeID != nodeID {
+		return coord.RecordReads{}, false, fmt.Errorf("coord: the record at %s is node %q's for the log %q",
+			key, r.NodeID, r.Log)
+	}
+	return r, true, nil
 }
 
 // PutClock writes a node's clock row at its own key ([coord.ClockKey]). A

@@ -5,16 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
 // A RUNNING NODE HAS SAID WHAT ITS BUILD READS ON EVERY LOG, exactly: one
@@ -28,14 +29,10 @@ func TestARunningNodeHasSaidWhatItReadsOnEveryLog(t *testing.T) {
 	e, _ := aRunningNode(t)
 	for _, domain := range registeredDomains() {
 		name := domain.Name()
-		says, err := e.backends.Fleet.RecordReads(t.Context(), name)
-		if err != nil {
-			t.Fatalf("read who reads what on %s: %v", name, err)
-		}
-		if len(says) != 1 || says[0].NodeID != e.selfNode() ||
-			!slices.Equal(says[0].Fields, domain.RecordFields().Names()) {
-			t.Errorf("the %s log's records read %+v, want this node's own naming exactly "+
-				"what its build reads, %q", name, says, domain.RecordFields().Names())
+		says, said, err := e.backends.Fleet.RecordReadsOf(t.Context(), name, e.selfNode())
+		if err != nil || !said || !says.Says(domain.RecordFields().Names()) {
+			t.Errorf("this node's record for %s reads %+v (%v, %v), want it naming exactly "+
+				"what its build reads, %q", name, says, said, err, domain.RecordFields().Names())
 		}
 	}
 }
@@ -47,8 +44,11 @@ func TestARunningNodeHasSaidWhatItReadsOnEveryLog(t *testing.T) {
 // The writes are refused while the records are gone, so this node's own
 // heartbeat cannot repair them before they are read missing.
 //
-// Mutation: write the records at boot alone, or skip a log that already has a
-// record whatever it says, and this is red.
+// A beat whose own position row is refused still writes them: such a row can be
+// refused beat after beat, and the records would stay lost as long.
+//
+// Mutation: write the records at boot alone, skip a log that already has a
+// record whatever it says, or end the beat at a refused row, and this is red.
 func TestALostRecordOfWhatANodeReadsIsWrittenAgainByTheNextBeat(t *testing.T) {
 	t.Parallel()
 	refused := &refusedReads{}
@@ -86,6 +86,15 @@ func TestALostRecordOfWhatANodeReadsIsWrittenAgainByTheNextBeat(t *testing.T) {
 	}
 	s.publishPositions(ctx)
 	saysThisBuilds(t, e, "a beat after an older build's record stood")
+
+	refused.rows.Store(true)
+	for _, domain := range registeredDomains() {
+		if err := register.Purge(ctx, coord.RecordReadsKey(domain.Name(), self)); err != nil {
+			t.Fatalf("remove this node's record for %s: %v", domain.Name(), err)
+		}
+	}
+	s.publishPositions(ctx)
+	saysThisBuilds(t, e, "a beat whose position row was refused after its record was lost")
 }
 
 // saysThisBuilds holds every log's record of this node to what its build reads.
@@ -185,13 +194,16 @@ func TestAnUnreachableStoreStopsTheBootInOneWordingAtEitherRead(t *testing.T) {
 // The store is the real one, asked under a window that has just ended: the boot's
 // context expires when the test says so, never by time passing.
 //
-// Mutation: record the fields outside the window, under a context that does not
-// end or a term of the step's own, and this is red.
+// Mutation: record the fields under a context that does not end, and this is
+// red. That the window is the logs' own is
+// [TestTheRecordsShareTheWindowTheLogsAreProvisionedIn]'s.
 func TestAStoreThatHangsEndsTheBootWithItsWindow(t *testing.T) {
 	t.Parallel()
-	boot := &expiringContext{Context: t.Context(), ended: make(chan struct{})}
-	hung := &hungStore{expire: sync.OnceFunc(func() { close(boot.ended) })}
-	_, err := aNodeBootedUnder(boot, t, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
+	ended := make(chan struct{})
+	hung := &hungStore{expire: sync.OnceFunc(func() { close(ended) })}
+	_, err := aNodeBootedUnder(t, func(ctx context.Context) context.Context {
+		return &expiringContext{Context: ctx, ended: ended}
+	}, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
 		hung.stampedStore = b.Fleet
 		b.Fleet = hung
 	})
@@ -209,6 +221,134 @@ func TestAStoreThatHangsEndsTheBootWithItsWindow(t *testing.T) {
 		t.Errorf("the start answers %q, want one line: the engine, what it was recording, the "+
 			"store unavailable and the deadline", err)
 	}
+}
+
+// THE RECORDS SPEND THE WINDOW THE LOGS ARE PROVISIONED IN, and no time beside
+// it: a boot's longest time is what its operator sizes a startup probe by.
+//
+// Mutation: record the fields under a window or a term of the step's own, or
+// write one under no deadline, and this is red.
+func TestTheRecordsShareTheWindowTheLogsAreProvisionedIn(t *testing.T) {
+	t.Parallel()
+	step := &timedStep{}
+	aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(b *Backends) {
+		real, ok := b.Queue.(*jetstream.Queue)
+		if !ok {
+			t.Fatalf("the stream is %T, not the JetStream backend this case needs", b.Queue)
+		}
+		b.Queue = &timedHost{Queue: real, step: step}
+		b.Fleet = &timedStore{stampedStore: b.Fleet, step: step}
+	})
+	step.mu.Lock()
+	defer step.mu.Unlock()
+	logs := len(registeredDomains())
+	if step.window.IsZero() || len(step.reads) != logs || len(step.writes) != logs {
+		t.Fatalf("before the first log was made, by %v, the boot read %d records and wrote %d, want %d of each",
+			step.window, len(step.reads), len(step.writes), logs)
+	}
+	for _, at := range step.reads {
+		if !at.Equal(step.window) {
+			t.Errorf("a record was read by %v, want the logs' own window, %v", at, step.window)
+		}
+	}
+	for _, at := range step.writes {
+		if at.IsZero() || at.After(step.window) {
+			t.Errorf("a record was written by %v, want it inside the logs' window, %v", at, step.window)
+		}
+	}
+}
+
+// timedStep is the deadline each read and write of a record was given before
+// the first log was provisioned, and the one that log's create was given; zero
+// where a call had none.
+type timedStep struct {
+	mu            sync.Mutex
+	reads, writes []time.Time
+	made          bool
+	window        time.Time
+}
+
+func (s *timedStep) note(ctx context.Context, to *[]time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at, _ := ctx.Deadline(); !s.made {
+		*to = append(*to, at)
+	}
+}
+
+// timedStore is a fleet store that notes them.
+type timedStore struct {
+	stampedStore
+	step *timedStep
+}
+
+func (f *timedStore) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+	f.step.note(ctx, &f.step.reads)
+	return f.stampedStore.RecordReadsOf(ctx, log, node)
+}
+
+func (f *timedStore) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
+	f.step.note(ctx, &f.step.writes)
+	return f.stampedStore.PutRecordReads(ctx, r)
+}
+
+// timedHost is a broker that notes the first log's.
+type timedHost struct {
+	*jetstream.Queue
+	step *timedStep
+}
+
+func (h *timedHost) EnsureDomainStream(ctx context.Context, spec jetstream.DomainStream) error {
+	h.step.mu.Lock()
+	if !h.step.made {
+		h.step.made = true
+		h.step.window, _ = ctx.Deadline()
+	}
+	h.step.mu.Unlock()
+	return h.Queue.EnsureDomainStream(ctx, spec)
+}
+
+// A BOOT WAITS OUT AN ELECTION OF THE REGISTER'S STREAM: a write nobody answers
+// is asked again within the window, as the read before it is, for a rolling
+// upgrade restarts the broker's members as each node boots.
+//
+// Mutation: write the records at boot with a plain put, or take the client's "no
+// response from stream" for an answer, and this is red.
+func TestABootWritesItsRecordsThroughAnElection(t *testing.T) {
+	t.Parallel()
+	electing := &electingStore{asked: map[string]int{}}
+	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(b *Backends) {
+		electing.stampedStore = b.Fleet
+		b.Fleet = electing
+	})
+	saysThisBuilds(t, e, "after an election")
+	electing.mu.Lock()
+	defer electing.mu.Unlock()
+	for _, domain := range registeredDomains() {
+		if n := electing.asked[domain.Name()]; n < 2 {
+			t.Errorf("the record for %s was written in %d asks, want the unanswered one asked again",
+				domain.Name(), n)
+		}
+	}
+}
+
+// electingStore is a fleet store whose first write of each record meets a
+// stream with no leader, in the client's own words.
+type electingStore struct {
+	stampedStore
+	mu    sync.Mutex
+	asked map[string]int
+}
+
+func (f *electingStore) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
+	f.mu.Lock()
+	f.asked[r.Log]++
+	first := f.asked[r.Log] == 1
+	f.mu.Unlock()
+	if first {
+		return fmt.Errorf("%w: %w", coord.ErrUnavailable, natsjs.ErrNoStreamResponse)
+	}
+	return f.stampedStore.PutRecordReads(ctx, r)
 }
 
 // hungStore is a fleet store whose read of what a node records waits until the
@@ -269,10 +409,17 @@ func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, err
 }
 
 // refusedReads is a fleet store that refuses to record what a node reads while
-// it is down, and does everything else.
+// it is down, and a position row while rows is set, and does everything else.
 type refusedReads struct {
 	stampedStore
-	down atomic.Bool
+	down, rows atomic.Bool
+}
+
+func (f *refusedReads) PutPositions(ctx context.Context, row coord.NodePositions) error {
+	if f.rows.Load() {
+		return errReadsRefused
+	}
+	return f.stampedStore.PutPositions(ctx, row)
 }
 
 func (f *refusedReads) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
