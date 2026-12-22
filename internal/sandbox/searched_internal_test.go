@@ -274,7 +274,8 @@ func (l *boundedLog) Searched(_ context.Context, _, _, _ string, kept executorke
 // that fails leaves the run what the others found.
 //
 // Mutations, each red: ask once; ask for what was kept strictly before; hand
-// past the bound, or leave those unnamed; or hand none where a later read fails.
+// past the bound, or leave those unnamed; hand none where a later read fails; or
+// stop at an older read that repeats one row and has no other used.
 func TestAUsedSessionTakesNoOthersPlace(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
@@ -321,6 +322,16 @@ func TestAUsedSessionTakesNoOthersPlace(t *testing.T) {
 		if len(log.asked) != 3 {
 			t.Errorf("the log was asked %d times, want 3", len(log.asked))
 		}
+	}
+	// THE FIRST PAGE USED WHOLE: the next opens at its last row, and is one short.
+	for i := 16; i < 20; i++ {
+		delete(used.learned, "s-"+strconv.Itoa(i))
+	}
+	log.asked = nil
+	c := &Coordinator{now: time.Now, searches: &boundedLog{searchedLog: log, reads: 3}, restore: log.keptRestore}
+	set := c.searchedSessions(t.Context(), searchedRequest, used, nil, "")
+	if got, want := handedOf(t, set), ids("s-", 16, 31); !slices.Equal(got, want) {
+		t.Errorf("past a page used whole the run is handed %v, want %v", got, want)
 	}
 }
 
