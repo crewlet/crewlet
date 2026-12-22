@@ -116,7 +116,7 @@ func (e piEntry) data() piEntryData {
 // piEntryData is the data of the extension's own entries: the cap that
 // stopped the run, the servers that offered no tool or an mcp.json entry
 // redefines, why pi leaves their tools out of its requests, the context pi
-// reported.
+// reported, what a branch summary spent.
 type piEntryData struct {
 	Turns         int      `json:"turns"`
 	Missing       []string `json:"missing"`
@@ -124,6 +124,7 @@ type piEntryData struct {
 	Hidden        string   `json:"hidden"`
 	Tokens        int64    `json:"tokens"`
 	ContextWindow int64    `json:"contextWindow"`
+	Usage         piUsage  `json:"usage"`
 }
 
 // piContent is a message's content as text blocks and tool calls: a string is
@@ -190,8 +191,8 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // piEvents decodes a Pi run's stream ([Decoder]): its answer, the last
 // assistant message's text; how it ended, off the last assistant message, the
 // extension's entries and agent_settled; the calls for its transcript; and its
-// own spend, the usage of every assistant message, compaction, tool result and
-// usage entry (the stream carries this process's messages alone, a resumed run's included).
+// own spend, the usage of every assistant message, compaction, tool result,
+// usage entry and branch summary (the stream carries this process's messages alone, a resumed run's included).
 type piEvents struct {
 	// lost is whether pi sent again a request no status refused ([requestLoser]).
 	lost bool
@@ -369,6 +370,8 @@ func (d *piEvents) entry(e piEntry) {
 	switch {
 	case e.Type == "usage" && e.Usage != nil:
 		d.spent.add(*e.Usage)
+	case e.Type == "custom" && e.CustomType == piBranchType:
+		d.spent.add(e.data().Usage)
 	case e.Type == "custom" && e.CustomType == piArmedType:
 		d.armed = true
 	case e.Type == "custom" && e.CustomType == piCapType:
@@ -453,8 +456,9 @@ func piSubject(raw json.RawMessage) string {
 
 // runSpend is the run's own spend ([runSpender]): every request the stream
 // shows this process making, the usage of each assistant message, compaction,
-// tool result and usage entry, stated wherever a request was read. They are the
-// four pi's own session totals add up, each request on one of them.
+// tool result, usage entry and branch summary (the extension's record of it),
+// stated wherever a request was read. They are the five pi's own session totals
+// add up, each request on one of them.
 func (d *piEvents) runSpend() (runSpend, bool) {
 	if !d.sawEvent {
 		return runSpend{}, false
