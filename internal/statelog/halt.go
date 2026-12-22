@@ -41,9 +41,9 @@ const (
 	// unfinished reanchor's.
 	StopPassed StopCause = "passed"
 
-	// StopNoDonor is a log a live peer re-anchored past the rows, while no node
-	// has the snapshot this one would adopt or is about to
-	// ([Runner.SnapshotAsked]).
+	// StopNoDonor is a log a peer re-anchored past the rows, while no node has the
+	// snapshot this one would adopt or is about to ([Runner.SnapshotAsked],
+	// [Runner.RecheckPassed]).
 	StopNoDonor StopCause = "no_donor"
 
 	// StopNotInstalled is a log a live peer re-anchored past the rows, whose
@@ -102,12 +102,13 @@ var stopWords = map[StopCause][2]string{
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
 	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
-		"continues from", "This node waits for that peer's snapshot and adopts it by itself. If the peer " +
-		"runs, `crewlet retention status` on it says why it takes none. If it is gone for good, evict it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log " +
-		"here: `crewlet retention reanchor -stream %s`"},
+		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
+		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, and " +
+		"`crewlet retention status` on the peer why that takes none. If the peer is gone for good, evict it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
+		"`crewlet retention reanchor -stream %s`"},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
-		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable` or " +
-		"`statelog_adoption_refused`: it asks again and adopts the snapshot by itself"},
+		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
+		"`statelog_adoption_refused` or `statelog_estate_lost`: it asks again and adopts the snapshot by itself"},
 }
 
 // stopError is a stop that says its cause. Its text is the error's own.
@@ -163,49 +164,66 @@ func (h Halt) said() string {
 // recreation no live reading has confirmed may be this runner's own stale
 // instant ([Runner.RecreationStale]).
 //
-// The verdicts first, since each refuses the rows before the loop meets it, and
-// a live peer's generation before every other: its snapshot answers them all,
-// while a reanchor here, which a recreation asks for, is refused
-// ([PermitReanchor]).
+// The verdicts first, in the refusals' own order ([findingOf]), since each
+// refuses the rows before the loop meets it.
 func (r *Runner) Halted() (Halt, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at := r.cursor
 	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
 	halt := func(cause StopCause) Halt { return Halt{Cause: cause, At: at} }
-	switch {
-	case r.passed != nil && r.passed.holder == passedByPeer:
-		return halt(r.passed.waits), r.passed.waits != ""
-	case r.foreign != nil:
+	switch findingOf(r.foreign, r.passed, r.diverged) {
+	case foundRecreated:
 		return halt(StopRecreated), r.foreign.confirmed
-	case r.passed != nil:
-		return halt(StopPassed), true
-	case r.diverged != nil:
+	case foundPassed:
+		if r.passed.holder != passedByPeer {
+			return halt(StopPassed), true
+		}
+		cause := r.passed.waitsOver()
+		return halt(cause), cause != ""
+	case foundDiverged:
 		return halt(StopDiverged), true
-	case r.stopped != nil:
+	}
+	if r.stopped != nil {
 		return halt(stopCauseOf(r.stopped)), true
 	}
 	return Halt{}, false
 }
 
-// NamedBy is the alarm that already says why this log refuses a read with code,
-// and false where none does. Asked as the read is refused, since the stop
-// it names may have ended by the time anybody counts the refusal.
+// NamedBy is the alarm that judges what this log refuses a read with code over,
+// and false where none does. Asked as the read is refused, since what it judges
+// may have ended by the time anybody counts the refusal.
 //
-// BY THE CODE THE STOP REFUSES WITH, never any refusal of a stopped log: another
+// WHETHER THAT ALARM IS RAISED OR HOLDS OFF: a log a live peer re-anchored needs
+// nobody, and the reads refused until its snapshot lands need nobody either.
+//
+// BY THE CODE EACH REFUSES WITH, never any refusal of a stopped log: another
 // code is another fault, a stopped loop's `wrong_stream` too.
 func (r *Runner) NamedBy(code ReadRefusal) (Kind, bool) {
-	halt, stands := r.Halted()
-	refuses := RefuseStalled
-	if halt.Cause.anotherHistory() {
-		refuses = RefuseWrongStream
-	}
-	if stands {
-		return KindLogStopped, code == refuses
+	if refuses, judged := r.Judged(); judged {
+		if code != refuses {
+			return "", false
+		}
+		return KindLogStopped, true
 	}
 	// A peer's rows alone past the end refuse this node's writes, never its reads.
-	if rewind, rewound := r.Rewound(r.now()); rewound && rewind.Ahead {
-		return KindLogTruncated, code == RefuseWrongStream
+	if rewind, rewound := r.Rewound(r.now()); rewound && rewind.Ahead && code == RefuseWrongStream {
+		return KindLogTruncated, true
+	}
+	return "", false
+}
+
+// Judged is what this log refuses reads with over a finding `log_stopped`
+// judges, whether that raises the alarm or holds it off ([Runner.Halted]), and
+// false where there is none. No other alarm speaks of such a log.
+func (r *Runner) Judged() (ReadRefusal, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case findingOf(r.foreign, r.passed, r.diverged) != foundNothing:
+		return RefuseWrongStream, true
+	case r.stopped != nil:
+		return RefuseStalled, true
 	}
 	return "", false
 }

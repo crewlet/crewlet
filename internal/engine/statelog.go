@@ -313,6 +313,10 @@ type stateLog struct {
 	// late is a donor the fleet could have counted. Buffered by one.
 	heartbeatNudge chan struct{}
 
+	// live is who the live data nodes are, off the watched presence view
+	// ([Engine.watchedHolders]): the heartbeat asks it ([stateLog.runs]).
+	live func(context.Context) ([]statelog.Presence, error)
+
 	// admit tells the engine's seat-claim gate that a log whose health
 	// gates admission has come level ([stateLog.levelHook]); nil tells
 	// nobody.
@@ -639,7 +643,10 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		heartbeatNudge: make(chan struct{}, 1),
 		tailHoldEvery:  statelog.TrimHoldHeartbeat,
 		admit:          e.nudgeAdmission,
-		clock:          e.fleetTime,
+		live: func(ctx context.Context) ([]statelog.Presence, error) {
+			return e.watchedHolders().LiveData(ctx)
+		},
+		clock: e.fleetTime,
 	}
 	// Provision every log first, then decide whether this node can replay
 	// from where it is: the join reads each stream's first surviving
@@ -2144,28 +2151,29 @@ func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 }
 
 // donates reports whether node, which has no usable artefact yet, will take one
-// with nobody acting. Only from rows at the generation this node needs: another
-// node the reanchor passed declines as well, and has none to come. A node below
-// a floor alone is passed by nobody, and its own decline is no donor.
+// with nobody acting. Only from rows at the generation this node needs of EVERY
+// log, since an artefact is taken whole ([statelog.Offer.Usable]): another node
+// the reanchor passed has none to come, nor has one that re-anchored this log
+// while this node re-anchored another. A node below a floor alone is passed by
+// nobody, and its own decline is no donor.
 func (n joinNeed) donates(node string) bool {
 	i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == node })
 	if i < 0 || len(n.passed) == 0 {
 		return false
 	}
-	for _, name := range n.passed {
-		if n.rows[i].Domains[name].Generation < n.want.Generations[name] {
+	for name, needs := range n.want.Generations {
+		if at, named := n.rows[i].Domains[name]; !named || at.Generation != needs {
 			return false
 		}
 	}
+	// Empty is a node that has not concluded since its reanchor
+	// ([stateLog.forgetSkip]).
 	switch statelog.SkipReason(n.rows[i].SnapshotSkip) {
 	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
 		return true
-	case statelog.SkipAheadOfLog, statelog.SkipLogDiverged:
-		// What its row still says from before the reanchor that ended it, while
-		// the first copy since is taken.
-		return true
 	}
-	// It waits for somebody, or for what this build cannot name.
+	// It waits for somebody (another of its logs ends below its rows, or holds
+	// another history), or for what this build cannot name.
 	return false
 }
 
@@ -2292,8 +2300,12 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	}()
 
 	outcome, want, err := e.join(ctx, s, s.openLogs())
-	if outcome != "" {
-		s.snapshotAsked(outcome.waits())
+	switch {
+	case outcome != "":
+		s.snapshotAsked(outcome)
+	case errors.Is(err, statelog.ErrEstateNotRestored):
+		// Fetched, and no database left open: this node's own fault too.
+		s.snapshotAsked(joinUnable)
 	}
 	switch {
 	case outcome == joinUnable:
@@ -2319,6 +2331,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	})
 	if outcome == joinAdopted {
 		replaced = true
+		s.forgetSkip()
 		s.nudgeSnapshot()
 	}
 	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID, "outcome", string(outcome))
@@ -2327,10 +2340,15 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 
 // snapshotAsked tells every applier what the ask for a snapshot came to
 // ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
-// keeps every passed one waiting.
-func (s *stateLog) snapshotAsked(waits statelog.StopCause) {
+// keeps every passed one waiting. A donor that is not ready says nothing of a
+// fault of this node's own, which only an install ends.
+func (s *stateLog) snapshotAsked(outcome joinOutcome) {
 	for _, running := range s.running() {
-		running.runner.SnapshotAsked(waits)
+		if outcome == joinDonorUnready {
+			running.runner.SnapshotFound()
+			continue
+		}
+		running.runner.SnapshotAsked(outcome.waits())
 	}
 }
 
@@ -2380,6 +2398,7 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 	})
 	// Wake the snapshot loop, as after an adoption: the file may be at a
 	// generation this node's artefact does not name ([stateLog.snapshotNudge]).
+	s.forgetSkip()
 	s.nudgeSnapshot()
 	return nil
 }
@@ -3229,6 +3248,21 @@ func (s *stateLog) levelHook(domain statelog.Domain) func() {
 	return s.admit
 }
 
+// forgetSkip drops why this node last took no snapshot, once its rows continue
+// another history than the one that was concluded over: published beside the new
+// generation, the old reason would tell every peer waiting to adopt from this
+// node that none is coming ([joinNeed.donates]). A conclusion reached meanwhile
+// stands.
+func (s *stateLog) forgetSkip() {
+	held := s.snapshot.Load()
+	if held == nil || held.Skip == "" {
+		return
+	}
+	next := *held
+	next.Skip = ""
+	s.snapshot.CompareAndSwap(held, &next)
+}
+
 // nudgeSnapshot wakes the snapshot loop without waiting
 // ([stateLog.snapshotNudge]).
 func (s *stateLog) nudgeSnapshot() {
@@ -3627,14 +3661,14 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// the remedy its refusals name moves (evicting the peer that opened
 		// it leaves nothing to adopt, [statelog.Runner.RecheckPassed]).
 		if genErr(name) == nil {
-			if _, err := running.runner.RecheckPassed(ctx, generations[name]); err != nil &&
+			if _, err := running.runner.RecheckPassed(ctx, generations[name], s.runs); err != nil &&
 				ctx.Err() == nil {
 				log.WarnContext(ctx, "statelog_generation_holder_unread",
 					"node", s.nodeID, "domain", name, "error", err.Error(),
 					"detail", "whether the node that opened the generation this "+
-						"node's rows were passed by is evicted could not be read, "+
-						"so the remedy its refusals name stays as it was until a "+
-						"beat can")
+						"node's rows were passed by is evicted, or still running, "+
+						"could not be read, so the remedy its refusals name stays as "+
+						"it was until a beat can")
 			}
 		}
 		// The instant the rows are keyed to rides beside the generation,
@@ -3760,6 +3794,12 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	if unpublished == nil {
 		s.releaseCountedTail(ctx, tail, row)
 	}
+}
+
+// runs is whether node is a live data node now.
+func (s *stateLog) runs(ctx context.Context, node string) (bool, error) {
+	live, err := s.live(ctx)
+	return slices.ContainsFunc(live, func(p statelog.Presence) bool { return p.NodeID == node }), err
 }
 
 // recordReads runs record, which puts this node's record of which fields its

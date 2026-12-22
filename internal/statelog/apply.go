@@ -809,11 +809,11 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 
 // StreamIdentity is nil while every position this applier holds is a sequence
 // on the stream the broker serves, in the history the log continues. Reads and
-// writes both consult it. Otherwise it wraps, in this order:
+// writes both consult it. Otherwise it wraps, in [findingOf]'s order:
 //
-//   - [ErrStreamRecreated]: the stream was rebuilt; until a reanchor or adoption.
 //   - [ErrGenerationPassed]: a peer re-anchored past this generation; until an
 //     adoption.
+//   - [ErrStreamRecreated]: the stream was rebuilt; until a reanchor or adoption.
 //   - [ErrLogDiverged]: the log's record at the checkpoint is another; until a
 //     reanchor or adoption.
 //   - [ErrAheadOfLog]: the log's end was last read below the checkpoint; while
@@ -848,16 +848,25 @@ func (r *Runner) Identity() IdentityReading {
 func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
 	diverged *divergedLog, ahead *aheadOfLog) error {
 
-	switch {
-	case foreign != nil:
+	switch findingOf(foreign, passed, diverged) {
+	case foundRecreated:
 		return foreign.err(domain, stream)
-	case passed != nil:
-		return passed.err(domain, stream)
-	case diverged != nil:
-		// Before the end: a divergence is definitive, a checkpoint past the end
-		// may be one member's stale answer, and both can hold at once.
+	case foundPassed:
+		err := passed.err(domain, stream)
+		if foreign == nil {
+			return err
+		}
+		// BOTH ARE WRAPPED: this node's expectations are sequences on another
+		// stream, so the one write a passed generation excuses is still refused
+		// ([Publisher.checkIdentity]).
+		return fmt.Errorf("%w (and %w under these rows, which that snapshot answers too)",
+			err, ErrStreamRecreated)
+	case foundDiverged:
 		return diverged.err(stream)
-	case ahead != nil:
+	}
+	// Last: a divergence is definitive, a checkpoint past the end may be one
+	// member's stale answer, and both can hold at once.
+	if ahead != nil {
 		return ahead.err(stream)
 	}
 	return nil
@@ -1173,7 +1182,7 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			p.holder, p.waits = r.passed.holder, r.passed.waits
+			p.holder, p.waits, p.vanished = r.passed.holder, r.passed.waits, r.passed.vanished
 		default:
 			return false
 		}
@@ -1209,22 +1218,24 @@ func (r *Runner) holderOf(ctx context.Context, writer string) passedHolder {
 }
 
 // RecheckPassed re-derives who holds the generation a passed verdict names,
-// given fleet, the generation the live, un-evicted peers stand at in the
-// register now, and reports whether that changed it.
+// given fleet, the generation the un-evicted peers stand at in the register now,
+// and live, whether a node runs; it reports whether that changed the verdict.
 //
-// The remedy moves while the verdict holds: an evicted peer leaves no snapshot
-// to adopt, and a readmission turns that back. A live peer at the generation
-// means adoption; otherwise a record's writer is judged by its eviction, and a
-// register-only verdict no un-evicted peer holds lost its holders to eviction.
-// This node's own failed attempt stays its own until its reanchor ends it.
-func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32) (bool, error) {
+// The remedy moves while the verdict holds. A peer at the generation means
+// adoption; otherwise a record's writer is judged by its eviction, which leaves
+// nothing to adopt, then by whether it runs (one that does is still finishing its
+// reanchor, one that does not left no row to ask by), and a register-only verdict
+// lost its holders to eviction. This node's own attempt stays its own.
+func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
+	live func(context.Context, string) (bool, error)) (bool, error) {
+
 	r.mu.Lock()
 	held := r.passed
 	r.mu.Unlock()
 	if held == nil || held.holder == passedByOwnAttempt {
 		return false, nil
 	}
-	holder := passedByEvicted
+	holder, vanished := passedByEvicted, false
 	switch {
 	case fleet >= held.fleet:
 		holder = passedByPeer
@@ -1240,15 +1251,22 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32) (bool, error) 
 		}
 		if !evicted {
 			holder = passedByPeer
+			var runs bool
+			if runs, err = live(ctx, held.writer); err != nil {
+				return false, fmt.Errorf("statelog: read whether %s, which opened "+
+					"generation %d of %s, is running: %w", held.writer, held.fleet,
+					r.spec.Name, err)
+			}
+			vanished = !runs
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.passed != held || held.holder == holder {
+	if r.passed != held || held.holder == holder && held.vanished == vanished {
 		return false, nil
 	}
 	next := *held
-	next.holder = holder
+	next.holder, next.vanished = holder, vanished
 	r.passed = &next
 	return true, nil
 }
@@ -1265,7 +1283,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 }
 
 // SnapshotFound records that a node offers a snapshot this one can use, before it
-// is fetched. Only [StopNoDonor] is answered by that: a snapshot this node could
+// is fetched, or will have one with nobody acting. Only [StopNoDonor] is answered by that: a snapshot this node could
 // not install is not installed by finding it again, and clearing it would raise
 // the alarm afresh on every ask.
 func (r *Runner) SnapshotFound() {

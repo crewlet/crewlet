@@ -174,17 +174,18 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		// ONE CAUSE, ONE ALARM: another names a halted log, and one that ends below
-		// this node's rows, and why. That one FROM ITS FIRST READING, before its
-		// alarm's grace is out: a member that has not caught up is no fault to raise
+		// this node's rows, and why, and a log the first holds off over (a peer's
+		// snapshot is coming) needs nobody. The second FROM ITS FIRST READING, before
+		// its grace is out: a member that has not caught up is no fault to raise
 		// another over. The worst of the rest, because the reading describes one
 		// NODE: averaging would hide the one log that is behind.
-		halt, named := running.runner.Halted()
-		if named {
+		_, judged := running.runner.Judged()
+		if halt, halted := running.runner.Halted(); halted {
 			d.Stopped = &halt
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
-			d.Rewound, named = &rewind, rewind.Ahead
+			d.Rewound, judged = &rewind, rewind.Ahead
 		}
-		if !named {
+		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
 		}
