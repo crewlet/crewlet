@@ -247,10 +247,7 @@ func TestADirectoryIsSizedByWhatTheBoxsDuPrints(t *testing.T) {
 			t.Parallel()
 			bin := t.TempDir()
 			if tc.du != "" {
-				body := "#!/bin/sh\n" + tc.du + "\n"
-				if err := os.WriteFile(filepath.Join(bin, "du"), []byte(body), 0o755); err != nil { //nolint:gosec // the box's stand-in
-					t.Fatal(err)
-				}
+				writeHostProgram(t, filepath.Join(bin, "du"), []byte("#!/bin/sh\n"+tc.du+"\n"), 0o700)
 			}
 			_, box, _ := memoryBox(t)
 			got := diskSizes(t.Context(), duOnly{Sandbox: box, bin: bin}, "/h", []string{"p/a\nb", "p/c"})

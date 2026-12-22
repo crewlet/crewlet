@@ -546,12 +546,6 @@ rootless runtime's or a virtual machine's is not, and the host's firewall lets
 a container on that network connect to it, which Ubuntu's ufw does not until
 allowed.
 
-**A program a test writes and then runs is written by
-`programtest.WriteFile`** (`internal/programtest`), or by its package's own
-writer where it has one, never by `os.WriteFile`: a child a parallel test forks
-meanwhile holds the file open, and Linux then refuses to run it ("Text file
-busy"). A script handed to a shell to read needs neither.
-
 The prerequisites that legitimately vary by machine:
 
 - **`node`** runs `internal/e2e`'s client replay: the Go suite drives a real
@@ -883,6 +877,12 @@ The prerequisites that legitimately vary by machine:
   # What CI cross-compiles on every pull request.
   make test-cross
   ```
+
+**A program a test writes and then runs is written by
+`programtest.WriteFile`** (`internal/programtest`), or by its package's own
+writer where it has one, never by `os.WriteFile`: a child a parallel test forks
+meanwhile holds the file open, and Linux then refuses to run it ("Text file
+busy"). A script handed to a shell to read needs neither.
 
 Tests never call real LLM APIs; use the fakes in `internal/providers`. A phase
 that offers tools plays its model as a scripted harness run over the real tool

@@ -959,8 +959,8 @@ func TestARunWhoseHoldLapsedBeforeItsScriptIsRefused(t *testing.T) {
 			bin, calls := countingSleep(t, lock, false)
 			if c.taken {
 				putAt(t, lock, "another-take")
-				putAt(t, bin+"/sleep", "#!/bin/sh\necho >> "+shellword.Quote(calls)+"\n[ \"$(wc -l < "+
-					shellword.Quote(calls)+")\" -lt 3 ] || rm -f "+shellword.Quote(lock)+"\n")
+				writeHostProgram(t, bin+"/sleep", []byte("#!/bin/sh\necho >> "+shellword.Quote(calls)+"\n[ \"$(wc -l < "+
+					shellword.Quote(calls)+")\" -lt 3 ] || rm -f "+shellword.Quote(lock)+"\n"), 0o700)
 			}
 			res, err := box.Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+heldStands(p)+"echo harness\n",
 				sandbox.ExecOptions{})
