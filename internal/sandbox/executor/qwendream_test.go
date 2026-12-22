@@ -77,6 +77,7 @@ func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 			search, searches := executor.NewQwenCode().SessionSearch(qwenMemoryOf(meta), now)
 			handed := 0
 			for _, kept := range tc.Kept {
+				//fixedwait:stated a case's hours before this test's own fixed now, against the instant the runner read from one
 				if ago(kept).After(search.After) {
 					handed++
 				}
@@ -240,7 +241,7 @@ func TestAQwenRunsDreamFindsTheSeatsEarlierSessionsAndTheyGoWithIt(t *testing.T)
 		"earlier a\nto its end\n" || b != "the box's own\n" {
 		t.Errorf("the dream reads %q and %q, want the handed session whole and the box's own", a, b)
 	}
-	if info, err := os.Stat(seen + "/" + qwenEarlierA + ".jsonl"); err != nil || !info.ModTime().Truncate(time.Millisecond).Equal(kept) ||
+	if info, err := os.Stat(seen + "/" + qwenEarlierA + ".jsonl"); err != nil || !info.ModTime().Round(time.Millisecond).Equal(kept) ||
 		info.Mode().Perm() != 0o600 {
 		t.Errorf("the handed session is %v (%v), want kept at %v for its owner alone", info, err, kept)
 	}

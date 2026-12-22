@@ -229,8 +229,8 @@ func TestACompanyThatKeepsNoSessionHandsASearchingHarnessNone(t *testing.T) {
 	t.Parallel()
 	log := searchedWorld(t)
 	for name, c := range map[string]*Coordinator{
-		"keeps none":         {searches: log, restore: log.keptRestore, keep: keepsNone{}},
-		"nothing to restore": {searches: log},
+		"keeps none":         {now: time.Now, searches: log, restore: log.keptRestore, keep: keepsNone{}},
+		"nothing to restore": {now: time.Now, searches: log},
 	} {
 		set := c.searchedSessions(t.Context(), searchedRequest, searchingRunner{searches: true}, "")
 		if len(set.sessions) != 0 || set.record == nil || set.record.Handed != 0 ||
