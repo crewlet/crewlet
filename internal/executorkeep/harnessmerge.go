@@ -54,6 +54,31 @@ type SkillRecords interface {
 	Loads(records, dir string, isSkill func(dir string) bool) bool
 }
 
+// Resolver is a format that decides each entry itself against the base, where
+// [MergeOn] writes every entry the turn changed: one whose entries the turn and
+// the kept copy both rewrite as a rule, each a fact with its own time
+// ([QwenMemoryMeta]). Resolve is the merged file's entries from stored's and
+// captured's, base being each entry's digest in the turn's base (nil for none)
+// and values the text it kept of an entry ([BaseValuer]).
+type Resolver interface {
+	Format
+	Resolve(stored, captured []Entry, base, values map[string]string) []Entry
+}
+
+// BaseValuer is a format whose merge reads some entries' text in the base, not
+// only whether the turn changed them: BaseValues names their keys, whose text
+// [BaseOf] keeps beside their digest ([EntryDigest.Text]).
+type BaseValuer interface {
+	Format
+	BaseValues() []string
+}
+
+// BaseValueMaxBytes bounds an entry's text a base keeps: the one kept is a
+// count's JSON member (`  "dirtyMutations": 12`, some 25 bytes), so 256 is
+// room past any count, while text at length would weigh every routed take,
+// whose base is otherwise digests ([FileBase]).
+const BaseValueMaxBytes = 256
+
 // Formats is a set of formats by name.
 type Formats map[string]Format
 
@@ -81,7 +106,7 @@ func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
 		HermesMemoryEntries.Name(): HermesMemoryEntries, HermesSkillUsage.Name(): HermesSkillUsage,
 		MuseMemoryIndex.Name(): MuseMemoryIndex,
-		QwenMemoryIndex.Name(): QwenMemoryIndex}
+		QwenMemoryIndex.Name(): QwenMemoryIndex, QwenMemoryMeta.Name(): QwenMemoryMeta}
 }
 
 // MergedEntry is one entry of a merged file: its key, and whether the turn
@@ -103,12 +128,13 @@ type Merged struct {
 // can key: the caller merges the file whole instead ([WholeFile]).
 var ErrUnsplit = errors.New("executorkeep: the file's format cannot split it into keyed entries")
 
-// FileBase is a file as a turn's box was given it, named by digests alone:
-// the whole file's ([FileDigest]) and each entry's, as its format split it
-// then. ALL A MERGE NEEDS OF THE BASE is which entries it held and whether
-// the turn changed each, which a digest answers as the text did, so a turn's
-// capture crosses the router without the base's bytes, which the stored copy
-// already holds or a person deleted ([MergeOn]). Unsplit is a base its
+// FileBase is a file as a turn's box was given it, named by digests: the
+// whole file's ([FileDigest]) and each entry's, as its format split it then.
+// ALL A MERGE NEEDS OF THE BASE is which entries it held and whether the turn
+// changed each, which a digest answers as the text did, so a turn's capture
+// crosses the router without the base's bytes, which the stored copy already
+// holds or a person deleted ([MergeOn]); only an entry its format reads the
+// base's value of keeps its text too ([BaseValuer]). Unsplit is a base its
 // format could not key, which merges whole.
 //
 // Executable is whether the box was given it with its executable bit, set by
@@ -120,10 +146,13 @@ type FileBase struct {
 	Executable bool          `json:"executable,omitempty"`
 }
 
-// EntryDigest is one entry of a [FileBase]: its key and its text's digest.
+// EntryDigest is one entry of a [FileBase]: its key and its text's digest,
+// and the text itself where its format reads it ([BaseValuer]), at most
+// [BaseValueMaxBytes].
 type EntryDigest struct {
 	Key    string `json:"key" untrusted:"name"`
 	Digest string `json:"digest"`
+	Text   string `json:"text,omitempty" untrusted:"fence"`
 }
 
 // BaseOf is content's base in format f: its digest, and each entry's where f
@@ -135,9 +164,19 @@ func BaseOf(f Format, content string) FileBase {
 		b.Unsplit = true
 		return b
 	}
+	keep := map[string]bool{}
+	if v, ok := f.(BaseValuer); ok {
+		for _, k := range v.BaseValues() {
+			keep[k] = true
+		}
+	}
 	b.Entries = make([]EntryDigest, 0, len(entries))
 	for _, e := range entries {
-		b.Entries = append(b.Entries, EntryDigest{Key: e.Key, Digest: FileDigest(e.Text)})
+		d := EntryDigest{Key: e.Key, Digest: FileDigest(e.Text)}
+		if keep[e.Key] && len(e.Text) <= BaseValueMaxBytes {
+			d.Text = e.Text
+		}
+		b.Entries = append(b.Entries, d)
 	}
 	return b
 }
@@ -148,8 +187,9 @@ func (b FileBase) Whole() FileBase {
 }
 
 // Within reports whether b names a digest and entries a set could hold, each
-// key once and of [ValidEntryKey]'s alphabet: a base a writer can trust to say
-// what its box held.
+// key once and of [ValidEntryKey]'s alphabet, and any text kept within
+// [BaseValueMaxBytes] and its entry's digest's: a base a writer can trust to
+// say what its box held.
 func (b FileBase) Within() bool {
 	if !validDigest(b.Digest) || len(b.Entries) > HarnessSetMaxEntries || (b.Unsplit && len(b.Entries) > 0) {
 		return false
@@ -157,6 +197,9 @@ func (b FileBase) Within() bool {
 	seen := make(map[string]bool, len(b.Entries))
 	for _, e := range b.Entries {
 		if seen[e.Key] || !ValidEntryKey(e.Key) || !validDigest(e.Digest) {
+			return false
+		}
+		if e.Text != "" && (len(e.Text) > BaseValueMaxBytes || FileDigest(e.Text) != e.Digest) {
 			return false
 		}
 		seen[e.Key] = true
@@ -198,13 +241,13 @@ func Merge(f Format, stored, base, captured *string) (Merged, error) {
 // the turn); one the turn removed goes; one the turn did not touch stays as
 // stored has it, absent where a person deleted it. Stored's order is kept and
 // a new entry is placed after the entry captured had before it ([placeNew]).
-// A file left with no entry goes.
+// A file left with no entry goes. A [Resolver] decides each entry itself.
 func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged, error) {
 	s, err := split(f, stored)
 	if err != nil {
 		return Merged{}, err
 	}
-	before, err := baseDigests(f, base)
+	before, values, err := baseDigests(f, base)
 	if err != nil {
 		return Merged{}, err
 	}
@@ -220,18 +263,23 @@ func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged
 			wrote[e.Key] = true
 		}
 	}
-	out := make([]Entry, 0, len(s)+len(c))
-	for _, e := range s {
-		_, kept := after[e.Key]
-		if _, had := before[e.Key]; had && !kept {
-			continue
+	var out []Entry
+	if r, ok := f.(Resolver); ok {
+		out = r.Resolve(s, c, before, values)
+	} else {
+		out = make([]Entry, 0, len(s)+len(c))
+		for _, e := range s {
+			_, kept := after[e.Key]
+			if _, had := before[e.Key]; had && !kept {
+				continue
+			}
+			if wrote[e.Key] {
+				e.Text = after[e.Key]
+			}
+			out = append(out, e)
 		}
-		if wrote[e.Key] {
-			e.Text = after[e.Key]
-		}
-		out = append(out, e)
+		out = placeNew(out, c, wrote)
 	}
-	out = placeNew(out, c, wrote)
 	return finish(f, stored, out, func(e Entry) bool {
 		prior, ok := was[e.Key]
 		return wrote[e.Key] && (!ok || prior != e.Text)
@@ -249,25 +297,29 @@ func MergeExecutable(stored *bool, base *FileBase, captured bool) bool {
 	return *stored
 }
 
-// baseDigests is base's entry digests by key, none for no base, refused
-// [ErrUnsplit] where the base's format could not key it or it names keys a
-// merge cannot tell apart.
-func baseDigests(f Format, base *FileBase) (map[string]string, error) {
+// baseDigests is base's entry digests by key and the text it kept of any
+// ([BaseValuer]), none for no base, refused [ErrUnsplit] where the base's
+// format could not key it or it names keys a merge cannot tell apart.
+func baseDigests(f Format, base *FileBase) (map[string]string, map[string]string, error) {
 	if base == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if base.Unsplit {
-		return nil, fmt.Errorf("%w: %s could not split the turn's base", ErrUnsplit, f.Name())
+		return nil, nil, fmt.Errorf("%w: %s could not split the turn's base", ErrUnsplit, f.Name())
 	}
 	out := make(map[string]string, len(base.Entries))
+	values := map[string]string{}
 	for _, e := range base.Entries {
 		if _, twice := out[e.Key]; twice || !ValidEntryKey(e.Key) {
-			return nil, fmt.Errorf("%w: %s's base names key %q twice or past its alphabet", ErrUnsplit,
+			return nil, nil, fmt.Errorf("%w: %s's base names key %q twice or past its alphabet", ErrUnsplit,
 				f.Name(), e.Key)
 		}
 		out[e.Key] = e.Digest
+		if e.Text != "" {
+			values[e.Key] = e.Text
+		}
 	}
-	return out, nil
+	return out, values, nil
 }
 
 // placeNew inserts each entry the turn wrote that out lacks after the entry
