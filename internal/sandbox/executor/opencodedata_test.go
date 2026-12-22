@@ -21,9 +21,10 @@ import (
 // directory its database lies in, as XDG_DATA_HOME, OPENCODE_DB and the
 // database's own link move it; asked its release, it answers, saying in the home
 // where it was sent for its data. Its server says there what it holds for the
-// commands it runs.
+// commands it runs. With an empty OPENCODE_DB it does not start (measured on 2.3.2).
 var openCodeInItsData = strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`,
-	`[ "$1" != --version ] || { printf %s "${XDG_DATA_HOME-}" > "$HOME/versioned"; echo "opencode v2.3.2"; exit 0; }
+	`[ -n "${OPENCODE_DB-unset}" ] || { echo "OPENCODE_DB is empty" >&2; exit 1; }
+[ "$1" != --version ] || { printf %s "${XDG_DATA_HOME-}" > "$HOME/versioned"; echo "opencode v2.3.2"; exit 0; }
 [ "$1" != serve ] || printf '%s|%s' "${CREWLET_XDG_DATA_HOME-kept}" "${CREWLET_OPENCODE_DB-kept}" > "$HOME/moved"
 db=${OPENCODE_DB:-opencode.db}; case $db in /*) ;; *) db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/$db";; esac
 mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db")")`, 1)
@@ -32,13 +33,14 @@ mkdir -p "${db%/*}"; [ -e "$db" ] || : > "$db"; d=$(dirname "$(readlink -f "$db"
 // person keeps there is removed and no session is written there, and the next
 // launch, past the clear, continues the first's session. In the home its own
 // directory is used as ever. An OPENCODE_DB leading out is not the run's; one in the
-// home is. A save, which has nothing of the seat's environment, packs the run's
-// session wherever that is, as it does once the link has gone.
+// home is, and an empty one is none. A save, which has nothing of the seat's
+// environment, packs the run's session wherever that is, as it does once the link
+// has gone.
 //
 // Mutations, each red: own data nowhere, or in the home too, or cleared, or not for a
 // pack, the point or the release; judge the directory and not the database; keep
-// OPENCODE_DB, or drop it unsaid; take the database at its default place, or by its
-// link; have a save judge again, or the run record nothing.
+// OPENCODE_DB, or an empty one, or drop it unsaid; take the database at its default
+// place, or by its link; have a save judge again, or the run record nothing.
 func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const handed, theirLogins = `[{"id":"handed"}]`, "a-persons-login\nanother-login\n"
@@ -46,8 +48,8 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 		lay func(t *testing.T, data, theirs string) error
 		own bool
 		// db and xdg are the seat's OPENCODE_DB and XDG_DATA_HOME, HOME and THEIRS in
-		// them the box's home and the person's directory; at, where the run then keeps
-		// its sessions in the home.
+		// them the box's home and the person's directory, EMPTY nothing; at, where the
+		// run then keeps its sessions in the home.
 		db, xdg, at string
 		// gone takes the link away between the run and the save.
 		gone bool
@@ -64,6 +66,7 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			return errors.Join(os.MkdirAll(data, 0o700), os.Symlink(theirs, data+"/out"))
 		}},
 		"OPENCODE_DB in the home":       {db: "HOME/mine/opencode.db", at: "mine", lay: plainData},
+		"an empty OPENCODE_DB":          {db: "EMPTY", lay: plainData},
 		"XDG_DATA_HOME leading out":     {xdg: "THEIRS", own: true, lay: plainData},
 		"XDG_DATA_HOME in the home":     {xdg: "HOME/mine", at: "mine/opencode", lay: plainData},
 		"outside the home":              {own: true, lay: func(_ *testing.T, data, theirs string) error { return os.Symlink(theirs, data) }},
@@ -105,7 +108,7 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 			env := map[string]string{}
 			for name, value := range map[string]string{"OPENCODE_DB": c.db, "XDG_DATA_HOME": c.xdg} {
 				if value != "" {
-					env[name] = strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs).Replace(value)
+					env[name] = strings.NewReplacer("HOME", b.Home(), "THEIRS", theirs, "EMPTY", "").Replace(value)
 				}
 			}
 			if err := b.WriteFile(t.Context(), p.CredentialDocument(), []byte(handed)); err != nil {
@@ -150,9 +153,10 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 				if dataWas = env["XDG_DATA_HOME"]; dataWas == "" {
 					dataWas = b.Home() + "/.local/share" // the box's own
 				}
+				dataWas = "=" + dataWas
 			}
-			if c.db != "" && c.at == "" {
-				dbWas = env["OPENCODE_DB"]
+			if was, set := env["OPENCODE_DB"]; set && c.at == "" {
+				dbWas = "=" + was
 			}
 			if got, was := boxFile(t, b, b.Home()+"/moved"), dataWas+"|"+dbWas; got != was {
 				t.Errorf("the server holds %q for the commands, want what the box had where the run moved it, %q", got, was)

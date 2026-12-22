@@ -383,11 +383,12 @@ func TestTheToolEnvironmentPluginTakesEachNameFromACommandAndNoneFromTheServer(t
 }
 
 // A COMMAND STARTS WITH THE XDG_DATA_HOME ITS BOX HAD, whatever the run moved for
-// OpenCode: its old value, none where it had none, and nothing of the variable
-// that held it. Where the run moved nothing the command keeps what is there.
+// OpenCode: its old value, an empty one too, none where it had none, and nothing of
+// the variable that held it. Where the run moved nothing the command keeps what is
+// there.
 //
-// Mutations, each red: leave the moved one; give an empty one back; leave the
-// variable that held it; take XDG_DATA_HOME away where the run moved nothing.
+// Mutations, each red: leave the moved one; take none for empty, or empty for none;
+// leave the variable that held it; take XDG_DATA_HOME away where the run moved nothing.
 func TestTheToolEnvironmentPluginGivesBackAMovedDataDirectory(t *testing.T) {
 	t.Parallel()
 	const options = `{"restores":{"XDG_DATA_HOME":"CREWLET_XDG_DATA_HOME"}}`
@@ -396,7 +397,8 @@ func TestTheToolEnvironmentPluginGivesBackAMovedDataDirectory(t *testing.T) {
 		want string
 		held bool
 	}{
-		"moved from another":  {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": "/box/data"}, "/box/data", true},
+		"moved from another":  {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": "=/box/data"}, "/box/data", true},
+		"moved from empty":    {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": "="}, "", true},
 		"moved from none":     {map[string]string{"XDG_DATA_HOME": "/run/data", "CREWLET_XDG_DATA_HOME": ""}, "", false},
 		"not moved":           {map[string]string{"XDG_DATA_HOME": "/box/data"}, "/box/data", true},
 		"not moved, none set": {map[string]string{}, "", false},

@@ -7,8 +7,8 @@
 // The engine embeds this file (opencodetoolenv.go) and writes it as index.js
 // in a directory of its own, which the run's configuration names with the
 // variables as its `names` option, and as `restores` each moved one with the
-// variable that holds its old value (opencode.go, OpenCode.WriteConfig). Plain
-// ECMAScript with no imports, as the notes plugin is.
+// variable that holds its old value, after an `=` where it had one (opencode.go,
+// OpenCode.WriteConfig). Plain ECMAScript with no imports, as the notes plugin is.
 //
 // OpenCode builds each shell command's environment as a copy of its own and
 // hands it to a plugin's `create.before` shell hook before it spawns the
@@ -33,8 +33,8 @@ export default {
       }
       for (const [name, was] of restores) {
         if (typeof env[was] !== "string") continue // the run moved nothing
-        if (env[was] === "") delete env[name]
-        else env[name] = env[was]
+        if (env[was].startsWith("=")) env[name] = env[was].slice(1)
+        else delete env[name] // the box had none
         delete env[was]
       }
     })
