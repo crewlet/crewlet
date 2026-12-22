@@ -12,11 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -163,7 +162,7 @@ func ceilingsFor(ctx context.Context, host domainHost, boot *config.Bootstrap) (
 		return nil, errors.New("engine: a state log's ceilings are sized from Tier A, and this node was given none")
 	}
 	volume := streamVolume(boot)
-	free, err := volumeFree(volume)
+	free, err := machine.FreeBytes(volume)
 	if err != nil {
 		// LOGGED AND CARRIED with a zero, which every derivation clamps
 		// up to its floor: a node that cannot measure its disk still has
@@ -677,20 +676,4 @@ func limitSource(source jetstream.BudgetSource, volume string) string {
 	}
 	return fmt.Sprintf("the broker's limit comes from %q, which this build does "+
 		"not know", source)
-}
-
-// volumeFree is what an unprivileged process may actually use on the volume
-// holding dir.
-//
-// Bavail rather than Bfree: the reserve only root can reach is not space this
-// engine has, and counting it would derive a ceiling the disk cannot honour.
-func volumeFree(dir string) (int64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return 0, fmt.Errorf("engine: measure the free space on %s: %w", dir, err)
-	}
-	//nolint:unconvert // Statfs_t.Bsize is int64 on linux and uint32 on
-	// darwin, and both are release targets: the conversion is what makes
-	// this one expression compile on the whole matrix.
-	return int64(st.Bavail) * int64(st.Bsize), nil
 }
