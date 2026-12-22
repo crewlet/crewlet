@@ -3,7 +3,6 @@
 package procgroup
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +23,19 @@ type Running struct {
 	Start StartTime
 }
 
+// Hidden is the start of a child of this process whose record /proc keeps from
+// it: another user's, or one that forbids reading it, where /proc is mounted with
+// hidepid (a systemd unit's ProtectProc). Its pid names it alone for as long as
+// the kernel lists it as a child, since a pid is given out again only once its
+// parent has waited on it. [Children] and [Descendants] alone name one so.
+const Hidden StartTime = "hidden"
+
+// Listed is one process below this one, and the pid of its parent as it was read.
+type Listed struct {
+	Running
+	Parent int
+}
+
 // ErrEnded is a signal [Running.Signal] did not send: the process it names has
 // ended.
 var ErrEnded = errors.New("procgroup: the process has ended")
@@ -42,11 +54,9 @@ func (r Running) Signal(sig os.Signal) error {
 		return fmt.Errorf("procgroup: holding pid %d: %w", r.PID, err)
 	}
 	defer func() { _ = held.Release() }()
-	proc, found, err := inspect(r.PID)
-	if err != nil {
-		return fmt.Errorf("procgroup: reading the kernel's record of pid %d: %w", r.PID, err)
-	}
-	if !found || proc.Zombie || proc.Start != r.Start {
+	if running, err := r.Alive(); err != nil {
+		return err
+	} else if !running {
 		return fmt.Errorf("%w: pid %d", ErrEnded, r.PID)
 	}
 	if err := held.Signal(sig); errors.Is(err, os.ErrProcessDone) {
@@ -57,8 +67,16 @@ func (r Running) Signal(sig os.Signal) error {
 	return nil
 }
 
-// Alive reports whether the process r names is still running.
+// Alive reports whether the process r names is still running. One [Hidden] is
+// while it is a child of this process that /proc hides.
 func (r Running) Alive() (bool, error) {
+	if r.Start == Hidden {
+		hidden, err := hides(r.PID)
+		if err != nil {
+			return false, fmt.Errorf("procgroup: asking whether pid %d is this process's child: %w", r.PID, err)
+		}
+		return hidden, nil
+	}
 	proc, found, err := Inspect(r.PID)
 	if err != nil {
 		return false, fmt.Errorf("procgroup: reading the kernel's record of pid %d: %w", r.PID, err)
@@ -66,9 +84,9 @@ func (r Running) Alive() (bool, error) {
 	return found && !proc.Zombie && proc.Start == r.Start, nil
 }
 
-// endScan is how often [End] lists what is left. A scan reads every process's
+// endScan is how often [End] lists what is left. A listing reads every process's
 // record, a few milliseconds on a busy host, so this keeps it to a small share
-// of a core over the seconds a grace lasts.
+// of a core over the seconds a grace lasts; past those [ending.rest] does.
 const endScan = 50 * time.Millisecond
 
 // End ends every process list names, and every one it names later, as the
@@ -78,9 +96,16 @@ const endScan = 50 * time.Millisecond
 //
 // A zero grace sends SIGKILL alone and continues nothing. ctx's end ends the
 // grace, never the kill. An error is what the kernel had not taken wait after
-// the first SIGKILL, with why where that is known.
+// the first SIGKILL, a [LeftError].
 func End(ctx context.Context, list func() ([]Running, error), grace, wait time.Duration) error {
-	return EndUntil(ctx, list, Word{}, grace, wait)
+	return EndUntil(ctx, func() ([]Listed, error) {
+		procs, err := list()
+		listed := make([]Listed, len(procs))
+		for i, p := range procs {
+			listed[i].Running = p
+		}
+		return listed, err
+	}, Word{}, grace, wait)
 }
 
 // Word is what [EndUntil]'s caller knows of its processes beside the listings.
@@ -92,7 +117,7 @@ type Word struct {
 	// Near, where it is not nil, lists some of what list does in far less time
 	// ([Children]): asked before each listing of the kill, for a process that has
 	// started the next and exited by the time the whole table is read.
-	Near func() ([]Running, error)
+	Near func() ([]Listed, error)
 	// Still, where it is not nil, is told once what is there wait after the
 	// first SIGKILL, when EndUntil goes on.
 	Still func(error)
@@ -100,23 +125,22 @@ type Word struct {
 
 // EndUntil is [End] for a caller with the kernel's [Word] that nothing is left.
 // Until it comes, empty listings end nothing, since a process can fork and exit
-// faster than a listing reads the table, and neither does wait: while a process
-// is found that was sent no SIGKILL yet, EndUntil goes on killing.
+// faster than a listing reads the table, and wait after the first SIGKILL is no
+// end either. What does end it, with a [LeftError], is one of two:
 //
-// WAIT ENDS IT ONLY BESIDE WHAT NO KILL CAN END, and the error names it: every
-// process left was sent SIGKILL and is still there, or refused it at each pass,
-// and none was found for wait that was not there before. The first starts
-// nothing more: a fork fails in a process with a SIGKILL pending, which is why
-// it is safe to leave. The second is another user's, and staying would end it no
-// sooner; it has a wait of its own first, since a child of sudo refuses until it
-// has become the user its command runs as.
-func EndUntil(ctx context.Context, list func() ([]Running, error), word Word, grace, wait time.Duration) error {
+//   - for wait nothing new was found: what is left was sent SIGKILL and can start
+//     nothing more, refused it at every pass, or is named by no listing;
+//   - one has refused it for wait, and will for good, so something is left
+//     whatever else is ended. Then only what is not that one's, and can be
+//     killed, still holds it ([ending.held]).
+func EndUntil(ctx context.Context, list func() ([]Listed, error), word Word, grace, wait time.Duration) error {
 	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, word: word}, grace, wait)
 }
 
 // end is [EndUntil] with how a signal is sent handed in.
 func end(ctx context.Context, e ending, grace, wait time.Duration) error {
-	e.told, e.sent, e.killed = map[Running]bool{}, map[Running]bool{}, map[Running]error{}
+	e.wait, e.told, e.sent, e.theirs = wait, map[Running]bool{}, map[Running]bool{}, map[Running]bool{}
+	e.killed, e.since = map[Running]error{}, map[Running]time.Time{}
 	tick := time.NewTicker(endScan)
 	defer tick.Stop()
 	if grace > 0 {
@@ -140,17 +164,17 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 	}
 	clear(e.told)
 	began, said := time.Now(), false
+	e.newest = began
 	for !e.pass(syscall.SIGKILL) || !e.over() {
-		if time.Since(began) >= wait {
-			if e.word.Gone == nil || e.held(wait) {
-				return e.still(wait)
-			}
-			if !said && e.word.Still != nil {
-				e.word.Still(e.still(wait))
-			}
-			said = true
+		past := time.Since(began) >= wait
+		if past && (e.word.Gone == nil || e.held()) {
+			return e.still()
 		}
-		<-tick.C
+		if past && !said && e.word.Still != nil {
+			e.word.Still(e.still())
+		}
+		said = past
+		e.rest(tick.C, past)
 		// Sent again: a process is listed until it has gone, and the kernel
 		// takes a second SIGKILL as the first.
 		clear(e.told)
@@ -160,34 +184,42 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 
 // ending is one [End] under way.
 type ending struct {
-	list  func() ([]Running, error)
+	list  func() ([]Listed, error)
 	send  func(Running, os.Signal) error
 	alive func(Running) (bool, error)
 	word  Word
+	wait  time.Duration
 	// told is who the signals of this pass have been sent to.
 	told map[Running]bool
 	// sent is who any signal has been sent to. One is left until it has exited,
 	// listed or not: a process the kernel is taking down loses its environment
 	// before it is gone, and its files after that.
 	sent map[Running]bool
-	// killed is who was sent SIGKILL, nil, or refused it, with the refusal.
+	// killed is who was sent SIGKILL, nil, or refused it, with the refusal, and
+	// since when it was first tried, or first taken by one that had refused it.
 	killed map[Running]error
-	// newest is when a process was last found that no SIGKILL had been tried on,
-	// one gone by the time it was sent included, or took one it had refused.
+	since  map[Running]time.Time
+	// newest is the latest of since, one gone since then included.
 	newest time.Time
+	// theirs is who was seen below one given up on ([ending.givenUp]), and
+	// evaded when one that was not was last found and gone by its SIGKILL.
+	theirs map[Running]bool
+	evaded time.Time
 	// left is whom the last listing named, and err why the last pass could not
 	// list or signal.
-	left []Running
+	left []Listed
 	err  error
+	// took is how long the last pass did.
+	took time.Duration
 }
 
 // ask sends SIGTERM to every process listed, and reports whether there was one.
 func (e *ending) ask() bool {
 	procs, err := e.list()
 	for _, p := range procs {
-		e.told[p], e.sent[p] = true, true
+		e.told[p.Running], e.sent[p.Running] = true, true
 		for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGCONT} {
-			if e.send(p, sig) != nil {
+			if e.send(p.Running, sig) != nil {
 				// Gone, or refused: the kill after the grace says which.
 				break
 			}
@@ -200,14 +232,10 @@ func (e *ending) ask() bool {
 // while that finds one, for up to [endScan]: something is forking, and a pause
 // is its next child. True once two listings in a row named nothing.
 func (e *ending) pass(signals ...os.Signal) bool {
-	until := time.Now().Add(endScan)
+	began := time.Now()
+	defer func() { e.took = time.Since(began) }()
 	for empty := 0; empty < 2; {
-		fresh := false
-		if e.word.Near != nil && len(signals) > 0 {
-			// Its failure is no news: the whole listing says what is there.
-			near, _ := e.word.Near()
-			fresh = e.tell(near, signals)
-		}
+		fresh := e.near(signals)
 		procs, err := e.remaining()
 		if e.err, e.left = err, procs; err != nil {
 			return false
@@ -217,18 +245,45 @@ func (e *ending) pass(signals ...os.Signal) bool {
 			continue
 		}
 		empty = 0
-		if !e.tell(procs, signals) && !fresh || time.Now().After(until) {
+		e.claim(procs)
+		if !e.tell(procs, signals) && !fresh || time.Since(began) > endScan {
 			return false
 		}
 	}
 	return true
 }
 
+// near is [ending.tell] for what the fast listing names, where there is one and
+// this is the kill.
+func (e *ending) near(signals []os.Signal) bool {
+	if e.word.Near == nil || len(signals) == 0 {
+		return false
+	}
+	// Its failure is no news: the whole listing says what is there.
+	procs, _ := e.word.Near()
+	return e.tell(procs, signals)
+}
+
+// rest waits for the next pass: a tick, and past the bound for as long as the
+// last pass took, since a job may go on forking for good, and on a host where
+// the table takes longer to read than a tick that would hold a core for as long.
+// The fast listing is asked at each tick all the same: it is cheap, and it is
+// what catches a chain.
+func (e *ending) rest(tick <-chan time.Time, past bool) {
+	for until := time.Now().Add(e.took); ; e.near([]os.Signal{syscall.SIGKILL}) {
+		<-tick
+		if !past || !time.Now().Before(until) || e.over() {
+			return
+		}
+	}
+}
+
 // tell sends signals to each of procs not yet told, and reports whether there
 // was one.
-func (e *ending) tell(procs []Running, signals []os.Signal) bool {
+func (e *ending) tell(procs []Listed, signals []os.Signal) bool {
 	fresh := false
-	for _, p := range procs {
+	for _, listed := range procs {
+		p := listed.Running
 		if e.told[p] {
 			continue
 		}
@@ -236,12 +291,15 @@ func (e *ending) tell(procs []Running, signals []os.Signal) bool {
 		for _, sig := range signals {
 			e.sent[p] = true
 			err := e.send(p, sig)
-			refused := errors.Is(err, fs.ErrPermission)
-			if before, tried := e.killed[p]; !tried || before != nil && !refused {
+			if _, tried := e.since[p]; !tried || e.killed[p] != nil && err == nil {
 				e.newest = time.Now()
+				e.since[p] = e.newest
+				if errors.Is(err, ErrEnded) && !e.theirs[p] {
+					e.evaded = e.newest
+				}
 			}
 			switch {
-			case err == nil || refused:
+			case err == nil || errors.Is(err, fs.ErrPermission):
 				e.killed[p] = err
 			case !errors.Is(err, ErrEnded):
 				e.err = errors.Join(e.err, err)
@@ -264,46 +322,65 @@ func (e *ending) over() bool {
 	}
 }
 
-// held reports whether everything left is past ending: each was sent SIGKILL or
-// refused it, and nothing new to send it to was found for wait.
-func (e *ending) held(wait time.Duration) bool {
-	if e.err != nil || len(e.left) == 0 || time.Since(e.newest) < wait {
-		return false
+// past reports whether at is wait ago or more.
+func (e *ending) past(at time.Time) bool { return time.Since(at) >= e.wait }
+
+// givenUp reports whether p has refused SIGKILL for wait. Not before: a child of
+// sudo refuses until it has become the user its command runs as.
+func (e *ending) givenUp(p Running) bool { return e.killed[p] != nil && e.past(e.since[p]) }
+
+// claim adds to theirs whatever of procs is below one given up on. An orphan
+// names this process as its parent, so what was started through one that exited
+// between two listings is not known by it.
+func (e *ending) claim(procs []Listed) {
+	below := map[int]bool{}
+	for _, p := range procs {
+		if e.theirs[p.Running] || e.givenUp(p.Running) {
+			below[p.PID] = true
+		}
 	}
-	return !slices.ContainsFunc(e.left, func(p Running) bool {
-		_, tried := e.killed[p]
-		return !tried
-	})
+	for grew := len(below) > 0; grew; {
+		grew = false
+		for _, p := range procs {
+			if below[p.Parent] && !below[p.PID] {
+				grew, below[p.PID], e.theirs[p.Running] = true, true, true
+			}
+		}
+	}
 }
 
-// still says what is there wait after the first SIGKILL, and why where that is
-// known.
-func (e *ending) still(wait time.Duration) error {
-	switch {
-	case len(e.left) == 0 && e.err != nil:
-		return fmt.Errorf("procgroup: what is still there %v after SIGKILL could not be listed: %w", wait, e.err)
-	case len(e.left) == 0:
-		return fmt.Errorf("procgroup: a process is still there %v after SIGKILL, though no listing names it", wait)
+// held reports whether staying would end nothing more: for wait nothing new was
+// found, or one is given up on and all that is left beside it is its own,
+// refuses too, or was sent SIGKILL wait ago. A chain is none of these: each of
+// its processes is new and gone by its signal, until one takes it and ends it.
+func (e *ending) held() bool {
+	if e.past(e.newest) {
+		return true
 	}
-	unended := &LeftError{Wait: wait, Err: e.err}
-	why := "each was gone by its signal: something goes on starting the next"
+	givenUp := func(p Listed) bool { return e.givenUp(p.Running) }
+	holds := func(p Listed) bool {
+		return e.killed[p.Running] == nil && !e.theirs[p.Running] && !e.past(e.since[p.Running])
+	}
+	return e.past(e.evaded) && slices.ContainsFunc(e.left, givenUp) && !slices.ContainsFunc(e.left, holds)
+}
+
+// still is what is there wait after the first SIGKILL.
+func (e *ending) still() error {
+	unended := &LeftError{Left: make([]Left, 0, len(e.left)), Wait: e.wait, Err: e.err}
 	for _, p := range e.left {
-		refusal, tried := e.killed[p]
-		left := Left{Running: p, Sent: tried && refusal == nil, Refused: refusal != nil}
+		refusal, tried := e.killed[p.Running]
+		left := Left{Running: p.Running, Sent: tried && refusal == nil, Refused: refusal != nil}
 		if proc, found, err := Inspect(p.PID); err == nil && found && proc.Start == p.Start {
 			left.Program = proc.Program
 		}
-		if left.Sent {
-			why = "the kernel has not taken them yet"
-		}
 		unended.Left = append(unended.Left, left)
-		unended.Err = cmp.Or(unended.Err, refusal)
 	}
-	unended.Err = cmp.Or(unended.Err, errors.New(why))
 	return unended
 }
 
-// LeftError is what was still running Wait after its first SIGKILL, and why.
+// LeftError is what was still running Wait after its first SIGKILL. No Left is
+// something the kernel says is there and no listing named; Err, where it is not
+// nil, is why one could not be read or a signal not be sent.
 type LeftError struct {
 	Left []Left
 	Wait time.Duration
@@ -311,8 +388,14 @@ type LeftError struct {
 }
 
 func (e *LeftError) Error() string {
-	return fmt.Sprintf("procgroup: %d processes are still there %v after SIGKILL (%s): %v",
-		len(e.Left), e.Wait, NameLeft(e.Left), e.Err)
+	said := fmt.Sprintf("procgroup: %d processes are still there %v after SIGKILL: %s", len(e.Left), e.Wait, NameLeft(e.Left))
+	if len(e.Left) == 0 {
+		said = fmt.Sprintf("procgroup: a process is still there %v after SIGKILL, though no listing names it", e.Wait)
+	}
+	if e.Err != nil {
+		said += ": " + e.Err.Error()
+	}
+	return said
 }
 
 func (e *LeftError) Unwrap() error { return e.Err }
@@ -320,11 +403,10 @@ func (e *LeftError) Unwrap() error { return e.Err }
 // Left is one process [End] or [EndUntil] left running.
 type Left struct {
 	Running
-	// Program is [Process.Program], "" where it was gone by then.
+	// Program is [Process.Program], "" where it was gone by then or is [Hidden].
 	Program string
 	// Sent is that it was sent SIGKILL, and Refused that it refused it. Neither
-	// is one listed that was gone before its signal, or that could not be asked,
-	// which [End] alone leaves.
+	// is one listed that was gone before its signal, or that could not be asked.
 	Sent, Refused bool
 }
 
@@ -332,44 +414,58 @@ type Left struct {
 // line a person reads.
 const namedLeft = 10
 
-// NameLeft names the first of left, for a line a person reads. Every word is
-// quoted and cut: a process names itself, and a list read back from a file a
-// job can write is the job's.
+// NameLeft names the first of left, each with its own reason, for a line a
+// person reads. Every word is quoted and cut: a process names itself, and a list
+// read back from a file a job can write is the job's.
 func NameLeft(left []Left) string {
 	named := make([]string, 0, namedLeft)
 	for _, p := range left[:min(len(left), namedLeft)] {
-		how := "sent no SIGKILL"
+		who := fmt.Sprintf("pid %d %.64q, started %.64q", p.PID, p.Program, p.Start)
+		if p.Start == Hidden {
+			who = fmt.Sprintf("pid %d, whose record /proc hides", p.PID)
+		}
+		how := "was sent no SIGKILL"
 		switch {
 		case p.Refused:
 			how = "refused SIGKILL"
 		case p.Sent:
 			how = "was sent SIGKILL"
 		}
-		named = append(named, fmt.Sprintf("pid %d %.64q, started %.64q, %s", p.PID, p.Program, p.Start, how))
+		named = append(named, who+", "+how)
 	}
 	return strings.Join(named, "; ")
 }
 
 // remaining is who is listed, and who was signalled and has not exited.
-func (e *ending) remaining() ([]Running, error) {
+func (e *ending) remaining() ([]Listed, error) {
 	procs, err := e.list()
 	if err != nil {
 		return nil, err
 	}
+	named := make(map[int]Running, len(procs))
+	for _, p := range procs {
+		named[p.PID] = p.Running
+	}
 	for p := range e.sent {
-		if slices.Contains(procs, p) {
+		now, reused := named[p.PID]
+		if now == p {
 			continue
 		}
 		alive, err := e.alive(p)
-		if err != nil {
+		// Hidden by now (hidepid=1), it is another user's: named as such where it
+		// is listed so, and else still there, refusing whatever it is sent.
+		hidden := errors.Is(err, fs.ErrPermission)
+		if err != nil && !hidden {
 			return nil, err
 		}
-		if !alive {
+		if !alive && !hidden || reused {
 			delete(e.sent, p)
 			delete(e.killed, p)
+			delete(e.since, p)
+			delete(e.theirs, p)
 			continue
 		}
-		procs = append(procs, p)
+		procs = append(procs, Listed{Running: p})
 	}
 	return procs, nil
 }
@@ -452,6 +548,17 @@ func (s scanned) with(roots map[int]bool) map[int]bool {
 	return all
 }
 
+// held is the pids of procs that the table holds, each the process named.
+func (s scanned) held(procs map[Running]bool) map[int]bool {
+	pids := map[int]bool{}
+	for p := range procs {
+		if s[p.PID].Start == p.Start {
+			pids[p.PID] = true
+		}
+	}
+	return pids
+}
+
 // living is the processes of pids that have not exited, by pid.
 func (s scanned) living(pids map[int]bool) []Running {
 	var out []Running
@@ -477,9 +584,54 @@ func (t procTable) under(root Running) ([]Running, error) {
 	return procs.living(all), nil
 }
 
-// withEnv is [WithEnv] on this table.
-func (t procTable) withEnv(entry string) ([]Running, error) {
-	want, err := newEnvEntry(entry)
+// hides reports whether pid is a child of this process whose record the table
+// does not give. THE RECORD FIRST, then the list: a child that ended is off the
+// list once it is waited on, so one named after its record was missing is there.
+func (t procTable) hides(pid int) (bool, error) {
+	if _, found, err := t.inspect(pid); found || err != nil && !errors.Is(err, fs.ErrPermission) {
+		return false, err
+	}
+	children, err := t.children()
+	return slices.Contains(children, pid), err
+}
+
+// own is [Children] on this table.
+func (t procTable) own() ([]Listed, error) {
+	pids, err := t.children()
+	if err != nil {
+		return nil, fmt.Errorf("listing this process's children: %w", err)
+	}
+	var out []Listed
+	for _, pid := range pids {
+		if !addressable(pid) {
+			continue
+		}
+		p, found, err := t.inspect(pid)
+		switch {
+		case err != nil && !errors.Is(err, fs.ErrPermission):
+			return nil, fmt.Errorf("reading the kernel's record of pid %d: %w", pid, err)
+		case err != nil || !found:
+			hidden, err := t.hides(pid)
+			if err != nil {
+				return nil, fmt.Errorf("asking whether pid %d is this process's child: %w", pid, err)
+			}
+			if !hidden {
+				continue
+			}
+			p.Start = Hidden
+		case p.Zombie || p.Parent != t.self:
+			// Exited, or waited on since the list was read, and its pid given to a
+			// process that is none of this one's.
+			continue
+		}
+		out = append(out, Listed{Running: Running{PID: pid, Start: p.Start}, Parent: t.self})
+	}
+	return out, nil
+}
+
+// descendants is [Descendants] on this table.
+func (t procTable) descendants() ([]Listed, error) {
+	before, err := t.own()
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +639,46 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 	if err != nil {
 		return nil, err
 	}
-	roots := map[int]bool{}
+	out, err := t.own()
+	if err != nil {
+		return nil, err
+	}
+	roots := map[int]bool{t.self: true}
+	for _, p := range out {
+		// What a hidden child started names it. HIDDEN ON BOTH SIDES of the
+		// table's reading: in between, its pid was no stranger's.
+		if p.Start == Hidden && slices.Contains(before, p) {
+			roots[p.PID] = true
+		}
+	}
+	below := procs.with(roots)
+	delete(below, t.self)
+	for _, p := range out {
+		delete(below, p.PID)
+	}
+	for _, p := range procs.living(below) {
+		out = append(out, Listed{Running: p, Parent: procs[p.PID].Parent})
+	}
+	return out, nil
+}
+
+// withEnv is [WithEnv] on this table.
+func (t procTable) withEnv(entry string) ([]Running, error) {
+	procs, roots, err := t.startedIn(entry)
+	return procs.living(procs.with(roots)), err
+}
+
+// startedIn is the table, and the pids of what was started with entry.
+func (t procTable) startedIn(entry string) (procs scanned, roots map[int]bool, err error) {
+	want, err := newEnvEntry(entry)
+	if err != nil {
+		return nil, nil, err
+	}
+	procs, err = t.scan()
+	if err != nil {
+		return nil, nil, err
+	}
+	roots = map[int]bool{}
 	until := time.Now().Add(execWait)
 	for pid, p := range procs {
 		if p.Zombie {
@@ -503,7 +694,7 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 			roots[pid] = true
 		}
 	}
-	return procs.living(procs.with(roots)), nil
+	return procs, roots, nil
 }
 
 // execWait is how long one listing waits, in all, for processes the kernel is

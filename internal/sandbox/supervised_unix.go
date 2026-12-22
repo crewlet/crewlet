@@ -293,9 +293,12 @@ func logLeft(l boxLayout) {
 	if err == nil {
 		err = json.Unmarshal(raw, &left)
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		err = fmt.Errorf("what the job's supervisor left running could not be read: %w", err)
-	} else {
+	case len(left) == 0:
+		err = errors.New("the job's supervisor left a process that no listing named")
+	default:
 		err = fmt.Errorf("the job's supervisor left %d processes it could not end (%s)", len(left), procgroup.NameLeft(left))
 	}
 	logUnended(l.id, errors.Join(err, removeRecord(l, leftRecord)))

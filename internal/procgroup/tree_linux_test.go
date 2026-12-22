@@ -44,7 +44,11 @@ func TestChildrenAreAProcesssOwnLivingOnes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Children: %v", err)
 		}
-		return pids(children)
+		var named []int
+		for _, c := range children {
+			named = append(named, c.PID)
+		}
+		return named
 	}
 	if got := named(); !slices.Contains(got, child) || slices.Contains(got, grandchild) {
 		t.Fatalf("Children = %v, want pid %d in it and what that started, %d, not", got, child, grandchild)

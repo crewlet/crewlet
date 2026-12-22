@@ -48,14 +48,16 @@
 // say the rest. No other signal ends it but SIGKILL, which the engine sends
 // only after it has killed what it finds below it.
 //
-// It holds the job open, however long, while it finds a process it has sent no
-// SIGKILL: gone, it would leave that to nobody. What it leaves is what it can do
-// no more about: a process still there a whole grace after its SIGKILL, which
-// can start nothing, or one that has refused the signal for as long, another
-// user's (a daemon started through sudo). It names them on stderr, which in a
-// box is /dev/null, and in the file it was given ([Argv]), which the engine
-// logs: no sweep of the engine's finds another user's process, whose
-// environment it may not read.
+// It holds the job open, however long, while it finds something new to end:
+// gone, it would leave that to nobody. What it leaves is what it can do no more
+// about ([procgroup.EndUntil]): a process still there a whole grace after its
+// SIGKILL, which can start nothing; one that has refused the signal for as long,
+// another user's (a daemon started through sudo), with what that goes on
+// starting; or one the kernel says is there and nothing has named for a whole
+// grace. It names them on stderr, which in a box is /dev/null, and in the file it
+// was given ([Argv]), which the engine logs: no sweep of the engine's finds
+// another user's process, whose environment it may not read. On macOS another
+// user's process is not in its listings, and is left with nothing said.
 //
 // # It says how its job started
 //
@@ -107,8 +109,8 @@ const leftFlag = "--left"
 // Argv is the command that supervises argv: exe is this binary, and grace is
 // what each process argv leaves behind is given between SIGTERM and SIGKILL.
 // What it could not end it writes to the file left, "" for nowhere, as JSON of
-// [procgroup.Left]: written only where there is something, and never over a file
-// that is there.
+// [procgroup.Left], empty where nothing named what is there: written only where
+// there is something, and never over a file that is there.
 func Argv(exe string, grace time.Duration, left string, argv []string) []string {
 	full := []string{exe, Command}
 	if left != "" {

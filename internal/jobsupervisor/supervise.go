@@ -64,13 +64,7 @@ func supervise(grace time.Duration, left string, argv []string, stderr io.Writer
 	case <-over:
 	case <-asked:
 	}
-	self, err := procgroup.Identify(os.Getpid())
-	if err != nil {
-		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
-	}
-	return record(left, endLeft(context.Background(), func() ([]procgroup.Running, error) {
-		return procgroup.Under(procgroup.Running(self))
-	}, near, none, grace, stderr))
+	return record(left, endLeft(context.Background(), procgroup.Descendants, near, none, grace, stderr))
 }
 
 // record writes what err says was left to the file at path ([Argv]), and
@@ -103,11 +97,11 @@ var endUntil = procgroup.EndUntil
 // kernel's word that nothing is, which listings only approach; elsewhere the
 // listings say the rest.
 //
-// IT OUTLASTS THE GRACE while a process is found that was sent no SIGKILL:
-// this process gone, what is left of its job is nobody's.
-func endLeft(ctx context.Context, list, near func() ([]procgroup.Running, error), none <-chan struct{},
+// IT OUTLASTS THE GRACE while it finds something more to end: this process gone,
+// what is left of its job is nobody's.
+func endLeft(ctx context.Context, list, near func() ([]procgroup.Listed, error), none <-chan struct{},
 	grace time.Duration, stderr io.Writer) error {
-	return endUntil(ctx, func() ([]procgroup.Running, error) {
+	return endUntil(ctx, func() ([]procgroup.Listed, error) {
 		select {
 		case <-none:
 			if orphansComeBack {
@@ -118,7 +112,7 @@ func endLeft(ctx context.Context, list, near func() ([]procgroup.Running, error)
 		}
 		return list()
 	}, procgroup.Word{Gone: none, Near: near, Still: func(left error) {
-		fmt.Fprintf(stderr, "crewlet %s: %v; it goes on until the job is over\n", Command, left)
+		fmt.Fprintf(stderr, "crewlet %s: %v; it goes on while it finds more to end\n", Command, left)
 	}}, grace, grace)
 }
 

@@ -27,7 +27,7 @@ var leftBehind = []procgroup.Left{
 
 func init() {
 	if os.Getenv(leavesEnv) != "" {
-		endUntil = func(context.Context, func() ([]procgroup.Running, error), procgroup.Word, time.Duration, time.Duration) error {
+		endUntil = func(context.Context, func() ([]procgroup.Listed, error), procgroup.Word, time.Duration, time.Duration) error {
 			return &procgroup.LeftError{Left: leftBehind, Err: errors.New("stood in")}
 		}
 	}

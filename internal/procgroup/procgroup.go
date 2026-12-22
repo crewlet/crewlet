@@ -69,8 +69,22 @@
 // [End] is over at its bound, whatever is left. [EndUntil] is for a caller the
 // kernel tells when what it waits on is gone (a wait's ECHILD: for a child
 // subreaper nothing descends from it, for any other process its own children
-// are gone). Before then empty listings do not end it, and its bound leaves
-// only what no kill can end.
+// are gone). Before then empty listings do not end it, and neither does its
+// bound, while it finds something new to end.
+//
+// SOMETHING CAN BE THERE FOR GOOD, so it leaves too. What took a SIGKILL starts
+// nothing more, and is left once nothing new was found for the bound. What
+// refuses one may start others for as long as it lives, so once one has refused
+// for the bound its own hold nobody: those below it in a listing, those that
+// refuse too, and those that take their SIGKILL. A process found gone by its
+// signal, its parent unknown, still does: that is what a chain looks like, and
+// what one given up on starts through another that exits at once can too.
+//
+// /proc CAN HIDE A CHILD: mounted with hidepid, it has no record of another
+// user's process, or of one that forbids reading it. The kernel lists it as a
+// child all the same, so it is named by its pid alone ([Hidden]), signalled and
+// left as any other. macOS's table is this user's alone and there is no such
+// list, so there another user's process is left with no name.
 //
 // An environment is empty while a process replaces its program, too, so
 // [WithEnv] reads it again until the execve is over: on Linux while the

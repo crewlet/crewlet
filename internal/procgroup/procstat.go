@@ -171,6 +171,10 @@ type procTable struct {
 	// hz is how many clock ticks make a second, the unit a stat record's
 	// times are counted in.
 	hz func() (uint64, error)
+	// self is this process's pid, and children the pids the kernel lists as its
+	// children's, zombies and those whose record is hidden included.
+	self     int
+	children func() ([]int, error)
 }
 
 // record reads one process's raw stat record.
