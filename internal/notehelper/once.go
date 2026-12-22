@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // THE ONE-SHOT CORE: a hook of the harness's own runs the helper once per
@@ -276,7 +278,7 @@ func scrubURL(err error, secret, name string) error {
 	if errors.As(err, &u) {
 		err = u.Err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), secret, name))
+	return errors.New(redact.Withhold(err.Error(), name, secret))
 }
 
 // mcpClient is the least of an MCP client over streamable HTTP a take needs:
