@@ -59,11 +59,12 @@ func (r *routerRig) republished() map[uuid.UUID]*events.Event {
 	return out
 }
 
-// joinedAs is the newest outcome agent_turn_joined records of each wake, by its
-// time: the read's own record is published behind the read, in no order. One
-// that follows the read is never under the read's id, or the event stream takes
-// it for the read's repeat, and the read's carries the time the read was
-// recorded at, or whichever was built last would be the newest.
+// joinedAs is what agent_turn_joined records each wake came to: how it ended
+// after its read, or `delivered` where nothing followed it. BY KIND, never by the
+// records' times, which can tie: the read's own record is published behind the
+// read, in no order, and what follows a read is one end. That end is never under
+// the read's id, or the event stream takes it for the read's repeat, and the
+// read's record carries the time the read was recorded at.
 func (r *routerRig) joinedAs(t *testing.T) map[string]types.JoinOutcome {
 	t.Helper()
 	reads := map[int64]bool{}
@@ -72,7 +73,7 @@ func (r *routerRig) joinedAs(t *testing.T) map[string]types.JoinOutcome {
 			reads[n.Read.At.UnixNano()] = true
 		}
 	}
-	out, at := map[string]types.JoinOutcome{}, map[string]time.Time{}
+	out := map[string]types.JoinOutcome{}
 	for _, ev := range r.runs.pub.(*pub).sent() {
 		j, ok := events.DataAs[*types.AgentTurnJoined](ev)
 		if !ok {
@@ -85,8 +86,11 @@ func (r *routerRig) joinedAs(t *testing.T) map[string]types.JoinOutcome {
 		if j.Outcome == types.JoinDelivered && !reads[ev.Timestamp.UnixNano()] {
 			t.Errorf("wake %s is recorded read at %v, which is no read's time on the record", j.WakeID, ev.Timestamp)
 		}
-		if prev, seen := at[j.WakeID]; !seen || ev.Timestamp.After(prev) {
-			out[j.WakeID], at[j.WakeID] = j.Outcome, ev.Timestamp
+		switch prev, seen := out[j.WakeID]; {
+		case !seen || prev == types.JoinDelivered:
+			out[j.WakeID] = j.Outcome
+		case j.Outcome != types.JoinDelivered && j.Outcome != prev:
+			t.Errorf("wake %s is recorded both %s and %s", j.WakeID, prev, j.Outcome)
 		}
 	}
 	return out
