@@ -243,7 +243,7 @@ func Merge(f Format, stored, base, captured *string) (Merged, error) {
 // a new entry is placed after the entry captured had before it ([placeNew]).
 // A file left with no entry goes. A [Resolver] decides each entry itself.
 func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged, error) {
-	return MergeStanding(f, stored, base, captured, nil)
+	return MergeStanding(f, stored, base, captured, nil, false)
 }
 
 // Stands reports whether an entry a turn changed, or removed, stands as stored
@@ -256,8 +256,20 @@ type Stands func(e Entry, removed bool) bool
 // MergeStanding is [MergeOn] with each entry stands reports left as stored
 // has it, absent where stored has none; nil reports none. A [Resolver] is never
 // asked: its entries are facts written together, not text, and one kept beside
-// the rest of a newer group would be a state its harness never wrote.
-func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands) (Merged, error) {
+// the rest of a newer group would be a state its harness never wrote; nor is it
+// held to late.
+//
+// late is a turn whose capture waited to be applied: an entry the base held and
+// stored does not stays gone, though the turn rewrote it, since a person may
+// have deleted it after the turn ended. It decides an entry whose key a rewrite
+// keeps (an index's line, a usage record); one keyed by its text is a new entry
+// once rewritten.
+func MergeStanding(f Format, stored *string, base *FileBase, captured *string, stands Stands,
+	late bool) (Merged, error) {
+	decides, own := f.(Resolver)
+	if own {
+		stands, late = nil, false // each entry is its own to decide, whoever wrote it
+	}
 	if stands == nil {
 		stands = func(Entry, bool) bool { return false }
 	}
@@ -277,13 +289,16 @@ func MergeStanding(f Format, stored *string, base *FileBase, captured *string, s
 	after := byKey(c)
 	wrote := map[string]bool{}
 	for _, e := range c {
-		if prior, ok := before[e.Key]; (!ok || prior != FileDigest(e.Text)) && !stands(e, false) {
-			wrote[e.Key] = true
+		prior, had := before[e.Key]
+		_, kept := was[e.Key]
+		if (had && prior == FileDigest(e.Text)) || (late && had && !kept) || stands(e, false) {
+			continue
 		}
+		wrote[e.Key] = true
 	}
 	var out []Entry
-	if r, ok := f.(Resolver); ok {
-		out = r.Resolve(s, c, before, values)
+	if own {
+		out = decides.Resolve(s, c, before, values)
 	} else {
 		out = make([]Entry, 0, len(s)+len(c))
 		for _, e := range s {

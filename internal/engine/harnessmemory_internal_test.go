@@ -245,14 +245,12 @@ func TestAnApplyNobodyTookIsNamedUnapplied(t *testing.T) {
 	}
 }
 
-// A READERS GATE THAT COULD NOT BE READ IS ITS OWN ANSWER, NEVER "BELOW": a
-// take whose gate could not tell what the log's readers read is sent nowhere
-// and waits for nothing, every file named readers_unknown beside what the
-// take left out, which a person tells apart from an older node's refusal.
+// A READERS GATE THAT COULD NOT BE READ APPLIES NOTHING: a take whose gate could
+// not tell what the log's readers read is sent nowhere, every file named
+// unapplied beside what the take left out, as where a reader is below.
 //
-// Mutation: read an unknown gate as below, or send the apply, and this goes
-// red.
-func TestAnUnreadReadersGateNamesItsFilesUnknown(t *testing.T) {
+// Mutation: send the apply where the gate is not read.
+func TestATakeWhoseReadersAreUnreadIsAppliedNowhere(t *testing.T) {
 	t.Parallel()
 	log := &harnessLog{}
 	c := capturedOf(1, 10)
@@ -262,7 +260,7 @@ func TestAnUnreadReadersGateNamesItsFilesUnknown(t *testing.T) {
 	if as != "" {
 		t.Error("an apply sent nowhere reads as taken")
 	}
-	want := []executorkeep.LeftOut{{Path: c.Changes[0].Path, Why: executorkeep.LeftReadersUnknown},
+	want := []executorkeep.LeftOut{{Path: c.Changes[0].Path, Why: executorkeep.LeftUnapplied},
 		{Path: "big.md", Why: executorkeep.LeftTooLarge}}
 	if !slices.Equal(left.Files, want) || len(log.turns) != 0 {
 		t.Errorf("an unread gate left %+v out and sent %d applies, want %v and none", left.Files,

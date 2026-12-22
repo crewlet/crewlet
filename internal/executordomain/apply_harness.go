@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -89,16 +90,19 @@ const (
 	forgetHarnessTurnStatement = `DELETE FROM executor_harness_turns INDEXED BY ` + harnessTurnsKey + `
 		WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
 
-	// putLeftOutStatement keeps what a set's newest apply left out, and
-	// clearLeftOutStatement drops it for one that left nothing out.
+	// putLeftOutStatement keeps what one take left out, by its operation;
+	// leftOutTakesStatement is a set's takes that left something out, the
+	// newest first, and dropLeftOutStatement drops one's row.
 	putLeftOutStatement = `
-		INSERT INTO executor_harness_left_out (agent_handle, harness, turn_id, files, more, at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (agent_handle, harness) DO UPDATE SET turn_id = excluded.turn_id,
+		INSERT INTO executor_harness_left_out (agent_handle, harness, op_id, turn_id, files, more, at, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (agent_handle, harness, op_id) DO UPDATE SET turn_id = excluded.turn_id,
 			files = excluded.files, more = excluded.more, at = excluded.at, version = excluded.version
 		WHERE excluded.version > executor_harness_left_out.version`
-	clearLeftOutStatement = `DELETE FROM executor_harness_left_out INDEXED BY ` + harnessLeftKey + `
-		WHERE agent_handle = ? AND harness = ? AND version < ?`
+	leftOutTakesStatement = `SELECT op_id, turn_id, version FROM executor_harness_left_out INDEXED BY ` +
+		harnessLeftIdx + ` WHERE agent_handle = ? AND harness = ? ORDER BY version DESC`
+	dropLeftOutStatement = `DELETE FROM executor_harness_left_out INDEXED BY ` + harnessLeftKey + `
+		WHERE agent_handle = ? AND harness = ? AND op_id = ?`
 
 	// The statements a seat's removal takes its harness files by.
 	seatHarnessFilesStatement   = `DELETE FROM executor_harness_files WHERE agent_handle = ?`
@@ -289,17 +293,71 @@ func (w *harnessApply) forget() error {
 	return nil
 }
 
-// leftOut keeps what an apply left out, or drops what an older one did.
+// leftOut keeps what an apply left out, a row of its own, and drops each row it
+// leaves behind: an earlier take's of its own job, whose one word is its last,
+// though that left nothing out, and every one past
+// [executorkeep.HarnessLeftOutTakes], the oldest first.
 func (w *harnessApply) leftOut() error {
-	if w.p.LeftOut.Empty() {
-		return w.exec(clearLeftOutStatement, w.p.Handle, w.p.Harness, w.c.packed)
+	op, turn := w.c.record.OpID, w.p.Turn.Turn
+	if !w.p.LeftOut.Empty() {
+		files, err := json.Marshal(w.p.LeftOut.Files)
+		if err != nil {
+			return err
+		}
+		if err = w.exec(putLeftOutStatement, w.p.Handle, w.p.Harness, op, turn, string(files), w.p.LeftOut.More,
+			w.c.at(), w.c.packed); err != nil {
+			return err
+		}
 	}
-	files, err := json.Marshal(w.p.LeftOut.Files)
+	takes, err := w.leftOutTakes()
 	if err != nil {
 		return err
 	}
-	return w.exec(putLeftOutStatement, w.p.Handle, w.p.Harness, w.p.Turn.Turn, string(files), w.p.LeftOut.More,
-		w.c.at(), w.c.packed)
+	kept := 0
+	for _, t := range takes {
+		if t.version >= w.c.packed || t.turn != turn || !sameJob(t.op, op) {
+			if kept++; kept <= executorkeep.HarnessLeftOutTakes {
+				continue
+			}
+		}
+		if err = w.exec(dropLeftOutStatement, w.p.Handle, w.p.Harness, t.op); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// leftOutTake is one row of a set's takes that left something out.
+type leftOutTake struct {
+	op, turn string
+	version  int64
+}
+
+// leftOutTakes is the set's, the newest first.
+func (w *harnessApply) leftOutTakes() ([]leftOutTake, error) {
+	rows, err := w.tx.QueryContext(w.ctx, leftOutTakesStatement, w.p.Handle, w.p.Harness)
+	if err != nil {
+		return nil, err
+	}
+	var out []leftOutTake
+	for rows.Next() {
+		var t leftOutTake
+		if err = rows.Scan(&t.op, &t.turn, &t.version); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// sameJob reports whether two takes of one turn are of one job of it: every
+// take of a job is minted at one instant, its launch's, whatever it found the
+// job in ([HarnessApplyOpID]), and two jobs of a turn never start at one.
+func sameJob(a, b string) bool {
+	x, xOK := statelog.OpMintedAt(a)
+	y, yOK := statelog.OpMintedAt(b)
+	return xOK && yOK && x.Equal(y)
 }
 
 // harnessTurnsStand reports whether every turn the record's entries name is

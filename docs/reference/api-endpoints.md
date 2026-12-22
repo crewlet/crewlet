@@ -7488,9 +7488,10 @@ own), on every page, empty for none.
               "read": { "authors": [ { "kind": "agent", "seat": "cto" } ],
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
-      "left_out": { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null } ],
-                    "more": 0 } }
+      "left_outs": [
+        { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
+          "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null } ],
+          "more": 0 } ] }
   ],
   "vendor_kept": [],
   "next_cursor": "claude-code",
@@ -7512,12 +7513,14 @@ a person or the engine wrote the file whole) and what that turn had read
 the first eight named and the rest counted in `more_authors` (counted up to 56,
 `more_authors_past` saying there were more), whether any is outside the company
 (`outside`), and whether it read web content nothing attributes (`web`). A
-harness's `left_out` is what its newest apply left out, kept on the log beside
-its files so it outlives the run (`null` where it left nothing out): the turn
-whose take it was, when it was applied, each file with why (the reasons are
+harness's `left_outs` is what its jobs' takes left out, one for each job that left
+anything, the newest first and at most 64, kept on the log beside its files so
+each outlives its run and the seat's next take. It is empty where none did, and
+`null` where it is not known: the data node that answered runs a build that does
+not say. Each names the turn whose take it was, when it was applied, each file with why (the reasons are
 [the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
 newer build's is sent as it came), its `size` in bytes for a database, a file
-`changed_meanwhile` or an `other_key` directory (null for any other, and for a file the run emptied), and how many `more`. The `size` is
+`changed_meanwhile` or an `other_key` directory (null for any other, and for a file the run emptied), and how many `more`; a take that could name none has no `files` and only `more`. The `size` is
 the file's in the box, with its write-ahead log's, for `store_refused` and
 `still_running`; the stored copy's for `not_restored`; the turn's copy for
 `changed_meanwhile`, or the copy that stands where the turn removed it; the disk space all in the

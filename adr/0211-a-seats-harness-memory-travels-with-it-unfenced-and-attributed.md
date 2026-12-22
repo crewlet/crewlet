@@ -35,7 +35,7 @@
   - `internal/sandbox.TestAStopTakesItsMemoryOnceTheHarnessIsGone`
   - `internal/sandbox.TestALossCarriesTheWebItsTakeSaw`
   - `internal/sandbox/executor.TestAnotherNodesTakeSeesTheWebTheRunSaw`
-  - `internal/engine.TestAnUnreadReadersGateNamesItsFilesUnknown`
+  - `internal/engine.TestATakeWhoseReadersAreUnreadIsAppliedNowhere`
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
@@ -95,6 +95,17 @@
   - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
   - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
+  - `internal/executorkeep.TestALateCaptureBringsBackNoEntryDeletedSince`
+  - `internal/executorkeep.TestAFormatDecidingItsOwnEntriesDecidesALateOne`
+  - `internal/executordomain.TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote`
+  - `internal/executordomain.TestALateApplyBringsBackNoEntryAPersonDeleted`
+  - `internal/executordomain.TestALateApplyIsRefusedOnceItsSeatWasRemoved`
+  - `internal/executordomain.TestAnApplyNamingAnOldUploadIsRefused`
+  - `internal/executordomain.TestASeatsRemovalIsForgottenOnlyPastItsCutoff`
+  - `internal/executordomain.TestAJobsLastTakeIsItsOneWordOnTheSet`
+  - `internal/executordomain.TestAFullQueueDroppedIsStillReadAfterAsManyTakes`
+  - `internal/estate.TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter`
+  - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -390,9 +401,8 @@ is written after the apply, so a node that stops between the two, or a host
 slower than its asker, leaves a row that never heard of a take that landed. An
 apply that is not the final one names the final one's operation, and its
 decision publishes nothing where the ledger holds it. The other way round
-rights itself: the final take, landing last, replaces what the set names. A
-final take that found nothing changed puts nothing on the log, so what an
-untaken read named beside it stays on the set until the seat's next apply.
+rights itself: the final take, landing last, replaces what the untaken one
+named ([below](#amendment-a-late-apply-and-what-each-take-left-out)).
 
 **Every end of a job its run's record says started is read for its memory, or
 names it untaken**: a collection, a stop, a loss carried on and a loss that ends
@@ -405,3 +415,41 @@ and an apply that knows less than the set's own row leaves its marks set.
 
 What it costs: a later read that would have found more adds nothing, and what a
 process the run left behind writes after the job's last read is not kept.
+
+## Amendment: a late apply, and what each take left out
+
+A capture no data node could take when its job ended may be applied later, for
+up to the operation ledger's horizon. Its turn is over by then, which changes
+what may be written for it, so the request says it is late (`HarnessTurn.Late`).
+
+- **An entry deleted since stays gone, though the turn rewrote it.** In order a
+  rewrite lands after the delete and brings the entry back; late, the delete may
+  have been made knowing what the turn wrote. It holds of every format merged by
+  entry, not a list of them, so a new one has the rule. A format that decides each entry
+  itself (Qwen Code's memory metadata) decides these too. An entry another turn
+  changed takes the late text, and a whole file changed since is named, as in
+  order.
+- **A removed seat's capture is refused for good** (`ErrSeatRemoved`): a new
+  seat of the handle is another seat. The job's start, the earlier of the
+  operation's instant and the final take's it names, is held to the instant of
+  the seat's last removal. So the record of a removal outlives every operation
+  that rests on it: it is kept through the horizon whatever
+  `retention_days` says.
+- **An object too old to name is refused** (`ErrUploadStale`), late or not,
+  where the record is decided: past `objstore.RecordWithin` the collector may be
+  deleting it (ADR-0027). The caller uploads it again.
+
+**What a take left out is a row a take, not one a set.** The next apply used to
+replace or clear it, which was enough while the run's record said the same. A
+late take's run is gone, so its row is the only word of what became of it. The
+row is keyed by the take's operation, so a record applied twice writes one, and
+an apply asked again answers its own. A set keeps the newest 64, twice the
+captures that may wait for it: a queue dropped at once stays read until as many
+takes again have left something out.
+
+**A job has one row, its last take's.** Two takes of one job share its launch's
+instant and its turn, so the later drops the earlier's row, though it leaves
+nothing out itself. A final take that found nothing changed goes on the log only
+where an earlier read of its job had named files. What it costs: where the first
+take ran past the horizon and the second was minted afresh, or a node stops
+between the run's record and the log, the earlier row stands beside the later.

@@ -23,11 +23,18 @@ var (
 	ErrStaleCapture = errors.New("executordomain: a newer capture of the turn is " +
 		"already recorded")
 
-	// ErrUploadStale reports a capture whose object was minted longer than
-	// objstore.RecordWithin before the capture was decided: the collector
-	// may already be reclaiming it, so it is never named. Upload it again.
-	ErrUploadStale = errors.New("executordomain: the session's object is too old " +
+	// ErrUploadStale reports a write naming an object (a session's, a sealed
+	// box's, a harness file's) minted longer than objstore.RecordWithin before
+	// it was decided: the collector may already be reclaiming it, so it is
+	// never named. Upload it again.
+	ErrUploadStale = errors.New("executordomain: an uploaded object is too old " +
 		"to name")
+
+	// ErrSeatRemoved reports a late apply of a harness's files whose job
+	// started before its seat was last removed ([HarnessTurn.Late]): a new seat
+	// of the same handle is not given the old one's memory. No later try lands.
+	ErrSeatRemoved = errors.New("executordomain: the seat was removed after the " +
+		"job started")
 
 	// ErrOverBudget reports a capture the seat's byte budget cannot hold even
 	// with every ended session no live turn holds as its base released: the

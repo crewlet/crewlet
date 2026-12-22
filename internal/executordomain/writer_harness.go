@@ -16,7 +16,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -67,6 +69,13 @@ type HarnessTurn struct {
 	// landed this one publishes nothing ([HarnessResult.Yielded]). "" yields to
 	// none, and like Beside no record carries it.
 	Unless string
+
+	// Late is that the capture waited to be applied, its turn over: an entry its
+	// box was given that the set holds no more stays gone though the turn rewrote
+	// it ([executorkeep.MergeStanding]), and one of a job that started before the
+	// seat was last removed is refused [ErrSeatRemoved]. Like Beside, no record
+	// carries it.
+	Late bool
 }
 
 // HarnessResult is what a write of a seat's harness files answers: the
@@ -91,7 +100,7 @@ type HarnessResult struct {
 	Recorded bool
 
 	// Yielded is that the turn's Unless had landed: nothing of this apply is on
-	// the log, and LeftOut is what the set keeps of the turn.
+	// the log, and LeftOut is what that operation left out.
 	Yielded bool
 }
 
@@ -120,7 +129,9 @@ const opLandedStatement = `SELECT 1 FROM executor_ops WHERE op_id = ?`
 // ([HarnessResult.LeftOut]). An apply that keeps nothing is recorded all the
 // same: its operation must be held, or the same apply asked again would write
 // over what a person deleted since. One already landed answers what it left
-// out then. Refused [ErrInvalid] for a file of no known kind or format.
+// out then. Refused [ErrInvalid] for a file of no known kind or format,
+// [ErrUploadStale] where its record would name an object too old to name, and
+// [ErrSeatRemoved] for a late one of a seat removed since.
 func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (HarnessResult, error) {
 
 	if err := t.Provenance.Validate(); err != nil {
@@ -147,8 +158,9 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 		}
 	}
 	turn := t.Provenance
-	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, OpHarnessApply, &turn,
-		t.Unless, func(p *harnessPlanner) error { return p.applyTurn(t) }, capturedObjects(t))
+	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, harnessWrite{op: OpHarnessApply, turn: &turn,
+		unless: t.Unless, late: t.Late, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
+		sealed: capturedObjects(t)})
 	switch {
 	case errors.Is(err, errHarnessYields):
 		return w.yielded(ctx, c, t)
@@ -171,7 +183,7 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	case lands:
 		return w.yielded(ctx, c, t)
 	}
-	res.LeftOut = w.landedLeftOut(ctx, t)
+	res.LeftOut = w.landedLeftOut(ctx, c, t)
 	return res, nil
 }
 
@@ -200,38 +212,56 @@ func opLanded(ctx context.Context, tx *sql.Tx, opID string) (bool, error) {
 	return true, nil
 }
 
-// yielded is t's answer where the operation it yields to had landed: what the
-// set keeps of the turn's left-outs, none where a later apply took their place.
+// yielded is t's answer where the operation it yields to had landed: what that
+// one left out, none where it left nothing or the set keeps its row no more.
 func (w *Writer) yielded(ctx context.Context, c Call, t HarnessTurn) (HarnessResult, error) {
-	snap, err := w.harnessSnapshot(ctx, t.Handle, t.Harness, "")
+	left, _, err := w.takeLeftOut(ctx, t.Handle, t.Harness, t.Unless)
 	if err != nil {
 		return HarnessResult{}, err
 	}
-	res := HarnessResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, Yielded: true}
-	if left := snap.set.LeftOut; left != nil && left.Turn == t.Provenance.Turn {
-		res.LeftOut = left.LeftOuts
-	}
-	return res, nil
+	return HarnessResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, LeftOut: left,
+		Yielded: true}, nil
 }
 
 // landedLeftOut is what t's apply left out where an earlier copy of it had
 // landed: this call's own plan was made on another set and landed nothing. It
 // is READ AFTER THE PUBLISH, since the copy may have landed after the plan's
-// snapshot: what the set keeps of the turn, or, where a later apply took its
-// place or the set cannot be read, what the capture named.
-func (w *Writer) landedLeftOut(ctx context.Context, t HarnessTurn) executorkeep.LeftOuts {
-	snap, err := w.harnessSnapshot(ctx, t.Handle, t.Harness, "")
+// snapshot: what the set keeps of the operation, or, where it keeps nothing of
+// it or cannot be read, what the capture named.
+func (w *Writer) landedLeftOut(ctx context.Context, c Call, t HarnessTurn) executorkeep.LeftOuts {
+	left, kept, err := w.takeLeftOut(ctx, t.Handle, t.Harness, c.OpID)
 	if err != nil {
 		log.WarnContext(ctx, "executor_harness_left_out_unread", "handle", t.Handle, "harness", t.Harness,
 			"turn", t.Provenance.Turn, "error", err.Error(),
 			"detail", "the turn's files had landed already; what that apply left out could not be read, so "+
 				"only what the capture named is answered")
+	}
+	if err != nil || !kept {
 		return t.LeftOut
 	}
-	if left := snap.set.LeftOut; left != nil && left.Turn == t.Provenance.Turn {
-		return left.LeftOuts
+	return left
+}
+
+// takeLeftOut is what the take applied under opID left out, and whether the set
+// keeps a row of it.
+func (w *Writer) takeLeftOut(ctx context.Context, handle, harness, opID string) (left executorkeep.LeftOuts,
+	kept bool, err error) {
+
+	err = w.db.Read(ctx, func(tx *sql.Tx) error {
+		take, scanErr := scanLeftOut(tx.QueryRowContext(ctx, harnessLeftOutStatement, handle, harness, opID),
+			handle, harness)
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			left, kept = executorkeep.LeftOuts{}, false
+			return nil
+		}
+		left, kept = take.LeftOuts, scanErr == nil
+		return scanErr
+	})
+	if err != nil {
+		return executorkeep.LeftOuts{}, false, fmt.Errorf("executordomain: read what operation %q left out of "+
+			"%s's %s files: %w", opID, handle, harness, err)
 	}
-	return t.LeftOut
+	return left, kept, nil
 }
 
 // checkBeside refuses files beside a capture's changes that no capture names:
@@ -315,8 +345,8 @@ func HarnessRemoveOpID(asked time.Time, ask string, by iam.Actor, handle, harnes
 func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call,
 	handle, harness, path string) (HarnessResult, error) {
 
-	return w.writeHarness(ctx, c, handle, harness, OpHarnessRemove, nil, "",
-		func(p *harnessPlanner) error { return p.removeFile(path) }, nil)
+	return w.writeHarness(ctx, c, handle, harness, harnessWrite{op: OpHarnessRemove,
+		plan: func(p *harnessPlanner) error { return p.removeFile(path) }})
 }
 
 // RemoveHarnessEntry removes one entry of a seat's harness file, as the
@@ -326,19 +356,31 @@ func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call,
 func (w *Writer) RemoveHarnessEntry(ctx context.Context, c Call,
 	handle, harness, path, key string) (HarnessResult, error) {
 
-	return w.writeHarness(ctx, c, handle, harness, OpHarnessRemoveEntry, nil, "",
-		func(p *harnessPlanner) error { return p.removeEntry(path, key) }, nil)
+	return w.writeHarness(ctx, c, handle, harness, harnessWrite{op: OpHarnessRemoveEntry,
+		plan: func(p *harnessPlanner) error { return p.removeEntry(path, key) }})
+}
+
+// harnessWrite is one write of a set: what it does and how it plans that from a
+// snapshot, and of an apply its turn, the operation it yields to
+// ([HarnessTurn.Unless]), whether it waited ([HarnessTurn.Late]) and the objects
+// its capture uploaded, by [uploadKey].
+type harnessWrite struct {
+	op     OpKind
+	plan   func(*harnessPlanner) error
+	turn   *executorkeep.TurnProvenance
+	unless string
+	late   bool
+	sealed map[string]executorkeep.SealedObject
 }
 
 // writeHarness is every harness write: plan from a snapshot, keep what the
 // record has no room for in objects, publish under a decide holding the
-// snapshot to the plan's, and plan again on a lost race. Unless is the
-// operation it yields to ([HarnessTurn.Unless]), answered [errHarnessYields],
-// and sealed what the write's caller already uploaded, by [uploadKey].
-func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness string, op OpKind,
-	turn *executorkeep.TurnProvenance, unless string, edit func(*harnessPlanner) error,
-	sealed map[string]executorkeep.SealedObject) (HarnessResult, error) {
+// snapshot to the plan's, and plan again on a lost race. One whose operation to
+// yield to has landed is answered [errHarnessYields].
+func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness string, write harnessWrite) (
+	HarnessResult, error) {
 
+	op, turn, unless := write.op, write.turn, write.unless
 	if err := c.validate(); err != nil {
 		return HarnessResult{}, err
 	}
@@ -355,7 +397,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	}
 	subject, scope := HarnessSubject(handle, harness), harnessScope(handle)
 	uploaded := map[string]executorkeep.SealedObject{}
-	maps.Copy(uploaded, sealed)
+	maps.Copy(uploaded, write.sealed)
 	turnID := ""
 	if turn != nil {
 		turnID = turn.Turn
@@ -365,6 +407,10 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return HarnessResult{}, err
 		}
+		if write.late && !jobSince(snap.removedAt, c.OpID, unless) {
+			return HarnessResult{}, fmt.Errorf("%w: %s's %s files, removed at %s", ErrSeatRemoved, handle, harness,
+				snap.removedAt.Format(time.RFC3339))
+		}
 		if turn != nil {
 			// WHAT THE TURN READ IS NEVER UNSAID: a take that read nothing, or a
 			// second job's that used no web tool, knows less than the first's.
@@ -373,7 +419,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			turn = &said
 		}
 		planner, record, err := w.planHarness(ctx, c, harnessPlanner{ctx: ctx, objects: objects, formats: w.formats,
-			snap: snap, turn: turn, op: op}, edit, uploaded)
+			snap: snap, turn: turn, op: op, late: write.late}, write.plan, uploaded)
 		if err != nil {
 			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
@@ -410,7 +456,11 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 				if !now.equal(snap.basis) {
 					return statelog.Decision{}, errHarnessReplan
 				}
-				return decision(stamp, c.By, subject, op, scope, c.OpID, record, w.now())
+				at := w.now()
+				if staleErr := freshUploads(record, uploaded, at); staleErr != nil {
+					return statelog.Decision{}, staleErr
+				}
+				return decision(stamp, c.By, subject, op, scope, c.OpID, record, at)
 			}))
 		if errors.Is(err, errHarnessReplan) || errors.Is(err, ErrConflict) {
 			continue
@@ -425,6 +475,40 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	return HarnessResult{}, fmt.Errorf("%w: %s's %s files, over %d plans: another run or a person "+
 		"kept writing them; write again once they settle, from a fresh read of the set", ErrConflict,
 		handle, harness, harnessRounds)
+}
+
+// jobSince reports whether the job a late apply is of started after its seat
+// was removed at removedAt, zero for never. The instant is its operation's, the
+// job's launch, or the earlier of that and the one it yields to: past the
+// ledger's horizon an operation is minted afresh, and still names the job's own.
+func jobSince(removedAt time.Time, opID, unless string) bool {
+	if removedAt.IsZero() {
+		return true
+	}
+	started, ok := statelog.OpMintedAt(opID)
+	if final, named := statelog.OpMintedAt(unless); named && final.Before(started) {
+		started = final
+	}
+	return ok && started.After(removedAt)
+}
+
+// freshUploads refuses [ErrUploadStale] a record naming an object this write
+// brings, its capture's or its own, minted longer than [objstore.RecordWithin]
+// before at (ADR-0027). One a row of the set names already is not judged: the
+// row keeps it.
+func freshUploads(record HarnessFiles, uploaded map[string]executorkeep.SealedObject, at time.Time) error {
+	for _, put := range record.Put {
+		sealed, brought := uploaded[uploadKey(put.Path, put.Digest)]
+		if !brought || put.Object != sealed.Object.Key.String() {
+			continue
+		}
+		if age := at.Sub(sealed.Object.Key.Minted()); age > objstore.RecordWithin {
+			return fmt.Errorf("%w: %s's %s file %q names object %s, minted %s ago, and a record names an upload "+
+				"at most %s after it", ErrUploadStale, record.Handle, record.Harness, put.Path, put.Object,
+				age.Truncate(time.Second), objstore.RecordWithin)
+		}
+	}
+	return nil
 }
 
 // planHarness is a write's plan over the snapshot from holds, and the record it
@@ -506,11 +590,13 @@ func (w *Writer) landedUnplanned(ctx context.Context, c Call, op OpKind, subject
 	return HarnessResult{Result: res}, nil
 }
 
-// harnessSnap is one snapshot of a set: its rows and the basis a plan made
-// from them is held to.
+// harnessSnap is one snapshot of a set: its rows, the basis a plan made from
+// them is held to, and when the seat was last removed, zero for never, which
+// moves with the basis' own removal.
 type harnessSnap struct {
-	set   HarnessSet
-	basis harnessBasis
+	set       HarnessSet
+	basis     harnessBasis
+	removedAt time.Time
 }
 
 // harnessBasis is what a plan is a function of: every file's version and the
@@ -543,6 +629,9 @@ func (w *Writer) harnessSnapshot(ctx context.Context, handle, harness, turn stri
 		if snap.set, err = readHarnessSet(ctx, tx, handle, harness, harnessSetStatement); err != nil {
 			return err
 		}
+		if snap.removedAt, err = readRemovedAt(ctx, tx, handle); err != nil {
+			return err
+		}
 		snap.basis, err = readHarnessBasis(ctx, tx, handle, harness, turn)
 		return err
 	})
@@ -550,6 +639,19 @@ func (w *Writer) harnessSnapshot(ctx context.Context, handle, harness, turn stri
 		return harnessSnap{}, fmt.Errorf("executordomain: read %s's %s files: %w", handle, harness, err)
 	}
 	return snap, nil
+}
+
+// readRemovedAt is the broker instant handle's rows were last removed at, zero
+// for a seat never removed.
+func readRemovedAt(ctx context.Context, tx *sql.Tx, handle string) (time.Time, error) {
+	var at int64
+	switch err := tx.QueryRowContext(ctx, removalAtStatement, handle).Scan(&at); {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, fmt.Errorf("executordomain: read seat %s's removal: %w", handle, err)
+	}
+	return store.DecodeTime(at), nil
 }
 
 // readHarnessBasis is a set's basis for turn's write in tx.
@@ -745,6 +847,7 @@ type harnessPlanner struct {
 	snap    harnessSnap
 	turn    *executorkeep.TurnProvenance
 	op      OpKind
+	late    bool // the capture waited ([HarnessTurn.Late])
 
 	// contents is each stored file's content read so far, by path.
 	contents map[string]string
@@ -1188,7 +1291,7 @@ func (p *harnessPlanner) merge(f executorkeep.FileChange, stored, captured *stri
 
 	format, base, held := f.Format, f.Base, false
 	m, err := executorkeep.MergeStanding(p.format(format), stored, base, captured,
-		p.stands(f.Path, p.format(format), &held))
+		p.stands(f.Path, p.format(format), &held), p.late)
 	if held && !p.noRoom[f.Path] {
 		p.leave(f.Path, executorkeep.LeftRemovalHeld)
 	}

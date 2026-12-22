@@ -298,6 +298,7 @@ var sentinels = []sentinel{
 	{"executordomain.ErrNotFound", executordomain.ErrNotFound},
 	{"executordomain.ErrNotOwnFollowUp", executordomain.ErrNotOwnFollowUp},
 	{"executordomain.ErrOverBudget", executordomain.ErrOverBudget},
+	{"executordomain.ErrSeatRemoved", executordomain.ErrSeatRemoved},
 	{"executordomain.ErrStaleCapture", executordomain.ErrStaleCapture},
 	{"executordomain.ErrTurnEnded", executordomain.ErrTurnEnded},
 	{"executordomain.ErrUnreadable", executordomain.ErrUnreadable},

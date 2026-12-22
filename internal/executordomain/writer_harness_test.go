@@ -122,6 +122,36 @@ func harnessSet(t *testing.T, n *writeNode) executordomain.HarnessSet {
 	return read.Set
 }
 
+// leftOuts is what each take of ana's Claude Code set left out, the newest
+// first, as a person's view of her memory reads it on n.
+func leftOuts(t *testing.T, n *writeNode) []executordomain.HarnessLeftOut {
+	t.Helper()
+	page, err := n.reader().HarnessSets(t.Context(), "ana", "", statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil {
+		t.Fatalf("list ana's harness sets: %v", err)
+	}
+	for _, set := range page.Sets {
+		if set.Harness == "claude-code" {
+			if set.LeftOuts == nil {
+				t.Fatal("the listing answers a set's left-outs as not known")
+			}
+			return set.LeftOuts
+		}
+	}
+	return nil
+}
+
+// oneLeftOut is the one take n's set names left out, failing t for any other
+// count.
+func oneLeftOut(t *testing.T, n *writeNode) executordomain.HarnessLeftOut {
+	t.Helper()
+	takes := leftOuts(t, n)
+	if len(takes) != 1 {
+		t.Fatalf("the set names what %d takes left out, %+v; want one's", len(takes), takes)
+	}
+	return takes[0]
+}
+
 // fileIn is the file at path in set, and whether it holds one.
 func fileIn(set executordomain.HarnessSet, path string) (executordomain.HarnessFile, bool) {
 	i := slices.IndexFunc(set.Files, func(f executordomain.HarnessFile) bool { return f.Path == path })
@@ -306,8 +336,8 @@ func TestPastABoundWhatAnApplyLeftOutIsNamed(t *testing.T) {
 		t.Errorf("the apply answered left out %+v; want %+v", res.LeftOut, want)
 	}
 	set := harnessSet(t, n)
-	if set.LeftOut == nil || set.LeftOut.Turn != turn || !sameLeftOut(set.LeftOut.Files) {
-		t.Errorf("the set's left-out row is %+v; want %+v of turn %s", set.LeftOut, want, turn)
+	if left := oneLeftOut(t, n); left.Turn != turn || !sameLeftOut(left.Files) {
+		t.Errorf("the set's left-out row is %+v; want %+v of turn %s", left, want, turn)
 	}
 	var kept []string
 	for _, f := range set.Files {
@@ -358,7 +388,9 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
-	applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), memory("memory/a.md", nil, some("A"))))
+	leaves := turnOf(newTurnID(), memory("memory/a.md", nil, some("A")))
+	leaves.LeftOut.Add("memory/z.bin", executorkeep.LeftNotText)
+	applyTurn(t, harnessWriter(t, n, objects), leaves)
 	handles, err := n.reader().Handles(t.Context(), statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil || !slices.Equal(handles, []string{"ana"}) {
 		t.Fatalf("the seats holding rows are %q (%v); want the seat holding only harness files", handles, err)
@@ -368,6 +400,9 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	}
 	if set := harnessSet(t, n); len(set.Files) != 0 {
 		t.Errorf("the removed seat still keeps %d harness files", len(set.Files))
+	}
+	if takes := leftOuts(t, n); len(takes) != 0 {
+		t.Errorf("the removed seat still names %+v left out", takes)
 	}
 }
 
@@ -399,18 +434,20 @@ func TestACapturesSealedFileIsKeptInItsObject(t *testing.T) {
 		t.Fatalf("the sealed file's row is %+v; want it naming the capture's object %s", row, sealed.Object.Key)
 	}
 	want := []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
-	if !slices.Equal(res.LeftOut.Files, want) || set.LeftOut == nil || !slices.Equal(set.LeftOut.Files, want) {
-		t.Errorf("the apply named left out %+v and the set %+v; want %+v", res.LeftOut, set.LeftOut, want)
+	if left := oneLeftOut(t, n); !slices.Equal(res.LeftOut.Files, want) || !slices.Equal(left.Files, want) {
+		t.Errorf("the apply named left out %+v and the set %+v; want %+v", res.LeftOut, left, want)
 	}
 }
 
 // AN APPLY THAT CHANGES NO FILE STILL RECORDS WHAT IT LEFT OUT: a take a
 // still-running harness or a rewritten launch record keeps from merging names
-// its files on the log beside the set, keeping every file as it stood, and
-// the next apply that leaves nothing out clears the naming.
+// its files on the log beside the set, keeping every file as it stood. THE
+// SEAT'S NEXT APPLY LEAVES THAT ROW, whether it leaves nothing out itself or
+// names files of its own: no other word of the take is left once its run is
+// gone.
 //
-// Mutation: publish nothing for an apply with no file, and the set never
-// names them; leave the naming on an empty apply, and it outlives its take.
+// Mutations, each red: publish nothing for an apply with no file; drop another
+// turn's row in an apply that left nothing out, or in one that did.
 func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -425,12 +462,19 @@ func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "kept" {
 		t.Errorf("the file reads %+v after an apply of no file; want it as kept", f)
 	}
-	if set.LeftOut == nil || set.LeftOut.Turn != ht.Provenance.Turn || !slices.Equal(set.LeftOut.Files, want) {
-		t.Fatalf("the set's left-out row is %+v; want %+v of turn %s", set.LeftOut, want, ht.Provenance.Turn)
+	if left := oneLeftOut(t, n); left.Turn != ht.Provenance.Turn || !slices.Equal(left.Files, want) {
+		t.Fatalf("the set's left-out row is %+v; want %+v of turn %s", left, want, ht.Provenance.Turn)
 	}
 	applyTurn(t, w, turnOf(newTurnID()))
-	if set := harnessSet(t, n); set.LeftOut != nil {
-		t.Errorf("an apply that left nothing out kept %+v named", set.LeftOut)
+	if left := oneLeftOut(t, n); left.Turn != ht.Provenance.Turn || !slices.Equal(left.Files, want) {
+		t.Errorf("after a clean apply the set names %+v; want the earlier take's", left)
+	}
+	next := turnOf(newTurnID())
+	next.LeftOut.Add("memory/b.bin", executorkeep.LeftNotText)
+	applyTurn(t, w, next)
+	if takes := leftOuts(t, n); len(takes) != 2 || !slices.Equal(takes[0].Files, next.LeftOut.Files) ||
+		takes[1].Turn != ht.Provenance.Turn || !slices.Equal(takes[1].Files, want) {
+		t.Errorf("after a take leaving another file out the set names %+v; want its own, then the earlier", takes)
 	}
 }
 
