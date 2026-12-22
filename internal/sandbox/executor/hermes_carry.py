@@ -44,7 +44,9 @@
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
-# own plugin or servers off. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
+# own plugin or servers off. servers, guard and plugoff answer `crewlet-carry short <sentences>` where a check could
+# not be made, or a name the run's plugin reads is gone: what was not checked or is lost, and why, the run starting
+# all the same. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
 # script reads of Hermes's own code for checkout handing, CONTRACT_INTERNALS what the rest reads.
 #
 # A dump is JSON lines: the store's schema ({"ddl", "kind"}, never the full-text index's own tables, which
@@ -84,6 +86,28 @@ INDEX_SUFFIXES = ("_config", "_data", "_docsize", "_idx", "_content")
 
 def enc(v):
     return {"$b64": base64.b64encode(v).decode()} if isinstance(v, bytes) else v
+
+
+# A COLUMN THE SESSION'S SCRUB WOULD READ AS A CREDENTIAL'S NAME, by the name a dump gives it. The scrub takes out
+# whatever stands under a JSON member named exactly `key` (scrub.go's wholeCredentialKeys), and state_meta's `key` is
+# what its rows are called, the frozen launch's among them: redacted, none is found again. A secret inside one is
+# still taken out by its value and its shape. A test holds this to every column a dump writes.
+DUMPED_AS = {"state_meta": {"key": "name"}}
+
+
+def packed(table, row):
+    """row of table as a dump's line holds it."""
+    names = DUMPED_AS.get(table, {})
+    return {"t": table, "r": {names.get(k, k): enc(v) for k, v in row.items()}}
+
+
+def unpacked(line):
+    """A dump's line read, its row under the store's own column names ([packed]), its values as the dump has them."""
+    o = json.loads(line)
+    if o.get("t") in DUMPED_AS:
+        columns = {name: k for k, name in DUMPED_AS[o["t"]].items()}
+        o["r"] = {columns.get(k, k): v for k, v in o["r"].items()}
+    return o
 
 
 def dec(v):
@@ -166,15 +190,15 @@ def dump(db_path, title, policy_path, out_path):
         for r in rows('select * from "%s"' % table):
             if table == "state_meta" and not carried_key(r["key"], own, others):
                 continue
-            put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+            put(packed(table, r))
     for sid in ids:
         for r in rows("select * from sessions where id = ?", (sid,)):
-            put({"t": "sessions", "r": {k: enc(v) for k, v in r.items()}})
+            put(packed("sessions", r))
         for table, column in SESSION_ROWS:
             for r in rows('select * from "%s" where "%s" = ? order by rowid' % (table, column), (sid,)):
-                put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+                put(packed(table, r))
         for r in rows("select p.* from system_prompts p join sessions s on p.hash = s.system_prompt_hash where s.id = ?", (sid,)):
-            put({"t": "system_prompts", "r": {k: enc(v) for k, v in r.items()}})
+            put(packed("system_prompts", r))
     if os.path.isfile(policy_path):
         with open(policy_path, encoding="utf-8") as f:
             put({"crewlet_policy": f.read()})
@@ -184,7 +208,7 @@ def dump(db_path, title, policy_path, out_path):
 
 def restore(member, db_path, policy_path, title):
     with open(member, encoding="utf-8") as f:
-        lines = [json.loads(line) for line in f if line.strip()]
+        lines = [unpacked(line) for line in f if line.strip()]
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
@@ -198,8 +222,9 @@ def restore(member, db_path, policy_path, title):
             if line["t"] == "sessions" and line["r"].get("title") == title and stored is None:
                 stored = line["r"].get("id")
             cols = list(line["r"])
-            db.execute('insert or replace into "%s" (%s) values (%s)' % (
-                line["t"], ",".join('"%s"' % c for c in cols), ",".join("?" * len(cols))),
+            # Two rows of one name are no store's: the restore fails, and the run starts anew.
+            db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                "ignore" if line["t"] == "system_prompts" else "abort", line["t"], ",".join('"%s"' % c for c in cols), ",".join("?" * len(cols))),
                 [dec(line["r"][c]) for c in cols])
         elif "crewlet_policy" in line:
             policy = line["crewlet_policy"]
@@ -221,7 +246,7 @@ def reseat(member, db_path, policy_path, title, held_path):
     otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]), nothing
     of the old file kept. Answers as restore does, the store untouched where there is no such session."""
     with open(member, encoding="utf-8") as f:
-        lines = [json.loads(line) for line in f if line.strip()]
+        lines = [unpacked(line) for line in f if line.strip()]
     stored = next((line["r"].get("id") for line in lines
                    if line.get("t") == "sessions" and line["r"].get("title") == title), None)
     if not stored:
@@ -987,7 +1012,7 @@ def trim(src, dst):
             r = o.get("r") or {}
             if o.get("t") == "messages" and r["active"] == 0 and r["id"] < newest.get(r["session_id"], 0):
                 continue
-            out.write(slimmed(line, o) if o.get("t") == "state_meta" and r["key"] in settled else line)
+            out.write(slimmed(line, o) if o.get("t") == "state_meta" and r[DUMPED_AS["state_meta"]["key"]] in settled else line)
     return "ok"
 
 
@@ -1323,7 +1348,8 @@ BUDGET_PLACES = ("tools.results", "tools.budget_config")
 def mcp_config():
     """The first of MCP_PLACES that has every one of MCP_NAMES: judged by the names, since 0.23.6 has a
     tools.mcp.transport without them. Only a module that is not there is passed over; one that fails as it loads is
-    that failure, never a move."""
+    that failure, never a move. Where none does, what no place has is named."""
+    had = set()
     for place in MCP_PLACES:
         try:
             module = importlib.import_module(place)
@@ -1331,9 +1357,13 @@ def mcp_config():
             if e.name and (place + ".").startswith(e.name + "."):
                 continue
             raise
-        if all(hasattr(module, name) for name in MCP_NAMES):
+        here = {name for name in MCP_NAMES if hasattr(module, name)}
+        if len(here) == len(MCP_NAMES):
             return module
-    raise ImportError("Hermes Agent keeps %s in none of %s" % (", ".join(MCP_NAMES), ", ".join(MCP_PLACES)))
+        had |= here
+    gone = [name for name in MCP_NAMES if name not in had]
+    raise ImportError("Hermes Agent keeps %s in none of %s" % (", ".join(gone), ", ".join(MCP_PLACES)) if gone else
+                      "Hermes Agent keeps %s in no one of %s together" % (", ".join(MCP_NAMES), ", ".join(MCP_PLACES)))
 
 
 def servers(staged_path, guarded):
@@ -1418,23 +1448,50 @@ def box_layers():
     run_scope = os.environ.get("HERMES_MANAGED_DIR", "")
     layers = [(str(get_config_path()), read_raw_config())]
     os.environ.pop("HERMES_MANAGED_DIR", None)
-    box_dir = managed_scope.get_managed_dir()
-    if box_dir is not None:
-        layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
-    os.environ["HERMES_MANAGED_DIR"] = run_scope
+    try:
+        box_dir = managed_scope.get_managed_dir()
+        if box_dir is not None:
+            layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
+    finally:  # whoever asks Hermes next asks it under the run's own scope
+        os.environ["HERMES_MANAGED_DIR"] = run_scope
     return layers, box_dir
+
+
+def home_config():
+    """The home's config.yaml and its content, read without Hermes's own readers: empty where there is none."""
+    import hermes_yaml
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    if not os.path.lexists(path):
+        return path, {}
+    with open(path, encoding="utf-8") as f:
+        doc = hermes_yaml.safe_load(f.read())
+    return path, doc if isinstance(doc, dict) else {}
 
 
 def plugoff(plugin):
     """Whether a file of the box's own disables plugin before the run first enables it, which Hermes's
     `plugins enable` would undo (measured on 0.23.3): each such file and key, or ok. A `plugins.enabled` list
-    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled."""
+    without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled.
+
+    WHERE HERMES'S READERS FAIL the home's config.yaml is read here: the enabling edits no other file, and a disable
+    in the machine's outlives it, the guard's to refuse. One that cannot be read here either is that failure.
+
+    A CONFIG.YAML THAT DOES NOT READ is refused here, as the guard would: the enabling, which saves the file, comes
+    before the guard, and must find one it can save whole."""
+    with contextlib.suppress(Exception):  # no YAML reader to ask: the lists below say what was not checked
+        why = unreadable(os.path.join(os.environ["HERMES_HOME"], "config.yaml"))
+        if why:
+            return "refused " + why
     held = []
-    for file, doc in box_layers()[0]:
+    try:
+        layers = box_layers()[0]
+    except Exception:
+        layers = [home_config()]
+    for file, doc in layers:
         disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
         if isinstance(disabled, list) and plugin in disabled:
             held.append("%s: its plugins.disabled names %s" % (file, plugin))
-    return "ok" if not held else "refused " + " and ".join(held)
+    return "ok" if not held else "refused %s, which the run never switches back on (remove it)" % " and ".join(held)
 
 
 # WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the
@@ -1444,7 +1501,8 @@ def plugoff(plugin):
 # same tool result, Hermes keeps the first answer, so that clone's instructions are not handed during the run; the
 # plugin never orders itself ahead of another. ONLY A NAME NOTHING STANDS IN FOR IS LISTED: what only sizes a hand is
 # in PLUGIN_INTERNALS. A Hermes release bump re-checks the three lists against its source; a test holds them to every
-# name of Hermes's the two scripts read.
+# name the two scripts import from Hermes, every hook they register and every call they make to its gateway. A method
+# of what Hermes answers with is listed by hand, and what such an answer holds is not.
 CHECKOUT_INTERNALS = (
     ("hermes_cli.env_loader", "load_hermes_dotenv", ("hermes_home", "load_external_secrets")),
     ("agent.prompt_builder", "build_context_files_prompt", ("cwd", "skip_soul", "context_length")),
@@ -1489,7 +1547,8 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
     ("hermes_cli.gateway_chat", "_ENV_LAUNCH_FLAGS"), ("hermes_constants", "get_default_hermes_root"),
     ("utils", "is_truthy_value"), ("agent.skill_utils", "parse_config_string_list"),
-    ("hermes_cli.plugins", "get_plugin_manager"), ("hermes_cli.plugins_manifest", "manifest_key"),
+    ("hermes_cli.plugins", "get_plugin_manager"), ("hermes_cli.plugins", "PluginManager.get_portable_mcp_server_plugins"),
+    ("hermes_cli.plugins_manifest", "manifest_key"),
     ("hermes_cli.plugins_discovery", "collect_directory_manifests"), ("hermes_cli.plugins_discovery", "gate_manifest"),
     ("hermes_cli.plugins_discovery", "_get_disabled_plugins"), ("hermes_cli.plugins_discovery", "_get_enabled_plugins"),
     ("hermes_cli.skills_config", "get_disabled_skills"), ("hermes_cli.tools_config", "_get_platform_tools"),
@@ -1501,23 +1560,39 @@ CONTRACT_INTERNALS = (
 )
 
 # WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for
-# less room to hand a checkout cloned during the run in (the floor, the plugin's _room), said nowhere; the others are
-# said at the launch (lost_to_plugin). A name of None is a module that names its logger after itself.
+# what costs a run nothing it would miss (less room to hand a checkout cloned during the run in, the plugin's _room; a
+# turn's end, after which Hermes rejects a note), said nowhere; the others are said at the launch (lost_to_plugin). A
+# name of None is a module that names its logger after itself, a dotted one a class's own, and a quoted one a string:
+# a hook's name, or a call's to the gateway, whose package is searched whole, since a call may move within it.
 PLUGIN_INTERNALS = (
-    ("", ((BUDGET_PLACES, "budget_for_context_window"), ("agent.runtime_cwd", "scope_terminal_cwd"),
-          ("agent.subdirectory_hints", "SubdirectoryHintTracker"))),
+    ("", ((BUDGET_PLACES, "budget_for_context_window"), (BUDGET_PLACES, "BudgetConfig.resolve_threshold"),
+          (BUDGET_PLACES, "BudgetConfig.default_result_size"), (BUDGET_PLACES, "BudgetConfig.turn_budget"),
+          ("agent.runtime_cwd", "scope_terminal_cwd"), ("agent.subdirectory_hints", "SubdirectoryHintTracker"),
+          ("agent.subdirectory_hints", "SubdirectoryHintTracker.check_tool_call"),
+          ("hermes_cli.plugins", "'post_llm_call'"))),
+    ("the run's plugin records nothing and hands nothing over",
+     (("hermes_cli.plugins_context", "PluginContext.register_hook"),)),
     ("a message sent during the run waits for its review",
      (("hermes_constants", "get_hermes_home"), ("hermes_cli.gateway_client", "connect_gateway"),
-      ("hermes_cli.gateway_runtime", "attachable"), ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"),
-      ("hermes_cli.gateway_runtime", "gateway_profile_home"))),
+      ("hermes_cli.gateway_client", "GatewayClient.rpc"), ("hermes_cli.gateway_runtime", "attachable"),
+      ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"), ("hermes_cli.gateway_runtime", "gateway_profile_home"),
+      ("gateway", "'session.resume'"), ("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
     ("a model request Hermes loses and sends again is not counted",
      (("agent.stream_diag", None), ("agent.conversation_loop", None))),
+    ("what each model request spent is not recorded", (("hermes_cli.plugins", "'post_api_request'"),)),
+    ("what a side request (a summary, a title) spent is not recorded", (("hermes_cli.plugins", "'post_auxiliary_call'"),)),
+    ("whether a model request was unanswered as the run ended is not known",
+     (("hermes_cli.plugins", "'pre_api_request'"), ("hermes_cli.plugins", "'api_request_error'"))),
+    ("the skills the run loads and how its long commands ended are not recorded",
+     (("hermes_cli.plugins", "'post_tool_call'"),)),
+    ("a repository cloned during the run is not handed its instructions and skills",
+     (("hermes_cli.plugins", "'transform_tool_result'"),)),
 )
 
 
-def top_names(source):
-    """Every name a module of source binds as it loads, without running it."""
-    names, todo = set(), list(ast.parse(source).body)
+def bound(body):
+    """Every name the statements of body bind, without running them: a module's, or a class's own."""
+    names, todo = set(), list(body)
     while todo:
         node = todo.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1533,6 +1608,33 @@ def top_names(source):
     return names
 
 
+def sources(spec):
+    """The source of spec's module, or of every module of its package."""
+    if spec.submodule_search_locations is None:
+        yield spec.loader.get_source(spec.name)
+        return
+    for place in spec.submodule_search_locations:
+        for path in sorted(Path(place).rglob("*.py")):
+            yield path.read_text(encoding="utf-8", errors="replace")
+
+
+def has(spec, name):
+    """Whether spec's module has name, as PLUGIN_INTERNALS writes one. What its source leaves to another module is taken
+    to be there (a star import, a class it imports), and a method its class may inherit is looked for in the whole
+    package: only a name surely gone is said."""
+    if name.startswith("'"):
+        return any(name in source or '"%s"' % name.strip("'") in source for source in sources(spec))
+    body = ast.parse(spec.loader.get_source(spec.name)).body
+    name, _, member = name.partition(".")
+    names = bound(body)
+    if name not in names:
+        return bool(names & {"*", "__getattr__"})
+    own = next((n for n in body if isinstance(n, ast.ClassDef) and n.name == name), None)
+    if not member or own is None or member in bound(own.body):
+        return True
+    return bool(own.bases) and any("def %s(" % member in source for source in sources(importlib.util.find_spec(spec.parent)))
+
+
 def lost_to_plugin():
     """What the run loses to a name its plugin reads that this Hermes no longer has, a sentence for each group. Read off
     the modules' source: the agent's loop is not imported to ask whether it is there."""
@@ -1546,10 +1648,8 @@ def lost_to_plugin():
                 spec = None
             if spec is None:
                 gone.append(module)
-            elif name is not None:
-                have = top_names(spec.loader.get_source(module))
-                if not have & {name, "*", "__getattr__"}:
-                    gone.append("%s.%s" % (module, name))
+            elif name is not None and not has(spec, name):
+                gone.append("%s in %s" % (name, module) if name.startswith("'") else "%s.%s" % (module, name))
         if gone:
             out.append("%s, since this Hermes Agent has no %s" % (loses, " and no ".join(dict.fromkeys(gone))))
     return out

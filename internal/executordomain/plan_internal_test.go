@@ -180,7 +180,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a turn's whole row":         seek(sessionKey, sessionStatement, seat, turn),
 		"a capture read back":        seek(sessionKey, captureReadBackStatement, seat, turn),
 		"a late begin written":       seek(sessionKey, updateBeginStatement, updateBeginArgs()...),
-		"the conversations searched": inOrder(endedIdx, searchedStatement, seat, "hermes", key),
+		"the conversations searched": inOrder(endedIdx, searchedStatement, seat, "hermes", key, 1),
 		"an older attempt listed":    seek(conversationIdx, attemptsStatement, seat, key, "w", turn),
 		"an older attempt deduped":   seek(sessionKey, dedupeStatement, seat, turn),
 

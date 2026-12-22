@@ -536,7 +536,8 @@ func hermesLoaderStandIn(system string) map[string]string {
     provider, named, model = params["model"].partition(":")
     return dict(params, model=model, provider=provider) if named else params
 `,
-		"hermes_cli/__init__.py": "",
+		"gateway/session_controls.py": "HANDLERS = {'session.resume': 'resume', 'session.steer': 'steer'}\n",
+		"hermes_cli/__init__.py":      "",
 		"hermes_cli/managed_scope.py": `import json, os
 from pathlib import Path
 def get_managed_dir():
@@ -549,6 +550,8 @@ def invalidate_managed_cache():
     pass
 `,
 		"hermes_cli/plugins.py": `import json, os
+VALID_HOOKS = {"pre_llm_call", "post_llm_call", "pre_api_request", "post_api_request", "api_request_error",
+               "post_auxiliary_call", "post_tool_call", "transform_tool_result"}
 def declared():
     path = os.path.join(os.environ.get("HERMES_HOME", "/nonexistent"), "plugins.json")
     return json.load(open(path)) if os.path.isfile(path) else {}
@@ -649,6 +652,15 @@ def safe_load(text):
 	"agent/conversation_loop.py": "raise RuntimeError('the agent loop is read, never run')\n",
 	"hermes_cli/gateway_client.py": `async def connect_gateway(endpoint=None, subject=None):
     raise OSError("no gateway")
+class GatewayClient:
+    async def rpc(self, method, *, _timeout=None, **params):
+        raise OSError("no gateway")
+`,
+	"hermes_cli/plugins_context.py": `class Mixin:
+    pass
+class PluginContext(Mixin):
+    def register_hook(self, hook_name, callback, *, hold_stream=False):
+        pass
 `,
 	"hermes_cli/gateway_runtime.py": `def attachable(result):
     return False
@@ -1375,7 +1387,7 @@ func TestAContinuedHermesSessionIsHandedTheRunsOwnInstructions(t *testing.T) {
 		var rec struct {
 			T string `json:"t"`
 			R struct {
-				Key   string `json:"key"`
+				Key   string `json:"name"`
 				Value string `json:"value"`
 			} `json:"r"`
 		}
@@ -1880,7 +1892,7 @@ func hermesPolicyValue(t *testing.T, record []byte) string {
 		var rec struct {
 			T string `json:"t"`
 			R struct {
-				Key   string `json:"key"`
+				Key   string `json:"name"`
 				Value string `json:"value"`
 			} `json:"r"`
 		}

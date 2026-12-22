@@ -1365,7 +1365,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
 	// SESSIONS, whichever session the run continues or starts (searched.go),
 	// listed after the decision is told, which never waits on the log's read.
-	searched := c.searchedSessions(ctx, req, runner, continued.session)
+	searched := c.searchedSessions(ctx, req, runner, memory, continued.session)
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
 	// is what the job is handed, and what its session's capture scrubs out
@@ -1469,7 +1469,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
-		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: sessionsRead(req, sessionsSearched),
 		HomeLeft:    handle.HomeLeft,
 		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —

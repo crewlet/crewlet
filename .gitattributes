@@ -1,5 +1,5 @@
-# static/artifacts is BUILD OUTPUT, and git must never try to merge it: the page
-# runtime and the artifact kit, under directories named by their versions
+# static/artifacts is BUILD OUTPUT, and git must never try to merge it: every
+# artifact kit and older page runtime, under directories named by their versions
 # (dashboard/vite.runtime.config.ts). A text merge writes conflict markers into
 # minified JavaScript, and staging that instead of rebuilding ships a file that
 # does not parse.

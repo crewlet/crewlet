@@ -1,9 +1,7 @@
 // A third build: what the artifact origin serves beside a page.
 //
 // Two trees under ../static/artifacts, the directory package `static` embeds
-// for the api.artifacts listener (internal/artifactserve). Committed, unlike
-// the dashboard's build: a build writes only the newest contract and kit, and a
-// published page is served the ones it was made with.
+// for the api.artifacts listener (internal/artifactserve).
 //
 //   runtime/<contract>/runtime.js    `window.crewlet`, built from
 //                                    src/runtime/runtime.ts, one classic
@@ -20,23 +18,24 @@
 // page could tell apart is a new contract directory; a kit change is a new
 // kit version, which the release of @crewlethq/artifact-kit already is.
 //
-// THE OUTPUT IS NOT EMPTIED WHOLE: a contract any published version pins is
-// served for as long as one does, so an older contract directory a later
-// build no longer writes stays committed. The same holds for the kit: a page
-// links it by an exact version and a published version never changes, so
-// every kit version the engine has shipped stays committed and served after
-// the dashboard moves to a newer one (`static/kit_test.go` keeps the ledger
-// of them). What this build writes it owns
-// outright: its own contract directory and its own kit version directory are
-// emptied first, so a file renamed between builds leaves nothing behind.
+// THE OUTPUT IS NOT EMPTIED WHOLE: a published page is served the contract and
+// the kit it was made with, and a build writes only the newest of each, so what
+// an earlier build wrote stays. What this build writes it owns outright: its own
+// contract directory and its own kit version directory are emptied first, so a
+// file renamed between builds leaves nothing behind.
 //
-// CI rebuilds and diffs the tree (`make dashboard-check`): of the source's three
-// builds it is the one commits carry.
+// WHICH OF IT IS COMMITTED: every kit version and every older contract, which no
+// build remakes, each held by a ledger (static/kit_test.go,
+// static/runtime_test.go). Not the contract this source builds: any change to
+// what it bundles, Vite included, rewrites it, so the build names its directory
+// in runtime/.gitignore (ignored.ts). CI rebuilds and diffs the rest
+// (`make dashboard-check`).
 import { defineConfig, type Plugin } from "vite";
 import { cpSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUNTIME_CONTRACT } from "./src/contract/artifactsworkspace.ts";
+import { ignoredDirectory } from "./ignored.ts";
 import { withPackageNotices } from "./notices.ts";
 
 const OUT = fileURLToPath(new URL("../static/artifacts", import.meta.url));
@@ -84,7 +83,11 @@ function artifactTrees(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [artifactTrees(), withPackageNotices(`${RUNTIME_DIR}/THIRD_PARTY_NOTICES.txt`)],
+  plugins: [
+    artifactTrees(),
+    ignoredDirectory("runtime", RUNTIME_CONTRACT),
+    withPackageNotices(`${RUNTIME_DIR}/THIRD_PARTY_NOTICES.txt`),
+  ],
   build: {
     outDir: OUT,
     emptyOutDir: false,

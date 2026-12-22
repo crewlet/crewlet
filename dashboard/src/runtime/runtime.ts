@@ -3,8 +3,8 @@
  * artifact page and speaks to the page's host over the bridge.
  *
  * A BUILD TARGET OF ITS OWN (`vite.runtime.config.ts`), emitted to
- * `static/artifacts/runtime/<contract>/runtime.js`, committed and embedded
- * like the dashboard, and served from the artifact origin at
+ * `static/artifacts/runtime/<contract>/runtime.js`, embedded like the
+ * dashboard and committed no more than it is, and served from the artifact origin at
  * `/_crewlet/runtime/<contract>/runtime.js`. The origin places it as the
  * first script of every page whose version pins the contract, under the
  * response's nonce, so `window.crewlet` exists before any of the page's own

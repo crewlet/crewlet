@@ -31,6 +31,10 @@
 //     directory's realpath, the one field a resume checks (measured on
 //     0.28.4), and removes every other key's copy of it.
 //
+//   node qwen-helper.mjs place <config> <record> <from> <id>:<ms>...
+//     Files the seat's earlier sessions where this working directory's dream
+//     searches them, each at the time it was kept (qwendream.go).
+//
 //   node qwen-helper.mjs guard [--server <name>]... [--hook <name>] [--checkouts <name> --skipped <file>]
 //     Exits 3, naming the file, the key and the entry, where a settings file
 //     the run's system tier cannot overrule takes one of Crewlet's own servers
@@ -78,6 +82,7 @@
 // The gate keeps the note out of both; a cron turn starts unasked, so one that
 // crosses the note is named (Host.crossings).
 import { spawn } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -1805,6 +1810,53 @@ function restore() {
   }
 }
 
+// place files the seat's earlier sessions where this directory's dream searches
+// them (qwendream.go's qwenSearched): `place <config> <record> <from> <id>:<ms>...`,
+// each session's archive unpacked in <from>/<id>, its chat filed under this
+// directory's key with ms as its file time, which the dream picks by. UNDER A
+// NAME OF ITS OWN, a uuid as the dream wants one: the store may be a link other
+// boxes write through, and a copy under the session's id could be taken for the
+// session itself there, or removed as a stale copy of it. Each is named in
+// <record>, with its digest, before it is there, so what a killed run left is
+// known. A session the key holds itself is not filed beside it. Prints
+// `<id>:<why> ` for each not filed.
+function place() {
+  const [record, from, ...sessions] = process.argv.slice(4)
+  const { qwenHome } = JSON.parse(fs.readFileSync(configPath, "utf8"))
+  for (const word of sessions) {
+    const at = word.lastIndexOf(":")
+    const id = word.slice(0, at)
+    const dated = Number(word.slice(at + 1)) / 1000
+    let why = "not_taken"
+    try {
+      if (fs.lstatSync(chatPath(qwenHome, id), { throwIfNoEntry: false })) why = "in_store"
+      else {
+        const projects = path.join(from, id, "projects")
+        const chat = fs.readdirSync(projects).map((key) => path.join(projects, key, "chats", id + ".jsonl"))
+          .find((file) => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+        if (!chat) throw new Error("its archive holds no chat file of it")
+        const body = fs.readFileSync(chat)
+        const target = chatPath(qwenHome, crypto.randomUUID())
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.appendFileSync(record, crypto.createHash("sha256").update(body).digest("hex") + " .qwen/" +
+          path.relative(qwenHome, target) + "\n")
+        // By way of a name the dream does not count, whole and dated.
+        const placing = target + ".placing"
+        fs.writeFileSync(placing, body, { mode: 0o600 })
+        fs.utimesSync(placing, dated, dated)
+        fs.renameSync(placing, target)
+        fs.rmSync(path.join(from, id), { recursive: true, force: true })
+        why = ""
+      }
+    } catch (err) {
+      process.stderr.write(`crewlet: the seat's earlier session ${id} was not handed to Qwen Code's dream: ` +
+        String(err?.message ?? err) + "\n")
+    }
+    if (why) process.stdout.write(`${id}:${why} `)
+  }
+  return 0
+}
+
 // preserved counts, by text, what a chat_compression record keeps plain: each
 // text part of a user entry of its history past the prefix, the framing cut.
 // The prefix is the larger of summaryPrefixLength and contextPrefixLength,
@@ -2342,6 +2394,8 @@ if (mode === "skill") {
   process.exit(await run())
 } else if (mode === "restore") {
   process.exitCode = restore()
+} else if (mode === "place") {
+  process.exitCode = place()
 } else if (mode === "guard") {
   process.exitCode = guard(process.argv.slice(3))
 } else if (mode === "checkouts") {

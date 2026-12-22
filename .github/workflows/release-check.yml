@@ -35,6 +35,7 @@ on:
       - "scripts/release-commit.sh"
       - "scripts/check-release-tag.sh"
       - "scripts/check-release-build.sh"
+      - "scripts/page-runtime.sh"
 
 permissions:
   contents: read
@@ -77,6 +78,7 @@ jobs:
           path: |
             static/dashboard
             static/protocol
+            static/artifacts/runtime
           include-hidden-files: true
           if-no-files-found: error
           # A re-run of this job uploads again under the same name.
@@ -101,10 +103,11 @@ jobs:
           path: ${{ runner.temp }}/build
       - name: Lay the downloaded build over a clean checkout
         run: |
-          git clean -fdxq -- static/dashboard static/protocol
-          for tree in dashboard protocol; do
-            mkdir -p "static/$tree"
-            cp -R "$RUNNER_TEMP/build/$tree/." "static/$tree/"
+          runtime="$(scripts/page-runtime.sh)"
+          for tree in static/dashboard static/protocol "$runtime"; do
+            git clean -fdxq -- "$tree"
+            mkdir -p "$tree"
+            cp -R "$RUNNER_TEMP/build/${tree#static/}/." "$tree/"
           done
       - name: Cut the release commit, land it and tag it
         env:

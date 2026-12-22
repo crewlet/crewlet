@@ -1589,7 +1589,8 @@ type PendingRun struct {
 
 	// MemoryAuthors is who the turn read the words of, for its harness
 	// memory's provenance (harnessmemory.go): the authors of every
-	// fenced answer its bridge served and the senders that woke it, as an
+	// fenced answer its bridge served, the senders that woke it and the seat
+	// where a job was handed its earlier sessions ([sessionsRead]), as an
 	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
 	// company ([PendingStore.AddMemoryAuthors]), and whether a job read the web
 	// ([PendingStore.RecordMemoryTake]). Its Turn is left empty: the row is the
@@ -3794,8 +3795,9 @@ type BoxRef struct {
 	Browser *types.ExecutorBrowser
 
 	// MemoryLaunch is the job's [RunHandle.MemoryLaunch], written onto its record
-	// by the same attach ([LaunchRecord.MemoryLaunch]), and MemoryAuthors the
-	// senders that woke its turn, added to the run's [PendingRun.MemoryAuthors].
+	// by the same attach ([LaunchRecord.MemoryLaunch]), and MemoryAuthors whose
+	// words its job reads from its start ([sessionsRead]), added to the run's
+	// [PendingRun.MemoryAuthors].
 	MemoryLaunch  string
 	MemoryAuthors []provenance.Author
 

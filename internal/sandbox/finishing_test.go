@@ -502,16 +502,19 @@ func relaunchedOverPasses(t *testing.T, rig *coordRig, with func(*LaunchRequest)
 // saves the seat's memory after its answer, so the turn's next job is handed
 // the memory as it is once those passes are collected, read once a launch: one
 // read as the request was built is the memory before them, and the job's own
-// change to a file they changed would then be dropped.
+// change to a file they changed would then be dropped. Which of the seat's
+// sessions the job searches is asked of that same memory.
 //
 // Mutations, each red: read the memory as [Coordinator.Launch] begins; read it
-// twice.
+// twice; ask the search of no memory.
 func TestARelaunchStartsFromWhatItsTurnsPassesSaved(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, _, _ := keepingRig(t)
 		stored := &memoryApplies{}
 		rig.coordinator.memory = stored
+		rig.coordinator.searches = &searchedLog{}
+		rig.runner.Searches, rig.runner.Search = true, SessionSearch{None: "none is due"}
 		rig.runner.MemoryRecords = true
 		rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake {
 			return MemoryTake{Harness: "claude-code", Launch: FakeMemoryLaunch("cmd-1"),
@@ -540,6 +543,9 @@ func TestARelaunchStartsFromWhatItsTurnsPassesSaved(t *testing.T) {
 		if got := started[1].Memory; got == nil || len(got.Files) != 1 ||
 			got.Files[0].Content != "saved after the answer" {
 			t.Errorf("the relaunch was handed %+v, want what the first job's passes saved", got)
+		}
+		if got := rig.runner.SearchedOn(); len(got) != 2 || got[0] != started[0].Memory || got[1] != started[1].Memory {
+			t.Errorf("the launches asked what to search of %+v, want the memory each job was handed", got)
 		}
 	})
 }

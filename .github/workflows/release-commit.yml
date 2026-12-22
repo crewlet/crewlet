@@ -7,10 +7,10 @@ name: release-commit
 # scripts/release-commit.sh makes the two commits and says why a tag needs
 # them; release.yml holds the tag to them.
 #
-# TWO JOBS, because one of them runs somebody else's code, as in
-# dependabot-dashboard.yml: `build` runs `npm ci` and the bundler with a
-# read-only token and hands `commit` a directory of files; `commit` holds the
-# write token and runs only git and this repository's script, never npm.
+# TWO JOBS, because one of them runs somebody else's code: `build` runs `npm
+# ci` and the bundler with a read-only token and hands `commit` a directory of
+# files; `commit` holds the write token and runs only git and this repository's
+# scripts, never npm.
 #
 # MAIN'S OWN COMMIT, NEVER ONE NAMED BY AN INPUT: a dispatch runs with the
 # default branch's cache scope, so code from a commit main has not merged,
@@ -72,6 +72,7 @@ jobs:
           path: |
             static/dashboard
             static/protocol
+            static/artifacts/runtime
           include-hidden-files: true
           if-no-files-found: error
           # A re-run of this job uploads again under the same name.
@@ -91,9 +92,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Into a directory of its own, then only the two trees copied over the
-      # checkout: the artifact decides the files' bytes and nothing about where
-      # they land.
+      # Into a directory of its own, then only the build's directories copied
+      # over the checkout: the artifact decides the files' bytes and nothing
+      # about where they land.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dashboard-build
@@ -106,10 +107,11 @@ jobs:
           # Whatever is not tracked goes, so the build's files are the
           # artifact's alone; what main tracks there stays for the script's
           # clean-checkout check.
-          git clean -fdxq -- static/dashboard static/protocol
-          for tree in dashboard protocol; do
-            mkdir -p "static/$tree"
-            cp -R "$RUNNER_TEMP/build/$tree/." "static/$tree/"
+          runtime="$(scripts/page-runtime.sh)"
+          for tree in static/dashboard static/protocol "$runtime"; do
+            git clean -fdxq -- "$tree"
+            mkdir -p "$tree"
+            cp -R "$RUNNER_TEMP/build/${tree#static/}/." "$tree/"
           done
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
