@@ -35,21 +35,22 @@ const PiName = "pi"
 type Pi struct{}
 
 var (
-	_ Harness           = Pi{}
-	_ resumer           = Pi{}
-	_ carrier           = Pi{}
-	_ saver             = Pi{}
-	_ inboxDelivery     = Pi{}
-	_ recordConfirmer   = Pi{}
-	_ threadHarness     = Pi{}
-	_ mainThreadHarness = Pi{}
-	_ noteReader        = Pi{}
-	_ notesOffExplainer = Pi{}
-	_ artifactDirHolder = Pi{}
-	_ inPlaceGate       = Pi{}
-	_ sessionJudge      = Pi{}
-	_ skillHolder       = Pi{}
-	_ recordTrimmer     = Pi{}
+	_ Harness               = Pi{}
+	_ resumer               = Pi{}
+	_ carrier               = Pi{}
+	_ saver                 = Pi{}
+	_ inboxDelivery         = Pi{}
+	_ recordConfirmer       = Pi{}
+	_ threadHarness         = Pi{}
+	_ mainThreadHarness     = Pi{}
+	_ noteReader            = Pi{}
+	_ notesOffExplainer     = Pi{}
+	_ artifactDirHolder     = Pi{}
+	_ homeArtifactDirHolder = Pi{}
+	_ inPlaceGate           = Pi{}
+	_ sessionJudge          = Pi{}
+	_ skillHolder           = Pi{}
+	_ recordTrimmer         = Pi{}
 )
 
 // NewPi returns the runner.
@@ -506,6 +507,12 @@ func (Pi) Events() Decoder { return &piEvents{} }
 // result IS its stream.
 func (Pi) Parse(stdout []byte) sandbox.Result { return decodeAll(&piEvents{}, stdout) }
 
+// readsCommands marks Pi as running a brief that begins with `/` as a command:
+// it trims its stdin, then runs an extension's command of that name with no
+// model asked at all, or puts a skill's (`/skill:<name>`) or a prompt
+// template's text in the brief's place (1.11.0's code).
+func (Pi) readsCommands() {}
+
 // WriteConfig writes what a Pi run adds to pi, beside whatever the agent
 // directory and the working directory hold: the run's skills
 // ([Paths.PiSkills]) and its extension ([Paths.PiExtension]), returned as the
@@ -642,13 +649,15 @@ func piMCP(s sandbox.MCPServer) map[string]any {
 	return out
 }
 
-// artifactDirs is the directories a Pi run leaves in its box of its own,
-// removed whole: its run's own (the extension and skills), and the agent
-// directory's `bin`, which pi puts first on its shell's PATH (a planted `rg`
-// ran for the model's `rg`, measured on 1.6.0). Pi runs without `bin` and,
-// offline, never fills it again. The rest of the agent directory is the
-// home's own config, which loads as a person's session does.
-func (Pi) artifactDirs(p Paths) []string { return []string{p.PiRun(), p.PiAgentDir() + "/bin"} }
+// artifactDirs is the directory a Pi run leaves in its box of its own, removed
+// whole: the extension and skills.
+func (Pi) artifactDirs(p Paths) []string { return []string{p.PiRun()} }
+
+// homeArtifactDirs is the agent directory's `bin`, which pi puts first on its
+// shell's PATH (a planted `rg` ran for the model's `rg`, measured on 1.6.0). Pi
+// runs without `bin` and, offline, never fills it again. The rest of the agent
+// directory is the home's own config, which loads as a person's session does.
+func (Pi) homeArtifactDirs(p Paths) []string { return []string{p.PiAgentDir() + "/bin"} }
 
 // notesOffWhy is what switches a Pi run's reading of notes off: the extension
 // failing to load, which pi says on the run's error stream ("Extension error")

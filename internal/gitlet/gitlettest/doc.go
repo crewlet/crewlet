@@ -88,7 +88,9 @@
 // and its host together (GitletNode.Git) — the repository's home first, stamped
 // so by the walk, and the next Gitlet node the same write where one ran nothing
 // or went silent (code.git_write); and Cluster.GitWriteThrough asks one
-// through a member's own router. The cases (F32–F38, ADR-0092) hold what a
+// through a member's own router. A case sends its writes through sendWrite,
+// which asks again while no node was ready to run one: on a loaded runner that
+// is a copy still syncing, no outcome. The cases (F32–F38, ADR-0092) hold what a
 // person's clone then reads of the commit — its author, its committer, its
 // dates, its tree — and what the push row says of who built it, that one
 // write asked again is one push, that a conflict and a refusal store nothing,

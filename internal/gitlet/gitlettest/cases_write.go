@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
@@ -54,10 +55,49 @@ func put(path, text string) gitlet.FileOp {
 	return gitlet.FileOp{Op: gitlet.FileOpPut, Path: path, Content: &text}
 }
 
-// write asks w of the fleet and fails the case on an error.
+// writeAsk is one ask of an engine write: [Fleet].Write, or a member's own
+// router's ([throughMember]).
+type writeAsk func(context.Context, gitlet.EngineWrite) (gitlet.EngineWriteResult, error)
+
+// sendWrite asks w, again and under the same operation id for as long as the
+// answer is that no node runs it yet ([notServedYet]): "not now" is a loaded
+// runner's node still syncing the repository, never the write's outcome.
+// Every other answer, a refusal or an error, is returned at once. It ends with
+// ctx, or once reached closes: a case holding a write at a fault's point
+// judges what the ask that reached it answers. nil is no such point.
+//
+// Every engine write a case makes goes through here, but one about which node
+// serves it.
+func sendWrite(ctx context.Context, ask writeAsk, w gitlet.EngineWrite, reached <-chan struct{}) (
+	gitlet.EngineWriteResult, error) {
+
+	for {
+		res, err := ask(ctx, w)
+		if !notServedYet(err) {
+			return res, err
+		}
+		select {
+		case <-ctx.Done():
+			return res, fmt.Errorf("%w while no node served the write: %w", ctx.Err(), err)
+		case <-reached:
+			return res, err
+		case <-time.After(20 * time.Millisecond): //fixedwait:liveness
+		}
+	}
+}
+
+// notServedYet reports whether err says that every Gitlet node asked was not
+// ready and NOTHING RAN: the router's [estate.ErrUnserved] of a git walk. A
+// walk with a silent node is not one, since that node may have run the write.
+func notServedYet(err error) bool {
+	var unserved *estate.ErrUnserved
+	return errors.As(err, &unserved) && unserved.Git && !unserved.Silent()
+}
+
+// write asks w of the fleet ([sendWrite]) and fails the case on an error.
 func (c *Case) write(w gitlet.EngineWrite) gitlet.EngineWriteResult {
 	c.T.Helper()
-	res, err := c.Fleet.Write(c.Ctx, w)
+	res, err := sendWrite(c.Ctx, c.Fleet.Write, w, nil)
 	if err != nil {
 		c.T.Fatalf("the engine write (%s %s): %v", w.Kind, w.Ref, err)
 	}
@@ -192,7 +232,7 @@ func anEngineWriteRetriedIsOnePush(t *testing.T, newFleet NewFleet) {
 	}
 	first, second := make(chan answer, 1), make(chan answer, 1)
 	go func() {
-		res, err := c.Fleet.Write(c.Ctx, w)
+		res, err := sendWrite(c.Ctx, c.Fleet.Write, w, reached)
 		first <- answer{res, err}
 	}()
 	select {
@@ -203,7 +243,7 @@ func anEngineWriteRetriedIsOnePush(t *testing.T, newFleet NewFleet) {
 	joined := make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.WriteJoined, gitletfault.Action{Once: true, Reached: joined})
 	go func() {
-		res, err := c.Fleet.Write(c.Ctx, w)
+		res, err := sendWrite(c.Ctx, c.Fleet.Write, w, joined)
 		second <- answer{res, err}
 	}()
 	// The second ask joins the first on the node building it (its own scratch
@@ -412,7 +452,7 @@ func writeCrashAt(t *testing.T, newFleet NewFleet, point gitletfault.Point) {
 	c.Fleet.Faults().Arm(point, gitletfault.Action{Once: true, Crash: true, Reached: reached})
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Fleet.Write(c.Ctx, w)
+		_, err := sendWrite(c.Ctx, c.Fleet.Write, w, reached)
 		done <- err
 	}()
 	select {
@@ -488,7 +528,7 @@ func pausedWrite(c *Case, w gitlet.EngineWrite) (gitlet.EngineWriteResult, func(
 	}
 	done := make(chan answer, 1)
 	go func() {
-		res, err := c.Fleet.Write(c.Ctx, w)
+		res, err := sendWrite(c.Ctx, c.Fleet.Write, w, reached)
 		done <- answer{res, err}
 	}()
 	select {

@@ -12,6 +12,7 @@
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { IssueDrafts } from "./IssueDraft.tsx";
 import { PhaseCard } from "./PhaseCard.tsx";
 import type { PhaseRecord } from "~/lib/phases.ts";
 import {
@@ -24,6 +25,7 @@ import {
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
+import { context, openFrame } from "~/routes/artifacts/draftTesting.ts";
 
 afterEach(() => {
   cleanup();
@@ -639,6 +641,9 @@ describe("an executor round's launches", () => {
               worked: false,
               first: "exit code 127: gh: command not found",
               last: "",
+              harness: "claude-code",
+              release: "2.1.300",
+              runIn: "container",
               cause: "setup",
               why: "gh is not in the box",
             },
@@ -660,6 +665,87 @@ describe("an executor round's launches", () => {
     cleanup();
     render(<PhaseCard record={phase(review)} defaultOpen />);
     expect(screen.queryByText(/reviewer’s opinion/)).toBeNull();
+  });
+
+  const marked = (cause: string, last: string) => ({
+    tool: "mcp__crewlet__work_update",
+    call: "",
+    made: 1,
+    failed: 1,
+    worked: false,
+    first: "",
+    last,
+    harness: "",
+    release: "",
+    runIn: "",
+    cause,
+    why: "",
+  });
+  const offers = () => screen.queryAllByRole("button", { name: "Draft an issue for Crewlet" });
+  /** A page's cards for `rounds` of review, each with the same two marks. */
+  const reviews = (rounds: readonly number[], issueDrafts = true) => {
+    const store = new Store();
+    return render(
+      <ClientContext.Provider value={{ store, socket: new LiveSocket(store) }}>
+        <IssueDrafts>
+          {rounds.map((iteration) => (
+            <PhaseCard
+              key={iteration}
+              record={phase({
+                key: `turn-1|review|${iteration}`,
+                phase: "review",
+                iteration,
+                stepMarks: [marked("setup", "exit code 127"), marked("crewlet", "no such column")],
+              })}
+              defaultOpen
+              issueDrafts={issueDrafts}
+            />
+          ))}
+        </IssueDrafts>
+      </ClientContext.Provider>,
+    );
+  };
+
+  // ONLY A MARK THAT SUSPECTS CREWLET HOLDS A DRAFT, folded under it, and only on the
+  // page that gathers them: an issue on the project's public tracker about a
+  // company's own setup helps nobody, and a feed of cards tells Ask Crewlet of none.
+  //
+  // Mutations, each red: offer the draft under every mark; offer it under none;
+  // offer it on any page.
+  test("a step marked as a likely Crewlet bug holds the draft of an issue", () => {
+    const { container } = reviews([1]);
+    const rows = [...container.querySelectorAll<HTMLElement>(".step-mark")];
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).queryByRole("button")).toBeNull();
+    expect(offers().map((o) => o.getAttribute("aria-expanded"))).toEqual(["false"]);
+    fireEvent.click(offers()[0]!);
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe(
+      "mcp__crewlet__work_update: no such column",
+    );
+    cleanup();
+    const elsewhere = reviews([1], false);
+    expect(elsewhere.container.querySelectorAll(".step-mark")).toHaveLength(2);
+    expect(offers()).toEqual([]);
+  });
+
+  // THE DRAFTS OF TWO REVIEWS ARE TWO DRAFTS, each kept under its own mark, and one
+  // somebody wrote in is open when its card is drawn again: folding the card or
+  // leaving the tab unmounted it.
+  //
+  // Mutations, each red: keep them by their place in a review alone; give two
+  // reviews' drafts one place on the page; draw a kept draft folded.
+  test("a draft somebody wrote in comes back open under its own mark", () => {
+    openFrame("live.turn");
+    reviews([1, 2]);
+    for (const offer of offers()) fireEvent.click(offer);
+    expect(context().draft?.fields).toHaveLength(4);
+    const titles = () => screen.getAllByRole<HTMLInputElement>("textbox", { name: "Title" });
+    fireEvent.change(titles()[1]!, { target: { value: "Mine." } });
+    cleanup();
+    reviews([1, 2]);
+    expect(offers().map((o) => o.getAttribute("aria-expanded"))).toEqual(["false", "true"]);
+    expect(titles().map((t) => t.value)).toEqual(["Mine."]);
+    sessionStorage.clear();
   });
 
   // THE BADGE IS THE RUN'S OWN FACT: the card names the harness wherever the

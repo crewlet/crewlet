@@ -240,7 +240,7 @@ func TestAQwenNoteACompactionKeepsIsHeldWithItsSummaryRead(t *testing.T) {
 		alone, err := qwenNotesHeld(t.Context(), strings.NewReader(record), takes, nil, 0, maxLineBytes, nil)
 		var summary summaryRead
 		held, summaryErr := qwenNotesHeld(t.Context(), strings.NewReader(record), takes, nil, 0, maxLineBytes, &summary)
-		if err != nil || summaryErr != nil || len(alone) != 1 || !slices.Equal(held, alone) ||
+		if err != nil || summaryErr != nil || len(alone) != 1 || !slices.Equal(inboxesOf(held), inboxesOf(alone)) ||
 			!reflect.DeepEqual(summary.reading(), foundSummary("the summary")) {
 			t.Errorf("a note of %d bytes is held %v (%v) alone and %v (%v) beside the summary %s; want it held both "+
 				"ways, and the summary", len(text), alone, err, held, summaryErr, summaryString(summary.reading()))

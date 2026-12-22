@@ -116,6 +116,10 @@ type runningLog struct {
 	// ends is the log's two ends as a READ is served them: the last read
 	// that answered, refreshed off the read's path (servedhealth.go).
 	ends memo[streamEnds]
+
+	// looks is what the heartbeat remembers of asking about its peers' records.
+	looks peerLooks
+
 	// verifier opens a record's frame for the applier and the change feed
 	// alike: one verifier, so neither can hand a decoder the signature.
 	// signer signs the appends no write authority makes (a reanchor's
@@ -3737,7 +3741,10 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// this node's writes of it: against the same end, and only on the
 			// reading the passed verdict was judged from.
 			if genErr(name) == nil {
-				truncation, truncErr := s.truncation(ctx, running, rows, at, stats.LastSeq)
+				truncation, truncErr := s.truncation(ctx, running, truncationReading{
+					rows: rows, at: at, first: stats.FirstSeq, last: stats.LastSeq,
+					standing: running.runner.Truncation(), looks: &running.looks,
+				})
 				switch {
 				case truncErr == nil:
 					s.observeTruncation(ctx, name, running.runner, stance, truncation)

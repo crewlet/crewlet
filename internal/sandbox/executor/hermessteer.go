@@ -12,6 +12,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -83,7 +84,7 @@ func hermesSteered(text string) (string, bool) {
 // ([Paths.HermesRunStart]). The plugin never confirms, so the record is the
 // one confirm path ([recordConfirmer]).
 func (Hermes) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
-	takes []ServedTake, summary *summaryRead) ([]string, error) {
+	takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 	if !sandbox.ValidSessionID(session.ID) {
 		return nil, summary.failedBy(fmt.Errorf("executor: %q is no Hermes session the run named", session.ID))
 	}
@@ -209,25 +210,25 @@ func hermesRunFrom(ctx context.Context, box sandbox.Sandbox, session string) (in
 	return n, nil
 }
 
-// hermesNotesHeld is the inbox ids of takes (the launch's serves in order,
+// hermesNotesHeld is the notes of takes (the launch's serves in order,
 // read notes' included, [sandbox.MainThreadAsk.Served]) whose items the record
 // r holds as notes the model was sent, read on the notes walk, holding no row.
 // Each user row of this launch (above from, no copy of an earlier row) in the
 // conversation ([hermesNoteRow.current]), shown as a steer and framed, holds
 // the notes steered before one request, joined by newlines (measured on
-// 0.23.3), matched to takes in order ([hermesSteerParse]). A match is settled
-// only by a finished reply stored after it ([hermesNoteRow.replied]; the note
-// rides the request after the tool result, testdata request-steered.json);
-// one no reply follows is not held, so it is served again. A row past
+// 0.23.3), matched to takes in order ([hermesSteerParse]). Only a finished reply
+// stored after it settles a match ([hermesNoteRow.replied]; request-steered.json),
+// seen at the reply's own time, before the calls it makes: the note's row may be
+// stamped after it (session-steered). One no reply follows is served again. A row past
 // [hermesRowMaxBytes] drops every pending match. summary, if not nil, takes
 // the newest summary ([hermesNoteRow.summarised]).
 func hermesNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, from int64,
-	summary *summaryRead) ([]string, error) {
+	summary *summaryRead) ([]heldNote, error) {
 	type match struct {
 		inbox string
 		row   int64
 	}
-	var settled []string
+	var settled []heldNote
 	var pending []match
 	next := 0
 	// A COMPACTION'S REWRITTEN TAIL keeps each row's message_uid under a new
@@ -269,7 +270,7 @@ func hermesNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, from 
 				kept := pending[:0]
 				for _, p := range pending {
 					if p.row < l.id {
-						settled = append(settled, p.inbox)
+						settled = append(settled, heldNote{p.inbox, l.at})
 					} else {
 						kept = append(kept, p)
 					}
@@ -317,6 +318,7 @@ type hermesNoteRow struct {
 	finished            bool
 	display, role       string
 	uid                 recordWord
+	at                  time.Time // its `timestamp`, zero where none reads
 	parse               hermesSteerParse
 	// The content list's part being read: its kind, how many kinds and
 	// texts it wrote, and whether it wrote a string text.
@@ -338,7 +340,7 @@ func (l *hermesNoteRow) start(base int) {
 // rowStart starts the line's row: one written again replaces it.
 func (l *hermesNoteRow) rowStart() {
 	l.rowMistyped, l.id, l.inactive, l.compacted, l.summary = false, 0, false, false, false
-	l.finished, l.display, l.role, l.uid = false, "", "", recordWord{}
+	l.finished, l.display, l.role, l.uid, l.at = false, "", "", recordWord{}, time.Time{}
 	l.parse.reset(l.parse.base)
 	if l.words != nil {
 		l.words.start()
@@ -420,7 +422,11 @@ func (l *hermesNoteRow) member(w *lineWalk, name string, k jsonscan.Kind) error 
 		l.uid, ok, err = w.idField(k)
 	case "content":
 		ok, err = true, l.content(w, k)
-	case "tool_calls", "timestamp":
+	case "timestamp":
+		// NOT HELD TO ITS KIND: it dates a note and decides none.
+		l.at, err = w.secondsField(k)
+		return err
+	case "tool_calls":
 		return w.skip(k)
 	case "tool_call_id", "tool_name":
 		ok, err = w.typedField(k, fieldString)

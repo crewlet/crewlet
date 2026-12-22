@@ -96,10 +96,12 @@ var namedRoutes = []struct {
 	// the consent is the setting's own, `diagnostics.insights` under /config.
 	{method: "GET", pattern: "/diagnostics/insights", what: "diagnostics_insights"},
 	// THE ADVISOR'S FINDINGS as its duty keeps them (ADR-0164): a page of
-	// them, one with its history and earlier episodes, the latest run, and
-	// the platform notices its blocking findings and the alarms raise.
+	// them, one with its history and earlier episodes, the steps one rests on
+	// (ADR-2996), the latest run, and the platform notices its blocking findings
+	// and the alarms raise.
 	{method: "GET", pattern: "/advisor/findings", what: "advisor_findings"},
 	{method: "GET", pattern: "/advisor/findings/{id}", what: "advisor_finding", path: map[string]string{"id": "id"}},
+	{method: "GET", pattern: "/advisor/findings/{id}/steps", what: "advisor_finding_steps", path: map[string]string{"id": "id"}},
 	{method: "GET", pattern: "/advisor/runs/latest", what: "advisor_run"},
 	{method: "GET", pattern: "/advisor/reports", what: "advisor_reports"},
 	{method: "GET", pattern: "/advisor/reports/{week}", what: "advisor_report", path: map[string]string{"week": "week"}},

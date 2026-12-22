@@ -481,10 +481,9 @@ func (a *Applier) applyDelete(ctx context.Context, tx *sql.Tx, at applyContext,
 }
 
 // applyTake marks a seat's open receipt for a message taken by its running
-// turn. The first take stands, but a hand-back replaces a join, since the run
-// that took the message in gave it back to a turn of its own; and an answer
-// stands over a take: either is already what the sender reads. A receipt that
-// is not there is left so.
+// turn. The first take stands but where the later one says what became of it
+// ([Taken.replaces]), and an answer stands over a take: either is already what
+// the sender reads. A receipt that is not there is left so.
 func (a *Applier) applyTake(ctx context.Context, tx *sql.Tx, at applyContext,
 	t ReceiptTake) (int, Verdict, error) {
 
@@ -495,14 +494,22 @@ func (a *Applier) applyTake(ctx context.Context, tx *sql.Tx, at applyContext,
 	if !found {
 		return 0, VerdictGone, nil
 	}
-	replaces := ""
-	if t.As == TakenHandedBack {
-		replaces = string(TakenJoined)
+	var was string
+	err = tx.QueryRowContext(ctx, `SELECT taken FROM chat_receipts
+		WHERE message_id = ? AND handle = ? AND answer_id = ''`, t.MessageID, t.Handle).Scan(&was)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, VerdictApplied, nil
+	case err != nil:
+		return 0, "", fmt.Errorf("chatlet: read %s's receipt for message %s at %s: %w", t.Handle, t.MessageID,
+			at.position, err)
+	case !t.As.replaces(Taken(was)):
+		return 0, VerdictApplied, nil
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE chat_receipts SET taken = ?, taken_at = ?
-		 WHERE message_id = ? AND handle = ? AND answer_id = '' AND (taken = '' OR taken = ?)`,
-		string(t.As), store.EncodeTime(at.brokerAt), t.MessageID, t.Handle, replaces)
+		 WHERE message_id = ? AND handle = ? AND answer_id = ''`,
+		string(t.As), store.EncodeTime(at.brokerAt), t.MessageID, t.Handle)
 	if err != nil {
 		return 0, "", fmt.Errorf("chatlet: mark %s's receipt for message %s taken at %s: %w",
 			t.Handle, t.MessageID, at.position, err)

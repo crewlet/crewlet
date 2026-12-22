@@ -32,8 +32,8 @@ func TestAReviewsMarksAreOneAStepInTheListsOrder(t *testing.T) {
 	}
 	marks, dropped := readMarks(r.Marks, marked)
 	want := []runstep.Mark{
-		{Step: marked[0], Cause: runstep.CauseSetup, Why: "gh is not in the box"},
-		{Step: marked[1], Cause: runstep.CauseCrewlet, Why: "the checkout was stale"},
+		runstep.NewMark(marked[0], runstep.CauseSetup, "gh is not in the box"),
+		runstep.NewMark(marked[1], runstep.CauseCrewlet, "the checkout was stale"),
 	}
 	if !slices.Equal(marks, want) {
 		t.Errorf("the marks read are %+v\nwant %+v", marks, want)
@@ -109,7 +109,7 @@ func TestAMarkShapedByTheSchemaIsReadWhole(t *testing.T) {
 			}
 		}
 		marks, dropped := readMarks([]any{sent}, marked)
-		want := []runstep.Mark{{Step: marked[0], Cause: cause, Why: "because"}}
+		want := []runstep.Mark{runstep.NewMark(marked[0], cause, "because")}
 		if !slices.Equal(marks, want) || len(dropped) != 0 {
 			t.Errorf("a mark shaped by the schema reads as %+v, %q left out; want %+v", marks, dropped, want)
 		}

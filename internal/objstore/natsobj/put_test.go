@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -444,14 +445,11 @@ func TestPutsOnOneConnectionShareOneWindow(t *testing.T) {
 				}
 			}
 			// ONE WINDOW OUT BETWEEN THEM until the first put stalled and
-			// cleaned up, in the order the broker took them.
-			out := 0
-			for _, m := range seen.all() {
-				if strings.Contains(m.Subject, "PURGE") {
-					break
-				}
-				out++
-			}
+			// cleaned up, in the order the broker took them: counted once
+			// that purge is in the record, which another connection fills.
+			isPurge := func(m *nats.Msg) bool { return strings.Contains(m.Subject, "PURGE") }
+			seen.await(t, isPurge)
+			out := slices.IndexFunc(seen.all(), isPurge)
 			if out != c.want {
 				t.Fatalf("%d puts with no acknowledgement published %d pieces between them before the "+
 					"first of them stalled, want the connection's window of %d", c.puts, out, c.want)
@@ -505,6 +503,9 @@ func TestAPutWaitingForAPlaceTakesNoStallOfItsOwn(t *testing.T) {
 		t.Fatalf("a put waiting behind a window the broker never answered = %v; want its own stall, "+
 			"with its messages out", err)
 	}
+	// THE WATCHER IS ANOTHER CONNECTION, so the put's end does not say that its
+	// last pieces are in the record.
+	pieces.await(t, natsobj.MemberWindow+1<<20/natsobj.MessageBytes)
 	if got := len(pieces.all()); got != natsobj.MemberWindow+1<<20/natsobj.MessageBytes {
 		t.Fatalf("the broker took %d pieces, want the first put's window of %d and then the %d of the "+
 			"put that waited its turn", got, natsobj.MemberWindow, 1<<20/natsobj.MessageBytes)

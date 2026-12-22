@@ -18,6 +18,7 @@ import (
 
 // readRoutes are the generic read routes the answers below come from.
 var readRoutes = []catalog.Route{
+	{Pattern: "GET /advisor/findings/{id}/steps"},
 	{Pattern: "GET /agents"},
 	{Pattern: "GET /agents/{id}"},
 	{Pattern: "GET /agents/{id}/sessions"},
@@ -130,6 +131,14 @@ func realAnswers(t *testing.T) map[string]any {
 			"exhausted": false,
 			"coverage":  map[string]any{"answered": []any{"node-a"}, "missing": []any{}},
 		},
+		// WHAT A RUN'S TOOL PRINTED, and what its review made of it.
+		"GET /advisor/findings/{id}/steps": map[string]any{"steps": []any{map[string]any{
+			"at": "2026-10-24T09:00:00Z", "turn_id": "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11",
+			"seat": "eng-lead", "name": "Engineering Lead", "cause": "setup", "why": "The box has no gh.",
+			"step": map[string]any{"tool": "Bash", "call": "gh pr create", "made": 1, "failed": 1,
+				"worked": false, "at": 4, "of": 9, "first": "sh: 1: gh: command not found"}}},
+			"coverage": map[string]any{"nodes": []any{map[string]any{"id": "node-a", "answered": true, "error": ""}},
+				"complete": true}},
 		// A VENDOR'S WORDS: an agent's refused sync, and its level and account
 		// as the vendor names them.
 		"GET /integrations": map[string]any{"integrations": []any{map[string]any{
@@ -298,8 +307,8 @@ func TestAGenericReadIsCardedAsTheThingItReads(t *testing.T) {
 // colleague's, by the one rule for a surface the engine hosts; an answer with
 // no body carries nobody's words, and is the read's own trust whatever its
 // route. Mutation: drop the generic read's TrustOf, read the event log by the
-// hosted rule, or drop `/agents/{id}/sessions` or an integrations route from
-// outsideRoutes, and that route reads as a colleague's; label the read itself
+// hosted rule, or drop `/agents/{id}/sessions`, a finding's steps or an integrations route
+// from outsideRoutes, and that route reads as a colleague's; label the read itself
 // external and the empty answer does.
 func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 	t.Parallel()
@@ -324,6 +333,8 @@ func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 		{"GET /agents/{id}/sessions/{turn_id}", true, provenance.TrustExternal},
 		// AND ITS PLANS, the harness's model's words read from the same object.
 		{"GET /agents/{id}/sessions/{turn_id}/plans", true, provenance.TrustExternal},
+		// THE STEPS A FINDING RESTS ON quote what a run's tools printed.
+		{"GET /advisor/findings/{id}/steps", true, provenance.TrustExternal},
 		// AN INTEGRATION'S FINDINGS AND AN AGENT'S ACCESS carry a vendor's
 		// refusals and names, as the curated read of one agent's access does.
 		{"GET /integrations", true, provenance.TrustExternal},

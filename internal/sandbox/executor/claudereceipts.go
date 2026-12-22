@@ -309,6 +309,7 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 		switch {
 		case compacted && chain.Alike(r.boundary) && t.answered:
 			out.Restarted = append(out.Restarted, take.Take)
+			out.Saw(take.Take, take.At)
 		case compacted && chain.Alike(r.boundary):
 			why(take.Take, "its pair lies before the last compaction, and no reply of the model followed it there")
 		case !chain.Alike(t.system) || !chain.Alike(t.context):
@@ -318,9 +319,15 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 				string(chain.Why(t.context)))
 		case r.lastRestart > t.systemLine || (event == hookEventBatch && r.lastCleared > t.systemLine):
 			out.Restarted = append(out.Restarted, take.Take)
+			if t.answered {
+				out.Saw(take.Take, take.At)
+			}
 		default:
 			held[i], heldAt[event] = true, true
 			out.Held = append(out.Held, take.Take)
+			// THE SERVE'S INSTANT: its hook runs once every call of the step is
+			// answered, and the request that carries it waits on the hook.
+			out.Saw(take.Take, take.At)
 		}
 	}
 	unproven := ""

@@ -34,17 +34,23 @@ func keptRecords(p Paths) []keptRecord {
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.HermesInstalledSkills(),
 		// What stood where a run wrote its skills, each a held file ([releaseRunSkills]).
 		p.CodexSkillHeld("*"), p.GrokSkillHeld("*"), p.MuseSkillHeld("*"),
-		// The sessions the box holds, the plugin enabled in its Hermes, the
-		// login a harness keeps in a database of its own ([CredentialDocument]),
-		// and where each harness last kept its memory ([Paths.memoryStated]).
-		p.SessionDigests(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(), p.HermesEnabled(),
-		p.CredentialDocument(), p.memoryStated("*"),
+		// The sessions the box holds, the database its last OpenCode run used,
+		// the plugin enabled in its Hermes, the login a harness keeps in a
+		// database of its own ([CredentialDocument]), and where each harness
+		// last kept its memory ([Paths.memoryStated]).
+		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
+		p.HermesEnabled(), p.CredentialDocument(), p.memoryStated("*"),
+		// The debug logs the clear could not reach ([qwenDebuggedGone]).
+		p.QwenDebugged(),
 	}
-	out := make([]keptRecord, 0, len(files)+2)
+	out := make([]keptRecord, 0, len(files)+4)
 	for _, f := range files {
 		out = append(out, keptRecord{at: f})
 	}
-	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true})
+	// The box's own Hermes home; a link there is the next script's to make
+	// again ([hermesOwnHome]).
+	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true},
+		keptRecord{at: p.OpenCodeData(), dir: true}, keptRecord{at: p.HermesRunHome(), dir: true})
 }
 
 // keptInShape is the shell, run by the clear once its put-backs and mends have

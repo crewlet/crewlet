@@ -1904,8 +1904,8 @@ func TestARefusalIsCountedUnderTheAlarmThatNamesIt(t *testing.T) {
 			h.Err = "stopped at a record"
 			return h
 		}),
-		NamedBy: func(code statelog.ReadRefusal) (statelog.Kind, bool) {
-			return statelog.KindLogStopped, code == statelog.RefuseStalled
+		NamedBy: func(h statelog.Health, code statelog.ReadRefusal) (statelog.Kind, bool) {
+			return statelog.KindLogStopped, code == statelog.RefuseStalled && h.Err == "stopped at a record"
 		},
 		Metrics: rec,
 	})

@@ -1256,6 +1256,11 @@ func Register(r *Registry, s Sources) {
 	if s.Advisor != nil {
 		r.Register("advisor_findings", Requires(iam.GrantAdmin), s.advisorFindings)
 		r.Register("advisor_finding", Requires(iam.GrantAdmin), s.advisorFinding)
+		if s.Events != nil {
+			// THE STEPS BEHIND ONE, read off the event log, which holds what
+			// a finding does not keep.
+			r.Register("advisor_finding_steps", Requires(iam.GrantAdmin), s.advisorFindingSteps)
+		}
 		r.Register("advisor_run", Requires(iam.GrantAdmin), s.advisorRun)
 		r.Register("advisor_notices", Requires(iam.GrantAdmin), s.advisorNotices)
 		r.Register("advisor_reports", Requires(iam.GrantAdmin), s.advisorReports)

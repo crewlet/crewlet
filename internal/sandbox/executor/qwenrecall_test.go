@@ -189,6 +189,109 @@ func TestAQwenDebugDirThatIsALinkKeepsWhatItNames(t *testing.T) {
 	}
 }
 
+// IN A DIRECTORY OUTSIDE THE HOME A RUN REMOVES ITS OWN SESSION'S LOG ALONE: a
+// person's Qwen Code, or another box's, may log there too. Its log goes as the
+// run starts, one an earlier run of the session left, and as it ends; killed
+// with its script, as the next clear runs, whichever harness that is for, by the
+// session the run recorded before Qwen Code started. `latest` goes only where it
+// names that log. A record naming no session removes nothing. While the directory
+// cannot be reached the record stands, and the first clear that can removes the log.
+//
+// Mutations, each red: remove every `*.txt` there; remove `latest` whatever it
+// names; write the record after the log is on; leave it out of the clear; take
+// a record as it reads; drop it with the directory away.
+func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
+	t.Parallel()
+	const other = "another-session"
+	for name, c := range map[string]struct {
+		latest string // what `latest` names as the run is over
+		record string // what the box's record holds as the clear runs, "" for the run's
+		killed bool
+		away   bool // the directory cannot be reached as a first clear runs
+		left   []string
+	}{
+		"ended, its log the latest":           {latest: fixtureSession, left: []string{other + ".txt"}},
+		"ended, another's the latest":         {latest: other, left: []string{other + ".txt", "latest"}},
+		"killed, its log the latest":          {latest: fixtureSession, killed: true, left: []string{other + ".txt"}},
+		"killed, its directory away":          {latest: other, killed: true, away: true, left: []string{other + ".txt", "latest"}},
+		"killed, another's the latest":        {latest: other, killed: true, left: []string{other + ".txt", "latest"}},
+		"killed, its record another file":     {latest: other, killed: true, record: "../kept", left: []string{other + ".txt", fixtureSession + ".txt", "latest"}},
+		"killed, its record every log's name": {latest: other, killed: true, record: "*", left: []string{other + ".txt", fixtureSession + ".txt", "latest"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, b, _ := shellRows[executor.PiName].box(t)
+			p, theirs := executor.PathsFor(b), t.TempDir()
+			if err := os.MkdirAll(p.WorkDir(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(theirs, p.QwenDir()); err != nil {
+				t.Fatal(err)
+			}
+			put := func(file, content string) string {
+				return "{ " + appendTo(file) + "; } <<'LINES'\n" + content + "\nLINES\n"
+			}
+			own, latest := p.QwenDebugDir()+"/"+fixtureSession+".txt", p.QwenDebugDir()+"/latest"
+			start, read := executor.QwenRecallParts(p)
+			script := "s=" + fixtureSession + " n=0 v=" + qwenCapturedRelease + "\n" + put(p.QwenDebugDir()+"/"+other+".txt", "another's") +
+				put(p.QwenDir()+"/kept.txt", "a person's") + put(own, "an earlier run's") + start +
+				"[ ! -e " + shellword.Quote(own) + " ] || echo stale\n[ -z \"$QWEN_DEBUG_LOG_FILE\" ] || cat " + shellword.Quote(p.QwenDebugged()) + "\n" +
+				put(own, "this run's") + "ln -s " + c.latest + ".txt " + shellword.Quote(latest) + "\n"
+			if !c.killed {
+				script += read
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != fixtureSession+"\n" {
+				t.Fatalf("the script's parts said %q (%v), want the session recorded, its stale log gone, before the log is on", out, err)
+			}
+			if c.record != "" {
+				if err := os.WriteFile(p.QwenDebugged(), []byte(c.record+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.away {
+				if err := os.Rename(theirs, theirs+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
+					t.Fatal(err)
+				}
+				if got := boxFile(t, b, p.QwenDebugged()); got != fixtureSession+"\n" {
+					t.Errorf("with the directory away the clear left the record %q, want the run's session", got)
+				}
+				if err := os.Rename(theirs+".away", theirs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.killed {
+				if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var left []string
+			entries, err := os.ReadDir(filepath.Join(theirs, "debug"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				left = append(left, e.Name())
+			}
+			slices.Sort(c.left)
+			if !slices.Equal(left, c.left) {
+				t.Errorf("the directory is left %q, want %q", left, c.left)
+			}
+			if raw, err := os.ReadFile(filepath.Join(theirs, "kept.txt")); string(raw) != "a person's\n" {
+				t.Errorf("a file beside the logs reads %q (%v)", raw, err)
+			}
+			if _, err := os.Lstat(p.QwenDebugged()); !os.IsNotExist(err) {
+				t.Errorf("the record is left (%v)", err)
+			}
+		})
+	}
+}
+
 // A RUN WHOSE RECALL WAS GIVEN UP IS SHORT BY IT, through its whole script: the
 // run is marked for the side request, nothing of the debug log's is on its stream
 // or left in its box, and a teardown's signal leaves none either.

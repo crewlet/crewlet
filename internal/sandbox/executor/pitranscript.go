@@ -124,7 +124,7 @@ func (r *piReading) linesPast() error { return r.b.linesPast("record", "lines") 
 
 // piEntryFields are the members of an entry that [piEntry] decodes and this
 // read does not, by their fields' kinds; piMessageFields a message's, and
-// piUsageFields its usage's.
+// piUsageFields those of a usage, a message's or an entry's.
 var (
 	piEntryFields = map[string]fieldKind{"id": fieldString, "parentId": fieldString, "details": fieldAny,
 		"data": fieldAny, "targetId": fieldString}
@@ -155,6 +155,8 @@ func (r *piReading) record() error {
 			ok, err = r.messageField(k)
 		case "summary":
 			r.summary, ok, err = r.stringText(&r.words, TranscriptEntry{Kind: EntrySummary}, k)
+		case "usage":
+			ok, err = r.typedObject(k, piUsageFields)
 		default:
 			kind, read := piEntryFields[name]
 			if !read {
@@ -332,6 +334,7 @@ type piNode struct {
 	parent recordWord
 	kind   piNodeKind
 	inbox  string
+	at     time.Time // a note's own `timestamp`, zero where none reads
 	target recordWord
 	// summary is a compaction's place among the summaries a read keeps
 	// ([piSummaries]), -1 for none.
@@ -355,19 +358,19 @@ const (
 	piEdit
 )
 
-// piNotesHeld is the inbox ids of takes, in serve order and once each, whose
-// note a session file shows reached the model as a current message (ADR-0177):
-// on the session's ACTIVE BRANCH (its last entry and every parent back to the
-// root), a `crewlet-note` custom message under the take's inbox id, then an
+// piNotesHeld is the notes of takes, in serve order and once each, that a session
+// file shows reached the model as a current message (ADR-0177), seen at their
+// entry's time (written after the tool results of the step before): on the
+// session's ACTIVE BRANCH (its last entry and every parent back to the root), a
+// `crewlet-note` custom message under the take's inbox id, then an
 // assistant message that answered, with no compaction between them (one would
 // have left the note only inside its summary) and no context_edit taking the
 // note out first. A note with no answer after it (a run killed or refused
 // after the hand-over, an error or an abort) is not held, so it is served
-// again. A last line with no newline is a write cut off and decides nothing;
-// a line of no entry read is skipped, which can only cut the branch short and
-// hold less. The newest compaction on the branch is the newest summary, read
-// into summary where it is not nil ([piSummaries]).
-func piNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, summary *summaryRead) ([]string, error) {
+// again. A last line with no newline decides nothing, and a line of no entry read
+// is skipped, which can only hold less. The branch's newest compaction is read into
+// summary where that is not nil ([piSummaries]).
+func piNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, summary *summaryRead) ([]heldNote, error) {
 	asked := make(map[string]bool, len(takes))
 	for _, take := range takes {
 		asked[take.InboxID] = true
@@ -402,7 +405,7 @@ func piNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, summary *
 			n := piNode{parent: e.parent, summary: -1}
 			switch {
 			case e.typ == "custom_message" && e.customType == piNoteType && asked[e.inbox]:
-				n.kind, n.inbox = piNote, e.inbox
+				n.kind, n.inbox, n.at = piNote, e.inbox, recordInstant(e.at)
 			case e.typ == "message" && e.message && e.role == "assistant" && piAnswered(e.stop):
 				n.kind = piAnswer
 			case e.typ == "compaction":
@@ -439,15 +442,16 @@ func piNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, summary *
 	if sums != nil {
 		sums.newest(branch, summary)
 	}
-	pending := map[string]bool{}
-	confirmed := map[string]bool{}
+	pending, confirmed := map[string]time.Time{}, map[string]time.Time{}
 	for _, n := range branch {
 		switch n.kind {
 		case piNote:
-			pending[n.inbox] = true
+			pending[n.inbox] = n.at
 		case piAnswer:
-			for inbox := range pending {
-				confirmed[inbox] = true
+			for inbox, at := range pending {
+				if _, already := confirmed[inbox]; !already {
+					confirmed[inbox] = at
+				}
 			}
 			clear(pending)
 		case piCompaction:
@@ -460,13 +464,7 @@ func piNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, summary *
 			}
 		}
 	}
-	var out []string
-	for _, take := range takes {
-		if confirmed[take.InboxID] && !slices.Contains(out, take.InboxID) {
-			out = append(out, take.InboxID)
-		}
-	}
-	return out, nil
+	return heldOf(takes, confirmed), nil
 }
 
 // piSummaries is the compactions' summaries a read of a session file keeps
@@ -525,9 +523,9 @@ func (p *piSummaries) newest(branch []piNode, s *summaryRead) {
 // not is no entry: one the confirm reader skips, which can only cut the
 // branch it walks short, so it never holds a note it would not hold without it.
 type piNoteLine struct {
-	typ, customType, inbox, role, stop string
-	id, parent, target                 recordWord
-	message, whole                     bool
+	typ, customType, inbox, role, stop, at string
+	id, parent, target                     recordWord
+	message, whole                         bool
 	// summary, where a read asks one, is a compaction's `summary`.
 	summary *summaryText
 }
@@ -588,7 +586,9 @@ func (l *piNoteLine) read(w *lineWalk) error {
 				ok, err = l.summary.read(w, k)
 			}
 		case "timestamp":
-			ok, err = w.typedField(k, fieldString)
+			l.at, ok, err = w.wordField(k)
+		case "usage":
+			ok, err = w.typedObject(k, piUsageFields)
 		default:
 			return w.scan.Skip()
 		}
@@ -629,12 +629,12 @@ func (t *piTail) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// notesHeld is the inbox ids of takes ([Pi.inboxID]) whose note the box's copy
-// of session shows reached the model ([piNotesHeld]): its [recordConfirmer],
+// notesHeld is the notes of takes ([Pi.inboxID]) that the box's copy of session
+// shows reached the model ([piNotesHeld]): its [recordConfirmer],
 // as its extension confirms nothing. An error where the record could not be
 // read, which is neither held nor not.
 func (Pi) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session, takes []ServedTake,
-	summary *summaryRead) ([]string, error) {
+	summary *summaryRead) ([]heldNote, error) {
 	f, err := box.OpenFile(ctx, PathsFor(box).PiSessionFile(session.ID))
 	if err != nil {
 		return nil, summary.failedBy(fmt.Errorf("executor: opening the Pi session's record: %w", err))

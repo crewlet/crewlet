@@ -35,7 +35,7 @@ import (
 // running turn, a box read, an ask to seal a kept box, the tool bridge's relay,
 // the Dashboard Assistant's replays and stops, a code search, an MCP server's
 // test, a parked run's answer, a run's kept leads, a note on a run record, its
-// seat anchor, a wake on it, a watch of a seat's browser, a person's hand-back
+// seat anchor, a wake on it, a dropped delivery's copy beside it, a watch of a seat's browser, a person's hand-back
 // of it and a meet's call to a seat's holder) and the sealed ones that are no
 // instruction (presence, the live relay, the assistant's frames, a seat's
 // browser screen). The domain is in the derived key and the MAC, so two
@@ -44,7 +44,7 @@ import (
 // TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to this list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+38 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+39 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -166,10 +166,9 @@ func claimedDomains(t *testing.T) map[string]string {
 	claim(screens.FrameDomain(), "a seat's browser screen")
 	claim(answers.Domain(), "an answer to a parked run")
 	claim(leads.Domain(), "a lead a run keeps")
-	note, seat, wake := notes.Domains()
-	claim(note, "a note on a run record")
-	claim(seat, "a run record's seat anchor")
-	claim(wake, "a wake on a run record")
+	for _, domain := range notes.Domains() {
+		claim(domain, "a note, a seat anchor, a wake or a dropped delivery's copy on a run record")
+	}
 	return owner
 }
 

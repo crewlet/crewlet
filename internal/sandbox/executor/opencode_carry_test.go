@@ -3,6 +3,7 @@ package executor_test
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -64,11 +65,14 @@ func digestOf(t *testing.T, archive []byte) string {
 
 // keepDigest records archive among the box's own archives of session
 // ([executor.Paths.SessionDigests]), as the script of a box that packed or
-// restored it does.
+// restored it does, in the database at its default place
+// ([executor.Paths.OpenCodeDatabase]).
 func keepDigest(t *testing.T, paths executor.Paths, session string, archive []byte) {
 	t.Helper()
 	line := session + " " + digestOf(t, archive) + "\n"
-	if err := os.WriteFile(paths.SessionDigests(), []byte(line), 0o600); err != nil {
+	database := "\n\n" + paths.Home + "/.local/share/opencode/opencode.db\n"
+	if err := errors.Join(os.WriteFile(paths.SessionDigests(), []byte(line), 0o600),
+		os.WriteFile(paths.OpenCodeDatabase(), []byte(database), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 }

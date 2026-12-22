@@ -454,7 +454,7 @@ func TestHoldingsAreReadOnlyOfTheCaptureItsRelaunchContinues(t *testing.T) {
 		"a turn whose end is decided": {why: "the turn is ending",
 			world: func(t *testing.T, w *holdingsWorld, _ *holdingsQuestion) {
 				if owed, err := w.rig.coordinator.OweEnd(t.Context(), "t1",
-					executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+					executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 					t.Fatalf("OweEnd = %v, %v", owed, err)
 				}
 			}},

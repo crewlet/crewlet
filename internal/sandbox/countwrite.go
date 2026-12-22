@@ -27,11 +27,14 @@ type runWrites struct {
 	conversation string
 	served       []string
 
-	// waits says the run's row, as the latest write read it, parks it on
-	// another run (`wait_for_run`): parked so, its keys stay held
-	// ([Coordinator.waitingRuns]); gone says the latest write that landed
-	// deleted its row.
+	// waits says the run, as the latest write leaves it, keeps its keys
+	// with no slot ([keepsKeys]): parked on another run or on its own calls,
+	// or finishing ([Coordinator.waitingRuns]); gone says the latest write
+	// that landed deleted its row.
 	waits, gone bool
+
+	// finishes says the latest write moves the run to [StatusFinishing].
+	finishes bool
 }
 
 // countWrite is one write that moves a run between its seat's sets, from the
@@ -110,7 +113,7 @@ func (c *Coordinator) writingCountLocked(run PendingRun, from, to string) *count
 	if run.ConversationKey != "" {
 		writes.conversation = run.ConversationKey
 	}
-	writes.waits = run.EngineAnswers()
+	writes.waits, writes.finishes = keepsKeys(run, to), to == StatusFinishing
 	// A MEET'S CLAIM BOUND TO THE RUN is the slot this write takes over,
 	// counted once (meetclaim.go).
 	if w.slot && w.handle != "" && !c.takeMeetClaimLocked(w.handle, w.turn) {
@@ -136,6 +139,9 @@ func (c *Coordinator) takingOver(ctx context.Context, handle string, runs []Pend
 	for i, run := range runs {
 		takeovers[i] = c.writingCountLocked(run, "", "")
 		c.writing[run.TurnID].served = served[run.TurnID]
+		// AS LISTED: the takeover's move is answered with the status the pass
+		// takes the run over in ([Coordinator.takeoverAnswered]).
+		c.writing[run.TurnID].waits = keepsKeys(run, run.Status)
 	}
 	// HELD AFRESH TOO: every run listed now has a write out, and its answer
 	// says where it is held ([Coordinator.heldMovedLocked]).
