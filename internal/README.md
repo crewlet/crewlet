@@ -307,6 +307,7 @@
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
+| `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |
 | `imagetest` | Test support: a container image a case runs, built from its Dockerfile once a process, held by the runtime, or loaded from a cache directory CI keeps between runs (`Provide`). |
 | `e2e` | The gates only a whole running node can answer: a real engine, API and scripted-model turn, with the dashboard's own protocol module reading the frames that come out; no exported surface, runs in `make test-solo` |
 | `e2e/standintest` | Test support: `e2e`'s stand-in for Claude Code in a box, one harness run by the e2e test binary in a `direct` box and as `./standin`, built static and small, in a container box |

@@ -290,10 +290,8 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(node), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(node, []byte("#!/bin/sh\n[ \"$3\" != capturing ] || { [ \"$GROK_CAPTURING\" = yes ] && echo j1; exit; }\n"+
-		"[ \"$GROK_ANSWERED\" = yes ]\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, node, []byte("#!/bin/sh\n[ \"$3\" != capturing ] || { [ \"$GROK_CAPTURING\" = yes ] && echo j1; exit; }\n"+
+		"[ \"$GROK_ANSWERED\" = yes ]\n"), 0o700)
 	gone := exec.Command("true")
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)

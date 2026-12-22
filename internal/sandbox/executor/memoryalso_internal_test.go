@@ -695,10 +695,8 @@ func TestStartReadsTheStatedPlaceBeforeItClearsTheStream(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	paths := PathsFor(box)
-	put(t, paths.BinDir(), "claude", "#!/bin/sh\n[ \"$1\" != --version ] || echo '2.1.330 (Claude Code)'\n")
-	if err := os.Chmod(filepath.Join(paths.BinDir(), "claude"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "claude"),
+		[]byte("#!/bin/sh\n[ \"$1\" != --version ] || echo '2.1.330 (Claude Code)'\n"), 0o700)
 	put(t, paths.Home, "notes/stray.bin", "the harness's\n")
 	saidAt(t, box, "~/notes/")
 	if _, err := r.Start(t.Context(), box, sandbox.RunRequest{Brief: "x",
