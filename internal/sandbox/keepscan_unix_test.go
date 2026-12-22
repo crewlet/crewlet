@@ -18,16 +18,14 @@ import (
 
 // A KEPT HOME LOSES THE SAME FILES WHEREVER ITS BOX RAN: the host's scan
 // ([homecache.Scrub]) and the pod's ([kubeKeepScan], with each kind of tool a box
-// has) each remove every file holding a value as any JSON encoder writes it, in a
-// text or after a NUL byte, every link leading to one, one naming it, and one
-// holding an indented key, and leave a value cut short, another key's file and another
-// certificate's.
-//
-// THE POD ALONE REMOVES A FILE THAT SHARES A LINE WITH A DOCUMENT it was handed: its
-// grep reads a line at a time, so it looks for each, and the host for the whole.
+// has) each remove what holds, names or leads to a value as any JSON encoder writes
+// it, after a NUL byte too, and an indented key, and leave a value cut short and
+// another key's or certificate's file. THE POD ALONE REMOVES A FILE THAT SHARES A
+// LINE WITH A DOCUMENT it was handed: its grep reads a line at a time.
 //
 // Mutations, each red: look for the values as they are in either scan; for a key's
-// armour or its first line; look first without the NULs' ends; read a link by ls.
+// armour or its first line; go by the cores in a name; look first without
+// the NULs' ends; read a link by ls.
 func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN " + "EC PRIVATE KEY-----\n", "-----END " + "EC PRIVATE KEY-----\n"
@@ -55,6 +53,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 	files["deploy.yaml"] = "key: |\n  headline0000\n  keyline00001\n  keyline2==\n"
 	files["document"] = document
 	files["plain-value-0123"] = "x"
+	files["clean-plain-value-012"] = "x"
 	want = append(want, "deploy.yaml", "document", "(a name in it)")
 	files["clean-key"] = begin + "headline0000\nanotherline1\n" + end
 	files["clean-certificate"] = certBegin + "certline0003\ncertline0004\n" + certEnd
@@ -209,6 +208,36 @@ func TestAPodsScanFailsOnAListItCannotGoBy(t *testing.T) {
 	}
 }
 
+// A POD'S SCAN LOOKS OVER A BATCH OF NAMES AT ONCE, a name alone only where a
+// value's core is among them: a grep a name is minutes for a home of thousands.
+//
+// Mutation: judge each name whatever the batch's look says.
+func TestAPodsScanLooksOverItsNamesABatchAtATime(t *testing.T) {
+	t.Parallel()
+	const files = 200
+	for tools, search := range scanTools(t) {
+		dir := t.TempDir()
+		for i := range files {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file-%d", i)), []byte("text\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		aside := t.TempDir()
+		started, counted := filepath.Join(aside, "started"), filepath.Join(aside, "counted")
+		if err := os.WriteFile(counted, []byte("printf x >> '"+started+"'\nexec grep \"$@\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		secrets := []string{"plain-value-0123"}
+		_, list := kubeKeepScan(secrets)
+		if _, err := podScan(t, search, dir, secrets, list, "", "grep -q", `sh "`+counted+`" -q`); err != nil {
+			t.Fatalf("the scan with %s: %v", tools, err)
+		}
+		if ran, err := os.ReadFile(started); err != nil || len(ran) == 0 || len(ran) >= files/4 {
+			t.Errorf("with %s it started %d greps for %d files (%v), want a few", tools, len(ran), files, err)
+		}
+	}
+}
+
 // podRemoves is what [kubeKeepScan]'s script removes of the home at dir for
 // secrets, run here with the tools search names.
 func podRemoves(t *testing.T, search, dir string, secrets []string) []string {
@@ -226,8 +255,9 @@ func podRemoves(t *testing.T, search, dir string, secrets []string) []string {
 }
 
 // podScan is what [kubeKeepScan]'s script for secrets says of the home at dir,
-// handed list on its stdin and run here with the tools search names.
-func podScan(t *testing.T, search, dir string, secrets []string, list string) (string, error) {
+// handed list on its stdin and run here with the tools search names, edited as
+// edit says: what it begins with, then pairs of what is written and what for it.
+func podScan(t *testing.T, search, dir string, secrets []string, list string, edit ...string) (string, error) {
 	t.Helper()
 	script, _ := kubeKeepScan(secrets)
 	// The scan alone: the sweep before it ends processes, and is held apart.
@@ -237,6 +267,9 @@ func podScan(t *testing.T, search, dir string, secrets []string, list string) (s
 	}
 	state := t.TempDir()
 	script = strings.NewReplacer(KubeBoxStateDir, state, DefaultHome, dir).Replace(script)
+	if len(edit) > 0 {
+		script = edit[0] + strings.NewReplacer(edit[1:]...).Replace(script)
+	}
 	run := exec.CommandContext(t.Context(), "/bin/sh", "-c", script) //nolint:gosec // the scan's own script
 	run.Env, run.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(list)
 	out, err := run.Output()

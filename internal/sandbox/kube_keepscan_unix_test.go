@@ -81,9 +81,11 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				// The least stack bounds a command to 128 KiB.
-				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -s 512; exec /bin/sh -c \"$1\"", "sh", //nolint:gosec // the scan's own script
-					xargs+"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
+				// The least stack bounds a command to 128 KiB. uutils' wc needs more
+				// for itself, and is handed no file's name.
+				const wc = `wc() { (ulimit -S -s "$(ulimit -H -s)"; command wc "$@"); }` + "\n"
+				cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ulimit -S -s 512; exec /bin/sh -c \"$1\"", "sh", //nolint:gosec // the scan's own script
+					xargs+wc+"H="+shellword.Quote(home)+"; P="+shellword.Quote(filepath.Join(state, "scan"))+"\n"+scan)
 				cmd.Env, cmd.Stdin = append(os.Environ(), "PATH="+search), strings.NewReader(values)
 				out, err := cmd.Output()
 				if tc.refused != "" {
@@ -93,7 +95,9 @@ func TestTheKeepScanCoversEveryFileOfTheHomeOrFails(t *testing.T) {
 					return
 				}
 				if err != nil {
-					t.Fatalf("the scan failed: %v", err)
+					said := (*exec.ExitError)(nil)
+					_ = errors.As(err, &said)
+					t.Fatalf("the scan failed: %v: %s", err, cmp.Or(said, &exec.ExitError{}).Stderr)
 				}
 				removed, bytes, err := kubeScanSaid(string(out))
 				left, readErr := os.ReadDir(home)
@@ -143,7 +147,10 @@ func TestTheKeepScanFailsWhereItCannotDoItsWork(t *testing.T) {
 			"by where it leads":      {plant: func(dir string) error { return os.Symlink(word, filepath.Join(dir, "a")) }},
 			"nothing to remove":      {plant: func(dir string) error { return os.WriteFile(filepath.Join(dir, "a"), nil, 0o600) }, passes: true},
 			"a link it cannot reach": {plant: leads, mode: 0o400},
-			"no list to search for":  {plant: leads, before: `find() { rm -f "$P"; command find "$@"; }` + "\n"},
+			"no list to search for":  {plant: leads, before: `find() { rm -f "$P" "$C"; command find "$@"; }` + "\n"},
+			"no patterns for a name that holds a core": {plant: func(dir string) error {
+				return os.WriteFile(filepath.Join(dir, "a word"), nil, 0o600)
+			}, before: `find() { rm -f "$P"; command find "$@"; }` + "\n"},
 		} {
 			t.Run(tools+"/"+name, func(t *testing.T) {
 				t.Parallel()

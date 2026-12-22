@@ -106,7 +106,7 @@ const kubeClaimOrphanAge = kubeStartBudget
 // measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
 // leaves a slower volume room. A home it runs out for is not kept. MEASURED with
 // 40 values on two cores: 200 MiB takes GNU's tools a second and busybox's five,
-// and 10,000 files 13 s and 22 s, for the programs started. Two kinds of file
+// and 10,000 small files each under one, as with 12 private keys. Two kinds of file
 // take busybox's far longer: one holding a value's longest run of letters and
 // digits ([redact.Core]) that is an ordinary word, read by every pattern, 29 s for
 // 20 MiB; and one with a NUL at every other byte (UTF-16), 58 s for 200 MiB.
@@ -1085,19 +1085,26 @@ END { exit (NR != 2 * n) }' > "$C" && [ -s "$P" ] || exit 1` + "\n" +
 			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")
 		// Names first, deepest first, so a directory's own name is judged after
 		// what it holds, and links by their target: one the scan cannot read
-		// fails it, and it says where.
+		// fails it, and it says where. A batch's names at once for the cores, and
+		// each alone only where one is there, as the contents are below.
 		b.WriteString(shellword.OverFound(`find "$H" -depth ! -path "$H" -print0`, `sh -c '`+kubeScanGone+`
-P=$1; H=$2; shift 2
+P=$1; C=$2; H=$3; shift 3
+holds() {
+  printf "%s\n" "$1" | grep -qF -f "$C"; s=$?
+  if [ "$s" -eq 0 ]; then printf "%s\n" "$1" | grep -qE -f "$P"; s=$?; fi
+  return "$s"
+}
+for f; do printf "%s\n" "${f##*/}"; done 2> /dev/null | grep -qF -f "$C"; any=$?
 for f; do
   n=${f##*/}; d=${f%/*}; r=${d#"$H"}; r=${r#/}
   if ! [ -e "$f" ] && ! [ -L "$f" ]; then [ -x "$d" ] || fail "$d cannot be entered"; continue; fi
-  printf "%s\n" "$n" | grep -qE -f "$P"
-  case $? in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
+  s=1; if [ "$any" -ne 1 ]; then holds "$n"; s=$?; fi
+  case $s in 0) gone "$f" "${r:+$r/}(a name in it)"; continue ;; 1) ;; *) fail "a name in $d could not be judged" ;; esac
   [ -L "$f" ] || continue
   l=$(readlink "$f" 2> /dev/null) || fail "a link in $d could not be read"
-  printf "%s\n" "$l" | grep -qE -f "$P"
+  holds "$l"
   case $? in 0) gone "$f" "${f#"$H"/}" ;; 1) ;; *) fail "a link in $d could not be judged" ;; esac
-done' sh "$P" "$H"`) + " || exit 1\n")
+done' sh "$P" "$C" "$H"`) + " || exit 1\n")
 		// Then files by their contents: a batch at once, since most hold nothing
 		// and each program started costs more than a small file's bytes; then each
 		// of a batch that is not clean, for the patterns only where a value's core
