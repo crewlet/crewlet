@@ -1,7 +1,12 @@
 package engine
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -9,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // A LAUNCH NAMES THE GITHUB MIRROR OF EACH REPOSITORY IT GRANTS, read as its
@@ -37,6 +43,9 @@ func TestALaunchNamesItsRepositoriesGitHubMirrors(t *testing.T) {
 	add("own", "Engineering", gitlet.VisibilityUnit, "https://GitHub.com/acme/own.git")
 	add("elsewhere", "Engineering", gitlet.VisibilityCompany, "https://gitlab.example.com/acme/elsewhere.git")
 	add("plain", "Engineering", gitlet.VisibilityCompany, "")
+	lab := scratchOf(rig.c.Org.AgentSeatByHandle("swe"), "lab")
+	rig.host.add(lab, map[string]string{})
+	grants = append(grants, sandbox.RunRepo{Repo: lab.Name, RepoID: lab.ID})
 	add("theirs", "Design", gitlet.VisibilityUnit, "https://github.com/acme/theirs.git")
 	add("renamed", "Engineering", gitlet.VisibilityCompany, "https://github.com/acme/renamed.git")
 	grants[len(grants)-1].RepoID = uuid.NewString()
@@ -47,8 +56,51 @@ func TestALaunchNamesItsRepositoriesGitHubMirrors(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("the launch names the mirrors %v, want %v", got, want)
 	}
+	// THE HOLD THE READ TOOK IS IN THE SET THE LAUNCH THEN SEALS.
+	if held := launchHolds(turn.Holding(), rig.pending, turn.RunID).ids; !slices.Equal(held, []string{lab.ID}) {
+		t.Errorf("the launch opens its row holding %q, want the scratch repository read, %s", held, lab.ID)
+	}
 	if got := rig.e.launchMirrors(t.Context(), rig.deps(), turn, executor.ClaudeCodeName, grants); got != nil {
 		t.Errorf("a Claude Code launch names the mirrors %v, want none read", got)
+	}
+}
+
+// A LAUNCH READS GITLET ONLY BEFORE IT SEALS ITS TURN'S HOLDS: a read of a
+// scratch repository takes a hold, which under the seal waits for the row the
+// launch itself has yet to open, so it would wait for ever.
+//
+// Mutation: read the mirrors in the coordinator's own request.
+func TestALaunchReadsGitletBeforeItSealsItsHolds(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(sourcetree.Root(t), "internal", "engine", "agentrun.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reads []token.Pos
+	sealed := token.NoPos
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "launch" || fn.Recv == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "CodeToolDeps" {
+					reads = append(reads, call.Pos())
+				} else if ok && name.Name == "launchHolds" {
+					sealed = call.Pos()
+				}
+			}
+			return true
+		})
+	}
+	if len(reads) == 0 || !sealed.IsValid() {
+		t.Fatalf("launch has %d reads of Gitlet and its seal at %d: this no longer recognises what it checks", len(reads), sealed)
+	}
+	for _, at := range reads {
+		if at > sealed {
+			t.Error("the launch reads Gitlet after it sealed its turn's holds")
+		}
 	}
 }
 
