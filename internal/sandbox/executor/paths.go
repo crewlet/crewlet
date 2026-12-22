@@ -1395,6 +1395,16 @@ func (p Paths) SessionPackHeld(pack string) string {
 	return p.SessionPackStaging(pack) + ".held"
 }
 
+// SessionPackScript is the script of the pack on demand named pack, which the box's
+// login shell sources ([Runner.packNow]); it removes itself first, and the clear
+// removes one a pack cut short left ([packStagingFiles]).
+func (p Paths) SessionPackScript(pack string) string { return p.SessionPackStaging(pack) + ".sh" }
+
+// SessionSaveScript is a save's, as [Paths.SessionPackScript] is a pack's ([saveFiles]).
+func (p Paths) SessionSaveScript(taker, pack string) string {
+	return p.SessionSaveStaging(taker, pack) + ".sh"
+}
+
 // packStagingFiles is the pattern every pack on demand's files match — its
 // staging directory ([Paths.SessionPackStaging]), and the archive it keeps
 // beside it for its read ([Paths.SessionPackHeld]) — whichever pack made them:

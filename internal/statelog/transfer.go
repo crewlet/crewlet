@@ -97,7 +97,9 @@ type OfferRequest struct {
 
 	// Generations is, per domain, the generation the joiner's live stream
 	// is on. An artefact from another generation names a different
-	// history, however large its sequences look.
+	// history, however large its sequences look. A log whose nodes each
+	// re-anchor their own copy ([Domain.ClaimsIdentity] false) is left out:
+	// two generations of it can be one history.
 	Generations map[string]uint32 `json:"generations"`
 
 	// StreamCreatedAt is, per domain, the creation instant of the stream

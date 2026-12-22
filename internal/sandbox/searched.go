@@ -21,12 +21,13 @@ import (
 
 // SessionSearches answers the seat's other sessions a harness searching its
 // own store is handed beside the one a launch of conversationKey continues:
-// the heads of its other conversations harness kept after after, zero for any
+// the heads of its other conversations harness kept within kept
 // (executordomain.Reader.Searched, through the estate router's reads, at
 // executordomain.SearchedRead's level), newest end first, each the sandbox's
 // view of its row, with the turns its bound cut.
 type SessionSearches interface {
-	Searched(ctx context.Context, handle, conversationKey, harness string, after time.Time) (SearchedRows, error)
+	Searched(ctx context.Context, handle, conversationKey, harness string,
+		kept executorkeep.SearchedKept) (SearchedRows, error)
 }
 
 // SearchedRows is [SessionSearches]' answer: the rows, the turns of the heads
@@ -97,20 +98,36 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.record.Unsearched = why
 		return set
 	}
-	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), search.After)
+	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), search.Kept)
 	if err != nil {
 		set.record.Unsearched = unkeptReason("the executor log could not be read: " +
 			redact.Secrets(err.Error()))
 		return set
 	}
 	// JUDGED HERE TOO: a data node of an older build answers whenever kept, and
-	// then what it cut, each ended before those, is no session asked for.
+	// then what it cut, each ended before one too old, is no session asked for.
 	rows := slices.DeleteFunc(slices.Clone(read.Rows), func(row executorkeep.TurnRow) bool {
-		if !search.After.IsZero() && !keptAt(row).After(search.After) {
+		if !search.Kept.After.IsZero() && !keptAt(row).After(search.Kept.After) {
 			read.Cut, read.CutUnread = nil, 0
 			return true
 		}
-		return row.Object.Key.IsZero() || row.SessionID == continuing
+		return !search.Kept.Holds(row.CapturedAt, row.EndedAt) || row.Object.Key.IsZero() || row.SessionID == continuing
+	})
+	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
+	defer stop()
+	// ONE ITS HARNESS HAS USED AS IT WAS KEPT is not handed again, nor named: the
+	// harness would skip it, and the launch would wait on its read. Where that
+	// cannot be told each is handed.
+	room := memorySpool{c: c}
+	learned, err := searcher.LearnedSessions(waiting, memory, room.spool, search.Kept.After)
+	room.release() // before the reads below ask for room of their own
+	if err != nil {
+		log.InfoContext(ctx, "executor_learned_sessions_unread", "turn_id", req.Turn.TurnID,
+			"agent", req.Turn.AgentHandle, "error", redact.Secrets(err.Error()))
+	}
+	rows = slices.DeleteFunc(rows, func(row executorkeep.TurnRow) bool {
+		at, used := learned[row.SessionID]
+		return used && !keptAt(row).Truncate(time.Second).After(at)
 	})
 	if n := searchable(searcher, rows); n < search.Fewest {
 		set.record.Unsearched = tooFew(runner, search, n)
@@ -120,8 +137,6 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.leaveOut(executorkeep.SearchedLeftOut{Turn: turn, Why: executorkeep.SearchedPastBound})
 	}
 	set.record.CutUnread = read.CutUnread
-	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
-	defer stop()
 	left := int64(executorkeep.SearchedPlainMaxBytes)
 	for _, row := range rows {
 		out := executorkeep.SearchedLeftOut{Turn: row.Turn, Session: row.SessionID}
@@ -202,8 +217,8 @@ func searchable(searcher SessionSearcher, rows []executorkeep.TurnRow) (n int) {
 // tooFew is why a launch hands none of n sessions, below search's fewest.
 func tooFew(runner Runner, search SessionSearch, n int) string {
 	since := ""
-	if !search.After.IsZero() {
-		since = " kept since " + search.After.UTC().Format(time.RFC3339)
+	if !search.Kept.After.IsZero() {
+		since = " kept since " + search.Kept.After.UTC().Format(time.RFC3339)
 	}
 	return fmt.Sprintf("%s searches the seat's earlier sessions once %d%s can be handed to it, and %d can",
 		runner.Name(), search.Fewest, since, n)

@@ -1,0 +1,125 @@
+package engine
+
+import (
+	"context"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// ONE NODE RE-ANCHORS EVERY LOG, since the others adopt its database whole. Two
+// that each re-anchored one are each passed on the other's: neither's snapshot is
+// at every generation, so neither can adopt from anybody.
+
+// reanchoredElsewhere is every OTHER log a live peer re-anchored past this node's
+// rows, and whether that peer has the log on running to re-anchor as well: the
+// one thing that refuses a reanchor of a log nothing is wrong with otherwise
+// ([statelog.PermitReanchor]).
+//
+// OFF THE LOG AS WELL AS THE REGISTER: a peer that went down right after its
+// reanchor opened a generation no row names. TWO NODES IN ONE MOMENT still pass
+// each other, each reading before the other's record lands; nothing is lost by
+// it, since neither then adopts over what only it holds ([joinNeed.kept]), and
+// evicting one ends it.
+func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]statelog.ReanchoredElsewhere, error) {
+	c := e.core.Load()
+	// Unreadable, the log's own records still answer, and the reanchor refuses on
+	// the register unless forced ([statelog.ReanchorInputs.RegisterReadable]).
+	rows, _ := c.log.fleet.Positions(ctx)
+	var out []statelog.ReanchoredElsewhere
+	for _, other := range c.log.running() {
+		if other == on || !other.domain.ClaimsIdentity() {
+			continue
+		}
+		peers, err := c.log.reanchorersOf(ctx, other, rows)
+		if err != nil {
+			return nil, reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
+				"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
+				"Check the broker and re-run", other.spec.Name, on.spec.Name)
+		}
+		for _, peer := range peers {
+			holds, err := peerHoldsPast(ctx, on, rows, peer)
+			if err != nil {
+				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
+					"Check the broker and re-run", peer, on.spec.Name)
+			}
+			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
+				Behind: c.log.aheadOf(rows, peer)})
+		}
+	}
+	return out, nil
+}
+
+// aheadOf is whether this node stands past peer's generation of a log that claims
+// identity, by peer's row: peer can then adopt from nobody who isn't. False for a
+// peer with no row.
+func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
+	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
+	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
+		at, runs := rows[i].Domains[running.domain.Name()]
+		return runs && running.domain.ClaimsIdentity() && running.runner.Committed().Generation > at.Generation
+	})
+}
+
+// reanchorersOf is every live peer that opened, or stands in, a generation of
+// running past this node's rows.
+func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions) ([]string, error) {
+	domain := running.domain.Name()
+	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
+	if err != nil || !found {
+		return nil, err
+	}
+	through := own.At.Generation
+	peers := reanchoredPeers(rows, domain, own.At.Generation, s.nodeID, nil)
+	for _, row := range rows {
+		through = max(through, row.Domains[domain].Generation)
+	}
+	enc, err := generationEncoder(running.domain)
+	if err != nil {
+		return nil, err
+	}
+	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(),
+		own.At.Generation, through)
+	if err != nil {
+		return nil, err
+	}
+	for _, writer := range openers {
+		if writer != "" && writer != s.nodeID && !slices.Contains(peers, writer) {
+			peers = append(peers, writer)
+		}
+	}
+	slices.Sort(peers)
+	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), peers)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(peers, func(peer string) bool { return evicted[peer] }), nil
+}
+
+// peerHoldsPast is whether peer's rows hold records on's log lost, so that a
+// reanchor has something to do there: past its end, on another record, or on
+// another stream. TRUE FOR A PEER WHOSE ROW SAYS NOTHING, whose own run of the
+// verb then answers.
+func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositions, peer string) (bool, error) {
+	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
+	if i < 0 {
+		return true, nil
+	}
+	at, runs := rows[i].Domains[on.domain.Name()]
+	if !runs || at.LogDiverged {
+		return true, nil
+	}
+	stats, err := on.log.Stats(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !sameStream(at.StreamCreatedAt, stats.CreatedAt) || at.Seq > stats.LastSeq {
+		return true, nil
+	}
+	if at.Seq < stats.FirstSeq {
+		return false, nil
+	}
+	_, _, stored, held, err := on.log.At(ctx, at.Seq)
+	return held && !at.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, at.CheckpointStoredAt), err
+}

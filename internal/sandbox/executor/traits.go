@@ -230,6 +230,14 @@ type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }
 
+// homeArtifactDirHolder is a harness whose directory in the home holds
+// directories a run may have filled and no record tells from a person's: the
+// clear removes each only where the one it stands in is known to lie in the
+// box's home ([clearHomeDirs]).
+type homeArtifactDirHolder interface {
+	homeArtifactDirs(p Paths) []string
+}
+
 // boxPointHarness is a harness whose box says where it compacts, which only the
 // box can: its model's window and what a person set are the harness's to know.
 type boxPointHarness interface {
@@ -281,6 +289,22 @@ func (r *Runner) TakesSearched(archive sandbox.SessionArchive) bool {
 	s, ok := r.harness.(sessionSearcher)
 	return ok && archive.Harness == r.harness.Name() && archive.Format == s.ArchiveFormat() &&
 		s.searchesWriter(archive.Version)
+}
+
+// sessionLearner is a [sessionSearcher] with a use for each session once, which
+// its own memory records. Optional: any other is handed each at every launch.
+type sessionLearner interface {
+	learnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+		since time.Time) (map[string]time.Time, error)
+}
+
+// LearnedSessions implements [sandbox.SessionSearcher].
+func (r *Runner) LearnedSessions(ctx context.Context, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom,
+	since time.Time) (map[string]time.Time, error) {
+	if s, ok := r.harness.(sessionLearner); ok {
+		return s.learnedSessions(ctx, mem, room, since)
+	}
+	return nil, nil
 }
 
 var _ sandbox.SessionSearcher = (*Runner)(nil)

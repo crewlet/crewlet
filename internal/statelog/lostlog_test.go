@@ -1,0 +1,109 @@
+package statelog_test
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// THE CHOICE OF ONE NODE IS SHOWN WHERE THIS NODE FINDS THAT A LOG LOST RECORDS,
+// and only there: the register alone shows a busy peer past an end read before its
+// row, and a stopped one within an end that others' barriers carried over it.
+func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
+	t.Parallel()
+	const last = uint64(100)
+	born, before := reportAt, reportAt.Add(-1000)
+	finer := reportAt.Add(-time.Hour).Truncate(time.Second).Add(123_456_789)
+	rewound := func(node string, seq uint64, diverged bool) *statelog.Rewind {
+		return &statelog.Rewind{Self: "node-1", Node: node, Last: last, Diverged: diverged,
+			Ahead: node == "node-1", At: statelog.Position{Stream: "S", Generation: 1, Seq: seq}}
+	}
+	stopped := func(cause statelog.StopCause) *statelog.Halt { return &statelog.Halt{Cause: cause} }
+	at := func(seq uint64) coord.DomainPosition {
+		return coord.DomainPosition{Generation: 1, Seq: seq, StreamCreatedAt: born}
+	}
+	otherwise := func(p coord.DomainPosition, change func(*coord.DomainPosition)) coord.DomainPosition {
+		change(&p)
+		return p
+	}
+	for name, tc := range map[string]struct {
+		inputs func(*statelog.DomainInputs)
+		rows   map[string]coord.DomainPosition
+		want   []string
+	}{
+		"no verdict, whatever the register shows": {func(*statelog.DomainInputs) {},
+			map[string]coord.DomainPosition{"node-1": at(100), "node-2": at(103)}, nil},
+		"this node past the end": {func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": at(104), "node-3": at(99)},
+			[]string{"node-1 107 past_end furthest", "node-2 104 past_end", "node-3 99 within"}},
+		"a peer whose checkpoint the end has passed": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-2", 98, true) },
+			map[string]coord.DomainPosition{"node-1": at(100), "node-2": at(98)},
+			[]string{"node-1 100 within", "node-2 98 other_history furthest"}},
+		"a peer past the end when it was found, and the log has grown past it since": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-2", 98, false) },
+			map[string]coord.DomainPosition{"node-1": at(100), "node-2": at(98)},
+			[]string{"node-1 100 within", "node-2 98 past_end furthest"}},
+		"two as far name the lower id": {func(d *statelog.DomainInputs) { d.Rewound = rewound("node-2", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(9), "node-3": at(107), "node-2": at(107)},
+			[]string{"node-1 9 within", "node-2 107 past_end furthest", "node-3 107 past_end"}},
+		"this node diverged, before its row says so": {
+			func(d *statelog.DomainInputs) { d.Stopped = stopped(statelog.StopDiverged) },
+			map[string]coord.DomainPosition{"node-1": at(90), "node-2": at(100)},
+			[]string{"node-1 90 other_history furthest", "node-2 100 within"}},
+		"a log built again": {func(d *statelog.DomainInputs) { d.Stopped = stopped(statelog.StopRecreated) },
+			map[string]coord.DomainPosition{
+				"node-1": otherwise(at(900), func(p *coord.DomainPosition) { p.StreamCreatedAt = before }),
+				"node-2": otherwise(at(950), func(p *coord.DomainPosition) { p.StreamCreatedAt = before }),
+				"node-3": at(4)},
+			[]string{"node-1 900 other_stream", "node-2 950 other_stream furthest", "node-3 4 within"}},
+		"a log built again, one row keeping the instant to the microsecond": {
+			func(d *statelog.DomainInputs) { d.Stopped = stopped(statelog.StopRecreated) },
+			map[string]coord.DomainPosition{
+				"node-1": otherwise(at(900), func(p *coord.DomainPosition) { p.StreamCreatedAt = finer.Truncate(time.Microsecond) }),
+				"node-2": otherwise(at(950), func(p *coord.DomainPosition) { p.StreamCreatedAt = finer })},
+			[]string{"node-1 900 other_stream", "node-2 950 other_stream furthest"}},
+		"another stop says nothing of the log": {
+			func(d *statelog.DomainInputs) { d.Stopped = stopped(statelog.StopHole) },
+			map[string]coord.DomainPosition{"node-1": at(107)}, nil},
+		"neither an evicted node nor one at another generation is a choice": {
+			func(d *statelog.DomainInputs) {
+				d.Rewound = rewound("node-1", 107, false)
+				d.Tombstones = []statelog.Tombstone{{NodeID: "node-2", At: reportAt}}
+			},
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": at(200),
+				"node-3": otherwise(at(300), func(p *coord.DomainPosition) { p.Generation = 2 })},
+			[]string{"node-1 107 past_end furthest"}},
+		"a log each node re-anchors for itself": {func(d *statelog.DomainInputs) {
+			d.Rewound, d.Replay = rewound("node-1", 107, false), statelog.ReplayCompacted
+		}, map[string]coord.DomainPosition{"node-1": at(107)}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := healthyDomain("tracker", true)
+			d.Generation, d.LastSeq, d.Replay = 1, last, statelog.ReplayStrict
+			tc.inputs(&d)
+			in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true,
+				Domains: []statelog.DomainInputs{d}}
+			for node, pos := range tc.rows {
+				in.Register = append(in.Register, coord.NodePositions{NodeID: node, At: reportAt,
+					Domains: map[string]coord.DomainPosition{"tracker": pos}})
+			}
+			var got []string
+			for _, r := range statelog.NewReport(in).Domains[0].LostRecords {
+				line := fmt.Sprintf("%s %d %s", r.NodeID, r.Seq, r.Rows)
+				if r.Furthest {
+					line += " furthest"
+				}
+				got = append(got, line)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("the report says %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

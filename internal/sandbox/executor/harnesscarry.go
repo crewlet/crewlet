@@ -158,6 +158,13 @@ type memoryLaunch struct {
 	// seat's memory failed: nothing of the seat's was emptied or restored, and
 	// nothing is taken; it records the setup listing for the jobs after it.
 	Unread bool `json:"unread,omitempty"`
+
+	// Unready is why the launch could not hand the harness the threads its
+	// memory is of ([memoryThreads]), empty where it did: nothing is taken.
+	Unready string `json:"unready,omitempty"`
+
+	// Handed is what it handed the harness of them.
+	Handed memoryHanded `json:"handed,omitzero"`
 }
 
 // setupFile is a file as the box's setup left it: its content's digest and
@@ -1207,7 +1214,8 @@ type priorMemory struct {
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
-		p.memoryAnnounced()}
+		p.memoryAnnounced(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
+		p.codexRememberedControl()}
 }
 
 // clearLaunchFiles removes files the engine keeps, stages or leaves in the
@@ -1696,6 +1704,11 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
 		return "", err
 	}
+	if row.Threads != nil {
+		if rec.Unready, err = row.Threads.ready(ctx, box, paths, req, &rec); err != nil {
+			return "", err
+		}
+	}
 	return writeMemoryLaunch(ctx, box, paths, rec)
 }
 
@@ -2091,6 +2104,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
+	// A HARNESS THAT MAY HAVE DROPPED WHAT NOBODY REMOVED keeps nothing, no
+	// change and no removal: read as the run's, it would empty the seat's memory.
+	if rec.Unready != "" {
+		return sandbox.MemoryTake{}, fmt.Errorf("executor: the launch could not hand %s the threads its memory is "+
+			"of: %s", r.harness.Name(), rec.Unready)
+	}
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
@@ -2304,7 +2323,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
 		take.LeftOut.AddSized(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
 	}
-	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room}
+	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room,
+		releases: row.Releases}
 	for _, p := range read.tooLarge {
 		_, lost := rec.NotRestored[p]
 		switch {
@@ -2375,7 +2395,15 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for p, base := range rec.Base {
 		given[p] = base.Digest
 	}
-	return boundTake(take, given), nil
+	take = boundTake(take, given)
+	if row.Threads != nil {
+		take.Together = row.Threads.Store
+		asked := take
+		take.Check = func(ctx context.Context) (string, error) {
+			return row.Threads.check(ctx, box, paths, rec, asked, stores.came, room)
+		}
+	}
+	return take, nil
 }
 
 // MemoryPlaces is each directory the runner's harness keeps the seat's memory
@@ -2410,8 +2438,9 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 }
 
 // withinSet parts changes into those a set may hold, in their own order, and
-// the written files past it: the files their harness loads first, then those it
-// only keeps, each in path order, as the log's writer ranks them, up to
+// the written files past it: the stores first, which name what the other files
+// are of, then the files their harness loads, then those it only keeps, each in
+// path order, as the log's writer ranks them, up to
 // [executorkeep.HarnessSetMaxBytes] of text and [executorkeep.HarnessSetMaxFiles]
 // files. A removal frees room, so every one is kept and none counted; a store's
 // bytes are bounded as it is rebuilt ([storeTake.keep]).
@@ -2423,13 +2452,7 @@ func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.Fil
 		}
 	}
 	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
-		switch {
-		case a.Unloaded == b.Unloaded:
-			return strings.Compare(a.Path, b.Path)
-		case b.Unloaded:
-			return -1
-		}
-		return 1
+		return cmp.Or(executorkeep.FileRank(a.Binary, a.Unloaded)-executorkeep.FileRank(b.Binary, b.Unloaded), strings.Compare(a.Path, b.Path))
 	})
 	past := map[string]bool{}
 	size, files := int64(0), 0

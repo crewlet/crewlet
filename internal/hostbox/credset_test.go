@@ -256,20 +256,20 @@ func TestWhatAKilledWriteStagedIsGoneByTheNextHold(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "credentials")
 			writeRaw(t, dir, map[string]string{
-				"auth.json": "a", "config.toml": "c", stagedPrefix + "killed": `{"token":"staged"}`,
+				"auth.json": "a", "config.toml": "c", StagedPrefix + "killed": `{"token":"staged"}`,
 			})
 			journal, err := json.Marshal(credentialJournal{Version: journalVersion,
 				Write: map[string][]byte{"auth.json": []byte(`{"token":"staged"}`)}, Remove: []string{}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			other := filepath.Join(root, stagedPrefix+"another-writer")
+			other := filepath.Join(root, StagedPrefix+"another-writer")
 			writeRaw(t, root, map[string]string{filepath.Base(stagedJournal(dir)): string(journal),
 				filepath.Base(other): "another writer's"})
 			if err := hold(dir); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			for _, path := range []string{filepath.Join(dir, stagedPrefix+"killed"), stagedJournal(dir)} {
+			for _, path := range []string{filepath.Join(dir, StagedPrefix+"killed"), stagedJournal(dir)} {
 				if _, err := os.Lstat(path); !os.IsNotExist(err) {
 					t.Errorf("%s left %s, which a killed write staged: %v", name, path, err)
 				}

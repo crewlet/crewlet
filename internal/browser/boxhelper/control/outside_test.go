@@ -10,6 +10,16 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 )
 
+// steadyScroll is an element that keeps every scroll of its page on the main
+// thread, for a page a case waits on the scroll of. Chromium animates a key's
+// scroll on the compositor otherwise, timed from the key: where the main
+// thread is busy past the animation's length before it hands it over, the
+// animation is over as it starts, and Chromium fires scrollend, or nothing,
+// and never moves the page. Two backgrounds fixed to the view are what the
+// compositor cannot draw a scroll under; one alone it can.
+const steadyScroll = `<i style="position:absolute;left:0;top:0;width:1px;height:1px;` +
+	`background:linear-gradient(#fff,#fff) fixed,linear-gradient(#fff,#fff) fixed"></i>`
+
 // outsidePage is a browser_evaluate function that lays out a page 4,000 px
 // tall, nothing focused, holding, fixed in the view, 200 by 30, a button #go
 // at 20, 20, whose click adds a history entry and a fragment, a text input #q
@@ -25,7 +35,8 @@ import (
 const outsidePage = `() => {
 	const at = (top) => 'position:fixed;left:20px;width:200px;height:30px;top:' + top + 'px'
 	document.body.style.cssText = 'margin:0;height:4000px'
-	document.body.innerHTML = '<button id=go style="' + at(20) + '">go</button><input id=q style="' + at(70) +
+	document.body.innerHTML = '` + steadyScroll + `' +
+		'<button id=go style="' + at(20) + '">go</button><input id=q style="' + at(70) +
 		'"><input id=pin type=password style="' + at(120) + '"><div id=ed contenteditable style="' + at(170) +
 		'"></div><canvas id=cv tabindex=0 style="' + at(220) + '"></canvas><div id=lock tabindex=0 ' +
 		'aria-label=Password style="' + at(270) + '"></div><canvas id=cvpw tabindex=0 aria-label=Password ' +
@@ -246,7 +257,8 @@ func TestTextReadsTheFieldAgainOnceItsShiftIsDown(t *testing.T) {
 const shiftPage = `() => {
 	const at = (top) => 'position:fixed;left:20px;width:200px;height:30px;top:' + top + 'px'
 	document.body.style.cssText = 'margin:0;height:4000px'
-	document.body.innerHTML = '<input id=q style="' + at(20) + '"><select id=menu style="' + at(70) +
+	document.body.innerHTML = '` + steadyScroll + `' +
+		'<input id=q style="' + at(20) + '"><select id=menu style="' + at(70) +
 		'"><option>one</option><option>two</option></select><input id=pin type=password style="' + at(120) +
 		'"><button id=mark style="position:fixed;left:400px;top:20px;width:80px;height:30px">mark</button>'
 	const keys = []

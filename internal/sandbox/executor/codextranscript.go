@@ -44,14 +44,6 @@ func (Codex) transcript(ctx context.Context, b *transcriptBuilder, archive io.Re
 	}
 }
 
-// codexIsMember reports whether name is a Codex archive's member: a rollout
-// under the name it is restored by ([codexCarriedName]), whatever thread it
-// names.
-func codexIsMember(name string) bool {
-	rest, ok := strings.CutPrefix(name, "rollout-"+codexCarriedStamp+"-")
-	return ok && strings.HasSuffix(rest, ".jsonl") && !strings.Contains(rest, "/")
-}
-
 // codexWalkBound is the longest rollout line a walk reads, its break among
 // it: [codexRolloutLine] reads one of [codexRolloutLineMaxBytes] and its break.
 const codexWalkBound = codexRolloutLineMaxBytes + 1

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -283,15 +284,17 @@ func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass
 }
 
 // Records is a source over the coordination records that name objects
-// (ADR-0206): a short-lived job's output, such as a company export's parts,
-// that no replicated table names. named lists every key the records name now,
-// and raises when the store cannot be read, never answering an empty list.
+// (ADR-0206) and no replicated table does: a company export's parts, what a
+// waiting harness memory names. named lists every key the records name now,
+// and raises when the store cannot be read, never answering an empty list. A
+// collection calls it ONCE ([References.recordsRead]).
 //
 // KEPT FROM THE COLLECTOR AND NOTHING ELSE: never audited, carried by a
-// backup, counted against the storage limit or copied by a store move, since a
-// job's output is the company's to ask for again. ADR-0027's rule holds as for
-// a row: a record names only a key minted within [objstore.RecordWithin] of its
-// write, so no record can come to name a key the collector judges.
+// backup or counted against the storage limit, since a record is short-lived.
+// A store move lists what waiting harness memory names for itself
+// (internal/objstore/migrate). ADR-0027's rule holds as for a row: a record names
+// only a key minted within [objstore.RecordWithin] of its write, so no record can
+// come to name a key the collector judges.
 func Records(name string, named func(ctx context.Context) ([]objstore.Key, error)) Source {
 	return recordSource{name: name, named: named}
 }
@@ -311,26 +314,29 @@ func (s recordSource) Barrier(context.Context) (statelog.Position, error) {
 
 // Referenced is which of among the records name now, read whole or not at all.
 func (s recordSource) Referenced(ctx context.Context, among []objstore.Key,
-	_ statelog.Position) (map[objstore.Key]struct{}, bool, error) {
+	at statelog.Position) (map[objstore.Key]struct{}, bool, error) {
 
-	out := map[objstore.Key]struct{}{}
 	if len(among) == 0 {
-		return out, true, nil
+		return map[objstore.Key]struct{}{}, true, nil
 	}
-	keys, err := s.named(ctx)
+	read, err := s.read(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	asked := make(map[objstore.Key]struct{}, len(among))
-	for _, k := range among {
-		asked[k] = struct{}{}
+	return read.Referenced(ctx, among, at)
+}
+
+// read is the source as its records stand now, read whole or not at all.
+func (s recordSource) read(ctx context.Context) (readRecords, error) {
+	keys, err := s.named(ctx)
+	if err != nil {
+		return readRecords{}, err
 	}
+	held := make(map[objstore.Key]struct{}, len(keys))
 	for _, k := range keys {
-		if _, ok := asked[k]; ok {
-			out[k] = struct{}{}
-		}
+		held[k] = struct{}{}
 	}
-	return out, true, nil
+	return readRecords{recordSource: s, held: held}, nil
 }
 
 func (recordSource) Required(statelog.Position) []objstore.Walk { return nil }
@@ -338,6 +344,46 @@ func (recordSource) Required(statelog.Position) []objstore.Walk { return nil }
 func (recordSource) Moved(statelog.Position) []objstore.Walk { return nil }
 
 func (recordSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+
+// readRecords is a [recordSource] over what its records named at one read.
+type readRecords struct {
+	recordSource
+	held map[objstore.Key]struct{}
+}
+
+func (r readRecords) Referenced(_ context.Context, among []objstore.Key,
+	_ statelog.Position) (map[objstore.Key]struct{}, bool, error) {
+
+	out := map[objstore.Key]struct{}{}
+	for _, k := range among {
+		if _, ok := r.held[k]; ok {
+			out[k] = struct{}{}
+		}
+	}
+	return out, true, nil
+}
+
+// recordsRead is r with its coordination records read, once for the whole
+// pass, however many objects it judges. Any that do not answer fail it.
+//
+// BEFORE THE TABLES ARE PINNED ([References.pin]). A harness memory that waits
+// becomes a row, and its record goes only once the row is committed, so a
+// record already gone here has its row in every table read after.
+func (r References) recordsRead(ctx context.Context) (References, error) {
+	out := slices.Clone(r)
+	for i, s := range r {
+		records, ok := s.(recordSource)
+		if !ok {
+			continue
+		}
+		read, err := records.read(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("objstore/collect: read the records of %s: %w", s.Name(), err)
+		}
+		out[i] = read
+	}
+	return out, nil
+}
 
 // view is what one pass read the references at: a floor per source.
 type view []statelog.Position

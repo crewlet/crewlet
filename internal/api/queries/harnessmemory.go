@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -91,27 +92,64 @@ type HarnessMemoryAnswer struct {
 	// env its runs get; on every page, empty for none.
 	VendorKept []string `json:"vendor_kept"`
 
+	// Waiting is the seat's memory not in Harnesses yet: taken, and waiting for a
+	// node that can apply it. On every page, NULL WHERE IT IS NOT KNOWN, the
+	// store it waits in having not answered.
+	Waiting *HarnessMemoryWaiting `json:"waiting"`
+
 	Next      string             `json:"next_cursor,omitempty"`
 	ReadLevel statelog.ReadLevel `json:"read_level"`
 }
 
-// HarnessMemorySet is one harness's files of a seat, in path order, and what
-// its newest apply left out (null where it left nothing out): kept on the
-// executor log beside the set, so it outlives the run whose take it was.
-type HarnessMemorySet struct {
-	Harness string                `json:"harness"`
-	Files   []HarnessMemoryFile   `json:"files"`
-	LeftOut *HarnessMemoryLeftOut `json:"left_out"`
+// HarnessMemoryWaiting is what waits of a seat's harness memory: from how many
+// runs, since when the oldest does (null for none), and how many more waiting
+// records do not read, which nothing will apply.
+type HarnessMemoryWaiting struct {
+	Runs   int        `json:"runs"`
+	Since  *time.Time `json:"since"`
+	Unread int        `json:"unread"`
 }
 
-// HarnessMemoryLeftOut is what a set's newest apply left out: each file by
-// why (executorkeep.LeftOutReason, a newer build's said as it came), how many
-// more, the turn whose take it was, and when the log applied it.
+// HarnessWaiting is the harness memory that waits, off the coordination store
+// ([coord.HarnessPendings]).
+type HarnessWaiting interface {
+	ListHarnessPending(ctx context.Context, handle string) (coord.HarnessPendingListing, error)
+}
+
+// harnessWaitingBudget is how long a page waits for what waits: a listing of a
+// few dozen headers is milliseconds, and a store that is down may not hold back
+// the files, which are read off another.
+const harnessWaitingBudget = 3 * time.Second
+
+// HarnessMemorySet is one harness's files of a seat, in path order, and what
+// its takes left out: kept on the executor log beside the set, so it outlives
+// the run whose take it was. A line a file and reason, however many takes named
+// it, the newest first. Empty where none left anything out, and NULL WHERE IT IS
+// NOT KNOWN: the data node that answered runs a build that does not say.
+type HarnessMemorySet struct {
+	Harness  string                 `json:"harness"`
+	Files    []HarnessMemoryFile    `json:"files"`
+	LeftOuts []HarnessMemoryLeftOut `json:"left_outs"`
+}
+
+// HarnessMemoryLeftOut is one file a set's takes left out, by why
+// (executorkeep.LeftOutReason, a newer build's said as it came), with the last
+// such take's size of it, its turn and when the log RECORDED it, which may be
+// long after the run. With no path it is the files no take could name, as many
+// as the last such take counted.
 type HarnessMemoryLeftOut struct {
-	Turn  string               `json:"turn_id"`
-	At    time.Time            `json:"at"`
-	Files []HarnessLeftOutFile `json:"files"`
-	More  int                  `json:"more"`
+	Path string                     `json:"path" untrusted:"name"`
+	Why  executorkeep.LeftOutReason `json:"why"`
+	Size *int64                     `json:"size"` // as [HarnessLeftOutFile.Size]
+	// Files is one, or how many a line with no path counts.
+	Files int `json:"files"`
+	// Takes is how many of the set's listed takes left it out.
+	Takes int       `json:"takes"`
+	Turn  string    `json:"turn_id"`
+	At    time.Time `json:"at"`
+	// Newest is whether the set's newest take is one of them: what is left out
+	// now, where every other line is past.
+	Newest bool `json:"newest"`
 }
 
 // HarnessLeftOutFile is one file an apply left out, and why, with its size
@@ -259,6 +297,9 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// BEFORE THE SETS: what is applied between the two is then in both, never in
+	// neither.
+	waiting := s.harnessWaiting(ctx, seat.Handle)
 	page, err := s.HarnessMemory.HarnessSets(ctx, seat.Handle, strings.TrimSpace(p.String("cursor")), fresh)
 	if err != nil {
 		return nil, harnessRefusal(err)
@@ -287,14 +328,14 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 			}
 			files = append(files, row)
 		}
-		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
+		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOuts: leftOutLines(set.LeftOuts)})
 	}
 	kept := s.HarnessMemory.VendorKept(seat.Handle)
 	if kept == nil {
 		kept = []string{}
 	}
-	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, VendorKept: kept, Next: page.Next,
-		ReadLevel: fresh.Level}, nil
+	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, VendorKept: kept, Waiting: waiting,
+		Next: page.Next, ReadLevel: fresh.Level}, nil
 }
 
 // harnessFormats are the formats a harness file is split and judged by, the
@@ -486,13 +527,75 @@ func harnessFileRow(f executordomain.HarnessFile) HarnessMemoryFile {
 		Size: f.Size, Binary: f.Binary, WrittenBy: f.WrittenBy, WrittenAt: f.WrittenAt.UTC()}, Entries: entries}
 }
 
-// leftOutRow is what a set's newest apply left out as this surface shows it,
-// or nil where it left nothing out.
-func leftOutRow(l *executordomain.HarnessLeftOut) *HarnessMemoryLeftOut {
-	if l == nil {
+// leftOutLines is what a set's takes, the newest first, left out as this surface
+// shows it, nil where the answer did not say. AN EMPTY TAKE LEADS where the
+// newest left nothing out ([executordomain.HarnessSet.LeftOuts]), so no line is
+// the newest's then.
+func leftOutLines(takes []executordomain.HarnessLeftOut) []HarnessMemoryLeftOut {
+	if takes == nil {
 		return nil
 	}
-	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: leftOutFiles(l.LeftOuts), More: l.More}
+	type line struct {
+		path string
+		why  executorkeep.LeftOutReason
+	}
+	lines, at := []HarnessMemoryLeftOut{}, map[line]int{}
+	for i, take := range takes {
+		said := map[line]bool{}
+		add := func(f HarnessLeftOutFile, files int) {
+			key := line{f.Path, f.Why}
+			if said[key] {
+				return
+			}
+			said[key] = true
+			if n, ok := at[key]; ok {
+				lines[n].Takes++
+				return
+			}
+			at[key] = len(lines)
+			lines = append(lines, HarnessMemoryLeftOut{Path: f.Path, Why: f.Why, Size: f.Size, Files: files, Takes: 1,
+				Turn: take.Turn, At: take.At, Newest: i == 0})
+		}
+		for _, f := range leftOutFiles(take.LeftOuts) {
+			add(f, 1)
+		}
+		if take.More > 0 {
+			add(HarnessLeftOutFile{}, take.More)
+		}
+	}
+	return lines
+}
+
+// harnessWaiting is what waits of handle's harness memory, nil where the store
+// did not say. RUNS, NOT RECORDS: a turn's jobs file one each, and a capture of no
+// change, which waits to clear its run's row alone, is no memory of anybody's.
+func (s Sources) harnessWaiting(ctx context.Context, handle string) *HarnessMemoryWaiting {
+	if s.HarnessWaiting == nil {
+		return nil
+	}
+	asking, cancel := context.WithTimeout(ctx, harnessWaitingBudget)
+	defer cancel()
+	listing, err := s.HarnessWaiting.ListHarnessPending(asking, handle)
+	if err != nil {
+		log.WarnContext(ctx, "harness_memory_waiting_unknown", "seat", handle, "error", err.Error(),
+			"detail", "the coordination store did not say whether harness memory of the seat waits to be "+
+				"applied, so its page says that is not known")
+		return nil
+	}
+	out := &HarnessMemoryWaiting{Unread: len(listing.Unread)}
+	turns := map[string]bool{}
+	for _, h := range listing.Heads {
+		if h.Changes == 0 {
+			continue
+		}
+		turns[h.Turn] = true
+		if out.Since == nil || h.ID.TakenAt.Before(*out.Since) {
+			since := h.ID.TakenAt.UTC()
+			out.Since = &since
+		}
+	}
+	out.Runs = len(turns)
+	return out
 }
 
 // leftOutFiles is each file l names as a client reads it.

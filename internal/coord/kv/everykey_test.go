@@ -2,12 +2,11 @@ package kv
 
 import (
 	"flag"
-	"reflect"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"unsafe"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -81,15 +80,7 @@ func (w *keyWrites) observe(t testing.TB, prefix string, store any) {
 	var handles []jetstream.KeyValue
 	switch s := store.(type) {
 	case *FleetStore:
-		fields := reflect.ValueOf(s).Elem()
-		for i := range fields.NumField() {
-			if f := fields.Field(i); f.Type() == reflect.TypeFor[jetstream.KeyValue]() {
-				// The field is the package's own, so it is read as itself:
-				// reflection hands out no unexported field's value otherwise.
-				handle := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface()
-				handles = append(handles, handle.(jetstream.KeyValue))
-			}
-		}
+		handles = slices.Collect(maps.Values(bucketsByField(t, s)))
 	case *Store:
 		handles = append(handles, s.leases.kv, s.duties.kv, s.counter.kv)
 	default:

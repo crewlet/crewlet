@@ -3,6 +3,8 @@ package jetstream
 import (
 	"testing"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -89,5 +91,56 @@ func TestAVolumeClaimsRoom(t *testing.T) {
 		if got := tc.claim.Unclaimed(); got != tc.want {
 			t.Errorf("%+v.Unclaimed() = %d, want %d", tc.claim, got, tc.want)
 		}
+	}
+}
+
+// THE COORDINATION RECORDS' ROOM IS WHAT NO STREAM MAY COME TO HOLD: a log's
+// whole ceiling is out of it before a byte is written and writing into the log
+// moves nothing, while a stream with no ceiling takes what it stores. A broker
+// that holds no file streams of this node's says none.
+//
+// Mutations, each red: count only what is stored; count only the ceilings.
+func TestTheCoordinationRoomLeavesEveryStreamItsCeiling(t *testing.T) {
+	t.Parallel()
+	const declared, ceiling = int64(9) << 30, int64(1) << 30
+	q := newQueueWith(t, Config{StoreDir: brokertest.TempDir(t), StoreMaxBytes: declared})
+	room := func() int64 {
+		t.Helper()
+		left, holds, err := q.CoordinationRoom()
+		if err != nil || !holds {
+			t.Fatalf("CoordinationRoom = (%d, %t, %v), want the file store's", left, holds, err)
+		}
+		return left
+	}
+	empty := room()
+	if empty > declared {
+		t.Fatalf("%d bytes are left of a %d-byte limit", empty, declared)
+	}
+	if err := q.EnsureDomainStream(t.Context(), budgetLog("ROOM", ceiling)); err != nil {
+		t.Fatalf("EnsureDomainStream: %v", err)
+	}
+	reserved := room()
+	if empty-reserved != ceiling {
+		t.Errorf("a log of a %d-byte ceiling took %d from the room", ceiling, empty-reserved)
+	}
+	payload := make([]byte, 256<<10)
+	if _, err := q.js.Publish(t.Context(), "crewlet.budget.ROOM.x", payload); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if wrote := room(); wrote != reserved {
+		t.Errorf("a write into the log's own ceiling moved the room by %d", reserved-wrote)
+	}
+	if _, err := q.js.CreateStream(t.Context(), jetstream.StreamConfig{Name: "UNBOUNDED",
+		Subjects: []string{"unbounded.>"}, Storage: jetstream.FileStorage}); err != nil {
+		t.Fatalf("CreateStream: %v", err)
+	}
+	if _, err := q.js.Publish(t.Context(), "unbounded.x", payload); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if took := reserved - room(); took < int64(len(payload)) {
+		t.Errorf("%d bytes stored under no ceiling took %d from the room", len(payload), took)
+	}
+	if left, holds, err := newQueue(t).CoordinationRoom(); err != nil || holds {
+		t.Errorf("an in-memory broker's room = (%d, %t, %v), want none", left, holds, err)
 	}
 }

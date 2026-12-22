@@ -261,11 +261,11 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	if o.collectorStopped || o.collector != nil {
 		return nil
 	}
-	records, err := e.exportRecords()
+	records, err := e.objectRecords()
 	if err != nil {
 		return err
 	}
-	c, err := e.newCollector(o.store, append(slices.Clone(refs), records))
+	c, err := e.newCollector(o.store, append(slices.Clone(refs), records...))
 	if err != nil {
 		return fmt.Errorf("engine: the object collector: %w", err)
 	}
@@ -282,18 +282,24 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	return nil
 }
 
-// exportRecords is the collector's source over the company's export records
-// in the coordination store, whose parts no table names (ADR-0206). Refused on
-// a node holding no coordination store, where every part would read unnamed.
-func (e *Engine) exportRecords() (collect.Source, error) {
+// objectRecords is the collector's sources over the coordination records that
+// name objects no table does (ADR-0206): a company export's parts, and every
+// object a harness memory still waiting names. Refused on a node holding
+// no coordination store, where every one of them would read unnamed.
+func (e *Engine) objectRecords() (collect.References, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
-		return nil, errors.New("engine: the object collector reads the company's export records " +
-			"in the coordination store, and this node holds none")
+		return nil, errors.New("engine: the object collector reads the company's export records and " +
+			"its waiting harness memory in the coordination store, and this node holds none")
 	}
 	fleet := e.backends.Fleet
-	return collect.Records(coord.CompanyExportClass, func(ctx context.Context) ([]objstore.Key, error) {
-		return coord.CompanyExportParts(ctx, fleet)
-	}), nil
+	return collect.References{
+		collect.Records(coord.CompanyExportClass, func(ctx context.Context) ([]objstore.Key, error) {
+			return coord.CompanyExportParts(ctx, fleet)
+		}),
+		collect.Records(coord.HarnessPendingClass, func(ctx context.Context) ([]objstore.Key, error) {
+			return coord.HarnessPendingObjects(ctx, fleet)
+		}),
+	}, nil
 }
 
 // newCollector is the collector this engine runs over refs in store: the one

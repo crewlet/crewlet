@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -30,6 +31,7 @@ type memoryApplies struct {
 	mu        sync.Mutex
 	got       []MemoryCapture
 	left      func(MemoryCapture) executorkeep.LeftOuts
+	waits     bool // what left answers is of a take that waits
 	unapplied bool
 	landed    *executorkeep.LeftOuts
 	unminted  error // fails every MintedAt
@@ -46,25 +48,31 @@ func (m *memoryApplies) applied() []MemoryCapture {
 	return slices.Clone(m.got)
 }
 
+// OpID names c by all that names a take, as the log's does.
+func (m *memoryApplies) OpID(c MemoryCapture) string {
+	return fmt.Sprintf("op/%s/%s/%s/%s/%s/%d", c.Handle, c.Harness, c.Provenance.Turn, c.Launch, c.State,
+		c.MintedAt.UnixMilli())
+}
+
 func (m *memoryApplies) ApplyMemory(_ context.Context, c MemoryCapture) (executorkeep.LeftOuts,
-	executorkeep.TakeState) {
+	executorkeep.TakeState, bool) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.got = append(m.got, c)
 	switch {
 	case m.landed != nil && c.State != executorkeep.TakeFinal:
-		return *m.landed, executorkeep.TakeFinal
+		return *m.landed, executorkeep.TakeFinal, false
 	case m.unapplied:
 		left := c.LeftOut
 		for _, f := range c.Changes {
 			left.Add(f.Path, executorkeep.LeftUnapplied)
 		}
-		return left, ""
+		return left, "", false
 	case m.left == nil:
-		return c.LeftOut, c.State
+		return c.LeftOut, c.State, false
 	}
-	return m.left(c), c.State
+	return m.left(c), c.State, m.waits
 }
 
 // takeOf has c make one read's take of run's memory that finds take in the
@@ -153,6 +161,52 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 	if prov.Turn != "t1" || !prov.Outside || len(prov.Authors) != 2 || writes.got[1].Handle != "swe" {
 		t.Errorf("the take was applied as %+v by %s, want turn t1, the sender and the late outside author",
 			prov, writes.got[1].Handle)
+	}
+}
+
+// A TAKE'S HARNESS IS ASKED ONLY WHERE THE BOX'S RECORD IS THE LAUNCH'S OWN and
+// the job is over, since the asking goes by that record. What it refuses is not
+// kept, and what it says of the rest is logged.
+//
+// Mutations, each red: ask of another launch's record, or of a job that runs;
+// apply a take it refused; or drop its words.
+func TestATakesHarnessIsAskedOnlyByItsOwnLaunchsRecord(t *testing.T) {
+	for name, c := range map[string]struct {
+		launch  string
+		over    bool
+		refuses error
+		asked   int
+		state   executorkeep.TakeState
+		says    string
+	}{
+		"kept":             {launch: "launch-digest", over: true, asked: 1, state: executorkeep.TakeFinal, says: "one thread went"},
+		"refused":          {launch: "launch-digest", over: true, refuses: errors.New("it dropped them"), asked: 1, state: executorkeep.TakeUntaken, says: "it dropped them"},
+		"another's record": {launch: "rewritten", over: true, state: executorkeep.TakeUnbased},
+		"a running job":    {launch: "launch-digest", state: executorkeep.TakeStillRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			store, writes, asked := NewCoordStore(memory.NewFleet(), fleetOf(time.Now)), &memoryApplies{}, 0
+			run := memoryRun(t, store, "launch-digest", nil)
+			c2 := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second}
+			due, err := c2.dueMemory(t.Context(), run, nil, &FakeRunner{Memory: func(context.Context, Sandbox, MemoryRoom) MemoryTake {
+				return MemoryTake{Harness: "claude-code", Launch: c.launch, Changes: []executorkeep.FileChange{memoryChange("a.md", "a")},
+					Check: func(context.Context) (string, error) { asked++; return "one thread went", c.refuses }}
+			}}, errors.New("no box here"))
+			if err != nil || due == nil {
+				t.Fatalf("a take of the run's memory is due as %+v, %v, want one", due, err)
+			}
+			due.untaken = nil // the box answers the take
+			c2.takeMemory(t.Context(), due, nil, c.over)
+			got := writes.applied()
+			if asked != c.asked || len(got) != 1 || got[0].State != c.state ||
+				(len(got[0].Changes) == 1) != (c.state == executorkeep.TakeFinal) {
+				t.Errorf("the harness was asked %d times and the take handed on as %+v; want %d and %s", asked, got, c.asked, c.state)
+			}
+			if said := logs.String(); c.says != "" && !strings.Contains(said, c.says) || c.asked == 0 && strings.Contains(said, "one thread went") {
+				t.Errorf("the take's log says %q, want %q", said, c.says)
+			}
+		})
 	}
 }
 
@@ -579,7 +633,7 @@ type memoryApplied struct {
 }
 
 func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts,
-	executorkeep.TakeState) {
+	executorkeep.TakeState, bool) {
 
 	m.before(c)
 	return m.MemoryWrites.ApplyMemory(ctx, c)
@@ -621,8 +675,8 @@ func TestARewriteKeepsWhatALaterBuildNestsInTheLeftOutFiles(t *testing.T) {
 		t.Errorf("a rewrite of the row left %s, want %s", got, later)
 	}
 	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "b.md", Why: executorkeep.LeftUnbased}}}
-	run.MemoryLeftOut = NewRunLeftOut(left)
-	const replaced = `{"files":[{"path":"b.md","why":"unbased"}],"more":0}`
+	run.MemoryLeftOut = NewRunLeftOut("op-1", left)
+	const replaced = `{"op_id":"op-1","files":[{"path":"b.md","why":"unbased"}],"more":0}`
 	if got := section(run); got != replaced {
 		t.Errorf("a new take left %s, want %s", got, replaced)
 	}
@@ -741,10 +795,12 @@ type memoryBox struct {
 // HARNESS'S MEMORY: nil where none was due or nothing was left out, a file by
 // name where one was read, and the memory's own directory where nothing was.
 // Only a read of a job that is over and on the log, or with nothing to put
-// there, marks the job's memory taken.
+// there, marks the job's memory taken. What is named is under the operation of
+// the take that named it, applied or not, so its word can be settled later.
 //
 // Mutations, each red: return before the row's write at any arm; mark a take
-// whose apply no node took, or one whose box's record is not the launch's.
+// whose apply no node took, or one whose box's record is not the launch's;
+// record a take under no operation, or under the final take's whatever it was.
 func TestAReadLeavesTheRunSayingWhatCameOfItsMemory(t *testing.T) {
 	t.Parallel()
 	const unscrubbed = "unscrubbed"
@@ -811,6 +867,13 @@ func TestAReadLeavesTheRunSayingWhatCameOfItsMemory(t *testing.T) {
 				}
 				if !slices.Equal(states, c.states) {
 					t.Errorf("the takes handed on were %v, want %v", states, c.states)
+				}
+				named := ""
+				if len(c.left) != 0 {
+					named = writes.OpID(writes.applied()[len(states)-1])
+				}
+				if got := row.MemoryLeftOut.OpID(); got != named {
+					t.Errorf("the row names its left-outs under %q, want %q", got, named)
 				}
 			})
 		})
@@ -941,6 +1004,201 @@ func TestEveryReadOfABoxHandsOnTheSameTake(t *testing.T) {
 	})
 }
 
+// A JOB'S FINAL TAKE REPLACES WHAT AN EARLIER READ OF IT SAID ON THE LOG, though
+// it found nothing changed: it is applied naming nothing where the row held that
+// read's word, and nothing goes on the log where the row held none or another
+// job's.
+//
+// Mutations, each red: apply no take that found nothing changed; apply every
+// one; tell the job's own earlier word by the row holding any.
+func TestAFinalTakeOfNothingReplacesItsJobsEarlierWord(t *testing.T) {
+	t.Parallel()
+	const own, others = "an earlier read of the job", "another job's take"
+	for name, want := range map[string][]executorkeep.TakeState{"nothing": nil,
+		own: {executorkeep.TakeUntaken, executorkeep.TakeFinal}, others: nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, box := memoryRig(t)
+				rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+				read := func() {
+					t.Helper()
+					if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
+						t.Fatalf("readBox: %v", err)
+					}
+					rig.awaitKeeps()
+				}
+				switch name {
+				case own:
+					box.err = errors.New("the box refused it")
+					read()
+					box.err = nil
+				case others:
+					var left executorkeep.LeftOuts
+					left.Add("a.md", executorkeep.LeftUnapplied)
+					if _, _, err := rig.pending.RecordMemoryTake(t.Context(), "t1", rig.get("t1").LaunchID,
+						MemoryOutcome{LeftOut: left, OpID: "op-of-another-job"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				box.take.Changes = nil
+				read()
+				var states []executorkeep.TakeState
+				for _, got := range writes.applied() {
+					states = append(states, got.State)
+				}
+				if row := rig.get("t1"); !slices.Equal(states, want) || row.MemoryLeftOut != nil || !row.Launch.MemoryTaken {
+					t.Errorf("the reads handed on %v and the row says %+v, taken %v; want %v, nothing left out and taken",
+						states, row.MemoryLeftOut.LeftOuts(), row.Launch.MemoryTaken, want)
+				}
+			})
+		})
+	}
+}
+
+// A TAKE THAT WAITED SETTLES ITS OWN WORD ON ITS RUN'S ROW, AND NO OTHER TAKE'S:
+// where the row still holds that take's operation its left-outs are replaced,
+// or cleared where none are left, on a run whose ending is decided too; a later
+// take's stand, and so does a row naming no operation. Saying what the row says
+// already writes nothing, and naming no operation is refused.
+//
+// Mutations, each red: settle whatever the row holds; settle by the turn alone;
+// leave an empty word on the row; answer a write where nothing changed.
+func TestAWaitingTakeSettlesItsOwnWordAlone(t *testing.T) {
+	t.Parallel()
+	pending := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftPending}}}
+	later := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied}}}
+	for name, c := range map[string]struct {
+		held  string
+		to    executorkeep.LeftOuts
+		want  []executorkeep.LeftOut
+		wrote bool
+	}{
+		"its own":                    {held: "op-1", to: later, want: later.Files, wrote: true},
+		"its own, with nothing left": {held: "op-1", wrote: true},
+		"its own, said already":      {held: "op-1", to: pending, want: pending.Files},
+		"a later take's":             {held: "op-2", to: later, want: pending.Files},
+		"one naming no operation":    {to: later, want: pending.Files},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
+			run := memoryRun(t, store, "launch-digest", nil)
+			if _, wrote, err := store.RecordMemoryTake(t.Context(), "t1", run.LaunchID, MemoryOutcome{LeftOut: pending,
+				Taken: true, OpID: c.held}); err != nil || !wrote {
+				t.Fatalf("the premise's take came to %v, %v", wrote, err)
+			}
+			if _, decided, err := store.DecideEnding(t.Context(), "t1", Decision{
+				License: License{WhileIn: Active, Launch: EveryLaunch}, Reason: types.ExecutorFailureSeatRemoved,
+				Detail: "the seat left the company"}); err != nil || !decided {
+				t.Fatalf("the premise's ending came to %v, %v", decided, err)
+			}
+			wrote, err := store.SettleMemoryTake(t.Context(), "t1", "op-1",
+				func(was executorkeep.LeftOuts) executorkeep.LeftOuts {
+					if !slices.Equal(was.Files, pending.Files) {
+						t.Errorf("it is handed %+v to settle, want what the take left out", was)
+					}
+					return c.to
+				})
+			if err != nil || wrote != c.wrote {
+				t.Errorf("settling answered %v, %v, want %v", wrote, err, c.wrote)
+			}
+			row, _, err := store.Get(t.Context(), "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := leftOnRow(row); !slices.Equal(got, c.want) || !row.Launch.MemoryTaken {
+				t.Errorf("the row names %v, taken %v, want %v and taken", got, row.Launch.MemoryTaken, c.want)
+			}
+			if len(c.want) == 0 && row.MemoryLeftOut != nil {
+				t.Errorf("with nothing left out the row still holds a word of the take, %+v", row.MemoryLeftOut.LeftOuts())
+			}
+			if c.wrote && len(c.want) != 0 && row.MemoryLeftOut.OpID() != "op-1" {
+				t.Errorf("the settled word is under %q, want the take's own operation", row.MemoryLeftOut.OpID())
+			}
+			if _, err = store.SettleMemoryTake(t.Context(), "t1", "", nil); err == nil {
+				t.Error("settling a take of no operation was accepted")
+			}
+		})
+	}
+}
+
+// A WORD THAT WAITS NEVER TAKES A TAKEN ROW BACK: one read of a box is told its
+// take waits, another lands the same take and its entry is settled, and the
+// first's word, written last, would say for good that something waits. A take of
+// state files alone waits too, and names none of them pending.
+//
+// Mutations, each red: let the row take a waiting word over a taken one; tell
+// waiting by the files named pending; refuse it on a row nothing took yet; refuse
+// every word over a taken one.
+func TestAWaitingWordNeverTakesATakenRowBack(t *testing.T) {
+	t.Parallel()
+	word := func(why executorkeep.LeftOutReason) executorkeep.LeftOuts {
+		return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: why}}}
+	}
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
+	run := memoryRun(t, store, "launch-digest", nil)
+	for _, step := range []struct {
+		name  string
+		came  executorkeep.LeftOuts
+		waits bool
+		wrote bool
+		want  []executorkeep.LeftOut
+	}{
+		{"a waiting word on a row nothing took", word(executorkeep.LeftPending), true, true, word(executorkeep.LeftPending).Files},
+		{"the word of the take that landed", word(executorkeep.LeftDelivered), false, true, word(executorkeep.LeftDelivered).Files},
+		{"a waiting word over that one", word(executorkeep.LeftPending), true, false, word(executorkeep.LeftDelivered).Files},
+		{"a landed take that left nothing out", executorkeep.LeftOuts{}, false, true, nil},
+		{"a waiting word over nothing left out", word(executorkeep.LeftPending), true, false, nil},
+		{"one of state files alone", word(executorkeep.LeftStateFile), true, false, nil},
+	} {
+		_, wrote, err := store.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
+			MemoryOutcome{LeftOut: step.came, Taken: true, Waits: step.waits, OpID: "op-1"})
+		if err != nil || wrote != step.wrote {
+			t.Errorf("%s came to %v, %v, want %v", step.name, wrote, err, step.wrote)
+		}
+		row, _, err := store.Get(t.Context(), "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := leftOnRow(row); !slices.Equal(got, step.want) || !row.Launch.MemoryTaken {
+			t.Errorf("after %s the row names %v, taken %v, want %v and taken", step.name, got,
+				row.Launch.MemoryTaken, step.want)
+		}
+	}
+}
+
+// A TAKE THAT WAITS SAYS SO TO THE ROW, whatever its files are named: one of state
+// files alone, told late that it waits, leaves the word of the read that landed the
+// same take.
+//
+// Mutation: hand the row the take without saying that it waits.
+func TestAWaitingTakeOfStateFilesAloneComesLate(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, writes, box := memoryRig(t)
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		run := rig.get("t1")
+		writes.waits, writes.left = true, func(MemoryCapture) executorkeep.LeftOuts {
+			return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.json", Why: executorkeep.LeftStateFile}}}
+		}
+		box.during = func() {
+			if _, wrote, err := rig.pending.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
+				MemoryOutcome{Taken: true, OpID: "op-1"}); !wrote || err != nil {
+				t.Errorf("the other read's word on the row came to %v, %v, want it written", wrote, err)
+			}
+		}
+		if _, _, err := rig.coordinator.readBox(t.Context(), run, BoxReadCollect); err != nil {
+			t.Fatalf("readBox: %v", err)
+		}
+		rig.awaitKeeps()
+		if row := rig.get("t1"); len(writes.applied()) != 1 || row.MemoryLeftOut != nil || !row.Launch.MemoryTaken {
+			t.Errorf("after %d applies the run names %v left out, taken %v, want one, nothing and taken",
+				len(writes.applied()), leftOnRow(row), row.Launch.MemoryTaken)
+		}
+	})
+}
+
 // A READ THAT TOOK NOTHING LOSES TO ONE THAT DID, whichever's write lands last:
 // the row refuses it, so nothing goes to the log, where it would stand over
 // what the other read applied.
@@ -956,8 +1214,8 @@ func TestAnUntakenReadLosesToATakenOne(t *testing.T) {
 		want := []executorkeep.LeftOut{{Path: "b.md", Why: executorkeep.LeftTooLarge}}
 		box.err = errors.New("the box refused it")
 		box.during = func() {
-			if wrote, err := rig.pending.RecordMemoryTake(t.Context(), "t1", run.LaunchID,
-				MemoryOutcome{LeftOut: executorkeep.LeftOuts{Files: want}, Taken: true}); !wrote || err != nil {
+			if _, wrote, err := rig.pending.RecordMemoryTake(t.Context(), "t1", run.LaunchID, MemoryOutcome{
+				LeftOut: executorkeep.LeftOuts{Files: want}, Taken: true, OpID: "op-1"}); !wrote || err != nil {
 				t.Errorf("the other read's word on the row came to %v, %v, want it written", wrote, err)
 			}
 		}
@@ -982,12 +1240,12 @@ type memoryRowWrites struct {
 }
 
 func (s *memoryRowWrites) RecordMemoryTake(ctx context.Context, turnID, launch string,
-	came MemoryOutcome) (bool, error) {
-	wrote, err := s.PendingStore.RecordMemoryTake(ctx, turnID, launch, came)
+	came MemoryOutcome) (string, bool, error) {
+	replaced, wrote, err := s.PendingStore.RecordMemoryTake(ctx, turnID, launch, came)
 	if wrote {
 		s.changes++
 	}
-	return wrote, err
+	return replaced, wrote, err
 }
 
 // A JOB'S LAST READ CHANGES ITS ROW ONCE FOR ITS MEMORY, left-outs or none: the

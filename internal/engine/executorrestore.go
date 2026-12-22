@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -62,15 +61,15 @@ func (r executorRestore) Session(ctx context.Context, handle, turn string) (exec
 var _ sandbox.SessionSearches = executorRestore{}
 
 // Searched reads the seat's other sessions a harness searching its own store
-// is handed, those kept after after, through the estate router's reads, at
+// is handed, those kept within kept, through the estate router's reads, at
 // [executordomain.SearchedRead]'s level, each the sandbox's view of its row,
 // with the heads the read's bound cut.
 func (r executorRestore) Searched(ctx context.Context, handle, conversationKey, harness string,
-	after time.Time) (sandbox.SearchedRows, error) {
+	kept executorkeep.SearchedKept) (sandbox.SearchedRows, error) {
 	if r.engine.router == nil {
 		return sandbox.SearchedRows{}, errors.New("this node has no estate router to read the executor log through")
 	}
-	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness, after,
+	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness, kept,
 		executordomain.SearchedRead())
 	if err != nil {
 		return sandbox.SearchedRows{}, err

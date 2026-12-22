@@ -900,6 +900,14 @@ func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
 			got.LeftOut.Files, last)
 	}
 
+	many.Changes = append(many.Changes, of("z.sqlite", 1, store))
+	first := fmt.Sprintf("%04d.md", executorkeep.HarnessSetMaxFiles-1)
+	if got = boundTake(many, nil); !maps.Equal(leftByPath(got), map[string]executorkeep.LeftOutReason{
+		first: executorkeep.LeftOverSet, last: executorkeep.LeftOverSet}) {
+		t.Errorf("a take with a store and two files too many leaves %v out, want %s and %s, never the store",
+			got.LeftOut.Files, first, last)
+	}
+
 	skill := func(c *executorkeep.FileChange) { c.Kind = executorkeep.FileSkill }
 	got = boundTake(sandbox.MemoryTake{Changes: []executorkeep.FileChange{of("skills/a/SKILL.md", half, skill),
 		of("skills/a/b.md", half, skill), of("skills/a/c.md", half, skill)}},

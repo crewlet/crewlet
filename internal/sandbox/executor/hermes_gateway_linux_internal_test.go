@@ -29,9 +29,7 @@ func TestAGatewayThatIsOverEndsTheStopsWaitAtOnce(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	paths := Paths{Home: t.TempDir()}
-	if err := os.MkdirAll(paths.HermesHome(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	HermesHomeInBox(t, paths)
 	// THE GATEWAY, OVER AND UNREAPED: this test binary is its parent, and reaps
 	// it only once the case ends.
 	gateway := procgrouptest.StartExitedMainThread(t, nil)

@@ -24,13 +24,15 @@ type memoryLog struct {
 	outcome statelog.Outcome
 	calls   []executordomain.Call
 	keys    []string
+	with    []string
 	files   []string
 	readErr error
 	kept    []string
 }
 
 func (l *memoryLog) RemoveHarnessFile(_ context.Context, c executordomain.Call,
-	_, _, _ string) (executordomain.HarnessResult, error) {
+	_, _, _, with string) (executordomain.HarnessResult, error) {
+	l.with = append(l.with, with)
 	return l.answer(c, "")
 }
 
@@ -64,7 +66,9 @@ func (l *memoryLog) HarnessSet(_ context.Context, handle, harness string,
 // memoryDelete is a delete over log, every reader past the harness record, its
 // announcements kept in announced.
 func memoryDelete(log *memoryLog, announced *[]types.SeatMemoryDeleted) seatMemoryDelete {
-	return seatMemoryDelete{writes: log, reads: log,
+	return seatMemoryDelete{writes: log, reads: log, with: func(harness, path string) string {
+		return map[string]string{"codex/threads.sqlite": "threads"}[harness+"/"+path]
+	},
 		now:     func() time.Time { return time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC) },
 		readers: func(context.Context) string { return "" },
 		announce: func(_ context.Context, ev types.SeatMemoryDeleted) {
@@ -118,6 +122,29 @@ func TestARetriedDeleteWritesOnce(t *testing.T) {
 	}
 	if log.keys[5] != "intro" || log.keys[0] != "" {
 		t.Errorf("the deletes were asked for entries %q, want the file's then the entry's", log.keys)
+	}
+}
+
+// A DATABASE GOES WITH THE FILES ONLY IT NAMES, and the answer says so; an entry
+// of a file, and a file nothing else is of, go alone.
+//
+// Mutations, each red: delete the database alone, or do not say what went with it.
+func TestADatabaseIsDeletedWithTheFilesItNames(t *testing.T) {
+	t.Parallel()
+	var announced []types.SeatMemoryDeleted
+	log := &memoryLog{}
+	d := memoryDelete(log, &announced)
+	database, entry := notesDelete("key-1"), notesDelete("key-2")
+	database.Harness, database.Path = "codex", "threads.sqlite"
+	entry.Harness, entry.Path, entry.Entry = "codex", "threads.sqlite", "intro"
+	for i, want := range []string{"threads", "", ""} {
+		done, err := d.remove(t.Context(), memoryAsker, []builtin.SeatMemoryTarget{database, notesDelete("key-3"), entry}[i])
+		if err != nil || done.With != want {
+			t.Errorf("delete %d says %q went with it (%v), want %q", i, done.With, err, want)
+		}
+	}
+	if !slices.Equal(log.with, []string{"threads", ""}) {
+		t.Errorf("the log was asked to delete %q with the files, want the database's alone", log.with)
 	}
 }
 
