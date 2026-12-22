@@ -3484,7 +3484,8 @@ A triage that decides nothing (no chain, a refusal, ninety seconds, an invalid
 answer) leaves the wake queued, logged `seat_wake_triaged` and counted
 `triage_failed`. A job triages at most sixteen wakes and a read four; each call
 is charged to the seat's budget as the turn's `wake_triage` spend. Every other
-wake waits with no call.
+wake waits with no call. A pause or a hold on the company that comes during a
+triage holds the wake like any other.
 
 ### Another writer's request is a turn of its own
 

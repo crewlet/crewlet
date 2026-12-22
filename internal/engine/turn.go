@@ -542,8 +542,9 @@ type holding struct {
 // result of a delivery one of them settled, set aside or handed back. It narrows
 // held at each point where the delivery stops being answerable for an event.
 //
-// Passed twice, a delivery meets what a redelivery of it would, so
-// [Dispatcher.dispatch] passes one again whose answers may be out of date.
+// Passed twice, a delivery meets what a redelivery of it would, so one whose
+// answers may be out of date passes them again: once a model was asked, for up
+// to [decisionTimeout] a question, here or by [Dispatcher.dispatch].
 func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) ([]*events.Event, queue.Result, bool) {
 
@@ -722,8 +723,15 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// of a conversation one of them works, or related to one, is routed to it
 	// and waits aside until it leaves; any other starts a turn beside them.
 	// After the answer offer, which a parked run is owed first.
-	if result, waits := d.waitBeside(ctx, handle, surviving, held); waits {
+	result, waits, asked := d.waitBeside(ctx, handle, surviving, held)
+	switch {
+	case waits:
 		return nil, result, true
+	case asked:
+		// EVERY GATE AGAIN: as a model was asked, the seat may have been paused,
+		// or a run may have read a wake of this delivery and left. It ends, since
+		// a wake is asked about once per job ([routeMemo]).
+		return d.gates(ctx, handle, surviving, held)
 	}
 
 	// A HELD CONVERSATION starts no turn: its wakes are settled unrun and
@@ -779,9 +787,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		return d.waitAside(ctx, handle, surviving, at, "the seat finishes what it is working on first")
 	}
 	if at.Asked {
-		// EVERY GATE AGAIN, since a model was asked and may have taken
-		// [decisionTimeout]: a pause, a company hold or a reassignment that came
-		// meanwhile keeps this delivery from starting as it does any other.
+		// EVERY GATE AGAIN: a pause, a company hold or a reassignment that came
+		// as the seat was asked keeps this delivery from starting as it does any
+		// other.
 		if surviving, outcome, settled = d.gates(ctx, handle, surviving, held); settled {
 			return outcome
 		}

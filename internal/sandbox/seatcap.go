@@ -464,19 +464,18 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 // HandBack hands back on handle's inbox the mail set aside under key though no
 // run's leaving freed it, for a caller that ended the wait itself
 // (internal/engine's intake), and answers how many. It lifts the hold
-// [Coordinator.HoldForAside] took as a run's leaving does: a list emptied any
-// other way would keep the inbox held until no run of the seat holds.
+// [Coordinator.HoldForAside] took WHATEVER THAT IS: the delivery that found the
+// list full may have waited by the choice now ended, though all the list holds
+// waits on a run. One that still waits takes the hold again.
 func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, error) {
 	if c.hold == nil {
 		return 0, nil
 	}
 	n, err := c.hold.Readmit(ctx, handle, key, "")
-	if n > 0 {
-		c.mu.Lock()
-		delete(c.asideFull, handle)
-		c.mu.Unlock()
-		c.reconcileHold(ctx, handle)
-	}
+	c.mu.Lock()
+	delete(c.asideFull, handle)
+	c.mu.Unlock()
+	c.reconcileHold(ctx, handle)
 	return n, err
 }
 
