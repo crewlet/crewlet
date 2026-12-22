@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // startRun puts a second run of swe's on the store, turn's, working conversation
@@ -90,6 +91,88 @@ func TestACommentOnARunThatTakesNothingNowIsKeptForIt(t *testing.T) {
 			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
 			if one, two := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); one != 1 || two != 0 {
 				t.Errorf("once it takes messages again the runs hold %d and %d, want the comment on the first", one, two)
+			}
+		})
+	}
+}
+
+// park parks turn on ask, put to asked where a person answers it.
+func (r *routerRig) park(t *testing.T, turn string, ask sandbox.Ask, asked ...string) {
+	t.Helper()
+	ctx := t.Context()
+	job := mustRow(t, r.store, turn).LaunchID
+	if got, err := r.store.RecordAsk(ctx, turn, job, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if err := r.store.MarkAwaiting(ctx, turn, sandbox.Clarification{Answerers: sandbox.Audience{Handles: asked},
+		AskedAt: time.Now().UTC().Add(-time.Minute)}); err != nil {
+		t.Fatalf("MarkAwaiting: %v", err)
+	}
+}
+
+// WHAT A PARKED RUN WAITS FOR IS HANDED TO NO OTHER RUN, though one still working
+// is about the same conversation, listed before the parked one or after it: taken
+// there, the question would never be answered. A colleague the question was not
+// put to answers nothing, so their word joins the run still working.
+//
+// Mutation: ask the runs in their order, ask only the first one parked, take any
+// message in the conversation as the answer, or leave out a run the engine
+// carries on, and a case goes red.
+func TestWhatAParkedRunWaitsForIsHandedToNoOther(t *testing.T) {
+	t.Parallel()
+	question := sandboxtest.Question("staging or production?", sandbox.AskToRequester)
+	wait := sandbox.Ask{Question: "waits for another run", Wait: &sandbox.RunWait{Turn: "run-9", Seat: "ops",
+		Reason: "it holds the branch"}}
+	for name, c := range map[string]struct {
+		park      func(t *testing.T, r *routerRig)
+		by        string
+		want      string // the run it is filed on, if any
+		untouched []string
+	}{
+		"the answer, the asking run newer": {func(t *testing.T, r *routerRig) {
+			r.startRun(t, "run-2", "chat:C1")
+			r.park(t, "run-2", question, "lead")
+		}, "lead", "", []string{"run-1", "run-2"}},
+		"the answer, the asking run older": {func(t *testing.T, r *routerRig) {
+			r.startRun(t, "run-2", "chat:C1")
+			r.park(t, "run-1", question, "lead")
+		}, "lead", "", []string{"run-1", "run-2"}},
+		"the answer to the second of two that ask": {func(t *testing.T, r *routerRig) {
+			r.startRun(t, "run-2", "chat:C2")
+			r.startRun(t, "run-3", "chat:C1")
+			r.park(t, "run-2", question, "lead")
+			r.park(t, "run-3", question, "lead")
+		}, "lead", "", []string{"run-1", "run-2", "run-3"}},
+		"a colleague's word, the asking run newer": {func(t *testing.T, r *routerRig) {
+			r.startRun(t, "run-2", "chat:C1")
+			r.park(t, "run-2", question, "lead")
+		}, "ceo", "run-1", []string{"run-2"}},
+		"a colleague's word, the asking run older": {func(t *testing.T, r *routerRig) {
+			r.startRun(t, "run-2", "chat:C1")
+			r.park(t, "run-1", question, "lead")
+		}, "ceo", "run-2", []string{"run-1"}},
+		"mail for a run waiting on another": {func(t *testing.T, r *routerRig) {
+			r.startRun(t, "run-2", "chat:C1")
+			r.park(t, "run-2", wait)
+		}, "ceo", "", []string{"run-1", "run-2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newChartRig(t)
+			c.park(t, r)
+			memo := newRouteMemo()
+			ev := r.post(t, c.by, "chat:C1", "staging", 7)
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+			for _, turn := range c.untouched {
+				if got := r.heldBy(t, turn); got != 0 {
+					t.Errorf("%s holds %d messages, want none", turn, got)
+				}
+				if c.want == "" && memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) {
+					t.Errorf("the message is decided for %s, want it asked about again once nothing waits for it", turn)
+				}
+			}
+			if c.want != "" && r.heldBy(t, c.want) != 1 {
+				t.Errorf("%s holds %d messages, want the colleague's", c.want, r.heldBy(t, c.want))
 			}
 		})
 	}

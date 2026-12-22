@@ -100,6 +100,7 @@
   - `internal/engine.TestACommentOnAPartOfItsItemNamesThePart`
   - `internal/engine.TestAMessagePastARunsCapIsLeftToATurnOfItsOwn`
   - `internal/sandbox.TestARunsNextJobHandsBackWhatWaitedOnTheLast`
+  - `internal/engine.TestWhatAParkedRunWaitsForIsHandedToNoOther`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -127,7 +128,7 @@
 
 **One router per busy seat**, on the node holding it, from the moment a run holds the seat until none does. It reads the inbox without consuming it (`EventQueue.Backlog`), at once, on a nudge (a publish, the seat's dispatch going idle, a lifted pause or hold) and at least every two minutes; never while a dispatch of the seat runs, whose own triggers may not be recorded worked yet. Below the cap the dispatcher's screen decides by the same rule, memo and lock. Each wake is decided once per job.
 
-**Whose work a wake is about is asked of every run the seat has**, one being collected, waiting on a person or finishing among them. A run that takes nothing now leaves its comments undecided: its next job takes them, or they run as turns once it ends. About two runs' work, a comment is the first's, and the second's only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
+**Whose work a wake is about is asked of every run the seat has**, one being collected, waiting on a person or finishing among them. A run that takes nothing now leaves its comments undecided: its next job takes them, or they run as turns once it ends. About two runs' work, a comment is the first's, and the second's only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. **What a parked run waits for is offered to none of them**, listed before it or after it: a reply that answers its question, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), or a message in the conversation of a run waiting on another. Somebody else's word beside the question answers nothing and joins a run still working. Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
 
 **A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice.
 

@@ -3641,6 +3641,11 @@ about its work is decided by identity (a conversation it works, the work item, a
 record the run wrote), never by how alike the words are, and no model is asked.
 A comment on a part of its item, a line of a diff or a slide, says which.
 
+**An answer goes to the run that asked.** While a run waits on a person's
+answer, that person's reply in its conversation is handed to no other of the
+seat's runs, though another works there too: the run that asked takes it once
+the seat is free.
+
 **Only a comment does**: a message, or a comment as it is made. An assignment, a
 closed issue, a review, a failed check, an answered decision and an edited
 comment are more than their words, so each runs as a turn of its own once the run

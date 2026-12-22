@@ -926,6 +926,30 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 	return true
 }
 
+// forParked reports whether ev is what one of runs is parked for, which no other
+// run is handed however it relates to it, and which the parked run gets once the
+// seat is free: the answer to its question, by the rule that matches one
+// ([sandbox.Reply.Best]), or a message in the conversation of a run waiting on
+// what the engine answers. Anything else in a parked run's conversation, a
+// colleague's word beside the question, joins the runs still working.
+func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
+	parked := slices.DeleteFunc(slices.Clone(runs), func(run sandbox.PendingRun) bool {
+		return !run.WaitsOn(run.LaunchID)
+	})
+	evs := []*events.Event{ev}
+	conv := sandbox.ConversationRef{Identity: conversationIdentityOf(evs), Partition: partitionKeyOf(evs)}
+	if len(parked) == 0 || !notify.Derived(conv.Identity) {
+		return false
+	}
+	if slices.ContainsFunc(parked, func(run sandbox.PendingRun) bool {
+		return run.EngineAnswers() && run.ConversationKey == conv.Identity
+	}) {
+		return true
+	}
+	_, answers := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs).Best(parked)
+	return answers
+}
+
 // routeWake files ev on the first of the runs it is for ([routeOf]) whose record
 // takes it, or leaves it on the inbox, and records each decision for its job in
 // memo; runs is every run the seat has listed, and work what each worked on, by
@@ -971,16 +995,14 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	}) {
 		return true
 	}
+	if e.forParked(handle, runs, ev) {
+		return true
+	}
 	refused, waits := false, false
 	for _, at := range to {
 		run := at.run
 		switch {
 		case run.LaunchID == "" || !run.TakesItems():
-			if slices.Contains(sandbox.Awaiting, run.Status) && at.rule == ruleConversation {
-				// THE CONVERSATION OF A QUESTION STILL OPEN: it may be the
-				// answer, which no other run about the same work is handed.
-				return true
-			}
 			waits = true
 			continue
 		case memo.done(run.LaunchID, id):
