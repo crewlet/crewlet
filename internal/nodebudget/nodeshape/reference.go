@@ -317,7 +317,8 @@ func writeBackground(b *strings.Builder) {
 	b.WriteString("The largest repository a node writes a bitmap of, and indexes without one, each with room for a " +
 		"clone of the whole repository beside it:\n\n| Node | Seats | Background budget | Bitmap (objects) | Index " +
 		"without one (objects) |\n" + rule(5))
-	shapes := append(gitletShapes(), shape{roles: withoutSeats, cores: 4, memory: 16 * gibi})
+	shapes := append(gitletShapes(), shape{roles: withoutSeats, cores: 4, memory: 16 * gibi},
+		shape{roles: withoutSeats, cores: 16, memory: 96 * gibi})
 	for _, s := range shapes {
 		d := s.divide()
 		if d.Short() > 0 {

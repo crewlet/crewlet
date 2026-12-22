@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +13,6 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -124,46 +122,32 @@ func TestTheStateLogsANodeIsSizedForAreTheRegisters(t *testing.T) {
 	}
 }
 
-// THE GUIDE AND THE REFERENCE SIZE A DATA NODE'S PAGE CACHE AS THE NODE DOES: its
+// THE REFERENCE SIZES A DATA NODE'S PAGE CACHE AS THE NODE DOES: its
 // connections at the default readers on up to eight cores, each row's figure for
-// one connection and for all of them, and the reference's rule for them, the part
-// of the memory and a connection's floor and cap.
+// one connection and for all of them, and the line's rule, the part of the memory
+// and a connection's floor and cap, from the options the engine opens its store
+// with.
 //
 // Mutations, each red: another share, floor or cap; a log more or less.
-func TestThePagesSizeThePageCacheAsTheNodeDoes(t *testing.T) {
+func TestTheReferenceSizesThePageCacheAsTheNodeDoes(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := strings.Join(strings.Fields(string(raw)), " ")
+	page := nodeshape.MemoryReference()
 	b := testBootstrap(t)
 	b.Store.MaxOpenConns = store.MinReaderConns
 	conns := storeOptions(&b, 0).NodeConnections(estateLogs())
-	wants := []string{fmt.Sprintf("A data node on up to eight cores holds %d connections", conns)}
 	kib := func(memory int64) int { return storeOptions(&b, memory).PageCacheKiB }
-	referenced := []string{
+	wants := []string{
 		fmt.Sprintf("A data node on up to %d cores holds %d connections", store.MinReaderConns, conns),
 		fmt.Sprintf("| one part in %d of the memory, from %d MiB to %d MiB a connection |",
 			(8<<20)/(conns*kib(8<<30)), kib(1)>>10, kib(1<<50)>>10),
 	}
 	for _, gib := range []int64{2, 4, 8, 16} {
-		each, whole := kib(gib<<30), int64(conns*kib(gib<<30))>>10
-		all := fmt.Sprintf("%d MiB", whole)
-		if whole == 1024 {
-			all = "1 GiB"
-		}
-		wants = append(wants, fmt.Sprintf("| %d GiB", gib), fmt.Sprintf("| %d MiB | %s |", each>>10, all))
-		referenced = append(referenced, fmt.Sprintf("| %d GiB | %d MiB | %s MiB |\n", gib, each>>10, spacedCount(whole)))
+		each := kib(gib << 30)
+		wants = append(wants, fmt.Sprintf("| %d GiB | %d MiB | %s MiB |", gib, each>>10,
+			spacedCount(int64(conns*each)>>10)))
 	}
 	for _, want := range wants {
 		if !strings.Contains(page, want) {
-			t.Errorf("docs/guides/deployment.md does not say %q", want)
-		}
-	}
-	reference := nodeshape.MemoryReference()
-	for _, want := range referenced {
-		if !strings.Contains(reference, want) {
 			t.Errorf("crewlet reference memory does not say %q", want)
 		}
 	}

@@ -1133,12 +1133,7 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 	if remedy == "" {
 		t.Fatalf("%s did not fire over a bitmap charged past a budget of nothing", statelog.KindCodeMaintenanceRefused)
 	}
-	transfer, serving, core := amount(t, gitproc.TransferMemory), amount(t, cache.ServingMemoryPerCore),
-		amount(t, gitproc.CoreMemory)
-	floorMiB, floorObjects := mib(floor), spaced(cache.FloorObjects)
-	alone, seats := mib(runtimeShare(false, memory)), mib(runtimeShare(true, memory))
-	perSet := mib(executor.LiveAdvancePoolBytes() * 10 / 9)
-	perReading := mib(executor.ReadingPoolBytes(executor.ReadingTypicalBytes) * 10 / 9)
+	floorObjects := spaced(cache.FloorObjects)
 	const lowered = "once the memory is less than the node's lines, its transfers' %s and the floor, " +
 		"and to nothing once it is less than the lines and the transfers"
 	restart := "a restart over the lowered memory sizes an unset %s to it, and refuses one set by hand that it " +
@@ -1156,26 +1151,12 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 			t.Errorf("the %s remedy does not say %q: %s", statelog.KindCodeMaintenanceRefused, want, remedy)
 		}
 	}
-	keeps := gitletKeeps(false, cores)
 	for _, page := range []struct {
 		path  string
 		wants []string
 	}{
 		{filepath.Join("docs", "concepts", "configuration.md"), []string{
-			fmt.Sprintf("keeps %s of its memory for every transfer it names whatever they serve, beside %s for "+
-				"each core its memory backs at %s a core less what keeps the background work its floor (%s "+
-				"MiB, one compaction of a repository of %s objects)", transfer, serving, core, floorMiB,
-				floorObjects),
-			fmt.Sprintf("both of what the executor's pools and the object store's buffers (%s MiB, or %s MiB on a "+
-				"node running seats too, and "+
-				"%s MiB for each further set of stage buffers and %s MiB for each further reading its memory "+
-				"backs past its floors), the answers in flight (%s MiB), the store's "+
-				"[page cache](../guides/deployment.md#the-page-cache) and the read lane (%s a core) leave", alone,
-				seats, perSet, perReading, mib(nodebudget.AnswersLine),
-				amount(t, gitproc.ReadMemory)),
-			fmt.Sprintf("A figure past the most transfers that leave the floor is refused at boot, naming that "+
-				"most: %d on %s and %s cores without seats", cache.TransfersHeld(memory, keeps(memory)),
-				amount(t, memory), word(t, cores)),
+			"A figure past the most transfers that leave the floor is refused at boot, naming that most",
 		}},
 		{filepath.Join("docs", "concepts", "gitlet.md"), []string{
 			"refuses to boot on a figure past the most transfers that leave the background work its floor, " +
@@ -1184,13 +1165,8 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetShort(t *testing.T) {
 			"Memory given back in place restores it; " + fmt.Sprintf(restart, "`gitlet.max_transfers`"),
 		}},
 		{filepath.Join("docs", "guides", "deployment.md"), []string{
-			fmt.Sprintf("keeps them first and sizes Gitlet by what is left "+
-				"([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), %s MiB for the transcript reads its "+
-				"API answers and its object store's buffers and %s MiB where it runs seats too, and %s MiB for each further set of stage "+
-				"buffers and %s MiB for each further reading its memory backs past its floors, %s MiB for the "+
-				"answers in flight", alone, seats, perSet, perReading, mib(nodebudget.AnswersLine)),
-			fmt.Sprintf("It is refused at boot: at the default `node.max_concurrent` give a node running seats "+
-				"beside Gitlet %s of memory or more in all", amount(t, seatsFloor(t))),
+			"A small node running seats beside Gitlet is left nothing for its background's floor and is refused at " +
+				"boot: give it the memory that page names",
 		}},
 	} {
 		path := filepath.Join(sourcetree.Root(t), page.path)

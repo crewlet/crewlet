@@ -27,6 +27,25 @@ var statedIn = []stated{
 		"executor's pools", "answers in flight", "page cache", "stores' rebuilds", "read lane", "serving share",
 		"background budget", "boxes' line", "transcript reads", "readings' floor", "set of stage buffers",
 		"transfer's memory", "core's memory", "background's floor", "default transfers"}},
+	{"concepts/configuration.md", "- **`max_processes`**: the git processes the node runs", "- **`max_checks`**", []string{
+		"read lane", "transfer's memory", "serving share", "background's floor", "executor's pools",
+		"object store's buffers", "answers in flight", "page cache"}},
+	{"concepts/object-store.md", "- **A read takes memory only as fast", "- **Credentials** are", []string{
+		"object store's buffers"}},
+	{"concepts/object-store.md", "Every pass first checks that the node keeps its memory floors", "3. **Restart every node",
+		[]string{"object store's buffers"}},
+	{"concepts/code-sandbox.md", "**Every store rebuild of a process shares another room**", "### A running job's session, saved as it works", []string{
+		"stores' rebuilds"}},
+	{"guides/deployment.md", "so a node hosting boxes keeps a line of its memory for its", "Set `GOMEMLIMIT` yourself",
+		[]string{"stores' rebuilds", "transfer's memory", "executor's pools", "set of stage buffers", "readings' floor",
+			"further reading", "seal and first restore", "further restore", "answers in flight",
+			"object store's buffers", "serving share", "core's memory", "background's floor", "boxes' line"}},
+	{"guides/deployment.md", "A node gives its store **a share of its memory**", "A keyed read is about a tenth",
+		[]string{}},
+	{"guides/deployment.md", "- **Memory for its transfers, cores for its reads.**", "reads and background indexing",
+		[]string{"transfer's memory"}},
+	{"guides/deployment.md", "the LARGE Gitlet node", "The node that publishes also holds:", []string{
+		"executor's pools", "answers in flight", "page cache", "read lane", "stores' rebuilds", "background's floor"}},
 }
 
 // text is the stretch, its white space made single spaces.
