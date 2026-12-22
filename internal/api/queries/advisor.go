@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/gather"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -189,6 +190,10 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		ev.AlarmsUnread = true
 	} else {
 		ev.Backup = backupEvidence(s.latestAlarms())
+	}
+	if ev.Unproven, err = s.unprovenBackups(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_backup_tests_unreadable", "error", err.Error())
+		ev.UnprovenUnread = true
 	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
@@ -369,6 +374,31 @@ func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
 		return advisor.Backup{Standing: true, Logs: logs}
 	}
 	return advisor.Backup{}
+}
+
+// unprovenBackups is every live node whose own backups nothing shows would restore,
+// by id. ONE THAT HAS SAID NOTHING YET leaves the source unread, as a node just
+// started does: read as clear, it would close what the last run found of it.
+func (s Sources) unprovenBackups(ctx context.Context) ([]advisor.UnprovenBackups, error) {
+	if s.Coord == nil || s.NodeStatuses == nil {
+		return nil, errors.New("queries: this node reads no status record to tell how the nodes' backups stand")
+	}
+	nodes, err := s.backupNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []advisor.UnprovenBackups
+	for _, n := range nodes {
+		switch {
+		case !n.said:
+			return nil, fmt.Errorf("queries: %s has not said yet how its backups stand", n.id)
+		case n.backups != nil && n.backups.Tests.Unproven:
+			tests := n.backups.Tests
+			out = append(out, advisor.UnprovenBackups{Node: n.id, Failed: tests.InARow, Due: tests.Since,
+				NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
+		}
+	}
+	return out, nil
 }
 
 // AccessFixAnswer is `advisor_access`: the change that grants an agent one

@@ -233,13 +233,13 @@ func TestAFailedKeepNamesTheDirectoryAndNoValue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProvisioned: %v", err)
 	}
-	// A directory named by the value holds what cannot be removed.
-	run(t, box, "mkdir -p "+handed+"/closed && printf "+handed+" > "+handed+"/closed/token && chmod 500 "+handed+"/closed")
+	// A directory named by the value holds one that cannot be entered.
+	run(t, box, "mkdir -p "+handed+"/closed && printf x > "+handed+"/closed/file && chmod 400 "+handed+"/closed")
 	t.Cleanup(func() {
 		_, _ = box.Exec(context.WithoutCancel(t.Context()), "chmod 700 "+handed+"/closed", sandbox.ExecOptions{})
 	})
 	_, err = homes.KeepBox(t.Context(), box.ID(), []string{handed})
-	if err == nil || !strings.Contains(err.Error(), "/closed/token could not be removed") ||
+	if err == nil || !strings.Contains(err.Error(), "/closed cannot be entered") ||
 		strings.Contains(err.Error(), handed) {
 		t.Errorf("the failed keep says %v, want the directory named and no value", err)
 	}

@@ -145,7 +145,7 @@ func TestAStandingIsPublishedWhereTheClientsOwnUpdateIs(t *testing.T) {
 				t.Fatalf("the client's own update: %v", err)
 			}
 			standing := coord.StandingOf(uuid.New(), "swe", 1)
-			if _, err := b.update(ctx, ours, []byte(ours), 0, &standing); err != nil {
+			if _, err := b.update(ctx, ours, []byte(ours), 0, stating(&standing)); err != nil {
 				t.Fatalf("an update stating a standing: %v", err)
 			}
 			subjects := map[string]string{}

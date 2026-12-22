@@ -17,7 +17,7 @@ import (
 // chat file a capture's archive holds, or a job's box at its collection, a
 // line at a time (qwencount.go): an upper bound of the figure the harness
 // compares with its point before the brief, judged in the box the launch gets
-// (chatpoint.go).
+// (qwenpoint.go).
 
 // errChatArchive is an archive that holds no one chat file the meter reads.
 var errChatArchive = errors.New("executor: the archive holds no one chat file")

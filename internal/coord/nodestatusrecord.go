@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -35,7 +36,7 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models and Growth are nil where not read.
+// ([NodeStatusRead]): MCP, Models, Growth and Machine are nil where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -83,12 +84,78 @@ type NodeStatusRecord struct {
 	// waited (the package doc's "A node's runs waiting for an operator").
 	ResumesBlocked *ResumesBlocked
 
+	// HarnessReads is which harness memory that waits this node can open. Nil
+	// is a node not saying. ON THE RECORD, since any node may be the one that
+	// ends what no node can open, and only a node knows its own ring.
+	HarnessReads *HarnessReads
+
+	// Backups is where this node's own backup schedule stands
+	// ([BackupSchedule]). Nil is a node that runs none (its Tier A leaves
+	// backups to somebody else, or it holds no company data), or one that does
+	// not say.
+	Backups *BackupSchedule
+
 	// Growth is what this node's growth products met at their vendors that an
 	// administrator must act on (internal/growth's Signals), read by every
 	// node's platform notices (internal/notice). Nil is a node that met
 	// nothing, or one that does not say. ON THE RECORD because only the node
 	// whose process met the vendor knows, and its clock is its own.
 	Growth *GrowthSignals
+
+	// Machine is what this node's machine is doing, as its meter last read it
+	// (internal/machine): its processors, memory, volumes and network. Nil is a
+	// node that has not read it yet, or one that does not say. ON THE RECORD
+	// because a node's kernel answers that node alone.
+	Machine *machine.Reading
+}
+
+// Bounds on a machine's row. MaxMachineVolumes is past what a node writes to,
+// one volume for each of [machine.Holdings] at most, and MaxMachineNameBytes
+// holds a mount's path or a system's name: a longer one is cut, never the row
+// refused. Of the boxes the row keeps the MaxMachineBoxes that hold the most
+// memory, whatever they are counted beside them, and cuts nothing a node writes
+// of one: MaxMachineBoxNameBytes is the longest an agent's handle and a check's
+// name may be, and MaxMachineBoxIDBytes holds a UUID, which a box's and a turn's
+// ids are. At their widest they store 15,698 bytes.
+const (
+	MaxMachineVolumes      = 16
+	MaxMachineNameBytes    = 256
+	MaxMachineBoxes        = 16
+	MaxMachineBoxNameBytes = 64
+	MaxMachineBoxIDBytes   = 40
+)
+
+// fitMachine is m within its row's bounds.
+func fitMachine(m machine.Reading) machine.Reading {
+	m.Volumes = slices.Clone(m.Volumes[:min(len(m.Volumes), MaxMachineVolumes)])
+	for i := range m.Volumes {
+		m.Volumes[i].Mount = fitBytes(m.Volumes[i].Mount, MaxMachineNameBytes)
+	}
+	if m.Crewlet != nil {
+		uses := *m.Crewlet
+		uses.Boxes = slices.Clone(uses.Boxes[:min(len(uses.Boxes), MaxMachineBoxes)])
+		for i := range uses.Boxes {
+			b := &uses.Boxes[i]
+			b.ID, b.TurnID = fitBytes(b.ID, MaxMachineBoxIDBytes), fitBytes(b.TurnID, MaxMachineBoxIDBytes)
+			b.Agent, b.Check = fitBytes(b.Agent, MaxMachineBoxNameBytes), fitBytes(b.Check, MaxMachineBoxNameBytes)
+		}
+		m.Crewlet = &uses
+	}
+	m.System.OS = fitWithin(m.System.OS, MaxMachineNameBytes)
+	m.System.Kernel = fitWithin(m.System.Kernel, MaxMachineNameBytes)
+	return m
+}
+
+// machineFromRow reads a node's machine row, nil where it holds no reading this
+// build can read.
+func machineFromRow(raw []byte) *machine.Reading {
+	var row struct {
+		Machine *machine.Reading `json:"machine"`
+	}
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return nil
+	}
+	return row.Machine
 }
 
 // GrowthSignals is a node's growth signals as its record carries them, each
@@ -144,6 +211,146 @@ type ResumesBlocked struct {
 // bytes, past the longest kind internal/agent/builtin names (24), so a build
 // that adds one travels whole and a value nothing names cannot grow the record.
 const MaxResumeBlockedKindBytes = 64
+
+// BackupSchedule is what a node says of its own backup schedule:
+// internal/backupschedule's Status, in numbers and codes. NO ERROR'S TEXT, which
+// names files and is the node's log's and its history's.
+type BackupSchedule struct {
+	// Dir is where its backups go, on its own host, bounded to
+	// [MaxBackupDirBytes], and Interval how old the newest may be before another
+	// is taken.
+	Dir      string
+	Interval time.Duration
+
+	// Kept is how many finished ones there are, Bytes what they take up and
+	// Newest when the last of them began, zero where there is none.
+	Kept   int
+	Bytes  int64
+	Newest time.Time
+
+	// Next is when another may begin, and Taking when the one being written did,
+	// zero while none is.
+	Next, Taking time.Time
+
+	// Owed is why the one that is due was not taken, one of
+	// internal/backupschedule's reasons bounded to [MaxBackupOwedBytes], empty
+	// where none is owed, and Since when that was first so. Needs and Free are the
+	// bytes a disk without the room wanted and had, Needs zero where nobody could
+	// say.
+	Owed        string
+	Since       time.Time
+	Needs, Free int64
+
+	Tests BackupTests
+}
+
+// BackupTests is where a node's test restores of those backups stand:
+// internal/backupschedule's TestStatus.
+type BackupTests struct {
+	// Passed is when the last one that passed ended, zero where none has, and
+	// Refused when the backup began that the last one found no restore would take,
+	// zero where it passed. InARow is how many in a row have come to that.
+	Passed, Refused time.Time
+	InARow          int
+
+	// Since is when one was first due that has not passed, zero where none is, and
+	// Owed why it could not be run, as [BackupSchedule.Owed] is, with the bytes the
+	// disk wanted and had.
+	Since       time.Time
+	Owed        string
+	Needs, Free int64
+
+	// Unproven is the node's own word, on its own clock, that nothing shows its
+	// backups would restore (TestStatus.Unproven). A reader goes by this: the
+	// instants above are the writer's clock, shown only.
+	Unproven bool
+}
+
+// MaxBackupOwedBytes bounds [BackupSchedule.Owed] and [BackupTests.Owed] on the
+// wire, past the longest reason this build names (8 bytes), so one a newer build
+// adds travels whole.
+const MaxBackupOwedBytes = 32
+
+// meta is the tests' part of a schedule, nil where there is nothing to say of any.
+func (t BackupTests) meta() map[string]any {
+	out := map[string]any{}
+	for key, at := range map[string]time.Time{"passed": t.Passed, "refused": t.Refused, "since": t.Since} {
+		if !at.IsZero() {
+			out[key] = stamp(at)
+		}
+	}
+	if t.InARow != 0 {
+		out["in_a_row"] = t.InARow
+	}
+	if t.Unproven {
+		out["unproven"] = true
+	}
+	if t.Owed != "" {
+		out["owed"] = map[string]any{"why": fitWithin(t.Owed, MaxBackupOwedBytes), "needs": t.Needs, "free": t.Free}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// backupTestsFromMeta reads what a schedule says of its tests, zero where it says
+// nothing.
+func backupTestsFromMeta(v any) BackupTests {
+	row, _ := v.(map[string]any)
+	t := BackupTests{Passed: instant(row["passed"]), Refused: instant(row["refused"]),
+		InARow: intFromMeta(row["in_a_row"]), Since: instant(row["since"])}
+	t.Unproven, _ = row["unproven"].(bool)
+	if owed, ok := row["owed"].(map[string]any); ok {
+		t.Owed = stringFromMeta(owed["why"])
+		t.Needs, _ = int64FromMeta(owed["needs"])
+		t.Free, _ = int64FromMeta(owed["free"])
+	}
+	return t
+}
+
+// meta is the schedule's part of a node's own row, nil where there is none.
+func (b *BackupSchedule) meta() map[string]any {
+	if b == nil {
+		return nil
+	}
+	out := map[string]any{
+		"dir": fitWithin(b.Dir, MaxBackupDirBytes), "interval_ms": millisUp(b.Interval),
+		"kept": b.Kept, "bytes": b.Bytes, "next": stamp(b.Next),
+	}
+	if !b.Newest.IsZero() {
+		out["newest"] = stamp(b.Newest)
+	}
+	if !b.Taking.IsZero() {
+		out["taking"] = stamp(b.Taking)
+	}
+	if b.Owed != "" {
+		out["owed"] = map[string]any{"why": fitWithin(b.Owed, MaxBackupOwedBytes), "since": stamp(b.Since),
+			"needs": b.Needs, "free": b.Free}
+	}
+	if tests := b.Tests.meta(); tests != nil {
+		out["tests"] = tests
+	}
+	return out
+}
+
+// backupsFromMeta reads a node's schedule, nil where its row names none.
+func backupsFromMeta(v any) *BackupSchedule {
+	row, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	b := &BackupSchedule{Dir: stringFromMeta(row["dir"]), Interval: millis(row["interval_ms"]),
+		Kept: intFromMeta(row["kept"]), Newest: instant(row["newest"]), Next: instant(row["next"]),
+		Taking: instant(row["taking"]), Tests: backupTestsFromMeta(row["tests"])}
+	b.Bytes, _ = int64FromMeta(row["bytes"])
+	if owed, ok := row["owed"].(map[string]any); ok {
+		b.Owed, b.Since = stringFromMeta(owed["why"]), instant(owed["since"])
+		b.Needs, _ = int64FromMeta(owed["needs"])
+		b.Free, _ = int64FromMeta(owed["free"])
+	}
+	return b
+}
 
 // NodeStatusRecords is the fleet's status records, each node's filed as rows
 // (nodestatusrows.go).
@@ -537,11 +744,11 @@ type ModelLimit struct {
 	Read bool
 }
 
-// MaxModelLimits bounds the windows a model row carries: a plan has a handful
-// (Claude Code names four), and a profile's map is what names them.
+// MaxModelLimits bounds the windows a model row carries: every one a sign-in
+// keeps (harness.MaxLimits).
 const MaxModelLimits = 8
 
-// MaxModelLimitModelBytes bounds a window's model family ("opus") on the wire.
+// MaxModelLimitModelBytes bounds the models a window is of ("opus") on the wire.
 const MaxModelLimitModelBytes = 32
 
 // ModelSitOut is a sit-out window on the wire.
@@ -557,8 +764,10 @@ type ModelSitOut struct {
 	Left time.Duration
 
 	// Window is which of the vendor's limits it is, in harness's words
-	// (session, weekly, model, unknown).
-	Window string
+	// (session, weekly, model, unknown), and Of the models a model's own is of,
+	// as the vendor names them ([ModelLimit.Model]); "" where its report named
+	// none.
+	Window, Of string
 
 	// Said is the head of the vendor's own sentence, bounded to
 	// [MaxModelSaidBytes].
@@ -956,6 +1165,9 @@ func (m ModelStatus) meta() map[string]any {
 		if !o.ResetsAt.IsZero() {
 			sit["resets_at"] = stamp(o.ResetsAt)
 		}
+		if o.Of != "" {
+			sit["of"] = fitBytes(o.Of, MaxModelLimitModelBytes)
+		}
 		row["sitting_out"] = sit
 	}
 	if !m.LastAnswer.IsZero() {
@@ -1231,6 +1443,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 			Since:    instant(sit["since"]),
 			Left:     millis(sit["left"]),
 			Window:   stringFromMeta(sit["window"]),
+			Of:       stringFromMeta(sit["of"]),
 			Said:     stringFromMeta(sit["said"]),
 		}
 	}

@@ -374,6 +374,8 @@ const (
 	UnreadFailures = "failed_turns"
 	// UnreadMarks is what the turns' reviews marked in their runs.
 	UnreadMarks = "step_marks"
+	// UnreadBackupTests is where the nodes' test restores of their backups stand.
+	UnreadBackupTests = "backup_tests"
 )
 
 // Inputs is what one answer is read from.

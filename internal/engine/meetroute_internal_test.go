@@ -19,17 +19,16 @@ import (
 )
 
 // THE DELIVERY ORDER, first match, on the facts the seat's holder reads: a
-// message reaches the run of the seat that is in the meet, or its run on the
-// meet's work, which joins; never another run, nor a paused or held seat; a
-// run that cannot read it now leaves the seat busy rather than starting a
-// second turn; a turn of its own (rule 5) is asked for only where nothing
-// before it matched, and never for a run's key, which leaves `ended` where
-// its run is gone. A closed meet's words, and the engine's own, reach a run
-// already there or nobody.
+// message reaches the seat's run in the meet, or on its work, which joins; one
+// that cannot read it now leaves the seat busy; a turn of its own (rule 5) is
+// asked for last, and never for a run's key, which leaves `ended`. A closed meet's
+// words, and the engine's own, reach a run already there, by the meet's record too
+// for a member's last one, and wait for it: nobody leaves for them.
 //
 // Mutation: hand the note to the first routable run whatever its meets
-// (any-run), ask rule 5 before rule 4 (start-first), or match a run key by
-// anything but its turn id, and this goes red.
+// (any-run), ask rule 5 before rule 4 (start-first), match a run key by
+// anything but its turn id, have the seat leave for the engine's word, or settle
+// what a run in a closed meet cannot take yet, and this goes red.
 func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
@@ -54,6 +53,20 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	asking := sandbox.PendingRun{TurnID: "asking", Status: sandbox.StatusAwaiting, Meets: []uuid.UUID{id},
 		ParkedCalls: []sandbox.CallWait{{Ask: true}}}
 	parked := sandbox.PendingRun{TurnID: "parked", Status: sandbox.StatusAwaiting, Meets: []uuid.UUID{id}}
+	reviewed := inIt
+	reviewed.Status = sandbox.StatusResumed
+	onItemReviewed := onItem
+	onItemReviewed.Status = sandbox.StatusResumed
+	// over is the meet closed with the seat in it through run in, and dropped
+	// that run once the close took the meet off its row.
+	over := closed
+	over.Participants = []meet.Participant{{Seat: "lead", State: meet.StateJoined},
+		{Seat: "swe", State: meet.StateJoined, TurnID: "in"}}
+	dropped, droppedReviewed, droppedParked := inIt, reviewed, parked
+	dropped.Meets, droppedReviewed.Meets, droppedParked.Meets = nil, nil, nil
+	droppedParked.TurnID = "in"
+	overWithRun := withRun
+	overWithRun.ClosedAt = closed.ClosedAt
 	ending := inIt
 	ending.TurnID, ending.Ending = "ending", &sandbox.RecordedEnding{}
 
@@ -114,6 +127,30 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 			meetVerdict{act: meetStale}, false},
 		{"the engine's word starts nothing", open, "", "", []sandbox.PendingRun{other}, free,
 			meetVerdict{act: meetStale}, false},
+		{"the engine's word waits for a run in review", open, "", "", []sandbox.PendingRun{reviewed}, free,
+			meetVerdict{act: meetWaits, run: reviewed}, false},
+		{"the engine's word leaves no seat for a run left to a person", open, "", "", []sandbox.PendingRun{parked},
+			free, meetVerdict{act: meetStale}, false},
+		{"the engine's word leaves no seat for a run on the work", open, "", "",
+			[]sandbox.PendingRun{onItemReviewed}, free, meetVerdict{act: meetStale}, false},
+		{"a member's message leaves the seat of a run in review busy", open, "", "lead",
+			[]sandbox.PendingRun{reviewed}, free, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, false},
+		{"the last message finds the run the close took out", over, "", "lead", []sandbox.PendingRun{other, dropped},
+			free, meetVerdict{act: meetNote, run: dropped}, false},
+		{"the last message waits for that run in review", over, "", "lead", []sandbox.PendingRun{droppedReviewed},
+			free, meetVerdict{act: meetWaits, run: droppedReviewed}, false},
+		{"the last message waits for no run left to a person", over, "", "lead",
+			[]sandbox.PendingRun{droppedParked}, free, meetVerdict{act: meetStale}, false},
+		{"the last message reaches no other run", over, "", "lead", []sandbox.PendingRun{other, onTalk}, free,
+			meetVerdict{act: meetStale}, false},
+		{"the close is not told twice", over, "", "", []sandbox.PendingRun{dropped}, free,
+			meetVerdict{act: meetStale}, false},
+		{"the last message to a run's key reaches it, joining nothing", overWithRun, "swe/in", "lead",
+			[]sandbox.PendingRun{dropped}, free, meetVerdict{act: meetNote, run: dropped}, false},
+		{"the last message to a run's key waits for its review", overWithRun, "swe/in", "lead",
+			[]sandbox.PendingRun{droppedReviewed}, free, meetVerdict{act: meetWaits, run: droppedReviewed}, false},
+		{"the engine's word to a run's key waits for its review", withRun, "swe/in", "",
+			[]sandbox.PendingRun{reviewed}, free, meetVerdict{act: meetWaits, run: reviewed}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

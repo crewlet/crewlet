@@ -168,23 +168,23 @@ const (
 )
 
 // agyGiven is the part of a run's script that keeps a resume from loading a
-// root its start does not add. 1.5.30 resumes a conversation with every
-// `--add-dir` it was ever given, given again or not, each read as it stands
-// (measured: testdata/agy/1.5.30/trust/measured.txt, M6), so a trust
-// withdrawn, or a checkout whose config changed or left, would go on loading.
-// agygiven records the start's roots ("$ch/roots") for its conversation
-// ([Paths.AgyGiven]), packed with it: for a resume before agy starts, its
-// roots then holding the record's, and for a new one once agy names it
-// ([agyThread]). A conversation continued with a recorded root its start does
-// not add, or with no record, is refused (refused, w), and the run starts one
-// of its own, which loads exactly its own roots ([agyFallBack]).
+// root its start does not add: 1.5.30 resumes a conversation with every
+// `--add-dir` it was ever given, each read as it stands (measured:
+// testdata/agy/1.5.30/trust/measured.txt, M6). THE START'S ROOTS ARE WRITTEN
+// ONCE, before agy starts ([agyStageRoots]), to a file of the run's own, gn, and
+// a run that cannot write them does not start. agygiven names it for the
+// conversation ([Paths.AgyGiven]), answering whether the record stands: a resume's before
+// agy starts, its roots then holding the record's, and a new one's once agy
+// names it ([agyThread]). A conversation continued with a recorded root its
+// start does not add (a trust withdrawn, a checkout changed or gone), or with
+// no record, is refused (refused, w), and the run starts one of its own, which
+// loads exactly its own roots ([agyFallBack]).
 func agyGiven(session Session, paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	given := q(paths.AgyGiven()) + `/"$s"`
-	line(`agygiven() { [ -n "$s" ] && mkdir -p %[1]s && cp "$ch/roots" %[2]s.next && mv -f %[2]s.next %[2]s; }`,
-		q(paths.AgyGiven()), given)
+	line(`agygiven() { [ -n "$s" ] && { [ ! -e "$gn" ] || mv -f "$gn" %[1]s; } && [ -f %[1]s ]; }`, given)
 	if !session.Continues {
 		return b.String()
 	}
@@ -198,6 +198,39 @@ func agyGiven(session Session, paths Paths) string {
 	line(`  fi`)
 	line(`fi`)
 	return b.String()
+}
+
+// agyStagedShape is the shell answering whether v, a variable of a script's, is
+// a name [Paths.AgyGivenStaged] may hold: `next.` and sixteen hex digits, so no
+// path and no conversation's id. Each digit is listed, a range being the
+// locale's.
+func agyStagedShape(v string) string {
+	return `case $` + v + ` in next.*[!0123456789abcdef]*) false;; next.????????????????) :;; *) false;; esac`
+}
+
+// agyStageRoots is the part of a run's script that writes the start's roots
+// ([agyRoots]) to a file of the run's own, gn, its name drawn here, and gives a
+// resume its record from it ([agyGiven]). THE NAME IS RECORDED BEFORE THE FILE
+// IS MADE ([Paths.AgyGivenStaged]), so whatever stops the run, the file goes: by
+// its script ([agyRunDir]), else by the clear before the box's next run
+// ([AntigravityCLI.stagedGone]). A box killed and then removed has no next
+// clear, so its file stays in a directory it shared, a few lines under a name
+// no other run takes. A name not drawn whole, or one that is there already,
+// starts nothing.
+func agyStageRoots(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`gr=next.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+{ %[1]s && printf '%%s\n' "$gr" > %[2]s && mkdir -p %[3]s && ( set -C; : > %[3]s/"$gr" ) && gn=%[3]s/$gr && cat "$ch/roots" > "$gn" && { [ "$k" != yes ] || agygiven; }; } || { echo 'crewlet: the run could not record which repositories its conversation is given, so it was not started' >&2; exit 1; }
+`, "{ "+agyStagedShape("gr")+"; }", q(paths.AgyGivenStaged()), q(paths.AgyGiven()))
+}
+
+// stagedGone removes the roots file a run killed outright left ([homeStager]):
+// the one [Paths.AgyGivenStaged] names, where that record is a file and the name
+// of its shape ([agyStagedShape]); a name of another shape is passed over.
+func (AntigravityCLI) stagedGone(p Paths) string {
+	at := shellword.Quote(p.AgyGivenStaged())
+	return `if [ -f ` + at + ` ] && [ ! -L ` + at + ` ] && IFS= read -r gr < ` + at + ` && { ` + agyStagedShape("gr") +
+		`; }; then rm -f -- ` + shellword.Quote(p.AgyGiven()) + `/"$gr" 2> /dev/null; fi`
 }
 
 // agyRestore is the restore of a carried archive of the conversation "$s":

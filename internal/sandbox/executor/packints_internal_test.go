@@ -36,7 +36,6 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
-		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
@@ -49,6 +48,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a store put in place":             placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
 		"a hash of Hermes's own skills":    hermesSumsCommand(hermesBundledSum, []string{"/home/user/a"}) + "\n" + hermesSumsCommand(hermesHubSum, []string{"/home/user/a"}),
 		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
+		"a run held for Codex's memory":    codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet}),
 		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
@@ -81,12 +81,12 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	}
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
-	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
-		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
+	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true,
+		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
 		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")

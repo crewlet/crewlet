@@ -301,6 +301,10 @@ func (l boxLayout) runFile() string { return filepath.Join(l.records(), runRecor
 // through it is read back from it.
 func (l boxLayout) startFile() string { return filepath.Join(l.records(), startRecord) }
 
+// leftFile is where a direct job's supervisor names the processes it could not
+// end ([logLeft]).
+func (l boxLayout) leftFile() string { return filepath.Join(l.records(), leftRecord) }
+
 // witnessFile records the engine process that last saw the box's job running,
 // which is how a job its engine's restart killed is told from one that ended
 // ([jobEnd]).
@@ -316,6 +320,7 @@ const (
 	envRecord         = "env" // with a name drawn per exec ([containerBox.envArgs])
 	witnessRecord     = "witness"
 	startRecord       = "job.start"
+	leftRecord        = "job.left"
 )
 
 // seededCredential is one login file a box was seeded with, as the box's
@@ -947,14 +952,14 @@ func containerJobStart(l boxLayout, pid int) jobStart {
 // killJobGroup ends a direct box's job and leaves the box and its files
 // ([Sandbox.KillJob]): through its supervisor where one runs ([endSupervised]),
 // which ends every process the job started. Where none does (no supervisor on
-// this platform, or the job killed it), by the group alone ([endGroup]). What
+// this platform, or the job killed it), by the group alone ([endGroup]): what
 // left that group is found by the box's mark, at its keep and its release
-// ([endMarked]).
+// ([endMarked]). What a supervisor could not end is said then too ([logLeft]).
 func killJobGroup(ctx context.Context, l boxLayout) {
-	if endSupervised(ctx, l) {
-		return
+	if !endSupervised(ctx, l) {
+		endGroup(ctx, l, time.Now())
 	}
-	endGroup(ctx, l, time.Now())
+	logLeft(l)
 }
 
 // endGroup ends the box's job group from here, timed from asked, when the job
@@ -1165,6 +1170,8 @@ type Local struct {
 	// before a box is made (export_test.go's ObserveCredentialWrites), and
 	// carried to each teardown on the box's layout.
 	credentialSteps hostbox.CredentialSteps
+	// groups is where this machine counts what each container box uses.
+	groups boxGroups
 }
 
 var _ Provider = (*Local)(nil)
@@ -1368,7 +1375,9 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", layout.id, "error", err.Error())
 	}
 	if !opts.build {
-		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement}); err != nil {
+		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement,
+			Seat: spec.Seat}); err != nil {
+
 			// LOST, the box is one its host's waiter or check runner cannot tell
 			// is still in use, so neither reclaims it — only, once nothing runs
 			// in it, the orphan reaper. Worth saying; not worth the box.
@@ -1583,6 +1592,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		// for a later reclaim.
 		awaitJobExit(ctx, layout)
 		endMarked(ctx, layout, 0)
+		logLeft(layout)
 	}
 	// A teardown like any other: the box may hold a login the run refreshed,
 	// and collecting it needs no resume. Nothing in the box runs after SIGKILL or
@@ -1590,6 +1600,9 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
 	collectCredentials(ctx, layout, readCredentialMap(layout))
+	if l.opts.Placement == Direct {
+		sweepPlaced(layout)
+	}
 	removeBox(layout)
 	localLog.Debug("local_sandbox_killed", "sandbox_id", sandboxID)
 	return nil
@@ -1602,6 +1615,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 // THROUGH THE ROOT OF THE DIRECTORY HOLDING EVERY BOX, by the box's name, so
 // no link in the box leads the removal anywhere else.
 func removeBox(l boxLayout) {
+	boxTally.Forget(l.id)
 	err := func() error {
 		boxes, err := os.OpenRoot(filepath.Dir(l.root))
 		if err != nil {
@@ -1656,6 +1670,10 @@ type boxRun struct {
 	TurnID    string    `json:"turn_id,omitempty"`
 	Check     string    `json:"check,omitempty"`
 	Placement Placement `json:"placement"`
+
+	// Seat is the agent id of the run's seat ([Spec.Seat]), for what the box uses to
+	// be told as whose ([BoxUse]).
+	Seat string `json:"seat,omitempty"`
 }
 
 // recordRun writes the box's record of what it was made for. A box made for
@@ -1853,14 +1871,26 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 			continue
 		}
 		collectCredentials(ctx, layout, readCredentialMap(layout))
+		if l.opts.Placement == Direct {
+			sweepPlaced(layout)
+		}
 		removeBox(layout)
 		localLog.Info("local_sandbox_orphan_reaped", "sandbox_id", layout.id)
 	}
 }
 
+// madeAt is when this box was made: its directory's own mtime, which nothing done
+// in it later moves.
+func madeAt(l boxLayout) (time.Time, error) {
+	info, err := os.Stat(l.root)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}
+
 // lastSeen is when this box was last known to be in use: the keepalive stamp
-// when there is one, else the directory's own mtime — which is the box's
-// CREATION time and nothing else.
+// when there is one, else when it was made.
 func lastSeen(l boxLayout) time.Time {
 	if records, err := l.openRecords(); err == nil {
 		info, err := records.Stat(aliveRecord)
@@ -1869,8 +1899,8 @@ func lastSeen(l boxLayout) time.Time {
 			return info.ModTime()
 		}
 	}
-	if info, err := os.Stat(l.root); err == nil {
-		return info.ModTime()
+	if made, err := madeAt(l); err == nil {
+		return made
 	}
 	// Vanished mid-scan. Report it as brand new so this pass leaves it alone
 	// rather than racing whatever is deleting it.

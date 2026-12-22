@@ -19,19 +19,23 @@ import (
 // sweep below cannot reach by reflection: a method expression, or a call with
 // the sweep's sample argument, so an entry whose method is gone does not compile.
 var unexportedPaths = map[string]func(Paths) string{
-	"claudeMemorySeen":     Paths.claudeMemorySeen,
-	"claudeMemoryLooks":    Paths.claudeMemoryLooks,
-	"grokMemoryDir":        Paths.grokMemoryDir,
-	"memoryLaunchRecord":   Paths.memoryLaunchRecord,
-	"memoryAnnounced":      Paths.memoryAnnounced,
-	"memoryListing":        Paths.memoryListing,
-	"memoryOwnerRead":      Paths.memoryOwnerRead,
-	"memorySetupCopy":      Paths.memorySetupCopy,
-	"memorySetupRead":      Paths.memorySetupRead,
-	"memoryStoreRead":      Paths.memoryStoreRead,
-	"memoryStated":         func(p Paths) string { return p.memoryStated("x") },
-	"claudeMemoryDir":      Paths.claudeMemoryDir,
-	"sessionReportStaging": Paths.sessionReportStaging,
+	"claudeMemorySeen":       Paths.claudeMemorySeen,
+	"codexRememberedAnswer":  Paths.codexRememberedAnswer,
+	"codexRememberedControl": Paths.codexRememberedControl,
+	"codexRememberIDs":       Paths.codexRememberIDs,
+	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
+	"grokMemoryDir":          Paths.grokMemoryDir,
+	"memoryLaunchRecord":     Paths.memoryLaunchRecord,
+	"memoryAnnounced":        Paths.memoryAnnounced,
+	"memoryListing":          Paths.memoryListing,
+	"memoryOwnerRead":        Paths.memoryOwnerRead,
+	"memorySetupCopy":        Paths.memorySetupCopy,
+	"memorySetupRead":        Paths.memorySetupRead,
+	"memoryStoreRead":        Paths.memoryStoreRead,
+	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
+	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
+	"claudeMemoryDir":        Paths.claudeMemoryDir,
+	"sessionReportStaging":   Paths.sessionReportStaging,
 }
 
 // workDirPaths is every path of [Paths] in the work directory, by the name of
@@ -469,19 +473,22 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // ([setupRecordRefused]), or the record staged afresh by the clear of what
 // stood there ([clearLaunchFiles], [memoryListCommand], [readSetupFiles]).
 var keptReaders = map[string]string{
-	"Grok.mendHome":      "shapesOf",
-	"Kimi.mendHome":      "shapesOf",
-	"Muse.mendHome":      "shapesOf",
-	"memorySetup":        "setupRecordRefused",
-	"museHold":           "recordShapes",
-	"Runner.priorPlaces": "setupRecordRefused",
-	"Runner.takeRow":     "setupRecordRefused",
-	"judgeSetup":         "readSetupFiles",
-	"keepStated":         "setupRecordRefused",
-	"listScopes":         "memoryListCommand",
-	"qwenStatedProjects": "setupRecordRefused",
-	"readIfAny":          "clearLaunchFiles",
-	"readSetupFiles":     "clearLaunchFiles",
+	"Grok.mendHome":         "shapesOf",
+	"Kimi.mendHome":         "shapesOf",
+	"Muse.mendHome":         "shapesOf",
+	"memorySetup":           "setupRecordRefused",
+	"museHold":              "recordShapes",
+	"Runner.checkoutScopes": "setupRecordRefused",
+	"Runner.priorPlaces":    "setupRecordRefused",
+	"Runner.takeRow":        "setupRecordRefused",
+	"codexThreadsChosen":    "readCodexAnswered",
+	"codexThreadsKept":      "readCodexAnswered",
+	"judgeSetup":            "readSetupFiles",
+	"keepStated":            "setupRecordRefused",
+	"listScopes":            "memoryListCommand",
+	"qwenStatedProjects":    "setupRecordRefused",
+	"readIfAny":             "clearLaunchFiles",
+	"readSetupFiles":        "clearLaunchFiles",
 }
 
 // EVERY READ OF A KEPT RECORD GOES THROUGH ITS SHAPE: a function that hands a
@@ -744,7 +751,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	putAt(t, p.memorySetupCopy(), "a run's\n")
-	putAt(t, p.HermesEnabled(), "")
+	putAt(t, p.HermesInstalledSkills(), "")
 	putAt(t, p.BinDir()+"/tool", "#!/bin/sh\n")
 	if err := os.Chmod(p.BinDir(), 0); err != nil {
 		t.Fatal(err)
@@ -763,7 +770,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 	if raw, err := os.ReadFile(p.Home + "/elsewhere"); err != nil || string(raw) != "a run's\n" {
 		t.Errorf("the clear changed what the link led to: %q, %v", raw, err)
 	}
-	if _, err := os.Stat(p.HermesEnabled()); err != nil {
+	if _, err := os.Stat(p.HermesInstalledSkills()); err != nil {
 		t.Errorf("a whole record is gone after the clear: %v", err)
 	}
 	if _, err := os.Stat(p.BinDir() + "/tool"); err != nil {

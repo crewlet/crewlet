@@ -62,7 +62,8 @@ func acceptingOnly(t *testing.T, accept *atomic.Pointer[string]) (*httptest.Serv
 		if r.Header.Get("Authorization") != "Bearer "+*accept.Load() {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = io.WriteString(w, `{"error":"invalid_token","echo":"`+r.Header.Get("Authorization")+`"}`)
+			_, _ = io.WriteString(w, `{"error":"invalid_token","echo":"`+r.Header.Get("Authorization")+
+				`","as_php":"`+strings.ReplaceAll(r.Header.Get("Authorization"), "/", `\/`)+`"}`)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -152,7 +153,12 @@ func TestAGrantWithNoTokenSendsNothingAndNeedsASignIn(t *testing.T) {
 }
 
 // THE TOKEN GOES TO THE CONFIGURED ORIGIN ALONE, as the configured headers do,
-// and an answer that echoes it is logged with it withheld.
+// and an answer that echoes it is logged with it withheld, as it is and as the
+// server's JSON encoder writes it, where the log's cut falls in it too; so is a
+// configured header's.
+//
+// Mutations, each red: withhold the token as it is alone; cut the answer before
+// the token is withheld; withhold the signed-in server's token alone.
 func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	t.Parallel()
 	var got atomic.Pointer[http.Header]
@@ -182,6 +188,12 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 	nobody := "at-nobody"
 	accept.Store(&nobody)
 	echo, _, _ := acceptingOnly(t, &accept)
+	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		_, _ = io.WriteString(w, strings.Repeat(".", maxLoggedErrorBody-len("at-e"))+token)
+	}))
+	t.Cleanup(long.Close)
 	var logged strings.Builder
 	var logMu sync.Mutex
 	logger := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
@@ -189,19 +201,65 @@ func TestATokenGoesToTheServersOriginAloneAndIsNeverLogged(t *testing.T) {
 		defer logMu.Unlock()
 		return logged.Write(p)
 	}), nil))
-	spec = httpSpec("vendor", echo.URL)
-	spec.Bearer = &scriptedBearer{token: "at-echoed-0123456789"}
-	if c, err := connect(t.Context(), spec, logger); err == nil {
+	for _, srv := range []*httptest.Server{echo, long} {
+		signedIn, configured := httpSpec("vendor", srv.URL), httpSpec("vendor", srv.URL)
+		signedIn.Bearer = &scriptedBearer{token: "at-echoed/0123456789"}
+		configured.Headers = map[string]string{"Authorization": "Bearer at-echoed/0123456789"}
+		for how, spec := range map[string]Spec{"signed in": signedIn, "configured": configured} {
+			if c, err := connect(t.Context(), spec, logger); err == nil {
+				_, _ = c.close(context.Background())
+				t.Fatalf("%s: a refused server connected", how)
+			}
+			logMu.Lock()
+			said := logged.String()
+			logged.Reset()
+			logMu.Unlock()
+			if !strings.Contains(said, "http_error") {
+				t.Fatalf("%s: the refusal was not logged: %s", how, said)
+			}
+			if strings.Contains(said, "0123456789") || strings.Contains(said, "at-e") {
+				t.Fatalf("%s: the log carries the token the server echoed: %s", how, said)
+			}
+		}
+	}
+}
+
+// A SERVER THAT QUOTES ITS OWN ADDRESS IS LOGGED AND REPORTED WITHOUT THE KEY IN
+// IT, as the whole address, as the path and query a server knows, and decoded.
+//
+// Mutations, each red: look for the whole address alone, in the log or in the
+// report; log the request's address as it is.
+func TestAnAddressesKeyIsWithheldWhereAServerQuotesItsPath(t *testing.T) {
+	t.Parallel()
+	const key, decoded = "opaque%2Fkey-value-42", "opaque/key-value-42"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "nothing at "+r.URL.RequestURI()+" or http://"+r.Host+r.URL.RequestURI()+
+			" for the key "+r.URL.Query().Get("api_key"))
+	}))
+	t.Cleanup(srv.Close)
+	spec := httpSpec("keyed", srv.URL+"/mcp?api_key="+key+"&region=eu-central-1")
+	log, rec := recorder()
+	if c, err := connect(t.Context(), spec, log); err == nil {
 		_, _ = c.close(context.Background())
-		t.Fatal("a refused server connected")
+		t.Fatal("a server that only fails connected")
 	}
-	logMu.Lock()
-	defer logMu.Unlock()
-	if !strings.Contains(logged.String(), "http_error") {
-		t.Fatalf("the refusal was not logged: %s", logged.String())
+	failed := rec.find("http_error")
+	if len(failed) == 0 {
+		t.Fatal("the failure was not logged")
 	}
-	if strings.Contains(logged.String(), "at-echoed-0123456789") {
-		t.Fatalf("the log carries the token the server echoed: %s", logged.String())
+	for _, r := range failed {
+		body, _ := r.Attrs["response_body"].(string)
+		at, _ := r.Attrs["url"].(string)
+		for _, said := range []string{body, at} {
+			if strings.Contains(said, key) || strings.Contains(said, decoded) || !strings.Contains(said, "region=eu-central-1") {
+				t.Errorf("the log says %q, want the key alone withheld", said)
+			}
+		}
+	}
+	said := said("nothing at /mcp?api_key="+key+"&region=eu-central-1 for the key "+decoded, spec)
+	if want := "nothing at /mcp?api_key=[withheld]&region=eu-central-1 for the key [withheld]"; said != want {
+		t.Errorf("the report says %q, want %q", said, want)
 	}
 }
 

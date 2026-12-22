@@ -36,7 +36,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -281,8 +280,9 @@ Usage:
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state
-  crewlet backup -dir PATH    Copy this node's store and stream estate, through
-                              the running engine, to a path on ITS host
+  crewlet backup [-dir PATH]  Copy this node's store and stream estate, through
+                              the running engine, to a path on ITS host, or
+                              beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
                               engine stopped (-dry-run reports, -force replaces)
   crewlet retention <cmd>     What the state log is holding, why it is not
@@ -326,7 +326,7 @@ Usage:
                               on their own scripts or against a candidate model
   crewlet mcp-relay SOCKET    Not for people: the MCP server a seat's harness
                               starts, relaying its stdio to the engine's tools
-  crewlet job-supervisor GRACE COMMAND...
+  crewlet job-supervisor [--left FILE] GRACE COMMAND...
                               Not for people: what a direct box's job runs under,
                               ending with it every process it started
   crewlet speech prepare -dir DIR
@@ -1883,10 +1883,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
 		// The identity estate's half of a rotation and the access log's
-		// commands, and the assistant's and executor sessions', which a
-		// rotation waits out.
+		// commands, and the assistant's, the executor sessions' and the
+		// waiting harness memory's, which a rotation waits out.
 		Identity: keyring, Assistant: assistantValues, Executor: executorValues,
-		Access: accessValues,
+		Waiting: e.Backends().Fleet, Access: accessValues,
 		// The config surface, so writing a value the company reads
 		// re-activates its revision (ADR-0070) through `POST /config/reload`'s Reload.
 		Config: configSurface,
@@ -1934,16 +1934,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// the applied epoch, the tool catalogue), read live on every probe
 	// through the reconciler that owns this node's config posture.
 	runtime, err := api.NewEngineRuntime(e, reconciler)
-	if err != nil {
-		return nil, err
-	}
-	// The engine's own wiring, every registered log included, so a backup
-	// names each and the trim and backup alarm can count it.
-	backupOpts, err := e.BackupOptions()
-	if err != nil {
-		return nil, err
-	}
-	backups, err := backup.New(backupOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -2152,6 +2142,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// A seat's harness files: rows through the estate router, a
 			// file kept in an object opened under this node's keyring.
 			HarnessMemory: harnessMemoryReads(e),
+			// What of it waits for a node to apply it.
+			HarnessWaiting: e.Backends().Fleet,
 			// Whether a launch continues each one (a relaunch of its turn or
 			// its conversation's next), decided as the launch decides: off the
 			// fleet's run records and the member the node holding the seat
@@ -2207,8 +2199,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		DeadLetters: feedDeadLetters(e),
 		// Both estates a node holds, reachable only from inside it: the store
 		// is locked to this process and the broker binds no socket
-		// (internal/backup).
-		Backup: backups,
+		// (internal/backup). The engine's one service, so a request and the
+		// node's own schedule never copy at once.
+		Backup: e.Backups(),
 		// The move of the company's files to S3, which only the engine can
 		// make: it reads the objects and the estate naming them, and ends
 		// with the fleet's coordination record.

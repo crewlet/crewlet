@@ -306,8 +306,10 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 	if err != nil {
 		return "", err
 	}
+	// The job before this one's, whose place this one's supervisor writes to.
+	logLeft(b.layout)
 	// Not exec.CommandContext: the job must outlive the turn that starts it.
-	argv := supervised(b.argv(inWorkdir(rel, cmd)))
+	argv := supervised(b.layout, b.argv(inWorkdir(rel, cmd)))
 	proc := exec.Command(argv[0], argv[1:]...) //nolint:noctx // deliberate; see above
 	proc.Dir = b.layout.home()
 	proc.Env = hostbox.Environ(b.childEnv(opts.Env))
@@ -348,7 +350,7 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
 	}
 	logUnsupervised(b.layout.id, gap)
-	go reap(proc)
+	go b.reap(proc)
 	// THIS PROCESS SAW IT START, and is its witness until another process
 	// of this engine finds it running ([witnessJob]).
 	witnessJob(b.layout)
@@ -361,7 +363,7 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 func (b *directBox) abandon(ctx context.Context, proc *exec.Cmd) {
 	killBelowPID(ctx, b.layout.id, proc.Process.Pid, JobStopGrace)
 	logSignal("kill", proc.Process.Pid, procgroup.Kill(proc.Process.Pid))
-	go reap(proc)
+	go b.reap(proc)
 }
 
 // Job implements [Sandbox] for a job on the engine host.
@@ -459,7 +461,7 @@ func (b *directBox) KillJob(ctx context.Context, commandID string) error {
 // reap waits on a detached job so it does not linger as a zombie. Its exit
 // status is discarded: the runner reads the job's outcome from its marker and
 // result files.
-func reap(proc *exec.Cmd) { _ = proc.Wait() }
+func (b *directBox) reap(proc *exec.Cmd) { _ = waitOf(proc, b.layout.id) }
 
 // homeRel maps an in-box path onto the box's home: the path relative to it,
 // which every access then makes through the home opened as an os.Root
@@ -688,6 +690,7 @@ func (b *directBox) Close(ctx context.Context) error {
 	killJobGroup(ctx, b.layout)
 	endMarked(ctx, b.layout, JobStopGrace)
 	collectCredentials(ctx, b.layout, b.credentials)
+	sweepPlaced(b.layout)
 	removeBox(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
 	return nil

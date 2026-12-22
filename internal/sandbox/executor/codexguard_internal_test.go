@@ -143,7 +143,7 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 			if got := read(homes); got != asked {
 				t.Errorf("Codex was asked in the homes %q beside the guard's, want %q", got, asked)
 			}
-			if got := read(paths.CodexGuardSaid()); !strings.Contains(got, said) || (got == "") != (said == "") {
+			if got := read(paths.CodexGuardSaid()); !strings.Contains(got, said) || (got == "") != (said == "") || strings.Contains(got, "login") {
 				t.Errorf("the run says %q, want %q", got, said)
 			}
 			config := read(paths.CodexConfig())
@@ -231,6 +231,42 @@ func TestTheGuardSaysHowACodexWithoutAnAnswerEnded(t *testing.T) {
 		"crewlet": {URL: "http://127.0.0.1:1/mcp", AlwaysLoaded: true}}}, paths, "")
 	if err == nil || !strings.Contains(err.Error(), "it ended with exit status 3 before it answered") {
 		t.Fatalf("the guard says %v", err)
+	}
+}
+
+// WHERE BOTH ASKS FAIL, THE REFUSAL GIVES CODEX'S REASON: an access token in the
+// run's environment signs the guard's own ask in as well, which ends saying
+// nothing where an organization's settings cannot be had. No address or token
+// Codex names in it is said. A run with none of Crewlet's servers has nothing
+// to protect and goes on, told the same.
+//
+// Mutations, each red: refuse in the guard's own words; refuse a run without
+// Crewlet's servers; say the address; say the token.
+func TestARefusalForAnOrganizationsSettingsGivesCodexsReason(t *testing.T) {
+	t.Parallel()
+	const reason = "Failed to load cloud config bundle"
+	own := `{"id":2,"error":{"code":-32603,"message":"failed to read configuration layers: ` + reason +
+		` from https://u:p@chat.example.com/x?k=v with at-placeholder-placeholder."}}`
+	for name, servers := range map[string]map[string]sandbox.MCPServer{
+		"with the bridge": {"crewlet": {URL: "http://127.0.0.1:1/mcp", AlwaysLoaded: true}}, "with no server": nil} {
+		box, paths, _ := codexLoginBox(t, true, false, "exits 1", own)
+		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		got, err := codexGuard(t.Context(), box, sandbox.RunRequest{MCPServers: servers}, paths, "")
+		if (err != nil) != (servers != nil) {
+			t.Fatalf("%s: the guard refused: %v", name, err)
+		}
+		said := got.said
+		if err != nil {
+			said = err.Error()
+		}
+		if !strings.Contains(said, reason) || strings.Contains(said, "exit status") {
+			t.Errorf("%s: the launch says %q, want Codex's reason", name, said)
+		}
+		if strings.Contains(said, "example.com") || strings.Contains(said, "at-placeholder") || strings.Contains(said, "login") {
+			t.Errorf("%s: the launch names an address, a token or a login: %q", name, said)
+		}
 	}
 }
 

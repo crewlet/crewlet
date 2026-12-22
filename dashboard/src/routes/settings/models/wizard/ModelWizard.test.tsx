@@ -150,7 +150,7 @@ beforeEach(() => {
     source: "models.dev",
     fetched_at: null,
     provider: "anthropic",
-    aliases: [{ id: "sonnet", name: "Sonnet", detail: "The harness's latest Sonnet" }],
+    aliases: [{ id: "sonnet", name: "Sonnet", model: "claude-sonnet-5-5" }],
     models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }],
     docs_url: "https://example.com/models",
   };
@@ -868,7 +868,7 @@ test("a Codex model on a ChatGPT sign-in is created, then handed to the device s
     source: "models.dev",
     fetched_at: null,
     provider: "openai",
-    aliases: [{ id: "gpt-6", name: "GPT-6", detail: "" }],
+    aliases: [{ id: "gpt-6", name: "GPT-6", model: "gpt-6.1" }],
     models: [],
     docs_url: "",
   };
@@ -1443,14 +1443,13 @@ test("a company's first model joins the default fleet, with every seat and helpe
   ]);
 });
 
-/** The default fleet with one member, `default`, which runs `model` on Claude Code. */
-const homeOf = (cls: string): Fleet => ({
+/** The default fleet with one member of the company's models: `default` runs opus, `sonnet` runs sonnet. */
+const homeOf = (entry: "default" | "sonnet", harness = "claude-code"): Fleet => ({
   ...DEFAULT_FLEET_EMPTY,
-  class: cls,
-  harness: "claude-code",
+  harness,
   members: [
     {
-      entry: "default",
+      entry,
       kind: "api",
       state: "available",
       until: null,
@@ -1483,33 +1482,40 @@ const joinBox = () =>
     name: /^Add to default-fleet, the default fleet/,
   }) as HTMLInputElement;
 
-// ADD MODEL OFFERS THE DEFAULT FLEET on its Review, ticked where the model fits
-// it: any class while it has no member, else its own. Mutation: tick it regardless.
+// ADD MODEL OFFERS THE DEFAULT FLEET on its Review, ticked where joining it puts
+// no seat on a model it could not run on before: an empty fleet, or one that
+// runs this very model. Mutations: tick it regardless; hold another model out.
 test.each([
   [
-    "with no member, any model sets its class",
+    "with no member, any model is its first",
     DEFAULT_FLEET_EMPTY,
-    true,
-    "default-fleet has no members yet: this model sets the class it runs.",
+    { ticked: true, offered: true },
+    "default-fleet has no members yet: this model is its first.",
   ],
   [
-    "a model of its class joins",
-    homeOf("Claude Sonnet"),
-    true,
-    "It runs Claude Sonnet, as every member of default-fleet does. Seats on the default fleet can run on it.",
+    "a model it runs already joins",
+    homeOf("sonnet"),
+    { ticked: true, offered: true },
+    "default-fleet runs claude-sonnet-5-5 already. Seats on the default fleet can run on this one too.",
   ],
   [
-    "a model of another class is held out",
-    homeOf("Claude Opus"),
-    false,
-    "It runs Claude Sonnet; every member of default-fleet runs Claude Opus, and a fleet keeps one class.",
+    "another model on its harness waits to be ticked",
+    homeOf("default"),
+    { ticked: false, offered: true },
+    "default-fleet runs opus. Tick this to let seats on the default fleet run on claude-sonnet-5-5 too.",
   ],
-] as const)("the default fleet's box on Review: %s", async (_, home, fits, said) => {
+  [
+    "a model on another harness is held out",
+    homeOf("default", "codex"),
+    { ticked: false, offered: false },
+    "It runs on Claude Code; default-fleet runs on Codex, and a fleet keeps one harness.",
+  ],
+] as const)("the default fleet's box on Review: %s", async (_, home, { ticked, offered }, said) => {
   showAdding(home);
   await walkToReview();
   const box = joinBox();
-  expect(box.checked).toBe(fits);
-  expect(box.disabled).toBe(!fits);
+  expect(box.checked).toBe(ticked);
+  expect(box.disabled).toBe(!offered);
   expect(box.closest("label")?.textContent ?? document.body.textContent).toContain(said);
 });
 
@@ -1527,8 +1533,12 @@ test("a ticked box writes the model and its default-fleet membership as one revi
     } as unknown as CompanyDocument,
     etag: '"rev-1"',
   }));
-  showAdding(homeOf("Claude Sonnet"));
+  // ANOTHER MODEL THAN THE FLEET RUNS, so nothing but the tick puts it there.
+  showAdding(homeOf("default"));
   await walkToReview();
+  fireEvent.click(joinBox());
+  expect(joinBox().checked).toBe(true);
+  await screen.findByText("The configuration is valid");
   press("Finish and save");
   await waitFor(() => expect(calls.at(-1)).toMatch(/^write:/));
   const doc = savedDoc();

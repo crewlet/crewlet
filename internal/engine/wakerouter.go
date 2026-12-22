@@ -251,8 +251,8 @@ type runWork struct {
 // told what happened. runs is EVERY RUN THE SEAT HAS LISTED, one that
 // takes no message now among them, so a comment about that one's work is never
 // read as being about none ([aboutRuns]). worked says the completion ledger
-// records one of ev's keys worked.
-func routeOf(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked bool,
+// records one of ev's keys worked, and capped that the seat is at its cap.
+func routeOf(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, capped bool,
 	work map[string]runWork, lead func(sandbox.PendingRun) bool) ([]routed, string) {
 
 	switch {
@@ -272,7 +272,7 @@ func routeOf(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked b
 	case !tells(ev):
 		return nil, stayUnsaid
 	}
-	if out := aboutRuns(runs, ev, o, work, lead); len(out) > 0 {
+	if out := aboutRuns(runs, ev, o, capped, work, lead); len(out) > 0 {
 		return out, ""
 	}
 	return nil, stayOtherWork
@@ -314,16 +314,16 @@ func happeningOf(ev *events.Event) *types.NotificationEvent {
 // IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one run would go to
 // another that once wrote there. For a comment about none, it is the one a lead's
 // message to the seat is for ([addressesSeat], [leadRun], lead asked of that run).
-func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work map[string]runWork,
-	lead func(sandbox.PendingRun) bool) []routed {
+func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped bool,
+	work map[string]runWork, lead func(sandbox.PendingRun) bool) []routed {
 
 	var out []routed
 	for _, run := range runs {
 		at := routed{run, aboutRun(run, o, work[run.TurnID])}
 		switch {
-		case at.rule == ruleNone || len(out) > 0 && at.farther() > out[0].farther():
+		case at.rule == ruleNone || len(out) > 0 && at.farther(capped) > out[0].farther(capped):
 			continue
-		case len(out) > 0 && at.farther() < out[0].farther():
+		case len(out) > 0 && at.farther(capped) < out[0].farther(capped):
 			out = nil
 		}
 		out = append(out, at)
@@ -337,16 +337,31 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work m
 	return nil
 }
 
-// farther is how far at's run is from what it is related to: by its relation
-// ([routeRule.farther]), and A RUN LEFT TO A PERSON AFTER EVERY OTHER, however
-// close ([leftToPerson]): its question may stay open for days, and what is
-// written about work another run is doing is for that run meanwhile. The answer
-// itself never gets here ([Engine.forParked]).
-func (at routed) farther() int {
-	if leftToPerson(at.run) {
+// farther is how far at's run is from what it is related to, on a seat at its cap
+// or below it: FIRST A RUN THAT CAN TAKE THE MESSAGE NOW, then the closer of two
+// ([routeRule.farther]), and a run left to a person last ([leftToPerson]), whose
+// question may stay open for days. A run that waits for another goes on only as
+// that one leaves, and that may be the very run the message should stop. Any other
+// parked run is carried on at once below the cap, in a meet by the mail itself
+// ([Engine.mailCarriesOn]) and on its own calls by their return, and at the cap
+// only once a slot is free. The answer to a question never gets here
+// ([Engine.forParked]).
+func (at routed) farther(capped bool) int {
+	switch {
+	case leftToPerson(at.run):
+		return 2*len(routeRules) + at.rule.farther()
+	case waitsForRun(at.run) || capped && parkedRun(at.run):
 		return len(routeRules) + at.rule.farther()
 	}
 	return at.rule.farther()
+}
+
+// waitsForRun reports whether run waits for another run, FROM ITS ASK ON: its job
+// parks within minutes, and what is kept for it until then would be handed over
+// only as that other run leaves. One being carried on already waits no more. A
+// run's own calls are no such wait: it takes its mail once they have returned.
+func waitsForRun(run sandbox.PendingRun) bool {
+	return run.WaitsFor != nil && (run.WaitOver == nil || parkedRun(run))
 }
 
 // leftToPerson reports whether run works on nothing because of a question to a
@@ -909,7 +924,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	}
 	worked := e.workedOf(ctx, handle, mail)
 	for _, ev := range mail {
-		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, memo, work); parked {
+		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, true, memo, work); parked {
 			// THE SEAT IS AT ITS CAP, so what a parked run is to get waits for a
 			// slot too, hours perhaps: its writer is told, as for any other mail.
 			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
@@ -1021,15 +1036,15 @@ func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.
 
 // routeWake files ev on the first of the runs it is for ([routeOf]) whose record
 // takes it, or leaves it on the inbox, and records each decision for its job in
-// memo; runs is every run the seat has listed, and work what each worked on, by
-// turn. A run it is for that takes no message now decides nothing: its next job
-// is asked again, and where the conversation is that run's own, no other is
-// asked meanwhile. While the seat's mail is held nothing is filed or decided: the
+// memo; runs is every run the seat has listed, capped whether they fill its cap,
+// and work what each worked on, by turn. A run it is for that takes no message
+// now decides nothing: its next job is asked again, and where the conversation is
+// that run's own, no other is asked meanwhile. While the seat's mail is held nothing is filed or decided: the
 // next read after the lift is. answered is false where the ledger or the run's
 // record did not answer, so the caller must see ev read again; parked says ev is
 // left for a run that holds no slot of the seat ([parkedRun]).
 func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	worked map[string]bool, memo *routeMemo, work map[string]runWork) (answered, parked bool) {
+	worked map[string]bool, capped bool, memo *routeMemo, work map[string]runWork) (answered, parked bool) {
 
 	held := e.mailHeld(handle)
 	if !held && e.answeredHeld(ctx, handle, runs, ev) {
@@ -1038,7 +1053,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	id := ev.ID.String()
 	o := e.originOf(handle, ev)
 	isWorked := slices.ContainsFunc(deliveryKeys(ev), func(key string) bool { return worked[key] })
-	to, why := routeOf(runs, ev, o, isWorked, work,
+	to, why := routeOf(runs, ev, o, isWorked, capped, work,
 		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
 	var wake steer.Wake
 	if len(to) > 0 {

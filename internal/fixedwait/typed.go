@@ -154,11 +154,14 @@ func typedReadings(root string, fset *token.FileSet, files []*source,
 			ofFile[s.file] = s
 			return s.file, nil
 		},
-		Info: func() *types.Info { return &types.Info{Uses: map[*ast.Ident]types.Object{}} },
+		// Only a file holding such a selector is judged below, so only its
+		// bodies are read.
+		Bodies: func(filename string) bool { return may[byPath[filename]] != nil },
+		Info:   func() *types.Info { return &types.Info{Uses: map[*ast.Ident]types.Object{}} },
 	}.Run(abs, func(u *sourcetree.Unit) error {
 		for _, f := range u.Files {
 			s := ofFile[f]
-			if s == nil || !s.test {
+			if may[s] == nil {
 				continue
 			}
 			typed[s] = true

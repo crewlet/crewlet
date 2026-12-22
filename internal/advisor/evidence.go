@@ -81,6 +81,8 @@ type Evidence struct {
 	Ledger []usage.TurnLedgerRow
 	// Backup is the node's backup alarm as its latest evaluation stands.
 	Backup Backup
+	// Unproven is every live node whose own backups nothing shows would restore.
+	Unproven []UnprovenBackups
 	// Paused is every agent seat the engine paused for a failure (ADR-0117).
 	Paused []PausedSeat
 	// Runs is every executor run in the window that ended for memory or on
@@ -126,7 +128,7 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
-	UnlinkedUnread, FailuresUnread, MarksUnread                                        bool
+	UnlinkedUnread, FailuresUnread, MarksUnread, UnprovenUnread                        bool
 }
 
 // source is the record a detector reads.
@@ -165,6 +167,8 @@ const (
 	sourceFailures
 	// sourceMarks is the reviews' phase records, [Evidence.Marks].
 	sourceMarks
+	// sourceUnproven is what the nodes say of their own backups, [Evidence.Unproven].
+	sourceUnproven
 )
 
 // unread reports whether ev could not read src.
@@ -202,6 +206,8 @@ func (ev Evidence) unread(src source) bool {
 		return ev.FailuresUnread
 	case sourceMarks:
 		return ev.MarksUnread
+	case sourceUnproven:
+		return ev.UnprovenUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -241,6 +247,7 @@ var detectors = []detector{
 	{ClassPickupStillWaiting, sourceLedger, pickupStillWaiting},
 	{ClassRedeliveredSeen, sourceLedger, redeliveredSeen},
 	{ClassNoVerifiedBackup, sourceAlarms, noVerifiedBackup},
+	{ClassBackupUnproven, sourceUnproven, backupUnproven},
 	{ClassApprovalRubberStamp, sourceWork, approvalRubberStamp},
 	{ClassSandboxOutOfMemory, sourceRuns, sandboxOutOfMemory},
 	{ClassInboundSilent, sourceWork, inboundSilent},
@@ -426,6 +433,9 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	}
 	if ev.MarksUnread {
 		answer.Unread = append(answer.Unread, UnreadMarks)
+	}
+	if ev.UnprovenUnread {
+		answer.Unread = append(answer.Unread, UnreadBackupTests)
 	}
 	return answer
 }
@@ -627,7 +637,7 @@ func noVerifiedBackup(ev Evidence, _ func(string) SeatKind) []Finding {
 		// press: an external step's sentence sent a person to `crewlet backup`
 		// for it, beside the page that does it.
 		Fix: Fix{Kind: FixOpenPage, Page: PageBackups, Options: []Option{},
-			Sentence: "Take a backup now, then schedule backups that are copied off this server."},
+			Sentence: "Take a backup now, then see why the scheduled ones stopped."},
 	}}
 }
 

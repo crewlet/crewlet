@@ -231,6 +231,10 @@ var modelCalls = map[string]modelCall{
 			"the launch starts Codex with for the two questions of where it compacts (the " +
 			"configuration it settles on, its model catalogue), which run no model and " +
 			"hand it no words"},
+	"internal/sandbox/executor/qwenpoint.go:qwenPointScript": {
+		none: "it builds a request of the launch's model and environment alone, only to " +
+			"take the pins the launch starts Qwen Code with for the question of where it " +
+			"compacts, which runs no model and hands it no words"},
 	// The summary of a conversation's earlier messages: the cards they showed
 	// read fenced under the call's token, and the summary defused.
 	"internal/assistant/summary.go:summaryRequest": {tests: []string{

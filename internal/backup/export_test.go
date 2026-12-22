@@ -19,6 +19,20 @@ func SetDeferredPageObserver(s *Service, fn func(rows int)) { s.deferredRead = f
 // volume, so a case can state the room a backup is weighed against.
 func SetVolumeFree(s *Service, fn func(dir string) (int64, error)) { s.volumeFree = fn }
 
+// SetSameVolume has s judge whether two directories share a disk by fn, so a
+// case can state where the backup and the node's own files are.
+func SetSameVolume(s *Service, fn func(a, b string) bool) { s.sameVolume = fn }
+
+// StopTest asks the test restore that is running to end, as a backup that begins
+// does.
+func StopTest(s *Service) { s.testing.Load().stop(ErrBackupRunning) }
+
+// OpenRoom is what a test restore wants free beside the copy it opens.
+const OpenRoom = openRoom
+
+// NodeReserve is what a backup leaves free on a disk the node writes to itself.
+const NodeReserve = nodeReserve
+
 // DeferredPage is how many deferred records one read of a copy takes.
 const DeferredPage = deferredPage
 

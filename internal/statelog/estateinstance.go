@@ -13,13 +13,17 @@ import (
 )
 
 // WHICH COPY OF THE REPLICATED ESTATE A FILE IS: `statelog_estate`, the one
-// framework row derived from no log (replicated migration 0060). Empty on a
-// file the migrations created; a random instance the [Adopter] mints for each
-// snapshot it installs, before the rename. It changes exactly when a node's
-// rows were replaced by something other than its own appliers, which a
-// forward-only reader cannot see and the in-memory signal loses across a
+// framework row derived from no log (replicated migration 0060). A random name
+// the [Adopter] mints for each snapshot it installs, before the rename, and
+// [NameEstate] for a file the migrations created. It changes exactly when a node's
+// rows were replaced by something other than its own appliers, or started anew,
+// which a forward-only reader cannot see and the in-memory signal loses across a
 // restart; such a reader records the instance it was built from and compares
 // ([EstateInstance]).
+
+// estateNameStatement names a file nothing has named yet.
+const estateNameStatement = `
+	UPDATE statelog_estate SET instance = ?, stamped_at = ? WHERE id = 1 AND instance = ''`
 
 // estateInstanceStatement reads the estate's instance.
 const estateInstanceStatement = `SELECT instance FROM statelog_estate WHERE id = 1`
@@ -31,9 +35,8 @@ const estateStampStatement = `
 // EstateInstance reads which copy of the replicated estate a transaction on it
 // is reading.
 //
-// THE EMPTY NAME IS AN ANSWER: the migrations' copy, never adopted over. It is
-// the same on every such file, which is safe because names are compared only
-// within one node and an adopted copy's is never empty. A MISSING ROW IS AN
+// THE EMPTY NAME IS AN ANSWER: a file the migrations created and nothing has named,
+// which no file an engine opened is ([NameEstate]). A MISSING ROW IS AN
 // ERROR: the table's migration writes it, so a file without it is of unknown
 // origin and must not match whatever an index last recorded.
 func EstateInstance(ctx context.Context, tx *sql.Tx) (string, error) {
@@ -47,6 +50,22 @@ func EstateInstance(ctx context.Context, tx *sql.Tx) (string, error) {
 		return "", fmt.Errorf("statelog: read which copy the replicated estate is: %w", err)
 	}
 	return instance, nil
+}
+
+// NameEstate names the replicated file db holds open, where the migrations created it
+// and nothing has named it yet; a name it has stands.
+//
+// THE MIGRATIONS CAN'T: every store seeded from one migrated image would share the
+// name. And left unnamed, a file that replaced one moved aside by an operator reads
+// as the file it replaced, so nothing derived from the old rows is derived again.
+func NameEstate(ctx context.Context, db store.ReplicatedHandle, at time.Time) error {
+	if err := db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, estateNameStatement, uuid.NewString(), store.EncodeTime(at.UTC()))
+		return err
+	}); err != nil {
+		return fmt.Errorf("statelog: name the replicated estate a copy of its own: %w", err)
+	}
+	return nil
 }
 
 // stampEstateInstance names the artefact at path a NEW copy of the estate and

@@ -53,9 +53,38 @@
 // read: one listing can miss a child born behind it, and one signal reaches no
 // child born after it. A process it signalled is left until it has EXITED,
 // whatever the listing says: one being taken down loses its environment first.
-// [EndUntil] is for a caller the kernel tells when what it waits on is gone (a
-// wait's ECHILD: for a child subreaper nothing descends from it, for any other
-// process its own children are gone): empty listings do not end it before then.
+//
+// A CHAIN, each process of it starting the next and exiting, is new to every
+// listing and gone by its signal, so the kill lists again at once while one
+// finds somebody new, and asks a child subreaper's own children first
+// ([Children]), where the process running is, before it reads the whole table.
+// Measured on two cores with 2,500 idle processes and six busy loops: 42 of 45
+// chains outlasted half a second of whole listings alone, 7 of 45 with it.
+// Sent in time, one SIGKILL ends the chain: the kernel fails a fork of a
+// process that has one pending. Measured on Linux 7.0: of 200 processes forking
+// without a pause, none had a child born after its kill had returned. A stopped
+// process takes it, and so does one whose main thread has exited; a zombie has
+// nothing left to run; one of another user refuses it.
+//
+// [End] is over at its bound, whatever is left. [EndUntil] is for a caller the
+// kernel tells when what it waits on is gone (a wait's ECHILD: for a child
+// subreaper nothing descends from it, for any other process its own children
+// are gone). Before then empty listings do not end it, and neither does its
+// bound, while it finds something new to end.
+//
+// SOMETHING CAN BE THERE FOR GOOD, so it leaves too. What took a SIGKILL starts
+// nothing more, and is left once nothing new was found for the bound. What
+// refuses one may start others for as long as it lives, so once one has refused
+// for the bound its own hold nobody: those below it in a listing, and those that
+// refuse too. What it starts through another that exits at once has no parent
+// that says so, and looks like a chain, which does hold it. So beside one that
+// refuses a chain has twelve bounds, a minute for a job, and is then left.
+//
+// /proc CAN HIDE A CHILD: mounted with hidepid, it has no record of another
+// user's process, or of one that forbids reading it. The kernel lists it as a
+// child all the same, so it is named by its pid alone ([Hidden]), signalled and
+// left as any other. macOS's table is this user's alone and there is no such
+// list, so there another user's process is left with no name.
 //
 // An environment is empty while a process replaces its program, too, so
 // [WithEnv] reads it again until the execve is over: on Linux while the
@@ -73,6 +102,16 @@
 // read from the same process records, because a group signalled as one dies
 // without its leader reaping the rest, and the leader's own usage then counts
 // none of them.
+//
+// # What a tree uses
+//
+// A [Tally] says what everything started for one thing uses, by the environment
+// it was started with as [WithEnv] finds it, and so whatever became of its group,
+// its session or its parent. CPU is counted since each process began, with what
+// each has waited for, so a tree's grows for as long as what ends in it is waited
+// for in it. Memory is what the kernel cannot have back by dropping a copy of a
+// file, by each process's share of what several hold, so a tree's is what ending
+// it would give back.
 package procgroup
 
 import (

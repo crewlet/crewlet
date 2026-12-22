@@ -91,8 +91,8 @@ var alarmMeaning = map[Kind]string{
 		"artifact datastore's, Ask Crewlet's, Chatlet's, the executor log's and " +
 		"the code log's) an eviction still lands in the gate reserve above that " +
 		"ceiling.",
-	KindBackupAge: "No verified backup of a log has been recorded, or the " +
-		"newest one covering it is older than the policy asks for. The trim " +
+	KindBackupAge: "The newest verified backup covering a log is older than " +
+		"the policy asks for, or the log is and none covers it. The trim " +
 		"does not advance that log either way. One alarm names every such " +
 		"log, leading with the one whose backup is missing or oldest, and a " +
 		"log it names whose trim the backup term is holding past its replay " +
@@ -208,6 +208,13 @@ var alarmMeaning = map[Kind]string{
 	KindObjectsBucketNearCeiling: "The fleet's own object bucket on the broker holds " +
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
+	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
+		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
+		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
+		"seats. Past either bound a job's new memory is dropped and its run says so. Or a " +
+		"waiting record cannot be read. Raised by the maintenance duty's holder, a data " +
+		"node, which reads it every quarter of an hour: with no data node running, nothing " +
+		"raises it.",
 	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
 		"than the reservation the fleet's object bucket holds, and its boot did not raise " +
 		"the bucket to it, so uploads stay held to the smaller reservation. The decision " +

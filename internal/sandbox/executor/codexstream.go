@@ -65,6 +65,11 @@ type codexEvent struct {
 	Spawned     *int `json:"spawned"`
 	Active      int  `json:"active"`
 	Undelivered int  `json:"undelivered"`
+	// Model and Tokens are a [codexRequestEvent]'s, its thread ThreadID.
+	Model  string       `json:"model"`
+	Tokens *codexTokens `json:"tokens"`
+	// Incomplete is one whose reply ended incomplete, its tokens not stated.
+	Incomplete bool `json:"incomplete"`
 }
 
 // codexError is a turn.failed event's error.
@@ -154,6 +159,13 @@ type codexEvents struct {
 	// break, held to [codexEvents.bound]; rolloutDropped counts what was not.
 	rollout        bytes.Buffer
 	rolloutDropped int
+	// asked is the requests the app-server logged that no rollout line fed
+	// records ([codexAsked]): its memory's.
+	asked codexAsked
+	// memory is that the run keeps a memory of Codex's own.
+	memory bool
+	// memoryUncounted is [codexMemoryUncountedEvent].
+	memoryUncounted bool
 	// lost is the rollout lines that state a response's usage and were not
 	// kept, past the bound, and lostSkipped those past the line bound that
 	// state or may state one ([codexEvents.spendGap]).
@@ -234,6 +246,12 @@ func (d *codexEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagNote, ev.Message))
 	case codexRolloutEvent:
 		d.keepRollout(ev.Line)
+	case codexRequestsEvent:
+		d.asked = codexAsked{}
+	case codexLoggedEvent:
+		d.asked.relogged()
+	case codexRequestEvent:
+		d.asked.logged(ev)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
 	case codexFurtherEvent:
@@ -260,6 +278,8 @@ func (d *codexEvents) Line(line []byte) {
 	case codexHelperLostEvent:
 		d.helperLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHelperLostWords))
+	case codexMemoryUncountedEvent:
+		d.memoryUncounted = true
 	case codexHelperEndedEvent:
 		d.transcript.add(activityline.Words(activityline.TagNote, codexHelperEndedWords))
 	}
@@ -401,6 +421,7 @@ func (d *codexEvents) keepRollout(line json.RawMessage) {
 		d.interrupted = true
 	}
 	d.responses.add(line)
+	d.asked.record(line)
 	if d.rolloutDropped > 0 || d.rollout.Len()+len(line)+1 > d.bound() {
 		d.rolloutDropped += len(line) + 1
 		d.lost.add(line)
@@ -479,19 +500,24 @@ func (d *codexEvents) figures() (codexRollout, bool) {
 }
 
 // runSpend implements [runSpender]: the turns the run's own rollout lines
-// record, every one appended while it ran ([codexScript]).
+// record, every one appended while it ran ([codexScript]), and what its server
+// spent that none records ([codexAsked]).
 func (d *codexEvents) runSpend() (runSpend, bool) {
 	read, ok := d.figures()
-	if !ok || len(read.Turns()) == 0 {
-		return runSpend{}, false
+	memory, asked := d.asked.unrecorded()
+	switch {
+	case ok && len(read.Turns()) > 0:
+		return read.Usage().plus(memory).spend(), true
+	case asked:
+		return memory.spend(), true
 	}
-	return read.Usage().spend(), true
+	return runSpend{}, false
 }
 
 // spendGap implements [spendGapper]: unknown where the rollout lines did not
 // read, or a turn completed with none appended; where lines that may state a
 // response's usage were not kept, or came torn, cut, or unknown with no turn
-// read at all.
+// read at all; and cut where a request of its memory's may be uncounted.
 func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	read, ok := d.figures()
 	switch {
@@ -513,6 +539,8 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendCut, types.SpendWhyDeliveryFailed
 	case d.noteFailed:
 		return types.SpendCut, types.SpendWhyNoteTurnFailed
+	case d.memoryUncounted, d.asked.uncounted(d.threadID, read.Model(), d.memory):
+		return types.SpendCut, types.SpendWhyMemoryUncounted
 	}
 	return "", ""
 }

@@ -26,3 +26,8 @@ func groupLiving(int) (bool, error) {
 func groupCPU(int) (time.Duration, error) {
 	return 0, errors.ErrUnsupported
 }
+
+// uses has no record to read either.
+func (t *Tally) uses(map[string]bool) (Use, map[string]Use, error) {
+	return Use{}, nil, errors.ErrUnsupported
+}

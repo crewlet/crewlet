@@ -549,8 +549,8 @@ type LimitReading struct {
 	// Hours is the window's length as the vendor names it (5, 168), 0 where
 	// it names none.
 	Hours int
-	// Model is the model family a [LimitModel] window is of ("opus"), "" for
-	// a window of the whole plan.
+	// Model is the models a [LimitModel] window is of, as the vendor names them
+	// ("opus"), "" for a window of the whole plan.
 	Model string
 	State LimitState
 	// Used is the fraction of the window used, nil where the vendor did not
@@ -562,6 +562,23 @@ type LimitReading struct {
 
 // Key is what tells two of a plan's windows apart.
 func (r LimitReading) Key() string { return string(r.Window) + "/" + r.Model }
+
+// SitsOut reports whether r is the window an entry on the model argument model
+// sits out: one of kind window, of the models its report named (of). A vendor's
+// name for a window need not be a model's (Claude Code calls Fable's week
+// `seven_day_overage_included`), so the model argument decides only where the
+// report named none: "opus" stands in `claude-opus-5-6`.
+func (r LimitReading) SitsOut(window LimitWindow, of, model string) bool {
+	switch {
+	case r.Window != window:
+		return false
+	case window != LimitModel:
+		return r.Model == ""
+	case of != "":
+		return r.Model == of
+	}
+	return r.Model != "" && strings.Contains(strings.ToLower(model), strings.ToLower(r.Model))
+}
 
 // LimitWarnAt is the fraction of a window from which it reads as a warning
 // whatever the vendor's status says: a fifth of a window is what is left to

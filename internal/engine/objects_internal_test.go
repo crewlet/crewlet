@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -169,7 +170,9 @@ func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newSandboxNode(t, parseCompany(t, arm.doc))
+			turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
+			e := newSandboxNodeWith(t, parseCompany(t, arm.doc),
+				func(o *Options) { o.collectorWait = turns.wait })
 			n := e.native.Load()
 			if n == nil || e.core.Load() == nil {
 				t.Fatal("the premise: the company runs a state log, and this node runs none")
@@ -197,22 +200,56 @@ func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 			if _, err := collect.Sources(references.All, estates...); err != nil {
 				t.Fatalf("the collector cannot be built from this runtime's estates: %v", err)
 			}
-			// AND IT RUNS: the duty's first pass, taken at boot, records a
-			// collection where every node reads it.
+			// AND IT RUNS: the loop started at boot completes a collection and
+			// records it where every node reads it.
 			if e.objects == nil || e.objects.duty.Load() == nil {
 				t.Fatal("the node started no object collector")
 			}
-			var report CollectionReport
-			waitUntil(t, 20*time.Second, "the collector's first pass to be recorded", func() bool {
-				r, found, err := e.backends.ObjectCollection(t.Context())
-				report = r
-				return err == nil && found
-			})
-			if !report.Status.Collect.Completed {
-				t.Errorf("the collector's first pass did not complete: %+v", report.Status.Collect)
-			}
+			turns.collect(t, e)
 		})
 	}
+}
+
+// collectorTurns is an [Options.collectorWait] that holds the collector after
+// each of its turns until the case asks for the next.
+type collectorTurns struct{ over, next chan struct{} }
+
+func (c collectorTurns) wait(ctx context.Context, _ time.Duration) {
+	select {
+	case c.over <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-c.next:
+	case <-ctx.Done():
+	}
+}
+
+// collect asks e's collector for turns until one has recorded a completed
+// collection.
+//
+// NEVER THE BOOT'S TURN ALONE: one the broker did not answer in time, which a
+// machine short of CPU or disk makes happen, ends with no pass run or with a
+// failed one, and the next that collects is a [collectorPoll] or a
+// [collectorRetry] away. Ten such turns are a collector that does not collect.
+func (c collectorTurns) collect(t *testing.T, e *Engine) {
+	t.Helper()
+	for range 10 {
+		<-c.over
+		report, found, err := e.backends.ObjectCollection(t.Context())
+		if err == nil && found && report.Status.Collect.Completed {
+			return
+		}
+		t.Logf("a turn completed no collection: recorded %v, %+v (reading it: %v)", found,
+			report.Status.Collect, err)
+		duty := e.objects.duty.Load()
+		duty.mu.Lock()
+		duty.collected = time.Time{} // due at the next turn, however this one ended
+		duty.mu.Unlock()
+		c.next <- struct{}{}
+	}
+	t.Fatal("ten turns of the collector completed no collection")
 }
 
 // A NODE WHOSE TRACKER LOG IS NOT RUNNING GETS NO COLLECTOR, not one over the
@@ -406,6 +443,18 @@ func collectorNodeHolding(t *testing.T, source collect.Source) (*Engine, *collec
 func agedUploads(t *testing.T) (objstore.Backend, func()) {
 	t.Helper()
 	then := time.Now().Add(-2 * collect.PendingGrace)
+	backend, put := agedPuts(t, then)
+	return backend, func() {
+		t.Helper()
+		put(objstore.KeyAt(then), "an old upload")
+	}
+}
+
+// agedPuts is a memory store and a put into it as at then. THE STORE'S CLOCK
+// GOES BACK FOR THE PUT ALONE: a collection tells an object's age by that
+// clock, and one that stood at then would find nothing old.
+func agedPuts(t *testing.T, then time.Time) (objstore.Backend, func(key objstore.Key, content string)) {
+	t.Helper()
 	var aged atomic.Bool
 	backend := memobj.NewAt(func() time.Time {
 		if aged.Load() {
@@ -413,12 +462,11 @@ func agedUploads(t *testing.T) (objstore.Backend, func()) {
 		}
 		return time.Now()
 	})
-	return backend, func() {
+	return backend, func(key objstore.Key, content string) {
 		t.Helper()
 		aged.Store(true)
 		defer aged.Store(false)
-		if err := backend.Put(t.Context(), objstore.KeyAt(then).Name(),
-			strings.NewReader("an old upload"), objstore.PutMeta{}); err != nil {
+		if err := backend.Put(t.Context(), key.Name(), strings.NewReader(content), objstore.PutMeta{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -456,6 +504,72 @@ func collectionRecorded(t *testing.T, fleet *coordmemory.Fleet) (CollectionRepor
 		t.Fatal(err)
 	}
 	return r, found
+}
+
+// silentPending is a coordination store whose waiting harness memory does not
+// list, everything else answering.
+type silentPending struct{ coordinationStore }
+
+// coordinationStore is [coord.Fleet] under a name of its own: embedded as
+// Fleet, the field would hide the interface's method of that name.
+type coordinationStore interface{ coord.Fleet }
+
+func (silentPending) HarnessPendingHeads(context.Context) ([]coord.HarnessPendingHead, error) {
+	return nil, coord.ErrUnavailable
+}
+
+// A DATABASE A WAITING HARNESS MEMORY NAMES OUTLIVES THE GRACE while it waits,
+// goes at the first pass after its record does, and no pass deletes anything
+// while the records cannot be read: an unread one may name any object.
+//
+// Mutation: leave the waiting harness memory out of objectRecords, or answer a
+// failed listing with no keys, and this is red.
+func TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits(t *testing.T) {
+	t.Parallel()
+	then := time.Now().Add(-2 * collect.PendingGrace)
+	backend, put := agedPuts(t, then)
+	database := objstore.KeyAt(then)
+	put(database, "a sealed database")
+	e, _, fleet := collectorNodeOn(t, &namedNothing{}, backend)
+	p := coord.HarnessPending{HarnessPendingHead: coord.HarnessPendingHead{
+		ID: coord.HarnessPendingID{Handle: "ada", Harness: "codex", TakenAt: then, OpID: "op-1"},
+		V:  coord.HarnessPendingVersion, Turn: "turn-1", Launch: "launch-1", Changes: 1,
+		Databases: []coord.HarnessPendingDatabase{{Path: "memories.sqlite", Digest: strings.Repeat("a", 64),
+			Size: 17, Object: database}}}, Body: []byte("sealed")}
+	if created, err := fleet.CreateHarnessPending(t.Context(), p); err != nil || !created {
+		t.Fatalf("file the capture = (%v, %v), want filed", created, err)
+	}
+	pass := func(store coord.Fleet) (collect.CollectionReport, error) {
+		t.Helper()
+		e.backends.Fleet = store
+		records, err := e.objectRecords()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := collect.New(collect.Options{Store: e.objects.store,
+			References: append(collect.References{&namedNothing{}}, records...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Collect(t.Context())
+	}
+
+	if r, err := pass(fleet); err != nil || r.Deleted != 0 || r.Referenced != 1 {
+		t.Fatalf("a pass while the capture waits = %+v, %v; want its database kept", r, err)
+	}
+	if r, err := pass(silentPending{coordinationStore: fleet}); err == nil || r.Deleted != 0 {
+		t.Fatalf("a pass over a store that does not answer = %+v, %v; want it failed, deleting nothing", r, err)
+	}
+	held, found, err := fleet.HarnessPending(t.Context(), p.ID)
+	if err != nil || !found {
+		t.Fatalf("read the capture = (%v, %v), want it", found, err)
+	}
+	if removed, err := fleet.PurgeHarnessPending(t.Context(), p.ID, held.Version); err != nil || !removed {
+		t.Fatalf("purge the capture = (%v, %v), want it removed", removed, err)
+	}
+	if r, err := pass(fleet); err != nil || r.Deleted != 1 {
+		t.Fatalf("the pass after the capture went = %+v, %v; want its database deleted", r, err)
+	}
 }
 
 // EACH TURN RUNS AT MOST ONE PASS, the one due, and RECORDS it where every

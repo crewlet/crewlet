@@ -1125,6 +1125,49 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 	})
 }
 
+// publishTurns publishes seat-1's day on node, at turns, on the running usage log.
+//
+// THROUGH THE LOG'S OWN PUBLISHER, the request shape the usage publisher forms, so the
+// frame is signed and stamped as every record on this log is.
+func publishTurns(t *testing.T, running *runningLog, node, day string, turns int) statelog.Result {
+	t.Helper()
+	res, err := askTurns(t.Context(), running, node, day, turns)
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
+	}
+	return res
+}
+
+// askTurns is [publishTurns] answering whatever the publisher did.
+func askTurns(ctx context.Context, running *runningLog, node, day string, turns int) (statelog.Result, error) {
+	opID := fmt.Sprintf("usage-test-%s-%s-%d", node, day, turns)
+	rec := usage.Record{
+		RecordEnvelope: usage.RecordEnvelope{OpID: opID, Writer: node,
+			Subject: usage.Subject{Kind: usage.KindSeat, Node: node, Day: day, Seat: "seat-1"}},
+		Handle: "alice",
+		Turns:  &usage.Turns{Count: int64(turns)},
+	}
+	body, err := rec.Encode()
+	if err != nil {
+		return statelog.Result{}, fmt.Errorf("encode the seat-day: %w", err)
+	}
+	env, err := usage.Domain{}.Envelope(body)
+	if err != nil {
+		return statelog.Result{}, fmt.Errorf("read the seat-day's envelope: %w", err)
+	}
+	return running.publisher.Publish(ctx, statelog.Request{
+		Subject: env.Subject, Scope: env.Scope,
+		OpID:    opID,
+		Pattern: statelog.PatternAdditive,
+		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			stamped := rec
+			stamped.Gen, stamped.Writer = stamp.Gen, stamp.Writer
+			payload, err := stamped.Encode()
+			return statelog.Decision{Payload: payload}, err
+		},
+	})
+}
+
 // A REANCHOR OF THE USAGE LOG LETS TODAY'S SPEND MOVE AGAIN.
 //
 // The usage applier's guard is a position: a seat-day moves only for a record
@@ -1145,42 +1188,6 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 		t.Fatal("the node runs no usage log")
 	}
 	day := time.Now().UTC().Format(time.DateOnly)
-	seat := usage.Subject{Kind: usage.KindSeat, Node: c.nodeID, Day: day, Seat: "seat-1"}
-	publishTurns := func(turns int) statelog.Result {
-		t.Helper()
-		opID := fmt.Sprintf("usage-test-%d", turns)
-		rec := usage.Record{
-			RecordEnvelope: usage.RecordEnvelope{OpID: opID, Subject: seat, Writer: c.nodeID},
-			Handle:         "alice",
-			Turns:          &usage.Turns{Count: int64(turns)},
-		}
-		body, err := rec.Encode()
-		if err != nil {
-			t.Fatalf("encode the seat-day: %v", err)
-		}
-		env, err := usage.Domain{}.Envelope(body)
-		if err != nil {
-			t.Fatalf("read the seat-day's envelope: %v", err)
-		}
-		// THROUGH THE RUNNING LOG'S OWN PUBLISHER, the request shape the
-		// usage publisher forms, so the frame is signed and stamped as
-		// every record on this log is.
-		res, err := running.publisher.Publish(t.Context(), statelog.Request{
-			Subject: env.Subject, Scope: env.Scope,
-			OpID:    opID,
-			Pattern: statelog.PatternAdditive,
-			Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
-				stamped := rec
-				stamped.Gen, stamped.Writer = stamp.Gen, stamp.Writer
-				payload, err := stamped.Encode()
-				return statelog.Decision{Payload: payload}, err
-			},
-		})
-		if err != nil || res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
-		}
-		return res
-	}
 	turnsHeld := func(turns int) func() bool {
 		return func() bool {
 			return countRows(t, e, `SELECT COUNT(*) FROM usage_turns
@@ -1189,7 +1196,7 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 		}
 	}
 
-	publishTurns(1)
+	publishTurns(t, running, c.nodeID, day, 1)
 	waitUntil(t, 10*time.Second, "the first seat-day to apply", turnsHeld(1))
 
 	rebuildLog(t, js, usage.Domain{}.Stream())
@@ -1214,7 +1221,7 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 	// THE SAME DAY, PUBLISHED AGAIN ON THE ADOPTED LOG, MOVES: its position
 	// is in the new generation, above the row the old log left.
-	if res := publishTurns(2); res.Position.Generation != gen {
+	if res := publishTurns(t, running, c.nodeID, day, 2); res.Position.Generation != gen {
 		t.Fatalf("the seat-day after the reanchor landed in generation %d, want %d",
 			res.Position.Generation, gen)
 	}
@@ -1300,7 +1307,7 @@ func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 	want := usage.Generations{"node-peer": 3, c.nodeID: plan.Generation}.String()
 	waitUntil(t, 20*time.Second, "the reanchor's pass over every day to be answered", func() bool {
 		got, ok, err := e.backends.Store.UsageRepublished(t.Context())
-		return err == nil && ok && got == want
+		return err == nil && ok && got.Generations == want
 	})
 }
 
@@ -1490,9 +1497,9 @@ func notReanchored(t *testing.T, e *Engine, domain string, before cursorRow, dur
 }
 
 // takenOfItsOwn reports a record a log takes on a booting node whatever a
-// reanchor does: every alarm the node raises (a fresh node's backup_age among
-// them) is kept as an episode on the Advisor's log ([advisordomain.KindAlarm]),
-// a write no reanchor of another log makes.
+// reanchor does: every alarm the node raises is kept as an episode on the
+// Advisor's log ([advisordomain.KindAlarm]), a write no reanchor of another log
+// makes.
 func takenOfItsOwn(domain string, env statelog.Envelope) bool {
 	return domain == (advisordomain.Domain{}).Name() && env.Kind == string(advisordomain.KindAlarm)
 }

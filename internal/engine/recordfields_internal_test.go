@@ -120,6 +120,7 @@ var fieldsRead = map[string][]string{
 		"End.Ending.Unkept.Loss",
 		"End.Ending.WentOn",
 		"End.Served",
+		"HarnessFiles.AsOf",
 		"HarnessFiles.LeftOut.Files.Size",
 		"HarnessFiles.Put.Binary",
 		"HarnessFiles.Put.Executable",

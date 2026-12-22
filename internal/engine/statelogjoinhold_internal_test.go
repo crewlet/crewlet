@@ -76,12 +76,8 @@ func joinHolds(t *testing.T, register interface {
 	Holds(context.Context) ([]coord.TrimHold, error)
 }, node string) []coord.TrimHold {
 	t.Helper()
-	holds, err := register.Holds(t.Context())
-	if err != nil {
-		t.Fatalf("read the holds: %v", err)
-	}
 	var out []coord.TrimHold
-	for _, h := range holds {
+	for _, h := range askStore(t, "the trim holds", register.Holds) {
 		if h.Owner == coord.HoldOwner(node, joinHoldPurpose) {
 			out = append(out, h)
 		}

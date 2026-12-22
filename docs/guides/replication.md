@@ -445,6 +445,14 @@ the rows is deleted and created again at the checkpoint. Each rebuild is logged 
 
 A clean restart logs none of these.
 
+**The vector and usage logs have gaps**, since they keep one record a subject, so an
+applier cannot tell that one is still missing: a record delivered late, behind newer
+ones, would be taken for a copy and its row never written. So on these two the reader
+is also put back at the checkpoint, without a restart, each time the applier starts
+again or gives back what it held (`statelog_apply_unwound`). On every log a fetch fails
+where the reader counted a delivery that never arrived, as when the connection dropped
+under it. `statelog_apply_retrying` names it, and the fetch is retried.
+
 A node below the trim floor is not ahead of its rows either, although its reader
 reports records past the checkpoint as read: the broker moves a reader over the
 records the trim removed, to the first the log still holds. The node reads the
@@ -888,7 +896,9 @@ that node publishes every day its event log still holds again, under operation
 ids no copy from before the rise carries (the broker's duplicate window would
 otherwise collapse them onto the copy that was skipped), and logs
 `usage_republish_started`, then `usage_republish_settled`; see [Retention §
-Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log).
+Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log). A node that
+adopts a peer's snapshot does the same for its own days, which the donor's rows can
+lack where the log lost them.
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.
@@ -951,7 +961,7 @@ keeps:
 
 | Step | What happens |
 |---|---|
-| **What the broker can grant** | Read from the broker itself. An embedded broker's limit is `stream.store_max_bytes` where set, otherwise three quarters of the free space on the volume holding `stream.store_dir`, counting what its own streams already hold there; an external one's is the NATS account's JetStream limit. What counts against it is the ceilings already granted, not the bytes stored. |
+| **What the broker can grant** | Read from the broker itself. An embedded broker's limit is `stream.store_max_bytes` where set, otherwise three quarters of the free space on the volume holding `stream.store_dir`, counting what its own streams and [this node's own backups](backup.md#every-data-node-backs-itself-up) already hold there; an external one's is the NATS account's JetStream limit. What counts against it is the ceilings already granted, not the bytes stored. |
 | **The logs' share** | Five eighths of that, with the ceilings the logs' own streams already hold counted as theirs, so a restart divides the same share the first boot did. Where the broker states no limit, three quarters of the stream volume's free space stands in for it (the cap a NATS server running its defaults gives itself, which the engine cannot read; the whole free space overstated it by a third). The share is then five eighths of that stand-in less what the broker has already reserved for other streams (the `nats` object bucket's reservation, say), and nothing is added for the logs: a reservation never spends free space, so that figure already contains what the logs hold. Where the broker's budget cannot be read at all, the share is five eighths of the same three quarters. The other three eighths are for everything that reserves nothing: every mailbox, every coordination bucket and the snapshot a joining node reads. Five eighths because a re-embedding of the reference company's fifth-year corpus has to fit the vector changelog beside the other eleven logs' asks on a 64 GiB volume with nothing else reserved, which half did not once the code log was registered; and no more than two thirds, which would leave the mailboxes and coordination less than the `nats` bucket's quarter. |
 | **Each log's ask** | Its Tier A field when you set one. Unset: the mutation log asks for a quarter of the stream volume's free space (4..64 GiB). The knowledge base's log asks for a quarter of the mutation log's ceiling (the one you set, or the one it derived) because both hold a trailing window of records and the knowledge base's grows at about a quarter of the
 rate (1..16 GiB from a volume alone); the artifacts log (`stream.artifacts_log_max_bytes`, 1..256 GiB) for the same quarter, for the same reason: a publish is a human-scale event whose records are a version's manifest, not its bytes, which the object store keeps; the artifact datastore's
@@ -1011,7 +1021,8 @@ CREWLET_PAGES_LOG needed 1073741824 bytes and the broker had 536870912 bytes
 left to reserve (… of its …-byte limit already reserved), and that limit is
 stream.store_max_bytes where you set one, and otherwise three quarters of the
 free space on the volume holding stream.store_dir (/var/lib/crewlet/stream),
-counting what the broker's streams already hold there.
+counting what the broker's streams and this node's own backups already hold
+there.
 stream.pages_log_max_bytes is unset, so the ceiling was derived and scaled
 into what the state logs that already exist leave of their share of the
 broker, and it goes no lower than 1073741824 bytes. Give the broker more room;
@@ -1053,10 +1064,11 @@ Every line the state log writes about its own work carries `component=statelog`,
 
 The snapshotter, the donor and the adopter write under the same component. The lines the engine writes *around* those loops — `statelog_stream_recreated` and `statelog_below_the_floor` among them — carry `component=engine`, because the component names the code that wrote a line.
 
-Four are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
+Five are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
 
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.
 - `statelog_behind_a_reanchor` (`WARN`): the join asks the fleet for a snapshot at the new generation, naming the domains and the generations.
+- `statelog_adoption_undecided` (`ERROR`): the join asks nobody, because the snapshot would replace rows that hold what another log lost and nobody gave up. It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`). Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
 - `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were, and once such beats have gone on for more than a minute `log_stopped` says that this node cannot find out.
 - `statelog_generations_unread` (`WARN`): a beat could not establish which generation the fleet is on (the positions register or the trim floors unread, or an eviction record unreadable). Such a beat judges neither that nor the truncation below and leaves both verdicts where they were: the peer whose rows hold what a log lost is usually the peer that then re-anchors past it, so judging the truncation alone would lift that fence on the very beat that could not yet say the passed verdict replaces it. On a log a peer re-anchored past this node such a beat asks for no snapshot either, so once they have gone on for more than a minute `log_stopped` says that this node cannot find out whether one is coming.
 

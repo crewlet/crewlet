@@ -104,6 +104,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			Generation:  running.runner.Committed().Generation,
 			Replay:      running.spec.Replay,
 			Reservation: statelog.ReservationOf(running.domain),
+			CreatedAt:   running.runner.StreamCreatedAt(),
 		}
 		if stats, err := running.log.Stats(ctx); err == nil {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
@@ -118,7 +119,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
 		}
-		if published && floor.Generation == d.Generation {
+		if published && (floor.Generation == d.Generation ||
+			!running.domain.ClaimsIdentity() && floor.Generation > d.Generation) {
 			// THE FLOOR AND THE CONCLUSION ARE TWO FIELDS OF THE ROW, and
 			// the report carries both: filled from one they were always equal
 			// and a blocked domain reported a floor of zero over an emptied log.
@@ -129,8 +131,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			// published row is the OLD stream's, and printing its floor, terms
 			// and `blocked_since` beside the adopted stream's sequences would
 			// present them as bounds; the empty row says the trim has concluded
-			// nothing yet. A row ABOVE this node's generation compares with
-			// nothing this node holds; a node on the new generation reports it.
+			// nothing yet. A row ABOVE it is for a node on that generation to
+			// report, except on a log each node re-anchors for itself.
 			d.TrimFloor = floor.Floor
 			d.BlockedSince = floor.BlockedSince
 			d.Decision = decisionOf(floor)
@@ -171,6 +173,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
+		} else {
+			d.CarriesNone = true
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
@@ -496,6 +500,9 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	}
 	if r.objects != nil {
 		r.objects(now, &out)
+	}
+	if r.waiting != nil {
+		r.waiting(now, &out)
 	}
 	if r.code != nil {
 		r.code(ctx, now, &out)

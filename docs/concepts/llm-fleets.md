@@ -1,6 +1,6 @@
 # LLM Fleets
 
-A fleet is a named set of [`providers.llm` entries](llm-backends.md#configuration-reference) of one model class, such as three Claude plans that all run Opus. A seat job or a helper set to `fleet:<key>` runs each new piece of work on whichever member has room, so seats spread across sign-ins instead of each waiting at its own entry's limit. The decision is [ADR-0180](../../adr/0180-a-seat-job-may-run-on-a-fleet-of-one-model-class.md).
+A fleet is a named set of [`providers.llm` entries](llm-backends.md#configuration-reference) on one harness, such as three Claude plans that all run Opus. A seat job or a helper set to `fleet:<key>` runs each new piece of work on whichever member has room, so seats spread across sign-ins instead of each waiting at its own entry's limit. The decision is [ADR-0180](../../adr/0180-a-seat-job-may-run-on-a-fleet.md).
 
 ```yaml
 providers:
@@ -28,10 +28,12 @@ advisor:   { model: claude-max }    # pinned to one entry, as before
 | key | Its address and reference, `fleet:<key>`: lowercase letters, digits and `-`, starting and ending with a letter or a digit, at most 63 characters. It never changes. |
 | `name` | Required, 1 to 60 characters, unique across fleets ignoring case. A rename changes this only. |
 | `strategy` | `balanced` (absent) or `sequential`, [below](#strategies). |
-| `members` | `providers.llm` keys, each once, of one model class on one harness. Their effort and sign-in may differ. An entry may be in several fleets. Empty is valid. |
+| `members` | `providers.llm` keys, each once, on one harness. Their model, effort and sign-in may differ. An entry may be in several fleets. Empty is valid. |
 | `threshold_points` | Balanced only: 1 to 50, absent 5. |
 
-The class is read from the entry's model: Claude Opus, Claude Sonnet, Claude Haiku, GPT-5 Codex, else the model id itself. The first member sets it, and a member of another class or harness is refused ("Runs Claude Sonnet; this fleet runs Claude Opus."): any member must be able to take any of the fleet's seats' work.
+The first member sets the harness, and a member on another one is refused ("Runs on codex; this fleet runs on claude-code."): any member must be able to take up any of the fleet's seats' work, and only the harness that wrote a session continues it.
+
+**Which models a fleet runs is your choice.** The engine compares no model ids, so a fleet may mix an Opus plan with a Sonnet one, and each of its seats then runs on whichever member the [strategy](#strategies) picks. List only models you would let every seat on the fleet run on.
 
 ## The reference
 

@@ -973,7 +973,7 @@
   - `internal/agent/runner.TestAQwenContinuationIsJudgedAtItsFirstRequest`
   - `internal/sandbox/executor.TestAQwenCountIsItsNewestReplysUsageAndAllAfter`
   - `internal/sandbox/executor.TestAQwenPointIsMarkedWhereABoxSettingMovesIt`
-  - `internal/sandbox/executor.TestTheChatPointIsTheThresholdOfItsWindow`
+  - `internal/sandbox/executor.TestAQwenPointIsTheBoxsOwnWord`
   - `internal/sandbox.TestAnUnanchoredPointIgnoresTheCountsAnchor`
   - `internal/sandbox/executor.TestARunStartIsKeptAsTheLinesItNamed`
   - `internal/sandbox/executor.TestAChangedPrefixLeavesTheCaptureNoStart`
@@ -1172,6 +1172,15 @@
   - `internal/sandbox/executor.TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows`
   - `internal/sandbox/executor.TestADumpOfACopiedHermesStoreIsTakenIn`
   - `internal/sandbox/executor.TestAHermesRunsScriptTakesItsSearchedSessionsIn`
+  - `internal/executordomain.TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant`
+  - `internal/sandbox.TestAHarnessSearchingOnlyWhatIsNewIsHandedOnlyThat`
+  - `internal/sandbox/executor.TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem`
+  - `internal/sandbox/executor.TestAQwenRunIsHandedNoSessionWhileItsDreamIsNotDue`
+  - `internal/sandbox/executor.TestARunnerSearchesTheSessionsItsHarnessReads`
+  - `internal/sandbox/executor.TestAQwenRunsDreamFindsTheSeatsEarlierSessionsAndTheyGoWithIt`
+  - `internal/sandbox/executor.TestAChatAKilledQwenRunPlacedGoesBeforeTheNextRun`
+  - `internal/sandbox/executor.TestWhatAQwenRunsDreamWasHandedIsKnownToTheNextLaunch`
+  - `internal/sandbox.TestWhatADirectBoxPlacedInAPersonsHomeGoesWithIt`
 - **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first; a Hermes Agent 0.23.3 box handed sixteen searched sessions at `SearchedPlainMaxBytes` (256 MiB of dumps) takes them into its store in 116 to 164 s at its first launch, where the restore of one continued session at the same bound takes 105 to 157 s on the same two cores; a later launch keeps them, each delete then merging the full-text indexes and copying the store into a new file: continuing the same conversation in 0.1 s where none changed and 23 to 43 s where one did, its collection waiting on no delete; a fresh run in a box that ran before, deleting the earlier run's own session in place, in 18 to 26 s beside a small one and 74 to 99 s beside one of 256 MiB; continuing another conversation, deleting the previous one and restoring the carried one in place, in 28 to 55 s where both are small and 189 to 309 s where both are of 256 MiB, where building the store again took 116 to 164 s, and 221 to 321 s with the carried session's restore; on real 0.23.3, four launches in one box, one of each kind, left each store holding, table by table, what one built again holds, but for the route the harness keeps for the run's own conversation; a delete by FTS5's `secure-delete` instead of the merge costs more than linearly in the rows deleted, hours for a session of 256 MiB (`internal/sandbox/executor/testdata/hermes/0.23.3/searched/measured.txt`); the launch's own reads of them are held to `searchedReadWait`'s 15 s, not measured against a real object store
 - **Tag-status:** unreleased
 
@@ -1293,8 +1302,8 @@ the runner's own (internal/sandbox/executor), the same pack the run's script
 makes, so every pack keeps its archive's digest in the box.
 
 **Scrubbed on its way out**, file by file, each read and written as what it is:
-every secret the engine itself put in the box, by value, raw and as a JSON
-string escapes it, then the redaction every text leaving a box passes — a
+every secret the engine itself put in the box, by value, as it is and as any
+JSON encoder writes it, then the redaction every text leaving a box passes — a
 transcript line string by string, a document a token at a time, anything else
 as text as the redaction settles it.
 The scrub changes the archive's bytes, so the box records the kept archive's
@@ -6142,10 +6151,10 @@ once its harness ended its run (the job's `resumed_count`), so a copy
 continued there, and a capture taken whole in it, are judged by the worse of
 the two.
 
-**The launch reads the box's point** in one exec: the threshold of the window
-its release states for the model, and Qwen Code's reminder beside the brief; a
-knob's name found in any source it loads, or Qwen Code's subscription login,
-is `settings`. Its point names no anchor (`BoxPoint.Anchor`), so no count is
+**The launch reads the box's point** in one exec: the threshold the box's own
+Qwen Code states for the launch's model (ADR-2950), and its reminder beside the
+brief; the name, in any source it loads, of a setting that has the first
+request drop images or not go out is `settings`. Its point names no anchor (`BoxPoint.Anchor`), so no count is
 held to one: Qwen Code counts no provider.
 
 **What the scrub took out is counted back.** The meter reads the scrub's
@@ -6171,10 +6180,9 @@ session is spooled) only where it matches, so a file rewritten, cut or rewound
 keeps no start and a reading of it is never asked.
 
 **Measured** (MEASURE-P2): Qwen Code's rule to the token at 167,000, 98,072
-and 850,000, its window table, sources and image trigger, and 94 runs
-append-only. Not measured, and told as a summary where met: Qwen Code's
-subscription login, and a provider refusing a Qwen Code first request over its
-window.
+and 850,000, its settings' sources and image trigger, and 94 runs append-only.
+Not measured, and told as a summary where met: a provider refusing a Qwen Code
+first request over its window.
 
 **Mid-upgrade.** No record version moves. An older build carries
 `run_after_lines` among a capture's unknown keys, reads no start from it, and
@@ -7085,7 +7093,36 @@ taken in by it is left out and named with why
 (`executorkeep.SearchedWhy`): the launch's on `executor_launched`, the box's on
 `executor_collected`. The run starts without it.
 
-**The box's store keeps them between runs, reconciled in place.** The run's
+**Qwen Code's dream is the other search, and it is handed what is new.** The
+dream rewrites a project's notes as a turn ends, searching the chat files of
+its working directory, and starts at most once in 24 hours and over five
+sessions changed since the last (`executor.QwenCode`'s `sessionSearch`; no
+setting of Qwen Code's moves either). So its run is handed only the heads kept
+past the newest one handed to the last run that dreamed, and none where a dream
+cannot start: within the 24 hours, below the five once the bounds are applied,
+or where the seat's memory, which dates the last dream, was not read. NOT PAST
+THE DREAM'S OWN TIME: what other boxes kept while that run worked was handed to
+nobody. That instant is Crewlet's own record, carried with the seat's memory,
+and it says too when a launch last handed any: where no dream followed, for
+whatever reason, none is handed again for 24 hours, and no setting of a
+person's is read to know. Nor is a run that goes on with the session the dream
+last ran in handed any: Qwen Code never dreams twice running in one, and handing
+it some would hold them back those 24 hours from the conversations whose dream
+can come. A session the bounds cut, or one its box could not
+place, is searched by no later dream, so the run's records name it. The dream reads a
+chat file as text and parses none, so no release binds a searched one, only
+the harness and the archive's format; Hermes's are bound to the schema its
+store takes in, below. Each is placed under the box's own key and a name of its
+own, so no box writing through the same store takes the copy for the session,
+dated when it was kept and never before the last dream, whose search passes over
+an older file. It leaves with the run: the run's end, after its dream, removes
+what the box recorded placing; the clear before the next run removes what a
+killed one left; and a `direct` box reclaimed before either is swept by its
+host, by that record and each file's bytes. A home a person also uses
+(`direct`) then never offers one as its own, and neither the run's archive nor
+its memory's take holds one.
+
+**Hermes's store keeps them between runs, reconciled in place.** The run's
 script adds them to the store the session gate leaves (the continued
 session's tree, or a store of their own for a run that starts one), under the
 store schema of the release it pins alone and only each archive's own
@@ -7137,15 +7174,17 @@ the store is built again from the run's session, and why is named on
 `executor_collected` (`sessions_search_unremoved`). The pack dumps the run's
 lineage alone.
 
-**Hermes reads them unfenced, as its search hands them: an exception to
-ADR-0040.** `session_search` answers from the store inside the harness, so no
-fence can be put around what it hands the model, where `read_session` fences
+**Hermes and Qwen Code read them unfenced, as their searches hand them: an
+exception to ADR-0040.** `session_search` answers from the store inside the
+harness, and the dream reads the chat files with the harness's own tools, so no
+fence can be put around what either hands the model, where `read_session` fences
 every word of the same sessions at `external`. What stands in the fence's
 place: each is the seat's own session, whose outsiders' words reached it
 fenced when its run first read them; the executor prompt's rule that the seat
 judges what of one person's material it passes to another; and a person's
-delete of the turn, after which no launch hands it and the next search
-deletes it from the store.
+delete of the turn, after which no launch hands it and the next Hermes search
+deletes it from the store. What a dream wrote from one stays in the seat's
+notes, as what the seat's own run noted of it does.
 
 ## Amendment: a harness's SQLite store is rebuilt through the driver
 

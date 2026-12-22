@@ -31,17 +31,15 @@ func TestTheGatewaysStopEndsItsGroupAndOnlyAGateway(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	home := t.TempDir()
 	paths := Paths{Home: home}
-	if err := os.MkdirAll(paths.HermesHome(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	HermesHomeInBox(t, paths)
 	// The stand-in: a shell whose command line names the gateway, holding a
-	// child in its group that says on fd 3 when SIGTERM reaches it, and else
-	// exits after 30 s saying nothing.
+	// child in its group that says on fd 3 once its trap is set, then when
+	// SIGTERM reaches it, and else exits after 30 s saying no more.
 	said, tell, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	gw := exec.Command(sh, "-c", `sh -c 'trap "echo signalled >&3; exit 0" TERM; sleep 30 & wait' & wait`, "gateway", "run")
+	gw := exec.Command(sh, "-c", `sh -c 'trap "echo signalled >&3; exit 0" TERM; echo up >&3; sleep 30 & wait' & wait`, "gateway", "run")
 	gw.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	gw.ExtraFiles = []*os.File{tell}
 	if err := gw.Start(); err != nil {
@@ -49,6 +47,9 @@ func TestTheGatewaysStopEndsItsGroupAndOnlyAGateway(t *testing.T) {
 	}
 	_ = tell.Close()
 	t.Cleanup(func() { _ = gw.Process.Kill(); _ = gw.Wait() })
+	if _, err := io.ReadFull(said, make([]byte, len("up\n"))); err != nil {
+		t.Fatalf("the gateway's child never came up: %v", err)
+	}
 	pid := gw.Process.Pid
 	stale := exec.Command(sh, "-c", "sleep 300")
 	if err := stale.Start(); err != nil {
@@ -113,9 +114,7 @@ func TestWithNoProcTheGatewayIsKnownByItsWholePsLine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			paths := Paths{Home: t.TempDir()}
-			if err := os.MkdirAll(paths.HermesHome(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			HermesHomeInBox(t, paths)
 			gw := exec.CommandContext(t.Context(), sh, "-c", `trap 'exit 0' TERM; while :; do sleep 0.1; done`)
 			gw.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			if err := gw.Start(); err != nil {
