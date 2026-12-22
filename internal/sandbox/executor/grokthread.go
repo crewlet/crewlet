@@ -137,9 +137,12 @@ type grokMessage struct {
 }
 
 // failed reports whether a tool's message is no answer of a call that surely ran:
-// one answered as an error, or Grok Build's own failure of it ([grokFailedCall]).
+// one marked an error, Grok Build's own failure of it ([grokFailedCall]), or the
+// bridge's word that it was not run ([grokUnrunCall]), whatever its mark.
 func (m *grokMessage) failed() bool {
-	return m.IsError || slices.ContainsFunc(m.Content, func(p grokPart) bool { return strings.HasPrefix(p.words(), grokFailedCall) })
+	return m.IsError || slices.ContainsFunc(m.Content, func(p grokPart) bool {
+		return strings.HasPrefix(p.words(), grokFailedCall) || strings.Contains(p.words(), grokUnrunCall)
+	})
 }
 
 // grokPart is one part of a message's content: its text, or a call.
@@ -184,6 +187,11 @@ func grokBridged(name, nonce string) bool {
 // (`Error: MCP error -32001: Request timed out`, notes.record.jsonl): one that
 // may never have reached its server.
 const grokFailedCall = "Error: "
+
+// grokUnrunCall is what every answer of the bridge to a call it did not log says
+// (internal/api/mcpbridge's TestEveryUnloggedAnswerSaysTheCallWasNotRun). A real
+// answer that says it too is not counted, which only dates the note later.
+const grokUnrunCall = "was not run"
 
 // grokHeld is the take tokens r, a session's record, shows held, as the receipt
 // above says, each with how many calls the replies after it made that the run's

@@ -212,7 +212,7 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 	if m := kinds[EntryModel]; len(m) != 3 || m[0] != "|Seq done." || m[2] != "|Plain answer." {
 		t.Errorf("the model's words %q, want the answer last", m)
 	}
-	briefs := 0
+	briefs, failures := 0, false
 	for _, e := range grokTranscriptOf(t, grokFixture(t, "notes.session.tgz")) {
 		if strings.Contains(e.Text, "[crewlet take") || strings.Contains(e.Text, "NOTE-") {
 			t.Errorf("entry %+v carries a hook's words no engine heading opens, or a take's token", e)
@@ -220,6 +220,10 @@ func TestAGrokArchiveReadsAsItsTranscript(t *testing.T) {
 		if e.Kind == EntryBrief {
 			briefs++
 		}
+		failures = failures || e.Kind == EntryToolCall && e.Failed
+	}
+	if !failures {
+		t.Error("the call that timed out is not marked failed")
 	}
 	if briefs != 1 {
 		t.Errorf("%d briefs, want the task alone: a hook's words are never a brief", briefs)
