@@ -45,6 +45,15 @@ crol=$(readlink "$crof" && echo .) || return 2; crol=${crol%?.}
 case $crol in /*) crof=$crol ;; *) crof=${crof%/*}/$crol ;; esac; done; crinhome "$crof"; }
 `
 
+// linkPlaceShell defines crgone, which removes what stands at $1, where the run's
+// own home of a harness has a link into the home it stands for, and says so on
+// the run's error stream where that held anything: a file put in the link's place
+// may be an agent's work, which nothing else keeps. A link or an empty directory
+// goes without a word.
+const linkPlaceShell = `crgone() { crgo=; [ -L "$1" ] || [ ! -e "$1" ] || rmdir "$1" 2> /dev/null || crgo=1
+rm -rf "$1" || return 1; [ -z "$crgo" ] || echo "crewlet: $1 stood in the place of a link, so it was removed with what it held" >&2; }
+`
+
 // homeSides is the [homeSide] of each of dirs, a directory of box by a name the
 // caller gives it ([homeInsideShell]); one inside is not named.
 func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {

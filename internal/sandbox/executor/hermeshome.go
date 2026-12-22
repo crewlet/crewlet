@@ -60,7 +60,7 @@ var (
 // there, the run is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
-	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
+	return homeInsideShell(paths.Home) + homeFileShell + linkPlaceShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
 		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld())+" "+q(paths.HermesLastWord()),
 		"%WORD%", q(paths.HermesLastWord()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
@@ -140,9 +140,14 @@ const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hh
   fi
 `
 
+// hermesOwnHomeShell is [hermesOwnHome]'s shell. What it removes of the run's own
+// home it says ([linkPlaceShell]), but for the Google skill's two files: the skill
+// puts a file in the link's place at every refresh, so that line would come up in
+// ordinary runs.
 const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN% hhown=
 hhno() { echo "crewlet: $1, so the run does not start" >&2; exit 1; }
-hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { rm -rf "$hhr/$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
+hhgone() { case $1 in google_token.json | google_client_secret.json) rm -rf "$hhr/$1" ;; *) crgone "$hhr/$1" ;; esac; }
+hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { hhgone "$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
 crinhome "$hhm"; hhin=$?
 [ "$hhin" != 2 ] || hhno "the Hermes home $hhm is a link this box cannot follow"
 hhout=$hhin; for hhf in state.db config.yaml .env; do
@@ -151,7 +156,9 @@ hhout=$hhin; for hhf in state.db config.yaml .env; do
   case $hhd in 0) ;; 1) hhout=1;; *) hhno "$hhm/$hhf is a link this box cannot follow";; esac
 done
 if [ "$hhout" = 0 ]; then
-  if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then endgw; rm -rf "$hhr" %KEPT%; fi
+  if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then
+    endgw; rm -rf "$hhr" %KEPT% && echo "crewlet: $hhm lies in the box's home again, so the run uses it, and the box's own Hermes home $hhr was removed" >&2
+  fi
   mkdir -p "$hhm" || hhno "the Hermes home $hhm could not be made"
   { rm -f "$hhr" && ln -s "$hhm" "$hhr"; } || hhno "the run's Hermes home could not be linked at $hhr"
 else
@@ -167,7 +174,7 @@ else
   hhl=" $(cat "$hhr/.crewlet-linked" 2> /dev/null) " hhk=
   for hhf in %FOUND%; do
     if [ -e "$hhm/$hhf" ] && [ "$hhf" != "$hhp" ]; then hhlink "$hhf"; hhk="$hhk $hhf"; continue; fi
-    case $hhl in *" $hhf "*) rm -rf "$hhr/$hhf";; *) [ ! -L "$hhr/$hhf" ] || rm -f "$hhr/$hhf";; esac
+    case $hhl in *" $hhf "*) hhgone "$hhf";; *) [ ! -L "$hhr/$hhf" ] || rm -f "$hhr/$hhf";; esac
   done
   printf '%s\n' "$hhk" > "$hhr/.crewlet-linked" || hhno "what is linked into the run's own Hermes home could not be kept"
   mkdir -p "$hhr/plugins" || hhno "the run's own Hermes plugins could not be kept at $hhr/plugins"
