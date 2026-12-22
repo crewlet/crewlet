@@ -107,17 +107,17 @@ func TestAnIdentityVariableThatIsACredentialIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		harness, name string
-		refused       bool
+		refused       string // why, as it says so, or "" for not
 	}{
-		{"claude-code", "ANTHROPIC_AUTH_TOKEN", true},
-		{"claude-code", "ANTHROPIC_API_KEY", true},
-		{"claude-code", "KIMI_OAUTH_HOST", false},
-		{"opencode", "OPENROUTER_API_KEY", true},
-		{"opencode", "OPENROUTER_REGION", false},
-		{"claude-code", "VERTEX_REGION_*", false},
-		{"opencode", "OPENROUTER_KEY_*", true},
-		{"claude-code", "*", true},
-		{"claude-code", "CLAUDE_CONFIG_*", true},
+		{"claude-code", "ANTHROPIC_AUTH_TOKEN", "a credential"},
+		{"claude-code", "ANTHROPIC_API_KEY", "a credential"},
+		{"claude-code", "KIMI_OAUTH_HOST", ""},
+		{"opencode", "OPENROUTER_API_KEY", "a credential"},
+		{"opencode", "OPENROUTER_REGION", ""},
+		{"claude-code", "VERTEX_REGION_*", ""},
+		{"opencode", "OPENROUTER_KEY_*", "a credential"},
+		{"claude-code", "*", "not an environment variable name"},
+		{"claude-code", "CLAUDE_CONFIG_*", "sets to isolate"},
 	} {
 		doc := harnessEntry("harness: "+tc.harness, `overrides: {identity_env: ["`+tc.name+`"]}`)
 		cfg, err := ParseCompanyDocument([]byte(doc))
@@ -131,10 +131,10 @@ func TestAnIdentityVariableThatIsACredentialIsRefused(t *testing.T) {
 			}
 		}
 		switch {
-		case tc.refused && found == nil:
-			t.Errorf("%s overrides.identity_env [%s] was admitted, want it refused naming it", tc.harness, tc.name)
-		case !tc.refused && found != nil:
-			t.Errorf("%s overrides.identity_env [%s] was refused: %v", tc.harness, tc.name, found)
+		case tc.refused != "" && (found == nil || !strings.Contains(found.Message, tc.refused)):
+			t.Errorf("%s overrides.identity_env [%s]: problem %+v, want it refused as %s", tc.harness, tc.name, found, tc.refused)
+		case tc.refused == "" && found != nil:
+			t.Errorf("%s overrides.identity_env [%s] was refused: %+v", tc.harness, tc.name, found)
 		}
 	}
 }
