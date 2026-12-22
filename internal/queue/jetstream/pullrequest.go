@@ -101,8 +101,9 @@ type puller struct {
 	// open. A step past it is a delivery that never reached this client
 	// ([jsapi.ErrDeliveryLost]), as a reconnect loses what was on the wire, which the
 	// broker sends again only once its ack window ends, behind everything newer.
-	counting bool
-	arrived  uint64
+	// begun is one having arrived ([puller.lostBefore]).
+	counting, begun bool
+	arrived         uint64
 	// owner hands back the records of an attachment's pull (mailbox.go): those
 	// past room while lent, every one once given back. Nil for a domain
 	// consumer's, whose buffer is bounded by its own fetches.
@@ -169,6 +170,18 @@ func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
 		return
 	}
 	p.counting, p.arrived = true, info.Delivered.Consumer
+}
+
+// lostBefore is the consumer having counted deliveries before this one that never
+// arrived. NOT where they are all this record's own, on the first to arrive: the handle
+// closed before this one was handed it and gave it back, and nothing else is missing.
+// Held under p.mu.
+func (p *puller) lostBefore(meta *nats.MsgMetadata) bool {
+	if meta.Sequence.Consumer <= p.arrived+1 {
+		return false
+	}
+	missed := meta.Sequence.Consumer - p.arrived - 1
+	return p.begun || missed != meta.NumDelivered-1
 }
 
 // close ends the standing inbox. What it had buffered is dropped with it,
@@ -296,12 +309,12 @@ func (p *puller) deliver(msg *nats.Msg) {
 		p.behind, p.counted = 0, unreadable == nil
 		if p.counted {
 			p.behind = meta.NumPending
-			if n := meta.Sequence.Consumer; p.counting {
-				if n > p.arrived+1 && p.failure == nil {
+			if p.counting {
+				if p.lostBefore(meta) && p.failure == nil {
 					p.failure = fmt.Errorf("%w: %s counted delivery %d after %d",
-						jsapi.ErrDeliveryLost, p.key.consumer, n, p.arrived)
+						jsapi.ErrDeliveryLost, p.key.consumer, meta.Sequence.Consumer, p.arrived)
 				}
-				p.arrived = n
+				p.begun, p.arrived = true, meta.Sequence.Consumer
 			}
 		}
 		if len(p.requests) > 0 {

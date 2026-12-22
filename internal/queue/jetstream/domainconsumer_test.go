@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -1816,5 +1817,46 @@ func TestARecordHandedOverAsTheContextEndsIsNotDropped(t *testing.T) {
 	}
 	if err != nil || len(got) != 1 || got[0].Seq != 1 {
 		t.Fatalf("the record the pull handed to a caller that was ending reached nobody: %d record(s), %v", len(got), err)
+	}
+}
+
+// WHAT A CLOSED HANDLE GAVE BACK IS TOLD FROM WHAT WAS LOST: one record handed over is
+// no gap, and a second behind it is one, since the broker can deliver a newer record
+// between the two, which the reader of a log with gaps would then have passed.
+//
+// Mutations: every gap a loss, and the first case fails; none on a first delivery, and
+// the second reads past what it never had.
+func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
+	t.Parallel()
+	delivery := func(p *puller, times, seq, n uint64) {
+		p.deliver(&nats.Msg{Subject: "in", Sub: &nats.Subscription{}, Data: []byte("{}"),
+			Reply: fmt.Sprintf("$JS.ACK.S.C.%d.%d.%d.0.0", times, seq, n)})
+	}
+	for name, tc := range map[string]struct {
+		times, seq, n uint64
+		lost          bool
+	}{
+		"the record handed over":            {times: 2, seq: 1, n: 2},
+		"handed over twice":                 {times: 3, seq: 1, n: 3},
+		"the first of two handed over":      {times: 2, seq: 1, n: 3, lost: true},
+		"a newer one before what was given": {times: 1, seq: 2, n: 2, lost: true},
+		"nothing missed":                    {times: 1, seq: 1, n: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, _ := scriptedPuller()
+			p.countFrom(&jetstream.ConsumerInfo{})
+			delivery(p, tc.times, tc.seq, tc.n)
+			if got := errors.Is(p.failure, jsapi.ErrDeliveryLost); got != tc.lost {
+				t.Errorf("a first delivery of record %d, its %dth, counted %d: lost %v (%v), want %v",
+					tc.seq, tc.times, tc.n, got, p.failure, tc.lost)
+			}
+			// ONCE ONE ARRIVED, every gap is a loss.
+			p.failure = nil
+			delivery(p, 2, tc.seq+1, tc.n+2)
+			if !errors.Is(p.failure, jsapi.ErrDeliveryLost) {
+				t.Errorf("a gap behind the first delivery was read past (%v)", p.failure)
+			}
+		})
 	}
 }
