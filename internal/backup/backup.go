@@ -1087,7 +1087,7 @@ func emptyDir(dir string) (made bool, err error) {
 	// request. An I/O error or a full disk stays the engine's failure.
 	_, absent := os.Stat(dir)
 	made = errors.Is(absent, fs.ErrNotExist)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return false, prepareFailure("create", dir,
 			"name a directory the engine's host can create and write", err)
 	}
