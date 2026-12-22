@@ -597,15 +597,18 @@ func memoryFiles(tmp string, bounds memoryBounds) string {
 	q := func(name string) string { return shellword.Quote(path.Join(tmp, name)) }
 	// head and sed count lines, so a name's end and a newline in it change places.
 	// Not `wc -l`, which needs 512 KiB of stack to itself (coreutils 9.7).
+	// `w` IS 0 ONLY WHERE FIND AND EACH PROGRAM AFTER IT SUCCEEDED: names a full
+	// disk cut would count as a smaller directory's.
 	const swap = `tr '\n\000' '\000\n'`
 	n := int64(bounds.files)
 	return `: > ` + q("alone") + `; echo 0 > ` + q("used") + `
 files() { r=$1; at=$2; e=$3; shift 3; u=; read -r u < ` + q("used") + `; ` + sizeWithin("u", n) + ` && ` + sizeWithin("r", n) + ` || return 1
-l=$((` + strconv.Itoa(bounds.files) + `-u-r)); w=$({ { find "$@" -print0; echo "$?" >&3; } | ` + swap + ` | head -n "$((l+1))" > ` + q("names") + `; } 3>&1)
+l=$((` + strconv.Itoa(bounds.files) + `-u-r)); w=$({ { find "$@" -print0; echo "$?" >&3; } | { ` + swap + ` || echo failed >&3; } | { head -n "$((l+1))" > ` + q("names") + ` || echo failed >&3; }; } 3>&1)
 c=$(sed -n '$=' ` + q("names") + `) && c=${c:-0} && ` + sizeWithin("c", n+1) + ` || return 1
-fit=$c; if [ "$c" -gt "$l" ]; then [ ! -L "$at" ] || return 1; fit=$l; w=1; fi
+fit=$c; if [ "$c" -gt "$l" ]; then
+[ ! -L "$at" ] && head -n "$l" ` + q("names") + ` > ` + q("fit") + ` && mv -f -- ` + q("fit") + ` ` + q("names") + ` || return 1; fit=$l; w=1; fi
 echo "$((u+fit))" > ` + q("used") + `
-` + shellword.OverFound(`head -n "$fit" `+q("names")+` | `+swap, `sh -c "$e" _ `+shellword.Quote(tmp)) + ` && [ "$w" = 0 ]; }
+` + shellword.OverFound(swap+` < `+q("names"), `sh -c "$e" _ `+shellword.Quote(tmp)) + ` && [ "$w" = 0 ]; }
 `
 }
 

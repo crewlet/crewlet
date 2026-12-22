@@ -1156,6 +1156,55 @@ func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
 	}
 }
 
+// NAMES THAT DO NOT ALL ARRIVE END NO SCOPE AS A WHOLE ONE, under every shell
+// and busybox's own tools: a program between find and the files that fails, as a
+// full disk makes it, leaves fewer names than there are files, which reads as a
+// smaller directory.
+//
+// Mutations, each red: read no status of the first tr, of head, or of the
+// second tr.
+func TestAListingWhoseNamesDoNotAllArriveIsNotWhole(t *testing.T) {
+	t.Parallel()
+	const files = 5
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
+	for _, sh := range boxShellsAndTools(t) {
+		// Shell functions: a busybox built to prefer its own tools runs them
+		// whatever PATH says. Of the two that swap, the first tr alone reads a
+		// pipe; the one with -d sizes a part, and its failure ends the listing.
+		for name, tc := range map[string]struct {
+			stand string
+			whole bool
+		}{
+			"every program works": {stand: ":", whole: true},
+			"no name is written":  {stand: `head() { case $1 in -n) cat > /dev/null; return 1 ;; esac; command head "$@"; }`},
+			"some names are written": {
+				stand: `head() { case $1 in -n) command head -n 2; cat > /dev/null; return 1 ;; esac; command head "$@"; }`},
+			"the names are cut before they are counted": {
+				stand: `tr() { [ -p /dev/stdin ] && [ "$1" != -d ] || { command tr "$@"; return; }; command tr "$@" | command head -n 2; return 1; }`},
+			"the names are cut as they are read": {
+				stand: `tr() { [ ! -p /dev/stdin ] || { command tr "$@"; return; }; command head -n 2 | command tr "$@"; return 1; }`},
+		} {
+			t.Run(sh.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				_, plain, _ := memoryBox(t)
+				paths := PathsFor(plain)
+				for i := range files {
+					put(t, filepath.Join(paths.Home, "notes"), "n"+strconv.Itoa(i)+".md", "n\n")
+				}
+				argv := append(slices.Clone(sh.argv), "-c", tc.stand+`; eval "$2"`, "sh")
+				read, err := listMemory(t.Context(), underShellBox{Sandbox: plain, argv: argv}, paths, row, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if whole := len(read.unlisted) == 0; whole != tc.whole || (whole && len(read.files) != files) {
+					t.Errorf("the listing holds %d files of %d and ended whole: %v, want %v", len(read.files), files, whole, tc.whole)
+				}
+			})
+		}
+	}
+}
+
 // withWc is the listing's script, each, with its every wc the script stand
 // instead, in which `sized` is the wc sh's box has: a shell function, since a
 // busybox built to prefer its own tools runs its wc whatever PATH says.
