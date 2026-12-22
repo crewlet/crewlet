@@ -82,7 +82,7 @@ func hermesCheckoutBox(t *testing.T) (*executor.Runner, sandbox.Sandbox, string)
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) exec "+launch+q(bin+"/chat.py")+" "+q(bin+"/stream.jsonl")+";;\n"+
 		"esac\nexit 0\n")
@@ -349,6 +349,66 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 		if strings.Count(errs, line) != 1 {
 			t.Errorf("the run's error stream says %q %d times, want once:\n%s", line, strings.Count(errs, line), errs)
 		}
+	}
+}
+
+// A HERMES THAT MOVED WHAT ONLY SIZES A HAND STILL HANDS ITS CHECKOUTS, at launch
+// and during the run. A clone's instructions of 10,000 characters are handed whole
+// where its result budget is where a release put it ([executor.HermesModules]).
+// Where its budget or its hint tracker is in no place the runner knows, the room is
+// the floor every budget keeps, 8,000 characters with the result, so the clone's
+// file is named to be read instead: instructions are never cut.
+//
+// Mutation: list either among what checkout handing cannot do without
+// (CHECKOUT_INTERNALS), and its case says nothing of the clone; lift the floor, and
+// the clone is handed whole; read the budget in one place alone, and a release's
+// case only names it.
+func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
+	t.Parallel()
+	const head, tail = "LATE-INSTRUCTIONS", "LATE-END"
+	long := head + "\n" + strings.Repeat("Keep every change small.\n", 400) + tail + "\n"
+	for name, c := range map[string]struct{ release, gone string }{
+		"the budget in 0.23.6's place": {release: "0.23.6"}, "the budget in 1.0.0's place": {release: "1.0.0"},
+		"the budget in neither place": {release: "1.0.0", gone: "tools/results.py"},
+		"no hint tracker":             {release: "1.0.0", gone: "agent/subdirectory_hints.py"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesCheckoutBox(t)
+			executor.HermesAt(t, bin, c.release)
+			if c.gone != "" {
+				if err := os.Remove(filepath.Join(bin, "py", c.gone)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
+			late := t.TempDir()
+			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": long}) {
+				plantFile(t, filepath.Join(late, rel), body)
+			}
+			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
+				"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+			errs := boxFile(t, box, executor.PathsFor(box).Err())
+			if !res.Success {
+				t.Fatalf("the run failed: %s\n%s", res.Error, errs)
+			}
+			var prompt string
+			seenBy(t, box, "prompt", &prompt)
+			if !strings.Contains(prompt, "REPO-AGENTS") {
+				t.Errorf("the launch handed no checkout: %q\n%s", prompt, errs)
+			}
+			var nested map[string]*string
+			seenBy(t, box, "nested", &nested)
+			got := nested["main-1"]
+			if got == nil {
+				t.Fatalf("nothing was said of the clone\n%s", errs)
+			}
+			whole := strings.Contains(*got, head) && strings.Contains(*got, tail)
+			named := strings.Contains(*got, "AGENTS.md for its instructions") && !strings.Contains(*got, head)
+			if c.gone == "" && !whole || c.gone != "" && !named {
+				t.Errorf("the clone was handed whole: %v, only named: %v\n%q\n%s", whole, named, *got, errs)
+			}
+		})
 	}
 }
 

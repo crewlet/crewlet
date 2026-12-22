@@ -1842,6 +1842,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	result.SearchSkipped = rec.searchSkipped()
 	result.SearchUnremoved = rec.unremoved
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
+	// node: the run started all the same, and one that succeeds shows its error
+	// stream to nobody.
+	if rec.unchecked != "" {
+		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
+			"detail", sandbox.BoundFellBack(rec.unchecked))
+	}
 	if result.Captured, err = r.captured(ctx, box, paths, rec); err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading the session the box packed: %w", err)
 	}

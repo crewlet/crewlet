@@ -73,13 +73,17 @@ type sessionRecord struct {
 	// delete from its store the sessions earlier runs took in that this run
 	// was not handed ([sandbox.Result.SearchUnremoved]); "" where it could.
 	unremoved string
+	// unchecked is the record's `unchecked` line: what the launch could not
+	// check of its box, or loses, on the harness's release there
+	// ([hermesUnchecked]); "" where nothing. Hermes's alone writes one.
+	unchecked string
 }
 
 // parseSessionRecord reads a run's record of its session, a line each: `id`,
 // `continued <yes|no>`, `why` (why it started anew, else empty), `release`
 // (what --version printed), and before it `refused <loss>`, `searched`,
-// `unremoved` and, for
-// a run that continued, `from` within [recordFromMax] ([sessionRecord]). The
+// `unremoved`, `unchecked` and, for a run that continued, `from` within
+// [recordFromMax] ([sessionRecord]). The
 // first line of each key is the record's: the release, written last, may run
 // on into the harness's own lines, where an `id` or a `from` is not the
 // script's. An id no harness mints ([sandbox.ValidSessionID]) is no id; a
@@ -92,7 +96,7 @@ func parseSessionRecord(text string) sessionRecord {
 		rec                                         sessionRecord
 		readID, readContinued, readWhy, readRelease bool
 		readFrom, readRefused, readSearched         bool
-		readUnremoved                               bool
+		readUnremoved, readUnchecked                bool
 		from                                        string
 	)
 	for text != "" && (!readID || !readContinued || !readWhy || !readRelease) {
@@ -125,6 +129,9 @@ func parseSessionRecord(text string) sessionRecord {
 		case key == "unremoved" && !readUnremoved && !readRelease:
 			readUnremoved = true
 			rec.unremoved = value
+		case key == "unchecked" && !readUnchecked && !readRelease:
+			readUnchecked = true
+			rec.unchecked = value
 		case key == "release" && !readRelease:
 			readRelease = true
 			rec.release = value
