@@ -62,9 +62,16 @@ func (r *routerRig) republished() map[uuid.UUID]*events.Event {
 // joinedAs is the newest outcome agent_turn_joined records of each wake, by its
 // time: the read's own record is published behind the read, in no order. One
 // that follows the read is never under the read's id, or the event stream takes
-// it for the read's repeat.
+// it for the read's repeat, and the read's carries the time the read was
+// recorded at, or whichever was built last would be the newest.
 func (r *routerRig) joinedAs(t *testing.T) map[string]types.JoinOutcome {
 	t.Helper()
+	reads := map[int64]bool{}
+	for _, n := range mustRow(t, r.store, "run-1").Steer.Notes {
+		if n.Read != nil && !n.Read.At.IsZero() {
+			reads[n.Read.At.UnixNano()] = true
+		}
+	}
 	out, at := map[string]types.JoinOutcome{}, map[string]time.Time{}
 	for _, ev := range r.runs.pub.(*pub).sent() {
 		j, ok := events.DataAs[*types.AgentTurnJoined](ev)
@@ -74,6 +81,9 @@ func (r *routerRig) joinedAs(t *testing.T) map[string]types.JoinOutcome {
 		read := uuid.NewSHA1(steerJoinedNamespace, []byte(j.TurnID+"/"+j.WakeID))
 		if (j.Outcome == types.JoinHandedBack || j.Outcome == types.JoinStopped) && ev.ID == read {
 			t.Errorf("wake %s is recorded %s under its read's own id", j.WakeID, j.Outcome)
+		}
+		if j.Outcome == types.JoinDelivered && !reads[ev.Timestamp.UnixNano()] {
+			t.Errorf("wake %s is recorded read at %v, which is no read's time on the record", j.WakeID, ev.Timestamp)
 		}
 		if prev, seen := at[j.WakeID]; !seen || ev.Timestamp.After(prev) {
 			out[j.WakeID], at[j.WakeID] = j.Outcome, ev.Timestamp

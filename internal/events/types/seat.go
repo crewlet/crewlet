@@ -468,7 +468,8 @@ func (o JoinOutcome) Valid() bool { return slices.Contains(JoinOutcomes, o) }
 // AgentTurnJoined records what became of one wake handed to a running turn's
 // run ([JoinOutcome]), once a wake and under one id: by the node whose read
 // confirmed it, and by the node that ended its job (a relaunch, or the turn's
-// ending). ONE CONSTRUCTOR, internal/agent/steer's Joined. It carries none of
+// ending). A wake read and then handed back or stopped has a second record,
+// under an id of its own: count wakes by WakeID. ONE CONSTRUCTOR, internal/agent/steer's Joined. It carries none of
 // the message's words, which the conversation it was written in keeps.
 type AgentTurnJoined struct {
 	Agent       string `json:"agent_id"`
