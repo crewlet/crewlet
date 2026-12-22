@@ -2620,7 +2620,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 // harness cannot expand `${VAR}`. A SERVER WHOSE VALUE DOES NOT RESOLVE IS NOT
 // OFFERED (an empty token acts as nobody); [Engine.boxServers] says it.
 func sandboxMCP(
-	env *config.Resolver, c *Company, seat *org.Role, settings *org.RoleSandbox,
+	ctx context.Context, env *config.Resolver, c *Company, seat *org.Role, settings *org.RoleSandbox,
 	mint *seatMint,
 ) (map[string]sandbox.MCPServer, []*credentialMissing) {
 	if len(settings.MCP.Servers) == 0 {
@@ -2652,7 +2652,7 @@ func sandboxMCP(
 			// OUT OF THE SCOPE TOO, unlike an unknown name: the renderer would
 			// report one the company declares no server under, and this one is
 			// declared and not the box's. Not resolved either.
-			log.Log(context.Background(), held.level, held.event, "seat", seat.Handle(), "server", name,
+			log.Log(ctx, held.level, held.event, "seat", seat.Handle(), "server", name,
 				"detail", held.detail)
 			continue
 		}
@@ -2666,7 +2666,7 @@ func sandboxMCP(
 			// that keeps the engine's own child of the server from dialling
 			// it ([serverSpec]); out of the scope, like a server turned off.
 			if problem := config.MCPAddressProblem(values.url); problem != "" {
-				log.Warn("sandbox_mcp_server_refused", "seat", seat.Handle(), "server", name,
+				log.WarnContext(ctx, "sandbox_mcp_server_refused", "seat", seat.Handle(), "server", name,
 					"detail", "the executor is not given this server: its url "+problem)
 				continue
 			}
@@ -2761,7 +2761,7 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 func (e *Engine) boxServers(
 	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
 ) map[string]sandbox.MCPServer {
-	servers, withheld := sandboxMCP(values.env, c, seat, settings, values.mint)
+	servers, withheld := sandboxMCP(ctx, values.env, c, seat, settings, values.mint)
 	// A SERVER A TOOL OF WHICH CHANGED is not the box's either (ADR-0078):
 	// the run's facts at launch, not the configuration's, so outside
 	// sandboxMCP, which decides from the revision alone.

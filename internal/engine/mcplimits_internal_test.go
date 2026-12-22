@@ -135,7 +135,7 @@ func TestASeatsLimitsHoldItsSurfaceToTheStricterOfEntryAndLimit(t *testing.T) {
 
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"docs"}}}
 	for handle, want := range map[string][]string{"ceo": {"docs"}, "dev": nil, "ops": nil} {
-		got, withheld := sandboxMCP(config.EnvOnly(), company, company.Org.AgentSeatByHandle(handle), gate, nil)
+		got, withheld := sandboxMCP(t.Context(), config.EnvOnly(), company, company.Org.AgentSeatByHandle(handle), gate, nil)
 		if names := slices.Sorted(maps.Keys(got)); !slices.Equal(names, want) || len(withheld) != 0 {
 			t.Errorf("%s's box is given %v (withheld %+v), want %v", handle, names, withheld, want)
 		}

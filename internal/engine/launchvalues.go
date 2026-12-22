@@ -127,7 +127,9 @@ func launchNames(c *Company, seat *org.Role, settings *org.RoleSandbox, defaults
 		for i := range c.Config.MCPServers {
 			server := &c.Config.MCPServers[i]
 			if server.Name == name && boxHolds(server, seat) == nil {
-				resolveServer(server, seat.Handle(), "", seat.MCPEnv[name], env, nil)
+				// Only for the names it asks of env: its answer, over a source
+				// holding nothing, is that all of them are missing.
+				_, _ = resolveServer(server, seat.Handle(), "", seat.MCPEnv[name], env, nil)
 			}
 		}
 	}

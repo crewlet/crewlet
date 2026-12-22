@@ -127,7 +127,7 @@ roles:
 	})
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"zapier", "search"}}}
 
-	got, withheld := sandboxMCP(env, company, seat, gate, nil)
+	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, nil)
 	if len(withheld) != 0 {
 		t.Fatalf("withheld = %+v: every reference resolves", withheld)
 	}

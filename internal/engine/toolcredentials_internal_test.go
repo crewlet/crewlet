@@ -1250,7 +1250,7 @@ roles:
 	env := config.NewResolver(config.MapSource{"DOCS_TOKEN": "docs-secret"})
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"search", "docs"}}}
 
-	got, withheld := sandboxMCP(env, company, seat, gate, nil)
+	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, nil)
 	if _, offered := got["search"]; offered {
 		t.Error("the box was offered a server whose key does not resolve")
 	}
