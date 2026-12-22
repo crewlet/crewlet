@@ -209,6 +209,10 @@ func (c *connector) onFile(ctx context.Context, conn driver.Conn) error {
 		return c.refuse(ctx, opened, false)
 	}
 	want, err := os.Stat(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		// An open creates its file, so a new database's is elsewhere.
+		return c.refuse(ctx, opened, false)
+	}
 	if err != nil {
 		return fmt.Errorf("store: the file a connection is to be on: %w", err)
 	}
