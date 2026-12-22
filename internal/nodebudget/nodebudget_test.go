@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -162,16 +163,16 @@ func TestANodesRuntimeLineCountsItsObjectStoresBuffers(t *testing.T) {
 	}
 }
 
-// seatsNode is a node of cores running seats beside its boxes, on a company
-// whose direct boxes run harnesses: its live readings redact at most at
-// its cores (executor.LiveAdvancesAtMost, its 32 turns past them).
+// seatsNode is a node of cores running seats beside its boxes, its objects on
+// nats, on a company whose direct boxes run harnesses: its live readings redact
+// at most at its cores (executor.LiveAdvancesAtMost, its 32 turns past them).
 func seatsNode(cores int, harnesses ...string) nodebudget.Node {
 	var runs []config.HostRun
 	for _, name := range harnesses {
 		runs = append(runs, config.HostRun{Harness: name, Cell: config.PlacementDirect})
 	}
-	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
-		Conns: 32, PageCacheSized: true, Runs: runs, LiveAdvancesAtMost: cores,
+	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true,
+		ObjectBuffers: natsobj.BufferBytes}, Conns: 32, PageCacheSized: true, Runs: runs, LiveAdvancesAtMost: cores,
 		LiveAdvancesAtMostBy: "cores"}
 }
 

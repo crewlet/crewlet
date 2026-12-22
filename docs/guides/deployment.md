@@ -1383,9 +1383,9 @@ further run it holds at once, of what is past its floors: with
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
 at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (247 MiB at
+the runtime's line, which such a node reaches from about 8 GiB (212 MiB at
 7 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
-141 MiB at 8 GiB, 505 MiB at 16 GiB and 1 293 MiB at 32 GiB. After
+129 MiB at 8 GiB, 505 MiB at 16 GiB and 1 281 MiB at 32 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
