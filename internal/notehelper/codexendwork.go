@@ -32,22 +32,22 @@ func runCodexEndWork(ctx context.Context, f flags, _ io.Reader, stdout, stderr i
 		return exitUsage
 	}
 	said, err := func() (string, error) {
-		ctx, cancel := context.WithTimeout(ctx, endWorkBound)
+		bounded, cancel := context.WithTimeout(ctx, endWorkBound)
 		defer cancel()
 		thread, err := readThread(f.threadFile)
 		if err != nil {
 			return "", err
 		}
-		conn, err := dialSocket(ctx, f.socket, defaultPacing)
+		conn, err := dialSocket(bounded, f.socket, defaultPacing)
 		if err != nil {
 			return "", err
 		}
-		a, err := openHoldSession(ctx, conn, defaultPacing)
+		a, err := openHoldSession(bounded, conn, defaultPacing)
 		if err != nil {
 			return "", errors.Join(err, conn.Close())
 		}
 		defer a.close()
-		return endWork(ctx, a, thread, defaultPacing)
+		return endWork(bounded, a, thread, defaultPacing)
 	}()
 	if err == nil {
 		_, err = fmt.Fprintln(stdout, said)

@@ -67,9 +67,9 @@ func readTurns(path string) (first, last time.Time, err error) {
 		return first, last, errors.New("no turn is said to have begun")
 	}
 	at := func(said string) (time.Time, error) {
-		seconds, err := strconv.ParseInt(said, 10, 64)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("a turn's start: %w", err)
+		seconds, wrong := strconv.ParseInt(said, 10, 64)
+		if wrong != nil {
+			return time.Time{}, fmt.Errorf("a turn's start: %w", wrong)
 		}
 		return time.Unix(seconds, 0), nil
 	}
