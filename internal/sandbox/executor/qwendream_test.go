@@ -451,18 +451,7 @@ exit 0
 	if err := os.WriteFile(filepath.Join(box.Home(), "dream"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { //fixedwait:liveness
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			break
-		}
-		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
-			t.Fatal("the run never finished")
-		}
-	}
+	qwenRunOver(t, runner, box, handle)
 	if got := chatTexts(t, filepath.Join(box.Home(), "dreamt")); !slices.Contains(got, "a\n") {
 		t.Errorf("past the answer the dream searched %q, want the earlier session among them", got)
 	}
@@ -482,6 +471,67 @@ exit 0
 	search, _ := runner.SessionSearch(qwenMemoryOf(taken[qwenMetaStored], taken[qwenDreamStored]), nil, "", time.Now().Add(48*time.Hour))
 	if search.None != "" || !search.After.Equal(kept) {
 		t.Errorf("two days on the launch searches %+v, want after %v (%v)", search, kept, taken)
+	}
+}
+
+// qwenRunOver waits until handle's run, its harness's passes included, is over.
+func qwenRunOver(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handle sandbox.RunHandle) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { //fixedwait:liveness
+		state, err := runner.Poll(t.Context(), box, handle)
+		if err != nil {
+			t.Fatalf("Poll: %v", err)
+		}
+		if state.Over() {
+			return
+		}
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
+			t.Fatal("the run never finished")
+		}
+	}
+}
+
+// A DREAM CUT SHORT LEAVES NONE OF THE EARLIER SESSIONS BEHIND: asked to end
+// while its dream works, as a waiting message has it, the run removes each it
+// was handed as a dream that ended would, and keeps its own.
+//
+// Mutation: remove what was placed only where the harness ended by itself.
+func TestAQwenDreamCutShortLeavesNoEarlierSession(t *testing.T) {
+	t.Parallel()
+	runner, box, chats := qwenDreamBox(t, `
+printf '{"type":"crewlet_qwen_session","session_id":"%s"}\n' "$s"
+echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
+trap 'exit 0' TERM
+f=$(sed -n 's/.*"finishing":"\([^"]*\)".*/\1/p' "$3")
+echo '{"v":1,"code":0,"passes":["memory"],"bound_s":300}' > "$f.next" && mv "$f.next" "$f"
+n=0; while [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done
+echo dreamt > "$HOME/dreamt"; exit 3
+`)
+	kept := time.Date(2026, 12, 20, 7, 30, 0, 0, time.UTC)
+	handle, err := runner.Start(t.Context(), box, qwenDreamRequest(qwenMemoryOf("", ""),
+		qwenSearchedOf(qwenEarlierA, kept, qwenChatOf(t, qwenEarlierA, "a\n")),
+		qwenSearchedOf(qwenEarlierB, kept, qwenChatOf(t, qwenEarlierB, "b\n"))))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForFile(t, executor.PathsFor(box).Finishing(), "the answer")
+	if got := chatsIn(t, chats); len(got) != 3 {
+		t.Fatalf("with its dream at work the run's chats are %v, want its own and the two it was handed", got)
+	}
+	handle.Finishing = true
+	answer, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil || !answer.Success {
+		t.Fatalf("the answer's read is %+v (%v), want a run that answered", answer, err)
+	}
+	if _, err := runner.AskEnd(t.Context(), box, handle); err != nil {
+		t.Fatalf("AskEnd: %v", err)
+	}
+	qwenRunOver(t, runner, box, handle)
+	if _, err := os.Stat(filepath.Join(box.Home(), "dreamt")); err == nil {
+		t.Fatal("the dream ended by itself: the case cut nothing")
+	}
+	if got := chatsIn(t, chats); !slices.Equal(got, []string{answer.SessionID + ".jsonl"}) {
+		t.Errorf("the cut run leaves the chats %v, want its own", got)
 	}
 }
 
