@@ -353,8 +353,8 @@ const (
 )
 
 // scrubHeldBytes is the most the scrub of a reading of at most plain bytes
-// holds, longest the longest value it takes out ([scrubber]): the sum of
-// [scrubTerms].
+// holds, longest the longest text it reads for a value it takes out
+// ([valueTable]): the sum of [scrubTerms].
 //
 // TWO OF EACH TEXT'S PARTS, because a first reading reads a line, or a
 // `.json` file, from the first that is no JSON both ways at once
@@ -369,7 +369,7 @@ func scrubHeldBytes(plain int64, longest int) int64 {
 
 // scrubTerm is one part of what a scrub holds: its name, by which a test of
 // its own holds it to its figure, and that figure at a reading of plain bytes
-// whose longest value is longest.
+// whose longest value is spelled in longest.
 type scrubTerm struct {
 	name   string
 	figure func(plain int64, longest int) int64
@@ -398,21 +398,21 @@ var scrubTerms = []scrubTerm{
 	{"plan blocks", func(int64, int) int64 { return planBlockBytes }},
 }
 
-// scrubLongestMax is the longest value a take's scrub can hold ([scrubber]):
-// one line of every byte a capture scrubs out (sandbox.MaxScrubBytes), in its
-// JSON form, six bytes a byte where each is a control byte, `\u00XX`: no byte
-// escapes longer ([jsonEscaped]; an invalid one writes U+FFFD, three).
+// scrubLongestMax is the longest text a take's scrub reads for one value
+// ([scrubber]): one line of every byte a capture scrubs out
+// (sandbox.MaxScrubBytes) in a JSON string of control bytes, `\u00XX`, six
+// bytes each. Only a value of over half that bound could be spelled longer, in
+// a string within others, and it is read no further than this.
 const scrubLongestMax = 6 * sandbox.MaxScrubBytes
 
-// scrubber takes the engine's own values out of text: a whole text through
-// strings.Replacer ([scrubber.apply]), and a text that arrives in pieces
-// through a [valueStream] of the same values ([scrubber.stream]).
+// scrubber takes the engine's own values out of text: a whole text at once
+// ([scrubber.apply]), and a text that arrives in pieces through a [valueStream]
+// of the same values ([scrubber.stream]).
 //
 // first, where it is set, stages each text the first reading of a take
 // scrubs before its shape pass ([scrubber.firstReading]); nil, the shape pass
 // alone.
 type scrubber struct {
-	r      *strings.Replacer
 	values *valueTable
 	first  *firstWay
 	// tally says each text's scrub keeps tally of what it takes out
@@ -460,9 +460,9 @@ func (s scrubber) way(way int) scrubber {
 // newScrubber is the scrubber for values: each line of each value at least
 // [minScrubBytes] long — a multi-line value (a key file a setup step wrote) is
 // taken out a line at a time, which is how a transcript holds it, and a PEM
-// armour line left where it is (redact.Unarmoured) — in its raw form and as a
-// JSON string escapes it, the longest first, so a value holding another is
-// taken out whole.
+// armour line left where it is (redact.Unarmoured) — as it is and as any JSON
+// encoder writes it ([redact.Known]), the longest first, so a value holding
+// another is taken out whole.
 func newScrubber(values []string) scrubber {
 	seen := map[string]bool{}
 	var olds []string
@@ -482,7 +482,6 @@ func newScrubber(values []string) scrubber {
 			// body was kept. The rest of the line is taken out as any value is.
 			for _, piece := range redact.Unarmoured(line) {
 				add(piece)
-				add(jsonEscaped(piece))
 			}
 		}
 	}
@@ -497,28 +496,24 @@ func scrubberOf(olds []string) scrubber {
 	if len(olds) == 0 {
 		return scrubber{}
 	}
-	pairs := make([]string, 0, 2*len(olds))
-	for _, old := range olds {
-		pairs = append(pairs, old, scrubMarker)
-	}
-	return scrubber{r: strings.NewReplacer(pairs...), values: newValueTable(olds)}
+	return scrubber{values: newValueTable(olds)}
 }
 
 // apply is s with every value taken out.
 func (s scrubber) apply(text string) string {
-	if s.r == nil {
+	if s.values == nil {
 		return text
 	}
-	return s.r.Replace(text)
+	return s.values.Replace(text, scrubMarker)
 }
 
 // valueStream is the by-value pass over a text that arrives in pieces, cut
 // anywhere: what it writes to w, put together, is [scrubber.apply] of the whole
 // text, however the text was cut, once Close has written the last of it. It
-// decides a place at a time as the replacer does, a value taken out leftmost
-// and longest first, and holds fewer bytes than twice the longest value from
-// one piece to the next. The package doc's "The scrub holds no value whole"
-// says why.
+// decides a place at a time, a value taken out leftmost and longest first, and
+// holds fewer bytes than twice the longest value, as [valueTable] counts it,
+// from one piece to the next. The package doc's "The scrub holds no value
+// whole" says why.
 type valueStream struct {
 	w      io.Writer
 	values *valueTable
@@ -532,6 +527,9 @@ type valueStream struct {
 	// split, where set, where its writes part ([valueSplit]).
 	in    int64
 	split *valueSplit
+	// escaped says an odd run of backslashes stands before the next place
+	// decided ([redact.Known.Match]).
+	escaped bool
 	// edits, where set, is told of each value as it is taken out, before
 	// its marker is written ([valueEdits]).
 	edits valueEdits
@@ -563,23 +561,20 @@ func (v *valueStream) to() io.Writer {
 	return v.w
 }
 
-// valueTable is the values a [scrubber] takes out, as a [valueStream] reads
-// them: by their first byte, longest first, and the longest one's length.
+// valueTable is the values a [scrubber] takes out, as a [valueStream] and a
+// store's rebuild find them ([redact.Known]), and the longest text one is
+// spelled in.
 type valueTable struct {
-	byFirst [256][][]byte
+	*redact.Known
 	longest int
 	// olds is the values, in the order the table was made of them.
 	olds []string
 }
 
-// newValueTable is the table of olds, ordered longest first.
+// newValueTable is the table of olds.
 func newValueTable(olds []string) *valueTable {
-	t := &valueTable{olds: olds}
-	for _, old := range olds {
-		t.byFirst[old[0]] = append(t.byFirst[old[0]], []byte(old))
-		t.longest = max(t.longest, len(old))
-	}
-	return t
+	known := redact.NewKnown(olds, scrubLongestMax)
+	return &valueTable{Known: known, longest: known.Longest(), olds: olds}
 }
 
 // stream is s's by-value pass onto w, for a text written to it a piece at a
@@ -679,17 +674,13 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		if !ended && at+v.values.longest > len(text) {
 			break
 		}
-		matched := 0
-		for _, value := range v.values.byFirst[text[at]] {
-			if bytes.HasPrefix(text[at:], value) {
-				matched = len(value)
-				break
-			}
-		}
+		matched := v.values.Match(text[at:], v.escaped)
 		if matched == 0 {
+			v.escaped = text[at] == '\\' && !v.escaped
 			at++
 			continue
 		}
+		v.escaped = false
 		if err := v.literal(text[last:at]); err != nil {
 			return at, err
 		}

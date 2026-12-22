@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // route is one of the run's routes on the bridge (the notes route, the skill
@@ -43,5 +45,5 @@ func (r *route) scrub(op string, err error) error {
 	if errors.As(err, &u) {
 		err = u.Err
 	}
-	return errors.New(op + " " + r.name + ": " + strings.ReplaceAll(err.Error(), r.url, r.name))
+	return errors.New(op + " " + r.name + ": " + redact.Withhold(err.Error(), r.name, r.url))
 }

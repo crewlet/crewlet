@@ -285,7 +285,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch())
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
-	b.WriteString(unwatched + "crthreads .last\n" + unwatch + claudeOverLine(paths))
+	b.WriteString(unwatched + "crthreads\n" + unwatch + claudeOverLine(paths))
 	b.WriteString(guardAfter)
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
@@ -1966,7 +1966,7 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
 		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
-		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next", p.ClaudeAgentRecords() + ".last",
+		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
 		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen()}
 }
 

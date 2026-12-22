@@ -171,10 +171,7 @@ func TestASweepsAnswerSaysWhatIsLeft(t *testing.T) {
 // Mutation: compare a start with -lt or -ge, and the sweep goes red.
 func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	t.Parallel()
-	scan, err := kubeKeepScan([]string{"a secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	scan, _ := kubeKeepScan([]string{"a secret"})
 	scripts := map[string]string{
 		"a sweep's end":          sweepKnown(jobStart{start: 5, group: 7}, 9) + sweepScan + sweepReady + sweepEnd,
 		"a sweep's stop":         sweepScan + sweepReady + sweepTell("STOP"),

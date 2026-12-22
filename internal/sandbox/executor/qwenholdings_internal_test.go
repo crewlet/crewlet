@@ -464,6 +464,23 @@ func TestAQwenRunsStartLineIsTheRunBefores(t *testing.T) {
 	}
 }
 
+// A QWEN SESSION PUT ON ANOTHER MODEL READS AS BEFORE: the record 0.28.4 writes
+// as the helper sets a loaded session's model, captured, is one a reading
+// passes.
+//
+// Mutation: drop session_model from the subtypes, and this goes red.
+func TestAQwenSessionPutOnAnotherModelReadsAsBefore(t *testing.T) {
+	t.Parallel()
+	c := ohCall(1, "echo", `{"t":1}`, "done")
+	chat := (&qhChat{}).system("session_approval_mode", `{"mode":"yolo"}`).
+		system("session_model", `{"modelId":"deepseek-chat","authType":"openai","isRuntime":true}`).brief().
+		step(qhCallPart("call_1", "echo", `{"t":1}`)).done("call_1", "echo", "done")
+	h, err := qhRead(t, chat.file(), ohBegan, c)
+	if got := ohHeld(t, h, err, c); !slices.Equal(got, []int{1}) {
+		t.Errorf("held %v, %v; want the run's one call", got, err)
+	}
+}
+
 // A QWEN FILE SHORTER THAN ITS START IS NOT READ: the continued session cut
 // to 16 lines, one short of where its run began, is no reading.
 //

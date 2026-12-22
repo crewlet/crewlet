@@ -330,7 +330,7 @@ func TestEveryAntigravityStartRunsInTheSameDirectoryStagedAfresh(t *testing.T) {
 	start := func() string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "sh", "-c",
-			"st="+shellword.Quote(st)+"\n"+agyRunDir()+`printf '%s' "$rd"`)
+			"st="+shellword.Quote(st)+"\n"+agyRunDir()+`trap - EXIT; printf '%s' "$rd"`)
 		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 		out, err := cmd.Output()
 		if err != nil {

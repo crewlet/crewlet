@@ -12,15 +12,16 @@
 // this can promise: it catches the vendor prefixes, the engine's own per-run
 // tokens, a JSON Web Token and the key formats below, not an arbitrary opaque
 // secret. A session's credential is a shape too where its vendor gives it one
-// — an AWS session's access key id (`ASIA`), a Google access token (`ya29.`)
-// — and a run obtains one by itself as readily as it reads the keys it was
-// handed. An AWS session's secret access key and session token have no shape
+// — an AWS session's access key id (`ASIA`), a Google access token (`ya29.`).
+// An AWS session's secret access key and session token have no shape
 // of their own, so each is read as a password is, by the key AWS writes it
 // under ([awsSecretKeys]): printed under one, it is taken out on every
 // surface; printed bare, under none, it is published. Over several lines,
 // the first meets the key line's test ([awsLines]): a short placeholder shows
 // in every form. It is the last line, not the first: the first is not
 // putting a credential in the text.
+//
+// A value the caller KNOWS is secret needs no shape: [Known] finds it.
 //
 // # Text that is still being written
 //
