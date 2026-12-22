@@ -363,6 +363,67 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 	}
 }
 
+// A SHARED SCOPE WHOSE SETUP NO LAUNCH SAW IS LEFT ALONE FOR AS LONG AS ITS BOX
+// IS KEPT: what stands there once it lies in the home may be the setup's or the
+// person's, so no launch, take or revert after it removes a file there, restores
+// one beside it or takes one.
+//
+// Mutations, each red: record it as a scope the setup left nothing in; record no
+// hidden one; carry it to no later launch; empty it at a launch, or at a revert;
+// have the revert name nothing.
+func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	for name, hide := range map[string]func(t *testing.T, at string){
+		"outside the home": func(t *testing.T, at string) {
+			theirs := t.TempDir()
+			put(t, theirs, "skills/own/SKILL.md", hermesSkill("own"))
+			link(t, theirs, at)
+		},
+		"behind a link that leads nowhere": func(t *testing.T, at string) { link(t, "dotfiles/hermes", at) },
+		"below a file":                     func(t *testing.T, at string) { put(t, filepath.Dir(at), filepath.Base(at), "no directory\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: "skills/mine/SKILL.md", Content: hermesSkill("mine")})
+			if err := os.RemoveAll(home); err != nil {
+				t.Fatal(err)
+			}
+			hide(t, home)
+			last := launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+			if err := os.RemoveAll(home); err != nil { // the link or the file, never what it led to
+				t.Fatal(err)
+			}
+			put(t, home, "skills/own/SKILL.md", hermesSkill("own"))
+			put(t, home, "skills/own/notes.md", "a person's own\n")
+			skills := filepath.Join(home, "skills")
+			before := treeOf(t, skills)
+			stands := func(after string) {
+				t.Helper()
+				if got := treeOf(t, skills); !maps.Equal(got, before) {
+					t.Fatalf("after %s the skills are\n%v\nwant them as they stood\n%v", after, got, before)
+				}
+			}
+			for _, launch := range []string{"the next launch", "the one after it"} {
+				last = launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
+				stands(launch)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil)
+				if why := leftByPath(take)[hermesSkillsDir]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftSetupUnknown {
+					t.Errorf("%s: the take hands back %v and names the scope %q (%v), want nothing and %q", launch, takenPaths(take),
+						why, err, executorkeep.LeftSetupUnknown)
+				}
+			}
+			lost, err := r.RevertSetup(t.Context(), box, last)
+			if err != nil || !slices.Equal(lost, []string{hermesSkillsDir}) {
+				t.Errorf("the revert names %v (%v), want %s", lost, err, hermesSkillsDir)
+			}
+			stands("the revert")
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true, Lost: lost})
+			stands("the next turn's launch")
+		})
+	}
+}
+
 // A STORE IS RESTORED BEHIND AN ABSOLUTE LINK THAT STAYS IN THE HOME, where its
 // directory really lies.
 //

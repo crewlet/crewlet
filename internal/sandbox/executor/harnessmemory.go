@@ -1150,3 +1150,8 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 	}
 	return memoryScope{}, false
 }
+
+// scopeOfHome is [memoryStore.scopeOf] of rel, a path under the box's home.
+func (row memoryStore) scopeOfHome(paths Paths, rel string) (memoryScope, bool) {
+	return row.scopeOf(paths, strings.TrimPrefix(path.Join(paths.Home, rel), row.Root(paths)+"/"))
+}
