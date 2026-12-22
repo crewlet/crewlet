@@ -30,6 +30,22 @@ var (
 	ErrUploadStale = errors.New("executordomain: an uploaded object is too old " +
 		"to name")
 
+	// ErrUnknownFormat reports a capture of a harness's files naming a file's
+	// format or kind, or an author's kind, this node's build does not know. A
+	// NEWER BUILD'S, SO NO REFUSAL FOR GOOD: the same capture asked of a node of
+	// that build, or of this one once upgraded, lands, so a caller keeps it and
+	// asks again, where [ErrInvalid] says no later try would.
+	ErrUnknownFormat = errors.New("executordomain: the capture names a format or kind this " +
+		"node's build does not know, so it waits for a node that does")
+
+	// ErrObjectNotHeld reports a harness write whose record would name an object
+	// this node's object store holds no bytes of yet: naming it would replace a
+	// good stored copy with one nobody can open. Nothing was written, and the
+	// same write lands once the store holds it (a copy between stores still
+	// under way, or a node of the right one).
+	ErrObjectNotHeld = errors.New("executordomain: this node's object store does not hold " +
+		"an object the write names yet")
+
 	// ErrSeatRemoved reports a late apply of a harness's files whose job
 	// started before its seat was last removed ([HarnessTurn.Late]): a new seat
 	// of the same handle is not given the old one's memory. No later try lands.

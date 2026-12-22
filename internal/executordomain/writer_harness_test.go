@@ -478,6 +478,47 @@ func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	}
 }
 
+// A CAPTURE OF A NEWER BUILD'S FORMAT OR KIND IS REFUSED AS UNKNOWN HERE, NOT FOR
+// GOOD: a file's format or kind, or its author's kind, that this build does not
+// know answers ErrUnknownFormat and never ErrInvalid, writes nothing, and the
+// same operation asked of a node that knows the format lands. A capture of no
+// file has nothing to wait for, so its unknown author is ErrInvalid.
+//
+// Mutations, each red: answer ErrInvalid for any of the three; judge the author
+// after its provenance is validated; judge an author where no file is named.
+func TestACaptureOfANewerBuildIsNotRefusedForGood(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	newer := executorkeep.Formats{"newer_entries": memoryIndex{}}
+	format := memory("memory/a.md", nil, some("A"))
+	format.Format = "newer_entries"
+	kind := memory("memory/a.md", nil, some("A"))
+	kind.Kind = "newer_kind"
+	author := turnOf(newTurnID(), memory("memory/a.md", nil, some("A")))
+	author.Provenance.Authors = []executorkeep.EntryAuthor{{Kind: "newer_author"}}
+	call, held := engineCall(), turnOf(newTurnID(), format)
+	for name, ht := range map[string]executordomain.HarnessTurn{"a format": held,
+		"a kind": turnOf(newTurnID(), kind), "an author's kind": author} {
+		if res, err := w.ApplyHarnessTurn(t.Context(), call, ht); !errors.Is(err, executordomain.ErrUnknownFormat) ||
+			errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("%s of a newer build answered (%+v, %v); want ErrUnknownFormat alone", name, res, err)
+		}
+	}
+	if files := harnessSet(t, n).Files; len(files) != 0 {
+		t.Fatalf("the refused captures wrote %+v; want nothing", files)
+	}
+	res, err := harnessWriterWith(t, n, objects, newer).ApplyHarnessTurn(t.Context(), call, held)
+	if _, ok := fileIn(harnessSet(t, n), "memory/a.md"); err != nil || !ok {
+		t.Errorf("a node that knows the format answered (%+v, %v), kept %v; want it applied", res, err, ok)
+	}
+	author.Files = nil
+	if _, err = w.ApplyHarnessTurn(t.Context(), engineCall(), author); !errors.Is(err, executordomain.ErrInvalid) {
+		t.Errorf("a capture of no file by an unknown author answered %v; want ErrInvalid", err)
+	}
+}
+
 // A CHANGE NO CAPTURE MAKES IS REFUSED, NEVER GUESSED AT: content inline and
 // in an object at once, inline content its digest does not name, and a base
 // keying one entry twice. Mutation: drop a check, and that change applies.

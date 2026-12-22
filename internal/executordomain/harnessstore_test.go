@@ -354,6 +354,59 @@ func TestAStoreItsTurnDidNotChangeIsLeftAsStored(t *testing.T) {
 	}
 }
 
+// errSilent is an object store that did not say what it holds.
+var errSilent = errors.New("the object store did not answer")
+
+// silent is an object store that does not say what it holds.
+type silent struct{ executordomain.HarnessObjects }
+
+func (silent) HoldsHarnessObject(context.Context, objstore.Key) (bool, error) {
+	return false, errSilent
+}
+
+// A ROW NEVER NAMES A STORE THIS NODE'S OBJECT STORE LACKS: a change sealed into
+// another object store is refused ErrObjectNotHeld, and one the store does not
+// say of is that failure and not "missing"; either way the copy stored before
+// stands. Copied over, the same operation lands; asked once more after its object
+// went, it is answered as landed.
+//
+// Mutations, each red: ask nothing; read a silent store as missing, or as
+// holding it; name the change and drop the row; refuse without the ledger.
+func TestARowNamesNoStoreItsObjectStoreLacks(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	here, backend := sessionStore(t, "k1")
+	elsewhere, _ := sessionStore(t, "k1")
+	const path = "memory/state.sqlite"
+	one, two := storeBytes(1<<10), storeBytes(2<<10)
+	applyTurn(t, harnessWriter(t, n, here), turnOf(newTurnID(), storeChange(path, one, sealStore(t, here, path, one))))
+	rewrite := storeChange(path, two, sealStore(t, elsewhere, path, two))
+	rewrite.Base = storeBase(one)
+	call, ht := engineCall(), late(turnOf(newTurnID(), rewrite))
+	for name, c := range map[string]struct {
+		objects executordomain.HarnessObjects
+		want    error
+	}{"missing": {here, executordomain.ErrObjectNotHeld}, "silent": {silent{here}, errSilent}} {
+		_, err := harnessWriter(t, n, c.objects).ApplyHarnessTurn(t.Context(), call, ht)
+		if !errors.Is(err, c.want) || (name == "silent" && errors.Is(err, executordomain.ErrObjectNotHeld)) {
+			t.Errorf("a store the object store is %s of answered %v; want %v", name, err, c.want)
+		}
+		if f, ok := fileIn(harnessSet(t, n), path); !ok || f.Digest != executorkeep.FileDigest(string(one)) {
+			t.Errorf("%s: the set holds %+v; want the copy stored before", name, f)
+		}
+	}
+	res, err := harnessWriter(t, n, elsewhere).ApplyHarnessTurn(t.Context(), call, ht)
+	if f, _ := fileIn(harnessSet(t, n), path); err != nil || f.Digest != executorkeep.FileDigest(string(two)) {
+		t.Fatalf("once held it answered (%+v, %v) and the set holds %+v; want it applied", res, err, f)
+	}
+	if listed(t, backend) != 1 {
+		t.Fatal("the first store holds the second's object; the test proves nothing")
+	}
+	if res, err = harnessWriter(t, n, here).ApplyHarnessTurn(t.Context(), call, ht); err != nil || !res.Collapsed {
+		t.Errorf("the landed operation asked where its object is missing answered (%+v, %v); want it as landed", res, err)
+	}
+}
+
 // A SET'S STORES ARE BOUNDED TOGETHER, APART FROM ITS TEXT: a store past what
 // the set's stores have left is named over_set and the rest kept, and the text
 // bound never counts a store. Mutations, each red: count a store against the
