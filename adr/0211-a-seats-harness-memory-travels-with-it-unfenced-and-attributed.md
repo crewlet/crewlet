@@ -26,7 +26,7 @@
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
   - `internal/engine.TestATurnPastThePayloadBoundIsAppliedInOneRequest`
   - `internal/engine.TestInlineFilesPastTheRequestBudgetAreSealed`
-  - `internal/engine.TestAnApplyAnOlderNodeRefusesIsNamedUnapplied`
+  - `internal/engine.TestAnApplyNobodyTookIsNamedUnapplied`
   - `internal/agent/prompts.TestEveryPromptsOutlineTilesItsText`
   - `internal/sandbox.TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain`
   - `internal/agent/builtin.TestAnAnswerNamesWhoWroteWhatItFenced`
@@ -77,6 +77,16 @@
   - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
   - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
+  - `internal/executordomain.TestATakesOperationIsWhatNamesIt`
+  - `internal/engine.TestEveryReadOfABoxAppliesUnderOneOperation`
+  - `internal/sandbox.TestAReadLeavesTheRunSayingWhatCameOfItsMemory`
+  - `internal/sandbox.TestAStoreSilentToATakeHandsTheReadBackFirst`
+  - `internal/sandbox.TestAReadMadeAgainTakesNoMemoryTheFirstApplied`
+  - `internal/sandbox.TestEveryReadOfABoxHandsOnTheSameTake`
+  - `internal/sandbox.TestAnUntakenReadLosesToATakenOne`
+  - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
+  - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
+  - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -337,3 +347,30 @@ schema its vendor changes at any release, and a wrong merge is a database the
 harness refuses to open, which loses all of it. A store neither run changed is
 never written. A store is declared by path, never told by its
 bytes, so a harness's new database is not carried before it is measured.
+
+## Amendment: a job's memory is taken once, under one operation
+
+A box can be read more than once: a read whose reply is lost, or whose node
+stops between the apply and the run's record, is made again. Under a fresh
+operation each time, the second apply would write again over what a person or
+another turn did since the first. So every read of one box derives one
+operation id, from the seat, the harness, the turn, the job's launch and what
+the read found the job in, minted at the launch's start, or past the operation
+ledger's horizon at an instant recorded before anything is taken.
+
+**No content is in the id.** A digest of what was taken would let whoever holds
+the log confirm a guessed secret offline, and two reads of one box can scrub it
+differently and are one take all the same.
+
+**What the read found is in it** (`executorkeep.TakeState`): the job over, still
+running, its box's record another launch's, or nothing taken. Only the first
+changes files, so a read that could keep nothing never spends the operation a
+later good one needs.
+
+**The run's record marks the job taken** (`memory_taken`) in the write that
+says what was left out, once an apply is on the log or there was nothing to
+apply. A later read then takes nothing, and one that took nothing cannot write
+over what the first said.
+
+What it costs: a later read that would have found more adds nothing, and what a
+process the run left behind writes after the job's last read is not kept.

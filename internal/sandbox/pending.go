@@ -1490,7 +1490,8 @@ type PendingRun struct {
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
 	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
-	// changed, or an apply no data node took. Nil where nothing was.
+	// changed, a directory nothing was taken of, or an apply no data node took.
+	// Nil where nothing was.
 	MemoryLeftOut *RunLeftOut `json:"memory_left_out,omitempty"`
 
 	// Repos are the run's grants on Gitlet: none at a fresh launch, one more with
@@ -2521,7 +2522,8 @@ type PendingStore interface {
 	// "" WHERE THE JOB HAS NONE (unsealed launch, unlanded attach, a later job's set),
 	// never another job's set, which would scrub values the box was not handed: every
 	// capture is refused rather than keep a session scrubbed of less than its box was
-	// given. [ErrHandedIncomplete] where the set was marked as holding less than the box.
+	// given. [ErrHandedIncomplete] where the set was marked as holding less than the
+	// box, or does not decode; any other error is the store's.
 	Handed(ctx context.Context, run PendingRun) (string, error)
 
 	// AddHanded grows run's job's sealed set ([PendingStore.Handed]) by a token a refresh
@@ -2604,8 +2606,12 @@ type PendingStore interface {
 	// RecordMemoryLeftOut puts what the take of launch's harness memory left
 	// out on the run's [PendingRun.MemoryLeftOut], in place of what an earlier
 	// take said: a take made again of the same box names the same files once.
-	// FALSE AND NO ERROR where the row is gone or runs another launch.
-	RecordMemoryLeftOut(ctx context.Context, turnID, launch string, left executorkeep.LeftOuts) (bool, error)
+	// With taken it marks the job's memory taken in the same write
+	// ([LaunchRecord.MemoryTaken]), after which only a take that is itself taken
+	// is written. FALSE AND NO ERROR where the row is gone, runs another launch,
+	// refuses the take so, or already says it.
+	RecordMemoryLeftOut(ctx context.Context, turnID, launch string, left executorkeep.LeftOuts,
+		taken bool) (bool, error)
 
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
@@ -4140,6 +4146,13 @@ type LaunchRecord struct {
 	// recorded; a launch that could not read the seat's memory records its
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
+
+	// MemoryTaken marks a take of the job's harness memory made once the job was
+	// over and on the executor log, or with nothing to put there: no later read
+	// of the box takes it again, or says of it that it was not taken
+	// ([PendingStore.RecordMemoryLeftOut]). NEVER CLEARED: the next launch's
+	// record replaces this one whole.
+	MemoryTaken bool `json:"memory_taken,omitempty"`
 
 	// HomeLeft is what the clear before this job's launch could not take out of
 	// its harness's home ([RunHandle.HomeLeft]): each valid pair once, so the

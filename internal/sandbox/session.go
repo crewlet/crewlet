@@ -3160,7 +3160,8 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // ending kept, as is a read here that never started ([errReadUnstarted]); only
 // the store's silence to another node's host, rowRead answered, is given up as
 // a stop's is ([Coordinator.hostGivenUp]), the loss then ending with its notes
-// unconfirmed. Every other failure is logged and answers nil.
+// unconfirmed. Every other failure is logged and answers nil, an unread box's
+// memory named on the run ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
 		return nil
@@ -3171,7 +3172,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		err = c.readLostHere(ctx, run)
 	} else {
 		if c.boxes == nil {
-			return nil
+			return c.memoryUnread(ctx, run, errors.New("the box is on another node's host, which this node cannot ask"))
 		}
 		var result Result
 		result, _, err = c.boxes.ReadBox(ctx, run, BoxReadLoss)
@@ -3190,12 +3191,15 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			"node", run.LaunchNode, "error", err.Error(),
 			"detail", "the lost run's box is on another node's host, which did not read it before "+
 				"its ending reclaims it")
-		return nil
+		return c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err))
 	case rowRead && !local && c.hostGivenUp(run, c.hostSilence(run, asked, err)):
 		log.WarnContext(ctx, "steer_receipt_unsettled", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 			"point", string(BoxReadLoss), "given_up", true, "error", err.Error(),
 			"detail", "the coordination store did not answer the lost job's read for the host grace by "+
 				"this node's clock; the loss ends, and its served notes are reported unconfirmed")
+		if unnamed := c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err)); unnamed != nil {
+			log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", unnamed.Error())
+		}
 		return nil
 	}
 	return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
@@ -3219,9 +3223,10 @@ func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
 // node's own ending or asked by the node ending it ([BoxReadLoss]): the box
 // attached, never woken; its job ended where it still works
 // ([Coordinator.endJob]); the release that ran it collected, for the verdict
-// alone; its served notes settled off its main thread (mainthread.go); and,
-// for a company that keeps sessions, its session taken. The verdict's
-// [ErrStoreSilent] is returned before the take; nothing else of the box is read.
+// alone; its served notes settled off its main thread (mainthread.go);
+// its harness's memory taken; and, for a company that keeps sessions, its
+// session. The verdict's [ErrStoreSilent], or the memory's, is returned before
+// the takes; nothing else of the box is read.
 func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCapture, *SessionKept, error) {
 	manager := c.mgr()
 	if manager == nil {
@@ -3232,6 +3237,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 		why := fmt.Sprintf("the lost run's box could not be read before it was reclaimed: %v", err)
 		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
 			"detail", why)
+		if err := c.memoryUnread(ctx, run, errors.New(why)); err != nil {
+			return nil, nil, err
+		}
 		return nil, &SessionKept{NotKept: why, Loss: executorkeep.LossBoxLost}, nil
 	}
 	over := c.endJob(ctx, run, box, runner, nil)
@@ -3255,7 +3263,11 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	}
 	// ITS HARNESS'S OWN MEMORY, whatever the company keeps of sessions, named
 	// left out where the job still runs (harnessmemory.go).
-	c.keepMemory(ctx, run, box, runner, at.final)
+	memory, err := c.dueMemory(ctx, run, box, runner, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	c.takeMemory(ctx, memory, box, at.final)
 	if !c.capturing() {
 		return nil, nil, nil
 	}
@@ -3271,14 +3283,16 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 
 // capturesLoss reports whether a lost run's ending reads its box: for its
 // session, in a company that keeps sessions ([Coordinator.capturing]), or for
-// its served notes' receipts ([PendingRun.asksReceipts]), whatever the company
-// keeps; of a run whose job was in a box, by a loss that leaves the box behind
+// its served notes' receipts ([PendingRun.asksReceipts]) or the memory its launch
+// restored and nothing has taken ([LaunchRecord.MemoryTaken]), whatever the
+// company keeps; of a run whose job was in a box, by a loss that leaves the box behind
 // ([LossCause.LeavesBox]). A job already taken whole ([keptWhole]) is read
 // again only for its receipts: beside a take still being kept, the read stands
 // by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
 	receipts := run.asksReceipts()
-	if (!c.capturing() && !receipts) || run.SandboxID == "" || !run.lost() || (keptWhole(run) && !receipts) {
+	memory := c.memory != nil && run.Launch.MemoryLaunch != "" && !run.Launch.MemoryTaken
+	if (!c.capturing() && !receipts && !memory) || run.SandboxID == "" || !run.lost() || (keptWhole(run) && !receipts) {
 		return false
 	}
 	return run.Lost == nil || run.Lost.Cause.LeavesBox()
@@ -3293,9 +3307,10 @@ func (c *Coordinator) keepsSessions() bool { return c.sessions != nil && c.keep 
 // capturing reports whether a capture is worth PREPARING: a coordinator that
 // records on an executor log, of a company that keeps sessions as this node's
 // revision says ([SessionKeep.Keeps]). With the switch off, a launch seals
-// nothing for a scrub no capture would make, and a loss asks no other node's
-// host to read a box for a take that would keep nothing — holding the seat's
-// mail for the minutes a silent host costs. A stop's read is the ending's own
+// nothing for a scrub neither a capture nor a memory's take would make
+// ([Coordinator.takesMemory]), and a loss asks no other node's host to read a
+// box for takes that would keep nothing, holding the seat's mail for the
+// minutes a silent host costs. A stop's read is the ending's own
 // retry's whatever the switch says, since it ends the job it reads. The take
 // itself keeps nothing until the fleet's revision says so
 // ([SessionKeep.Policy]).
@@ -3354,7 +3369,11 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 	case errors.Is(err, ErrHandedIncomplete):
 		return nil, fmt.Errorf("%w: %w", ErrHandedUnknown, err)
 	case err != nil:
-		return nil, fmt.Errorf("%w: what its box was handed could not be read: %w", ErrHandedUnknown, err)
+		// THE STORE'S SILENCE, whichever context it outlasted: a memory's take
+		// hands its read back for it ([Coordinator.dueMemory]) and names its
+		// places for every other refusal.
+		return nil, fmt.Errorf("%w: what its box was handed could not be read: %w: %w", ErrHandedUnknown,
+			ErrStoreSilent, err)
 	}
 	if sealed == "" {
 		return nil, fmt.Errorf("%w: the run's record keeps none for its job, so its session cannot be "+

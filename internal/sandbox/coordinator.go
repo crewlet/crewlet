@@ -2498,8 +2498,13 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	// ITS HARNESS'S OWN MEMORY, before its session, which it never costs
 	// ([Coordinator.memoryContext]): applied once the job is over, named left
-	// out where a stop or a cap did not end it (harnessmemory.go).
-	c.keepMemory(ctx, run, box, runner, at.final)
+	// out where a stop or a cap did not end it (harnessmemory.go). A store that
+	// does not answer what it is taken by hands the read back first.
+	memory, err := c.dueMemory(ctx, run, box, runner, nil)
+	if err != nil {
+		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
+	}
+	c.takeMemory(ctx, memory, box, at.final)
 	// ITS NEWEST SUMMARY, which the take keeps beside the session (summary.go).
 	at.summary = c.foundSummary(ctx, run, runner, asked, reading.Summary)
 	spooled, kept := c.takeCapture(ctx, run, box, runner, at)

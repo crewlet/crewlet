@@ -65,7 +65,9 @@ func rebaseFor(ctx context.Context, store rebaseStore, identity builtin.Actor,
 // the work having begun at start: start itself inside [statelog.MintHorizon],
 // asking the store nothing, else the instant an earlier attempt recorded while
 // that is still inside it, else `at`, recorded before it is answered. An error
-// keeps the attempt from writing, for [rebaseFor]'s reason.
+// keeps the attempt from writing, for [rebaseFor]'s reason. A take of a seat's
+// harness memory, no attempt of its turn's, asks it by its job's launch
+// ([harnessMemoryWrites.MintedAt]).
 func rebasedAt(ctx context.Context, store rebaseStore, seed string, start, at time.Time) (time.Time, error) {
 	if mint, rebases := statelog.MintAt(start, at); !rebases {
 		return mint, nil

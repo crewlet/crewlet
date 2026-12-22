@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,22 +26,26 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// harnessLog answers every apply with err, keeping each turn it was handed
-// and its encoded weight.
+// harnessLog answers every apply with err and outcome, keeping each turn it was
+// handed, the operation it was handed under and its encoded weight.
 type harnessLog struct {
 	err     error
+	outcome statelog.Outcome
 	turns   []executordomain.HarnessTurn
+	ops     []string
 	weights []int
 }
 
-func (l *harnessLog) ApplyHarnessTurn(_ context.Context, _ executordomain.Call,
+func (l *harnessLog) ApplyHarnessTurn(_ context.Context, call executordomain.Call,
 	t executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
 	raw, err := json.Marshal(t)
 	if err != nil {
 		return executordomain.HarnessResult{}, err
 	}
-	l.turns, l.weights = append(l.turns, t), append(l.weights, len(raw))
-	return executordomain.HarnessResult{LeftOut: t.LeftOut}, l.err
+	l.turns, l.ops, l.weights = append(l.turns, t), append(l.ops, call.OpID), append(l.weights, len(raw))
+	res := executordomain.HarnessResult{LeftOut: t.LeftOut}
+	res.Outcome = l.outcome
+	return res, l.err
 }
 
 // harnessSeals seals every file it is handed, by path, a store by what it
@@ -140,9 +145,9 @@ func TestATurnPastThePayloadBoundIsAppliedInOneRequest(t *testing.T) {
 		Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(script), Size: int64(len(script)),
 		Captured: &script})
 	c.Beside = map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest("page")}
-	left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
-	if err != nil {
-		t.Fatalf("ApplyMemory: %v", err)
+	left, taken := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+	if !taken {
+		t.Fatalf("the apply was not taken, leaving %+v out", left)
 	}
 	if len(log.turns) != 1 {
 		t.Fatalf("the turn went as %d requests, want one", len(log.turns))
@@ -184,9 +189,9 @@ func TestInlineFilesPastTheRequestBudgetAreSealed(t *testing.T) {
 	t.Parallel()
 	log, seals := &harnessLog{}, &harnessSeals{}
 	c := capturedOf(100, executordomain.HarnessInlineMaxBytes)
-	left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
-	if err != nil {
-		t.Fatalf("ApplyMemory: %v", err)
+	left, taken := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+	if !taken {
+		t.Fatalf("the apply was not taken, leaving %+v out", left)
 	}
 	if len(log.turns) != 1 || !left.Empty() {
 		t.Fatalf("the turn went as %d requests leaving %+v out, want one leaving nothing", len(log.turns), left)
@@ -197,15 +202,16 @@ func TestInlineFilesPastTheRequestBudgetAreSealed(t *testing.T) {
 	}
 }
 
-// AN APPLY AN OLDER DATA NODE REFUSES IS NAMED, NEVER DROPPED SILENTLY: a
-// router answering the wire rule's refusal (an older build mid-roll that does
-// not know the request's keys) leaves every file named LeftUnapplied beside
-// what the take already left out; so does a fleet whose readers are below
-// the harness records' version, which no apply is sent to.
+// AN APPLY NOBODY TOOK IS NAMED, NEVER DROPPED SILENTLY: a router answering
+// the wire rule's refusal (an older build mid-roll that does not know the
+// request's keys), any other failure, or an outcome nobody can say leaves every
+// file named LeftUnapplied beside what the take already left out; so does a
+// fleet whose readers are below the harness records' version, which no apply is
+// sent to.
 //
-// Mutations, each red: return the refusal as an error; answer nothing left
-// out; send the apply past a reader below the version.
-func TestAnApplyAnOlderNodeRefusesIsNamedUnapplied(t *testing.T) {
+// Mutations, each red: answer nothing left out, or taken, at any of them; send
+// the apply past a reader below the version.
+func TestAnApplyNobodyTookIsNamedUnapplied(t *testing.T) {
 	t.Parallel()
 	refused := &harnessLog{err: &estate.ErrUnknownKeys{Op: "executor.apply_harness_turn",
 		Keys: []string{"args.Turn.Files[].Base"}}}
@@ -214,10 +220,13 @@ func TestAnApplyAnOlderNodeRefusesIsNamedUnapplied(t *testing.T) {
 	for name, w := range map[string]harnessMemoryWrites{
 		"refused by a data node":    writesOver(refused, &harnessSeals{}, true),
 		"readers below the version": writesOver(&harnessLog{}, &harnessSeals{}, false),
+		"failed":                    writesOver(&harnessLog{err: errors.New("no data node answered")}, &harnessSeals{}, true),
+		"of no known outcome": writesOver(&harnessLog{outcome: statelog.OutcomeUnknown}, &harnessSeals{},
+			true),
 	} {
-		left, err := w.ApplyMemory(t.Context(), c)
-		if err != nil {
-			t.Fatalf("%s: ApplyMemory = %v, want the files named", name, err)
+		left, taken := w.ApplyMemory(t.Context(), c)
+		if taken {
+			t.Errorf("%s: the apply reads as taken", name)
 		}
 		want := map[string]executorkeep.LeftOutReason{"big.md": executorkeep.LeftTooLarge,
 			c.Changes[0].Path: executorkeep.LeftUnapplied, c.Changes[1].Path: executorkeep.LeftUnapplied}
@@ -247,16 +256,56 @@ func TestAnUnreadReadersGateNamesItsFilesUnknown(t *testing.T) {
 	log := &harnessLog{}
 	c := capturedOf(1, 10)
 	c.LeftOut.Add("big.md", executorkeep.LeftTooLarge)
-	left, err := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
+	left, taken := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
 		ApplyMemory(t.Context(), c)
-	if err != nil {
-		t.Fatalf("ApplyMemory: %v", err)
+	if taken {
+		t.Error("an apply sent nowhere reads as taken")
 	}
 	want := []executorkeep.LeftOut{{Path: c.Changes[0].Path, Why: executorkeep.LeftReadersUnknown},
 		{Path: "big.md", Why: executorkeep.LeftTooLarge}}
 	if !slices.Equal(left.Files, want) || len(log.turns) != 0 {
 		t.Errorf("an unread gate left %+v out and sent %d applies, want %v and none", left.Files,
 			len(log.turns), want)
+	}
+}
+
+// EVERY READ OF ONE BOX APPLIES UNDER ONE OPERATION, whatever its scrub left of
+// a file, and a read that could keep nothing under another; a job read past the
+// operation ledger's horizon applies under the instant the first such read
+// recorded, though that read's apply was never made.
+//
+// Mutations, each red: mint an id per apply; put the content in it; drop the
+// state from it; answer the instant of the read without recording it.
+func TestEveryReadOfABoxAppliesUnderOneOperation(t *testing.T) {
+	t.Parallel()
+	started := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	log, rig := &harnessLog{}, newRebaseRig(t)
+	w := writesOver(log, &harnessSeals{}, true)
+	w.rebases = func() rebaseStore { return rig.store }
+	minted := func(after time.Duration) time.Time {
+		t.Helper()
+		w.now = func() time.Time { return started.Add(after) }
+		at, err := w.MintedAt(t.Context(), "t1", "launch-1", started)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	apply := func(at time.Time, size int, state executorkeep.TakeState) {
+		c := capturedOf(1, size)
+		c.Launch, c.State, c.MintedAt = "launch-1", state, at
+		w.ApplyMemory(t.Context(), c)
+	}
+	const day = 24 * time.Hour
+	apply(minted(0), 10, executorkeep.TakeUntaken)
+	apply(minted(time.Minute), 10, executorkeep.TakeFinal)
+	apply(minted(20*day), 20, executorkeep.TakeFinal)
+	if got := log.ops; got[0] == got[1] || got[1] != got[2] {
+		t.Errorf("a read that took nothing, then two that took the box, applied under %v, want one id for the two", got)
+	}
+	lost := minted(31 * day) // the read that crashed before its apply
+	if again := minted(32 * day); !lost.Equal(started.Add(31*day)) || !again.Equal(lost) {
+		t.Errorf("two reads past the horizon mint at %s and %s, want the first's instant for both", lost, again)
 	}
 }
 
@@ -309,9 +358,9 @@ func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
 			}}}}
 	for name, refuse := range map[string]error{"sealed": nil, "refused": errors.New("the object store is full")} {
 		log, seals := &harnessLog{}, &harnessSeals{refuse: refuse}
-		left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
-		if err != nil || len(log.turns) != 1 {
-			t.Fatalf("%s: the apply came to %v with %d turns", name, err, len(log.turns))
+		left, taken := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+		if !taken || len(log.turns) != 1 {
+			t.Fatalf("%s: the apply was taken %v with %d turns", name, taken, len(log.turns))
 		}
 		files := log.turns[0].Files
 		if last := files[len(files)-1]; last.Path != gone.Path || !last.Removed() {
@@ -426,11 +475,12 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	eventually(t, "every node to say it reads a seat's harness files", func() bool {
 		return e.executorMediaRead(t.Context()).harness.reads
 	})
-	left, err := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
+	left, taken := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
 		Harness: take.Harness, Provenance: executorkeep.TurnProvenance{Turn: uuid.NewString()},
-		Changes: take.Changes, Stores: take.Stores})
-	if err != nil || !left.Empty() {
-		t.Fatalf("the apply left out %+v (%v), want nothing", left.Files, err)
+		Changes: take.Changes, Stores: take.Stores, Launch: "launch-1", State: executorkeep.TakeFinal,
+		MintedAt: time.Now()})
+	if !taken || !left.Empty() {
+		t.Fatalf("the apply was taken %v and left out %+v, want it whole", taken, left.Files)
 	}
 	if err = os.RemoveAll(room); err != nil {
 		t.Fatal(err)

@@ -906,7 +906,8 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)),
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), MemoryTaken: true, HomeLeft: worstHomeLeft(),
+		SessionStart:    SessionStart(plain(32)),
 		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
@@ -1858,8 +1859,8 @@ func worstMemoryLeftOut() *RunLeftOut {
 }
 
 // A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory
-// ledger, what its newest take left out and its launch's record digest, each
-// at its widest, weigh no more than memoryRowBytes.
+// ledger, what its newest take left out, its launch's record digest and
+// whether its job's memory is taken, each at its widest, weigh no more than memoryRowBytes.
 //
 // Mutation: raise TurnAuthorsMax or LeftOutNamedMax, or lower
 // memoryRowBytes, and this goes red.
@@ -1868,11 +1869,29 @@ func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
 	run := worstRow(t)
 	without := run
 	without.MemoryAuthors, without.MemoryLeftOut, without.Launch.MemoryLaunch = executorkeep.AuthorLedger{}, nil, ""
+	without.Launch.MemoryTaken = false
 	weight := encoded(t, run) - encoded(t, without)
 	t.Logf("a run's memory fields weigh %d of their %d", weight, memoryRowBytes)
 	if weight > memoryRowBytes {
 		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
 	}
+}
+
+// AN OLDER BUILD'S WRITE KEEPS THAT A JOB'S MEMORY IS TAKEN: a fleet
+// mid-upgrade rewrites the job's record on a build that does not know the
+// field, and the next read on this build still takes nothing twice.
+//
+// Mutation: tag the field `json:"-"`, and this goes red.
+func TestAnOlderBuildsWriteKeepsThatAJobsMemoryIsTaken(t *testing.T) {
+	t.Parallel()
+	carriedByAnOlderBuild(t, reflect.TypeFor[LaunchRecord](), []string{"memory_taken"},
+		LaunchRecord{MemoryTaken: true}, func(raw []byte) any {
+			var back LaunchRecord
+			if err := json.Unmarshal(raw, &back); err != nil {
+				t.Fatal(err)
+			}
+			return back.MemoryTaken
+		})
 }
 
 // worstHomeLeft is every pair an attach keeps, twice over, as it writes them
