@@ -305,7 +305,7 @@ const heldDeadMark = `: > "$k.d/$hln" && touch -t 200001010000 "$k.d/$hln" || ex
 // person's. One in a directory that takes no new file, or none in a directory
 // there is not, is held as a copy of the run's own ([heldPart], [heldNone]).
 func holdHomeAt(live, held, box string) string {
-	return holdHomeWith(live, shellword.Quote(held), box, holdTerms{alone: `if [ -e "$l" ]; then hcopy "$l" "$h` + heldPart +
+	return holdHomeWith(live, shellword.Quote(held), holdTerms{alone: `if [ -e "$l" ]; then hcopy "$l" "$h` + heldPart +
 		`" && mv -f "$h` + heldPart + `" "$h"; else : > "$h` + heldNone + `"; fi; exit`,
 		entry: `printf '%s\n%s\n%s\n' "$hn" "$h" ` + shellword.Quote(box), reap: heldReap()})
 }
@@ -317,8 +317,9 @@ func holdHomeAt(live, held, box string) string {
 // entry, printing the holder's entry.
 type holdTerms struct{ reap, judge, alone, entry string }
 
-// holdHomeWith is [holdHomeAt] under terms, held a shell word.
-func holdHomeWith(live, held, box string, terms holdTerms) string {
+// holdHomeWith is [holdHomeAt] under terms, held a shell word and the box named
+// by the terms' entry.
+func holdHomeWith(live, held string, terms holdTerms) string {
 	// THE SHARED COPY IS MADE EXCLUSIVELY, from a copy under a name of the
 	// hold's own, which another take's sweep removes: a hold whose lock was
 	// broken as it copied never replaces what the breaker made, the file by

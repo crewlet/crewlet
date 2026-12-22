@@ -185,7 +185,7 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 		sum := sha256.Sum256(s.file)
 		words = append(words, s.name, hex.EncodeToString(sum[:]))
 	}
-	hold := holdHomeWith(`"$skl"`, `"$skh"`, paths.Box, holdTerms{
+	hold := holdHomeWith(`"$skl"`, `"$skh"`, holdTerms{
 		reap:  heldLeaseReap(),
 		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
 		alone: skillUnheld,
