@@ -209,46 +209,29 @@ func TestARetirementReachesNoOtherSessionOrConversationOrSeat(t *testing.T) {
 	}
 }
 
-// An end whose capture goes absorbs nothing, whichever way it goes: nothing holds what it
-// read. It goes spent (stamped spentSessionsVersion), or released for a newer unkept capture
-// by an end stamped below wentOnVersion; the two never meet in one end.
-// Mutation: drop the spent check or !stale from keepsSession and a case absorbs the base.
+// An end whose capture goes absorbs nothing: nothing holds what it read.
+// Mutation: drop the spent check from keepsSession and the end absorbs the base.
 func TestAnEndWhoseCaptureGoesWithItAbsorbsNothing(t *testing.T) {
 	t.Parallel()
-	unkept := &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the object store refused it"}
-	for name, end := range map[string]func(e *estate, b string){
-		"spent": func(e *estate, b string) {
-			e.end(ending("ana", "chat:room", b, "", exhausted("s-2")))
-		},
-		"released below four": func(e *estate, b string) {
-			e.applyEncoded(OpEnd, e.endStamped(ending("ana", "chat:room", b, "",
-				executorkeep.Ending{Outcome: executorkeep.OutcomeFailed, Unkept: unkept}), 3))
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newEstate(t)
-			a, b := newTurn(), newTurn()
-			e.capture(capturingSession("ana", "chat:room", a, "s-1", 1))
-			e.end(ending("ana", "chat:room", a, "", completed))
-			read := e.head("ana", "chat:room")
-			e.capture(launching(read, capturingSession("ana", "chat:room", b, "s-2", 1)))
-			end(e, b)
+	e := newEstate(t)
+	a, b := newTurn(), newTurn()
+	e.capture(capturingSession("ana", "chat:room", a, "s-1", 1))
+	e.end(ending("ana", "chat:room", a, "", completed))
+	e.capture(launching(e.head("ana", "chat:room"), capturingSession("ana", "chat:room", b, "s-2", 1)))
+	e.end(ending("ana", "chat:room", b, "", exhausted("s-2")))
 
-			if s, _ := e.session("ana", b); s.HasObject() {
-				t.Errorf("the turn's row still names its capture: %+v", s)
-			}
-			s, found := e.session("ana", a)
-			if !found {
-				t.Fatal("the end absorbed turn a with no session of its own to stand in for it")
-			}
-			if !s.HasObject() {
-				t.Errorf("turn a's session went, and nothing spent it: %+v", s)
-			}
-			if h := e.head("ana", "chat:room"); h.Session == nil || h.Session.Turn != a {
-				t.Errorf("the next turn is handed %+v, want a's session, which nothing spent", h.Session)
-			}
-		})
+	if s, _ := e.session("ana", b); s.HasObject() {
+		t.Errorf("the turn's row still names its capture: %+v", s)
+	}
+	s, found := e.session("ana", a)
+	if !found {
+		t.Fatal("the end absorbed turn a with no session of its own to stand in for it")
+	}
+	if !s.HasObject() {
+		t.Errorf("turn a's session went, and nothing spent it: %+v", s)
+	}
+	if h := e.head("ana", "chat:room"); h.Session == nil || h.Session.Turn != a {
+		t.Errorf("the next turn is handed %+v, want a's session, which nothing spent", h.Session)
 	}
 }
 

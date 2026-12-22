@@ -247,9 +247,7 @@ func TestAnEndOfATurnWhoseLaterLaunchKeptNothingSaysItWentOn(t *testing.T) {
 // taken whole, so its end says nothing of going on and names nothing unkept. A
 // turn whose final capture was refused names it unkept, says the turn went on
 // past whatever its row names, and names it the last word a row at its place
-// holds. So no end this build writes asks the log to take a session off for an
-// unkept capture (only one stamped below version 4 does) or names a last word
-// beside no went_on.
+// holds. So no end names an unkept capture, or a last word, beside no went_on.
 // Mutation: say the turn went on wherever it kept a capture; name the newest
 // capture unkept where it landed; decide went_on on what the record kept alone;
 // name the last word wherever the newest capture is one (lastWordOf blind to
@@ -286,8 +284,7 @@ func TestAnEndWithoutWentOnNeverCarriesAnUnkeptCaptureNewerThanItsRow(t *testing
 				}
 				end := ends[0].Ending
 				if !end.WentOn && end.Unkept != nil {
-					t.Errorf("the end names %+v unkept and says nothing of the turn going on: the rule of an end "+
-						"stamped below version 4 would take an older session off the row", *end.Unkept)
+					t.Errorf("the end names %+v unkept and says nothing of the turn going on", *end.Unkept)
 				}
 				if !end.WentOn && end.LastWord != nil {
 					t.Errorf("the end names %+v its turn's last word and says nothing of the turn going on", *end.LastWord)
@@ -319,11 +316,11 @@ func TestAnEndWithoutWentOnNeverCarriesAnUnkeptCaptureNewerThanItsRow(t *testing
 // refused, and only then did the log take the record, so the row names it though
 // the run's record kept nothing. The relaunch started without it and its own
 // final capture was refused. The end names that capture unkept and says the turn
-// went on past the row's session: the applier, by the rule of its went_on's
-// version, keeps the late capture on the row. DRIVEN THROUGH THE SHIPPED
+// went on past the row's session: the applier keeps the late capture on the row.
+// DRIVEN THROUGH THE SHIPPED
 // APPLIER AND READER (executordomaintest).
-// Mutation: decide went_on on what the run's record kept alone, and the end is
-// stamped below version 4 and takes the late capture off the row; answer
+// Mutation: decide went_on on what the run's record kept alone, and the end says
+// nothing of going on; answer
 // Session.WentOn off the lost outcome alone, and the row reads as the whole turn.
 func TestACaptureTheLogTookAfterARelaunchSettledItStaysTheTurnsSession(t *testing.T) {
 	t.Parallel()

@@ -518,33 +518,31 @@ func TestASessionAnyTurnNamesIsHeld(t *testing.T) {
 
 // A ROW THAT NAMES NO SESSION SAYS WHICH OF THREE REASONS, off the row the
 // applier leaves: the turn captured nothing (so far while live, at all once
-// ended); its end took its older capture off because its newest was not kept
-// (which capture, and why); or the seat's budget released it, including after
-// an end whose unkept capture had landed or whose turn went on past the
-// session, said as the budget's with the end's newer unkept capture. A row
-// that names a session says nothing.
+// ended); its end named its newest capture not kept and no older one was (which
+// capture, and why); or the seat's budget released it, including after an end
+// whose unkept capture had landed or whose turn went on past the session, said
+// as the budget's with the end's newer unkept capture. A row that names a
+// session says nothing.
 //
-// Mutation: read every released row as the budget's, ignore the unkept
-// capture's place, tell a live turn's nothing as an ended one's, or tell the
-// session its end kept as one its unkept capture took off, and a case goes
-// red.
+// Mutation: tell an unkept capture as nothing captured, ignore its place, tell a
+// live turn's nothing as an ended one's, or tell a session the budget released as
+// one its unkept capture cost, and a case goes red.
 func TestARowThatNamesNoSessionSaysWhichOfThreeReasons(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
-	nothing, begun, stale, landed, wentOn, newest := newTurn(), newTurn(), newTurn(), newTurn(), newTurn(),
+	nothing, begun, refused, landed, wentOn, newest := newTurn(), newTurn(), newTurn(), newTurn(), newTurn(),
 		newTurn()
 	e.end(ending("ana", "chat:a", nothing, "", executorkeep.Ending{Outcome: executorkeep.OutcomeFailed}))
 	e.begin(beginning(e.head("ana", "chat:b"), "ana", "chat:b", begun, ""))
-	e.capture(capturing("ana", "chat:c", stale, 1, 1, 10, budget))
-	e.end(ending("ana", "chat:c", stale, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-		Unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the object store's reservation is spent"}}))
+	e.end(ending("ana", "chat:c", refused, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
+		Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "the object store's reservation is spent"}}))
 	// THE BUDGET'S RELEASE: an end whose unkept capture is the very one the row
 	// names releases nothing, and the next capture past the seat's budget
 	// takes the session, the oldest ended one.
 	const tight = 100
 	e.capture(capturing("ana", "chat:d", landed, 1, 1, 60, tight))
 	e.end(ending("ana", "chat:d", landed, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-		Unkept: &executorkeep.Unkept{LaunchSeq: 1, CaptureSeq: 1, Reason: "its record was never answered"}}))
+		Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1, CaptureSeq: 1, Reason: "its record was never answered"}}))
 	if s, _ := e.session("ana", landed); !s.HasObject() {
 		t.Fatalf("the end released a session whose unkept capture had landed: %+v", s)
 	}
@@ -554,7 +552,7 @@ func TestARowThatNamesNoSessionSaysWhichOfThreeReasons(t *testing.T) {
 	// budget takes it.
 	e.capture(capturing("ana", "chat:f", wentOn, 1, 1, 60, tight))
 	e.end(ending("ana", "chat:f", wentOn, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-		WentOn: true, Unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the seat's budget is spent"}}))
+		WentOn: true, Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "the seat's budget is spent"}}))
 	if s, _ := e.session("ana", wentOn); !s.HasObject() || s.Unkept() == nil {
 		t.Fatalf("the premise: the end that said its turn went on is %+v, want it keeping its session "+
 			"beside the newer capture not kept", s)
@@ -591,31 +589,30 @@ func TestARowThatNamesNoSessionSaysWhichOfThreeReasons(t *testing.T) {
 }
 
 // AN END'S UNKEPT CAPTURE STANDS ONLY WHERE IT IS NEWER THAN THE ROW'S PLACE.
-// The apply decides in log order on the row's place: a newer unkept capture
-// took the row's session off and is why it names none; one at the row's place
-// landed after all (its record taken before the end) and is the session the
-// row keeps. Every account of an end reads [Session.Unkept], so the landed row
-// is told as kept everywhere and the released one says which capture was not
-// kept, and why.
+// The row keeps the session it names either way: beside a newer unkept capture
+// it is one the turn went on past; an unkept capture at the row's place landed
+// after all (its record taken before the end) and is that session. Every account
+// of an end reads [Session.Unkept], so the landed row is told as kept everywhere
+// and the other says which capture was not kept, and why.
 //
 // Mutation: answer Session.Unkept off the ending alone, or hold it at or past
 // the row's place, and the landed row tells its own session as not kept;
-// answer it nil for a newer capture, and the released row no longer says why
-// it names none.
+// answer it nil for a newer capture, and the other row no longer says which was
+// not kept.
 func TestAnEndsUnkeptCaptureStandsOnlyWhereItIsNewerThanTheRowsPlace(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
-	landed, released := newTurn(), newTurn()
-	unkept := executorkeep.Unkept{LaunchSeq: 1, CaptureSeq: 2, Reason: "its taker node-a stopped before it was kept"}
+	landed, past := newTurn(), newTurn()
+	unkept := executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1, CaptureSeq: 2, Reason: "its taker node-a stopped before it was kept"}
 	e.capture(capturing("ana", "chat:a", landed, 1, 1, 100, budget))
 	e.capture(capturing("ana", "chat:a", landed, 1, 2, 100, budget))
 	landedUnkept := unkept
 	e.end(ending("ana", "chat:a", landed, "", executorkeep.Ending{Outcome: executorkeep.OutcomeLost,
 		Unkept: &landedUnkept}))
-	e.capture(capturing("ana", "chat:b", released, 1, 1, 100, budget))
-	releasedUnkept := unkept
-	e.end(ending("ana", "chat:b", released, "", executorkeep.Ending{Outcome: executorkeep.OutcomeLost,
-		Unkept: &releasedUnkept}))
+	e.capture(capturing("ana", "chat:b", past, 1, 1, 100, budget))
+	pastUnkept := unkept
+	e.end(ending("ana", "chat:b", past, "", executorkeep.Ending{Outcome: executorkeep.OutcomeLost,
+		Unkept: &pastUnkept}))
 
 	kept, found := e.session("ana", landed)
 	if !found || !kept.Ended() || !kept.HasObject() || kept.CaptureSeq != unkept.CaptureSeq {
@@ -626,15 +623,16 @@ func TestAnEndsUnkeptCaptureStandsOnlyWhereItIsNewerThanTheRowsPlace(t *testing.
 		t.Errorf("the row keeping the capture its end named unkept tells %+v unkept and says %q, want "+
 			"neither", got, kept.NotKept())
 	}
-	gone, found := e.session("ana", released)
-	if !found || !gone.Ended() || gone.HasObject() {
+	older, found := e.session("ana", past)
+	if !found || !older.Ended() || !older.HasObject() || older.CaptureSeq != 1 {
 		t.Fatalf("the premise: the turn whose unkept capture never landed is (%+v, %v), want it ended "+
-			"naming no session", gone, found)
+			"keeping its older session", older, found)
 	}
-	switch got := gone.Unkept(); {
+	switch got := older.Unkept(); {
 	case got == nil || *got != unkept:
-		t.Errorf("the released row tells %+v unkept, want %+v", got, unkept)
-	case !strings.Contains(gone.NotKept(), "(launch 1, capture 2) was not kept: "+unkept.Reason):
-		t.Errorf("the released row says %q, want which capture was not kept and why", gone.NotKept())
+		t.Errorf("the row its turn went on past tells %+v unkept, want %+v", got, unkept)
+	case !strings.Contains(older.WentOnNote(), "(launch 1, capture 2) was not kept: "+unkept.Reason):
+		t.Errorf("the row its turn went on past says %q, want which capture was not kept and why",
+			older.WentOnNote())
 	}
 }

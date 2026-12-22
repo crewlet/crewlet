@@ -115,8 +115,8 @@ func TestAnUnknownLossIsAValue(t *testing.T) {
 		if (NotContinued{Loss: loss, Instead: InsteadFresh}).Validate() == nil {
 			t.Errorf("a verdict naming %s was accepted", name)
 		}
-		if (Ending{Outcome: OutcomeCompleted, Unkept: &Unkept{LaunchSeq: 1, CaptureSeq: 1, Loss: loss}}).Validate() ==
-			nil {
+		unkept := Ending{Outcome: OutcomeCompleted, Unkept: &Unkept{LaunchSeq: 1, CaptureSeq: 1, Loss: loss}}
+		if unkept.Validate() == nil || unkept.Within() {
 			t.Errorf("an unkept capture naming %s was accepted", name)
 		}
 	}

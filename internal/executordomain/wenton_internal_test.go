@@ -1,42 +1,15 @@
 package executordomain
 
 import (
-	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// These cases apply ends through the shipped applier, as their stamps say, and
-// read back the row, the conversation's head and what the end absorbed.
-
-// endStamped is p's end as a record stamped version v, the bytes a writer that
-// stamped it so publishes — a relay keeping its writer's version among them —
-// for [estate.applyEncoded] to apply.
-func (e *estate) endStamped(p End, v int) []byte {
-	e.t.Helper()
-	body, err := json.Marshal(p)
-	if err != nil {
-		e.t.Fatalf("encode the end payload: %v", err)
-	}
-	encoded, err := Encode(MutationRecord{
-		RecordEnvelope: RecordEnvelope{
-			V: v, OpID: statelog.NewOpID(monday, "harness"),
-			Subject: ConversationSubject(p.Handle, p.ConversationKey, p.Turn), Op: OpEnd,
-			CreatedAt: monday, Gen: 1, Writer: "node-a", Scope: ScopeSet{Subject: true},
-		},
-		Mutation: body, Actor: "executor", ActorKind: iam.ActorSystem,
-	})
-	if err != nil {
-		e.t.Fatalf("encode the end stamped %d: %v", v, err)
-	}
-	if env, err := DecodeEnvelope(encoded); err != nil || env.V != v {
-		e.t.Fatalf("the premise: the end is stamped %d (%v), want %d", env.V, err, v)
-	}
-	return encoded
-}
+// These cases apply ends through the shipped applier and read back the row, the
+// conversation's head and what the end absorbed.
 
 // AN END WHOSE TURN WENT ON PAST ITS SESSION KEEPS IT: a session the turn went
 // past (a capture taken while it still worked, its final capture refused after;
@@ -46,10 +19,10 @@ func (e *estate) endStamped(p End, v int) []byte {
 // capture does, so the next turn is handed this session as its head, unless it
 // ran out of context in the turn, which retires it whatever the end says.
 //
-// Mutation: take the session off for an unkept attempt whatever the stamp, and
-// the cases beside a newer unkept capture lose it; absorb nothing on went_on, and
-// the old head stays; let went_on shield a session that ran out of context, and
-// the last case keeps a session no launch may continue.
+// Mutation: take the session off for an unkept attempt, and the cases beside a
+// newer one lose it; absorb nothing on went_on, and the old head stays; let
+// went_on shield a session that ran out of context, and the last case keeps a
+// session no launch may continue.
 func TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -59,15 +32,15 @@ func TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt(t *testing.T) {
 		retired bool
 	}{
 		{name: "a refused final after a save of the same launch",
-			unkept: &executorkeep.Unkept{LaunchSeq: 1, CaptureSeq: 2, Reason: "the object store's reservation is spent"}},
+			unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1, CaptureSeq: 2, Reason: "the object store's reservation is spent"}},
 		{name: "a later launch that continued the row's capture and kept nothing"},
 		{name: "a later launch whose capture was refused",
-			unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the seat's budget is spent"}},
+			unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "the seat's budget is spent"}},
 		{name: "a later launch that started a session of its own and ran out of context in it",
-			unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the job ran out"},
+			unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "the job ran out"},
 			spent:  exhausted("s-fresh").SpentSessions},
 		{name: "a later launch that ran out of context in the row's own session",
-			unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the job ran out"},
+			unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "the job ran out"},
 			spent:  exhausted("s-kept").SpentSessions, retired: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -116,29 +89,28 @@ func TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt(t *testing.T) {
 	}
 }
 
-// AN END STAMPED BELOW FOUR IS APPLIED BY THE RULE IT WAS WRITTEN UNDER: a
-// record's meaning is fixed by its stamp ([wentOnVersion]). Below 4 (every older
-// build's end, this build's end carrying nothing newer than the base format, a
-// relay keeping its writer's version), an end naming a
-// newer unkept capture takes the older session off the row and absorbs nothing.
-// Stamped 4, with or without went_on, the row keeps its session and the end
-// absorbs the head. Decided by the field instead, two builds would apply one end
-// two ways and hold rows no other copy holds.
+// AN END NAMING A CAPTURE NOT KEPT NEVER RELEASES THE OLDER SESSION ITS ROW
+// NAMES: the row keeps it, reads as one the turn went on past, in the row's
+// words and in the next turn's view of it, whether or not the end sets went_on,
+// and stands in for what the turn's read handed out. An unkept capture at the
+// row's own place landed after all, so that row holds all the turn did.
 //
-// Mutation: branch on went_on rather than the stamp, and the end stamped 4
-// without it releases the session; apply every end by the new rule, and the
-// ends stamped 1 and 3 keep theirs and absorb the head.
-func TestAnEndStampedBelowFourIsAppliedByTheRuleItWasWrittenUnder(t *testing.T) {
+// Mutation: release the session for a newer unkept capture, or absorb nothing
+// beside one, and the row or the head it stands in for is wrong; read went_on
+// alone, and an end that does not set it tells an older session as the turn's
+// last word; read any unkept capture as newer, and the landed one is gone past.
+func TestAnEndNamingACaptureNotKeptKeepsTheOlderSessionAsOneGonePast(t *testing.T) {
 	t.Parallel()
-	unkept := &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "the object store's reservation is spent"}
 	for _, c := range []struct {
-		name    string
-		stamped int
-		keeps   bool
+		name            string
+		launch, capture int64
+		said, past      bool
 	}{
-		{name: "stamped 1", stamped: baseRecordVersion},
-		{name: "stamped 3", stamped: 3},
-		{name: "stamped 4", stamped: wentOnVersion, keeps: true},
+		{name: "a later capture of the row's launch", launch: 1, capture: 2, past: true},
+		{name: "a later capture of the row's launch, the end saying so", launch: 1, capture: 2, said: true, past: true},
+		{name: "a later launch's capture", launch: 2, capture: 1, past: true},
+		{name: "a later launch's capture, the end saying so", launch: 2, capture: 1, said: true, past: true},
+		{name: "the row's own capture", launch: 1, capture: 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -148,23 +120,35 @@ func TestAnEndStampedBelowFourIsAppliedByTheRuleItWasWrittenUnder(t *testing.T) 
 			e.end(ending("ana", "chat:room", head, "", completed))
 			e.capture(launching(e.head("ana", "chat:room"), capturing("ana", "chat:room", current, 1, 1, 100,
 				budget)))
-			e.applyEncoded(OpEnd, e.endStamped(ending("ana", "chat:room", current, "",
-				executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Unkept: unkept}), c.stamped))
+			unkept := executorkeep.Unkept{LaunchSeq: c.launch, CaptureSeq: c.capture,
+				Loss: executorkeep.LossStoreRefused, Reason: "the object store's reservation is spent"}
+			e.end(ending("ana", "chat:room", current, "", executorkeep.Ending{
+				Outcome: executorkeep.OutcomeCompleted, WentOn: c.said, Unkept: &unkept}))
 
 			s, found := e.session("ana", current)
-			if !found || !s.Ended() {
-				t.Fatalf("the turn's row is (%+v, %v), want it ended", s, found)
+			if !found || !s.Ended() || !s.HasObject() || s.LaunchSeq != 1 || s.CaptureSeq != 1 {
+				t.Fatalf("the turn's row is (%+v, %v), want it ended, still naming its older session", s, found)
 			}
-			if s.HasObject() != c.keeps {
-				t.Errorf("the row names a session: %v, want %v for an end stamped %d", s.HasObject(), c.keeps,
-					c.stamped)
+			if why := s.NotKept(); why != "" {
+				t.Errorf("the row that keeps its session says %q", why)
 			}
-			if _, stays := e.session("ana", head); stays == c.keeps {
-				t.Errorf("the head the turn was handed stays: %v, want %v for an end stamped %d", stays, !c.keeps,
-					c.stamped)
+			if s.WentOn() != c.past || s.Kept().WentOn != c.past || s.Redacted().Ending.WentOn != c.past {
+				t.Errorf("the row reads gone on past %v, to the next turn %v and as shown %v, want %v",
+					s.WentOn(), s.Kept().WentOn, s.Redacted().Ending.WentOn, c.past)
 			}
-			if u := s.Unkept(); u == nil || u.LaunchSeq != unkept.LaunchSeq {
-				t.Errorf("the row stands %+v unkept, want launch 2's capture whichever rule applied", u)
+			note := s.WentOnNote()
+			refused := fmt.Sprintf("(launch %d, capture %d) was not kept: %s", c.launch, c.capture, unkept.Reason)
+			switch {
+			case !c.past && note != "":
+				t.Errorf("the row holding all its turn did says %q", note)
+			case c.past && (!strings.Contains(note, "the turn went on past it") || !strings.Contains(note, refused)):
+				t.Errorf("the row says %q, want that the turn went on past it and %q", note, refused)
+			}
+			if _, stays := e.session("ana", head); stays {
+				t.Error("the end left the head the turn was handed, as a turn that kept no session would")
+			}
+			if h := e.head("ana", "chat:room"); h.Session == nil || h.Session.Turn != current {
+				t.Errorf("the conversation's next turn is handed %+v, want the session the row keeps", h.Session)
 			}
 		})
 	}

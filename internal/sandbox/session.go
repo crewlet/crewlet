@@ -4441,8 +4441,7 @@ func wentOnPast(run PendingRun) bool {
 // WHAT A READER HOLDS THE ROW'S PLACE TO (internal/executordomain's
 // Session.WentOn): a row whose place is the last word's holds all the turn did.
 // NAMED ONLY BESIDE WENT_ON: a last word the record kept leaves an end
-// without went_on, so the field stamps no end at a version went_on had not
-// stamped it at.
+// without went_on.
 func lastWordOf(run PendingRun) *executorkeep.CapturePlace {
 	newest := run.Capture
 	if newest == nil || !wentOnPast(run) || !lastWord(run, *newest) {

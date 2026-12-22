@@ -1264,7 +1264,7 @@ func TestAnAbandonedFirstLaunchEndsItsTurnOnTheLog(t *testing.T) {
 // of that very attempt that the log took before the end (handed on before its
 // taker's lease window closed, settled refused by the node that waited on it)
 // is the row's own, the session the next turn continues, so the head's account
-// must not call it lost. A turn whose end took an older capture off, and so
+// must not call it lost. A turn whose older capture the seat's budget released, and so
 // names none, tells the unkept one, and why.
 //
 // Mutation: tell the ending's unkept capture as the row holds it, and the head
@@ -1286,7 +1286,7 @@ func TestAnEndingTellsTheNextTurnAnUnkeptCaptureOnlyWhereItIsNewerThanTheRowsPla
 		t.Errorf("the head whose own capture its end named unkept is told %q, want nothing", told)
 	}
 	if told := turnEndingOf(released).Unkept; told != unkept.Reason {
-		t.Errorf("the turn whose end took its older capture off is told %q, want %q", told, unkept.Reason)
+		t.Errorf("the turn whose older capture its budget released is told %q, want %q", told, unkept.Reason)
 	}
 	const notKept = "Its newest session was not kept"
 	if block, _ := conversationEndings(executordomain.Head{Session: &head}, "swe", false,

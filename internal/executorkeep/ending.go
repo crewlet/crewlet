@@ -98,20 +98,17 @@ type Ending struct {
 	// answered. Nil where the newest capture landed, or the turn took none.
 	//
 	// THE END IS WHERE IT IS SAID: the run's record is deleted with the turn,
-	// and the row would go on naming an older capture as the last word. So an
-	// end naming one says the turn went on ([Ending.WentOn]); one that does
-	// not (an older build's) has the apply take the object off the row, by the
-	// record's version (internal/executordomain's applyEnd). DECIDED ON THE
-	// ROW'S OWN PLACE, in log order, since the log can have taken a capture the
-	// end calls not kept: nothing no newer than the row's place is released
+	// and the row would go on naming an older capture as the last word. The row
+	// keeps that capture, read as one the turn went on past. READ AGAINST THE
+	// ROW'S OWN PLACE, since the log can have taken a capture the end calls not
+	// kept: one no newer than the place is the row's
 	// (internal/executordomain's Session.Unkept).
 	Unkept *Unkept `json:"unkept,omitempty"`
 
 	// WentOn says the turn WENT ON PAST the session its row names: the run's
 	// record does not hold its LAST WORD (the final capture of its last launch
 	// that ran a job) kept, so the row's session holds what the turn did up to it
-	// and nothing after. Written only where true, so an older build has no
-	// reader for it (internal/executordomain's record version 4).
+	// and nothing after.
 	//
 	// SAID AT THE END, for Unkept's reason, and HELD TO THE ROW'S OWN PLACE: the
 	// log can hold a capture the record calls refused. So the end NAMES ITS LAST
@@ -131,8 +128,7 @@ type Ending struct {
 	// The log alone knows whether it took that capture's record all the same,
 	// so a reader holds the row's place to it: at or past this place the row
 	// holds the last word, whatever went_on says; older, or none, was gone past.
-	// Named only beside went_on, so it stamps no end at a version went_on does
-	// not (record version 4); placed, never worded: two ordinals.
+	// Placed, never worded: two ordinals.
 	LastWord *CapturePlace `json:"last_word,omitempty"`
 
 	// SpentSessions are the sessions a launch of the turn could not go on in,
@@ -353,8 +349,7 @@ func Excerpt(text string, bound int) string {
 // Within reports whether every field of the ending is inside its bound: what
 // the executor log's applier holds a record to before it writes one through,
 // so a writer that skipped [Ending.Fit] writes nothing rather than an
-// unbounded row. An unkept capture naming no loss is an end stamped before
-// losses were (internal/executordomain's record version 7).
+// unbounded row.
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
 		len(e.Decision) <= WordMaxBytes && len(e.DeliveredTo) <= WordMaxBytes &&
@@ -363,8 +358,7 @@ func (e Ending) Within() bool {
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
 		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&
 		(e.Unkept == nil || (e.Unkept.LaunchSeq > 0 && e.Unkept.CaptureSeq > 0 &&
-			(e.Unkept.Loss == "" || e.Unkept.Loss.Within()) &&
-			len(e.Unkept.Reason) <= UnkeptReasonMaxBytes)) &&
+			e.Unkept.Loss.Within() && len(e.Unkept.Reason) <= UnkeptReasonMaxBytes)) &&
 		e.notContinuedWithin() &&
 		(e.LastWord == nil || (e.LastWord.LaunchSeq > 0 && e.LastWord.CaptureSeq > 0)) &&
 		e.spentWithin()
