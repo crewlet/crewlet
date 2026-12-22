@@ -128,7 +128,7 @@ var (
 // removal: one of the seat's it stands over is named left as stored. The next
 // launch's clear leaves it where it is, records and all, the restore writes
 // nothing over it, and what stood there is back once that run ended. A file
-// beside the held one is no skill of the seat's either.
+// beside the held one is no skill of the seat's either, and stays.
 //
 // Mutations, each red: drop a held skill from what a take keeps as stored; empty
 // a held skill at a clear; restore over one.
@@ -160,6 +160,9 @@ func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 			if got := readBoxFile(home, deployNotes.Path); got != text || !slices.Equal(holdsLeft(t, home), held) {
 				t.Errorf("past a launch beside it the other run's skill reads %q with %v beside it, want %q with %v",
 					got, holdsLeft(t, home), text, held)
+			}
+			if got := readBoxFile(home, "skills/crewlet:deploy/notes.md"); got != "beside it\n" {
+				t.Errorf("past a launch beside it the file beside the other run's skill reads %q, want it as it was", got)
 			}
 			if changes, left := memoryTaken(t, r, box); len(changes) != 0 || len(left) != 0 {
 				t.Errorf("a job that restored nothing there changes %v and leaves out %v, want neither", changes, left)
