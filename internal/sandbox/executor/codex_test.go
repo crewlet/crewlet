@@ -777,6 +777,63 @@ func TestACodexRunCompactsWhereItsHarnessSays(t *testing.T) {
 	}
 }
 
+// codexFailedTurn is the rollout line of a turn's end on failure, the error of
+// its task_complete.
+func codexFailedTurn(failure string) string {
+	return `{"timestamp":"2026-12-22T00:16:36.914Z","ordinal":24,"type":"event_msg","payload":{"type":"task_complete","root_turn_id":"t3","turn_id":"t3","last_agent_message":null,"error":` +
+		failure + `,"started_at":1797898596,"completed_at":1797898596,"duration_ms":24}}`
+}
+
+// A CODEX RUN WHOSE SESSION NO LONGER FITS ITS MODEL SAYS SO, off the kind Codex
+// records beside the turn's words, whichever request was refused, and that it
+// spent nothing, so the session is retired and its work starts over: else every
+// launch of it fails alike. No other failure says it, nor a turn that failed so
+// before one that did not.
+//
+// Mutations, each red: leave the turn's end out of the lines the script keeps;
+// read the kind of any failure, or of the first; tell it by the words; read a
+// refused request as one whose spend is unknown.
+func TestACodexRunWhoseSessionNoLongerFitsItsModelSaysSo(t *testing.T) {
+	t.Parallel()
+	const ran = `Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.`
+	outOfRoom := `{"message":"` + ran + `","codex_error_info":"context_window_exceeded"}`
+	flagged := `{"message":"This request was flagged.","codex_error_info":"cyber_policy"}`
+	for name, tc := range map[string]struct {
+		failures []string
+		want     bool
+	}{
+		"the turn's request refused": {[]string{outOfRoom}, true},
+		"the summary's before it": {[]string{`{"message":"Error running remote compact task: ` + ran +
+			`","codex_error_info":"context_window_exceeded"}`}, true},
+		"after a turn that failed another way": {[]string{flagged, outOfRoom}, true},
+		"before one that did":                  {[]string{outOfRoom, flagged}, false},
+		"the words alone":                      {[]string{`{"message":"` + ran + `","codex_error_info":"other"}`}, false},
+		"a kind with a status": {[]string{`{"message":"unexpected status 502 Bad Gateway","codex_error_info":` +
+			`{"http_connection_failed":{"http_status_code":502}}}`}, false},
+		"no kind": {[]string{`{"message":"` + ran + `"}`}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			var lines strings.Builder
+			for _, failure := range tc.failures {
+				lines.WriteString(codexFailedTurn(failure) + "\n")
+			}
+			plantFile(t, filepath.Join(record, "turn-lines"), lines.String())
+			plantFile(t, filepath.Join(record, "first-fails"), "")
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "gpt-6-sol"})
+			if res.Success || res.Error == "" || res.ContextExhausted != tc.want {
+				t.Errorf("success %v, out of room %v (%q); want a failure, out of room %v", res.Success,
+					res.ContextExhausted, res.Error, tc.want)
+			}
+			if res.OutputTokens != 0 || res.SpendGap != "" {
+				t.Errorf("a turn its provider refused wrote %d tokens, its spend %q (%s); want none, known",
+					res.OutputTokens, res.SpendGap, res.SpendGapWhy)
+			}
+		})
+	}
+}
+
 // A KILLED CODEX RUN'S LEFTOVERS GO AS THE NEXT RUN STARTS: a run whose job is
 // killed before its script puts the home's config.toml back leaves its own
 // installed, its bridge token in it; the next run's start puts the home's

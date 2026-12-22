@@ -549,12 +549,13 @@ const (
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
 // event's own type first in its payload): a turn's context or spend, a token
-// count or an aborted turn. Matched at the line's head, never anywhere in it,
-// so no other line that quotes one in its text reaches the result's
-// whole-line read ([readCodexRollout]): an MCP call's end whose structured
-// content names one runs past its bound beside an image.
-const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
-	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
+// count, an aborted turn, or a turn's end with an error, by that key of its own
+// (a text that quotes one has its quotes escaped). Matched at the line's head,
+// never anywhere in it, so no other line that quotes one in its text reaches the
+// result's whole-line read ([readCodexRollout]): an MCP call's end whose
+// structured content names one runs past its bound beside an image.
+const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
+	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|task_complete".*,"error":[{]))`
 
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply

@@ -786,6 +786,11 @@ func (d *codexEvents) Result() sandbox.Result {
 			res.Error = codexHoldLostWords
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
+		default:
+			// By the kind the rollout records, never by the words, which open
+			// otherwise where it was the summary that was refused.
+			read, ok := d.figures()
+			res.ContextExhausted = ok && read.outOfRoom
 		}
 	}
 	return res
