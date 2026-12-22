@@ -211,6 +211,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 
 	b.WriteString(codexPlaceThreads(paths))
+	b.WriteString(codexBaseline(paths))
 
 	line(`rm -f %s %s %s %s`, sock, thread, threadNext, runStart)
 	// THE REPOSITORIES' INSTRUCTIONS AND SKILLS, none of their configuration
@@ -533,8 +534,8 @@ func codexAborted(paths Paths) string {
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
 // [codexRolloutKinds] matches it, a rollout that is there and cannot be read
 // said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]) and
-// the shells that ended with it ([codexShells]); and the session is packed
-// ([codexCapture]).
+// the shells that ended with it ([codexShells]); its memory's baseline is named
+// ([codexBaselineKept]); and the session is packed ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
 	b.WriteString(unreadRecordShell)
@@ -552,6 +553,7 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 	b.WriteString(codexShells(paths))
 	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
 	b.WriteString(recordsRead())
+	b.WriteString(codexBaselineKept(paths))
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
 	return b.String()
