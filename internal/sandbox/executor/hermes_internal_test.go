@@ -1375,7 +1375,7 @@ func TestAContinuedHermesSessionIsHandedTheRunsOwnInstructions(t *testing.T) {
 		var rec struct {
 			T string `json:"t"`
 			R struct {
-				Key   string `json:"key"`
+				Key   string `json:"name"`
 				Value string `json:"value"`
 			} `json:"r"`
 		}
@@ -1880,7 +1880,7 @@ func hermesPolicyValue(t *testing.T, record []byte) string {
 		var rec struct {
 			T string `json:"t"`
 			R struct {
-				Key   string `json:"key"`
+				Key   string `json:"name"`
 				Value string `json:"value"`
 			} `json:"r"`
 		}

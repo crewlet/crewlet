@@ -86,6 +86,28 @@ def enc(v):
     return {"$b64": base64.b64encode(v).decode()} if isinstance(v, bytes) else v
 
 
+# A COLUMN THE SESSION'S SCRUB WOULD READ AS A CREDENTIAL'S NAME, by the name a dump gives it. The scrub takes out
+# whatever stands under a JSON member named exactly `key` (scrub.go's wholeCredentialKeys), and state_meta's `key` is
+# what its rows are called, the frozen launch's among them: redacted, none is found again. A secret inside one is
+# still taken out by its value and its shape. A test holds this to every column a dump writes.
+DUMPED_AS = {"state_meta": {"key": "name"}}
+
+
+def packed(table, row):
+    """row of table as a dump's line holds it."""
+    names = DUMPED_AS.get(table, {})
+    return {"t": table, "r": {names.get(k, k): enc(v) for k, v in row.items()}}
+
+
+def unpacked(line):
+    """A dump's line read, its row under the store's own column names ([packed]), its values as the dump has them."""
+    o = json.loads(line)
+    if o.get("t") in DUMPED_AS:
+        columns = {name: k for k, name in DUMPED_AS[o["t"]].items()}
+        o["r"] = {columns.get(k, k): v for k, v in o["r"].items()}
+    return o
+
+
 def dec(v):
     return base64.b64decode(v["$b64"]) if isinstance(v, dict) and "$b64" in v else v
 
@@ -166,15 +188,15 @@ def dump(db_path, title, policy_path, out_path):
         for r in rows('select * from "%s"' % table):
             if table == "state_meta" and not carried_key(r["key"], own, others):
                 continue
-            put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+            put(packed(table, r))
     for sid in ids:
         for r in rows("select * from sessions where id = ?", (sid,)):
-            put({"t": "sessions", "r": {k: enc(v) for k, v in r.items()}})
+            put(packed("sessions", r))
         for table, column in SESSION_ROWS:
             for r in rows('select * from "%s" where "%s" = ? order by rowid' % (table, column), (sid,)):
-                put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+                put(packed(table, r))
         for r in rows("select p.* from system_prompts p join sessions s on p.hash = s.system_prompt_hash where s.id = ?", (sid,)):
-            put({"t": "system_prompts", "r": {k: enc(v) for k, v in r.items()}})
+            put(packed("system_prompts", r))
     if os.path.isfile(policy_path):
         with open(policy_path, encoding="utf-8") as f:
             put({"crewlet_policy": f.read()})
@@ -184,7 +206,7 @@ def dump(db_path, title, policy_path, out_path):
 
 def restore(member, db_path, policy_path, title):
     with open(member, encoding="utf-8") as f:
-        lines = [json.loads(line) for line in f if line.strip()]
+        lines = [unpacked(line) for line in f if line.strip()]
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
@@ -198,8 +220,9 @@ def restore(member, db_path, policy_path, title):
             if line["t"] == "sessions" and line["r"].get("title") == title and stored is None:
                 stored = line["r"].get("id")
             cols = list(line["r"])
-            db.execute('insert or replace into "%s" (%s) values (%s)' % (
-                line["t"], ",".join('"%s"' % c for c in cols), ",".join("?" * len(cols))),
+            # Two rows of one name are no store's: the restore fails, and the run starts anew.
+            db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                "ignore" if line["t"] == "system_prompts" else "abort", line["t"], ",".join('"%s"' % c for c in cols), ",".join("?" * len(cols))),
                 [dec(line["r"][c]) for c in cols])
         elif "crewlet_policy" in line:
             policy = line["crewlet_policy"]
@@ -221,7 +244,7 @@ def reseat(member, db_path, policy_path, title, held_path):
     otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]), nothing
     of the old file kept. Answers as restore does, the store untouched where there is no such session."""
     with open(member, encoding="utf-8") as f:
-        lines = [json.loads(line) for line in f if line.strip()]
+        lines = [unpacked(line) for line in f if line.strip()]
     stored = next((line["r"].get("id") for line in lines
                    if line.get("t") == "sessions" and line["r"].get("title") == title), None)
     if not stored:
@@ -987,7 +1010,7 @@ def trim(src, dst):
             r = o.get("r") or {}
             if o.get("t") == "messages" and r["active"] == 0 and r["id"] < newest.get(r["session_id"], 0):
                 continue
-            out.write(slimmed(line, o) if o.get("t") == "state_meta" and r["key"] in settled else line)
+            out.write(slimmed(line, o) if o.get("t") == "state_meta" and r[DUMPED_AS["state_meta"]["key"]] in settled else line)
     return "ok"
 
 
