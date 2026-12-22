@@ -349,7 +349,9 @@ func Excerpt(text string, bound int) string {
 // Within reports whether every field of the ending is inside its bound: what
 // the executor log's applier holds a record to before it writes one through,
 // so a writer that skipped [Ending.Fit] writes nothing rather than an
-// unbounded row.
+// unbounded row. AN UNKEPT CAPTURE NAMING NO LOSS IS WITHIN: an end refused
+// here is passed over and leaves its turn open, so the end is applied and the
+// row read as [LossUnstated].
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
 		len(e.Decision) <= WordMaxBytes && len(e.DeliveredTo) <= WordMaxBytes &&
@@ -358,7 +360,7 @@ func (e Ending) Within() bool {
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
 		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&
 		(e.Unkept == nil || (e.Unkept.LaunchSeq > 0 && e.Unkept.CaptureSeq > 0 &&
-			e.Unkept.Loss.Within() && len(e.Unkept.Reason) <= UnkeptReasonMaxBytes)) &&
+			e.Unkept.Loss.Stated().Within() && len(e.Unkept.Reason) <= UnkeptReasonMaxBytes)) &&
 		e.notContinuedWithin() &&
 		(e.LastWord == nil || (e.LastWord.LaunchSeq > 0 && e.LastWord.CaptureSeq > 0)) &&
 		e.spentWithin()

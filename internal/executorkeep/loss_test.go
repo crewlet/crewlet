@@ -88,8 +88,11 @@ func TestEveryDeclaredLossIsListed(t *testing.T) {
 // Refused by the writer, a newer build's end routed to a data node of this one,
 // or one this build relays off a row a newer node stamped, would never land.
 //
-// Mutation: hold Validate or Within to the named losses, or drop the bound,
-// and a case goes red.
+// AN UNKEPT CAPTURE NAMING NO LOSS IS REFUSED BY THE WRITER AND TAKEN BY THE
+// READER: an end the applier passes over leaves its turn open.
+//
+// Mutation: hold Validate or Within to the named losses, drop the bound, or
+// refuse an end for an unkept capture naming no loss, and a case goes red.
 func TestAnUnknownLossIsAValue(t *testing.T) {
 	t.Parallel()
 	newer := NotContinued{Loss: "a_newer_loss", Instead: "a_newer_instead", Detail: "a newer build's"}
@@ -116,8 +119,12 @@ func TestAnUnknownLossIsAValue(t *testing.T) {
 			t.Errorf("a verdict naming %s was accepted", name)
 		}
 		unkept := Ending{Outcome: OutcomeCompleted, Unkept: &Unkept{LaunchSeq: 1, CaptureSeq: 1, Loss: loss}}
-		if unkept.Validate() == nil || unkept.Within() {
-			t.Errorf("an unkept capture naming %s was accepted", name)
+		if unkept.Validate() == nil {
+			t.Errorf("a writer accepts an unkept capture naming %s", name)
+		}
+		if unkept.Within() != (loss == "") {
+			t.Errorf("a reader takes an end whose unkept capture names %s: %v, want %v", name, unkept.Within(),
+				loss == "")
 		}
 	}
 }

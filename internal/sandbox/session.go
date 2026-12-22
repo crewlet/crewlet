@@ -4393,7 +4393,8 @@ func (s endSightings) until(run PendingRun, now time.Time) time.Time {
 // unkeptOf is the turn's newest capture where it is not one the turn's row on
 // the executor log names ([executorkeep.Unkept]): refused, never answered,
 // or begun and never finished — and newer than the one that landed, if any.
-// Nil where the newest landed, or the turn took none.
+// Nil where the newest landed, or the turn took none. A stamp naming no loss is
+// said [executorkeep.LossUnstated], or the log would refuse the turn's end for it.
 func unkeptOf(run PendingRun) *executorkeep.Unkept {
 	newest := run.Capture
 	if newest == nil || newest.State == CaptureLanded {
@@ -4410,7 +4411,7 @@ func unkeptOf(run PendingRun) *executorkeep.Unkept {
 		why, loss = "it was begun and never finished: the node taking it stopped, or its budget ran out",
 			executorkeep.LossKeepFailed
 	}
-	return &executorkeep.Unkept{LaunchSeq: newest.LaunchSeq, CaptureSeq: newest.CaptureSeq, Loss: loss,
+	return &executorkeep.Unkept{LaunchSeq: newest.LaunchSeq, CaptureSeq: newest.CaptureSeq, Loss: loss.Stated(),
 		Reason: redact.Secrets(why)}
 }
 

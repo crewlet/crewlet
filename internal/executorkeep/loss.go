@@ -60,6 +60,11 @@ const (
 	// LossBoxLost is when the job was lost with its box before any capture of it.
 	LossBoxLost Loss = "box_lost"
 
+	// LossUnstated is when a capture was not kept and nothing says why. No
+	// refusal is written without its loss, so one is a bug, but a turn's end
+	// never waits on its capture's account ([Loss.Stated]).
+	LossUnstated Loss = "unstated"
+
 	// LossContextExhausted is when the session ran out of its model's context, and
 	// is retired. Deliberate.
 	LossContextExhausted Loss = "context_exhausted"
@@ -106,7 +111,7 @@ const (
 // Losses are every loss this build names, faults first.
 var Losses = []Loss{
 	LossTooLarge, LossKeepFailed, LossNoSpoolRoom, LossStoreRefused, LossLogRefused, LossCaptureLate,
-	LossReleaseFloor, LossBoxRefused, LossRestoreFailed, LossBoxLost,
+	LossReleaseFloor, LossBoxRefused, LossRestoreFailed, LossBoxLost, LossUnstated,
 	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossRootsWithheld, LossHistoryTooLarge,
 	LossHarnessChanged, LossBudgetFloor, LossEntryChanged, LossNodeMemory,
 }
@@ -129,6 +134,16 @@ func (l Loss) Within() bool { return wordWithin(string(l)) }
 // wordWithin reports whether w is an engine word a record holds: 1 to
 // [WordMaxBytes] bytes of UTF-8.
 func wordWithin(w string) bool { return w != "" && len(w) <= WordMaxBytes && utf8.ValidString(w) }
+
+// Stated is l, or [LossUnstated] where l says nothing. What an end's unkept
+// capture is written and read through, so an empty loss never reaches a
+// verdict, where it would read as nothing lost and be refused by the next end.
+func (l Loss) Stated() Loss {
+	if l == "" {
+		return LossUnstated
+	}
+	return l
+}
 
 // Fault reports whether l is a bad event for the session_carry objective:
 // every loss but the deliberate nine, a newer build's unnamed one included,
@@ -164,6 +179,8 @@ func (l Loss) Words() string {
 		return "its session could not be restored into the box"
 	case LossBoxLost:
 		return "its box was lost before its session was kept"
+	case LossUnstated:
+		return "nothing recorded why its session was not kept"
 	case LossContextExhausted:
 		return "its session ran out of its model's context"
 	case LossRequestRefused:

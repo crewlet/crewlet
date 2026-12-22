@@ -186,13 +186,15 @@ func (s Session) MediaBytes() int64 {
 // (sent before the end was decided), and the row's place is then that capture's.
 // One NEWER than the place stands whether or not the row still names a session.
 // Every reader of a row takes the unkept capture from this one rule, so none
-// calls a kept session unkept.
+// calls a kept session unkept, and one whose end said no loss reads as
+// [executorkeep.LossUnstated].
 func (s Session) Unkept() *executorkeep.Unkept {
 	if s.Ending == nil || s.Ending.Unkept == nil ||
 		!unkeptSupersedes(*s.Ending.Unkept, s.LaunchSeq, s.CaptureSeq) {
 		return nil
 	}
 	unkept := *s.Ending.Unkept
+	unkept.Loss = unkept.Loss.Stated()
 	return &unkept
 }
 

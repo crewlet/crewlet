@@ -98,15 +98,20 @@ func TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt(t *testing.T) {
 // Mutation: release the session for a newer unkept capture, or absorb nothing
 // beside one, and the row or the head it stands in for is wrong; read went_on
 // alone, and an end that does not set it tells an older session as the turn's
-// last word; read any unkept capture as newer, and the landed one is gone past.
+// last word; read any unkept capture as newer, and the landed one is gone past;
+// refuse an end naming no loss, and its turn stays open; read its row's loss as
+// written, and the next turn is told nothing was lost.
 func TestAnEndNamingACaptureNotKeptKeepsTheOlderSessionAsOneGonePast(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name            string
 		launch, capture int64
 		said, past      bool
+		unstated        bool
 	}{
 		{name: "a later capture of the row's launch", launch: 1, capture: 2, past: true},
+		{name: "a later launch's capture, the end naming no loss", launch: 2, capture: 1, said: true, past: true,
+			unstated: true},
 		{name: "a later capture of the row's launch, the end saying so", launch: 1, capture: 2, said: true, past: true},
 		{name: "a later launch's capture", launch: 2, capture: 1, past: true},
 		{name: "a later launch's capture, the end saying so", launch: 2, capture: 1, said: true, past: true},
@@ -122,6 +127,10 @@ func TestAnEndNamingACaptureNotKeptKeepsTheOlderSessionAsOneGonePast(t *testing.
 				budget)))
 			unkept := executorkeep.Unkept{LaunchSeq: c.launch, CaptureSeq: c.capture,
 				Loss: executorkeep.LossStoreRefused, Reason: "the object store's reservation is spent"}
+			read := unkept.Loss
+			if c.unstated {
+				unkept.Loss, read = "", executorkeep.LossUnstated
+			}
 			e.end(ending("ana", "chat:room", current, "", executorkeep.Ending{
 				Outcome: executorkeep.OutcomeCompleted, WentOn: c.said, Unkept: &unkept}))
 
@@ -131,6 +140,9 @@ func TestAnEndNamingACaptureNotKeptKeepsTheOlderSessionAsOneGonePast(t *testing.
 			}
 			if why := s.NotKept(); why != "" {
 				t.Errorf("the row that keeps its session says %q", why)
+			}
+			if u := s.Unkept(); (u != nil) != c.past || (u != nil && u.Loss != read) {
+				t.Errorf("the row stands %+v unkept, want one %v, lost for %s", u, c.past, read)
 			}
 			if s.WentOn() != c.past || s.Kept().WentOn != c.past || s.Redacted().Ending.WentOn != c.past {
 				t.Errorf("the row reads gone on past %v, to the next turn %v and as shown %v, want %v",
