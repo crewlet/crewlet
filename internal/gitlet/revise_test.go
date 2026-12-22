@@ -786,7 +786,7 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 		t.Fatalf("the first facts of a change nobody may review route %+v, want Engineering's lead, cto, "+
 			"alone, through the lead's fallback", r)
 	}
-	if f, _ := carried(res.Position); !reflect.DeepEqual(f, founder) {
+	if f := carried(res.Position); !reflect.DeepEqual(f, founder) {
 		t.Errorf("the facts telling the lead alone route for %+v, want founder: the lead's fallback is a seat "+
 			"they wake", f)
 	}

@@ -567,7 +567,7 @@ func TestARowThatNamesNoSessionSaysWhichOfThreeReasons(t *testing.T) {
 			why: "nothing of this turn's session has been captured yet"},
 		"an ended turn that captured nothing": {turn: nothing,
 			why: "nothing of this turn's session was captured: its run ended"},
-		"a turn whose newest capture was not kept": {turn: stale,
+		"a turn whose newest capture was not kept": {turn: refused,
 			why: "(launch 2, capture 1) was not kept: the object store's reservation is spent"},
 		"a session the seat's budget released": {turn: landed, why: "the seat's session budget released"},
 		"a session its turn went on past that the seat's budget released": {turn: wentOn,
