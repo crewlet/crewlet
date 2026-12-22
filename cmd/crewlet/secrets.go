@@ -1096,6 +1096,7 @@ func waitOut(stdout io.Writer, held engineHeld, active string) {
 				"and is sealed under another key: keep that key on the ring until none "+
 				"waits (a node applies it within a quarter of an hour once one can); "+
 				"dropped sooner, that memory is lost after 29 days without the key, "+
+				"or after a day once its seat's bound is reached, "+
 				"and what its seats learn meanwhile waits behind it\n", n)
 		}
 	}

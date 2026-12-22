@@ -47,8 +47,10 @@ func newPendingRig(t *testing.T) *pendingRig {
 	writes.rebases = func() rebaseStore { return fleet }
 	r.harnessPending = &harnessPending{store: fleet, runs: sandbox.NewCoordStore(fleet, unmeasuredFleet),
 		cipher: func() secrets.Cipher { return valueRing(t, "k1") }, writes: writes, seats: func() int { return 1 },
-		filing: &ctxGate{},
-		swept:  &harnessSweepTurn{}}
+		filing:  &ctxGate{},
+		swept:   &harnessSweepTurn{},
+		nodes:   func(context.Context) (map[string]*coord.HarnessReads, error) { return nil, nil },
+		orphans: &harnessOrphans{}}
 	return r
 }
 
@@ -1337,7 +1339,15 @@ func TestAnUpgradeHoldsBackOnlyWhatWaited(t *testing.T) {
 				len(r.log.turns))
 		}
 	}
-	older = false
+	// NOR DOES IT DROP ONE past the operation ledger's horizon: an end is a late
+	// record too, which the older node could not read.
+	now := r.now
+	r.now = r.now.Add(statelog.MintHorizon + time.Hour)
+	if err := r.drains(); err == nil || len(r.log.turns) != 0 || len(r.heads()) != 3 {
+		t.Fatalf("beside an older node a drain past the horizon said %v, told the log %d turns and left %d, want why, "+
+			"none and three", err, len(r.log.turns), len(r.heads()))
+	}
+	r.now, older = now, false
 	gone, err := r.sweep(t.Context())
 	var landed []string
 	for _, turn := range r.log.turns {

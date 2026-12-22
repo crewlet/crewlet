@@ -215,7 +215,8 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 		writes.pending = &harnessPending{store: e.backends.Fleet, cipher: e.Cipher, writes: writes,
 			runs:   sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			seats:  func() int { return seatCount(e.Company()) },
-			filing: &e.harnessFiling, swept: &e.harnessSwept}
+			filing: &e.harnessFiling, swept: &e.harnessSwept,
+			nodes: e.liveHarnessReads, orphans: &e.harnessOrphans}
 	}
 	return writes
 }

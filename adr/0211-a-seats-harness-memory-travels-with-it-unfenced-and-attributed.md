@@ -39,6 +39,8 @@
   - `internal/engine.TestWhatNoNodeAppliedIsAppliedInOrderLater`
   - `internal/engine.TestOneNeverAppliedIsDroppedByName`
   - `internal/engine.TestPastABoundTheNewestIsRefusedByName`
+  - `internal/engine.TestEveryNodeAppliesWhatItOpens`
+  - `internal/engine.TestWhatNoLiveNodeOpensEndsAtTheSeatsBound`
   - `internal/engine.TestAnOldDatabaseIsCopiedToAFreshKeyFirst`
   - `internal/engine.TestARemovedSeatsWaitingMemoryGoesFirst`
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
@@ -546,8 +548,9 @@ go and its memory was lost. It is now sealed and filed in the coordination
 store, the one store every node reaches without a data node.
 
 **Applied under the take's own operation, late, in the order taken**, by any
-node that launches or takes from the seat and by the maintenance duty. Nothing
-excludes two of them: the operation makes the second write the first's. The
+node that launches or takes from the seat, by the maintenance duty, and by every
+node's own turn at what has waited an hour: the duty's holder may lack a key
+another node has. Nothing excludes two of them: the operation makes the second write the first's. The
 order is the instant of filing, never earlier than what already waits, so one
 node's slow clock does not reorder a seat's captures. An entry that cannot be
 ended holds up those behind it: applied after them, it would lose to them what
@@ -561,11 +564,16 @@ applied late, leaves standing.
 each step may be made again. A capture never to be applied is an apply of no
 file naming each, under an operation of its own that yields to the take's: had
 the take landed unseen, saying its files were dropped would be false. A key the
-node lacks is no such end, since another may hold it. An entry
+node lacks is no such end, since another may hold it: a node ends one early only
+where its seat's next would be refused behind it, and no live node's status
+record leaves it possible that one opens it, a silent node's least of all. AN
+HOUR of finding it so is asked beside a day's age, since an upgrade or an outage
+may have held everything for that day. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
 would say for good that something waits.
 
-**Past a bound the newest is refused**, named on its own run as it ends.
+**Past a bound the newest is refused**, named on its own run as it ends, but
+behind one no live node opens.
 Dropping the oldest would lose what its run was told waits. The bounds are what
 the coordination store can give up without failing the leases and run records it
 holds beside them.

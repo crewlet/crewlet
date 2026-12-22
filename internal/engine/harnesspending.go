@@ -25,9 +25,10 @@ import (
 // A CAPTURE NO NODE APPLIED WAITS in the coordination store, sealed, until one
 // does (ADR-0211): filed by the take that could not apply it
 // ([harnessPending.file]) and applied, a seat and harness's oldest first, by
-// whichever node next launches or takes from the seat, or by the maintenance
-// sweep ([harnessPending.sweep]). NOTHING EXCLUDES TWO DRAINS: each applies an entry
-// under its take's own operation, so the second collapses onto the first.
+// whichever node next launches or takes from the seat, by the maintenance sweep
+// ([harnessPending.sweep]), or by any node's own turn (harnessorphans.go).
+// NOTHING EXCLUDES TWO DRAINS: each applies an entry under its take's own
+// operation, so the second collapses onto the first.
 
 const (
 	// harnessPendingWrite bounds one write of a drain on the executor log: what
@@ -80,14 +81,18 @@ func harnessPendingBound(seats int) int64 {
 // slowest link is allowed. No more than half of what a take has
 // (internal/sandbox's memoryTakeWait), at the widest record.
 func harnessPendingFiling(c sandbox.MemoryCapture) time.Duration {
+	return harnessPendingAsk + time.Duration(harnessPendingSize(c)*int64(objstore.MiBPace)/objstore.MiB)
+}
+
+// harnessPendingSize is about what c stores once sealed, a little over.
+func harnessPendingSize(c sandbox.MemoryCapture) int64 {
 	size := int64(coord.MaxHarnessPendingHeadBytes)
 	for _, f := range c.Changes {
 		if f.Captured != nil {
 			size += int64(base64.StdEncoding.EncodedLen(len(*f.Captured)))
 		}
 	}
-	size = min(size, coord.MaxHarnessPendingBytes)
-	return harnessPendingAsk + time.Duration(size*int64(objstore.MiBPace)/objstore.MiB)
+	return min(size, coord.MaxHarnessPendingBytes)
 }
 
 // harnessPendingSettles is the run's row a drain settles
@@ -116,6 +121,13 @@ type harnessPending struct {
 
 	// swept is when each set was last come to by a sweep.
 	swept *harnessSweepTurn
+
+	// nodes is what every other live node says it can open, by node id, nil for
+	// one that does not say ([Engine.liveHarnessReads]).
+	nodes func(ctx context.Context) (map[string]*coord.HarnessReads, error)
+
+	// orphans is which captures no live node opens, as this node's turns find.
+	orphans *harnessOrphans
 }
 
 // pendingBody is an entry's body: the capture as its take handed it to be
@@ -313,11 +325,15 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 // before drains what waits ahead of a take's own capture c, within
 // [harnessPendingWait], answering what still does and why c must wait behind
 // it: nil where nothing is ahead. A store that does not answer may hold an
-// earlier one, so c goes behind that too.
+// earlier one, so c goes behind that too. Where c could not wait either, what no
+// live node opens is ended first ([harnessPending.makeRoom]).
 func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]coord.HarnessPendingHead, error) {
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingWait)
 	defer cancel()
 	behind := p.drain(ctx, c.Handle, c.Harness)
+	if errors.Is(behind, errPendingNotHere) {
+		behind = p.makeRoom(ctx, c, behind)
+	}
 	if behind == nil {
 		return nil, nil
 	}
@@ -811,6 +827,10 @@ type harnessPendingSample struct {
 	// or its key where that names none.
 	unread     int
 	unreadSeat string
+
+	// missingKey is a key some of it is sealed under that no node says it holds
+	// ([missingKey]).
+	missingKey string
 }
 
 // harnessPendingSampleFor is how long a sample stands: two sweeps and a drain,
@@ -830,6 +850,15 @@ func (e *Engine) harnessPendingWaits(ctx context.Context) (bool, error) {
 	}
 	s := sampleOf(listing)
 	s.read, s.bytes, s.bound = time.Now(), stored, harnessPendingBound(seatCount(e.Company()))
+	if missingKey(listing.Heads, e.Cipher(), nil) != "" {
+		// THIS NODE LACKS ONE: the others are asked only then, and where they
+		// cannot be read the alarm names none.
+		if nodes, unread := e.liveHarnessReads(ctx); unread != nil {
+			log.WarnContext(ctx, "harness_memory_keys_unread", "error", unread.Error())
+		} else {
+			s.missingKey = missingKey(listing.Heads, e.Cipher(), nodes)
+		}
+	}
 	e.harnessWaiting.Store(&s)
 	return len(listing.Heads)+len(listing.Unread) > 0, nil
 }
@@ -884,6 +913,7 @@ func (e *Engine) harnessPendingReading(now time.Time, out *statelog.Reading) {
 	out.HarnessMemoryWaits, out.HarnessMemoryBytes, out.HarnessMemoryMaxBytes = s.waits, s.bytes, s.bound
 	out.HarnessMemoryOldest, out.HarnessMemorySeat, out.HarnessMemorySeatUsed = age, s.seat, s.used
 	out.HarnessMemoryUnread, out.HarnessMemoryUnreadSeat = s.unread, s.unreadSeat
+	out.HarnessMemoryMissingKey = s.missingKey
 	if e.metrics != nil {
 		e.metrics.Set(metrics.HarnessMemoryWaiting, float64(s.waits), nil)
 		e.metrics.Set(metrics.HarnessMemoryWaitingBytes, float64(s.bytes), nil)
