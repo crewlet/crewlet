@@ -22,14 +22,6 @@ import (
 // runner hands the launch both tellings and the launch picks ([boxPoint],
 // [keptHanded], [inPlaceHanded]); a continuation that may compact there, or
 // whose job restarted the session after its brief, is told as a cut-off one.
-// Codex's run is pinned to a window the runner judges by itself ([keptCodex]).
-
-// pinned272k is the window the engine pins a gpt-6-sol run to, and nearPinned a
-// count it compacts at the first request whatever the brief.
-var (
-	pinned272k, _ = executor.Window(executor.CodexName, "gpt-6-sol")
-	nearPinned    = countOf(250_000)
-)
 
 // countOf is a count of tokens read whole, its thread restarting nowhere.
 func countOf(tokens int64) *sandbox.ResumedCount {
@@ -40,32 +32,14 @@ func countOf(tokens int64) *sandbox.ResumedCount {
 // whatever the brief, and sends whole with any brief a case hands.
 var near, far = countOf(160_000), countOf(10_000)
 
-// inBoxBasis is a probe that continues no kept session, on a chain with a run
-// the engine pins to a window.
-var inBoxBasis = runner.SessionBasis{Window: pinned272k}
+// inBoxBasis is a probe that continues no kept session.
+var inBoxBasis = runner.SessionBasis{}
 
 // keptClaude is the turn's kept session of a Claude Code job, saved at the
 // round's first call, counted as count.
 func keptClaude(count *sandbox.ResumedCount, interrupted bool) runner.SessionBasis {
 	return runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1", Harness: "claude-code",
-		Through: 1, NoteCursor: 1, Home: "/boxes/4f2a/home", Interrupted: interrupted, Window: pinned272k,
-		Count: count}
-}
-
-// keptCodex is [keptClaude] of a Codex job, whose first request the runner
-// judges by the window its run is pinned to.
-func keptCodex(count *sandbox.ResumedCount, interrupted bool) runner.SessionBasis {
-	basis := keptClaude(count, interrupted)
-	basis.Harness = executor.CodexName
-	return basis
-}
-
-// codexCopy is [copyOf] of a Codex job's copy, its harness's own run ended.
-func codexCopy(count *sandbox.ResumedCount) func(*runner.Resume) {
-	return func(r *runner.Resume) {
-		copyOf(sandbox.HarnessEndOwnRun, count)(r)
-		r.Run.Harness = executor.CodexName
-	}
+		Through: 1, NoteCursor: 1, Home: "/boxes/4f2a/home", Interrupted: interrupted, Count: count}
 }
 
 // copyOf is what a job's record says of the copy its box holds: how its harness
@@ -340,48 +314,46 @@ func TestTheKeptPathIsJudgedByTheWorseOfItsCaptureAndItsJobsCopy(t *testing.T) {
 	}
 }
 
-// THE RUNNER'S VERDICT IS ASKED OF THE BRIEF THE HELD TELLING HANDS, its lead
-// among it: a count a pinned window sends whole with no brief at all compacts
-// once the lead is beside it, so the copy is told as one that may compact.
+// A COUNT WITH NO BOUND IS DECIDED BEFORE ANY BRIEF, WHATEVER HARNESS WROTE THE
+// SESSION: a mark and no count at all let no point prove it whole, so on both
+// paths it is told as one that may compact, with no telling beside it for a
+// launch to judge, and the log says so once, naming the path and the mark.
 //
-// Mutation: judge before the lead, and this goes red.
-func TestTheVerdictIsAskedOfTheBriefTheHeldTellingHands(t *testing.T) {
-	t.Parallel()
-	long := "use main, " + strings.Repeat("and keep the notes short ", 1600)
-	brief := inPlaceOf(t, guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
-		carry: func(r *runner.Resume) { answered(long)(r); codexCopy(countOf(240_000))(r) }})
-	if !strings.Contains(brief, prompts.MayCompactSession) {
-		t.Errorf("a lead that tips the count is not judged:\n%.400s", brief)
-	}
-}
-
-// A MARK, NO COUNT OR AN UNKNOWN WINDOW IS DECIDED BEFORE ANY BRIEF: none bounds
-// the count, so the copy is told as one that may compact whatever its brief,
-// with no telling beside it for a launch to judge.
-//
-// Mutation: hand the held telling where the count has no bound, or judge a
-// pinned harness's under a window nobody read, and a case goes red.
-func TestAMarkNoCountOrUnknownWindowIsDecidedBeforeAnyBrief(t *testing.T) {
-	t.Parallel()
-	mark := &sandbox.ResumedCount{Mark: sandbox.CountMedia, Restart: new("")}
-	for name, tc := range map[string]struct {
-		basis  runner.SessionBasis
-		copied func(*runner.Resume)
-	}{
-		"a mark":            {basis: inBoxBasis, copied: copyOf(sandbox.HarnessEndOwnRun, mark)},
-		"no count":          {basis: inBoxBasis, copied: copyOf(sandbox.HarnessEndOwnRun, nil)},
-		"a pinned mark":     {basis: inBoxBasis, copied: codexCopy(mark)},
-		"an unknown window": {basis: runner.SessionBasis{}, copied: codexCopy(far)},
+// Mutation: hand the held telling where the count has no bound, or leave out a
+// harness this build drives, and a case goes red.
+func TestACountWithNoBoundIsDecidedBeforeAnyBrief(t *testing.T) {
+	logs := captureRunnerLogs(t)
+	for name, count := range map[string]*sandbox.ResumedCount{
+		"a mark":   {Mark: sandbox.CountMedia, Restart: new("")},
+		"no count": nil,
 	} {
-		c := guarded{basis: tc.basis, bridged: []runner.BridgedCall{earlierCall},
-			carry: func(r *runner.Resume) {
-				answered("use main")(r)
-				tc.copied(r)
-				r.BasisRestart = new("")
-			}}.relaunch(t).Continue
-		if !strings.Contains(c.Brief, prompts.MayCompactSession) || c.Summarized != "" {
-			t.Errorf("%s: the copy is handed %q beside %q, want it told it may compact, alone", name, c.Brief,
-				c.Summarized)
+		for _, harness := range executor.Names() {
+			basis := keptClaude(count, false)
+			basis.Harness = harness
+			copied := func(r *runner.Resume) {
+				copyOf(sandbox.HarnessEndOwnRun, count)(r)
+				r.Run.Harness, r.BasisRestart = harness, new("")
+			}
+			logged := len(logs.lines(t, "executor_session_may_compact"))
+			kept := guarded{basis: basis, bridged: []runner.BridgedCall{earlierCall}, prep: copied}.relaunch(t).Session
+			if kept == nil || !strings.Contains(kept.Replaced, prompts.MayCompactSession) || kept.Summarized != nil {
+				t.Errorf("%s, %s: the kept session is handed %+v, want it told it may compact, alone", name, harness, kept)
+			}
+			copy := guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
+				carry: func(r *runner.Resume) { answered("use main")(r); copied(r) }}.relaunch(t).Continue
+			if !strings.Contains(copy.Brief, prompts.MayCompactSession) || copy.Summarized != "" {
+				t.Errorf("%s, %s: the copy is handed %q beside %q, want it told it may compact, alone", name, harness,
+					copy.Brief, copy.Summarized)
+			}
+			var mark sandbox.CountMark
+			if count != nil {
+				mark = count.Mark
+			}
+			said := logs.lines(t, "executor_session_may_compact")[logged:]
+			if len(said) != 2 || said[0]["path"] != "kept" || said[1]["path"] != "in_place" ||
+				said[0]["mark"] != string(mark) || said[1]["mark"] != string(mark) {
+				t.Errorf("%s, %s: the log says %v, want one line a path, each naming its mark", name, harness, said)
+			}
 		}
 	}
 }

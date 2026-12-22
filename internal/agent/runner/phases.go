@@ -353,10 +353,10 @@ type Resume struct {
 	// continuing relaunch judges its first request by, and, where it continues a
 	// kept capture taken whole in the same box, the count the capture's own is held
 	// beside ([keptCount]). Nil where nothing read the copy, read as a copy that
-	// may compact. CountProvider is the provider of the reply an OpenCode count is
-	// anchored on (sandbox.LaunchRecord.CountProvider), "" for any other.
-	Count         *sandbox.ResumedCount
-	CountProvider string
+	// may compact. CountAnchor is what the count rests on
+	// (sandbox.LaunchRecord.CountAnchor).
+	Count       *sandbox.ResumedCount
+	CountAnchor string
 
 	// BasisRestart is the newest restart of the session the parked job took up, as
 	// its launch knew it (sandbox.LaunchRecord.RestartBasis): "" for none, nil

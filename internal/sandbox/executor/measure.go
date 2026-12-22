@@ -38,8 +38,7 @@ import (
 
 // contextMeter reads an archive written to it and keeps the whole input of the
 // last request its transcript records, what its harness counts it at, with
-// the provider of the reply an OpenCode count is anchored on, and what it
-// estimates its next request at.
+// the count's anchor, and what it estimates its next request at.
 type contextMeter struct {
 	pw   *io.PipeWriter
 	done chan struct{}
@@ -48,7 +47,7 @@ type contextMeter struct {
 	taken    int64
 	tokens   int64
 	counts   *sandbox.ResumedCount
-	provider string
+	anchor   string
 	estimate sandbox.NextRequest
 }
 
@@ -68,13 +67,13 @@ func newContextMeter(ctx context.Context, carries carrier, session, release stri
 }
 
 // meterReading is what a meter read off its archive: the last request's
-// input, the harness's count, the provider an OpenCode count is anchored on,
+// input, the harness's count, its anchor ([sandbox.LaunchRecord.CountAnchor]),
 // and the estimate of the next request.
 type meterReading struct {
-	tokens   int64
-	count    *sandbox.ResumedCount
-	provider string
-	next     sandbox.NextRequest
+	tokens int64
+	count  *sandbox.ResumedCount
+	anchor string
+	next   sandbox.NextRequest
 	// recount is the harness's count again with taken bytes put back where
 	// its rules read sizes (a chat file's); nil adds them to the bound alone.
 	recount *chatRecount
@@ -123,7 +122,7 @@ func startMeter(ctx context.Context, measure func(io.Reader) (meterReading, erro
 		if err == nil {
 			m.tokens = read.tokens
 		}
-		m.counts, m.provider, m.estimate = read.count, read.provider, read.next
+		m.counts, m.anchor, m.estimate = read.count, read.anchor, read.next
 	}()
 	return m
 }
@@ -181,12 +180,11 @@ func (m *contextMeter) count() *sandbox.ResumedCount {
 	return m.counts
 }
 
-// countProvider is the provider of the reply an OpenCode count is anchored
-// on, once the archive has ended: "" for a Claude Code count, and where no
-// reply anchored one.
-func (m *contextMeter) countProvider() string {
+// countAnchor is the count's anchor, once the archive has ended: "" where it
+// needs none or none was read.
+func (m *contextMeter) countAnchor() string {
 	<-m.done
-	return m.provider
+	return m.anchor
 }
 
 // next is what the meter estimated the session's next request at, once the

@@ -380,9 +380,9 @@ const agyChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a continued conversation, each value
 // the one that never under-counts its next request, since 1.5.30 compacts at
-// a window its record does not state: in its box (its profile's
-// first_request), with no point its box can say; CallKeyingNone, as the
-// bridge is handed no id of a call (measured); [agyChargeBytes].
+// a window its record does not state, and its box says no point:
+// CallKeyingNone, as the bridge is handed no id of a call (measured);
+// [agyChargeBytes].
 func (AntigravityCLI) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: agyChargeBytes}
 }

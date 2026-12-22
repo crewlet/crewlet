@@ -43,7 +43,7 @@ func digested(call runner.BridgedCall) runner.BridgedCall {
 // telling, the launch judging it in its box.
 var openCodeKept = runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1", Harness: "opencode",
 	Through: 1, NoteCursor: 1, Home: "/boxes/4f2a/home", Interrupted: true, ContextTokens: 40000,
-	Count: far, CountProvider: "stub"}
+	Count: far, CountAnchor: "stub"}
 
 // listedAgainSection is the section that lists again the one held call
 // slack_post({"channel":"C1","text":"hi"}).
@@ -462,7 +462,7 @@ func TestAHeldCallLikeALateCallIsListedAgainForEveryHarness(t *testing.T) {
 	for harness, carry := range map[string]func(*runner.Resume){
 		"opencode": func(r *runner.Resume) {
 			r.HarnessEnd, r.Run.Harness, r.BasisRestart = sandbox.HarnessEndOwnRun, "opencode", new("")
-			r.Count, r.CountProvider = far, "stub"
+			r.Count, r.CountAnchor = far, "stub"
 		},
 		"claude-code": copyOf(sandbox.HarnessEndOwnRun, far),
 	} {
@@ -600,7 +600,7 @@ func TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldAsMainTellsIt(t *testing.T) {
 	}, carry: func(r *runner.Resume) {
 		answered("use main")(r)
 		r.HarnessEnd, r.Run.Harness, r.BasisRestart = sandbox.HarnessEndOwnRun, "opencode", new("")
-		r.Count, r.CountProvider = far, "stub"
+		r.Count, r.CountAnchor = far, "stub"
 	}})
 	if inPlace != mainInPlaceOpenCode {
 		t.Errorf("an OpenCode copy whose harness ended its own run, with no calls alike, is told\n%s\n"+
