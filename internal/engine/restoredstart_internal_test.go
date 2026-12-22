@@ -37,6 +37,9 @@ type restoredOwnLogs struct {
 	// first sequence b was given on it after the restore.
 	checkpoint, since map[string]uint64
 
+	// untouched is the text of the vector the copy held and no node lost.
+	untouched string
+
 	// offered puts the snapshot a took of the tail on offer to a node that boots.
 	offered func(*Backends)
 }
@@ -46,8 +49,8 @@ type restoredOwnLogs struct {
 // restored is false), and b writes them since, times over so that the logs end above
 // a's checkpoint where past is set. With replaced they do, and hold nothing at a's
 // checkpoint any more: a later record of the same subject took its place, as on any log
-// that keeps one record a subject. The tracker then loses its start, so a node with no
-// rows has to adopt.
+// that keeps one record a subject, and the vectors start at the first one since. The
+// tracker then loses its start, so a node with no rows has to adopt.
 func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredOwnLogs {
 	t.Helper()
 	base := brokertest.TempDir(t)
@@ -60,7 +63,7 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		return b
 	}
 	d := restoredOwnLogs{a: node("node-a"), b: node("node-b"), c: node("node-c"),
-		checkpoint: map[string]uint64{}, since: map[string]uint64{}}
+		checkpoint: map[string]uint64{}, since: map[string]uint64{}, untouched: "copy"}
 	brokertest.StoreIn(&d.a.Stream, filepath.Join(base, "stream"))
 	d.b.Stream, d.c.Stream = d.a.Stream, d.a.Stream
 	SeedStore(t, &d.a)
@@ -133,6 +136,9 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		}
 	}
 	if replaced {
+		// EVERY VECTOR OF THE COPY TOO, so that log starts at the first record since.
+		d.untouched = "again"
+		putVector(t, e, "untouched", d.untouched, 2)
 		for i, seq := 0, uint64(0); seq <= d.checkpoint[own[0]]; i++ {
 			seq = putVector(t, e, fmt.Sprintf("tail-%d", tail-1), fmt.Sprintf("again-%d", i), uint64(i+2))
 		}
@@ -144,6 +150,9 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 				t.Fatalf("%s still holds a record at node A's checkpoint %d (%v), %v, so nothing is staged",
 					name, d.checkpoint[name], held, err)
 			}
+		}
+		if first, _, err := b.Domain(own[0]).log.Bounds(t.Context()); restored && (err != nil || first != d.since[own[0]] || first <= 1) {
+			t.Fatalf("the vectors start at %d (%v), want the first record since at %d, past 1", first, err, d.since[own[0]])
 		}
 	}
 	if restored {
@@ -270,7 +279,7 @@ func (d *restoredOwnLogs) holdsSince(t *testing.T, e *Engine) {
 			page, want) == 1
 	}
 	for page, want := range map[string]string{
-		"both-sides": "since", "since-only": "since", "untouched": "copy", "tail-0": "tail"} {
+		"both-sides": "since", "since-only": "since", "untouched": d.untouched, "tail-0": "tail"} {
 		waitUntil(t, 10*time.Second, fmt.Sprintf("%s's vector to be the one of the %s", page, want),
 			func() bool { return text(page, want) })
 	}
