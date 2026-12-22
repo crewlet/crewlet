@@ -1584,12 +1584,15 @@ def plugon(plugin):
         section = read_user_config_raw().get("plugins")
         if isinstance(section, dict) and isinstance(section.get("enabled"), list) and plugin in section["enabled"]:
             return "ok"
+    except ImportError as e:  # nor could it be told once the name is there
+        return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
+    except Exception as e:
+        return "refused %s does not read as YAML (%s) (fix it)" % (home_file(path), str(e).replace("\n", " "))
+    try:
         from hermes_yaml import safe_load
         from utils import atomic_write_text
     except ImportError as e:
         return "refused %s cannot be edited by this Hermes Agent's own code: %s %s" % (home_file(path), e, by_hand)
-    except Exception as e:
-        return "refused %s does not read as YAML (%s) (fix it)" % (home_file(path), str(e).replace("\n", " "))
     text = ""
     if os.path.exists(path):
         with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
