@@ -422,20 +422,27 @@ func readEach(in Inputs) Answer {
 	return answer
 }
 
-// Cut is one surface whose findings record dropped findings: the path its
-// findings name, and whether the drop may have taken findings a person owes
-// (Owed) and findings nobody does (Unowed), from the record's counts.
+// Cut is what a reading saw only in part: one surface whose findings record
+// dropped findings (the path its findings name, and whether the drop may have
+// taken findings a person owes (Owed) and findings nobody does (Unowed), from
+// the record's counts), or one Class whose source some of the fleet has not
+// said yet.
 type Cut struct {
 	Path   string
 	Owed   bool
 	Unowed bool
+	Class  Class
 }
 
-// Holds reports whether c may have dropped f, so a reading that does not
-// observe it says nothing of it: a reconcile finding on c's path, owed or not
-// as c may have dropped. A finding of another source on the path (an inbound
-// silence, a stale atlas source) is not in the record at all.
+// Holds reports whether c may have missed f, so a reading that does not
+// observe it says nothing of it: a finding of c's class, or a reconcile
+// finding on c's path, owed or not as c may have dropped. A finding of another
+// source on the path (an inbound silence, a stale atlas source) is not in the
+// record at all.
 func (c Cut) Holds(f Finding) bool {
+	if c.Class != "" {
+		return f.Class == c.Class
+	}
 	if f.Source != SourceReconcile || f.Path != c.Path {
 		return false
 	}

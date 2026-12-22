@@ -317,7 +317,7 @@ It reads, never writes: no setting, item or message changes because of it, and i
 curl -s -H "Authorization: Bearer $CREWLET_API_TOKEN" "https://crewlet.example.com/advisor/snapshot?range=14d"
 ```
 
-Every run also says what it concluded about each class (`classes` in `GET /advisor/runs/latest`): `found`, `clear`, `unread` (its source could not be read), or `silent` with why, for a class that read its sources and still could not judge all of the company, such as seat groups whose time was not measured every day of the window. A class is never skipped without saying so.
+Every run also says what it concluded about each class (`classes` in `GET /advisor/runs/latest`): `found`, `clear`, `unread` (its source could not be read), or `silent` with why, for a class that read its sources and still could not judge all of the company, such as seat groups whose time was not measured every day of the window, or a server that has just started and said nothing of itself yet. A class is never skipped without saying so.
 
 ## What never happens on its own
 

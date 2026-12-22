@@ -545,15 +545,15 @@ func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
 	live("data-4", placement.RoleData, &coord.BackupSchedule{Kept: 5, Copies: &coord.BackupCopies{Since: due, Overdue: true}})
 	live("seats-1", placement.RoleSeats, nil)
 	s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records}
-	got, err := s.ownBackups(t.Context())
-	if want := (advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-2", Failed: 2, Due: due},
-		{Node: "data-3", Due: due, NoRoom: true}}, Uncopied: []advisor.UncopiedBackups{{Node: "data-4", Since: due}},
-	}); err != nil || !reflect.DeepEqual(got, want) {
+	want := advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-2", Failed: 2, Due: due},
+		{Node: "data-3", Due: due, NoRoom: true}}, Uncopied: []advisor.UncopiedBackups{{Node: "data-4", Since: due}}}
+	if got, err := s.ownBackups(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the nodes' word reads %+v (%v), want %+v", got, err, want)
 	}
 	live("data-0", placement.RoleData, nil)
-	if got, err := s.ownBackups(t.Context()); err == nil {
-		t.Errorf("with a data node that has said nothing yet the word reads %+v, want it unread", got)
+	want.Silent = []string{"data-0"}
+	if got, err := s.ownBackups(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("with a data node that has said nothing yet the word reads %+v (%v), want %+v", got, err, want)
 	}
 }
 
@@ -610,14 +610,17 @@ func (r untoldDefects) Untold(context.Context) ([]issuereport.Defect, error) { r
 
 // BACKUPS ARE BESIDE THEIR DATA ONLY WHERE NO NODE COPIES ANY: one that does holds the
 // whole company, whatever the others do, and an operator whose word the company goes by
-// takes them off themselves. A node with none yet has nothing beside anything.
+// takes them off themselves. A node with none yet has nothing beside anything, and one
+// that has not said may be the one that copies.
 //
-// Mutations: ask it of every node; count a node that has taken none.
+// Mutations: ask it of every node; count a node that has taken none; count beside a
+// silent one.
 func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 	t.Parallel()
 	off := (*coord.BackupSchedule)(nil)
 	none, held := &coord.BackupSchedule{}, &coord.BackupSchedule{Kept: 5}
 	copied := &coord.BackupSchedule{Kept: 5, Copies: &coord.BackupCopies{Where: "s3://acme-backups/data-1/"}}
+	silent := &coord.BackupSchedule{}
 	for name, tc := range map[string]struct {
 		nodes []*coord.BackupSchedule
 		floor config.BackupFloor
@@ -628,6 +631,7 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", 0},
 		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, 2},
 		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", 0},
+		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", 0},
 		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, 0},
 	} {
 		fleet, records := coordmemory.New(), coordmemory.NewFleet()
@@ -638,6 +642,9 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 				Meta: map[string]any{"roles": []string{string(placement.RoleData)}}})
 			if err != nil || lease == nil {
 				t.Fatalf("%s: claim %s's presence: %v, %v", name, node, lease, err)
+			}
+			if backups == silent {
+				continue
 			}
 			if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: node,
 				Epoch: lease.Epoch, At: time.Now(), Backups: backups}); err != nil {

@@ -385,8 +385,8 @@ func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
 }
 
 // ownBackups is what the live nodes say of their own backups, by id. ONE THAT HAS SAID
-// NOTHING YET leaves the source unread, as a node just started does: read as clear, it
-// would close what the last run found of it.
+// NOTHING YET, as a node just started, is named: read as clear, it would close what the
+// last run found of it.
 func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 	if s.Coord == nil || s.NodeStatuses == nil {
 		return advisor.OwnBackups{}, errors.New("queries: this node reads no status record to tell how the " +
@@ -402,7 +402,9 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 	elsewhere := s.BackupFloor == config.BackupFloorOperator
 	for _, n := range nodes {
 		if !n.said {
-			return advisor.OwnBackups{}, fmt.Errorf("queries: %s has not said yet how its backups stand", n.id)
+			// IT MAY BE THE ONE THAT COPIES, so nothing says none does.
+			out.Silent, elsewhere = append(out.Silent, n.id), true
+			continue
 		}
 		if n.backups == nil {
 			continue

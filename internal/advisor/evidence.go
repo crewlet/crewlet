@@ -401,6 +401,7 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 			}
 		}
 	}
+	cutSilent(&answer, ev)
 	answer.Findings = groupCauses(c, scheduleEvidence(c, ev, append(answer.Findings, found...)))
 	stateHeadlines(c, answer.Findings)
 	sortFindings(answer.Findings)
@@ -462,6 +463,29 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 		answer.Unread = append(answer.Unread, UnreadDefects)
 	}
 	return answer
+}
+
+// cutSilent marks on answer each class that reads what every live node says of itself,
+// where one has said nothing yet ([Cut]): it has just started, or cannot write. What the
+// others said opens and refreshes the class's findings, and none closes on a silence. One
+// node that never speaks would otherwise leave the whole fleet unjudged.
+func cutSilent(answer *Answer, ev Evidence) {
+	for _, s := range []struct {
+		nodes   []string
+		what    string
+		classes []Class
+	}{
+		{ev.Own.Silent, "how its backups stand", []Class{ClassBackupUnproven, ClassBackupUncopied, ClassBackupNotOffsite}},
+	} {
+		for _, class := range s.classes {
+			if len(s.nodes) == 0 {
+				continue
+			}
+			answer.Partial = append(answer.Partial, Cut{Class: class})
+			answer.Silent = append(answer.Silent, Silence{Class: class, Reason: fmt.Sprintf("Not heard from yet: "+
+				"%s. No finding of this kind closes until each has said %s.", strings.Join(s.nodes, ", "), s.what)})
+		}
+	}
 }
 
 func seatName(c *config.Company, handle string) string {
