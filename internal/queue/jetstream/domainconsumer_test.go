@@ -1671,20 +1671,12 @@ func TestAReaderPutBackHandsOverInLogOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	created := func() time.Time {
-		t.Helper()
-		info, infoErr := consumerInfo(t, cons)
-		if infoErr != nil {
-			t.Fatalf("info: %v", infoErr)
-		}
-		return info.Created
-	}
-	opened := created()
+	creates := consumerCreates(t, q, "CREWLET_RESUME_LOG")
 	if err := cons.ResumeAt(t.Context(), 0); err != nil {
 		t.Fatalf("ResumeAt on a consumer nobody read: %v", err)
 	}
-	if !created().Equal(opened) {
-		t.Fatal("a consumer nobody read was rebuilt where it stood")
+	if n := creates(cons.Name()); n != 0 {
+		t.Fatalf("a consumer nobody read was rebuilt %d time(s) where it stood", n)
 	}
 
 	held := fetchUnacked(t, cons, 3)
