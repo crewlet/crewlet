@@ -1840,7 +1840,7 @@ func (s *CoordStore) RecordAnswerRead(ctx context.Context, turnID, launch string
 		spent := false
 		if p := run.JobPasses(); p != nil && p.Answer == nil {
 			next := *p
-			next.Answer = new(read.Spend)
+			next.Answer, next.Verdict = new(read.Spend), new(read.Verdict)
 			run.Passes, spent = &next, true
 		}
 		if !spent && reflect.DeepEqual(raised, run.Charge) {

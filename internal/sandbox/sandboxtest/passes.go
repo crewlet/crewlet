@@ -367,7 +367,7 @@ func testACompletionNeverTakesPassesAnEndingCollects(t *testing.T, s sandbox.Pen
 }
 
 // THE ANSWER READ WHILE THE PASSES RUN IS RECORDED ON THE CLAIMED JOB, its
-// charge RAISED, NEVER LOWERED, and its spend the first read's: a turn that
+// charge RAISED, NEVER LOWERED, its spend and its verdict the first read's: a turn that
 // resumes while its box runs on has no release to carry them, the collection at
 // OVER charges only past the charge, and one that cannot read the box publishes
 // the spend as what is known.
@@ -376,7 +376,8 @@ func testAnAnswerReadIsRecordedOnTheClaimedJob(t *testing.T, s sandbox.PendingSt
 	launch := mustLaunched(t, s, run("t1"))
 	mustFinishing(t, s, "t1", launch)
 	read := sandbox.AnswerRead{Charge: sandbox.ChargedMark{Seat: 100, Company: 100},
-		Spend: sandbox.ReadSpend{InputTokens: 70, OutputTokens: 30, Turns: 4}}
+		Spend:   sandbox.ReadSpend{InputTokens: 70, OutputTokens: 30, Turns: 4},
+		Verdict: sandbox.AnswerVerdict{Success: true, Report: "the first"}}
 	if won, err := s.RecordAnswerRead(ctx, "t1", launch, sandbox.Fence{}, read); err != nil || won {
 		t.Fatalf("a record on an unclaimed run = %v, %v, want refused", won, err)
 	}
@@ -398,6 +399,8 @@ func testAnAnswerReadIsRecordedOnTheClaimedJob(t *testing.T, s sandbox.PendingSt
 	}
 	if p := got.JobPasses(); p == nil || p.Answer == nil || *p.Answer != read.Spend {
 		t.Fatalf("the row's passes read %+v, want the first read's spend %+v", p, read.Spend)
+	} else if p.Verdict == nil || *p.Verdict != read.Verdict {
+		t.Fatalf("the row's verdict reads %+v, want the first read's %+v", p.Verdict, read.Verdict)
 	}
 	// A CLAIMANT WHOSE LEASE MOVED writes nothing over its successor's record.
 	if _, err := s.ClaimOwnership(ctx, "t1", "node-b:2", 5); err != nil {

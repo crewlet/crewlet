@@ -89,9 +89,10 @@ const (
 	// ([PendingRun.Passes]), moved out of the room a later build adds keys in:
 	// [PassesMax] passes, the engine's sentence at [PassWhyMax] in the bytes that
 	// escape the most, two store stamps, a collection's claim at the widest
-	// incarnation and lease, and the answer's spend at the widest counts. 2 KiB
-	// for the worst, 2,039 bytes (TestTheWholeRowFitsItsBudget).
-	passesRowBytes = 2 << 10
+	// incarnation and lease, the answer's spend at the widest counts, and its
+	// verdict, the failure at [AnswerErrorMax] in the bytes that escape the most.
+	// 5.5 KiB for the worst, about 5,300 bytes (TestTheWholeRowFitsItsBudget).
+	passesRowBytes = 5<<10 + 512
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]

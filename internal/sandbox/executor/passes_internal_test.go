@@ -153,7 +153,7 @@ func TestAnAnswerCollectedInFinishingTakesItsStatusFromTheMarker(t *testing.T) {
 	b.Put(p.Result(), `{"type":"result","result":"streamed summary","subtype":"success"}`)
 	b.Put(p.Findings(), "Outcome: succeeded")
 	b.Put(p.Finishing(), `{"v":1,"code":0,"passes":["memory"],"bound_s":300}`)
-	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{Finishing: true}, queue.NewAnswerBudget(nil))
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{InPasses: true, Finishing: true}, queue.NewAnswerBudget(nil))
 	if err != nil || !res.Success || res.ScriptFinished || res.HarnessCutOff || res.Passes != nil {
 		t.Errorf("a clean status: success %v, script finished %v, cut off %v, passes %+v, %v; want success, "+
 			"the script and the session the collection at OVER's", res.Success, res.ScriptFinished,
@@ -162,7 +162,7 @@ func TestAnAnswerCollectedInFinishingTakesItsStatusFromTheMarker(t *testing.T) {
 	runner, b, _ = finishingBox(t, finishingClaude{})
 	p = PathsFor(b)
 	b.Put(p.Finishing(), `{"v":1,"code":3,"passes":["memory"],"bound_s":300}`)
-	res, err = runner.Collect(t.Context(), b, sandbox.RunHandle{Finishing: true}, queue.NewAnswerBudget(nil))
+	res, err = runner.Collect(t.Context(), b, sandbox.RunHandle{InPasses: true, Finishing: true}, queue.NewAnswerBudget(nil))
 	if err != nil || res.Success || !strings.Contains(res.Error, "status 3") {
 		t.Errorf("a status of 3 collected success %v, saying %q, %v; want the marker's status said", res.Success,
 			res.Error, err)

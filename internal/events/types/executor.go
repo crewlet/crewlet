@@ -306,7 +306,9 @@ type ExecutorCollected struct {
 	WorkItem        *WorkItem `json:"work_item,omitempty"`
 	ConversationKey string    `json:"conversation_key"`
 	// Notes is how a launch that did not fail ended without finishing: the
-	// question it stopped to ask, who stopped it, or what cut it off.
+	// question it stopped to ask, who stopped it, or what cut it off; or, for a
+	// launch whose harness ran passes after its turn, that its report is left
+	// out.
 	Notes string `json:"notes"`
 	// Failed, Error and ErrorKind are a launch that did not succeed, with its
 	// reason, redacted; the kind is [ExecutorErrorContextExhausted] where the

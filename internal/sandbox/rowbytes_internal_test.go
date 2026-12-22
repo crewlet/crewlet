@@ -1115,14 +1115,17 @@ func worstRow(t *testing.T) PendingRun {
 		// THE JOB'S PASSES AFTER ITS TURN at their bound: every pass listed by
 		// the longest name, the engine's sentence at its bound in the bytes
 		// that escape the most, a collection's claim at the widest incarnation
-		// and lease, and the answer's spend at the widest counts.
+		// and lease, the answer's spend at the widest counts, and its verdict's
+		// failure at its bound.
 		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
 			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
 			ForMail: true, Over: PassStopped, Why: markup(PassWhyMax), Collected: true,
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
-				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt}},
+				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt},
+			Verdict: &AnswerVerdict{Success: true, Error: markup(AnswerErrorMax), ErrorKind: plain(32),
+				Report: plain(64)}},
 		// The widest labels each period spells, and the most tokens either counter holds.
 		Charge: ChargedMark{Seat: math.MaxInt64, Company: math.MaxInt64, In: []BudgetWindow{
 			{Period: period.Day, Label: "2026-09-23"}, {Period: period.Week, Label: "2026-W39"},

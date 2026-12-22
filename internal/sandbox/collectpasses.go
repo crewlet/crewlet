@@ -192,6 +192,16 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
 		}
 	}
+	if !read {
+		result = answerOnly(p)
+	}
+	// THE LAUNCH'S ONE RECORD NAMES ITS PUSHES, box or no box: the push record is
+	// Gitlet's. Nothing is opened: the answer's read decided that. Then held to
+	// the record's bounds, as every collected result is.
+	if result, err = c.readPushesOf(ctx, run, result, false); err != nil {
+		return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
+	}
+	result = fitText(result)
 	if read {
 		switch {
 		case collection.Over != "":
@@ -206,7 +216,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 		collection.Published = c.publishCollected(ctx, charged, result).Published
 	} else {
 		collection.Charge = run.Charge
-		collection.Published = c.publishUnread(ctx, run, answerOnly(p)).Published
+		collection.Published = c.publishUnread(ctx, run, result).Published
 	}
 	writeCtx, writeDone := c.endingCall(ctx)
 	written, won, err := c.pending.CollectPasses(writeCtx, run.TurnID, collection)

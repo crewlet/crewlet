@@ -42,6 +42,15 @@ the turn's cap, lost with their box), and a stop or another ending writes its
 own; the first end stands. Their end is announced as `executor_passes_over`,
 and whoever acts reads the row.
 
+**The answer's verdict is the launch's.** Whether the run succeeded, its error
+and which report it gave are settled as its answer is read, and kept on the row
+(`RunPasses.Verdict`); the collection at their end adds only spend, passes,
+session and memory. Asking a job in its passes to end is how the engine ends the
+passes, never an end of the run: a job in them is judged by the status its
+marker states and its turn's own requests, so what it asked a person stands. The
+row holds the report's digest, not its text: a report the box no longer holds as
+it was is left out of the record, which says so.
+
 **A turn that ends while its passes run waits for them in `finishing`.** Only
 an ending that announces nothing (the turn came back) moves there: its record
 holds no slot of the seat and keeps its keys, so its conversation's mail waits

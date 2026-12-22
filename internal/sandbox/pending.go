@@ -2435,11 +2435,12 @@ type PendingStore interface {
 
 	// RecordAnswerRead records, on the CLAIMED run of job launch, what the read of
 	// its turn's answer while the job's passes run charged ([PendingRun.Charge])
-	// and found spent ([RunPasses.Answer]): the claim's own write, landed before
-	// its turn resumes, which no release follows. FENCED BY THE CLAIM: a row a
+	// and found spent ([RunPasses.Answer]), and how the run ended
+	// ([RunPasses.Verdict]): the claim's own write, landed before its turn
+	// resumes, which no release follows. FENCED BY THE CLAIM: a row a
 	// newer lease owns refuses it with [ErrSeatNotHeld], so a stale claimant
 	// never writes over its successor's record. The charge RAISED, NEVER LOWERED
-	// ([ChargedMark]); the spend the first read's. FALSE IS NOT AN ERROR: another
+	// ([ChargedMark]); the spend and the verdict the first read's. FALSE IS NOT AN ERROR: another
 	// job, a claim no longer held, or nothing new.
 	RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence, read AnswerRead) (bool, error)
 
@@ -4446,5 +4447,6 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft}
+		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft,
+		InPasses: r.JobPasses() != nil}
 }

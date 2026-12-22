@@ -31,7 +31,7 @@ func inItsPasses(t *testing.T, rig *coordRig) PendingRun {
 func answeredAndFinishing(t *testing.T, rig *coordRig, answer Result) PendingRun {
 	t.Helper()
 	run := inItsPasses(t, rig)
-	rig.runner.Finish(answer)
+	rig.runner.Answers(answer)
 	if err := rig.complete("t1"); err != nil {
 		t.Fatalf("the answer's completion: %v", err)
 	}
@@ -45,11 +45,18 @@ func answeredAndFinishing(t *testing.T, rig *coordRig, answer Result) PendingRun
 // box reads then, and hands the holder their end's announcement.
 func passesOver(t *testing.T, rig *coordRig, run PendingRun, over PassOutcome, why string, box Result) {
 	t.Helper()
+	rig.runner.Finish(box)
+	announceOver(t, rig, run, over, why)
+}
+
+// announceOver is [passesOver] of a job left as it is: finished, or still
+// running for the collection to end.
+func announceOver(t *testing.T, rig *coordRig, run PendingRun, over PassOutcome, why string) {
+	t.Helper()
 	ctx := t.Context()
 	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, over, why); err != nil || !won {
 		t.Fatalf("EndPasses = %v, %v", won, err)
 	}
-	rig.runner.Finish(box)
 	if err := rig.coordinator.OnPassesOver(ctx, types.ExecutorPassesOver{Agent: run.AgentID,
 		AgentHandle: run.AgentHandle, TurnID: "t1", LaunchID: run.LaunchID, Over: string(over)}, nil); err != nil {
 		t.Fatalf("OnPassesOver: %v", err)
@@ -121,6 +128,79 @@ func TestTheCollectionAtOverChargesOnlyPastTheAnswer(t *testing.T) {
 	}
 }
 
+// WHAT A RUN PARKS ON STANDS THOUGH ITS PASSES ARE ENDED TO READ IT (ADR-2865).
+// A claim of an answer that asks something takes the passes whole and asks the
+// job to end, which its box then records. That request ended the passes, not the
+// turn, which had answered before them: the run parks on what it asked, with
+// nothing withdrawn, and its record is no failure.
+//
+// Mutation: read a request that ended a job in its passes as the run being cut
+// off, and the question is withdrawn and its turn resumed.
+func TestARunInItsPassesParksOnWhatItAsked(t *testing.T) {
+	t.Parallel()
+	for name, asks := range map[string]func(*testing.T, PendingRun) Ask{
+		"a question":  func(*testing.T, PendingRun) Ask { return whichBranch() },
+		"a held call": asksForACall,
+		"another run": func(*testing.T, PendingRun) Ask {
+			return Ask{Question: RunWaitQuestion("it pushes first"), Wait: &RunWait{
+				Turn: "0190f3a8-0000-7000-8000-0000000000f2", Seat: "ops", Reason: "it pushes first"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			launched := rig.launch("t1")
+			rig.coordinator.countRun("swe", StatusRunning)
+			rig.ask("t1", asks(t, launched))
+			if _, won, err := rig.pending.MarkFinishing(t.Context(), "t1", launched.LaunchID,
+				[]HarnessPass{PassMemory}, time.Hour); err != nil || !won {
+				t.Fatalf("MarkFinishing = %v, %v", won, err)
+			}
+			question := rig.get("t1").Question
+			rig.runner.EndsAs(Result{Success: true, Text: "asked", InputTokens: 40, OutputTokens: 2,
+				ScriptFinished: true})
+			if err := rig.complete("t1"); err != nil {
+				t.Fatalf("the answer's completion: %v", err)
+			}
+			if rig.runner.Asks() == 0 {
+				t.Fatal("the premise: the job was never asked to end its passes")
+			}
+			if got := rig.get("t1"); got.Status != StatusAwaiting || got.Question != question ||
+				len(rig.resumer.calls()) != 0 {
+				t.Fatalf("the run reads %s asking %q, its turn resumed %d times; want it parked on %q", got.Status,
+					got.Question, len(rig.resumer.calls()), question)
+			}
+			if recs := rig.collected(); len(recs) != 1 || recs[0].Failed || recs[0].TotalTokens != 42 {
+				t.Fatalf("published %+v, want one record of the job's 42 tokens, not failed", recs)
+			}
+		})
+	}
+}
+
+// PASSES CUT AFTER A GOOD ANSWER LEAVE A SUCCESSFUL LAUNCH (ADR-2865). The turn
+// was answered and ended; its passes are then cut at their bound, so the
+// collection asks the job to end and the box records the request. The launch's
+// record says what the answer was, with the whole job's spend.
+//
+// Mutation: judge the launch by the job's end at the passes' collection, and a
+// run that answered well is recorded failed.
+func TestPassesCutAfterAGoodAnswerLeaveASuccessfulLaunch(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	rig.runner.EndsAs(Result{Success: true, Text: "fixed it", InputTokens: 150, OutputTokens: 20,
+		ScriptFinished: true})
+	announceOver(t, rig, run, PassCut, passesPastBound)
+	if rig.runner.Asks() == 0 {
+		t.Fatal("the premise: the job was never asked to end its passes")
+	}
+	recs := rig.collected()
+	if len(recs) != 1 || recs[0].Failed || recs[0].Error != "" || recs[0].Response != "fixed it" ||
+		recs[0].TotalTokens != 170 {
+		t.Fatalf("published %+v, want one successful record with the answer and the job's 170 tokens", recs)
+	}
+}
+
 // PASSES LOST WITH THEIR HOST PUBLISH THE ANSWER'S SPEND (ADR-2865). A verdict
 // of lost is taken as the row holds it, with no read of a box that is gone; the
 // launch's record says what the answer's read found, a lower bound, and
@@ -165,7 +245,8 @@ func TestAnAnnouncingEndingCutsThePassesInItsOwnRead(t *testing.T) {
 	rig := newCoordRig(t)
 	run := inItsPasses(t, rig)
 	// STILL WORKING: the job reports what it spent only once asked to end.
-	rig.runner.EndsAs(Result{Success: true, Text: "half done", InputTokens: 70, OutputTokens: 5})
+	rig.runner.EndsAs(Result{Success: true, Text: "half done", InputTokens: 70, OutputTokens: 5,
+		ScriptFinished: true})
 	cut := &passesSpy{PendingStore: rig.pending}
 	rig.coordinator.pending = cut
 

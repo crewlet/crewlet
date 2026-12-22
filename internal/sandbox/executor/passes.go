@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -173,17 +174,24 @@ func readMarker(ctx context.Context, box sandbox.Sandbox, path string) ([]byte, 
 	return raw, nil
 }
 
-// exitStatus is the job's exit status as the collection reads it: its wrapper's
-// record, or, for its answer collected in FINISHING ([sandbox.RunHandle.Finishing]),
-// the status its marker states the harness will end with. Text and a refusal,
-// as a piece's ([piece.text]).
+// exitStatus is the status the run is judged by, and the one its wrapper recorded
+// for its harness, "" while it runs: one status, but for a job that entered its
+// passes ([sandbox.RunHandle.InPasses]), which is judged by the one its marker
+// states, whatever its harness's passes, or an end asked of them, exited with.
+// Trimmed, with a refusal of the piece judged by, as a piece's ([piece.text]).
 func (r *Runner) exitStatus(ctx context.Context, box sandbox.Sandbox, pieces *collectionPieces,
-	handle sandbox.RunHandle) (string, string, error) {
+	handle sandbox.RunHandle) (code, wrapped, refusal string, err error) {
 	if !handle.Finishing {
-		return pieces.exitCode.text()
+		if wrapped, refusal, err = pieces.exitCode.text(); err != nil {
+			return "", "", "", err
+		}
+		wrapped = strings.TrimSpace(wrapped)
 	}
-	text, refusal := r.markedExit(ctx, box)
-	return text, refusal, nil
+	if !handle.InPasses {
+		return wrapped, wrapped, refusal, nil
+	}
+	code, refusal = r.markedExit(ctx, box)
+	return code, wrapped, refusal, nil
 }
 
 // markedExit is the exit status the job's finishing marker states, or why it

@@ -2110,7 +2110,8 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 		// whole job ([Coordinator.collectPasses]). A FALSE NEEDS NOTHING: the write
 		// is fenced by the claim's lease (a newer one is the error), and a row of
 		// another job, or one already charged as high, has nothing to take.
-		read := AnswerRead{Charge: run.Charge, Spend: spendOf(result)}
+		// How it ended is settled here too ([AnswerVerdict]).
+		read := AnswerRead{Charge: run.Charge, Spend: spendOf(result), Verdict: verdictOf(run, result)}
 		if _, err := c.pending.RecordAnswerRead(ctx, run.TurnID, run.LaunchID, fenceOf(run), read); err != nil {
 			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 		}
@@ -2490,7 +2491,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// covers a request whose answer was lost and a repeat after a record that did
 	// not land; otherwise the run would be parked on a question asked on its way
 	// out ([Coordinator.collectClaimed]).
-	if read == BoxReadCollect && result.JobEnd != "" {
+	// NEVER OF A JOB IN ITS PASSES ([PendingRun.JobPasses]): this very read asks
+	// it to end, and it had answered before, so the request cut nothing of the
+	// run's off. An end recorded before its passes stands (recorded, above).
+	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil {
 		ended, result.AskedPastHarness = true, !capped
 	}
 	if run.Launch.finishedItself(result, working) {
@@ -2778,6 +2782,14 @@ func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 // run is carried on by another job (ADR-0068), a failed one the seat decides
 // (code_open_change). A failed read says each ask was not opened, and why.
 func (c *Coordinator) readPushes(ctx context.Context, run PendingRun, result Result) (Result, error) {
+	return c.readPushesOf(ctx, run, result, result.Success && !run.asked())
+}
+
+// readPushesOf is [Coordinator.readPushes] of a run told whether it finished:
+// true opens the changes it asked to open, which the collection of a job's
+// passes never does, since the read of its turn's answer decided them.
+func (c *Coordinator) readPushesOf(ctx context.Context, run PendingRun, result Result,
+	finished bool) (Result, error) {
 	result.Pushed, result.PushedElided, result.PushedUnread, result.Opened = nil, 0, "", nil
 	if len(Pushable(run.Repos)) == 0 {
 		return result, nil
@@ -2797,7 +2809,6 @@ func (c *Coordinator) readPushes(ctx context.Context, run PendingRun, result Res
 		return result, nil
 	}
 	result.Pushed, result.PushedElided = record.Refs, record.More
-	finished := result.Success && !run.asked()
 	if len(record.Refs) == 0 && (!finished || len(asked(run, "")) == 0) {
 		// NOTHING TO NAME AND NOTHING TO OPEN: no read.
 		return withUnopened(run, result, finished), nil
@@ -3136,7 +3147,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 		for _, end := range p.Passes {
 			rec.Passes = append(rec.Passes, types.ExecutorPass{Pass: string(end.Pass), Outcome: string(end.Outcome)})
 		}
-		rec.PassesUnread = p.Unread
+		// AT THE BOUND OF A LINE ABOUT THEM: it can quote their box's file.
+		rec.PassesUnread = boundReason(p.Unread, PassWhyMax)
 	}
 	// The window its harness said it held the run to, none where it said none.
 	rec.ContextWindowTokens = int(result.ReportedWindow)
@@ -3164,35 +3176,45 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 		// STOPPED, NOT FAILED: parked, to be resumed by its answer. The question
 		// is the note, redacted where the ask was recorded.
 		rec.Notes = "stopped to ask: " + run.Question
+	case run.answerVerdict() != nil:
+		// ANSWERED BEFORE ITS HARNESS'S PASSES ([AnswerVerdict]): their end, or
+		// what they left in the box, says nothing of how the run ended.
+		run.answerVerdict().record(&rec)
 	case !result.Success:
 		rec.Failed = true
-		rec.Error = redact.Secrets(result.Error)
-		if rec.Error == "" {
-			rec.Error = "the executor's launch did not succeed and gave no reason"
-		}
-		rec.ErrorKind = types.ExecutorErrorLaunchFailed
-		switch {
-		case result.TurnCapExceeded:
-			// FIRST: whatever else ended the run, nothing held it to its cap.
-			rec.ErrorKind = types.ExecutorErrorTurnCapExceeded
-		case ranOutOfContext(run, result):
-			rec.ErrorKind = types.ExecutorErrorContextExhausted
-		case requestRefused(run, result):
-			rec.ErrorKind = types.ExecutorErrorRequestRefused
-		case resumeRefused(run, result):
-			rec.ErrorKind = types.ExecutorErrorResumeRefused
-		case result.OutOfMemory && Placement(run.Placement).OwnsMemory():
-			// A direct box's kills are the engine host's domain's, recorded
-			// below and never the run's ending.
-			rec.ErrorKind = types.ExecutorErrorOutOfMemory
-		case result.RoundCapped:
-			rec.ErrorKind = types.ExecutorErrorMaxTurns
-		}
+		rec.Error, rec.ErrorKind = launchFailure(run, result)
 	}
 	// THE KERNEL'S KILLS FOR MEMORY, on any ending, so a run that survived a
 	// killed command is evidence of its box's size too.
 	rec.MemoryKills, rec.MemoryBytes = result.MemoryKills, result.MemoryBytes
 	return rec
+}
+
+// launchFailure is why a launch that did not succeed failed, redacted, and the
+// kind of that failure, as its record states both ([types.ExecutorCollected]).
+func launchFailure(run PendingRun, result Result) (why, kind string) {
+	why, kind = redact.Secrets(result.Error), types.ExecutorErrorLaunchFailed
+	if why == "" {
+		why = "the executor's launch did not succeed and gave no reason"
+	}
+	switch {
+	case result.TurnCapExceeded:
+		// FIRST: whatever else ended the run, nothing held it to its cap.
+		kind = types.ExecutorErrorTurnCapExceeded
+	case ranOutOfContext(run, result):
+		kind = types.ExecutorErrorContextExhausted
+	case requestRefused(run, result):
+		kind = types.ExecutorErrorRequestRefused
+	case resumeRefused(run, result):
+		kind = types.ExecutorErrorResumeRefused
+	case result.OutOfMemory && Placement(run.Placement).OwnsMemory():
+		// A direct box's kills are the engine host's domain's, on the record
+		// beside this and never the run's ending.
+		kind = types.ExecutorErrorOutOfMemory
+	case result.RoundCapped:
+		kind = types.ExecutorErrorMaxTurns
+	}
+	return why, kind
 }
 
 // park announces the question, records it, and settles the box per the pause policy.

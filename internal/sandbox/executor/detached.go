@@ -1533,7 +1533,7 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 		working = sandbox.JobClosing
 	default:
 		// ITS AGENT DONE, its harness's own passes left ([finisher]): a marker
-		// that cannot be read leaves it working, as one with no tail is.
+		// that cannot be read leaves it working, as one with no passes is.
 		if _, finishing, err := r.PassMark(ctx, box, handle); err == nil && finishing {
 			working = sandbox.JobFinishing
 		}
@@ -1644,6 +1644,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			}
 		}
 	}
+	// A JOB IN ITS PASSES IS JUDGED BY ITS STREAM, which its harness closed before
+	// they began ([sandbox.RunHandle.InPasses]): what is read past here counts
+	// the passes' requests too, and may be written as it is read.
+	turn, turnUnheld := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}, unheld
 	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
 	// to its cap by the largest, its stream's count of the records it carries
 	// among them; a record that changed while it was read, or that the box
@@ -1905,15 +1909,17 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.Transcript = strings.TrimSpace(homeLeftNotes(paths, handle.HomeLeft) + result.Transcript)
 	}
 
-	codeText, refusal, err := r.exitStatus(ctx, box, pieces, handle)
+	code, wrapped, refusal, err := r.exitStatus(ctx, box, pieces, handle)
 	if err != nil {
 		return sandbox.Result{}, err
 	}
 	if refusal != "" {
 		refused = append(refused, refusal)
 	}
-	code := strings.TrimSpace(codeText)
 	crashed := code != "" && code != "0"
+	// WHETHER A REQUEST CUT THE RUN OFF: one that ended only its harness's passes
+	// came after its answer.
+	cutOff := result.JobEnd != "" && !handle.InPasses
 
 	// A KILL FOR MEMORY DURING THE JOB, as the kernel counted it in the job's
 	// memory domain; the run ended at its ceiling where its harness was the
@@ -1934,8 +1940,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// packed after it whatever its status: one killed while the wrapper lived
 	// on — a signal, its memory limit — may end mid-record, and so may one
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
-	result.HarnessCutOff = code != "0"
-	result.ScriptFinished = code != ""
+	result.HarnessCutOff = wrapped != "0"
+	result.ScriptFinished = wrapped != ""
 	if handle.Finishing {
 		// ITS ANSWER ALONE: the harness runs on, and its script packs the
 		// session once it ends, which the collection at OVER reads.
@@ -2001,7 +2007,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// a real failure, not a silent stall, and a stray stderr warning never
 		// displaces the harness's error. A run ended on request says its status
 		// in saying so (below).
-		if crashed && result.JobEnd == "" {
+		if crashed && !cutOff {
 			said = append(said, "the harness exited with status "+code)
 		}
 		tail, tailErr := stderrTail()
@@ -2018,7 +2024,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// seat's tools, so what it reported is no result ([bridgeUnconnected]); its
 	// failure says so first. Not for a run ended on request or never ended,
 	// whose own sentence says more of why nothing was listed.
-	unbridged := handle.BridgeUnconnected && ended && result.JobEnd == ""
+	unbridged := handle.BridgeUnconnected && ended && !cutOff
 	if unbridged {
 		result.Success = false
 	}
@@ -2032,7 +2038,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// A RUN ENDED ON REQUEST says so before anything else, for the same
 	// reason: nothing it wrote says it was stopped.
 	var sentences []string
-	if result.JobEnd != "" {
+	if cutOff {
 		result.Success = false
 		sentences = append(sentences, endedSentence(result.JobEnd, code))
 	}
@@ -2047,6 +2053,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// STOPPED ends on its round cap unless the count says it went past it; the
 	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
+	if handle.InPasses {
+		count, unheld, doubted = turn, turnUnheld, 0
+	}
 	result.RoundCapped = result.StoppedAtCap
 	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
 	// not held (unheld, above), and the transcript says the count is unknown.
@@ -2073,12 +2082,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: its count of %d "+
 			"agent step(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
-			requests, doubted))
+			count.Requests, doubted))
 	case count.Unjudged(judged):
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of what "+
 			"it was counted off, past the %s a line is read within, may hold an agent's step whose marker neither "+
-			"end of the line showed", handle.TurnCap, undecided, humanSize(int64(r.lineBound))))
+			"end of the line showed", handle.TurnCap, count.Undecided, humanSize(int64(r.lineBound))))
 	}
 	// AND A RUN WHOSE CAP'S ENFORCER NEVER RAN, which a report made a success
 	// above: a failure its decoder said is already among its sentences.

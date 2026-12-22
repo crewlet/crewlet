@@ -160,6 +160,11 @@ type RunPasses struct {
 	// its host) publishes it as the part of the job's spend that is known.
 	Answer *ReadSpend `json:"answer,omitempty"`
 
+	// Verdict is how the run ended, as the same read judged it, which its
+	// record states whatever the passes did after ([AnswerVerdict]); nil where no
+	// claim read the answer while they ran.
+	Verdict *AnswerVerdict `json:"verdict,omitempty"`
+
 	// Collected says the collection at OVER read the box; what it charged is
 	// the run's mark ([PendingRun.Charge]).
 	Collected bool `json:"collected,omitempty"`
@@ -229,8 +234,10 @@ func spendOf(result Result) ReadSpend {
 type AnswerRead struct {
 	// Charge is what the launch's charges have counted ([PendingRun.Charge]).
 	Charge ChargedMark
-	// Spend is what the answer's read found spent ([RunPasses.Answer]).
-	Spend ReadSpend
+	// Spend is what the answer's read found spent ([RunPasses.Answer]), and
+	// Verdict how it found the run ended ([RunPasses.Verdict]).
+	Spend   ReadSpend
+	Verdict AnswerVerdict
 }
 
 // JobPasses is the passes of the job the run holds now, nil for none or another

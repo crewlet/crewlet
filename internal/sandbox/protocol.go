@@ -447,10 +447,16 @@ type RunHandle struct {
 	// byte. Never persisted, and never read again once handed over.
 	Reading LiveReading
 
-	// Finishing says the job is FINISHING ([JobFinishing]) and this read
-	// collects its answer alone: the exit status its marker states, its
-	// harness still running its passes, its script yet to pack the session.
-	// Never persisted.
+	// InPasses says the job entered its harness's passes after its turn
+	// ([PendingRun.JobPasses]), so its answer was whole before them: the run is
+	// judged as it stood then, by the exit status its marker states and the
+	// requests its stream shows, and nothing the passes met since (an end asked
+	// of them, their own requests) fails it.
+	InPasses bool
+
+	// Finishing says the job is still FINISHING ([JobFinishing]) and this read
+	// collects its answer alone: its harness runs on, and its script is yet to
+	// pack the session. Set beside InPasses, never persisted.
 	Finishing bool
 }
 
@@ -1200,8 +1206,8 @@ const (
 	// where the harness's has none ([JobEndWait]).
 	JobClosing JobState = "closing"
 	// JobFinishing is a job whose agent is done and whose harness runs only its
-	// own passes after the turn ([PassRunner], tail.go): its answer is
-	// collected now, and the job runs on to its tail's bound.
+	// own passes after the turn ([PassRunner], passes.go): its answer is
+	// collected now, and the job runs on to its passes' bound.
 	JobFinishing JobState = "finishing"
 	// JobEnded is a job that is over and was seen to end: it wrote its done
 	// marker, or its process went while an engine that had watched it run was

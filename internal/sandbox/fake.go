@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1321,11 +1322,28 @@ func (r *FakeRunner) AskEnd(ctx context.Context, box Sandbox, handle RunHandle) 
 	return EndAsked, nil
 }
 
-// EndsAs makes a job asked to end report result once it has.
+// EndsAs makes a job asked to end report result once it has, with the request
+// itself where its script finished ([Result.askedToEnd]).
 func (r *FakeRunner) EndsAs(result Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.endsAs = &result
+}
+
+// askedToEnd is r as a job a request ended reports it: ended on request, as a
+// real script that went on to its end records ([Result.ScriptFinished]), and so
+// no success, but for a job in its passes, answered before the request
+// ([RunHandle.InPasses]). A script killed before its end left no record of the
+// request, so nothing is said of it.
+func (r Result) askedToEnd(inPasses bool) Result {
+	if !r.ScriptFinished {
+		return r
+	}
+	r.JobEnd = cmp.Or(r.JobEnd, JobEndAsked)
+	if r.Success && !inPasses {
+		r.Success, r.Error = false, "the run was ended on request before it finished"
+	}
+	return r
 }
 
 // EndJobIn ends the job in box as a request would: over at its next poll,
@@ -1577,7 +1595,7 @@ func (r *FakeRunner) Collect(ctx context.Context, box Sandbox, handle RunHandle,
 		return partial, nil
 	}
 	if ended && endsAs != nil {
-		return *endsAs, nil
+		return endsAs.askedToEnd(handle.InPasses), nil
 	}
 	if result, played := r.play(ctx, handle); played {
 		return result, nil
@@ -1845,6 +1863,14 @@ func (r *FakeRunner) Finish(result Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.done = true
+	r.result = result
+}
+
+// Answers makes the next Collect return result while the job runs on, as a
+// harness in its passes after the turn ([JobFinishing]) has its answer read.
+func (r *FakeRunner) Answers(result Result) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.result = result
 }
 
