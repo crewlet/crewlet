@@ -279,7 +279,7 @@ func (controlBase) Stream() statelog.StreamSpec {
 // RecordVersion is 2: a build reads exactly the highest version its field
 // table introduces, and [controlFields] reaches 2.
 func (controlBase) RecordVersion() int                  { return 2 }
-func (controlBase) RecordFields() statelog.RecordFields { return controlFields }
+func (controlBase) RecordFields() statelog.RecordFields { return controlFields.Clone() }
 
 func (controlBase) Envelope(payload []byte) (statelog.Envelope, error) {
 	var env statelog.Envelope
@@ -505,6 +505,12 @@ func TestTheSuiteCatchesADomainThatMisdeclaresItself(t *testing.T) {
 		"a domain with no operation ledger that gates seat admission": {
 			domain: ledgerlessGate{controlDomain{}},
 			names:  "keeps no operation ledger and gates seat admission",
+		},
+		"a versioned-field table its callers can write to": {
+			domain: tabledItself{controlDomain{}}, names: "hands out its own versioned-field table",
+		},
+		"a versioned-field table whose paths its callers can write to": {
+			domain: tabledPaths{controlDomain{}}, names: "hands out its own versioned-field table",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -764,7 +770,7 @@ var gateFields = statelog.RecordFields{
 type gateChangedDomain struct{ controlDomain }
 
 func (gateChangedDomain) RecordVersion() int                  { return 3 }
-func (gateChangedDomain) RecordFields() statelog.RecordFields { return gateFields }
+func (gateChangedDomain) RecordFields() statelog.RecordFields { return gateFields.Clone() }
 
 // changedGate is an eviction as the write path publishes it, stamped at v
 // whatever it carries — the arms above choose both.
@@ -938,12 +944,22 @@ type tabled struct {
 	fields statelog.RecordFields
 }
 
-func (d tabled) RecordFields() statelog.RecordFields { return d.fields }
+func (d tabled) RecordFields() statelog.RecordFields { return d.fields.Clone() }
 
 // readsAhead claims a record version its field table never reaches.
 type readsAhead struct{ controlDomain }
 
 func (readsAhead) RecordVersion() int { return 3 }
+
+// tabledItself hands out the very table its encoder stamps by.
+type tabledItself struct{ controlDomain }
+
+func (tabledItself) RecordFields() statelog.RecordFields { return controlFields }
+
+// tabledPaths copies its field table and not the paths in it.
+type tabledPaths struct{ controlDomain }
+
+func (tabledPaths) RecordFields() statelog.RecordFields { return slices.Clone(controlFields) }
 
 type brokenStream struct{ controlDomain }
 
