@@ -199,7 +199,7 @@ func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 	days := usage.Domain{}.Name()
 
 	// WITH NO DONOR it is never left waiting: it comes up on its own rows, and a
-	// reanchor has it serve. On a copy of the broker, which the case below needs as is.
+	// reanchor the operator accepts, told what these rows lack, has it serve. On a copy of the broker, which the case below needs as is.
 	alone := d.b
 	restoreBroker(t, d.b.Stream.StoreDir, &alone)
 	alone.Store.Path = filepath.Join(filepath.Dir(filepath.Dir(d.b.Store.Path)), "alone", "crewlet.db")
@@ -219,9 +219,8 @@ func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 		t.Fatalf("with the trim's row unread B needs a snapshot for %v, want an error", need.behind)
 	}
 	fleet.failing.Store(false)
-	if did := reanchorWhatItIsAheadOn(t, e); !slices.Contains(did, days) {
-		t.Fatalf("B re-anchored %v with no donor, want its usage days among them", did)
-	}
+	reanchorForced(t, e, s.Domain(days))
+	reanchorWhatItIsAheadOn(t, e)
 	need, err := s.replayable(t.Context(), s.openLogs())
 	if err != nil || len(need.behind) != 0 || usageDays(t, e, d.b.Node.ID) != daysOfB {
 		t.Fatalf("re-anchored, B needs a snapshot for %v (%v) and holds %d of its own %d days",
