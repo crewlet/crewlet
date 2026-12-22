@@ -245,8 +245,8 @@ func inHome(home, file string) bool {
 		return false
 	}
 	for at := file; ; at = filepath.Dir(at) {
-		if resolved, err := filepath.EvalSymlinks(at); err == nil {
-			below, rerr := filepath.Rel(home, resolved)
+		if real, unread := filepath.EvalSymlinks(at); unread == nil {
+			below, rerr := filepath.Rel(home, real)
 			return rerr == nil && filepath.IsLocal(below)
 		}
 		if _, err = os.Lstat(at); !errors.Is(err, os.ErrNotExist) {

@@ -155,11 +155,11 @@ func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, wa
 		return nil, false, fmt.Errorf("the lock of %s was not taken: %w", file, err)
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.ControlTimeout)
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.ControlTimeout)
 		defer cancel()
-		if _, err := box.Exec(ctx, at+`[ "$(cat "$1.lock" 2> /dev/null)" != `+shellword.Quote(token)+` ] || rm -f "$1.lock"`,
-			sandbox.ExecOptions{}); err != nil {
-			log.WarnContext(ctx, "executor_copilot_lock_not_released", "sandbox_id", box.ID(), "file", file, "error", err.Error())
+		if _, left := box.Exec(release, at+`[ "$(cat "$1.lock" 2> /dev/null)" != `+shellword.Quote(token)+` ] || rm -f "$1.lock"`,
+			sandbox.ExecOptions{}); left != nil {
+			log.WarnContext(ctx, "executor_copilot_lock_not_released", "sandbox_id", box.ID(), "file", file, "error", left.Error())
 		}
 	}()
 	if now, err = box.ReadFile(ctx, file); err != nil || !bytes.Equal(now, was) {
