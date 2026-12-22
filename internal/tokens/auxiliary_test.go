@@ -2,7 +2,6 @@ package tokens_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/tokens"
 )
