@@ -495,14 +495,10 @@ func (a *Applier) applyTake(ctx context.Context, tx *sql.Tx, at applyContext,
 	if !found {
 		return 0, VerdictGone, nil
 	}
-	replaces := ""
-	if t.As == TakenHandedBack {
-		replaces = string(TakenJoined)
-	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE chat_receipts SET taken = ?, taken_at = ?
 		 WHERE message_id = ? AND handle = ? AND answer_id = '' AND (taken = '' OR taken = ?)`,
-		string(t.As), store.EncodeTime(at.brokerAt), t.MessageID, t.Handle, replaces)
+		string(t.As), store.EncodeTime(at.brokerAt), t.MessageID, t.Handle, string(t.As.replaces()))
 	if err != nil {
 		return 0, "", fmt.Errorf("chatlet: mark %s's receipt for message %s taken at %s: %w",
 			t.Handle, t.MessageID, at.position, err)

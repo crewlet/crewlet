@@ -871,10 +871,28 @@ const (
 	// replaces a take of [TakenJoined], and nothing replaces it
 	// ([HandedBackVersion]).
 	TakenHandedBack Taken = "handed_back"
+	// TakenStopped is a message the running work read and its sender stopped
+	// before it was answered: it ended with the stop, and no turn answers it.
+	// It replaces a take of [TakenJoined], and nothing replaces it
+	// ([StoppedVersion]).
+	TakenStopped Taken = "stopped"
 )
 
-// Valid reports whether t is one of the three.
-func (t Taken) Valid() bool { return t == TakenJoined || t == TakenAbsorbed || t == TakenHandedBack }
+// takens is every take a receipt may record.
+var takens = []Taken{TakenJoined, TakenAbsorbed, TakenHandedBack, TakenStopped}
+
+// Valid reports whether t is one this build records.
+func (t Taken) Valid() bool { return slices.Contains(takens, t) }
+
+// replaces is the take t is recorded over, "" for one recorded only where the
+// receipt holds none: a joined message handed back or stopped is no longer the
+// running work's to answer.
+func (t Taken) replaces() Taken {
+	if t == TakenHandedBack || t == TakenStopped {
+		return TakenJoined
+	}
+	return ""
+}
 
 // Validate refuses a take this build will not write.
 func (r ReceiptTake) Validate() error {
@@ -884,8 +902,7 @@ func (r ReceiptTake) Validate() error {
 	case r.Handle == "":
 		return invalid("handle", "a take names no seat, and whose receipt it marks is what the row holds")
 	case !r.As.Valid():
-		return invalid("as", "a take is %q, not %s", r.As, words.Or([]Taken{TakenJoined, TakenAbsorbed,
-			TakenHandedBack}))
+		return invalid("as", "a take is %q, not %s", r.As, words.Or(takens))
 	}
 	return nil
 }
