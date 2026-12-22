@@ -60,12 +60,17 @@ const (
 	// keeps failing to find out whether a snapshot is coming
 	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
 	StopNotAsked StopCause = "not_asked"
+
+	// StopUndecided is a log a peer re-anchored past the rows, while the rows hold
+	// what another log lost and nobody has given that up: the snapshot this node
+	// would adopt replaces both ([Runner.SnapshotKeptOut]).
+	StopUndecided StopCause = "undecided"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
-	StopNotInstalled, StopNotAsked}
+	StopNotInstalled, StopNotAsked, StopUndecided}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -76,7 +81,7 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 func (c StopCause) anotherHistory() bool {
 	switch c {
 	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
-		StopNotAsked:
+		StopNotAsked, StopUndecided:
 		return true
 	}
 	return false
@@ -155,6 +160,13 @@ var stopWords = map[StopCause][2]string{
 		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
 		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
 		"the snapshot by itself"},
+	StopUndecided: {"a peer re-anchored the log past this node's rows, and this node does not adopt that " +
+		"peer's snapshot by itself: it would replace the whole database, with the {kept}, which that log lost",
+		"Decide whose rows go on. To keep the peer's, re-anchor there every other log this node names, or, " +
+			"where the peer has nothing to re-anchor, stop this node, move its database aside and start it: " +
+			"it adopts the peer's. To keep this node's, evict the peer " +
+			"(`crewlet retention evict <node> -confirm <node>`) and re-anchor every such log here: " +
+			"`crewlet retention reanchor -stream %s`"},
 }
 
 // stopError is a stop that says its cause. Its text is the error's own.
@@ -191,6 +203,9 @@ type Halt struct {
 	Cause StopCause
 	At    Position
 
+	// Kept is what [StopUndecided] waits over.
+	Kept string
+
 	// EachOwn is a log every data node keeps its own copy of, so each
 	// re-anchors it ([Domain.ClaimsIdentity] false).
 	EachOwn bool
@@ -207,7 +222,8 @@ func (h Halt) said() string {
 	if h.EachOwn {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
-	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At, words[0],
+	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
+		strings.ReplaceAll(words[0], "{kept}", h.Kept),
 		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
@@ -239,7 +255,11 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 		if cause == StopNoDonor && r.foreign != nil {
 			cause = StopNoDonorRebuilt
 		}
-		return halt(cause), cause != ""
+		waiting := halt(cause)
+		if cause == StopUndecided {
+			waiting.Kept = r.passed.kept
+		}
+		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true
 	}

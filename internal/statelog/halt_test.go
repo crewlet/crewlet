@@ -126,6 +126,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotUnasked()
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "`statelog_rejoin_deferred`"},
+		{statelog.StopUndecided, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
+				{Stream: "CREWLET_THIRD", To: 2}})
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -149,8 +156,9 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
 			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
-			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != (tc.cause == statelog.StopNoDonor) {
-				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good alone",
+			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
+				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided) {
+				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
 					tc.cause, fired[0].Detail)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
@@ -162,7 +170,8 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked:
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked,
+				statelog.StopUndecided:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
