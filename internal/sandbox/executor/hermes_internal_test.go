@@ -519,9 +519,14 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 // maps, lists of scalars and lists on one line, with comments: the editor gives
 // the place of each map, list and key as ruamel.yaml does.
 const hermesYAMLStandIn = `import json, re
+class YAMLError(ValueError):
+    """Quotes the line at fault and gives its place, as ruamel.yaml's errors do."""
+    def __init__(self, problem, text, pos):
+        self.problem_mark = Mark(text, pos)
+        super().__init__("%s: %s" % (problem, text.split("\n")[self.problem_mark.line]))
 class Mark:
     def __init__(self, text, pos):
-        self.line, self.col = place(text, pos)
+        self.line, self.col = self.line, self.column = place(text, pos)
         self.keys = {}
     def key(self, name):
         return self.keys[name]
@@ -540,6 +545,9 @@ def scalar(word):
         return json.loads(word) if word else None
     except ValueError:
         return word
+def once(out, key, held, text, pos):
+    if held is not out:
+        raise YAMLError("found duplicate key %r with value %r (original value: %r)" % (key, out[key], held), text, pos)
 def skip(text, pos):
     while text[pos].isspace():
         pos += 1
@@ -551,7 +559,7 @@ def flow(text, pos):
     if text[pos] not in "{[":
         word = re.compile(r"[^][{}:,\s]+").match(text, pos)
         if word is None:
-            raise ValueError("no value at %d" % pos)
+            raise YAMLError("no value", text, pos)
         return scalar(word[0]), word.end()
     out, close = (made(Map, text, pos), "}") if text[pos] == "{" else (made(Seq, text, pos), "]")
     pos = skip(text, pos + 1)
@@ -563,9 +571,11 @@ def flow(text, pos):
         else:
             pos = skip(text, pos)
             if text[pos] != ":":
-                raise ValueError("no key at %d" % start)
+                raise YAMLError("no key", text, start)
             out.lc.keys[value] = place(text, start)
+            held = out.get(value, out)
             out[value], pos = flow(text, pos + 1)
+            once(out, value, held, text, start)
         pos = skip(text, pos)
         if text[pos] == ",":
             pos = skip(text, pos + 1)
@@ -584,12 +594,19 @@ def block(text, rows):
             continue
         key = re.match(r"([\w.-]+):(?: +|$)", body)
         if key is None:
-            raise ValueError("no key at %d" % start)
+            raise YAMLError("no key", text, start)
         out.lc.keys[key[1]] = place(text, start)
         nested = key.end() == len(body) and rows and (rows[0][1] > col or rows[0][1] == col and rows[0][2][:2] == "- ")
+        held = out.get(key[1], out)
         out[key[1]] = block(text, rows) if nested else inline(text, start + key.end())
+        once(out, key[1], held, text, start)
     return out
 def load(text):
+    try:
+        return whole(text)
+    except IndexError:
+        raise YAMLError("the text ends inside a value", text, len(text) - 1) from None
+def whole(text):
     rows, pos = [], 0
     for line in text.split("\n"):
         body = re.split(r"(?:^|\s)#", line)[0].strip()
@@ -605,7 +622,7 @@ def load(text):
     else:
         out = block(text, rows)
     if rows:
-        raise ValueError("what stands at %d belongs to no key" % rows[0][0])
+        raise YAMLError("what belongs to no key", text, rows[0][0])
     return out
 def safe_load(text):
     return json.loads(json.dumps(load(text)))
@@ -694,7 +711,10 @@ def get_config_path():
     from pathlib import Path
     return Path(os.environ.get("HERMES_HOME", "/nonexistent"), "config.yaml")
 def read_raw_config():
-    return read_user_config_raw()
+    try:
+        return read_user_config_raw()
+    except hermes_yaml.YAMLError:
+        return {}
 def read_user_config_raw(config_path=None):
     path = config_path or get_config_path()
     return hermes_yaml.safe_load(path.read_text()) or {} if path.is_file() else {}

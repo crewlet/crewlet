@@ -1535,8 +1535,16 @@ def unreadable(path):
     try:
         yaml.safe_load(text)
     except yaml.YAMLError as e:
-        return "%s does not read as YAML (%s), so Hermes would run without it (fix it)" % (home_file(path), str(e).replace("\n", " "))
+        return misread(path, e) + ", so Hermes would run without it (fix it)"
     return None
+
+
+def misread(path, e):
+    """That the box's file at path is no YAML, and where, by the reader's error e: NEVER THAT ERROR'S OWN WORDS, which
+    quote the line at fault and a repeated key's values (measured on 0.23.3's and 1.0.8's readers)."""
+    mark = getattr(e, "problem_mark", None)
+    return "%s does not read as YAML%s" % (
+        home_file(path), " at line %d, column %d" % (mark.line + 1, mark.column + 1) if mark else "")
 
 
 def box_layers():
@@ -1587,7 +1595,7 @@ def plugon(plugin):
     except ImportError as e:  # nor could it be told once the name is there
         return "refused %s cannot be read by this Hermes Agent's own code: %s" % (home_file(path), e)
     except Exception as e:
-        return "refused %s does not read as YAML (%s) (fix it)" % (home_file(path), str(e).replace("\n", " "))
+        return "refused " + misread(path, e) + " (fix it)"
     try:
         from hermes_yaml import safe_load
         from utils import atomic_write_text
