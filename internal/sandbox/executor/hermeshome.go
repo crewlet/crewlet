@@ -59,7 +59,8 @@ var (
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
 	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
-		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld()), "%PLUGIN%", hermesPluginName,
+		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld())+" "+q(paths.HermesLastWord()),
+		"%WORD%", q(paths.HermesLastWord()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
 }
@@ -82,18 +83,20 @@ func (Hermes) startsFrom(paths Paths) string {
 // written last, so a launch killed between has the next one make the copy anew,
 // and hhs.next says a file there is a copy meanwhile. Where the linked home has
 // none, none is made, and one Hermes or the agent made in the box stays; a file
-// behind a directory the box cannot enter is not taken for none.
+// behind a directory the box cannot enter is not taken for none. What the box kept of
+// the file's words ([Paths.HermesLastWord]) goes with a copy the linked home's
+// replaces.
 const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hhm/config.yaml
   crocin "$hho"; [ -x "${crof%/*}/" ] || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
   if [ -e "$hho" ]; then
     [ -f "$hho" ] && hhv=$(cat "$hho" && echo .) || hhno "$hho cannot be read, and the run's own Hermes home keeps a copy of it"
     if [ -L "$hhc" ] || [ ! -f "$hhc" ] || [ "$(cat "$hhs" 2> /dev/null && echo .)" != "$hhv" ]; then
-      ( umask 077; rm -rf "$hhs.next" "$hhc.next" && cat "$hho" > "$hhs.next" && rm -rf "$hhc" "$hhs" &&
+      ( umask 077; rm -rf "$hhs.next" "$hhc.next" && cat "$hho" > "$hhs.next" && rm -rf "$hhc" "$hhs" %WORD% &&
         cat "$hhs.next" > "$hhc.next" && mv -f "$hhc.next" "$hhc" && mv -f "$hhs.next" "$hhs"
       ) || hhno "$hho could not be copied to $hhc, the run's own"
     fi
   elif [ -e "$hhs" ] || [ -e "$hhs.next" ]; then
-    rm -rf "$hhc" "$hhs" "$hhs.next" || hhno "$hhc, a copy of $hho, which is gone, could not be removed"
+    rm -rf "$hhc" "$hhs" "$hhs.next" %WORD% || hhno "$hhc, a copy of $hho, which is gone, could not be removed"
   fi
 `
 

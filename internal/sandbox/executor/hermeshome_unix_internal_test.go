@@ -821,6 +821,86 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 	}
 }
 
+// A TOOLSET THE HERMES HOME SWITCHES OFF STAYS OFF ONCE A SAVE DROPPED IT, and the
+// run's record says so: Hermes leaves every key the run's overlay states out of what
+// it saves. One `hermes tools enable` turned on stays on, and so does one a list
+// written since leaves out, an empty list too; a key taken out by hand reads as a
+// save's. tools.tool_search.enabled is kept likewise, for a run that states none, and
+// a machine's managed scope stands in place of both.
+//
+// Mutations, each red: keep nothing; keep it where the run states no list; take an
+// empty list for none; hold a toolset off that platform_toolsets names since, or let
+// go of one it named before; say nothing; put the box's beside the machine's.
+func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
+	t.Parallel()
+	const own, saved = `{"agent": {"disabled_toolsets": ["moa", "tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}, "tools": {"tool_search": {"enabled": "on"}}}`,
+		`{"platform_toolsets": {"cli": ["web", "tts"]}, "mcp_servers": {"extra": {}}}`
+	const browser, both = `{"agent": {"disabled_toolsets": ["browser"]}, "tools": {"tool_search": {"enabled": "off"}}}`, "moa, tts stay off"
+	for name, tc := range map[string]struct {
+		then            []string // the home's config.yaml at each later launch
+		run, machine    string
+		want            []string
+		search, said    string
+		notSaid, linked bool
+	}{
+		"hermes mcp add":            {then: []string{saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
+		"two launches later":        {then: []string{saved, saved}, want: []string{"moa", "tts", "browser"}, search: "off", said: both},
+		"a run that states none":    {then: []string{saved}, run: `{}`, want: []string{"moa", "tts"}, search: "on", said: "tools.tool_search.enabled, which stays \"on\""},
+		"hermes tools enable moa":   {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"enabled, then a save":      {then: []string{`{"platform_toolsets": {"cli": ["moa", "tts"]}}`, `{"platform_toolsets": {"cli": ["moa", "tts"]}, "model": "m"}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"an empty list":             {then: []string{`{"agent": {"disabled_toolsets": []}}`, saved}, want: []string{"browser"}, search: "off", notSaid: true},
+		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"the key taken out by hand": {then: []string{`{"platform_toolsets": {"cli": ["web", "tts"]}}`}, want: []string{"moa", "tts", "browser"}, search: "off", said: "write that list there without it, [] where none is left"},
+		"nothing dropped":           {then: []string{own}, want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
+		"the machine's list": {then: []string{saved}, machine: `{"agent": {"disabled_toolsets": ["homeassistant"]}, "tools": {"tool_search": {"enabled": "auto"}}}`,
+			run: `{}`, want: []string{"homeassistant"}, search: "auto", notSaid: true},
+		"off in the linked home too": {then: []string{saved}, linked: true, want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, linked := tc.run, map[string]string(nil)
+			if run == "" {
+				run = browser
+			}
+			if tc.linked {
+				linked = map[string]string{"config.yaml": own}
+			}
+			out, err := ownGatewayAsked(t, linked, map[string]string{"config.yaml": own}, nil, nil, func(p Paths) string {
+				putAt(t, p.HermesOverlayStaged()+".run", run)
+				q := shellword.Quote
+				staged, config := q(p.HermesOverlayStaged()), q(p.HermesHome()+"/config.yaml")
+				script := ""
+				if tc.machine != "" {
+					script = `d=$(dirname "$(command -v hermes)")/etc-hermes; mkdir -p "$d"; printf %s ` + q(tc.machine) + ` > "$d/config.yaml"` + "\n"
+				}
+				launch := "unc=; cp " + staged + ".run " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+				script += launch
+				for _, saves := range tc.then {
+					script += "printf %s " + q(saves) + " > " + config + "\n" + launch
+				}
+				return script + `echo; printf 'RECORD %s\n' "$unc"; cat ` + q(p.HermesOverlay())
+			})
+			said, overlay, _ := strings.Cut(out[strings.LastIndex(out, "RECORD ")+1:], "\n")
+			var got struct {
+				Agent struct {
+					Disabled []string `json:"disabled_toolsets"`
+				} `json:"agent"`
+				Tools struct {
+					Search struct {
+						Enabled string `json:"enabled"`
+					} `json:"tool_search"`
+				} `json:"tools"`
+			}
+			if err != nil || json.Unmarshal([]byte(overlay), &got) != nil || !slices.Equal(got.Agent.Disabled, tc.want) || got.Tools.Search.Enabled != tc.search {
+				t.Errorf("the run's overlay reads %s (%v), want the toolsets %v off and tool search %q", out, err, tc.want, tc.search)
+			}
+			if dropped := strings.Contains(said, "no longer holds"); dropped == tc.notSaid || !strings.Contains(said, tc.said) {
+				t.Errorf("the run's record says %q, want %q in it, or nothing dropped: %v", said, tc.said, tc.notSaid)
+			}
+		})
+	}
+}
+
 // askedBox is a box that keeps the last command it was asked to run and runs none.
 type askedBox struct {
 	sandbox.Sandbox

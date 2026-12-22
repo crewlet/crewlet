@@ -46,6 +46,11 @@ func (p Paths) HermesRunStart() string { return p.WorkDir() + "/hermes-run-start
 // HermesManagedEnv is the box's managed `.env`, copied beside the overlay.
 func (p Paths) HermesManagedEnv() string { return p.HermesManaged() + "/.env" }
 
+// HermesLastWord is what the box's Hermes home last said of the settings the run's
+// overlay states too, which a save of Hermes's drops from its config.yaml (the carry
+// script's last_word): KEPT BETWEEN RUNS, outside that file, which is a person's.
+func (p Paths) HermesLastWord() string { return p.WorkDir() + "/hermes-last-word.json" }
+
 // HermesOverlayStaged is the overlay WriteConfig writes for the session the run
 // was asked to work in, and HermesOverlayFresh the same wired to a session of
 // the run's own ([sandbox.RunRequest.FreshWiring]).
