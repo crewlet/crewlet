@@ -216,7 +216,7 @@ func TestTheSectionsGoIntoTheHomeFileTheHarnessReads(t *testing.T) {
 // ONE CANDIDATE NAMES NO HELD FILE: Codex's home file is the only one it
 // reads, so its gate and put-back never write or read which candidate is
 // held, and its put-back is the file's own, then the removal of a directory
-// the gate made for it ([heldMade]).
+// the gate made for it ([heldMade]), unless the person's own is still held.
 //
 // Mutation: name the held file of one candidate, or drop the made directory's
 // removal, and the script goes red.
@@ -227,7 +227,7 @@ func TestOneHomeFileCandidateNamesNoHeldFile(t *testing.T) {
 		t.Errorf("Codex's gate or put-back names the held file:\n%s\n%s", h.gate(), h.restore())
 	}
 	live := "/home/box/.codex/AGENTS.md"
-	want := "{ " + putBackHome(live, h.held, h.box, sandbox.HomeLeftInstructions) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
+	want := "{ " + putBackHome(live, h.held, h.box, sandbox.HomeLeftInstructions) + ` && { [ -n "$crkp" ] || { ` + h.removeMade(shellword.Quote(live)) + "; }; }; }"
 	if got := h.putBack(); got != want {
 		t.Errorf("Codex's put-back is\n%s\nwant\n%s", got, want)
 	}

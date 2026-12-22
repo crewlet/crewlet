@@ -346,11 +346,12 @@ func (n *shellNumbers) assignments(v string) []assignment {
 	return found
 }
 
-// read reports whether a `read` of the script sets v.
+// read reports whether a `read` of the script sets v: the command, never a
+// message's word that opens with it ("read-only").
 func (n *shellNumbers) read(v string) bool {
 	is, ok := n.reads[v]
 	if !ok {
-		is = regexp.MustCompile(`\bread\b[^;|&\n<]*\s` + v + `\b`).MatchString(n.script)
+		is = regexp.MustCompile(`\bread(?:\s[^;|&\n<]*)?\s` + v + `\b`).MatchString(n.script)
 		n.reads[v] = is
 	}
 	return is
