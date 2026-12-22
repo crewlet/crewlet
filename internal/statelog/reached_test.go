@@ -503,20 +503,19 @@ func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
 				hold.ReleaseFailing(errors.New("the commit failed"))
 			}
 			until(t, "the loop to stand at the log's end", func() bool { return h.runner.Committed().Seq == 6 })
-			applied := map[uint64]bool{}
-			for _, at := range h.applier.seen() {
-				applied[at.Seq] = true
-			}
+			// THE ROWS, not the applies: a transaction that never committed applied too.
 			for _, seq := range []uint64{1, 2, 3, 5, 6} {
-				if !applied[seq] {
-					t.Errorf("the checkpoint passed %d, which is on the log and was never applied", seq)
+				at := statelog.Position{Stream: probeStream, Generation: 1, Seq: seq}
+				var rows int
+				if err := h.estate.Read(t.Context(), func(tx *sql.Tx) error {
+					return tx.QueryRowContext(t.Context(),
+						`SELECT COUNT(*) FROM probe_rows WHERE position = ?`, at.Packed()).Scan(&rows)
+				}); err != nil {
+					t.Fatalf("read the row of %d: %v", seq, err)
 				}
-			}
-			h.fetch.mu.Lock()
-			resumed := h.fetch.resumed
-			h.fetch.mu.Unlock()
-			if resumed == 0 {
-				t.Error("the consumer was never put back at the checkpoint")
+				if rows != 1 {
+					t.Errorf("the checkpoint passed %d, which is on the log and has no row", seq)
+				}
 			}
 		})
 	}

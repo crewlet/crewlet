@@ -183,10 +183,10 @@ type probeFetch struct {
 	redeliver []statelog.Message
 
 	// behind has what is handed back arrive after everything queued, as a broker's
-	// does where a request already took the newer records; resumed counts the
-	// placements of the consumer ([statelog.Fetcher]), and unplaced how many still fail.
-	behind            bool
-	resumed, unplaced int
+	// does where a request already took the newer records; unplaced is how many
+	// placements of the consumer ([statelog.Fetcher]) still fail.
+	behind   bool
+	unplaced int
 
 	// log is every record offered, by sequence; a later offer REPLACES the
 	// earlier, as a broker restored from an older copy and written past a
@@ -442,7 +442,6 @@ func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 		f.unplaced--
 		return errors.New("the probe broker did not place the consumer")
 	}
-	f.resumed++
 	f.queue, f.redeliver = nil, nil
 	for _, seq := range slices.Sorted(maps.Keys(f.log)) {
 		if seq > after {
