@@ -1965,7 +1965,7 @@
               "type": "string"
             }
           ],
-          "description": "Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history; unset takes 64 MiB, 64 MiB..64 GiB."
+          "description": "Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."
         },
         "artifact_data_log_max_bytes": {
           "anyOf": [

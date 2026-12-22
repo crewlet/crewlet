@@ -1094,16 +1094,23 @@ stream:
                                     #   the reference company's rate. How long
                                     #   the history is kept is the company
                                     #   document's atlas.retention_days
-  # advisor_log_max_bytes: 67108864 #   the advisor log, where the Advisor's
+  # advisor_log_max_bytes: 536870912
+                                    #   the advisor log, where the Advisor's
                                     #   findings, runs, weekly reports and
                                     #   alarm episodes are kept with their
-                                    #   history (64 MiB..64 GiB). UNSET TAKES
-                                    #   64 MiB, its floor, sized by what the
-                                    #   Advisor records rather than by the
-                                    #   disk: about ten days of a completely
-                                    #   blocked trim at the reference company's
-                                    #   ~6 MB a day. Closed findings are kept
-                                    #   90 days, runs 30, reports 26 weeks
+                                    #   history, and what each node's machine
+                                    #   did (64 MiB..64 GiB). UNSET TAKES
+                                    #   512 MiB, sized by what the Advisor
+                                    #   records (~6 MB a day at the reference
+                                    #   company) and by the nodes (~1.2 MB a
+                                    #   day each) rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short, which holds min_age's
+                                    #   week of that company's on one node:
+                                    #   with more on a small host, set it.
+                                    #   Closed findings are kept 90 days, runs
+                                    #   and the machines' history 30, reports
+                                    #   26 weeks
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on
