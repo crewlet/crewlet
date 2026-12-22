@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -621,6 +622,41 @@ func parkedReply(t *testing.T, runs *runSteers, run sandbox.PendingRun) turn.Rep
 	return reply
 }
 
+// putHeldQuestion has run-1 ask its requester a question and put it while held,
+// over a coordinator reading and recording through pending.
+func (r *routerRig) putHeldQuestion(t *testing.T, pending sandbox.PendingStore) {
+	t.Helper()
+	ctx := t.Context()
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   unmeasuredFleet,
+		Answers: testAnswers(), Queue: r.q, Pending: pending, Manager: manager,
+		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(coordinator.Stop)
+	r.e.sandbox.Store(&sandboxRuntime{pending: pending, coordinator: coordinator})
+	ask := sandboxtest.Question("staging or production?", sandbox.AskToRequester)
+	if got, err := r.store.RecordAsk(ctx, "run-1", r.job, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if got, err := r.store.ClaimPut(ctx, "run-1", r.job); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := r.store.MarkPut(ctx, "run-1", r.job, sandbox.Audience{Handles: []string{"lead"}},
+		time.Now().UTC().Add(-time.Minute)); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+}
+
 // A REPLY ANSWERING THE QUESTION A HELD RUN PUT IS THE RUN'S ANSWER, NOT A WAKE:
 // read off the busy seat's held inbox, it is recorded on the running job and its
 // delivery recorded worked under the run's turn, so it neither joins the run as
@@ -634,34 +670,7 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
-	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
-		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
-		Fleet:   unmeasuredFleet,
-		Answers: testAnswers(), Queue: r.q, Pending: r.store, Manager: manager,
-		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(coordinator.Stop)
-	r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
-	ask := sandboxtest.Question("staging or production?", sandbox.AskToRequester)
-	if got, err := r.store.RecordAsk(ctx, "run-1", r.job, ask); err != nil || got != sandbox.AskRecorded {
-		t.Fatalf("RecordAsk = %q, %v", got, err)
-	}
-	if got, err := r.store.ClaimPut(ctx, "run-1", r.job); err != nil || got != sandbox.HeldPutClaimed {
-		t.Fatalf("ClaimPut = %q, %v", got, err)
-	}
-	if ok, err := r.store.MarkPut(ctx, "run-1", r.job, sandbox.Audience{Handles: []string{"lead"}},
-		time.Now().UTC().Add(-time.Minute)); err != nil || !ok {
-		t.Fatalf("MarkPut = %v, %v", ok, err)
-	}
+	r.putHeldQuestion(t, r.store)
 	answer := r.post(t, "lead", "chat:C1", "staging", 7)
 	other := r.post(t, "ceo", "chat:C1", "and fix the logo", 8)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
@@ -679,6 +688,43 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{answer, other}); len(surviving) != 1 ||
 		surviving[0].ID != other.ID {
 		t.Errorf("after the run, %d deliveries run, want the other writer's, which it never read, alone", len(surviving))
+	}
+}
+
+// answerLostOnce is a run store whose first recording of an answer fails.
+type answerLostOnce struct {
+	sandbox.PendingStore
+	lost *atomic.Bool
+}
+
+func (s answerLostOnce) RecordAnswer(ctx context.Context, turnID, launch string, answer sandbox.RecordedAnswer,
+	fence sandbox.Fence) (sandbox.PendingRun, bool, error) {
+
+	if s.lost.CompareAndSwap(false, true) {
+		return sandbox.PendingRun{}, false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.RecordAnswer(ctx, turnID, launch, answer, fence)
+}
+
+// AN ANSWER ITS RUN'S RECORD DID NOT TAKE IS FILED ON NO RUN: it is the question's
+// still, so the next read offers it again and it is recorded, never read as a
+// message while the question stays open.
+//
+// Mutation: route what could not be recorded, and this goes red.
+func TestAHeldRunsAnswerThatWasNotRecordedIsOfferedAgain(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	r.putHeldQuestion(t, answerLostOnce{PendingStore: r.store, lost: &atomic.Bool{}})
+	answer := r.post(t, "lead", "chat:C1", "staging", 7)
+	memo := newRouteMemo()
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+	if got := r.filed(t); len(got) != 0 || mustRow(t, r.store, "run-1").Answer != nil {
+		t.Fatalf("with the record silent the run holds wakes %v, want none and no answer", got)
+	}
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+	row := mustRow(t, r.store, "run-1")
+	if row.Answer == nil || !slices.Equal(row.Answer.EventIDs, []string{answer.ID.String()}) || len(r.filed(t)) != 0 {
+		t.Errorf("offered again the run holds %v and answer %+v, want the reply its answer alone", r.filed(t), row.Answer)
 	}
 }
 

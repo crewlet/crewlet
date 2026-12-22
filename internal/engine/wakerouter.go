@@ -879,8 +879,10 @@ func (e *Engine) workedOf(ctx context.Context, handle string, mail []*events.Eve
 // the question a run of the seat asked and put while held (ADR-0213), before
 // any routing: filed as a wake, the run would read the reply while its question
 // stayed open. Recorded, the delivery is the run's, recorded worked under its
-// turn so it runs no turn of its own once the seat is free. Any other outcome
-// leaves it to routing, as before.
+// turn so it runs no turn of its own once the seat is free. True too where the
+// record could not be read or written: the reply is the question's still, so it
+// is filed on no run and the next read offers it again. One the run may not
+// take is left to routing.
 func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
 	var held []sandbox.PendingRun
 	for _, run := range runs {
@@ -903,13 +905,14 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 		return false
 	}
 	disposition, err := rt.coordinator.AnswerHeldReply(ctx, handle, reply)
-	if err != nil || disposition != sandbox.AnswerConsumed {
+	if disposition != sandbox.AnswerConsumed {
 		if err != nil {
 			log.WarnContext(ctx, "seat_held_answer_unrecorded", "seat", handle, "turn_id", run.TurnID,
-				"error", err.Error(), "detail", "the reply to the question a held run asked was not "+
-					"recorded; the next read of the seat's inbox offers it again")
+				"disposition", disposition.String(), "error", err.Error(), "detail", "the reply to the "+
+					"question a held run asked was not recorded; deferred, the next read of the seat's "+
+					"inbox offers it again")
 		}
-		return false
+		return disposition == sandbox.AnswerDeferred
 	}
 	at := e.runSteers.now().UTC()
 	for _, key := range deliveryKeys(ev) {
