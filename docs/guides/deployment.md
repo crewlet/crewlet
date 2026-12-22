@@ -2157,8 +2157,8 @@ cache on its own disk. What such a node needs from its host:
 - **Memory for its transfers, cores for its reads.** Each clone, fetch or push
   holds a few hundred MiB while it runs (a transfer's memory, plus about
   240 bytes for every object of a repository it clones whole) and a core only
-  now and then, so `gitlet.max_transfers` defaults to four a core and no
-  more than the memory its lines leave backs
+  now and then, so `gitlet.max_transfers` defaults to four a read slot and
+  no more than the memory its lines leave backs
   ([Sizing Gitlet nodes](#sizing-gitlet-nodes)); reads and background indexing
   take a core each, `gitlet.max_processes` of them. A large ZIP download is the
   one transfer that takes a core for its whole run, so a node makes one for

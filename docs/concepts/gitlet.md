@@ -2236,10 +2236,11 @@ boot, short of its background's floor: at the default `node.max_concurrent` give
 it the memory the page names, or run Gitlet on a node of its own.
 
 The budget does not bound the clones themselves, which take the node's git
-transfer slots, four a core and no more than the memory its lines leave backs
-(the default transfers), each kept a transfer's memory, whatever the repository. Serving repositories of millions of objects to
-many cloning clients at once needs memory for each clone in flight:
-about 240 bytes an object of the repository, past what its slot keeps.
+transfer slots, four a read slot and no more than the memory its lines leave
+backs (the default transfers), each kept a transfer's memory, whatever the
+repository. Serving repositories of millions of objects to many cloning clients
+at once needs memory for each clone in flight: about 240 bytes an object of the
+repository, past what its slot keeps.
 
 A cold cache of a repository
 holding 256 packs or more gets an index — without the bitmap — before its first request is answered, since at that count it saves the request more than it costs, when the budget holds it beside the work in flight (otherwise it is logged as `code_cache_round_index_held` and left to the background); the bitmap follows when the background indexing reaches the repository, which on a node that has just joined comes after every repository with more packs waiting. A cache without either is slower, never wrong.
@@ -4712,7 +4713,7 @@ The build alone follows the change, never the tree: in a tree of 10 000 files an
 
 ## Fair share
 
-Every clone, fetch, push and download runs its git in one of the node's **transfer slots** (four a core, no more than its memory backs), held as long as the client takes, so one credential can hold every slot: a CI system behind one token, a mirror catching up, a blobless clone's lazy fetches. In arrival order a person's clone would wait behind sixty-four of them. So when every slot is held, the next released one goes by **share**:
+Every clone, fetch, push and download runs its git in one of the node's **transfer slots** (four a read slot, no more than its memory backs), held as long as the client takes, so one credential can hold every slot: a CI system behind one token, a mirror catching up, a blobless clone's lazy fetches. In arrival order a person's clone would wait behind sixty-four of them. So when every slot is held, the next released one goes by **share**:
 
 | Who asked | Class | Weight | One principal is |
 |---|---|---|---|

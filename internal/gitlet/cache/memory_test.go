@@ -1284,7 +1284,8 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 			"transfer slot keeps for it", cache.FsckBytesPerObject, gitproc.TransferBytesPerObject),
 		fmt.Sprintf("about %s bytes an object, with the clone beside it", spaced(bitmap)),
 		"as many run at once as a quarter of a gibibyte a core holds beside the largest",
-		fmt.Sprintf("%s a core and no more than the memory its lines leave backs", word(t, gitproc.TransfersPerProcess)),
+		fmt.Sprintf("%s a read slot and no more than the memory its lines leave backs",
+			word(t, gitproc.TransfersPerProcess)),
 		fmt.Sprintf("about %d bytes an object of the repository, past what its slot keeps",
 			gitproc.TransferBytesPerObject),
 		fmt.Sprintf("it reads it again every %s", spell(t, cache.MidxDebounce)),
@@ -1325,10 +1326,9 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 // writes a bitmap of, the least a node running seats needs, what the transcript
 // reads cost it and what its boxes' line leaves Gitlet likewise.
 //
-// Mutations, each red: size the lanes at other lines than the floors'; count
-// the transfers among the lines the serving share is sized past; leave the
-// serving share in the background budget; print the most transfers past the
-// floor; leave the seal out of a node on s3.
+// Mutations, each red: size the lanes at other lines than the floors', or by the
+// machine's cores; size the serving share past the transfers too; leave it in
+// the background budget; leave the seal out of a node on s3.
 func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) {
 	t.Parallel()
 	page := nodeshape.MemoryReference()
@@ -1342,8 +1342,8 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 		"Transfer's memory":  mib(gitproc.TransferMemory) + " MiB",
 		"Core's memory":      amount(t, gitproc.CoreMemory),
 		"Background's floor": mib(cache.MaintenanceFloor()) + " MiB",
-		"Default transfers": fmt.Sprintf("%d a core, no more than one for each %s the lines leave, and at least one",
-			gitproc.TransfersPerProcess, amount(t, gitproc.TransferShare)),
+		"Default transfers": fmt.Sprintf("%d a read slot, no more than one for each %s left by the floors of every "+
+			"line but the transfers, the serving share and the background budget, and at least one", gitproc.TransfersPerProcess, amount(t, gitproc.TransferShare)),
 	} {
 		row := regexp.MustCompile(`(?m)^\| \*\*` + regexp.QuoteMeta(term) + `\*\* \| .* \| ` + regexp.QuoteMeta(figure) + ` \|$`)
 		if !row.MatchString(page) {
@@ -1399,6 +1399,10 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 			t.Errorf("a node of %d cores and %d MiB (seats %v) keeps a serving share of %d MiB, and the rule the "+
 				"reference prints gives %d", cores, memory>>20, seats, serving>>20, ruled>>20)
 		}
+		if want := defaultRule(cores, memory, keeps); transfers != want {
+			t.Errorf("a node of %d cores and %d MiB (seats %v) runs %d transfers, and the rule the reference "+
+				"prints gives %d", cores, memory>>20, seats, transfers, want)
+		}
 		row := nodeRow(t, cores, memory, seats)
 		boots := background >= cache.MaintenanceFloor()
 		largest, ceiling := maintains(t, background), fmt.Sprint(cache.TransfersHeld(memory, keeps(memory)))
@@ -1435,6 +1439,13 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 		}
 		says(fmt.Sprintf("%s %d | %d |\n", row, lanesOf(t, cores, memory, keepsOf(on, cores)),
 			cache.TransfersHeld(memory, keepsOf(on, cores)(memory))))
+	}
+	// THE DEFAULT IS A READ SLOT'S, NOT A CORE'S: eight cores held to two
+	// git processes run two slots' transfers, though the memory backs more.
+	few := keepsOf(gitletNode(false, 8, config.ObjectBackendNATS), 2)
+	if got, want := lanesOf(t, 2, 16<<30, few), defaultRule(2, 16<<30, few); got != 8 || want != 8 {
+		t.Errorf("8 cores and 16 GiB at a gitlet.max_processes of 2 run %d transfers, and the rule the reference "+
+			"prints gives %d, not 8", got, want)
 	}
 	// THE NODES THE PAGES SIZE A LARGE REPOSITORY BY, more memory a core than its
 	// shape's, so the background budget is most of what they keep.
@@ -1605,6 +1616,14 @@ func lanesOf(t *testing.T, cores int, memory int64, reserve func(int64) int64) i
 	}
 	t.Cleanup(layout.Release)
 	return newPoolOf(t, layout, "", cores, 0, memory, reserve).Slots(gitproc.ClassTransfer)
+}
+
+// defaultRule is an unset gitlet.max_transfers as the reference words it, on a
+// node of memory bytes running slots read slots: keeps is the floors of every
+// line but the transfers, the serving share and the background budget.
+func defaultRule(slots int, memory int64, keeps func(int64) int64) int {
+	backed := (memory - keeps(memory)) / (512 << 20)
+	return int(min(4*int64(slots), max(1, backed)))
 }
 
 // runtimeShare is what a Gitlet node of memory bytes keeps for the executor's

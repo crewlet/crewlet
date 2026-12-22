@@ -199,8 +199,9 @@ func writeTerms(b *strings.Builder) {
 		{"**Transfer's memory**", "What a node keeps for each transfer it admits at once, whatever it serves",
 			mib(gitproc.TransferMemory)},
 		{"**Core's memory**", "What backs one core of Gitlet's shape", size(gitproc.CoreMemory)},
-		{"**Default transfers**", "An unset `gitlet.max_transfers`", fmt.Sprintf("%d a core, no more than one for "+
-			"each %s the lines leave, and at least one", gitproc.TransfersPerProcess, size(gitproc.TransferShare))},
+		{"**Default transfers**", "An unset `gitlet.max_transfers`", fmt.Sprintf("%d a read slot, no more than "+
+			"one for each %s left by the floors of every line but the transfers, the serving share and the background "+
+			"budget, and at least one", gitproc.TransfersPerProcess, size(gitproc.TransferShare))},
 		{"**Background's floor**", fmt.Sprintf("One compaction of a repository of %s objects at the default limits",
 			spaced(cache.FloorObjects)), mib(cache.MaintenanceFloor())},
 	})
