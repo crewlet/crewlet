@@ -39,7 +39,7 @@ func (v *vendorIssuer) issuing(*Company, *org.Role, *config.Resolver) issueFunc 
 			v.asked()
 		}
 		select {
-		case <-time.After(v.takes):
+		case <-time.After(v.takes): //fixedwait:simulated a vendor's answer, on the case's bubble clock; at once in every other
 			return issuedToken{Token: v.token, ExpiresAt: time.Now().Add(time.Hour)}, nil
 		case <-ctx.Done():
 			return issuedToken{}, fmt.Errorf("%s did not answer: %w", v.name, ctx.Err())
