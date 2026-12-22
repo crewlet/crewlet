@@ -336,6 +336,9 @@ func (l *Local) HoldsBox(id string) bool {
 	return true
 }
 
+// BoxDir is the directory this backend makes its boxes under.
+func (l *Local) BoxDir() string { return l.root }
+
 // FreeBytes is what the disk holding this backend's boxes has free for this
 // process's user, which a kept box must never take from a new one.
 func (l *Local) FreeBytes() (int64, error) {
