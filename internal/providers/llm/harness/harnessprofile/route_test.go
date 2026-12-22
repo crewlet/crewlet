@@ -2,6 +2,7 @@ package harnessprofile_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,5 +136,32 @@ func TestAValueShapedLikeAKeyIsRefusedWithoutIt(t *testing.T) {
 		if _, err := profile.RouteValue(name); err != nil {
 			t.Errorf("RouteValue(%q), a name, was refused: %v", name, err)
 		}
+	}
+}
+
+// IDENTITY VARIABLES NAMED BY HOW THEY BEGIN TAKE IN EVERY ONE THAT DOES, AND NO
+// CREDENTIAL. A harness reads one region per model, so the variable of a model
+// shipped after this build says where its entry's calls go too; a key named
+// alike never does, since an entry's identity takes none.
+//
+// Mutation: match such a name as it is written, wherever it stands in another,
+// or with a credential's: red.
+func TestIdentityVariablesNamedByHowTheyBeginTakeInNoCredential(t *testing.T) {
+	t.Parallel()
+	profile, err := harnessprofile.Load("opencode",
+		map[string]any{"identity_env": []any{"OPENROUTER_*", "AWS_REGION"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"OPENROUTER_REGION": "eu", "OPENROUTER_REGION_NEXT_MODEL": "us", "OPENROUTER_API_KEY": "sk-placeholder",
+		"MY_OPENROUTER_REGION": "eu", "AWS_REGION": "eu-west-1", "AWS_REGION_OF_ANOTHER": "eu-west-1",
+	}
+	want := []string{"AWS_REGION", "OPENROUTER_REGION", "OPENROUTER_REGION_NEXT_MODEL"}
+	if got := profile.IdentityVariables(env); !slices.Equal(got, want) {
+		t.Errorf("the identity is built from %v, want %v", got, want)
+	}
+	if got := profile.RouteEnv(env); !slices.Equal(got, want) {
+		t.Errorf("the route is %v, want %v", got, want)
 	}
 }

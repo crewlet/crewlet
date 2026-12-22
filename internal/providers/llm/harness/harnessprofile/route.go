@@ -2,6 +2,7 @@ package harnessprofile
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -9,20 +10,41 @@ import (
 	"strings"
 )
 
-// RouteEnv is every variable of an entry's env this profile declares says
-// where a call goes, none of it a credential, sorted: its identity_env, and
-// the switches among its sign_in_env (a gateway's token there is a
-// credential, and left out). What an entry's identity as a session's entry is
-// built from (internal/providers/llm/harness's Provider.EntryID).
-func (p *Profile) RouteEnv() []string {
-	names := slices.Clone(p.IdentityEnv)
+// RouteEnv is every variable of env this profile declares says where a call
+// goes, none of it a credential, sorted: those of its identity_env, and the
+// switches among its sign_in_env (a gateway's token there is a credential, and
+// left out). What an entry's identity as a session's entry is built from
+// (internal/providers/llm/harness's Provider.EntryID).
+func (p *Profile) RouteEnv(env map[string]string) []string {
+	names := p.IdentityVariables(env)
 	for _, name := range p.SignInEnv {
-		if !p.signsIn(name) {
+		if _, set := env[name]; set && !p.signsIn(name) {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// IdentityVariables is every variable of env [Profile.IdentityEnv] declares,
+// sorted.
+func (p *Profile) IdentityVariables(env map[string]string) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(env)), func(name string) bool {
+		return !slices.ContainsFunc(p.IdentityEnv, func(declared string) bool {
+			return p.standsFor(declared, name)
+		})
+	})
+}
+
+// standsFor reports whether declared, a name of [Profile.IdentityEnv], stands
+// for name: itself, or, ending in "*", every variable that begins with what is
+// before it and is no credential, since an entry's identity takes none.
+func (p *Profile) standsFor(declared, name string) bool {
+	start, family := strings.CutSuffix(declared, "*")
+	if !family {
+		return name == declared
+	}
+	return strings.HasPrefix(name, start) && !p.signsIn(name) && !IsCredentialName(name)
 }
 
 // ErrNotRoute is a route variable's value that is no route ([Profile.RouteValue]).

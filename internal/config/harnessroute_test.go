@@ -54,9 +54,11 @@ func TestARouteVariableWhoseValueIsNoRouteIsRefused(t *testing.T) {
 // credential is what the profile signs in by (token_env, api_key_env, a
 // credential of sign_in_env, any credential-named variable under env_sign_in),
 // so an OAuth host stays an identity variable where only listed names sign in.
+// Several variables named by how they begin are held to it too, and never to a
+// bare *, which would take in the whole env.
 //
-// Mutation: drop the refusal, judge identity_env by its names' words, or skip
-// env_sign_in, and a row goes red.
+// Mutation: drop the refusal, judge identity_env by its names' words, skip
+// env_sign_in or admit a bare *, and a row goes red.
 func TestAnIdentityVariableThatIsACredentialIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -68,8 +70,12 @@ func TestAnIdentityVariableThatIsACredentialIsRefused(t *testing.T) {
 		{"claude-code", "KIMI_OAUTH_HOST", false},
 		{"opencode", "OPENROUTER_API_KEY", true},
 		{"opencode", "OPENROUTER_REGION", false},
+		{"claude-code", "VERTEX_REGION_*", false},
+		{"opencode", "OPENROUTER_KEY_*", true},
+		{"claude-code", "*", true},
+		{"claude-code", "CLAUDE_CONFIG_*", true},
 	} {
-		doc := harnessEntry("harness: "+tc.harness, "overrides: {identity_env: ["+tc.name+"]}")
+		doc := harnessEntry("harness: "+tc.harness, `overrides: {identity_env: ["`+tc.name+`"]}`)
 		cfg, err := ParseCompanyDocument([]byte(doc))
 		if err != nil {
 			t.Fatalf("parse: %v", err)

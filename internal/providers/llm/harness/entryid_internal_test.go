@@ -85,7 +85,9 @@ func TestAnEntrysIDMovesWithWhereItsCallsGoAndWithNothingElseOfItsEnv(t *testing
 			set("ANTHROPIC_BASE_URL", "https://gateway-a.example.com/v2")), false},
 		"the same entry under another fleet's key": {under(testFleet("b"),
 			"primary", AuthEnv, nil), false},
-		"its region moved":        {entry("primary", AuthEnv, set("AWS_REGION", "eu-west-1")), false},
+		"its region moved": {entry("primary", AuthEnv, set("AWS_REGION", "eu-west-1")), false},
+		"a new model's region moved": {entry("primary", AuthEnv,
+			set("VERTEX_REGION_CLAUDE_9_9_OPUS", "eu-west1")), false},
 		"its cloud switch thrown": {entry("primary", AuthEnv, set("CLAUDE_CODE_USE_BEDROCK", "1")), false},
 		"its auth mode moved":     {entry("primary", AuthAPIKey, nil), false},
 	} {

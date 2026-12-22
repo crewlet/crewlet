@@ -1193,7 +1193,7 @@ func (l *LLMProvider) validateCredentials(path Path) error {
 	// would take it whole (harnessprofile.Profile.RouteValue); a ${VAR} is
 	// held to it once resolved, when the entry is built (harness.New). The
 	// error never holds the value, which may hold a credential.
-	for _, name := range profile.RouteEnv() {
+	for _, name := range profile.RouteEnv(l.Env) {
 		value := strings.TrimSpace(l.Env[name])
 		if value == "" || envref.Has(value) {
 			continue

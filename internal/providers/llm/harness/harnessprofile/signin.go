@@ -234,9 +234,9 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 	}
 	for i, name := range p.IdentityEnv {
 		switch {
-		case !envref.ValidName(name):
-			add("identity_env[%d] %q is not an environment variable name", i, name)
-		case slices.Contains(isolation, name):
+		case !envref.ValidName(strings.TrimSuffix(name, "*")):
+			add("identity_env[%d] %q is not an environment variable name, nor how several begin and a *", i, name)
+		case slices.ContainsFunc(isolation, func(set string) bool { return p.standsFor(name, set) }):
 			add("identity_env[%d] %q is a variable the engine sets to isolate the call", i, name)
 		case p.signsIn(name):
 			add("identity_env[%d] %q is a credential the profile signs in by (token_env, api_key_env, "+
