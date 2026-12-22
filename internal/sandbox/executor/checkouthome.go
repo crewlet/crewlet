@@ -31,6 +31,7 @@ type checkoutHome struct {
 	held, sections        string
 	box                   string // [Paths.Box]
 	skills, copied        string
+	skillsOwn             bool // skills is the run's own, never a directory of the home's others may link to
 	gateCmd, afterLaunch  string
 	// fallback lists, a path a line, the files a harness loads in the home
 	// file's absence (Muse's foreign rules), the first opening the file the
@@ -429,6 +430,12 @@ func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 		"reserved":         append([]string{sandbox.SkillNamespace}, spec.Reserved...),
 		"nestedSkillsOnly": spec.NestedSkillsOnly, "importInstructions": spec.ImportInstructions,
 		"skillSep": spec.SkillSep}
+	if h.shares() {
+		// THE LOCK AND THE REMOVAL ARE THIS PACKAGE'S SHELL, which the run's end
+		// and the clear run too, so the helper holds a copy by one protocol.
+		config["share"] = map[string]string{"held": h.copied, "box": h.box, "lock": copyLockShell(),
+			"gone": copyGoneShell}
+	}
 	if spec.ListedAs != "" {
 		config["listedAs"] = spec.ListedAs
 	}
@@ -593,11 +600,20 @@ func (h checkoutHome) restore() string {
 		h.removeSiblingStaging())
 }
 
-// removeCopies is the shell removing from the skills directory every copy
-// the run listed in copied, a line naming no single entry (empty, holding a
+// shares reports whether the skills directory is the home's, which other
+// boxes' homes may lead to as well, so its copies are held ([releaseCopies])
+// rather than listed.
+func (h checkoutHome) shares() bool { return h.skills != "" && !h.skillsOwn }
+
+// removeCopies is the shell giving up the run's copies in a directory of the
+// home's ([releaseCopies]); of one of the run's own it removes every copy the
+// run listed in copied, a line naming no single entry (empty, holding a
 // slash, `.` or `..`) refused, and then the list.
 func (h checkoutHome) removeCopies() string {
 	q := shellword.Quote
+	if h.shares() {
+		return releaseCopies(h.skills, h.copied, h.box)
+	}
 	if h.skills == "" { // a home its harness's roots load their skills in place of: nothing is copied
 		return removeAny(q(h.copied))
 	}

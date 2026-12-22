@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -15,9 +16,10 @@ import (
 // A RUN'S SKILLS IN A DIRECTORY OF THE HOME'S (Codex, Grok Build, Muse Code)
 // are each held as any home file a run writes is ([holdHomeAt]), since two
 // boxes' homes may lead to one directory: a launch removes only the skills its
-// own box wrote, and one that another live run uses stays until the last of
-// its holders ends. A list of names alone would not do: a run that found its
-// text standing would lose it to the next launch of the box that wrote it.
+// own box wrote and those dead runs left ([dropDeadSkills]), and one that
+// another live run uses stays until the last of its holders ends. A list of
+// names alone would not do: a run that found its text standing would lose it to
+// the next launch of the box that wrote it.
 
 // runSkill is one of a run's skills as it is written: its listed name and its
 // rendered SKILL.md.
@@ -58,20 +60,35 @@ func (p Paths) RunSkillsStaged() string { return p.WorkDir() + "/run-skills" }
 // skillMade marks, beside a skill's shared hold ([heldShared]), a directory
 // the runs holding it made, which the last of them removes once it is empty
 // ([skillDirGone]). skillIn, a random token after it, is a launch's own there
-// while it takes its hold, so the directory never goes from under it.
+// while it takes its hold, so the directory never goes from under it. skillNew,
+// the token after it, is such a directory beside its place while it is made,
+// moved there with both marks in it: one a launch killed at any point leaves is
+// known for a run's ([dropDeadSkills]).
 const (
 	skillMade = ".made"
 	skillIn   = ".in."
+	skillNew  = ".crewlet-new."
 )
+
+// skillNewGone is the shell function `sknew DIR` removing a [skillNew] at DIR,
+// what is in it but the marks left alone.
+const skillNewGone = `sknew() { rm -f "$1/SKILL.md` + heldShared + skillMade + `" "$1/SKILL.md` + heldShared + skillIn + `"*; ` +
+	`rmdir "$1"; } 2> /dev/null; `
 
 // writeRunSkills writes each of skills as `<dir>/<name>/SKILL.md`, dir being a
 // skills directory of the home's and held where the run holds what stood
 // there. ALL ARE JUDGED BEFORE ANY IS WRITTEN: one another live run uses for
 // another text refuses the launch, no skill of it written and none held; one
 // it uses for the same text is joined, not written. The home's own at a name
-// is kept and put back ([releaseRunSkills]).
+// is kept and put back ([releaseRunSkills]). What dead runs of other boxes left
+// in dir goes first, whatever the run is handed ([dropDeadSkills]).
 func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skills []runSkill, dir string,
 	held func(name string) string) (err error) {
+	res, err := box.Exec(ctx, dropDeadSkills(dir), sandbox.ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("executor: looking over %s for the skills of dead runs: %w", dir, err)
+	}
+	logHoldSaid(ctx, "skills", dir, res.Stderr) // which refuses the run nothing
 	if len(skills) == 0 {
 		return nil
 	}
@@ -89,7 +106,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 				"giving up the skills of a run that did not start"))
 		}
 	}()
-	res, err := sourced(ctx, box, paths, holdRunSkills(skills, dir, held, paths))
+	res, err = sourced(ctx, box, paths, holdRunSkills(skills, dir, held, paths))
 	if err != nil {
 		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, err)
 	}
@@ -155,17 +172,20 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 		words = append(words, s.name, hex.EncodeToString(sum[:]))
 	}
 	hold := holdHomeWith(`"$skl"`, `"$skh"`, paths.Box, holdTerms{
+		reap:  heldLeaseReap(),
 		judge: strings.NewReplacer("BOXID", q(paths.Box), "TARGET", heldTarget, "TOKEN", heldToken).Replace(skillJudge),
 		alone: skillUnheld,
 		entry: `printf '%s\n%s\n%s\n%s\n' "$hn" "$h" ` + q(paths.Box) + ` "$skw"`,
 	})
 	return strings.NewReplacer("HOLD", hold, "WORDS", shellQuoteAll(words), "DIR", q(dir), "HELD", q(held("")),
 		"STAGED", q(paths.RunSkillsStaged()), "MADE", heldShared+skillMade, "INSIDE", heldShared+skillIn,
-		"UNHELD", skillUnheld, "GONE", skillDirGone()).Replace(
-		`( hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; ` +
+		"UNHELD", skillUnheld, "GONE", skillDirGone(), "BESIDE", skillNew).Replace(
+		`( ` + skillNewGone + `hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; ` +
 			`skp=HELD sks=STAGED; ski=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$ski" ] || exit 1; ` +
-			`set -- WORDS; while [ -n "${1-}" ]; do skn=$1 skw=$2; shift 2; skl=DIR/$skn/SKILL.md skh=$skp$skn skt=....; l=$skl; ` +
-			`until { [ -d "${skl%/*}" ] || { mkdir -p DIR && mkdir "${skl%/*}" && : > "$sklMADE"; }; : > "$sklINSIDE$ski"; } 2> /dev/null; do ` +
+			`set -- WORDS; while [ -n "${1-}" ]; do skn=$1 skw=$2; shift 2; skd=DIR/$skn skl=DIR/$skn/SKILL.md skh=$skp$skn skt=....; l=$skl; ` +
+			`until { [ -d "$skd" ] || { skm=DIR/BESIDE$ski; mkdir -p DIR && mkdir "$skm" && : > "$skm/SKILL.mdMADE" && ` +
+			`: > "$skm/SKILL.mdINSIDE$ski" && { [ -d "$skd" ] || mv "$skm" "$skd"; }; ` +
+			`sknew "$skm"; sknew "$skd/${skm##*/}"; }; : > "$sklINSIDE$ski"; } 2> /dev/null; do ` +
 			`[ -n "$skt" ] || { UNHELD; }; skt=${skt#.}; done; HOLD; skr=$?; rm -f "$sklINSIDE$ski"; ` +
 			`if [ "$skr" != 0 ]; then GONE; exit "$skr"; fi; if hsame "$skl" "$sks/$skn"; then printf '=%s\n' "$skn"; fi; done )`)
 }
@@ -176,24 +196,36 @@ const skillUnheld = `echo "crewlet: $l was not held: its directory takes no new 
 // skillDirGone is the shell removing the directory of the skill file "$skl"
 // names where the runs holding it made it, none is left and nothing stands in
 // it, never with what a person put there. The mark is put back where a new
-// hold came in between.
+// hold came in between. A kill between its two removals leaves the directory,
+// empty and no longer known for a run's.
 func skillDirGone() string {
 	return strings.NewReplacer("SHARED", heldShared, "MADE", skillMade).Replace(`skk=$sklSHARED; ` +
 		`if [ -f "$skkMADE" ] && [ ! -L "$skkMADE" ] && [ ! -e "$skk.d" ]; then rm -f "$skkMADE"; ` +
 		`rmdir "${skl%/*}" 2> /dev/null || { set -- "$skk"*; [ ! -e "$1" ] || : > "$skkMADE"; } 2> /dev/null || :; fi`)
 }
 
+// skillReadings is how many polls ([heldLockPoll]) a launch gives another
+// run's write of the same text to end: two seconds, for a small file on a
+// shared directory's network, within what a waiter gives the lock it holds
+// meanwhile ([heldLockBreak]).
+const skillReadings = 20
+
 // skillJudge is the shell a skill's hold runs under its lock where live holders
-// may remain ([holdTerms]). An entry of this box's own is an earlier run's,
-// its records lost, and goes. Where another remains, the launch joins only a
-// text that is its own: every entry's, and the file's too unless that is not
-// written yet (absent, or the home's own as held).
-const skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
+// may remain ([holdTerms]), none past its lease ([heldLeaseReap]). An entry of
+// this box's own is an earlier run's, its records lost, and goes. Where another
+// remains, the launch joins only a text that is its own: every entry's, and the
+// file's too unless that is not written yet (absent, or the home's own as
+// held). A run writes its text past the lock, so a file caught half written is
+// read again, for [skillReadings] polls, before it refuses the launch.
+var skillJudge = `hjs() { [ ! -e "$t" ] || hsame "$t" "$sks/$skn" || hsame "$t" "$k"; }; hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb= ew=; ` +
 	`{ IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; IFS= read -r ew; } < "$f" || :; ` +
 	`if [ "$ep" = "$h" ] && [ "$eb" = BOXID ]; then rm -f "$f"; continue; fi; hjo=1; [ "$ew" = "$skw" ] || hjx=1; done; ` +
-	`if [ -n "$hjo" ] && { [ -n "$hjx" ] || { [ -e "$t" ] && ! hsame "$t" "$sks/$skn" && ! hsame "$t" "$k"; }; }; then ` +
+	`if [ -n "$hjo" ] && [ -z "$hjx" ]; then hjn=` + strings.Repeat(".", skillReadings) + `; ` +
+	`until hjs; do [ -n "$hjn" ] || { hjx=1; break; }; hjn=${hjn#.}; sleep ` + heldLockPoll + `; done; fi; ` +
+	`if [ -n "$hjx" ]; then ` +
 	`rm -f "$hTARGET" "$hTOKEN"; echo "crewlet: $l is in use by another run with another text under the same name, ` +
-	`so this run was not started: launch it again once that run has ended" >&2; exit 1; fi; `
+	`so this run was not started: launch it again once that run has ended, or ` + strconv.Itoa(heldLapseSeconds/60) +
+	` minutes after it was killed" >&2; exit 1; fi; `
 
 // releaseRunSkills is the shell giving up every skill the box holds in dir,
 // by the records it holds them by ([putBackHomeAt]): run by the run's script
@@ -202,11 +234,29 @@ const skillJudge = `hjo= hjx=; for f in "$k.d"/*; do [ -f "$f" ] && [ ! -L "$f" 
 // made goes with the last of them ([skillDirGone]).
 func releaseRunSkills(dir string, held func(string) string, box string) string {
 	q := shellword.Quote
-	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, box, sandbox.HomeLeftSkills), "DIR", q(dir),
+	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, box, heldLeaseReap(), sandbox.HomeLeftSkills), "DIR", q(dir),
 		"HELD", q(held("")), "SPACE", q(sandbox.SkillNamespace+":"), "GONE", skillDirGone()).Replace(
 		`( skr=0 sks= skp=HELD; for skf in "$skp"*; do { [ -e "$skf" ] || [ -L "$skf" ]; } || continue; ` +
 			`skn=${skf#"$skp"}; skn=${skn%%.*}; case $skn in SPACE?*) ;; *) continue;; esac; ` +
 			`case "$sks " in *" $skn "*) continue;; esac; sks="$sks $skn"; skh=$skp$skn skl=DIR/$skn/SKILL.md; ` +
 			`BACK || { skr=1; continue; }; GONE; done; ` +
 			`[ "$skr" = 0 ] )`)
+}
+
+// dropDeadSkills is the shell looking over the `crewlet:` skills in dir for
+// ones no live run holds any more, giving back what stood there
+// ([dropDeadHold]): their boxes may never launch again, and every harness that
+// reads dir lists them until then. What a launch killed as it took a hold left
+// of its own goes too, once as old as a lease ([skillIn], [skillNew]). A skill
+// with no hold beside it stays, and a failure is said alone.
+func dropDeadSkills(dir string) string {
+	old := `skold() { ` + heldTime(`"$1"`) + `; hrw=$(date +%s); case $hra in ''|*[!0-9]*) return 1;; esac; ` + heldAge +
+		`; [ "$hrg" -ge ` + strconv.Itoa(heldLapseSeconds) + ` ]; }; `
+	return strings.NewReplacer("INSIDE", heldShared+skillIn, "BESIDE", shellword.Quote(dir)+"/"+skillNew, "NEW", skillNew,
+		"DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
+		"GONE", skillDirGone()).Replace(
+		skillNewGone + old + `for skf in BESIDE*; do ! skold "$skf" || sknew "$skf"; done; ` +
+			`for skd in ANY*; do [ -d "$skd" ] || continue; skl=$skd/SKILL.md; for skf in "$sklINSIDE"* "$skd"/NEW*; do ` +
+			`skold "$skf" || continue; if [ -d "$skf" ]; then sknew "$skf"; else rm -f "$skf"; fi; done; ` +
+			`DROP || continue; GONE; done; exit 0`)
 }

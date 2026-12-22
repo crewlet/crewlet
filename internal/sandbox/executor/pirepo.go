@@ -30,7 +30,7 @@ func (Pi) checkoutHome(paths Paths) checkoutHome {
 	}
 	return checkoutHome{box: paths.Box, state: paths.PiCheckouts(), helper: paths.PiNoteHelper(), launch: paths.PiCheckoutLaunch(),
 		agents: agents, held: paths.PiHomeInstructions(), sections: paths.PiCheckoutSections(),
-		skills: paths.PiCheckoutSkills(), copied: paths.PiCheckoutSkillsCopied()}
+		skills: paths.PiCheckoutSkills(), copied: paths.PiCheckoutSkillsCopied(), skillsOwn: true}
 }
 
 var _ homeKeeper = Pi{}

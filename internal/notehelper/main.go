@@ -174,10 +174,11 @@
 //     directory, and moved into place by one rename replacing nothing;
 //     `copied`: the file each copy is listed in before it is written, and off
 //     again where it never lands, for the runner's next launch to remove
-//     (checkoutcopy.go); `reserved`: the tags no checkout takes (the seats'
-//     namespace; Muse's `bundled`, `plugin`: rows p2, p5). A tag is the
-//     checkout's name lower-cased, a byte outside [a-z0-9] a hyphen, `-2`,
-//     `-3`... where taken.
+//     (checkoutcopy.go); `share`: how a copy is held beside a directory
+//     other runs use (copyshare.go); `reserved`: the tags no checkout takes
+//     (the seats' namespace; Muse's `bundled`, `plugin`: rows p2, p5). A tag
+//     is the checkout's name lower-cased, a byte outside [a-z0-9] a hyphen,
+//     `-2`, `-3`... where taken.
 //
 // checkout-launch runs once, in W, before the harness: its -config is the spec
 // with `state` (the run's checkout state, remade per run), `agents` (the file
@@ -265,15 +266,10 @@
 // the working directory the thread starts in) and every server's tools as the
 // server names them (mcpServerStatus/list, which starts each server once, as
 // the thread does again), names them as Codex does, and refuses, naming the
-// server and the layer that declares it: a server whose namespace is the
-// bridge's; one of whose tools joins to a bridge tool's name; one it could
-// not list whose namespace opens one; the bridge served other than at the
-// run's own address (its SHA-256 on the config, since the address carries the
-// job's token) or turned off, as a managed layer above the run's own can do;
-// and a feature that renames the tools or lets a server change them after the
-// check (non_prefixed_mcp_tool_names, multi_environment_mcp,
-// mcp_tool_list_changed), which the run pins off on its command line where no
-// managed layer turns them on.
+// server and the layer that declares it, whatever would hide or rename a
+// bridge's tool ([bridgeRefusals], [placeRefusals]) and each feature that could
+// ([codexRenamingFeatures]), which the run pins off on its command line where
+// no managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //
@@ -292,7 +288,7 @@
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
 // codex-resume where the run may not start or it cannot tell, codex-settle
-// where it cannot read the threads,
+// where it cannot read the threads, copies-retake where it could not look,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save

@@ -47,6 +47,13 @@ func keptRecords(p Paths) []keptRecord {
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),
 	}
+	// A run's hold of the skills directory its copies are in ([releaseCopies]).
+	for _, f := range []string{p.ClaudeRepoSkills(), p.CodexRepoSkills(), p.CopilotRepoSkills(), p.GrokCheckoutCopied(),
+		p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(), p.MuseCheckoutCopied(), p.QwenCheckoutSkills()} {
+		for _, record := range copyRecords {
+			files = append(files, f+record)
+		}
+	}
 	out := make([]keptRecord, 0, len(files)+4)
 	for _, f := range files {
 		out = append(out, keptRecord{at: f})

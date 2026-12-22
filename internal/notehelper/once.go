@@ -44,6 +44,7 @@ var oneShots = map[string]oneShot{
 	"kimi-nested":       {run: runKimiNested, config: true},
 	"opencode-nested":   {run: runOpenCodeNested, config: true},
 	"codex-renew":       {run: runCodexRenew, config: true},
+	"copies-retake":     {run: runCopiesRetake, config: true},
 	"codex-resume":      {run: runCodexResume, config: true},
 	"codex-remember":    {run: runCodexRemember, config: true},
 	"codex-materialize": {run: runCodexMaterialize},

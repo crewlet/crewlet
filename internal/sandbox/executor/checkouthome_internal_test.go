@@ -466,6 +466,9 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		if c.gated {
 			want = slices.Sorted(slices.Values(append(slices.Clone(plain), "budget", "gated")))
 		}
+		if name != "pi" { // whose copies are in a directory of the run's own
+			want = slices.Sorted(slices.Values(append(slices.Clone(want), "share")))
+		}
 		if got := keys(c.home, c.spec); !slices.Equal(got, want) {
 			t.Errorf("%s: the launch config's keys are %q, want %q", name, got, want)
 		}
