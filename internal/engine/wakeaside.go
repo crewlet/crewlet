@@ -161,7 +161,8 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 				continue
 			}
 			if comments(ev) {
-				answered = e.routeWake(ctx, handle, listed, ev, nil, route.memo, work) && answered
+				read, _ := e.routeWake(ctx, handle, listed, ev, nil, route.memo, work)
+				answered = read && answered
 			}
 			for _, at := range about {
 				// ONLY WORK STILL ON HOLDS MAIL FROM A TURN OF ITS OWN: never a

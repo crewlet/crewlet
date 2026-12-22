@@ -3647,8 +3647,12 @@ the source does not, the run is told so.
 **Of several runs, the closest takes it**: the run an answer is for, then the run
 whose own conversation it was written in, then one working on the item, then one
 that read or wrote where it was written. A run's own conversation is asked of no
-other run: while that run is being collected or waits for an answer, a comment
-there waits for it. Elsewhere a run that takes messages now may have it.
+other run: while that run is being collected, or waits on another run or in a
+meet, a comment there waits for it. Elsewhere a run that takes messages now may
+have it. A run that waits on a person comes last: the answer is its own, and any
+other comment goes to a run at work it is also about. Where there is none, the
+comment starts a turn of its own, at the seat's cap once a slot is free or the
+parked run goes on; its writer is told it waits.
 
 **Only a comment does**: a message, or a comment as it is made. An assignment, a
 closed issue, a review, a failed check, an answered decision and an edited

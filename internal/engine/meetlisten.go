@@ -203,15 +203,25 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	cut := func(why error, handed ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
 		for _, h := range append(handed, take()...) {
 			w := h.wake
-			err := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w)
+			refused := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w)
+			if h.msg.Closing {
+				// THE MEET IS OVER for the run, whether its job takes the word or not.
+				e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
+			}
 			switch {
-			case err == nil:
-			case errors.Is(err, sandbox.ErrWakesSpent), errors.Is(err, sandbox.ErrWakeTooLarge):
-				// ITS WRITER SENDS IT AGAIN: the delivery is spent.
-				e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key)
+			case refused == nil:
+			case errors.Is(refused, sandbox.ErrWakesSpent), errors.Is(refused, sandbox.ErrWakeTooLarge):
+				// ITS WRITER SENDS IT AGAIN: the delivery is spent. The engine's own
+				// word has none, and the run's next call in the meet says it.
+				if err := e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key); err != nil || h.msg.From == "" {
+					log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
+						"meet_id", id.String(), "wake_id", w.ID, "error", errors.Join(refused, err).Error(),
+						"detail", "a held wait was cut with a message handed to it, its job has no room for "+
+							"it, and nobody was told")
+				}
 			default:
 				log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
-					"meet_id", id.String(), "wake_id", w.ID, "error", err.Error(),
+					"meet_id", id.String(), "wake_id", w.ID, "error", refused.Error(),
 					"detail", "a held wait was cut with a message handed to it, and its job took no note of it")
 			}
 		}

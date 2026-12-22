@@ -246,6 +246,9 @@ func diffLine(n notify.Inbound) string {
 	switch {
 	case n.Comment == nil:
 		return ""
+	case n.Comment.On != "" && n.Comment.Unplaced:
+		return "**On the diff:** " + provenance.Place(n.Fence, n.Comment.On) +
+			", on one line, which GitLab's event does not name; its thread shows which\n"
 	case n.Comment.On != "":
 		return "**On the diff:** " + provenance.Place(n.Fence, n.Comment.On) + "\n"
 	case n.Comment.Unplaced:

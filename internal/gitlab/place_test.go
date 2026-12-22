@@ -36,7 +36,9 @@ func TestANoteOnALineSaysWhichLine(t *testing.T) {
 			`**On the diff:** "a.go:3, before the change"`},
 		// docs.gitlab.com, "Webhook events": a note on a commit.
 		"a commit's file": {`"line_code": "bec9703f7a456cd2b4ab5fb3220ae016e3e394e3_0_1",
-			"st_diff": {"new_path": "six", "old_path": "six"}`, "six", false, `**On the diff:** "six"`},
+			"st_diff": {"new_path": "six", "old_path": "six"}`, "six", true, `**On the diff:** "six", on one line, which GitLab's event does not name`},
+		"a file as a whole": {`"type": "DiffNote", "position": {"old_path": "a.go", "new_path": "a.go",
+			"position_type": "file"}`, "a.go", false, `**On the diff:** "a.go"` + "\n"},
 		"a line it does not name": {`"type": "DiffNote", "position": null, "line_code": null, "st_diff": null`, "",
 			true, "GitLab's event does not name"},
 		"the item as a whole": {`"type": null, "position": null, "line_code": null, "st_diff": null`, "", false, ""},

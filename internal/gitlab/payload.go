@@ -130,7 +130,7 @@ func (a attrs) place() (on string, unplaced bool) {
 		return cmp.Or(at.NewPath, at.OldPath), false
 	}
 	if on = cmp.Or(a.Diff.NewPath, a.Diff.OldPath); on != "" {
-		return on, false
+		return on, a.LineCode != ""
 	}
 	return "", a.Type == diffNote || a.LineCode != ""
 }

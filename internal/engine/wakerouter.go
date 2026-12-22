@@ -294,25 +294,24 @@ func comments(ev *events.Event) bool {
 	return ok && n != nil && n.Comment != nil
 }
 
-// aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]) by the
-// closest relation any has to it ([routeRule.farther]), in their order: WHOSE
-// CONVERSATION IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one
-// run would go to another that once wrote there. For a comment about none, it is
-// the one a lead's message to the seat is for ([addressesSeat], [leadRun], lead
-// asked of that run).
+// aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]) and
+// which are closest to it ([routed.farther]), in their order: WHOSE CONVERSATION
+// IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one run would go to
+// another that once wrote there. For a comment about none, it is the one a lead's
+// message to the seat is for ([addressesSeat], [leadRun], lead asked of that run).
 func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work map[string]runWork,
 	lead func(sandbox.PendingRun) bool) []routed {
 
 	var out []routed
 	for _, run := range runs {
-		rule := aboutRun(run, o, work[run.TurnID])
+		at := routed{run, aboutRun(run, o, work[run.TurnID])}
 		switch {
-		case rule == ruleNone || len(out) > 0 && rule.farther() > out[0].rule.farther():
+		case at.rule == ruleNone || len(out) > 0 && at.farther() > out[0].farther():
 			continue
-		case len(out) > 0 && rule.farther() < out[0].rule.farther():
+		case len(out) > 0 && at.farther() < out[0].farther():
 			out = nil
 		}
-		out = append(out, routed{run, rule})
+		out = append(out, at)
 	}
 	if len(out) > 0 || !comments(ev) || !addressesSeat(ev) {
 		return out
@@ -321,6 +320,26 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work m
 		return []routed{{run, ruleLead}}
 	}
 	return nil
+}
+
+// farther is how far at's run is from what it is related to: by its relation
+// ([routeRule.farther]), and A RUN LEFT TO A PERSON AFTER EVERY OTHER, however
+// close ([leftToPerson]): its question may stay open for days, and what is
+// written about work another run is doing is for that run meanwhile. The answer
+// itself never gets here ([Engine.forParked]).
+func (at routed) farther() int {
+	if leftToPerson(at.run) {
+		return len(routeRules) + at.rule.farther()
+	}
+	return at.rule.farther()
+}
+
+// leftToPerson reports whether run works on nothing because of a question to a
+// person: it waits for the answer, or has it and waits for its seat to be free,
+// which is as long as the seat's other runs work. A run the engine carries on by
+// itself, and one being collected, is not.
+func leftToPerson(run sandbox.PendingRun) bool {
+	return run.WaitsOnPerson() || run.Status == sandbox.StatusAnswered && !run.EngineAnswers()
 }
 
 // farther is how far a run is from what r relates it to: its own conversation,
@@ -866,7 +885,11 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	}
 	worked := e.workedOf(ctx, handle, mail)
 	for _, ev := range mail {
-		e.routeWake(ctx, handle, listed, ev, worked, memo, work)
+		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, memo, work); parked {
+			// THE SEAT IS AT ITS CAP, so what a parked run is to get waits for a
+			// slot too, hours perhaps: its writer is told, as for any other mail.
+			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
+		}
 	}
 }
 
@@ -978,14 +1001,15 @@ func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.
 // turn. A run it is for that takes no message now decides nothing: its next job
 // is asked again, and where the conversation is that run's own, no other is
 // asked meanwhile. While the seat's mail is held nothing is filed or decided: the
-// next read after the lift is. False where the ledger or the run's record did
-// not answer, so the caller must see ev read again.
+// next read after the lift is. answered is false where the ledger or the run's
+// record did not answer, so the caller must see ev read again; parked says ev is
+// left for a run that holds no slot of the seat ([parkedRun]).
 func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	worked map[string]bool, memo *routeMemo, work map[string]runWork) bool {
+	worked map[string]bool, memo *routeMemo, work map[string]runWork) (answered, parked bool) {
 
 	held := e.mailHeld(handle)
 	if !held && e.answeredHeld(ctx, handle, runs, ev) {
-		return true
+		return true, false
 	}
 	id := ev.ID.String()
 	o := e.originOf(handle, ev)
@@ -1004,11 +1028,11 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			e.noteRouted(ctx, handle, to[0].run, id, routeLeftQueued, rulePaused, stayHeld, nil)
 		}
 		e.tellHeld(ctx, handle, ev, !isWorked && e.writesAsPerson(o, handle))
-		return true
+		return true, false
 	}
 	if len(to) == 0 {
 		e.leaveQueued(ctx, handle, runs, ev, o, why, memo)
-		return true
+		return true, false
 	}
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
 	// move of the seat does not forget, and memo for one filed since they were
@@ -1016,13 +1040,13 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
 		return run.HoldsWake(id) || memo.filed[run.LaunchID][id]
 	}) {
-		return true
+		return true, false
 	}
 	if e.forParked(handle, runs, ev) {
-		return true
+		return true, true
 	}
 	if to[0].rule == ruleConversation && slices.ContainsFunc(to, func(at routed) bool { return !takesNow(at.run) }) {
-		return true
+		return true, parkedRun(to[0].run)
 	}
 	refused, waits := false, false
 	for _, at := range to {
@@ -1036,14 +1060,21 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		}
 		joined, answered := e.joinRun(ctx, handle, at, id, wake, o, memo)
 		if !answered || joined {
-			return answered
+			return answered, false
 		}
 		refused = true
 	}
 	if refused && !waits {
 		e.explainWait(ctx, handle, ev, id, e.writesAsPerson(o, handle), takesNoMoreLine, e.waitsTold.tell)
 	}
-	return true
+	return true, waits && !refused && parkedRun(to[0].run)
+}
+
+// parkedRun reports whether run is parked, on a person, another run or a meet, or
+// answered and not yet carried on. One being collected, or wrapping up after its
+// turn, is back or gone within minutes.
+func parkedRun(run sandbox.PendingRun) bool {
+	return slices.Contains(sandbox.Awaiting, run.Status) || run.Status == sandbox.StatusAnswered
 }
 
 // takesNow reports whether run's record takes a message for its job now.

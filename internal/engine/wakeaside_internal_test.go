@@ -213,7 +213,14 @@ func besideRig(t *testing.T) (*routerRig, *sandbox.Coordinator) {
 func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator) {
 	t.Helper()
 	r := newRouterRig(t)
+	return r, besideRigOf(t, r, limit)
+}
+
+// besideRigOf is [besideRigCapped]'s coordinator over r.
+func besideRigOf(t *testing.T, r *routerRig, limit int) *sandbox.Coordinator {
+	t.Helper()
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
+	runner.TakesNotes = true
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
 		Runners:   map[string]sandbox.Runner{"claude-code": runner},
@@ -238,7 +245,7 @@ func besideRigCapped(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator)
 	if count := coordinator.SeatCount("swe"); count.Holding != 1 {
 		t.Fatalf("the seat counts %+v, want run-1 holding it", count)
 	}
-	return r, coordinator
+	return coordinator
 }
 
 // A BUSY SEAT'S WAKE IS ROUTED TO THE RUN IT RELATES TO AND WAITS ASIDE UNTIL THE

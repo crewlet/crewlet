@@ -82,7 +82,11 @@ func wakePlace(w steer.Wake, b provenance.Boundary) string {
 	if said != "" {
 		said += " What is quoted here names the item it was written on, and is no part of the message."
 	}
-	if w.Unplaced {
+	switch {
+	case w.Unplaced && on != "":
+		said += " It may be on one part of that, which its source does not name: the thread it was written in " +
+			"shows which."
+	case w.Unplaced:
 		said += " It may be on one part of its item, which its source does not name: the thread it was written " +
 			"in shows which."
 	}
