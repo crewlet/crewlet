@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -78,15 +77,15 @@ func TestWaitingCapturesListAcrossALeafsLinkWithoutTheirBodies(t *testing.T) {
 	}
 }
 
-// A PURGE NEEDS NO ROOM. A stream at its limit refuses the marker a KV delete
-// writes, so a drain that removed that way could empty nothing just when the
-// bucket is full; the purge takes the record from it all the same.
+// A PURGE NEEDS NO ROOM. A broker at its storage limit refuses the marker a KV
+// delete writes, so a drain that removed that way could empty nothing just when
+// the broker is full; the purge takes the record from it all the same.
 //
 // Mutation: remove the record with the bucket's own delete, and this is red.
-func TestAWaitingCaptureIsRemovedFromAFullStream(t *testing.T) {
+func TestAWaitingCaptureIsRemovedFromAFullBroker(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	nc := embeddedNATS(t)
+	ns, nc := embeddedServer(t)
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	p := coordtest.WidestHarnessPending()
 	if created, err := f.CreateHarnessPending(ctx, p); err != nil || !created {
@@ -96,21 +95,16 @@ func TestAWaitingCaptureIsRemovedFromAFullStream(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("read the capture = (%v, %v), want it", found, err)
 	}
-	stream, err := f.js.Stream(ctx, bucketStream(f.harnessPending))
-	if err != nil {
-		t.Fatalf("the bucket's stream: %v", err)
-	}
-	full := stream.CachedInfo().Config
-	full.MaxBytes = int64(stream.CachedInfo().State.Bytes)
-	full.Discard = jetstream.DiscardNew
-	if _, err = f.js.UpdateStream(ctx, full); err != nil {
-		t.Fatalf("hold the stream at what it stores: %v", err)
+	if err = ns.GlobalAccount().UpdateJetStreamLimits(map[string]server.JetStreamAccountLimits{"": {
+		MaxMemory: -1, MaxStore: int64(ns.GlobalAccount().JetStreamUsage().Store), MaxStreams: -1,
+		MaxConsumers: -1}}); err != nil {
+		t.Fatalf("hold the broker at what it stores: %v", err)
 	}
 	if err = f.harnessPending.Delete(ctx, coord.HarnessPendingKey(p.ID)); err == nil {
-		t.Fatal("a full stream took a marker, so this case shows nothing")
+		t.Fatal("a full broker took a marker, so this case shows nothing")
 	}
 	if removed, err := f.PurgeHarnessPending(ctx, p.ID, held.Version); err != nil || !removed {
-		t.Fatalf("purge from a full stream = (%v, %v), want it removed", removed, err)
+		t.Fatalf("purge from a full broker = (%v, %v), want it removed", removed, err)
 	}
 	if n := streamMessages(ctx, t, f, f.harnessPending); n != 0 {
 		t.Errorf("the stream holds %d messages after the purge, want none", n)

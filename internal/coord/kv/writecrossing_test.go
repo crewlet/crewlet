@@ -905,10 +905,16 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	}
 
 	// AND IN THE HARNESS PENDING BUCKET: a capture's head counts beside its
-	// body, so a body at the bound under any head is refused.
-	w := &deadlined{}
-	waiting, ok := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: w, bucket: "harness_pending"}, AcrossLink,
-		false, harnessPendingHolding).(headedWriter)
+	// body, so a body at the bound under any head is refused. A conditional
+	// write is the client's own publish, never the handle's.
+	var published []*nats.Msg
+	publish := func(_ context.Context, m *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+		published = append(published, m)
+		return &jetstream.PubAck{Sequence: 7}, nil
+	}
+	waiting, ok := settled(termed{term: jsapi.RequestTerm, publish: publish},
+		named{KeyValue: &deadlined{}, bucket: "harness_pending"}, AcrossLink, false,
+		harnessPendingHolding).(headedWriter)
 	if !ok {
 		t.Fatal("a settled bucket states no header")
 	}
@@ -920,11 +926,19 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 		t.Errorf("a capture of %d bytes under a head of %d = %v, want coord.ErrValueTooLarge naming its bound, 5242880",
 			len(body), len(head), err)
 	}
-	if len(w.writes) != 0 {
-		t.Fatalf("the refused capture reached the client %d times, want never", len(w.writes))
+	if len(published) != 0 {
+		t.Fatalf("the refused capture was published %d times, want never", len(published))
 	}
 	if _, err := waiting.update(t.Context(), capture, body[len(head):], 1, head); err != nil {
 		t.Errorf("a capture at its bound = %v, want it written", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("the capture at its bound was published %d times, want once", len(published))
+	}
+	if sent := published[0].Header.Get(harnessPendingHeader); sent != string(head) ||
+		len(sent)+len(published[0].Data) != coord.MaxHarnessPendingBytes {
+		t.Errorf("the capture went out under the head %q with a body of %d bytes, want %q and %d in all", sent,
+			len(published[0].Data), head, coord.MaxHarnessPendingBytes)
 	}
 
 	// AND IN THE SECRETS BUCKET, every key a credential's record: one past

@@ -994,6 +994,9 @@ func TestAWaitingTakeSettlesItsOwnWordAlone(t *testing.T) {
 			if got := leftOnRow(row); !slices.Equal(got, c.want) || !row.Launch.MemoryTaken {
 				t.Errorf("the row names %v, taken %v, want %v and taken", got, row.Launch.MemoryTaken, c.want)
 			}
+			if len(c.want) == 0 && row.MemoryLeftOut != nil {
+				t.Errorf("with nothing left out the row still holds a word of the take, %+v", row.MemoryLeftOut.LeftOuts())
+			}
 			if c.wrote && len(c.want) != 0 && row.MemoryLeftOut.OpID() != "op-1" {
 				t.Errorf("the settled word is under %q, want the take's own operation", row.MemoryLeftOut.OpID())
 			}

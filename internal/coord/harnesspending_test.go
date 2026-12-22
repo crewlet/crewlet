@@ -2,6 +2,7 @@ package coord_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,11 +91,13 @@ func TestANewerBuildsHeadStillNamesItsDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]any
+	// RAW FIELDS, so the widest size crosses as written, never through a float.
+	var fields map[string]json.RawMessage
 	if err = json.Unmarshal([]byte(raw), &fields); err != nil {
 		t.Fatal(err)
 	}
-	fields["v"], fields["later"] = coord.HarnessPendingVersion+1, "a field this build does not know"
+	fields["v"] = json.RawMessage(strconv.Itoa(coord.HarnessPendingVersion + 1))
+	fields["later"] = json.RawMessage(`"a field this build does not know"`)
 	newer, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
