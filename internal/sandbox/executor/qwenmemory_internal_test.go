@@ -368,6 +368,78 @@ func TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository(t *testing.T) {
 	}
 }
 
+// A REPOSITORY'S NOTES STAY ITS OWN WHEN THE RUN REMOVES ITS `.git`: a launch in
+// a workspace that is a checkout, its `.git` a link that leads nowhere in the box
+// included, records it, so once the run has taken the `.git` away the take still
+// hands back none of the notes there, and the box's next launch neither empties
+// nor restores over them.
+//
+// Mutations, each red: leave a launch's record of its scopes in a checkout
+// empty; take what the record names; clear what the last record names; drop it
+// from the next launch's record; judge a `.git` by `[ -e ]` alone.
+func TestARepositorysNotesStayItsOwnOnceItsGitIsGone(t *testing.T) {
+	t.Parallel()
+	for name, dangling := range map[string]bool{"a directory": false, "a link leading nowhere": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, box, _ := memoryBox(t)
+			r, paths := NewQwenCode(), PathsFor(box)
+			setQwenRelease(t, paths, qwenKeyNewestRead)
+			theirs := map[string]string{qwenTeamNotes + "/project/theirs.md": "theirs\n",
+				qwenLocalNotes + "/project/theirs.md": "theirs\n", qwenLocalMeta: "{\n  \"theirs\": 1\n}\n",
+				qwenLocalBaseline: `{"theirs":1}`}
+			for at, content := range theirs {
+				put(t, paths.Home, at, content)
+			}
+			git := filepath.Join(paths.Home, sandbox.WorkspaceSubdir, ".git")
+			if dangling {
+				if err := os.Symlink("/nowhere/app.git", git); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				put(t, paths.Home, sandbox.WorkspaceSubdir+"/.git/HEAD", "ref: refs/heads/main\n")
+			}
+			req := sandbox.RunRequest{MemorySetup: sandbox.MemorySetup{Made: true}, Memory: &sandbox.HarnessMemory{
+				Files: []sandbox.HarnessMemoryFile{{Path: qwenTeamNotes + "/project/seat.md", Content: "seat\n"}}}}
+			// The second launch is the box's next, in which no `.git` stands.
+			for _, launch := range []string{"the launch", "the box's next launch"} {
+				setup, err := r.clearMemory(ctx, box, paths, req, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+					t.Fatalf("restoreMemory: %v", err)
+				}
+				for at, content := range theirs {
+					if got, err := os.ReadFile(filepath.Join(paths.Home, at)); err != nil || string(got) != content {
+						t.Errorf("%s left the repository's %s as %q (%v), want it untouched", launch, at, got, err)
+					}
+				}
+				if _, err = os.Stat(filepath.Join(paths.Home, qwenTeamNotes, "project/seat.md")); err == nil {
+					t.Errorf("%s restored the seat's note among the repository's", launch)
+				}
+				if err = os.RemoveAll(git); err != nil {
+					t.Fatal(err)
+				}
+				take, err := r.TakeMemory(ctx, box, nil, nil)
+				if err != nil {
+					t.Fatalf("TakeMemory: %v", err)
+				}
+				if got := keysOf(changesByPath(take)); len(got) != 0 {
+					t.Errorf("after %s the take hands back %v, the repository's", launch, got)
+				}
+				left := leftByPath(take)
+				for _, scope := range []string{qwenTeamNotes, qwenLocalNotes, qwenLocalMeta, qwenLocalBaseline} {
+					if left[scope] != executorkeep.LeftInCheckout {
+						t.Errorf("after %s %s is left out as %q, want %q", launch, scope, left[scope], executorkeep.LeftInCheckout)
+					}
+				}
+			}
+		})
+	}
+}
+
 // QWEN'S PROJECT KEY IS THE MEASURED ONE FOR EACH RELEASE, NONE IS GUESSED,
 // AND A BOX TOO LONG TO KEY RUNS WITH MEMORY OFF: every directory a measured
 // release made for a realpath that fits is the key computed from that release

@@ -143,6 +143,12 @@ type memoryLaunch struct {
 	// neither restored nor is taken ([executorkeep.LeftUnlisted]).
 	Unlisted []string `json:"unlisted,omitempty"`
 
+	// InCheckout is each scope, stored, the launch found in a repository's
+	// checkout, or that the box's launch before it had: the repository's files,
+	// so a take leaves it out ([executorkeep.LeftInCheckout]) and the box's next
+	// launch neither empties nor restores it, whatever the run did to the `.git`.
+	InCheckout []string `json:"in_checkout,omitempty"`
+
 	// NotRestored is each store the launch could not write into the box as its
 	// object holds it, with its size: the harness ran without it, so nothing
 	// there is taken and its stored copy stands ([executorkeep.LeftNotRestored]).
@@ -384,7 +390,7 @@ const memoryListingMaxFiles = 1 << 16
 const memoryAloneMaxFiles = 4096
 
 // memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
-// scope after it, however many files it holds itself: sixteen times what a seat
+// directory after it, however many files it holds itself: sixteen times what a seat
 // may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
 // never keeps the memory in another from being taken. A fixed room, not the
 // equal shares bytes have ([shareListing]): how many files each scope holds is
@@ -394,6 +400,15 @@ const memoryLaterMaxFiles = 4096
 // memoryBounds is how many files a listing reads: together, alone, and left to
 // each later scope.
 type memoryBounds struct{ files, alone, later int }
+
+// left is the room a listing leaves for a scope it has not listed yet: one file
+// for a scope that is one.
+func (b memoryBounds) left(file bool) int {
+	if file {
+		return 1
+	}
+	return b.later
+}
 
 // memoryListBounds is what every listing is held to.
 var memoryListBounds = memoryBounds{files: memoryListingMaxFiles, alone: memoryAloneMaxFiles, later: memoryLaterMaxFiles}
@@ -539,14 +554,14 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		return ``
 	}
-	later := 0 // the scopes not listed yet
+	later := 0 // the room left for the scopes not listed yet
 	for _, s := range scopes {
 		if !s.besideAlone {
-			later++
+			later += bounds.left(s.file)
 		}
 	}
 	files := func(at, script string) string {
-		return `files ` + strconv.Itoa(later*bounds.later) + ` ` + q(at) + ` ` + script + ` `
+		return `files ` + strconv.Itoa(later) + ` ` + q(at) + ` ` + script + ` `
 	}
 	for _, s := range scopes {
 		if s.parent != "" {
@@ -560,7 +575,7 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		// WHAT IS AT NO DIRECTORY has no end where the scope is a link to one
 		// entered, or something above hides it ([memoryListScope]).
-		later--
+		later -= bounds.left(s.file)
 		itself := files("", `"$each"`) + q(s.dir) + ` -prune`
 		linked, missing := itself, `; elif [ -e `+q(s.dir)+` ]; then `+itself+`; else reached `+q(s.dir)+
 			` || printf 'H%s\0' `+q(s.stored)
@@ -603,13 +618,20 @@ func (s memoryScope) inCheckout(paths Paths, abs string) string {
 	}
 	var tests []string
 	for at := abs; at != ws; at = path.Dir(at) {
-		tests = append(tests, `[ -e `+shellword.Quote(at+"/.git")+` ]`)
+		tests = append(tests, holdsGit(at))
 	}
 	if s.WorkspaceRepo {
-		tests = append(tests, `[ -e `+shellword.Quote(ws+"/.git")+` ]`)
+		tests = append(tests, holdsGit(ws))
 	}
 	slices.Reverse(tests)
 	return strings.Join(tests, " || ")
+}
+
+// holdsGit is a test that dir holds a `.git`, one that is a link leading nowhere
+// in this box included.
+func holdsGit(dir string) string {
+	at := shellword.Quote(dir + "/.git")
+	return `[ -e ` + at + ` ] || [ -L ` + at + ` ]`
 }
 
 // memoryListScopes is how a listing finds row's scopes in a box whose placed
@@ -1050,7 +1072,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	cmd := clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchFiles()...) + "\n" + homeInsideShell(paths.Home)
 	if on {
 		for i, s := range row.Scopes {
-			if s.Shared {
+			if s.Shared || slices.Contains(prior.checkout, s.stored()) {
 				continue
 			}
 			here := s.at()
@@ -1094,6 +1116,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if !on {
 		return setup, nil
 	}
+	setup.checkout = prior.checkout
 	left := map[homeSide][]string{}
 	leave := func(side homeSide, stored string) {
 		if !slices.Contains(setup.uncleared, stored) {
@@ -1196,14 +1219,20 @@ type memoryCleared struct {
 	// home: neither restored nor taken
 	// ([memoryLaunch.Uncleared]).
 	uncleared []string
+
+	// checkout is each scope, stored, the box's last launch had in a checkout
+	// ([memoryLaunch.InCheckout]).
+	checkout []string
 }
 
 // priorMemory is where the box's last launch placed row's placed scopes, and
 // the stated places it restored them to as well; and the row as it kept it
-// ([memoryStore.recorded]).
+// ([memoryStore.recorded]), and its scopes in a checkout
+// ([memoryLaunch.InCheckout]).
 type priorMemory struct {
 	places, also map[string]string
 	row          memoryStore
+	checkout     []string
 }
 
 // memoryLaunchFiles is what a launch's memory setup clears once it has read
@@ -1258,7 +1287,8 @@ func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Pat
 	}
 	row = row.recorded(rec)
 	places, _ := row.recordedPlaces(rec.Places, rec.Left)
-	return priorMemory{places: places, also: row.recordedAlso(paths, rec.Also, places), row: row}, nil
+	return priorMemory{places: places, also: row.recordedAlso(paths, rec.Also, places), row: row,
+		checkout: rec.InCheckout}, nil
 }
 
 // RevertSetup brings a box taken for a next turn, kept or sealed, back to its
@@ -1576,7 +1606,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		return "", err
 	}
 	passed := setup.passedOver(row)
-	for _, u := range setup.uncleared {
+	for _, u := range slices.Concat(setup.uncleared, setup.checkout) {
 		passed[u] = true
 	}
 	delivered, err := listMemory(ctx, box, paths, row, placing.places, passed)
@@ -1599,7 +1629,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.Files,
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
-		Unlisted: delivered.unlisted, Uncleared: setup.uncleared}
+		Unlisted: delivered.unlisted, Uncleared: setup.uncleared, InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
 	if len(placing.also) > 0 {
 		rec.Also, rec.AlsoFiles = placing.also, map[string][]string{}
 	}
@@ -2130,6 +2160,9 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		case slices.Contains(rec.Unlisted, p):
 			skipped[p] = true
 			take.LeftOut.Add(p, executorkeep.LeftUnlisted)
+		case slices.Contains(rec.InCheckout, p):
+			skipped[p] = true
+			take.LeftOut.Add(p, executorkeep.LeftInCheckout)
 		}
 	}
 	outside, err := row.scopesElsewhere(ctx, box, paths, places)
