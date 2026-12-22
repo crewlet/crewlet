@@ -60,7 +60,8 @@ func specOf(d statelog.Domain) statelog.StreamSpec {
 	return d.Stream()
 }
 
-func (probeDomain) RecordVersion() int { return 1 }
+func (probeDomain) RecordVersion() int                  { return 1 }
+func (probeDomain) RecordFields() statelog.RecordFields { return nil }
 
 // Envelope decodes the half every build can read: a REAL decoder, since every
 // branch of the apply loop turns on one of its fields, and a constant would

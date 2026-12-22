@@ -65,9 +65,6 @@ var versionedFields = statelog.RecordFields{
 	{Name: "WorkingFor.Grants", Since: CarrierGrantsVersion, Path: []string{"working_for", "grants"}},
 }
 
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // GateRecordVersion is the version every gate-installing record carries, FOR
 // EVER.
 //

@@ -413,7 +413,7 @@ func qwenUnkeyedLaunch(t *testing.T, box sandbox.Sandbox, paths Paths) ([]os.Dir
 	}
 	projects, _ := os.ReadDir(filepath.Join(paths.Home, qwenProjects))
 	user, err := os.ReadFile(filepath.Join(paths.QwenMemoryDir(), "memories", "MEMORY.md"))
-	take, takeErr := r.TakeMemory(ctx, box, nil)
+	take, takeErr := r.TakeMemory(ctx, box, nil, nil)
 	if takeErr != nil {
 		t.Fatal(takeErr)
 	}
@@ -563,7 +563,7 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 					}
 				}
 				put(t, paths.Home, qwenProjects+"/"+key+"/memory/"+run.note, run.note+" on "+run.release+"\n")
-				take, err := r.TakeMemory(ctx, box, nil)
+				take, err := r.TakeMemory(ctx, box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -671,7 +671,7 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			if tc.held {
 				put(t, paths.Home, qwenProjects+"/"+dirs[0]+"/memory/deploys.md", "Mondays\n")
 			}
-			take, err := r.TakeMemory(ctx, box, nil)
+			take, err := r.TakeMemory(ctx, box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -689,6 +689,11 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 				if len(changes) != 0 || !maps.Equal(left, want) {
 					t.Errorf("the take changes %v and leaves out %v: want nothing taken, %v left out", keysOf(changes),
 						left, want)
+				}
+				for _, f := range take.LeftOut.Files {
+					if (f.Size > 0) != (f.Why == executorkeep.LeftOtherKey) {
+						t.Errorf("%s (%s) is sized %d: want another key's directory sized, and it alone", f.Path, f.Why, f.Size)
+					}
 				}
 				return
 			}
@@ -721,7 +726,7 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 				}
 			}
 			put(t, paths.Home, qwenProjects+"/"+dirs[0]+"/memory/second.md", "and then\n")
-			if take, err = r.TakeMemory(ctx, box, nil); err != nil {
+			if take, err = r.TakeMemory(ctx, box, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if changes = changesByPath(take); len(changes) != 1 || changes[stored+"second.md"].Captured == nil ||
@@ -818,7 +823,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			"  \"lastExtractionAt\": \"2026-12-21T09:00:00.000Z\"\n}\n")
 		put(t, paths.Home, qwenProjects+"/"+dir+"/dream-baseline.json", "{}")
 		put(t, paths.Home, qwenProjects+"/"+dir+"/undeclared.json", "{}")
-		take, err := r.TakeMemory(ctx, box, nil)
+		take, err := r.TakeMemory(ctx, box, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -828,7 +833,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			changed = []string{token + "/dream-baseline.json", token + "/memory/first.md", token + "/meta.json"}
 			left = map[string]executorkeep.LeftOutReason{token + "/undeclared.json": executorkeep.LeftNeverCarried}
 			if rec.Places[qwenProjects] != "" { // else the launch restored nothing the run could change
-				left[token+"/meta.json"] = executorkeep.LeftHeldBySeat
+				left[token+"/meta.json"] = executorkeep.LeftStateFile // held by the seat, and no note's text
 			}
 			kept = filepath.Join(paths.Home, qwenProjects, dir)
 		}
@@ -925,7 +930,7 @@ func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
 		if tc.untimed {
 			in = stateless
 		}
-		take, err := r.TakeMemory(ctx, in, nil)
+		take, err := r.TakeMemory(ctx, in, nil, nil)
 		must(err)
 		var want []string
 		switch {
@@ -977,7 +982,7 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 		{Path: token + "/memory/deploys.md", Content: "Fridays\n"}}}}
 	takes := func(name string, want map[string]executorkeep.LeftOutReason) {
 		t.Helper()
-		take, err := r.TakeMemory(t.Context(), box, nil)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1078,7 +1083,7 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 	put(t, paths.Home, qwenSkillsDir+"/crewlet-probe/SKILL.md", "no frontmatter\n")
 	put(t, paths.Home, qwenSkillsDir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
 	put(t, paths.QwenSkills(), "crewlet-probe/SKILL.md", "---\nname: crewlet-probe\ndescription: the run's\n---\nx\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1150,7 +1155,7 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 	put(t, paths.Home, rel+"/extract-cursor.json", `{"sessionId":"s","offset":9}`)
 	put(t, paths.Home, rel+"/consolidation.lock", "4242\n")
 	put(t, paths.Home, qwenMemoryDir+"/user-memory-consolidation.lock", "4242\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -1162,9 +1167,9 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 		switch {
 		case !ok || c.Captured == nil || *c.Captured != want[0]:
 			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want[0])
-		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || c.Format != want[1]:
-			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its keyed base, unloaded, %s",
-				p, c.Base, c.Unloaded, c.Format, want[1])
+		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || !c.StateFile || c.Format != want[1]:
+			t.Errorf("%s comes back with base %v, unloaded %v, state %v, format %q: want its keyed base, unloaded, "+
+				"state, %s", p, c.Base, c.Unloaded, c.StateFile, c.Format, want[1])
 		}
 	}
 	if len(changes) != 3 {

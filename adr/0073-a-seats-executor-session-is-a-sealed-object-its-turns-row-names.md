@@ -38,7 +38,7 @@
   - `internal/sandbox.TestTheScrubReadsTheLoginAgainWhereItIsRefreshed`
   - `internal/sandbox.TestEverySecretALaunchHandsItsBoxIsKeptForTheScrubAndNothingElse`
   - `internal/sandbox.TestWhatABoxWasHandedIsKeptBesideItsRowForItsJobAlone`
-  - `internal/executordomain.TestAnEndWhoseNewestCaptureWasNotKeptReleasesTheOlderOne`
+  - `internal/executordomain.TestAnEndNamingACaptureNotKeptKeepsTheOlderSessionAsOneGonePast`
   - `internal/executordomain.TestASessionSealedToASpoolUploadsAsTheObjectItsSealMinted`
   - `internal/sandbox.TestTheSwitchOffKeepsNothingAndStillEndsTheTurn`
   - `internal/sandbox/executor.TestAKeptSessionCarriesNoSecretTheEnginePutInItsBox`
@@ -256,7 +256,6 @@
   - `internal/sandbox.TestAWaiterThatRefreshesIsRefusedWithoutARecorder`
   - `internal/engine.TestTheWaiterKeepsARunsTokenFileCurrent`
   - `internal/executordomain.TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt`
-  - `internal/executordomain.TestAnEndStampedBelowFourIsAppliedByTheRuleItWasWrittenUnder`
   - `internal/executordomain.TestARowKeptUpToASessionItsTurnWentPastSaysSo`
   - `internal/sandbox.TestAnEndOfATurnThatEndedOnASaveSaysItWentOn`
   - `internal/sandbox.TestAnEndWithoutWentOnNeverCarriesAnUnkeptCaptureNewerThanItsRow`
@@ -1409,10 +1408,9 @@ dispatch's launch its own fence refused, a row the seat's next holder finished
 after all.
 
 **The end carries the turn's newest capture where it was not kept**
-(`executorkeep.Unkept`): applied, it releases the object an older capture's row
-named (an end stamped below version 4; a later amendment's keeps that session
-and says the turn went on past it), so the log never names an older session as
-the turn's last — the end being recorded, on every path but a frame's that
+(`executorkeep.Unkept`): the row keeps the session an older capture of it
+names and says the turn went on past it (a later amendment), so the log never
+names an older session as the turn's last — the end being recorded, on every path but a frame's that
 found no row, by the run's ending that read the row's stamps. And where the
 run's ending decides the end from the row and the run's bridged log alone — a
 loss, a stop — it says whether the turn's reply is known to have reached its
@@ -2226,11 +2224,9 @@ capture the record holds refused can be on the log all the same: a record its
 taker had handed on before a wait's settle read the turn's row and found it not
 there, which the log takes after (the amendment naming a capture's taker lease:
 "what the fence cannot reach"). So a turn whose record kept nothing may have
-its row naming a session older than the newest capture its end names unkept,
-which the older rule would take off beside an end saying nothing of going on.
+its row naming a session older than the newest capture its end names unkept.
 Every unkept capture an end names therefore rides an end that says the turn
-went on: an end this build writes without `went_on` names no unkept capture at
-all, and the older rule releases nothing of this build's.
+went on: an end without `went_on` names no unkept capture at all.
 
 **And the end names the turn's last word, which a reader holds the row's place
 to** (`executorkeep.Ending.LastWord`). Decided off the run's record, `went_on`
@@ -2268,13 +2264,8 @@ released it, beside the newer capture that was not kept (`Session.NotKept`),
 never that the capture its end named took it.
 
 **It is record version 4** (`End.Ending.WentOn`, and `End.Ending.LastWord`
-beside it), **and the apply branches on the end's stamp** (`wentOnVersion`): an end stamped 4 or above keeps the row's
-session whatever unkept attempt it names; one stamped below keeps the rule it
-was written under, the session released and nothing absorbed. Without the
-branch, an end a build at version 3 wrote during an upgrade would be applied by
-one rule on that build's copies and by another on this build's, and the copies
-would diverge. A record's meaning is fixed by its stamp: this reads nothing of
-an older build's data, and keeps the estate a pure function of the log.
+beside it), so a build that reads less retains the end rather than apply it by
+another rule, which would leave its copy apart from every other's.
 
 **What the row says, and to whom.** `executordomain.Session.WentOn` is true of
 a row naming an object whose ending says its turn went on past that session
@@ -2299,26 +2290,6 @@ it as far as the engine knows and may not hold the last of what it did
 (`prompts.BuildNextTurn`). A cut-off session is said to have been saved while
 its harness was still working, or as or after it was stopped
 (`prompts.InterruptedSession`), which is true of both.
-
-**What an upgrade costs.** A node at version 3 holds back an end that carries
-`went_on`, and with it every later record whose scope meets it: every capture
-is scoped to its whole seat, so every later record of that seat. Writes whose
-scope it covers are answered `Unavailable` there and served by another data
-node; its backup refuses while one is in its tail; and its collector's pass
-stops judging, so objects no row names wait for the upgrade to finish. Such
-ends are those of turns whose last word was not kept — a final capture refused,
-whether or not an earlier one was kept; a stop or a loss whose box was already
-gone after a capture taken while its job worked, or after an earlier launch's;
-a relaunch that ran and kept nothing — which are rarer than losses, and the
-stalls they cause last until every node runs this build, seat by seat. And an
-end that a node of this build without `data` routes to a data node still at
-version 3 loses `went_on` and `last_word` on the way: the estate router's server
-decodes a write's arguments into its own build's types, which drop a key it does
-not know, so that node writes the end stamped below 4, and every node applies it
-by the older rule, as before this amendment: a session beside a newer capture
-not kept is released, and one with none beside it is kept without a word that
-the turn went on past it — for as long as such a data node serves the seat's
-ends.
 
 **The alternative**, releasing only where the turn's last launch ran a session
 other than the one the row names and absorbing nothing after a release, keeps

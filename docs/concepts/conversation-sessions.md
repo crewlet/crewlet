@@ -175,6 +175,7 @@ older session instead, which ends before that work."
 | `box_refused` | yes | the box's harness said it does not continue the session, or could not be asked |
 | `restore_failed` | yes | the session's object could not be fetched or read, or the box's restore failed and its script started a session of its own |
 | `box_lost` | yes | the job was lost with its box before any capture of it |
+| `unstated` | yes | the session was not kept and nothing recorded why, which is a bug: the turn still ends |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
 | `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |

@@ -205,19 +205,23 @@ func ApplySetup(ctx context.Context, box Sandbox, steps []SetupStep, env map[str
 }
 
 // EnvironmentBrief is the "## Your environment" block for the harness: a
-// generic sandbox intro, each step's brief (where a config-authored git-auth
+// generic sandbox intro, workspace, the box's, by its path, since the harness
+// may start in a checkout below it ([WorkspaceVar]), each step's brief (where a config-authored git-auth
 // step names the token to use), then the connected MCP servers by name, and a
 // line for each that says what it is for ([MCPServer.Description]), then a
 // browser seat's browserBrief ([BrowserOutcome.Brief]). The steps make the
 // environment work however the agent reasons; the brief saves it rounds
 // rediscovering, or failing against, what is already provided.
-func EnvironmentBrief(steps []SetupStep, servers map[string]MCPServer, browserBrief string) string {
+func EnvironmentBrief(workspace string, steps []SetupStep, servers map[string]MCPServer, browserBrief string) string {
 	lines := []string{
 		"\n## Your environment",
 		"You are running autonomously inside an isolated sandbox with your " +
 			"own shell, filesystem, and a full developer toolchain (git, " +
 			"language runtimes, build tools). Work directly here — there is no " +
 			"other machine to set up.",
+		"Your workspace is `" + workspace + "` (`$" + WorkspaceVar + "`), whatever directory you start in: each " +
+			"repository checked out for you is a directory in it, and a path you give a tool to read from this " +
+			"box counts from it.",
 	}
 	for _, step := range steps {
 		if step.Brief != "" {

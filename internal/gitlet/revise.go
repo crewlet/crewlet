@@ -123,7 +123,7 @@ type SkippedOwner struct {
 // in the order its settings hold them; none where the revision touches all, every glob matching.
 type MatchedOwner struct {
 	Owner
-	// Paths is SENT BY THE HOME, at most MaxPathOwnerPaths; none from a home before [OwnedPathsVersion].
+	// Paths is SENT BY THE HOME, at most MaxPathOwnerPaths.
 	Paths []string `json:"paths,omitempty"`
 }
 
@@ -141,7 +141,7 @@ type OwnerAsk struct {
 // and the path owners whose globs its touched paths match.
 //
 // Every field is in the base format, as [OpRevise] is, but MeasuredAt and the globs of the matched
-// owners and the asks ([OwnedPathsVersion]).
+// owners and the asks ([versionedFields]).
 type Revise struct {
 	RepoID   string `json:"repo_id"`
 	ChangeID string `json:"change_id"`
@@ -185,7 +185,7 @@ type Revise struct {
 	// it took itself to be, which asked for them.
 	Node string `json:"node"`
 	// MeasuredAt is when the home read these facts, by its clock and to the microsecond: SENT BY THE
-	// HOME, zero from a home before [OwnedPathsVersion].
+	// HOME.
 	MeasuredAt time.Time `json:"measured_at,omitzero"`
 	// RequestedOwners is the path owners [MatchOwners] answered, and
 	// OwnersDigest the [OwnersDigest] of the owner rows they were matched
@@ -345,7 +345,7 @@ func matchingGlobs(globs, paths []string) []string {
 // object ids; a base that is not the head (this file's head); a branch target
 // and a position on the code log; touched paths within the facts' bounds and
 // classes naming them; a node id config admits; matched owners sorted and
-// once, their globs named exactly where measured facts do not touch all
+// once, their globs named exactly where the facts do not touch all
 // ([matchedGlobsProblem]); digests of SHA-256's width in lowercase hex; and
 // no field the writer stamps.
 func (r *Revise) validFields() error {
@@ -397,7 +397,6 @@ func (r *Revise) validFields() error {
 		return badField("revise.requested_owners", "%d owners, past the %d a repository names (MaxPathOwners)",
 			len(r.RequestedOwners), MaxPathOwners)
 	}
-	named := !r.MeasuredAt.IsZero() && !r.TouchesAll
 	for i, o := range r.RequestedOwners {
 		field := fmt.Sprintf("revise.requested_owners[%d]", i)
 		switch {
@@ -410,12 +409,12 @@ func (r *Revise) validFields() error {
 				"repository's settings hold them, each once", o.Kind, o.Ref, r.RequestedOwners[i-1].Kind,
 				r.RequestedOwners[i-1].Ref)
 		}
-		if err := matchedGlobsProblem(field+".paths", o, named, r.TouchesAll); err != nil {
+		if err := matchedGlobsProblem(field+".paths", o, r.TouchesAll); err != nil {
 			return err
 		}
 	}
-	if !r.MeasuredAt.IsZero() && r.MeasuredAt.UnixMicro() <= 0 {
-		return badField("revise.measured_at", "%s: an instant before 1970 is no home's reading",
+	if r.MeasuredAt.UnixMicro() <= 0 {
+		return badField("revise.measured_at", "%s: the facts name when their home measured them, after 1970",
 			r.MeasuredAt.Format(time.RFC3339Nano))
 	}
 	if len(r.OwnersDigest) != sha256.Size*2 || strings.Trim(r.OwnersDigest, "0123456789abcdef") != "" {
@@ -435,16 +434,14 @@ func (r *Revise) validFields() error {
 }
 
 // matchedGlobsProblem refuses a matched owner's globs as a revise carries them at field: named
-// exactly where the facts name them (named), at most MaxPathOwnerPaths, each a path glob, sorted and once.
-func matchedGlobsProblem(field string, o MatchedOwner, named, touchesAll bool) error {
+// exactly where they do not touch all, at most MaxPathOwnerPaths, each a path glob, sorted and once.
+func matchedGlobsProblem(field string, o MatchedOwner, touchesAll bool) error {
 	switch {
-	case named && len(o.Paths) == 0:
+	case !touchesAll && len(o.Paths) == 0:
 		return badField(field, "the home names the globs of every owner it matched, and names none of %s %s",
 			o.Kind, o.Ref)
-	case !named && len(o.Paths) > 0 && touchesAll:
+	case touchesAll && len(o.Paths) > 0:
 		return badField(field, "a revision that touches all names no glob: it touches every glob of every owner")
-	case !named && len(o.Paths) > 0:
-		return badField(field, "facts naming globs name when they were measured (measured_at)")
 	case len(o.Paths) > MaxPathOwnerPaths:
 		return badField(field, "%d globs, past the %d a path owner names (MaxPathOwnerPaths)", len(o.Paths),
 			MaxPathOwnerPaths)
@@ -616,8 +613,8 @@ func decideRevise(ctx context.Context, tx *sql.Tx, w ConversationWrite, roster R
 	for _, po := range owners {
 		globsOf[po.Owner] = po.Paths
 	}
-	// EACH OWNER'S MATCHED GLOBS: those the home names, and every glob it holds where a home of
-	// this build measured facts touching all. An older home's name none, so its asks name none.
+	// EACH OWNER'S MATCHED GLOBS: those the home names, and every glob it holds where the facts
+	// touch all.
 	matched := make([][]string, len(r.RequestedOwners))
 	for i, o := range r.RequestedOwners {
 		owns, ok := globsOf[o.Owner]
@@ -633,7 +630,7 @@ func decideRevise(ctx context.Context, tx *sql.Tx, w ConversationWrite, roster R
 			}
 		}
 		matched[i] = o.Paths
-		if r.TouchesAll && !r.MeasuredAt.IsZero() {
+		if r.TouchesAll {
 			matched[i] = owns
 		}
 	}

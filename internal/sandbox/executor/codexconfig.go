@@ -91,7 +91,9 @@ func waitSeconds(d time.Duration) int {
 // tool disabled, over a trusted repository's `.codex/config.toml` (measured
 // on 0.171.0: it otherwise switches them off); and the model's
 // shell inherits the run's environment less [codexShellExcluded], keeping
-// PATH, HOME, GIT_CONFIG_*, the sign-in and the seat's tool credentials.
+// PATH, HOME, GIT_CONFIG_*, the sign-in and the seat's tool credentials. Last,
+// for the shell to decide: an environment holding an API key has the server
+// keep its sign-in in memory ([codexMemoryStore]).
 func codexPosture(req sandbox.RunRequest) []string {
 	set := []string{
 		`sandbox_mode="danger-full-access"`,
@@ -131,11 +133,11 @@ func codexPosture(req sandbox.RunRequest) []string {
 	if req.Effort != "" {
 		set = append(set, "model_reasoning_effort="+tomlString(req.Effort))
 	}
-	out := make([]string, 0, 2*len(set))
+	out := make([]string, 0, 2*len(set)+1)
 	for _, kv := range set {
 		out = append(out, "-c", shellword.Quote(kv))
 	}
-	return out
+	return append(out, "${"+codexKeyEnv+":+-c "+shellword.Quote(codexMemoryStore)+"}")
 }
 
 // codexShellExcluded is what the commands a Codex run's model runs start

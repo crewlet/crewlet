@@ -2423,14 +2423,18 @@ test("a push naming the next launch before the stream ends closes it and says th
  * words, and a take that left nothing out draws nothing.
  *
  * Mutation: render nothing for a named file, and an apply no data node took
- * is read only in a node's log.
+ * is read only in a node's log; drop the size, and a store lost whole reads
+ * like a note.
  */
 test("a run's rail names what the take of its memory left out", () => {
+  const files = [
+    { path: "notes.md", why: "unapplied", size: null },
+    { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
+  ];
   const { container } = render(
-    <MemoryLeftOutSummary
-      run={run({ memory_left_out: { files: [{ path: "notes.md", why: "unapplied" }], more: 2 } })}
-    />,
+    <MemoryLeftOutSummary run={run({ memory_left_out: { files, more: 2 } })} />,
   );
+  expect(container.textContent).toContain("state.sqlite: 38 MiB, a database that could not be");
   expect(container.textContent).toContain("notes.md: no data node could apply it yet");
   expect(screen.getByText("and 2 files more")).toBeTruthy();
   cleanup();

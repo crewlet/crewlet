@@ -49,10 +49,7 @@ func unkeptLoss(c SessionCapture) executorkeep.Loss {
 	case CaptureBegun:
 		return executorkeep.LossCaptureLate
 	}
-	if c.Loss == "" {
-		return executorkeep.LossKeepFailed
-	}
-	return c.Loss
+	return c.Loss.Stated()
 }
 
 // placingRow is the run's row as a take places its capture by, read again while

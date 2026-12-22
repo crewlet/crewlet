@@ -859,6 +859,46 @@ func TestAGitThatIsNeitherADirectoryNorAFileNamesNoGitDirectory(t *testing.T) {
 	}
 }
 
+// THE FILES THAT SAY WHICH REPOSITORY A CLONE IS OF ARE READ WHOLE OR NOT USED,
+// since a first part alone could name another than git reads: a .git file, a
+// commondir and a config each past its bound name nothing, whatever they open
+// with.
+//
+// Mutation: read any of the three to its bound, and its row is red.
+func TestTheFilesNamingAClonesRepositoryAreReadWholeOrNotUsed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	gitDir := filepath.Join(root, "real")
+	finishedGit(t, gitDir)
+	put := func(path, body string, pad int) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body+strings.Repeat("\n", pad)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		pad  int
+		used bool
+	}{{"whole", 1, true}, {"past its bound", maxGitConfig, false}} {
+		put(filepath.Join(root, ".git"), "gitdir: "+gitDir, tc.pad)
+		if dir, ok := gitDirOf(root); ok != tc.used {
+			t.Errorf("a .git file %s names %q (%t), want it used %t", tc.name, dir, ok, tc.used)
+		}
+		put(filepath.Join(gitDir, "config"), origin("https://example.com/a.git"), tc.pad)
+		if url, ok := gitConfig(gitDir, "remote", "origin", "url"); ok != tc.used {
+			t.Errorf("a config %s gives the origin %q (%t), want it used %t", tc.name, url, ok, tc.used)
+		}
+		put(filepath.Join(gitDir, "commondir"), "..", tc.pad)
+		if dirs := gitDirs(gitDir); (len(dirs) == 2) != tc.used {
+			t.Errorf("a commondir %s gives the directories %q, want it used %t", tc.name, dirs, tc.used)
+		}
+		if err := os.Remove(filepath.Join(gitDir, "commondir")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A CHECKOUT'S FILE THAT IS NO REGULAR FILE IS NEVER WAITED ON: a FIFO at a
 // git directory's config, HEAD or commondir, at a SKILL.md, or where a skills
 // directory is looked for, answers at once as if absent or unreadable, and a

@@ -391,7 +391,7 @@ func (e *Engine) forgetBudgetPark(seat uuid.UUID) {
 
 // budgetDeliveryGone drops what handle's seat's parks recorded of a launch
 // refused below its floor for gone, the events of a delivery that will not come
-// back to the seat ([Dispatcher.Gone]): nothing would read it again, and kept,
+// back to the seat ([Engine.deliveryGone]): nothing would read it again, and kept,
 // it would grow the seat's record for as long as this node holds the seat.
 // Another delivery's record, its seat still parked or its next try still to
 // come, is kept.

@@ -34,7 +34,6 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			// (version 2), a sweep bounding what the log stamped and a
 			// revocation the applier stamps ([iamdomain.LogClockVersion]). A
 			// build reading the version below each retains it.
-			Fields:   iamdomain.VersionedFields(),
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
 			Rows:     iamdomain.NewRows,

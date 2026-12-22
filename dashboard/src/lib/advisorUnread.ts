@@ -16,6 +16,8 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
     "The week's budget stops couldn't be read, so an agent its budget stopped may be missing.",
   merges:
     "The week's merge decisions couldn't be read, so a repository whose merges wait for want of CI may be missing.",
+  failed_turns:
+    "How the week's failed work ended couldn't be read, so a reason agents' turns keep failing may be missing.",
   atlas: "The atlas couldn't be read, so what in it needs a person is missing.",
   atlas_sources:
     "The atlas's sources couldn't be read, so one that stopped reading may be missing.",
@@ -51,6 +53,7 @@ const UNREAD_NAMES: Readonly<Record<string, string>> = {
   runs: "the week's failed runs",
   budget_stops: "the week's budget stops",
   merges: "the week's merge decisions",
+  failed_turns: "how the week's failed work ended",
   atlas: "the atlas",
   atlas_sources: "the atlas's sources",
   alarms: "the engine's alarms",

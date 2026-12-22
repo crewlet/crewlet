@@ -1355,7 +1355,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		freshWiring = fresh
 	}
 	handle, err := runner.Start(ctx, box, RunRequest{
-		System:       buildSystem(req, browserOut),
+		System:       buildSystem(req, Workspace(box.Home()), browserOut),
 		Brief:        continued.brief,
 		FreshBrief:   continued.fresh,
 		RefusedBrief: continued.refused,
@@ -1395,6 +1395,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
 		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		Placement:  req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].
@@ -1835,7 +1836,7 @@ func summarise(brief string) string {
 // lists the operator's steps alone: a Gitlet repository is not the box's at
 // launch, and `code_checkout` tells the run where each checkout is and how it
 // pushes.
-func buildSystem(req LaunchRequest, browserOut *BrowserOutcome) string {
+func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome) string {
 	own := strings.TrimSpace(req.System)
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
@@ -1843,7 +1844,7 @@ func buildSystem(req LaunchRequest, browserOut *BrowserOutcome) string {
 	listed := toolsListed(req.MCPServers)
 	parts := []string{
 		own,
-		strings.TrimSpace(EnvironmentBrief(req.Setup, req.MCPServers,
+		strings.TrimSpace(EnvironmentBrief(workspace, req.Setup, req.MCPServers,
 			browserOut.Brief(listed, req.Ask.Leads))),
 		strings.TrimSpace(req.Ask.text(listed)),
 		workLeftRunning(listed),
@@ -1904,9 +1905,8 @@ func withTelemetry(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (m
 }
 
 // jobEnvFor is the environment a job is started with in box: the launch's own
-// with the run's telemetry ([withTelemetry]), and beneath both each of
-// [LaunchRequest.HomePaths] joined onto box's own home, so the path is right
-// in every backend's box. A copy where it adds a path, never the launch's map.
+// with the run's telemetry ([withTelemetry]), and the paths of box's own home
+// ([withHomePaths]). A copy, never the launch's map.
 // An error where the telemetry's token cannot be minted ([withTelemetry]).
 func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[string]string, error) {
 	env, err := withTelemetry(m, req, box, runner)
@@ -1916,19 +1916,18 @@ func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[s
 	return withHomePaths(env, req, box), nil
 }
 
-// withHomePaths is env with each of [LaunchRequest.HomePaths] joined onto box's
-// own home beneath it, a copy where it adds a path: the environment a job is
+// withHomePaths is a copy of env with each of [LaunchRequest.HomePaths] joined
+// onto box's own home beneath it, so the path is right in every backend's box,
+// and box's workspace above it ([WorkspaceVar]): the environment a job is
 // started with but for its telemetry ([jobEnvFor]), which is also what the
 // launch reads an OpenCode box's point under ([PointAsk.Env]).
 func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[string]string {
-	if len(req.HomePaths) == 0 {
-		return env
-	}
-	out := make(map[string]string, len(env)+len(req.HomePaths))
+	out := make(map[string]string, len(env)+len(req.HomePaths)+1)
 	for name, rel := range req.HomePaths {
 		out[name] = path.Join(box.Home(), rel)
 	}
 	maps.Copy(out, env)
+	out[WorkspaceVar] = Workspace(box.Home())
 	return out
 }
 

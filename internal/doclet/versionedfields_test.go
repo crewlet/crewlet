@@ -26,7 +26,7 @@ func TestAClosedPagesRecordVersionGainsNoField(t *testing.T) {
 		5: {"WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
-	for _, field := range doclet.VersionedFields() {
+	for _, field := range (doclet.Domain{}).RecordFields() {
 		got[field.Since] = append(got[field.Since], field.Name)
 	}
 	for version, want := range closed {
