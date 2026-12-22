@@ -295,6 +295,14 @@ var allowed = []Allowance{
 	// skip is matched to its entry by the test's exact name.
 	// -----------------------------------------------------------------
 	{
+		Package: "internal/sandbox/executor",
+		Test:    "TestARecordsDirectoryIsReadAsARealContainerHoldsIt",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case whose container holds other bytes than " +
+			"its host at one path, so the only one that proves a script's own find follows a linked records " +
+			"directory in the container; the engine's reads are proven beside it on a stand-in runtime.",
+	},
+	{
 		Package: "internal/imagetest",
 		Test:    "TestABuildThatFailsSaysWhy",
 		When:    Environment,

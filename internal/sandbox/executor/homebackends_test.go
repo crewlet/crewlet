@@ -76,11 +76,18 @@ const (
 	standInContainer  = "CREWLET_TEST_CONTAINER"
 )
 
+// hostSide and boxSide are what a container's or a pod's commands see apart
+// from this host: a path naming the first reads, in the box, below the second.
+const (
+	hostSide = "/host-side/"
+	boxSide  = "/box-side/"
+)
+
 // standInRuntime is a container runtime's CLI that runs each container's
 // processes on this host: a `run` records where its home is mounted from, an
-// `exec` runs its command with the box's home spelled as that directory, its
-// input handed on only under -i as a runtime hands it, and an `rm` ends every
-// process the container's execs started.
+// `exec` runs its command with the box's home spelled as that directory and
+// [hostSide] as [boxSide], its input handed on only under -i as a runtime hands
+// it, and an `rm` ends every process the container's execs started.
 const standInRuntime = `#!/bin/sh
 verb=$1; shift
 case $verb in
@@ -113,7 +120,7 @@ exec)
 	read -r HOME < "$` + standInRuntimeDir + `/$1" || exit 125
 	export HOME ` + standInContainer + `="$1"
 	shift 3
-	move() { printf '%s\n' "$1" | sed 's|` + sandbox.DefaultHome + `|'"$HOME"'|g'; }
+	move() { printf '%s\n' "$1" | sed 's|` + sandbox.DefaultHome + `|'"$HOME"'|g;s|` + hostSide + `|` + boxSide + `|g'; }
 	if [ -n "$envf" ]; then
 		while IFS= read -r kv; do export "${kv?}"; done < "$envf"
 	fi
@@ -171,6 +178,7 @@ func (s shortTemp) TempDir() string { return shortDir(s.TB) }
 func kubeHomeBox(t *testing.T) sandbox.Sandbox {
 	t.Helper()
 	cluster := kubetest.New(shortTemp{t})
+	cluster.Moves = []string{hostSide, boxSide}
 	cluster.OnSecret = func(pod corev1.Pod, _ corev1.Secret) { cluster.Ready(pod.Name) }
 	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
 		Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),

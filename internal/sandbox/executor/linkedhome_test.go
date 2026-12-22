@@ -223,6 +223,8 @@ case "$3" in export | snapshot) cp "$4" "$5";; *) exit 3;; esac
 			{entry: ".grok/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
 			{entry: ".grok/AGENTS.md", own: "Mine.\n", lands: linkedRule},
 			{entry: ".grok/agent-host", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".grok/agent-host/sessions", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".grok/agent-host/daemon-logs", file: "mine.txt", own: "Mine.\n"},
 		},
 	},
 	executor.AntigravityCLIName: {
@@ -239,6 +241,9 @@ printf '{"event":"init","conversation_id":"%s"}\n{"event":"result","result":{"co
 			{entry: ".gemini", file: "GEMINI.md", own: "Mine.\n"},
 			{entry: ".gemini/config", file: "mcp_config.json", own: `{"mcpServers":{"mine":{"command":"true"}}}`},
 			{entry: ".gemini/antigravity-cli", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".gemini/antigravity-cli/brain", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".gemini/antigravity-cli/conversations", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".gemini/antigravity-cli/log", file: "mine.txt", own: "Mine.\n"},
 		},
 	},
 	executor.MuseName: {
@@ -258,6 +263,7 @@ p=$HOME/.local/share/muse/sessions/2026/11/22/$s; mkdir -p "$p" && cp "$c/record
 			{entry: ".agents/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
 			{entry: ".local", file: "share/muse/mine.txt", own: "Mine.\n"},
 			{entry: ".local/share/muse", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".local/share/muse/sessions", file: "mine.txt", own: "Mine.\n"},
 		},
 	},
 	executor.KimiName: {
@@ -543,37 +549,177 @@ func (c linkedCase) collects(t *testing.T, handle sandbox.RunHandle) {
 // linked inside the home and out of it: a launch, collected with what its
 // harness wrote through the link, a launch killed as its harness starts, and
 // the next launch of another harness all succeed, the link stays to its
-// target, and the target holds the person's own after each.
+// target, and the target holds the person's own after each. A test a runner,
+// so shards deal them apart.
 //
 // Mutations, each red: reach one runner's home file, at its launch, its clear
 // or its collection, around its HomeFiles; rename a write over the link; drop
-// a runner's rows.
-func TestEveryLinkedHomeEntryLaunchesAndClears(t *testing.T) {
-	backends := homeBackends(t)
+// a runner's rows or its test.
+func TestEveryRunnerHasItsLinkedHomeEntriesTested(t *testing.T) {
 	t.Parallel()
 	for _, h := range executor.Registered() {
-		if len(linkedRunners[h.Name()].entries) == 0 {
-			t.Errorf("%s drives a box and has no linked home entry here: add its rows to linkedRunners", h.Name())
-			continue
+		if len(linkedRunners[h.Name()].entries) == 0 || linkedTests[h.Name()] == nil {
+			t.Errorf("%s drives a box and has no linked home entry here: add its rows to linkedRunners and its test to "+
+				"linkedTests", h.Name())
 		}
+	}
+}
+
+// linkedTests is each runner's test of its linked home entries.
+var linkedTests = map[string]func(*testing.T){
+	executor.AntigravityCLIName: TestAntigravityLaunchesAndClearsItsLinkedHomeEntries,
+	executor.ClaudeCodeName:     TestClaudeCodeLaunchesAndClearsItsLinkedHomeEntries,
+	executor.CodexName:          TestCodexLaunchesAndClearsItsLinkedHomeEntries,
+	executor.CopilotName:        TestCopilotLaunchesAndClearsItsLinkedHomeEntries,
+	executor.GrokName:           TestGrokLaunchesAndClearsItsLinkedHomeEntries,
+	executor.HermesName:         TestHermesLaunchesAndClearsItsLinkedHomeEntries,
+	executor.KimiName:           TestKimiLaunchesAndClearsItsLinkedHomeEntries,
+	executor.MuseName:           TestMuseLaunchesAndClearsItsLinkedHomeEntries,
+	executor.OpenCodeName:       TestOpenCodeLaunchesAndClearsItsLinkedHomeEntries,
+	executor.PiName:             TestPiLaunchesAndClearsItsLinkedHomeEntries,
+	executor.QwenCodeName:       TestQwenCodeLaunchesAndClearsItsLinkedHomeEntries,
+}
+
+func TestAntigravityLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.AntigravityCLIName)
+}
+
+func TestClaudeCodeLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.ClaudeCodeName)
+}
+
+func TestCodexLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.CodexName)
+}
+
+func TestCopilotLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.CopilotName)
+}
+
+func TestGrokLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.GrokName)
+}
+
+func TestHermesLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.HermesName)
+}
+
+func TestKimiLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.KimiName)
+}
+
+func TestMuseLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.MuseName)
+}
+
+func TestOpenCodeLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.OpenCodeName)
+}
+
+func TestPiLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.PiName)
+}
+
+func TestQwenCodeLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
+	linkedEntries(t, executor.QwenCodeName)
+}
+
+// linkedEntries is runner's rows on every backend, a box a backend.
+func linkedEntries(t *testing.T, runner string) {
+	t.Helper()
+	backends := homeBackends(t)
+	t.Parallel()
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			t.Parallel()
+			c := newLinkedCase(t, runner, b.box(t))
+			groups := linkedTogether(c.entries)
+			for g, group := range groups {
+				names := make([]string, len(group))
+				for i, e := range group {
+					names[i] = strings.ReplaceAll(e.entry, "/", "_")
+				}
+				for _, inside := range []bool{true, false} {
+					where := " out of the home"
+					if inside {
+						where = " in the home"
+					}
+					t.Run(strings.Join(names, " ")+where, func(t *testing.T) {
+						// THE NEXT HARNESS LAUNCHES WHOLE ONCE A BOX, and is its
+						// launch's clear alone else ([executor.Runner.ClearArtifacts]), the
+						// first a launch writes in a home and all this one does to
+						// another harness's entries.
+						whole := g == len(groups)-1 && !inside
+						c.launchesAndClears(t, c.link(t, group, c.dotfiles(t, inside), inside), whole)
+					})
+				}
+			}
+		})
+	}
+}
+
+// hostsOwn is what a case writes for a record's summary where this host, and
+// not the box, holds the file.
+const hostsOwn = "THE-HOSTS-OWN"
+
+// offTheRecord asks session's summary beside a take, so every harness reads it
+// off the record itself: with none asked, Codex reads its session's archive.
+func offTheRecord(session, release string) sandbox.MainThreadAsk {
+	return sandbox.MainThreadAsk{Session: session, Release: release, Ended: true, Summary: true,
+		Takes: []sandbox.AskedTake{{Take: "none-served"}}}
+}
+
+// AN ENGINE'S READ OF A RECORD BEHIND A LINK IS THE BOX'S, NEVER THIS HOST'S: a
+// container's or a pod's records directory linked to an absolute path that
+// holds one record here and another in the box is read as the box holds it, by
+// each runner whose summary and receipts the engine reads off the record.
+// Which file a script's own `find` enters is the kernel's, one here for both
+// ([TestARecordsDirectoryIsReadAsARealContainerHoldsIt]).
+//
+// Mutation: open the record a runner found on this host, and its rows go red.
+func TestALinkedRecordIsReadAsItsBoxHoldsIt(t *testing.T) {
+	backends := homeBackends(t)
+	t.Parallel()
+	for name, entry := range map[string]string{executor.CodexName: ".codex/sessions",
+		executor.CopilotName: ".copilot/session-state", executor.KimiName: ".kimi-code/sessions"} {
 		for _, b := range backends {
-			t.Run(h.Name()+"/"+b.name, func(t *testing.T) {
+			if b.name == "direct" { // its box is this host
+				continue
+			}
+			t.Run(name+"/"+b.name, func(t *testing.T) {
 				t.Parallel()
-				c := newLinkedCase(t, h.Name(), b.box(t))
-				for _, group := range linkedTogether(c.entries) {
-					names := make([]string, len(group))
-					for i, e := range group {
-						names[i] = strings.ReplaceAll(e.entry, "/", "_")
+				c := newLinkedCase(t, name, b.box(t))
+				dir := shortDir(t)
+				here, inBox := dir+strings.TrimSuffix(hostSide, "/"), dir+strings.TrimSuffix(boxSide, "/")
+				if err := os.Symlink(here, inBox); err != nil { // one content until the run is over
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(c.entries, func(e linkedEntry) bool { return e.entry == entry })
+				if i < 0 {
+					t.Fatalf("%s has no row for %s", name, entry)
+				}
+				c.link(t, c.entries[i:i+1], here, false)
+				res, err := c.run.Collect(t.Context(), c.box, c.ended(t, "the launch", c.run, c.req), queue.NewAnswerBudget(nil))
+				if err != nil {
+					t.Fatalf("Collect: %v", err)
+				}
+				if err := errors.Join(os.Remove(inBox), os.CopyFS(inBox, os.DirFS(here))); err != nil {
+					t.Fatal(err)
+				}
+				changed := 0
+				if err := filepath.WalkDir(here, func(path string, d fs.DirEntry, err error) error {
+					if err != nil || !d.Type().IsRegular() {
+						return err
 					}
-					for _, inside := range []bool{true, false} {
-						where := " out of the home"
-						if inside {
-							where = " in the home"
-						}
-						t.Run(strings.Join(names, " ")+where, func(t *testing.T) {
-							c.launchesAndClears(t, c.link(t, group, c.dotfiles(t, inside), inside))
-						})
-					}
+					body := hostFile(t, path)
+					changed += strings.Count(body, c.summary)
+					return os.WriteFile(path, []byte(strings.ReplaceAll(body, c.summary, hostsOwn)), 0o600) //nolint:gosec // the case's own files
+				}); err != nil || changed == 0 {
+					t.Fatalf("the record holds its summary %d times on this host (%v)", changed, err)
+				}
+				got := c.run.ReadMainThread(t.Context(), c.box, offTheRecord(res.SessionID, res.HarnessVersion))
+				if !strings.Contains(got.Summary.Text, c.summary) || strings.Contains(got.Summary.Text, hostsOwn) {
+					t.Errorf("the record's summary reads %+v, want the box's own %q", got.Summary, c.summary)
 				}
 			})
 		}
@@ -598,8 +744,9 @@ func (c linkedCase) ownKept(t *testing.T, step string, l linkedAt) {
 	}
 }
 
-// launchesAndClears is one case: linked's entries links, three launches.
-func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt) {
+// launchesAndClears is one case: linked's entries links, two launches, and the
+// next harness's, or its clear alone.
+func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt, whole bool) {
 	t.Helper()
 	handle := c.ended(t, "the first launch", c.run, c.req)
 	for i, l := range linked {
@@ -623,7 +770,11 @@ func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt) {
 	for _, l := range linked {
 		c.linkKept(t, "the killed run", l)
 	}
-	c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work"})
+	if whole {
+		c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work"})
+	} else if _, err := c.next.ClearArtifacts(t.Context(), c.box); err != nil {
+		t.Fatalf("the next launch's clear, of another harness: %v", err)
+	}
 	for _, l := range linked {
 		c.ownKept(t, "the next run", l)
 		if left := textUnder(t, l.target); l.lands != "" && !l.stays && strings.Contains(left, l.lands) {
