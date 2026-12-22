@@ -337,7 +337,7 @@ const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
 // `app-server` over stdio (the guard) records argv, directory, home, environment and
-// requests (none under a login's home) and prints record/config-read, else the run's layers; `--listen`
+// requests (none under the box's own home) and prints record/config-read, else the run's layers; `--listen`
 // records argv and runs this binary as the server; `exec` appends its argv to
 // record/execs and its environment to record/env-every, the first records argv,
 // stdin and environment, clones ([codexStandInClone]), answers `done` on its
@@ -361,7 +361,7 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	}, "\n")
 	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s
 dies() { sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
-if [ "$1" = app-server ] && [ "$2" != --listen ] && [ -s "$CODEX_HOME/auth.json" ]; then
+if [ "$1" = app-server ] && [ "$2" != --listen ] && [ "$CODEX_HOME" = %[12]s ]; then
   i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
   printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; exit 0
 fi
@@ -423,7 +423,7 @@ esac
 exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
 		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
-		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()))
+		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()))
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 
