@@ -466,9 +466,10 @@ what may be written for it, so the request says when it was filed to wait
   are two streams, whose leaders may be two members of a cluster, and a leader
   may give way to another: what was done within the difference of their clocks may
   be judged on its other side.
-- **A removal nobody can date counts as after the filing**: a file the set lost
-  and keeps no instant of stays gone, and is named. That is one an older build
-  applied, one past the operation ledger's horizon, which nothing that still
+- **A removal nobody can date counts as after the filing**: of a file the set
+  lost and keeps no instant of, what the turn was given stays gone, and the file
+  is named; what the turn added lands. Qwen Code's metadata decides for itself
+  here too. An undated removal is one an older build applied, one past the operation ledger's horizon, which nothing that still
   waits predates, and one past the 512 a set keeps, the oldest first. A file a
   late capture makes where nothing says when the last one went is as of its
   landing, for the same reason.
@@ -488,6 +489,10 @@ what may be written for it, so the request says when it was filed to wait
   catch a turn that removes an entry and appends its rewording at the end. Such a
   file is judged whole: in order unless it was changed after the filing. An entry
   the turn only removed, reworded since, stands and its file is named.
+- **A key two waiting captures share can bring a deleted line back.** One added a
+  line under a key without having seen the line another run kept under it, a
+  second reworded that line, and a person deleted the file before either landed:
+  the first's line lands, and the second's rewording replaces it.
 - **Text lost so holds the turn's removals**, as every change not kept does: the
   turn may have moved a note's text into the entry that did not land.
 - **A removed seat's capture is refused for good** (`ErrSeatRemoved`): a new
