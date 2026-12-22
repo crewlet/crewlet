@@ -1,6 +1,7 @@
 package iamdomain
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestTheStampIsTheLowestVersionThatReadsTheRecord(t *testing.T) {
 		return env.V, err
 	}
 	// A FIELD A LATER BUILD ADDS, on every op.
-	later := append(VersionedFields(), statelog.VersionedField{
+	later := append(slices.Clone(versionedFields), statelog.VersionedField{
 		Name: "MutationRecord.Reason", Since: RecordVersion + 1,
 		Path: []string{"reason"}})
 
@@ -92,7 +93,7 @@ func TestTheStampIsTheLowestVersionThatReadsTheRecord(t *testing.T) {
 	gateField := statelog.VersionedField{
 		Name: "MutationRecord.Reason", Since: RecordVersion + 1,
 		Op: string(OpRemove), Path: []string{"reason"}, Gate: true}
-	changed := append(VersionedFields(), gateField)
+	changed := append(slices.Clone(versionedFields), gateField)
 	gate.V = 0
 	if got, err := stamped(gate, changed); err != nil || got != RecordVersion+1 {
 		t.Errorf("a removal carrying its own changed apply is stamped (%d, %v), "+
@@ -101,7 +102,7 @@ func TestTheStampIsTheLowestVersionThatReadsTheRecord(t *testing.T) {
 	}
 	// AND NOTHING BESIDE IT: a field above the gate's own is one the gate
 	// did not need, and an older node would leave service for it.
-	beside := append(VersionedFields(), gateField, statelog.VersionedField{
+	beside := append(slices.Clone(versionedFields), gateField, statelog.VersionedField{
 		Name: "MutationRecord.Actor", Since: RecordVersion + 2,
 		Path: []string{"actor"}})
 	gate.Actor = "ana.admin"

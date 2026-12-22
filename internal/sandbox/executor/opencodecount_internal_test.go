@@ -257,7 +257,7 @@ func TestAFileAfterTheReplyMarksTheCount(t *testing.T) {
 // AN OPENCODE COUNT NAMES ITS REPLY'S PROVIDER, which the figure is the
 // provider's report of, so a continuation on another provider's model is not
 // held to it; and a provider that does not read, or that no record may carry
-// as itself (sandbox.ValidCountProvider), leaves the count unread, its
+// as itself (sandbox.ValidCountAnchor), leaves the count unread, its
 // identity with it, rather than a count with no provider beside it, until a
 // later reply that names one anchors the count again.
 //
@@ -273,7 +273,7 @@ func TestAnOpenCodeCountNamesItsReplysProvider(t *testing.T) {
 		"none":                    `null`,
 		"empty":                   `""`,
 		"no string":               `7`,
-		"past its bound":          fmt.Sprintf("%q", strings.Repeat("p", sandbox.MaxCountProviderBytes+1)),
+		"past its bound":          fmt.Sprintf("%q", strings.Repeat("p", sandbox.MaxCountAnchorBytes+1)),
 		"a byte a record escapes": `"a\"b"`,
 	} {
 		read := ocRead(t, ocDoc(t, ocReply("msg_a", provider, `[]`, 1000, 0, 0, 30, 0)), "2.3.2")
@@ -408,8 +408,8 @@ func TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft(t *testing.T) {
 	box.Put(paths.SessionCapture(), string(doc))
 	got := New(OpenCode{}).ReadMainThread(t.Context(), box, ask)
 	wantBound(t, got.Count, 1272)
-	if got.Provider != "stub" || got.Next != (sandbox.NextRequest{Tokens: 1272}) {
-		t.Errorf("the read names %q and estimates %+v, want stub and 1272", got.Provider, got.Next)
+	if got.Anchor != "stub" || got.Next != (sandbox.NextRequest{Tokens: 1272}) {
+		t.Errorf("the read names %q and estimates %+v, want stub and 1272", got.Anchor, got.Next)
 	}
 	if delivered := box.Delivered(); delivered != int64(len(doc)) {
 		t.Errorf("the read streamed %d bytes of a %d-byte export, want it once", delivered, len(doc))

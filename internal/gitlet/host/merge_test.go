@@ -135,7 +135,7 @@ func (c *mergeCase) recordFacts(n int64) gitlet.ChangeDue {
 		c.T.Fatalf("read revision %d's facts: %+v %v", d.Revision, read, err)
 	}
 	f := read.RevisionFacts
-	_, digest := gitlet.MatchOwners(due.PathOwners, f.Touched, f.TouchesAll)
+	matched, digest := gitlet.MatchOwners(due.PathOwners, f.Touched, f.TouchesAll)
 	held, humanDigest, err := gitlet.MatchTargetHumanPaths(due.Gates, d.TargetRef, f.Touched, f.TouchesAll, f.Classes)
 	if err != nil {
 		c.T.Fatalf("match revision %d's human paths: %v", d.Revision, err)
@@ -144,8 +144,9 @@ func (c *mergeCase) recordFacts(n int64) gitlet.ChangeDue {
 		ChangeID: d.ID, N: d.Revision, HeadOID: d.Head, TargetRef: d.TargetRef, TargetOID: d.Tip,
 		TargetPosition: d.TipPosition, BaseOID: f.MergeBase, BaseTree: f.BaseTree, HeadTree: f.HeadTree,
 		PatchID: f.PatchID, PatchIDOmitted: f.PatchIDOmission == gitlet.OmittedPastBound, Touched: f.Touched,
-		TouchesAll: f.TouchesAll, Classes: f.Classes, Node: "solo-a", OwnersDigest: digest, HumanPaths: held,
-		HumanPathsDigest: humanDigest}})
+		TouchesAll: f.TouchesAll, Classes: f.Classes, Node: "solo-a",
+		MeasuredAt: time.Now().UTC().Truncate(time.Microsecond), RequestedOwners: matched, OwnersDigest: digest,
+		HumanPaths: held, HumanPathsDigest: humanDigest}})
 	if err != nil || res.Refusal != "" {
 		c.T.Fatalf("record revision %d's facts: %+v %v", d.Revision, res, err)
 	}

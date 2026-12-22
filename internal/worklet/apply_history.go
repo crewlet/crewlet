@@ -366,17 +366,11 @@ func appsColumn(record MutationRecord) string {
 }
 
 // workingForColumn is whom a record was written for as
-// `tracker_history.working_for` holds it: the carrier's JSON from a record at
-// [WorkingForVersion] or above that carries one, and NULL for every other, so
-// every node writes the same row (ADR-0109). The work pickup reads it
+// `tracker_history.working_for` holds it: the carrier's JSON, and NULL for a
+// record that carries nobody (ADR-0109). The work pickup reads it
 // ([readyAssignedArm], [readyCreatedArm]).
-//
-// Kept from the carrier's first build on, before anything read it: a
-// replicated migration runs on each node when it opens, not at a log position,
-// so a column filled only by a later build would differ between nodes by when
-// each upgraded.
 func workingForColumn(record MutationRecord) any {
-	if record.V < WorkingForVersion || record.WorkingFor == nil {
+	if record.WorkingFor == nil {
 		return nil
 	}
 	return jsonOf(record.WorkingFor.Kept())

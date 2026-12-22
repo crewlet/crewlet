@@ -90,7 +90,8 @@
 // bridge's steer_take, hands the answer over through the adapter, and exits 0
 // whatever happened, so a firing never stops the harness; a take the harness
 // never got is told again. A run continuing a Codex session runs it as
-// codex-renew (codexrenew.go; below), then codex-resume (codexresume.go).
+// codex-renew (codexrenew.go; below), then codex-resume (codexresume.go); a
+// Codex run on an API key runs it as codex-sign-in first (codexsignin.go).
 //
 // # Checkouts below the working directory
 //
@@ -187,8 +188,10 @@
 // spec names none). Its `budget` (Hermes's, hermesrepo.go, needing `gated`;
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
-// (checkoutrepoconfig.go). It keeps what it handed in state/launched.json, for
-// copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
+// (checkoutrepoconfig.go), or sets the folders a harness that starts in a
+// checkout trusts (copilotstart.go; checkout-start prints it where its config loads). It
+// keeps what it handed in state/launched.json, for copilot-launch
+// (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
 // once, under state's lock, copies its skills, and writes in its harness's
@@ -278,19 +281,16 @@
 // writes it plain again before appending to it. The gate's cut and renew,
 // the run's start in the rollout and every pack read the plain file before
 // Codex runs, so codex-materialize writes plain, first, every compressed
-// rollout of the thread under -sessions as Codex would: decoded beside it,
-// its mode and mtime kept, linked in under the plain name and never over a
-// file there, which wins (Codex writes it before removing the `.zst`), the
-// `.zst` then removed: a resume takes a stale `.zst` over a plain copy
-// elsewhere (measured on 0.171.0).
+// rollout of the thread under -sessions as Codex would ([materializeRollout]).
 //
 // # Exit
 //
 // Serving a harness, 0 on SIGTERM or SIGINT and once its connection closes; 1
 // when the harness cannot be reached; 2 for a command line or environment it
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
-// codex-renew where it renewed none, codex-bridge and codex-resume where the run
-// may not start or it cannot tell, codex-settle where it cannot read the threads,
+// codex-renew where it renewed none, codex-sign-in, codex-bridge and
+// codex-resume where the run may not start or it cannot tell, codex-settle
+// where it cannot read the threads,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save
@@ -308,12 +308,10 @@
 // release archives carry the builds beside the binary, the image under
 // /usr/local/share/crewlet, and the engine reads the one for a box's arch at
 // each launch (./helperbuild has the recipe, internal/sandbox/executor where
-// it looks). It links the standard library and two modules beyond it, each
-// kept because dropping it means hand-rolling a protocol, which #1818's
-// ruling forbids: golang.org/x/net/websocket (RFC 6455) and
-// github.com/klauspost/compress/zstd (RFC 8878, which std does not decode);
-// and gopkg.in/yaml.v3, the engine's own YAML module, as Claude Code reads a
-// rule's frontmatter as YAML.
+// it looks). Beyond the standard library it links three modules, since #1818's
+// ruling forbids hand-rolling what they read: golang.org/x/net/websocket (RFC
+// 6455), github.com/klauspost/compress/zstd (RFC 8878, which std does not
+// decode) and gopkg.in/yaml.v3 (a rule's frontmatter).
 package main
 
 import (

@@ -226,7 +226,7 @@ func kimiUsage(paths Paths) string {
 	q := shellword.Quote
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + kimiUsageMark + `"}'
-  if [ -n "$s" ] && crrecords ` + q(paths.KimiSessions()) + `; then
+  if [ -n "$s" ] && crroot ` + q(paths.KimiSessions()) + `; then
     if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else
     # THE WORKSPACE THAT HOLDS THE SESSION (kh), or every one where none does.
     kimiholds() { [ ! -L "$kd" ] && { [ -e "$kd/$s" ] || [ -L "$kd/$s" ]; }; }

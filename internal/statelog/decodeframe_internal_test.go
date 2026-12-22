@@ -88,7 +88,8 @@ func (frameProbeDomain) Name() string { return "probe" }
 func (frameProbeDomain) Stream() StreamSpec {
 	return StreamSpec{Name: "CREWLET_PROBE_LOG", Replay: ReplayStrict}
 }
-func (frameProbeDomain) RecordVersion() int { return 1 }
+func (frameProbeDomain) RecordVersion() int         { return 1 }
+func (frameProbeDomain) RecordFields() RecordFields { return nil }
 func (frameProbeDomain) Envelope(payload []byte) (Envelope, error) {
 	var env Envelope
 	err := json.Unmarshal(payload, &env)

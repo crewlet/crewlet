@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/events"
@@ -99,8 +100,10 @@ type TurnRef struct {
 	SpanID  string
 
 	// Reply is who is waiting for this turn, persisted so the resumed turn
-	// inherits the same delivery obligation. See [PendingRun.Reply].
-	Reply string
+	// inherits the same delivery obligation. See [PendingRun.Reply]; ReplyAlso
+	// is [PendingRun.ReplyAlso].
+	Reply     string
+	ReplyAlso []string
 
 	// Depth and Chain are the delegation state a resumed turn inherits.
 	Depth int
@@ -714,17 +717,16 @@ type Continuation struct {
 	Told, Fresh BriefTold
 
 	// Summarized is the prompt the copy is given told as a session that may
-	// be a summary, beside Brief, where its first request is the launch's to
-	// judge in the box (an OpenCode copy whose count has a bound), and
-	// SummarizedTold what it told of the round: handed where the box's point
-	// does not prove Brief sends the copy whole ([BoxPoint.SendsWhole]).
-	// "" where the runner judged the first request itself. Count and
-	// CountProvider are the copy's count off the job's record and the
-	// provider of the reply it is anchored on, which it is judged by.
+	// be a summary, beside Brief, where the copy's count has a bound
+	// ([ResumedCount.Bound]), and SummarizedTold what it told of the round:
+	// handed where the box's point does not prove Brief sends the copy whole
+	// ([BoxPoint.SendsWhole]). "" where it has none, Brief then that telling.
+	// Count and CountAnchor are the copy's count off the job's record and its
+	// anchor, which the box is judged by.
 	Summarized     string
 	SummarizedTold BriefTold
 	Count          *ResumedCount
-	CountProvider  string
+	CountAnchor    string
 }
 
 // BriefTold is what one brief a launch hands its run told of the round
@@ -925,6 +927,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if req.Spec.Harness == "" {
 		return LaunchResult{}, fmt.Errorf("sandbox: a launch needs the harness it runs")
 	}
+	// AND EVERY ANSWER THE TURN OWES, which the row holds whole or not at all:
+	// past the bound it is refused rather than written short ([MaxOwedAnswers]),
+	// FOR GOOD ([turn.ErrPermanent]): a redelivery owes the same answers, so the
+	// dispatcher abandons the trigger, recorded, rather than retrying it.
+	if owed := len(req.Turn.ReplyAlso) + 1; owed > MaxOwedAnswers {
+		return LaunchResult{}, fmt.Errorf("sandbox: turn %s owes %d answers, past the %d a run's row holds "+
+			"(MaxOwedAnswers): one of its sources broke its bound (%w)", req.Turn.TurnID, owed, MaxOwedAnswers,
+			turn.ErrPermanent)
+	}
 	// THE GRANTS ARE HELD TO THEIR GRAMMAR BEFORE THE ROW IS WRITTEN: the row
 	// is what a box's request to Gitlet is admitted against, so a
 	// repository it could not carry, or one it names twice, is never on it.
@@ -985,6 +996,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// trigger nor this frame.
 		ConversationKey: req.Turn.ConversationKey,
 		Reply:           req.Turn.Reply,
+		ReplyAlso:       req.Turn.ReplyAlso,
 		TraceID:         req.Turn.TraceID, SpanID: req.Turn.SpanID,
 		DelegationDepth: req.Turn.Depth, DelegationChain: req.Turn.Chain,
 		WorkItem: req.Turn.WorkItem, Answered: slices.Clone(req.Turn.Answered),
@@ -1366,7 +1378,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		freshWiring = fresh
 	}
 	handle, err := runner.Start(ctx, box, RunRequest{
-		System:       buildSystem(req, browserOut),
+		System:       buildSystem(req, Workspace(box.Home()), browserOut),
 		Brief:        continued.brief,
 		FreshBrief:   continued.fresh,
 		RefusedBrief: continued.refused,
@@ -1406,6 +1418,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
 		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		Placement:  req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].
@@ -1851,7 +1864,7 @@ func summarise(brief string) string {
 // lists the operator's steps alone: a Gitlet repository is not the box's at
 // launch, and `code_checkout` tells the run where each checkout is and how it
 // pushes.
-func buildSystem(req LaunchRequest, browserOut *BrowserOutcome) string {
+func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome) string {
 	own := strings.TrimSpace(req.System)
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
@@ -1859,7 +1872,7 @@ func buildSystem(req LaunchRequest, browserOut *BrowserOutcome) string {
 	listed := toolsListed(req.MCPServers)
 	parts := []string{
 		own,
-		strings.TrimSpace(EnvironmentBrief(req.Setup, req.MCPServers,
+		strings.TrimSpace(EnvironmentBrief(workspace, req.Setup, req.MCPServers,
 			browserOut.Brief(listed, req.Ask.Leads))),
 		strings.TrimSpace(req.Ask.text(listed)),
 		workLeftRunning(listed),
@@ -1920,9 +1933,8 @@ func withTelemetry(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (m
 }
 
 // jobEnvFor is the environment a job is started with in box: the launch's own
-// with the run's telemetry ([withTelemetry]), and beneath both each of
-// [LaunchRequest.HomePaths] joined onto box's own home, so the path is right
-// in every backend's box. A copy where it adds a path, never the launch's map.
+// with the run's telemetry ([withTelemetry]), and the paths of box's own home
+// ([withHomePaths]). A copy, never the launch's map.
 // An error where the telemetry's token cannot be minted ([withTelemetry]).
 func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[string]string, error) {
 	env, err := withTelemetry(m, req, box, runner)
@@ -1932,19 +1944,18 @@ func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[s
 	return withHomePaths(env, req, box), nil
 }
 
-// withHomePaths is env with each of [LaunchRequest.HomePaths] joined onto box's
-// own home beneath it, a copy where it adds a path: the environment a job is
+// withHomePaths is a copy of env with each of [LaunchRequest.HomePaths] joined
+// onto box's own home beneath it, so the path is right in every backend's box,
+// and box's workspace above it ([WorkspaceVar]): the environment a job is
 // started with but for its telemetry ([jobEnvFor]), which is also what the
 // launch reads an OpenCode box's point under ([PointAsk.Env]).
 func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[string]string {
-	if len(req.HomePaths) == 0 {
-		return env
-	}
-	out := make(map[string]string, len(env)+len(req.HomePaths))
+	out := make(map[string]string, len(env)+len(req.HomePaths)+1)
 	for name, rel := range req.HomePaths {
 		out[name] = path.Join(box.Home(), rel)
 	}
 	maps.Copy(out, env)
+	out[WorkspaceVar] = Workspace(box.Home())
 	return out
 }
 

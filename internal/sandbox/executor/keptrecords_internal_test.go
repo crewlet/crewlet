@@ -474,6 +474,7 @@ var keptReaders = map[string]string{
 	"judgeSetup":         "readSetupFiles",
 	"keepStated":         "setupRecordRefused",
 	"listScopes":         "memoryListCommand",
+	"qwenStatedProjects": "setupRecordRefused",
 	"readIfAny":          "clearLaunchFiles",
 	"readSetupFiles":     "clearLaunchFiles",
 }

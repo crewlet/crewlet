@@ -189,7 +189,7 @@ type Message struct {
 	// WorkingFor is whom an AGENT'S post was written for (ADR-0109): the
 	// carrier its record rode ([MutationRecord.WorkingFor]), written by the
 	// applier ([workingForOf]), nil on every other message (no carrier, a
-	// record below [WorkingForVersion], a person's message, a room event).
+	// person's message, a room event).
 	// An edit keeps it, as it keeps [Message.Reach].
 	//
 	// ON THE DOCUMENT FROM THE CARRIER'S FIRST BUILD ON: the applier writes a
@@ -269,13 +269,9 @@ func reachOf(author AuthorKind, n *Notify) *Reach {
 }
 
 // workingForOf is whom a post was written for as its message keeps it: the
-// carrier of a record at [WorkingForVersion] or above, as a copy of its own
-// and a stranger's where its pin is faulty ([types.WorkingFor.Kept]), and nil
-// for every other, so every node writes the same document.
+// carrier its record rode, as a copy of its own and a stranger's where its pin
+// is faulty ([types.WorkingFor.Kept]), and nil where it rode none.
 func workingForOf(record MutationRecord) *types.WorkingFor {
-	if record.V < WorkingForVersion {
-		return nil
-	}
 	return record.WorkingFor.Kept().Clone()
 }
 

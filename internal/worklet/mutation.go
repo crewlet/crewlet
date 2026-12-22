@@ -34,7 +34,7 @@ const AppsKeptVersion = 4
 
 // WorkingForVersion is the version from which a record carries whom it was
 // written for ([MutationRecord.WorkingFor]), which the applier keeps on its
-// history row; every older record keeps the column NULL.
+// history row.
 const WorkingForVersion = 13
 
 // NoticeAsksVersion is the version from which the applier keeps a comment
@@ -139,10 +139,6 @@ const FlowPastVersion = 21
 // whom a departure tells ([Snapshot.DepartureLead]), which decide the lead's
 // notice rows; every older record routes the lead as before.
 const OwnershipVersion = 22
-
-// VersionedFields is the table, for the conformance suite and for an operator
-// surface that names why a record was held back.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
 
 // minimumRecordVersion is the lowest version an encoded record may be stamped
 // at, under a field table.

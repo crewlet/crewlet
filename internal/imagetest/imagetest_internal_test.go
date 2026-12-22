@@ -71,6 +71,46 @@ func TestABuildCopiesFromItsContextDirectory(t *testing.T) {
 	}
 }
 
+// AN IMAGE A REGISTRY SERVES IS PULLED UNTIL IT COMES, AND ONLY WHERE IT IS NOT
+// HELD: a pull that fails is tried again, a held image is not pulled at all, and
+// the last try's failure is said with what it printed.
+//
+// Mutation: try once, pull a held image, or drop the output, and a row fails.
+func TestAnImageIsPulledUntilItComes(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		held         bool
+		fails, pulls int
+		says         string
+	}{
+		"held":          {held: true},
+		"comes at once": {pulls: 1},
+		"comes at last": {fails: pullAttempts - 1, pulls: pullAttempts},
+		"never comes":   {fails: pullAttempts, pulls: pullAttempts, says: "toomanyrequests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pulls := 0
+			rt := runtime{name: "docker", run: func(_ context.Context, _ io.Reader, args ...string) ([]byte, error) {
+				if args[0] == "image" {
+					if c.held {
+						return nil, nil
+					}
+					return nil, errors.New("exit status 1")
+				}
+				if pulls++; pulls <= c.fails {
+					return []byte("toomanyrequests: slow down"), errors.New("exit status 1")
+				}
+				return nil, nil
+			}}
+			err := pull(t.Context(), rt, "registry.example/box:1", time.Nanosecond)
+			if pulls != c.pulls || (err != nil) != (c.says != "") || err != nil && !strings.Contains(err.Error(), c.says) {
+				t.Errorf("pulled %d times (%v), want %d and an error saying %q", pulls, err, c.pulls, c.says)
+			}
+		})
+	}
+}
+
 // fakeRuntime stands in for docker: it records each command by its verb, holds
 // an image only where told, and saves a tar where `save -o` names one, which it
 // records, failing after it is written where told.

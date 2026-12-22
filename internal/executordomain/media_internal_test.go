@@ -314,13 +314,6 @@ func TestNoMediaOutlivesItsSession(t *testing.T) {
 			e.capture(capturing("ana", "chat:b", newTurn(), 1, 1, 60, 100))
 			return old, nil
 		}},
-		{"an end releases its stale session", func(e *estate) (string, []string) {
-			turn := newTurn()
-			e.capture(naming(capturing("ana", "chat:room", turn, 1, 1, 10, budget), pdf))
-			e.end(ending("ana", "chat:room", turn, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-				Unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "refused"}}))
-			return turn, nil
-		}},
 		{"an end retires a spent session", func(e *estate) (string, []string) {
 			spent, spender := newTurn(), newTurn()
 			e.capture(naming(capturingSession("ana", "chat:room", spent, "s-1", 1), pdf))

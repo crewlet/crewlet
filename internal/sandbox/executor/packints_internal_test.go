@@ -37,9 +37,12 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach(),
+		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
+			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach()),
 		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"}),
-		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach}
+		"a first take's files":             firstTakeCommand("/home/user/r", "/home/user/d"), "a first take's times": firstTakeEach,
+		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d")}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}

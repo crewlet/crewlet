@@ -2698,8 +2698,8 @@ func (OpenCode) threadTraits() sandbox.ThreadTraits {
 }
 
 // sessionTraits is how a relaunch judges an OpenCode session: at the point its
-// box says (its profile's first_request), its calls keyed by their place in
-// the round's log, a brief at [openCodeChargeBytes].
+// box says (opencodepoint.go), its calls keyed by their place in the round's
+// log, a brief at [openCodeChargeBytes].
 func (OpenCode) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByLogPlace, Charge: openCodeChargeBytes}
 }

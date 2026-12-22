@@ -72,14 +72,6 @@ func TestNoBoxArchiveOutlivesItsSession(t *testing.T) {
 			e.capture(capturing("ana", "chat:b", newTurn(), 1, 1, 60, 100))
 			return old
 		}},
-		{"an end releases its stale session", func(e *estate) string {
-			turn := newTurn()
-			e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
-			e.box(sealed("ana", "chat:room", turn, 40, budget))
-			e.end(ending("ana", "chat:room", turn, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-				Unkept: &executorkeep.Unkept{LaunchSeq: 2, CaptureSeq: 1, Reason: "refused"}}))
-			return turn
-		}},
 		{"an end retires a spent session", func(e *estate) string {
 			spent, spender := newTurn(), newTurn()
 			e.capture(capturingSession("ana", "chat:room", spent, "s-1", 1))

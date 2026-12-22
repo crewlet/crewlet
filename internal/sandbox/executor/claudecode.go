@@ -1956,8 +1956,8 @@ func (ClaudeCode) threadTraits() sandbox.ThreadTraits {
 }
 
 // sessionTraits is how a relaunch judges a Claude Code session: by the point
-// its box's harness states (its profile's first_request; claudepoint.go), its
-// calls keyed by their own ids, a brief at [claudeChargeBytes].
+// its box's harness states (claudepoint.go), its calls keyed by their own ids,
+// a brief at [claudeChargeBytes].
 func (ClaudeCode) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByCallID, Charge: claudeChargeBytes}
 }

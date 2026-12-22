@@ -1193,12 +1193,11 @@ func TestAPurgeReleasesOnlyItsOwnNameClaim(t *testing.T) {
 // revision and push row, a reopen's revision where the source moved, a
 // push-opened change's first revision, a merge's push row, an enqueue's entry.
 // A LANDING'S RECORD CARRIES NOBODY: each push row it lands keeps its entry
-// row's, read in its apply. A write for nobody keeps NULL, as does a record
-// below WorkingForVersion (an older build has no field to read); an unreadable
+// row's, read in its apply. A write for nobody keeps NULL; an unreadable
 // entry row (a fragment, JSON null) lands as a stranger's, with no app: closed.
 //
-// Mutations: drop the carrier from any of those rows, the entry scan or the
-// version arm, or read an unreadable entry as nobody: its row below goes red.
+// Mutations: drop the carrier from any of those rows or the entry scan, or read
+// an unreadable entry as nobody: its row below goes red.
 func TestACodeRowKeepsWhomItsWriteWasMadeFor(t *testing.T) {
 	t.Parallel()
 	const repo, main = "repo-a", "refs/heads/main"
@@ -1269,7 +1268,6 @@ func TestACodeRowKeepsWhomItsWriteWasMadeFor(t *testing.T) {
 		opened(2, nil), opened(3, nil), opened(4, nil),
 		enqueued(2, pat), enqueued(3, ci), enqueued(4, nil),
 		landing(landID, oid("merged"), 2, 3, 4),
-		stampedBelowTheCarrier(t, opened(5, pat)),
 		opened(6, nil), closed(6), reopened(6, pat),
 		opened(7, nil), closed(7), reopened(7, nil),
 		pushOf(t, repo, optioned),
@@ -1299,8 +1297,6 @@ func TestACodeRowKeepsWhomItsWriteWasMadeFor(t *testing.T) {
 			sql.NullString{}},
 		{"the first revision of an open made for nobody", revision, []any{change(2), 1}, sql.NullString{}},
 		{"a person's push row", push, []any{base.PushID}, sql.NullString{}},
-		{"the first revision of an open stamped below the carrier's version", revision, []any{change(5), 1},
-			sql.NullString{}},
 		{"the revision a reopen made for pat adds where the source moved while the change was closed", revision,
 			[]any{change(6), 2}, patRow},
 		{"the revision a reopen made for nobody adds where the source moved", revision, []any{change(7), 2},
@@ -1353,25 +1349,4 @@ func (e *estate) carrierIn(query string, args ...any) sql.NullString {
 		e.t.Fatalf("%q: %v", query, err)
 	}
 	return got
-}
-
-// stampedBelowTheCarrier is b stamped at version 1 whatever it carries: what no
-// encoder writes, and what a build before the carrier would apply with no
-// field to read its carrier into.
-func stampedBelowTheCarrier(t testing.TB, b built) built {
-	t.Helper()
-	var record map[string]json.RawMessage
-	if err := json.Unmarshal(b.payload, &record); err != nil {
-		t.Fatalf("read the record to stamp it below the carrier: %v", err)
-	}
-	if string(record["v"]) != fmt.Sprint(WorkingForVersion) {
-		t.Fatalf("the record is stamped %s, and the case stamps one carrying a carrier below it", record["v"])
-	}
-	record["v"] = json.RawMessage(fmt.Sprint(WorkingForVersion - 1))
-	payload, err := json.Marshal(record)
-	if err != nil {
-		t.Fatalf("re-encode the record stamped below the carrier: %v", err)
-	}
-	b.payload = payload
-	return b
 }

@@ -134,9 +134,10 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 // codexScript is a Codex run's script ([Codex.Script]): the end protocol
 // (end.go); the release, refused below [codexFloor]; the session settled, its
 // configuration installed ([codexSessionGate], [codexFreshRoutes]) and
-// recorded; the app-server on [Paths.CodexSocket], its output off the stream;
-// the note helper beside it where the run is wired to its notes; a watcher
-// writing the thread `exec --json` reports to [Paths.CodexThread], reported
+// recorded; the app-server on [Paths.CodexSocket], its output off the stream,
+// signed in with the entry's key where it has one ([codexSignIn]); the note
+// helper beside it where the run is wired to its notes; a watcher writing the
+// thread `exec --json` reports to [Paths.CodexThread], reported
 // ([reportSession]); `exec --remote`, held open until its sub-agents are done
 // ([codexRun]), under the end protocol, and their count ([codexSettledLine]);
 // the helper and server stopped; then the rollout lines the run appended, of
@@ -231,8 +232,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// commands, which start without the server's ([codexShellExcluded]).
 	line(`back() { [ -z "$2" ] || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`)
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
-	line(`RUST_LOG="${RUST_LOG:-error},%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
@@ -244,6 +245,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`  sleep 0.1`)
 	line(`done`)
 
+	b.WriteString(codexSignIn(paths))
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
 	}
@@ -427,6 +429,31 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
+// codexKeyEnv is the variable an entry's API key is in: its profile's
+// api_key_env, which `codex exec` reads.
+const codexKeyEnv = "CODEX_API_KEY"
+
+// codexMemoryStore keeps the app-server's sign-in in its own memory: a key it
+// is signed in with is saved as no login, and a login the home holds is
+// neither read nor changed. The question of where the box compacts sets it too
+// ([codexPointScript]): it would otherwise answer under the configuration that
+// login's organization manages, which a run on the key is not under (measured
+// on 0.171.0 and 0.179.0).
+const codexMemoryStore = `cli_auth_credentials_store="ephemeral"`
+
+// codexSignIn is the part of a run's script that, where its environment holds
+// an API key, has the note helper's codex-sign-in sign the app-server in with
+// it (internal/notehelper). The server makes the run's requests and does not
+// read the key, so they would go out unsigned, or on a login the home holds.
+// It comes before anything else is asked of the server, on every launch, since
+// the sign-in ends with the server; a run it refuses is not started.
+func codexSignIn(paths Paths) string {
+	return `if [ -n "${` + codexKeyEnv + `-}" ]; then
+` + codexAsk("codex-sign-in", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
+		"key_env": codexKeyEnv}, "Codex was not signed in with the run's API key") + `fi
+`
+}
+
 // codexResume is the part of a continued run's script that has the note
 // helper's codex-resume load the session's thread on this launch's model and
 // effort before `exec --remote … resume` joins it (internal/notehelper): Codex
@@ -487,7 +514,7 @@ func codexRunStart(paths Paths, thread string) string {
 // ([codexEvents.keepRollout]). A compressed rollout alone is no resume's, so
 // it holds no line of the run's, and is passed over, as finish passes it.
 func codexAborted(paths Paths) string {
-	return fmt.Sprintf(`aborted() { as=${tid:-$sid}; [ -n "$as" ] || return 1; af=$(find %s -type f -name "rollout-*-$as.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$af" ] && `+linesPast("before", `"$af"`)+` | grep -E '"type": *"turn_aborted"' | grep -qE '"reason": *"interrupted"'; }`+"\n",
+	return fmt.Sprintf(`aborted() { as=${tid:-$sid}; [ -n "$as" ] || return 1; af=$(find -H %s -type f -name "rollout-*-$as.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$af" ] && `+linesPast("before", `"$af"`)+` | grep -E '"type": *"turn_aborted"' | grep -qE '"reason": *"interrupted"'; }`+"\n",
 		shellword.Quote(paths.CodexSessions()))
 }
 
@@ -506,9 +533,9 @@ func codexFinish(paths Paths) string {
 	b.WriteString(unreadRecordShell)
 	b.WriteString("finish() {\n")
 	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
-	fmt.Fprintf(&b, `rr=; r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
+	fmt.Fprintf(&b, `rr=; r=; [ -z "$sid" ] || r=$(find -H %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
 		shellword.Quote(paths.CodexSessions()))
-	fmt.Fprintf(&b, `if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
+	fmt.Fprintf(&b, `if [ -n "$sid" ] && crroot %[1]s; then cu=$(find -H %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
 if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
@@ -521,6 +548,13 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// codexFrameLog holds the server's WebSocket library to its errors at any level
+// the box sets, since at trace it writes each frame and a handshake's headers:
+// the key [codexSignIn] hands over, and the one each request is signed with
+// (measured on 0.171.0 and 0.179.0). A filter of the box's that names one of the
+// library's own modules outranks it.
+const codexFrameLog = "tungstenite=error"
 
 // codexRetryLog is the server's log filter that writes each model request Codex
 // sends again, a sub-agent's too, which nothing else states: its core's where a
@@ -549,12 +583,13 @@ const (
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
 // event's own type first in its payload): a turn's context or spend, a token
-// count or an aborted turn. Matched at the line's head, never anywhere in it,
-// so no other line that quotes one in its text reaches the result's
-// whole-line read ([readCodexRollout]): an MCP call's end whose structured
-// content names one runs past its bound beside an image.
-const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
-	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
+// count, an aborted turn, or a turn's end with an error, by that key of its own
+// (a text that quotes one has its quotes escaped). Matched at the line's head,
+// never anywhere in it, so no other line that quotes one in its text reaches the
+// result's whole-line read ([readCodexRollout]): an MCP call's end whose
+// structured content names one runs past its bound beside an image.
+const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
+	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|task_complete".*,"error":[{]))`
 
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply
@@ -619,7 +654,7 @@ func codexSpawned(paths Paths) string {
 // codexSpawnedRollouts lists the rollout of every other thread written since the
 // run's record.
 func codexSpawnedRollouts(paths Paths) string {
-	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort`,
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find -H %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort`,
 		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()))
 }
 
@@ -638,7 +673,7 @@ var codexKept = sync.OnceValue(func() *regexp.Regexp {
 // written it.
 func codexPointer(paths Paths) string {
 	pointer := shellword.Quote(paths.CountRecord())
-	return fmt.Sprintf(`rollout() { [ -n "$tid" ] || return 1; f=$(find %s -type f -name "rollout-*-$tid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$f" ] || return 1; printf '%%s\n%%s\n' "$f" "$before" > %s.next && mv -f %s.next %s; }`+"\n",
+	return fmt.Sprintf(`rollout() { [ -n "$tid" ] || return 1; f=$(find -H %s -type f -name "rollout-*-$tid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$f" ] || return 1; printf '%%s\n%%s\n' "$f" "$before" > %s.next && mv -f %s.next %s; }`+"\n",
 		shellword.Quote(paths.CodexSessions()), pointer, pointer, pointer)
 }
 
@@ -659,7 +694,7 @@ const spawnedRecordsPoll = "1"
 // ([Codex.threadsCount]).
 func codexSpawnedPointer(paths Paths) string {
 	names := shellword.Quote(paths.CodexSpawnedRecords())
-	return fmt.Sprintf(`spawned() { { printf '%%s\n' "$tid"; find %s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$tid.jsonl" -newer %s 2> /dev/null | LC_ALL=C sort; } > %s.next && mv -f %s.next %s; }`+"\n",
+	return fmt.Sprintf(`spawned() { { printf '%%s\n' "$tid"; find -H %s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$tid.jsonl" -newer %s 2> /dev/null | LC_ALL=C sort; } > %s.next && mv -f %s.next %s; }`+"\n",
 		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), names, names, names)
 }
 
@@ -673,7 +708,7 @@ func (Codex) Output(paths Paths) Output {
 // routing answers [router] with the key alone: a Codex run's calls go to its
 // built-in provider, and OPENAI_BASE_URL in its env moved no request (measured
 // on 0.171.0, stand-ins at both routes: neither was reached).
-func (Codex) routing() []routeVar { return routes(roleSigns, "CODEX_API_KEY") }
+func (Codex) routing() []routeVar { return routes(roleSigns, codexKeyEnv) }
 
 // Pins is CODEX_HOME, the box's own [Paths.CodexHome], where the run's
 // configuration, login, sessions and skills are, whatever a profile sets.
@@ -690,9 +725,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 // artifactFiles is what a Codex run leaves in its box beside the session it
 // continues: its staged configurations with their tokens (config.toml is the
 // home's, put back as the run ends), the socket, the thread, the helper, its
-// routes and its renew config, the server's output. No directory: its skills
-// sit in CODEX_HOME's own skill root beside the home's, and the next Codex run
-// removes the run's ([writeCodexSkills]).
+// routes and its renew config, the server's output.
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
@@ -704,3 +737,8 @@ func (Codex) artifactFiles(p Paths) []string {
 		// the earlier run's start ([codexRunFrom]).
 		p.CodexRunStart(), p.CodexRunStart() + ".next"}
 }
+
+// artifactDirs is the directory a Codex run's launch leaves in its box. Never
+// its skills': they sit in CODEX_HOME's own skill root beside the home's, and
+// the next Codex run removes the run's ([writeCodexSkills]).
+func (Codex) artifactDirs(p Paths) []string { return []string{p.CodexPoint()} }

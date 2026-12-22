@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -27,7 +29,7 @@ func launchReq(turnID string) LaunchRequest {
 			// (the bare channel, and a thread inside it): equal ones would
 			// let a launch that copied one field onto both look correct.
 			PartitionKey: "chat:D1:root-1", ConversationKey: "chat:D1",
-			Reply:   "tool",
+			Reply: "tool:slack", ReplyAlso: []string{"tool:jira"},
 			TraceID: "tr-1", SpanID: "sp-1",
 		},
 		Brief: "Clone example.com/acme/api and fix the failing test",
@@ -75,6 +77,34 @@ func TestALaunchIsStampedWithTheLeaseItsSeatIsHeldUnder(t *testing.T) {
 	}
 }
 
+// A LAUNCH REFUSES A TURN OWING MORE ANSWERS THAN THE ROW HOLDS, before any row
+// or box, and for good: the row would otherwise hold the obligation short, and
+// a redelivery owes the same answers.
+//
+// Mutation: skip the bound, and the launch writes the row.
+func TestALaunchRefusesATurnOwingPastTheRowsBound(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	req := launchReq("t1")
+	also := make([]string, MaxOwedAnswers)
+	for i := range also {
+		also[i] = fmt.Sprintf("tool:s%d", i)
+	}
+	req.Turn.ReplyAlso = also
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); !errors.Is(err, turn.ErrPermanent) ||
+		!strings.Contains(err.Error(), "MaxOwedAnswers") {
+		t.Fatalf("a launch owing %d answers = %v, want it refused for good naming the bound",
+			MaxOwedAnswers+1, err)
+	}
+	if _, ok, err := rig.pending.Get(t.Context(), "t1"); err != nil || ok {
+		t.Errorf("the refused launch left a row (%v, %v)", ok, err)
+	}
+	req.Turn.ReplyAlso = also[1:]
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("a launch owing exactly %d answers: %v", MaxOwedAnswers, err)
+	}
+}
+
 // finishFences records the fence every ending is decided under.
 type finishFences struct {
 	PendingStore
@@ -112,7 +142,8 @@ func TestALaunchStartsTheJobAndRecordsWhatOutlivesTheTurn(t *testing.T) {
 	}
 	// THE DELIVERY OBLIGATION, persisted because the resumed turn never
 	// sees its trigger: without it an asked-for turn could end in silence.
-	if run.Reply != "tool" {
+	// Each answer owed, the further ones under their own key.
+	if run.Reply != "tool:slack" || !slices.Equal(run.ReplyAlso, []string{"tool:jira"}) {
 		t.Fatalf("who is waiting was not persisted: %+v", run)
 	}
 	// BOTH CONVERSATION VALUES: the row asks two questions of them, and a
@@ -281,7 +312,8 @@ func TestTheHarnessIsToldItsTaskAndItsEnvironment(t *testing.T) {
 			t.Errorf("the system text repeats the task's %q:\n%s", want, system)
 		}
 	}
-	for _, want := range []string{"## Your environment", "git is already authenticated.", "linear"} {
+	for _, want := range []string{"## Your environment", "git is already authenticated.", "linear",
+		"Your workspace is `" + DefaultHome + "/workspace` (`$CREWLET_WORKSPACE`), whatever directory you start in"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the system text does not mention %q:\n%s", want, system)
 		}

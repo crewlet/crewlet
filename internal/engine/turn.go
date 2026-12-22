@@ -69,7 +69,8 @@ type Dispatcher struct {
 	// Settled is told the wakes a delivery has finished with: every
 	// constituent of a partition the dispatch acknowledged, whether a turn
 	// ran on it or it was settled without one (worked already, answered a
-	// parked run, parked). It is what takes a person's queued line down
+	// parked run, parked), and each a gate dropped, as it is dropped
+	// ([Dispatcher.narrow]). It is what takes a person's queued line down
 	// once their message no longer waits ([Engine.settleWaiting]). nil
 	// settles nothing.
 	Settled func(ctx context.Context, handle string, wakes []string)
@@ -88,9 +89,8 @@ type Dispatcher struct {
 	// handed back to the queue as copies of their own (a park's whole
 	// delivery, an unmergeable partition's tail), each copy being the same
 	// event, by its id, still waiting on the inbox ([goneBy]). It drops what
-	// the seat's park recorded for a delivery whose launch was refused below
-	// its floor ([Engine.budgetDeliveryGone]), which that delivery's every try
-	// reads until it is gone and nothing reads after. nil drops nothing.
+	// this node keeps of a delivery for its every try to read until it is gone
+	// ([Engine.deliveryGone]). nil drops nothing.
 	Gone func(ctx context.Context, handle string, gone []*events.Event)
 
 	// running counts the dispatches in progress per seat, which is how
@@ -127,10 +127,19 @@ type Dispatcher struct {
 	// store that could not say, which defers it rather than run beside a run
 	// that may be doing its work. SetAside is told one set aside, and
 	// HoldAside asks the coordinator to hold the inbox for one that would pass
-	// what the inbox keeps aside ([queue.AsideRoom]). Nil starts every one.
+	// what the inbox keeps aside ([queue.AsideRoom]), unless full says there is
+	// room again, which it answers false to. Nil starts every one.
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
-	HoldAside func(ctx context.Context, handle string)
+	HoldAside func(ctx context.Context, handle string, full func() bool) bool
+
+	// Intake is asked last, of a delivery about to start a turn: whether a
+	// seat that decides what it takes on starts it now, an answer naming no
+	// key, or lets it wait aside for its running runs (intake.go). Started is
+	// told what starts, by the rule that let it, "" beside no run of the seat.
+	// Nil starts it, and tells nobody.
+	Intake  func(ctx context.Context, handle string, evs []*events.Event) besideAnswer
+	Started func(ctx context.Context, handle string, evs []*events.Event, rule routeRule)
 
 	// Meet decides a delivery of a meet's message by the meet's delivery
 	// order, before the screening acts on it: decided with the result for
@@ -528,14 +537,17 @@ type holding struct {
 	requeued []*events.Event
 }
 
-// dispatch is [Dispatcher.Dispatch]'s body, separated so the recovery around
-// it is one deferred call rather than a frame every return has to pass. It
-// narrows held at each point where the delivery stops being answerable for an
-// event.
-func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.Event, held *holding) queue.Result {
-	if len(evs) == 0 {
-		return queue.Ack()
-	}
+// gates passes evs through every gate that can keep a turn from starting on
+// them, in order, and answers what is left to start one on, or true and the
+// result of a delivery one of them settled, set aside or handed back. It narrows
+// held at each point where the delivery stops being answerable for an event.
+//
+// Passed twice, a delivery meets what a redelivery of it would, so one whose
+// answers may be out of date passes them again: once a model was asked, for up
+// to [decisionTimeout] a question, here or by [Dispatcher.dispatch].
+func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Event,
+	held *holding) ([]*events.Event, queue.Result, bool) {
+
 	conditions := d.conditions(handle)
 	screening := inbox.Screen(conditions, evs)
 	if screening.NoteDeferred && d.NoteDeferred != nil {
@@ -551,12 +563,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 				// lease renew resumes it, which nothing else would.
 				d.NoteDeferred(handle)
 			}
-			return result
+			return nil, result, true
 		}
 	}
 	switch screening.Action {
 	case inbox.ActionDrop, inbox.ActionDefer:
-		return screening.Result()
+		return nil, screening.Result(), true
 	case inbox.ActionPauseAndPark:
 		if d.Pause != nil {
 			if err := d.Pause(ctx, handle, screening.Hold, screening.Reason); err != nil {
@@ -573,10 +585,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 				if d.NoteDeferred != nil {
 					d.NoteDeferred(handle)
 				}
-				return queue.Defer(queue.DeferHoldRefused, fmt.Sprintf("engine: pause %s: %s", handle, err))
+				return nil, queue.Defer(queue.DeferHoldRefused,
+					fmt.Sprintf("engine: pause %s: %s", handle, err)), true
 			}
 		}
-		return d.park(ctx, handle, screening.Events, held)
+		return nil, d.park(ctx, handle, screening.Events, held), true
 	case inbox.ActionHoldAndDefer:
 		// A SEAT A DETACHED RUN HOLDS, reached by a delivery that raced the
 		// coordinator's hold on it or found that hold refused. The hold is
@@ -591,7 +604,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		if d.HoldSandbox != nil {
 			d.HoldSandbox(ctx, handle)
 		}
-		return screening.Result()
+		return nil, screening.Result(), true
 	}
 
 	// THE BUDGET, BEFORE THE DELIVERY IS CLAIMED: before the completion
@@ -606,7 +619,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// AFTER THE SCREENING, whose every non-proceeding outcome already hands
 	// the delivery on without running anything, so it costs those no read.
 	if result, parked := d.parkOnBudget(ctx, handle, nil, nil); parked {
-		return result
+		return nil, result, true
 	}
 
 	surviving, skipped := d.dropWorked(ctx, handle, screening.Events)
@@ -622,32 +635,32 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// never answered" from "the agent already answered". Emitted here
 	// because here is the only frame that holds both lists.
 	// The dropped constituents were settled by the turn that worked them.
-	held.events = surviving
+	d.narrow(ctx, handle, held, surviving)
 	d.noteSkipped(ctx, handle, screening.Events, surviving, skipped)
 	if len(surviving) == 0 {
-		return queue.Ack()
+		return nil, queue.Ack(), true
 	}
 	// AN ACCESS REVIEW WITH NOTHING LEFT TO TELL, acked unrun: the turn that
 	// told the change already asked for the review (internal/accessreview).
 	if d.ReviewSettled != nil && accessReviewsOnly(surviving) && d.ReviewSettled(ctx, handle) {
 		log.InfoContext(ctx, "access_review_settled", "seat", handle, "events", len(surviving),
 			"detail", "the seat was already told its access as it stands; no review turn runs")
-		return queue.Ack()
+		return nil, queue.Ack(), true
 	}
 	// A DELEGATED REQUEST IS READ WHERE IT WAITS, sealed on its run's row
 	// and never on the stream, and one no longer waiting on this seat
 	// starts no turn (ADR-0125).
 	if d.DelegatedRequests != nil {
 		if surviving = d.DelegatedRequests(ctx, handle, surviving); len(surviving) == 0 {
-			return queue.Ack()
+			return nil, queue.Ack(), true
 		}
-		held.events = surviving
+		d.narrow(ctx, handle, held, surviving)
 	}
 	if d.StaleWakes != nil {
 		if surviving = d.StaleWakes(ctx, handle, surviving); len(surviving) == 0 {
-			return queue.Ack()
+			return nil, queue.Ack(), true
 		}
-		held.events = surviving
+		d.narrow(ctx, handle, held, surviving)
 	}
 
 	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT.
@@ -670,7 +683,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// the run, the coordinator owns its resume from here, and no
 			// turn runs on it here.
 			d.SpendAnswer(ctx, handle, surviving)
-			return queue.Ack()
+			return nil, queue.Ack(), true
 		case sandbox.AnswerDeferred:
 			// STILL OWED TO A RUN and not recorded against it (its runs
 			// could not be read, or the record written): it comes back.
@@ -686,7 +699,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			if d.NoteDeferred != nil {
 				d.NoteDeferred(handle)
 			}
-			return queue.Defer(queue.DeferAnswerOwed, answerOwedReason(handle, cause))
+			return nil, queue.Defer(queue.DeferAnswerOwed, answerOwedReason(handle, cause)), true
 		case sandbox.AnswerRefused:
 			// A REPLY TOO LARGE TO BE ITS RUN'S ANSWER: its REFUSAL is
 			// recorded on the run in the answer's place (ADR-0114). No turn
@@ -702,7 +715,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			if d.NoteDeferred != nil {
 				d.NoteDeferred(handle)
 			}
-			return queue.Defer(queue.DeferAnswerOwed, refusedReplyReason(handle))
+			return nil, queue.Defer(queue.DeferAnswerOwed, refusedReplyReason(handle)), true
 		}
 	}
 
@@ -710,14 +723,79 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// of a conversation one of them works, or related to one, is routed to it
 	// and waits aside until it leaves; any other starts a turn beside them.
 	// After the answer offer, which a parked run is owed first.
-	if result, waits := d.waitBeside(ctx, handle, surviving, held); waits {
-		return result
+	result, waits, asked := d.waitBeside(ctx, handle, surviving, held)
+	switch {
+	case waits:
+		return nil, result, true
+	case asked:
+		// EVERY GATE AGAIN: as a model was asked, the seat may have been paused,
+		// or a run may have read a wake of this delivery and left. It ends, since
+		// a wake is asked about once per job ([routeMemo]).
+		return d.gates(ctx, handle, surviving, held)
 	}
 
 	// A HELD CONVERSATION starts no turn: its wakes are settled unrun and
 	// counted, and a person writing on it is what lifts the hold.
 	if d.Held != nil && d.Held(ctx, handle, conversationIdentityOf(surviving), surviving) {
-		return d.settleHeld(ctx, handle, surviving)
+		return nil, d.settleHeld(ctx, handle, surviving), true
+	}
+	return surviving, queue.Result{}, false
+}
+
+// narrow leaves held answerable for surviving alone and settles what a gate
+// dropped from it. AS IT IS DROPPED, not as the rest of its delivery is: the
+// rest may wait aside for hours, and a message nothing will run says nowhere
+// that it waits, nor holds its writer's next one back ([intakeMemo]).
+func (d *Dispatcher) narrow(ctx context.Context, handle string, held *holding, surviving []*events.Event) {
+	var dropped []*events.Event
+	for _, ev := range held.events {
+		if ev != nil && !slices.ContainsFunc(surviving, func(kept *events.Event) bool {
+			return kept != nil && kept.ID == ev.ID
+		}) {
+			dropped = append(dropped, ev)
+		}
+	}
+	held.events = surviving
+	if len(dropped) == 0 {
+		return
+	}
+	if d.Settled != nil {
+		d.Settled(ctx, handle, wakeIDsOf(dropped))
+	}
+	if d.Gone != nil {
+		d.Gone(ctx, handle, dropped)
+	}
+}
+
+// dispatch is [Dispatcher.Dispatch]'s body, separated so the recovery around
+// it is one deferred call rather than a frame every return has to pass.
+func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.Event, held *holding) queue.Result {
+	if len(evs) == 0 {
+		return queue.Ack()
+	}
+	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
+	if settled {
+		return outcome
+	}
+	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
+	// from starting here, so no model is asked about work that would start none.
+	var at besideAnswer
+	if d.Intake != nil {
+		at = d.Intake(ctx, handle, surviving)
+	}
+	if at.Key != "" {
+		return d.waitAside(ctx, handle, surviving, at, "the seat finishes what it is working on first")
+	}
+	if at.Asked {
+		// EVERY GATE AGAIN: a pause, a company hold or a reassignment that came
+		// as the seat was asked keeps this delivery from starting as it does any
+		// other.
+		if surviving, outcome, settled = d.gates(ctx, handle, surviving, held); settled {
+			return outcome
+		}
+	}
+	if d.Started != nil {
+		d.Started(ctx, handle, surviving, at.Rule)
 	}
 
 	routing := inbox.Route(surviving, d.ledgered)
@@ -1037,6 +1115,7 @@ func (d *Dispatcher) recordUnrun(ctx context.Context, handle string, evs []*even
 				"error", err, "detail", "the trigger may be redelivered and run")
 		}
 	}
+	d.handedBackWorked(ctx, handle, evs, d.now())
 }
 
 // errConversationHeld is why a held conversation's wake was settled unrun.
@@ -1084,6 +1163,7 @@ func (d *Dispatcher) stopped(ctx context.Context, handle string, req Request, ca
 						"turn a person stopped once the seat is resumed")
 			}
 		}
+		d.handedBackWorked(ctx, handle, req.Events, now)
 	}
 	if d.Observe != nil {
 		var role, agentID string
@@ -1491,42 +1571,92 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 	if len(worked) == 0 && d.SeenThrough == nil {
 		return evs, nil
 	}
-	marked := d.markedOf(ctx, handle, evs, worked)
-	out := make([]*events.Event, 0, len(evs))
-	var skipped map[uuid.UUID]skipCause
-	skip := func(id uuid.UUID, cause skipCause) {
-		if skipped == nil {
-			skipped = map[uuid.UUID]skipCause{}
-		}
-		skipped[id] = cause
-	}
-	marks := map[string]statelog.Position{}
+	// WHY EACH WOULD BE DROPPED, before the marks that may keep it: a dispatch
+	// that drops nothing reads no mark.
+	drops, marks := map[uuid.UUID]skipCause{}, map[string]statelog.Position{}
 	for _, ev := range evs {
 		if !d.ledgered(ev.Type) {
-			out = append(out, ev)
 			continue
 		}
 		chat, edit, isChat := chatKeyOf(ev)
 		switch {
-		case marked[joinedKey(ev.ID.String())]:
-			skip(ev.ID, skipJoined)
-		case marked[steeredKey(ev.ID.String())]:
-			skip(ev.ID, skipSteered)
-		case marked[absorbedKey(ev.ID.String())]:
-			skip(ev.ID, skipTriaged)
 		case worked[workkey.Derive([]string{ev.ID.String()})]:
-			skip(ev.ID, skipWorked)
+			drops[ev.ID] = skipWorked
 		case isChat && edit && worked[chat]:
-			skip(ev.ID, skipEditInThread)
+			drops[ev.ID] = skipEditInThread
 		case isChat && worked[chat]:
-			skip(ev.ID, skipInThread)
+			drops[ev.ID] = skipInThread
 		case d.absorbed(ctx, handle, ev, marks):
-			skip(ev.ID, skipAbsorbed)
-		default:
+			drops[ev.ID] = skipAbsorbed
+		}
+	}
+	if len(drops) == 0 {
+		return evs, nil
+	}
+	marked, err := d.markedOf(ctx, handle, drops)
+	if err != nil {
+		// NONE IS DROPPED ON AN UNREAD MARK: one a run handed back, or may yet,
+		// has no other turn to answer it.
+		log.WarnContext(ctx, "delivery_marks_unreadable", "seat", handle, "deliveries", len(drops), "error", err,
+			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst")
+		return evs, nil
+	}
+	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
+	out := make([]*events.Event, 0, len(evs))
+	skipped := map[uuid.UUID]skipCause{}
+	for _, ev := range evs {
+		cause, dropped := drops[ev.ID]
+		id := ev.ID.String()
+		switch {
+		case !dropped:
 			out = append(out, ev)
+		// HANDED BACK BY THE RUN THAT WAS HANDED IT, FIRST: whichever key would
+		// drop it, the delivery is its own turn's until that turn records it.
+		case wasHandedBack(marked, id) && !isMarked(handedBackWorkedKey(id)):
+			out = append(out, ev)
+		case wasHandedBack(marked, id):
+			skipped[ev.ID] = skipWorked
+		case isMarked(joinedKey(id)) && !d.dropJoined(ctx, handle, id, marked):
+			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
+			out = append(out, ev)
+		case isMarked(joinedKey(id)):
+			skipped[ev.ID] = skipJoined
+		case isMarked(steeredKey(id)):
+			skipped[ev.ID] = skipSteered
+		case isMarked(absorbedKey(id)):
+			skipped[ev.ID] = skipTriaged
+		default:
+			skipped[ev.ID] = cause
 		}
 	}
 	return out, skipped
+}
+
+// dropJoined records that trigger's delivery, joined to a run, is dropped, and
+// reports whether it may be: false where that run's hand-back was recorded first
+// ([handedBackKey]). The run may still be working (the inbox flows below the
+// seat's cap), and a hand-back after the drop would start no turn, so it is
+// refused by this mark ([runSteers.deliveryGone]). A mark the ledger did not
+// take, or does not show, drops nothing: the message runs twice at worst.
+func (d *Dispatcher) dropJoined(ctx context.Context, handle, trigger string, marked map[string]string) bool {
+	key := handedBackKey(trigger)
+	if marked[key] == droppedAsJoined {
+		return true
+	}
+	if err := d.Completions.Record(ctx, handle, key, droppedAsJoined, d.now()); err != nil {
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
+			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
+				"not record its delivery dropped")
+		return false
+	}
+	by, err := d.Completions.WorkedBy(ctx, handle, []string{key})
+	if err != nil {
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
+			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
+				"not be read to show its delivery dropped")
+		return false
+	}
+	return by[key] == droppedAsJoined
 }
 
 // deliveryKeys is every completion-ledger key that drops ev's delivery
@@ -1541,23 +1671,25 @@ func deliveryKeys(ev *events.Event) []string {
 	return keys
 }
 
-// markedOf is which of evs a running turn took while its run held the seat, by
-// the mark it recorded: read as a wake ([joinedKey]), filed as its lead's steer
-// note ([steeredKey]), or absorbed by its triage ([absorbedKey]). Asked only of
-// those whose own key is worked, so a dispatch no turn worked any trigger of
-// reads the ledger no more than it did.
-func (d *Dispatcher) markedOf(ctx context.Context, handle string, evs []*events.Event,
-	worked map[string]bool) map[string]bool {
-	var keys []string
-	for _, ev := range evs {
-		if id := ev.ID.String(); d.ledgered(ev.Type) && worked[workkey.Derive([]string{id})] {
-			keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id))
-		}
+// markedOf is which of the deliveries drops names a running turn took while its
+// run held the seat, by the mark it recorded: read as a wake ([joinedKey]),
+// filed as its lead's steer note ([steeredKey]), or absorbed by its triage
+// ([absorbedKey]); and which it handed back, and whether the turn of its own
+// worked it since ([handedBackKey], [handedBackWorkedKey]). Each with its
+// detail. OF EVERY DELIVERY ABOUT TO BE DROPPED, whichever key drops it: one
+// handed back before its read was confirmed has no key of its own recorded.
+func (d *Dispatcher) markedOf(ctx context.Context, handle string,
+	drops map[uuid.UUID]skipCause) (map[string]string, error) {
+	if d.Completions == nil {
+		return nil, nil
 	}
-	if len(keys) == 0 || d.Completions == nil {
-		return nil
+	keys := make([]string, 0, 5*len(drops))
+	for ev := range drops {
+		id := ev.String()
+		keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id), handedBackKey(id),
+			handedBackWorkedKey(id))
 	}
-	return d.Completions.Worked(ctx, handle, keys)
+	return d.Completions.WorkedBy(ctx, handle, keys)
 }
 
 // recordWorked writes the completion ledger after a turn.
@@ -1591,8 +1723,43 @@ func (d *Dispatcher) recordWorked(ctx context.Context, handle string, req Reques
 				break
 			}
 		}
+		d.handedBackWorked(ctx, handle, req.Events, now)
 	}
 	d.advanceSeen(ctx, handle, req.Events)
+}
+
+// handedBackWorked records each of evs a running run handed back
+// ([handedBackKey]) worked by the turn that settles it, its own
+// ([handedBackWorkedKey]): its own key was recorded by the run's read, so
+// without this a redelivery would run it again. One ledger read, and a write
+// only for those handed back. FAILS OPEN, like every completion write.
+func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+	var keys []string
+	for _, ev := range evs {
+		if ev != nil && d.ledgered(ev.Type) {
+			keys = append(keys, handedBackKey(ev.ID.String()))
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	by, err := d.Completions.WorkedBy(ctx, handle, keys)
+	if err != nil {
+		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
+			"detail", "which of the turn's messages a running run handed back could not be read, so one that "+
+				"was may run its own turn again if redelivered")
+		return
+	}
+	for _, ev := range evs {
+		if ev == nil || !wasHandedBack(by, ev.ID.String()) {
+			continue
+		}
+		if err := d.Completions.Record(ctx, handle, handedBackWorkedKey(ev.ID.String()), "", now); err != nil {
+			log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
+				"detail", "a message a running run handed back may run its own turn again if redelivered")
+			return
+		}
+	}
 }
 
 func (d *Dispatcher) conditions(handle string) inbox.Conditions {
@@ -1913,7 +2080,12 @@ func (d *Dispatcher) markedBy(ctx context.Context, handle string, all []*events.
 	if len(keys) == 0 || d.Completions == nil {
 		return nil
 	}
-	return d.Completions.WorkedBy(ctx, handle, keys)
+	by, err := d.Completions.WorkedBy(ctx, handle, keys)
+	if err != nil {
+		log.WarnContext(ctx, "completion_ledger_unreadable", "seat", handle, "error", err,
+			"detail", "the skipped deliveries' records do not name the running turn that took them")
+	}
+	return by
 }
 
 // joinedReason is a joined skip's reason, naming the turn it joined where the
@@ -1973,7 +2145,8 @@ func triggerTrace(evs []*events.Event) events.TraceContext {
 // DERIVED FROM THE TRIGGER, not from the model's say: a declared `skip` on a
 // direct @mention read like the message never arriving. STRONGEST WINS across
 // a coalesced partition, in any arrival order, so a merge cannot launder an
-// obligation ([replyRank]). The inbox builds no such partition today
+// obligation, and every tool answer owed is held ([turn.Reply.With]). The inbox
+// builds no such partition today
 // ([inbox.Route]); the ranking is a contract. The default [turn.ReplyNone] is
 // the safe half: a seat wrongly told somebody waits must post on every
 // broadcast.
@@ -2044,31 +2217,9 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 				owed = turn.MeetReply()
 			}
 		}
-		out = strongerReply(out, owed)
+		out = out.With(owed)
 	}
 	return out
-}
-
-// strongerReply is out with owed merged in as [ReplyFor] merges a partition's:
-// a stronger kind wins, and A PICKUP'S ITEM SURVIVES A MERGE with another tool
-// obligation, the typed answer it owes being the stricter; otherwise out
-// stands. Also how a wake a run read joins its turn's (ADR-0167).
-func strongerReply(out, owed turn.Reply) turn.Reply {
-	if replyRank[owed.Kind] > replyRank[out.Kind] ||
-		owed.Kind == out.Kind && out.Item == "" && owed.Item != "" {
-		return owed
-	}
-	return out
-}
-
-// replyRank orders the obligations for [ReplyFor]: tool, meet, none. A tool
-// obligation is the one the engine ENFORCES ([turn.Check],
-// [turn.OverrideDone]); a meet's answer is no delivery, so it ranks below it.
-// A value not in the map ranks zero, below every real obligation.
-var replyRank = map[turn.ReplyKind]int{
-	turn.ReplyNone: 1,
-	turn.ReplyMeet: 2,
-	turn.ReplyTool: 3,
 }
 
 // accessReviewsOnly reports a delivery made only of access reviews.

@@ -693,6 +693,9 @@ func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
+// UnreadRecordShell is what a script reads its run's records through.
+const UnreadRecordShell = unreadRecordShell
+
 // RecordParts is the parts of h's script that read what the run of session
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {

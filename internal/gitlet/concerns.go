@@ -1031,7 +1031,7 @@ func stampedRouting(what string, r *ChangeRouting) error {
 // names them — the opener for revision 1, whoever moved the head for every
 // later one — and whom they pushed it for, as the revision's row keeps it
 // (code_revisions.working_for, [storedCarrier]): nil for a revision made for
-// nobody, a person's, and one applied before the carrier's build. "" and nil
+// nobody, or a person's. "" and nil
 // where tx holds no such revision.
 func revisionPusher(ctx context.Context, tx *sql.Tx, changeID string, n int64) (string, PartyKind,
 	*types.WorkingFor, error) {

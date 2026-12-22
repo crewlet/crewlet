@@ -187,8 +187,10 @@ func serviceInstruments() []Instrument {
 				"conversation, `refused` when the " +
 				"run's record took no more, and `left_queued` when it waits for " +
 				"a turn of its own; and below the seat's cap, `waited` for each " +
-				"wake set aside until the run it relates to leaves (whatever " +
-				"else was counted of it), and `started` for each related to no " +
+				"wake set aside until the run it relates to leaves, or by a " +
+				"seat that decides what it takes on (whatever else was counted " +
+				"of it, and again each time the seat weighs it and lets it wait), " +
+				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
 				"the requester rule's `conversation`, `work_item` or `wrote` (a " +
 				"record the run created or wrote); the triage's " +
@@ -197,9 +199,18 @@ func serviceInstruments() []Instrument {
 				"nothing; `another_writer` for a wake from neither the run's " +
 				"requester nor a lead of the seat, left for a turn of " +
 				"its own untriaged; `run` for a wake waiting on a run other than " +
-				"by its conversation; or `none`. `triage_failed` climbing is a " +
+				"by its conversation; for a seat set to `sandbox.concurrency: " +
+				"auto`, its decision on new work, `intake_now`, " +
+				"`intake_finish_first` or `intake_save_usage`, `intake_failed` for " +
+				"one it could not make, whose work starts, `intake_due` for work " +
+				"started because every run it waited on has stopped, or that " +
+				"came back once let start, and " +
+				"`intake_spent` for work left waiting unasked past sixteen " +
+				"decisions beside the same runs; or `none`. `triage_failed` or " +
+				"`intake_failed` climbing is a " +
 				"seat whose triage chain is failing. The `seat_wake_left_queued`, " +
-				"`seat_wake_triaged` and `seat_wake_aside` lines name the reason.",
+				"`seat_wake_triaged`, `seat_wake_aside` and `seat_intake_decided` " +
+				"lines name the reason.",
 		},
 		{
 			Name: SeatRunCalls, Kind: KindCounter, Unit: UnitCount,
@@ -509,7 +520,7 @@ func serviceInstruments() []Instrument {
 				"`reason` (the loss: `too_large`, `keep_failed`, " +
 				"`no_spool_room`, `store_refused`, `log_refused`, " +
 				"`capture_late`, `release_floor`, `box_refused`, " +
-				"`restore_failed`, `box_lost`, and the deliberate " +
+				"`restore_failed`, `box_lost`, `unstated`, and the deliberate " +
 				"`context_exhausted`, `request_refused`, `resume_refused`, " +
 				"`roots_withheld`, `history_too_large`, " +
 				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +

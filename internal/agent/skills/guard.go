@@ -29,7 +29,8 @@ import (
 // Two kinds, each for a reason that is about DEADLOCK rather than policy: the
 // unlock itself (gating it would make the session unrecoverable) and the tools
 // a phase ends with (blocking a submitter bricks the phase — the rescue paths
-// force them — and blocking `finish_run` ends work its agent meant to wait for).
+// force them — blocking `finish_run` ends work its agent meant to wait for, and
+// blocking `hand_back_message` leaves a message the run cannot answer owed by it).
 //
 // A misauthored trigger can then cost a phase some tools; it can never cost
 // the phase.
@@ -38,6 +39,7 @@ var ExemptTools = []string{
 	toolname.SubmitWork,
 	toolname.SubmitReview,
 	toolname.FinishRun,
+	toolname.HandBack,
 }
 
 // Blocked is a refused call, and what the model must do to proceed.

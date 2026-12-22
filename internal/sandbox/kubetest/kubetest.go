@@ -71,6 +71,10 @@ type Cluster struct {
 	// Bin, where set, is a directory put first on every exec's PATH: a
 	// suite's stand-ins for the programs a box's image holds.
 	Bin string
+	// Moves, where set, are paths of the box beside its own and where each is
+	// moved to, in pairs: files a pod's scripts see elsewhere than this host's
+	// at the same path. Set it before a pod runs.
+	Moves []string
 
 	t    testing.TB
 	root string
@@ -391,8 +395,8 @@ func (c *Cluster) Home(name string) string {
 // moves are the box's paths and where each is moved to in pod's directory.
 func (c *Cluster) moves(pod string) []string {
 	dir := filepath.Join(c.root, pod)
-	return []string{sandbox.KubeBoxStateDir, filepath.Join(dir, "state"), sandbox.KubeBoxDir,
-		filepath.Join(dir, "run"), sandbox.DefaultHome, c.Home(pod)}
+	return append([]string{sandbox.KubeBoxStateDir, filepath.Join(dir, "state"), sandbox.KubeBoxDir,
+		filepath.Join(dir, "run"), sandbox.DefaultHome, c.Home(pod)}, c.Moves...)
 }
 
 func (c *Cluster) bumpLocked(m *metav1.ObjectMeta) {

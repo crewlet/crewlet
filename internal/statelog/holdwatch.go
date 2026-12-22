@@ -20,6 +20,10 @@ type HoldLister interface {
 // no stored instant (package doc, "A trim hold is ignored only once the trim
 // watched it go unrenewed").
 //
+// A crashed holder is read past at its last write's second listing, a tick
+// later after the duty moves or restarts, and never under a duty restarting
+// faster than a tick, where `log_headroom` speaks.
+//
 // The zero value is ready. One goroutine owns it.
 type HoldWatch struct {
 	// Now is the watch's clock. Nil is [time.Now], never in UTC, which

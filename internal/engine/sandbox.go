@@ -1824,12 +1824,12 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// ([runner.Resume.NextRequest]).
 		NextRequest: in.Run.Launch.NextRequest(),
 		// AND WHAT ITS HARNESS COUNTS THAT COPY AT, as the read that
-		// collected the job found it, with the provider an OpenCode count's
-		// reply was answered by, and the restart the job's launch handed it,
-		// which the copy's own and a capture of the job are compared with: a
-		// relaunch judges whether the session reaches its first request whole
-		// by them ([runner.Resume.Count], [runner.Resume.BasisRestart]).
-		Count: in.Run.Launch.ResumedCount, CountProvider: in.Run.Launch.CountProvider,
+		// collected the job found it, with that count's anchor, and the restart
+		// the job's launch handed it, which the copy's own and a capture of the
+		// job are compared with: whether the session reaches a relaunch's first
+		// request whole is judged by them ([runner.Resume.Count],
+		// [runner.Resume.BasisRestart]).
+		Count: in.Run.Launch.ResumedCount, CountAnchor: in.Run.Launch.CountAnchor,
 		BasisRestart: in.Run.Launch.RestartBasis(),
 		// AND THE TURN'S LEADS AS THE RESUME READ THEM BESIDE ITS ROW, opened,
 		// those its job's brief told marked: a relaunch continuing that job's
@@ -2280,15 +2280,15 @@ func resumeInputFor(in resumeInput, reply turn.Reply) turn.Input {
 // ([sandbox.ErrResumeUnavailable]). The package doc's "A resume another node or
 // build can make" says why.
 func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
-	reply := turn.ParseReply(run.Reply)
+	reply := turn.ParseReply(run.Reply).WithAlso(run.ReplyAlso)
 	if !reply.Valid() {
 		routed := sandbox.ErrResumeElsewhere
 		if run.Reply == "" {
 			routed = sandbox.ErrResumeUnavailable
 		}
 		return turn.Reply{}, fmt.Errorf(
-			"%w: run %s carries reply %q, which is not one of %q, %q or %q",
-			routed, run.TurnID, run.Reply,
+			"%w: run %s carries reply %q with further answers %s, which is not one of %q, %q or %q",
+			routed, run.TurnID, run.Reply, words.And(run.ReplyAlso),
 			turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	return reply, nil
@@ -2582,7 +2582,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 		// The delivery obligation, so the resumed turn knows whether
 		// anybody is waiting: it sees neither its trigger nor this frame,
 		// and the row is the only place this can reach it from.
-		Reply: t.Reply,
+		Reply: t.Reply, ReplyAlso: t.ReplyAlso,
 		// AND THE ITEM, for the same reason: the resumed turn is charged
 		// to what this one was on, and has no trigger to resolve it from.
 		WorkItem: t.WorkItem, Answered: slices.Clone(t.Answered),
@@ -3326,11 +3326,11 @@ func (e *Engine) sandboxSeatRuns(handle string) (atCap, awaitsAnswer bool) {
 }
 
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
-// coordinator current when the delivery arrives.
-func (e *Engine) holdAside(ctx context.Context, handle string) {
-	if rt := e.sandbox.Load(); rt != nil {
-		rt.coordinator.HoldForAside(ctx, handle)
-	}
+// coordinator current when the delivery arrives; with none no run holds the
+// seat, and the deferral alone stands.
+func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+	rt := e.sandbox.Load()
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the
@@ -3374,16 +3374,21 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 }
 
 // Readmit hands back the seat's mail set aside under key, freed by turn's run
-// leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both.
+// leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
+// no turn, whoever ended the wait says so ([Engine.handBackIntakes]).
 func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {
 		return 0, err
 	}
 	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key)
-	if n > 0 {
+	detail := "the run they waited on left the seat; they run at the head of its inbox"
+	if key == sandbox.AnyRunKey {
+		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
+	}
+	if n > 0 && turn != "" {
 		log.InfoContext(ctx, "seat_wake_readmitted", "seat", handle, "key", key, "turn_id", turn,
-			"deliveries", n, "detail", "the run they waited on left the seat; they run at the head of its inbox")
+			"deliveries", n, "detail", detail)
 	}
 	return n, err
 }
@@ -4260,6 +4265,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// bounds each request itself ([notify.StatusDriver.ClearFor]).
 	e.Status().ClearFor(ctx, handle)
 	e.waitsTold.forgetSeat(handle)
+	e.intakes.forgetSeat(handle)
 
 	rt := e.sandbox.Load()
 	if rt == nil {

@@ -140,11 +140,11 @@ func settleTipWork(ctx context.Context, tx store.Execer, repoID, target string, 
 //  3. the target's landing row where a rule protects it, and its green row
 //     where no other check is required ([Merge.Protected], [Merge.Green]);
 //  4. the push, through the apply every push takes ([Applier.landPushes]),
-//     `via merge`, made for [keptCarrier], with the record's horizons;
+//     `via merge`, made for types.WorkingFor.Kept, with the record's horizons;
 //  5. its merge counted ([countChanges]), after the push, so the horizons get
 //     what an older build's rows leave them.
 func (a *Applier) applyMerge(ctx context.Context, tx *sql.Tx, at applyContext, m Merge) (int, error) {
-	m.WorkingFor = keptCarrier(at, m.WorkingFor)
+	m.WorkingFor = m.WorkingFor.Kept()
 	row, found, err := changeRowIn(ctx, tx, m.ChangeID)
 	if err != nil {
 		return 0, err

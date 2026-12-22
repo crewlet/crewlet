@@ -313,7 +313,7 @@ func museOwn(paths Paths) string {
 // ([museOwn]) held at the launch cannot be listed whole, nor, where none is
 // found, the tree it may stand in. A session the run starts held nothing.
 func museWholeBefore(paths Paths) string {
-	return `mu=; if [ -n "$x" ]; then crwhole "$x" || mu=1; elif [ "$k" = yes ]; then crwhole ` +
+	return `mu=; if [ -n "$x" ]; then crwhole "$x" || mu=1; elif [ "$k" = yes ]; then crrootwhole ` +
 		shellword.Quote(paths.MuseSessions()) + ` || mu=1; fi
 `
 }
@@ -459,7 +459,7 @@ func museTraces(paths Paths) (before, after string) {
 		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(museCompletedNeedle) + ` -e ` + q(museBoundNeedle) + ` -e ` + q(museStopNeedle) +
 		` -e ` + q(unreadRecordMark) + ` | ` +
 		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; crpast "$mb" "$x/session.jsonl" | ` + museShellsOut() + `; crpast "$mb" "$x/session.jsonl" | ` + museLost + `; crpast "$mb" "$x/session.jsonl" | ` + museUnanswered + `; fi
-elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
+elif [ -n "$s" ] && crroot ` + sessions + `; then for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; crlisted ` + sessions + `; fi
 `
 	return before, after
@@ -1230,9 +1230,8 @@ const museChargeBytes sandbox.Charge = 1
 // sessionTraits is how a relaunch judges a Muse Code session, each value the
 // one that never under-counts its next request, since Muse compacts at its
 // catalogue's window for the model (api.meta.ai's, behind a sign-in), which
-// the session's record does not hold (measured on 1.4.25):
-//   - in its box (its profile's first_request), with no point its box can
-//     say: the relaunch always hands the summarized telling;
+// the session's record does not hold (measured on 1.4.25). Its box says no
+// point, so the relaunch always hands the summarized telling.
 //   - CallKeyingNone: no reading of the session thins a telling;
 //   - [museChargeBytes].
 func (Muse) sessionTraits() sandbox.SessionTraits {
