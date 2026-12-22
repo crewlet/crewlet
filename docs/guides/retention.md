@@ -225,7 +225,8 @@ hold:
   release and the blocked trim is keeping. This is read from the log (the age
   term's sequence against the log's first), so a young or empty log stays silent
   however long the block lasts. Where the `age_floor` term itself could not be
-  read, every record the log holds counts.
+  read, every record the log holds counts once the first of them is older than
+  `min_age`.
 
 Its detail names the log, the blocking term and up to how many records it keeps:
 exactly that many on a strict log, at most that many on a compacted one (the

@@ -584,6 +584,10 @@ type DomainInputs struct {
 	FirstSeq, LastSeq, Bytes, MaxBytes uint64
 	StreamReadable                     bool
 
+	// OldestAge is how old the log's first record is on the log's own clock, zero
+	// where it holds none or was not read.
+	OldestAge time.Duration
+
 	// BytesPerDay is the log's measured daily intake, nil where nothing
 	// was measured. See [DomainReport.BytesPerDay].
 	BytesPerDay *uint64
@@ -1133,7 +1137,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		perDomain := Reading{
 			HeadroomFraction: d.HeadroomFraction,
 			TrimBlockedBy:    string(d.BlockedBy),
-			TrimPastWindow:   pastWindow(d),
+			TrimPastWindow:   pastWindow(d, held.OldestAge, in.ReplayWindow),
 			// The row's MaxBytes is set only where the stream answered
 			// with a ceiling: an unknown ceiling is not a small one.
 			LogBytesPerDay: d.BytesPerDay,
@@ -1224,10 +1228,11 @@ func withEntry(entries []AlarmDomain, entry AlarmDomain) []AlarmDomain {
 // undercount, since a blocked trim has removed nothing since. It counts
 // sequences: on a compacted log, with holes, an upper bound, and zero is still
 // exactly nothing. WHERE THE AGE TERM WAS NOT READ it is every sequence the log
-// holds, or the alarm would be silent for the very fault that holds the trim.
-// Zero where nothing is known: an unread stream, an empty log, or no published
-// floor.
-func pastWindow(d DomainReport) uint64 {
+// holds, once its first record, oldest old, is past the window: the alarm would be
+// silent for the very fault that holds the trim, and a log of young records has
+// nothing overdue whichever term failed. Zero where nothing is known: an unread
+// stream, an empty log, or no published floor.
+func pastWindow(d DomainReport, oldest, window time.Duration) uint64 {
 	if d.LastSeq == 0 || d.LastSeq < d.FirstSeq {
 		return 0
 	}
@@ -1235,7 +1240,7 @@ func pastWindow(d DomainReport) uint64 {
 		if t.Name != TermAgeFloor {
 			continue
 		}
-		if t.State == TermUnreadable {
+		if t.State == TermUnreadable && oldest > window {
 			return d.LastSeq - d.FirstSeq + 1
 		}
 		if t.State != TermKnown {
