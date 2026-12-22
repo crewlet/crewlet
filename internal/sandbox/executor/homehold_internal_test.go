@@ -1638,6 +1638,78 @@ func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
 	}
 }
 
+// publishingBox is a box whose script publishes itself ([Paths.JobScript]) the
+// moment its start refuses it ([Paths.JobRefused]), and whose job is then gone.
+type publishingBox struct {
+	pathBox
+
+	ended *[]int
+}
+
+func (b publishingBox) EndJob(_ context.Context, _ string, script int) error {
+	*b.ended = append(*b.ended, script)
+	return sandbox.ErrNotJobProcess
+}
+
+// A SCRIPT THAT BEGINS LATE IS ENDED OR REFUSED, NEVER MISSED: a start that
+// failed refuses its job before it reads the script the job published, and the
+// script publishes itself before it reads whether it was refused, so one of
+// the two always sees the other. The stand-in `cat` publishes the script once
+// the refusal stands; the stand-in `mv`, which publishes it, refuses the job.
+//
+// Mutations, each red: read the script before refusing the job; refuse
+// nothing; read the refusal before publishing, or never.
+func TestAScriptThatBeginsLateIsEndedOrRefused(t *testing.T) {
+	t.Parallel()
+	q := shellword.Quote
+	stand := func(t *testing.T, name, body string) string {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		putAt(t, bin+"/"+name, "#!/bin/sh\n"+strings.ReplaceAll(body, "REAL", q(real))+"\n")
+		if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return bin
+	}
+	t.Run("published as it is refused", func(t *testing.T) {
+		t.Parallel()
+		boxes, paths := linkedBoxes(t, 1, filepath.Join(t.TempDir(), "settings.json"), false)
+		p := paths[0]
+		putAt(t, p.JobClaim(), "")
+		bin := stand(t, "cat", "[ ! -e "+q(p.JobRefused())+" ] || echo '1 4242' > "+q(p.JobScript())+"\nexec REAL \"$@\"")
+		var ended []int
+		if err := (&Runner{harness: Copilot{}}).endBegun(t.Context(),
+			publishingBox{pathBox{boxes[0], bin}, &ended}, p); err != nil {
+			t.Fatal(err)
+		}
+		if len(ended) != 1 || ended[0] != 4242 {
+			t.Errorf("the start asked %v to end, want the script that published itself as it was refused", ended)
+		}
+	})
+	t.Run("refused as it publishes", func(t *testing.T) {
+		t.Parallel()
+		boxes, paths := linkedBoxes(t, 1, filepath.Join(t.TempDir(), "settings.json"), false)
+		p := paths[0]
+		putAt(t, p.WorkDir()+"/any", "")
+		bin := stand(t, "mv", "REAL \"$@\" && : > "+q(p.JobRefused()))
+		res, err := pathBox{boxes[0], bin}.Exec(t.Context(), "trap 'echo put-back' EXIT\n"+
+			endPrologue(p, sandbox.JobStopGrace)+"echo harness\n", sandbox.ExecOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ExitCode == 0 || res.Stdout != "" || !strings.Contains(res.Stderr, "this run's start failed before its script began") {
+			t.Errorf("the refused script exited %d saying %q and %q, want it ended before its harness and its own put-back",
+				res.ExitCode, res.Stdout, res.Stderr)
+		}
+		if got := readAt(p.JobScript()); !strings.HasPrefix(got, "1 ") {
+			t.Errorf("the refused script published %q, want its pid", got)
+		}
+	})
+}
+
 // A RUN'S SCRIPT KEEPS ITS SHARED HOLDS LIVE: as it starts ([endPrologue]),
 // the entry each of the run's records names is touched, so every other
 // holder takes it as live, and an entry gone (released, or dropped as

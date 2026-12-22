@@ -1483,6 +1483,14 @@ func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests"
 // Removed by the clear before every run.
 func (p Paths) JobClaim() string { return p.WorkDir() + "/job-claim" }
 
+// JobRefused is made by a launch's put-back, before it reads [Paths.JobScript],
+// where its job took the claim though the start failed ([Runner.endBegun]). A
+// run's script reads it once it has published itself there ([endPrologue]) and
+// ends where it stands: so either the put-back finds the script and ends it, or
+// the script finds it was refused, however late it began. Removed by the clear
+// before every run.
+func (p Paths) JobRefused() string { return p.WorkDir() + "/job-refused" }
+
 // Launch is where the run's wrapper is written for the box's login shell to
 // source ([Runner.Start]): handed as an argument it would be held to the one
 // Linux takes (MAX_ARG_STRLEN, 128 KiB), which a launch under a long home

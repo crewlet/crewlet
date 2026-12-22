@@ -58,9 +58,9 @@ func endFunction(stop time.Duration) string {
 // browser relay's ([relayPrologue]), then [endFunction], the handler endask
 // (records the request and, while the harness runs, calls the script's
 // `endharness`), the trap, and only then the pid published as `1 <pid>`
-// ([Paths.JobScript]), written beside and moved into place whole. Published
-// after the trap, a request sent through the file always meets the handler,
-// never SIGUSR1's default, which kills. Then [heldRefresh] and [heldStands].
+// ([Paths.JobScript]), moved into place whole. Published after the trap, a
+// request sent through the file always meets the handler, never SIGUSR1's
+// default, which kills. Then [startRefused], [heldRefresh] and [heldStands].
 //
 // Every name is the protocol's own, apart from the one-letter variables the
 // scripts already keep (s, k, w, h, d, a, b, c, i, z, v).
@@ -70,8 +70,18 @@ func endPrologue(paths Paths, stop time.Duration) string {
 		`endask() { endasked=1; [ -z "$harness" ] || endharness; }
 trap endask USR1
 ` + fmt.Sprintf(`printf '%d %%s\n' "$$" > %s && mv -f %s %s
-`, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + heldRefresh(paths) +
-		heldStands(paths)
+`, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + startRefused(paths) +
+		heldRefresh(paths) + heldStands(paths)
+}
+
+// startRefused is the shell ending a script whose start failed and put the
+// home back meanwhile ([Paths.JobRefused]), read only once the script is
+// published. With no exit trap: that put-back is the start's, and two of one
+// hold at once could write the home's own from a copy the other just removed.
+func startRefused(paths Paths) string {
+	return "[ ! -e " + shellword.Quote(paths.JobRefused()) + ` ] || { echo "crewlet: this run's start failed before its ` +
+		`script began, and the box home's own files were put back, so it was not started: launch it again" >&2; ` +
+		"trap - EXIT; exit 1; }\n"
 }
 
 // endHarness is the `endharness` a script's handler runs to end its harness

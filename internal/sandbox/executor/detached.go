@@ -696,7 +696,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(),
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
@@ -1041,33 +1041,44 @@ func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, path
 }
 
 // endBegunPoll is how often [Runner.endBegun] reads a begun job's end: each
-// read is one exec in the box (a docker or pod exec costs tens of
-// milliseconds), so fifty over the [sandbox.JobKillWait] it waits at most.
+// read is one exec in the box (tens of milliseconds in a container, a hundred
+// or more in a pod), at most fifty over the [sandbox.JobKillWait] it waits.
 const endBegunPoll = 200 * time.Millisecond
 
 // endBegun ends a job that began though its start failed, which answered no
-// handle, through its end protocol ([Runner.AskEnd]): the script it recorded
-// is asked to end by the box's last job ([sandbox.Sandbox.EndJob]), and is
-// ended once it marks its end ([Paths.Done]) within [sandbox.JobKillWait],
-// its harness's stop and the kernel's. One no process of the job any more
-// (its box killed it) is ended. A job that recorded no script within
-// [sandbox.JobStopGrace] never reached its script's first line, so never its
-// harness, and a hold its put-back drops refuses it there ([heldStands]).
+// handle, through its end protocol ([Runner.AskEnd]). It refuses the job
+// ([Paths.JobRefused]) and only then reads the script it published: with none,
+// a script that begins later finds itself refused before its harness, so there
+// is nothing to wait for. One published is asked to end by the box's last job
+// ([sandbox.Sandbox.EndJob]), and is ended once it marks its end
+// ([Paths.Done]) within [sandbox.JobKillWait], its harness's stop and the
+// kernel's. One no process of the job any more (its box killed it) is ended.
 func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
-	read := "if [ -e " + shellword.Quote(paths.Done()) + " ]; then echo done; else cat " +
-		shellword.Quote(paths.JobScript()) + " 2> /dev/null; fi"
-	start, asked := time.Now(), time.Time{}
+	q := shellword.Quote
+	read := ": > " + q(paths.JobRefused()) + " || exit 1; if [ -e " + q(paths.Done()) + " ]; then echo done; else cat " +
+		q(paths.JobScript()) + " 2> /dev/null || :; fi"
+	var asked time.Time
 	tick := time.NewTicker(endBegunPoll)
 	defer tick.Stop()
 	for {
 		res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+		}
 		if err != nil {
-			return fmt.Errorf("its end could not be read: %w", err)
+			return fmt.Errorf("it could not be refused, nor its end read: %w", err)
 		}
 		if strings.TrimSpace(res.Stdout) == "done" {
 			return nil
 		}
-		if script, ok := parseJobScript(res.Stdout); ok && asked.IsZero() {
+		if asked.IsZero() {
+			if strings.TrimSpace(res.Stdout) == "" {
+				return nil
+			}
+			script, ok := parseJobScript(res.Stdout)
+			if !ok {
+				return fmt.Errorf("its script's record %q names no script to end", firstLine(res.Stdout, transcriptDetailLimit))
+			}
 			switch err := box.EndJob(ctx, "", script); {
 			case errors.Is(err, sandbox.ErrNotJobProcess):
 				return nil
@@ -1076,10 +1087,7 @@ func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths)
 			}
 			asked = time.Now()
 		}
-		switch {
-		case asked.IsZero() && time.Since(start) >= sandbox.JobStopGrace:
-			return nil
-		case !asked.IsZero() && time.Since(asked) >= sandbox.JobKillWait:
+		if time.Since(asked) >= sandbox.JobKillWait {
 			return fmt.Errorf("it did not end within %s of being asked", sandbox.JobKillWait)
 		}
 		select {

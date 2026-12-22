@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // copilotGuardStandIn is a `copilot` that answers the guard as Copilot 1.0.129
@@ -680,12 +681,12 @@ func (b beganThenFailed) EndJob(_ context.Context, commandID string, script int)
 // so the start asks the job's script to end by the box's last job (no handle)
 // and puts the person's own back once it ended: once it marks its end, once
 // it is no process of the job (its box killed it, as a direct box does), or
-// where it never reached its script, whose first line records it. A job that
-// does not end within [sandbox.JobKillWait] keeps the hold, saying so, for the
-// box's next clear.
+// at once where it never published its script, which a late one then finds
+// itself refused by ([executor.Paths.JobRefused]). A job that does not end
+// within [sandbox.JobKillWait] keeps the hold, saying so, for the next clear.
 //
 // Mutations, each red: put nothing back under a begun job; put back without
-// asking it to end; wait for no end.
+// asking it to end; wait for no end; let a script that begins late go on.
 func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -723,6 +724,20 @@ func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 				if string(raw) != person || len(held) != 0 {
 					t.Errorf("once the job ended the home's settings.json holds %q, the hold %q, want the person's "+
 						"own %q put back", raw, held, person)
+				}
+				if c.script != "" {
+					return
+				}
+				// THE SCRIPT BEGINS AFTER ALL: refused before its harness, over a
+				// home put back with nothing held.
+				late, err := box.Exec(t.Context(), "sh "+shellword.Quote(paths.HarnessScript()), sandbox.ExecOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if raw, _ := os.ReadFile(paths.CopilotSettings()); late.ExitCode == 0 || string(raw) != person ||
+					!strings.Contains(late.Stderr, "this run's start failed before its script began") {
+					t.Errorf("a script that began after the put-back exited %d (%q), settings.json %q; want it refused "+
+						"and the person's own kept", late.ExitCode, late.Stderr, raw)
 				}
 				return
 			}
