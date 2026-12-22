@@ -1750,7 +1750,7 @@ func TestAHermesSessionCutOffInItsFirstLaunchStillContinues(t *testing.T) {
 	first := hermesCarryRun(paths) + hermesSessionGate(req, Session{ID: hermesFixtureTitle}, paths, false)
 	cmd := exec.Command(sh, "-c", first)
 	cmd.Dir = home
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the first launch's gate failed: %v: %s", err, out)
 	}

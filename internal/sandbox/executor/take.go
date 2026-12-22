@@ -960,23 +960,17 @@ func savePath(paths Paths, path string) bool {
 	return err == nil
 }
 
-// packNow runs pack — a harness's script that packs a session now, beside or
-// after its harness — for the session the box's record names, handed that
-// record as the box holds it, in a login shell with the box's bin directory
-// first on its PATH as the run's wrapper runs it, within
-// [sandbox.SessionPackWait]: packed, where the pack made its archive; not, with
-// no error, where there is nothing to pack — a record that names no session, a
-// harness that wrote no transcript ([packNothing]); and an error where no box
-// of this build continues the session the record names
-// ([sandbox.UnrestorableError]) or pack refused the record, each before any
-// script ran, saying why, where the pack failed,
-// with what it said ([packFailed]), or where a save's box lacked the room to
-// pack it, wrapping [sandbox.ErrSaveNoRoom] ([packNoRoom]).
+// packNow runs pack, a harness's script that packs a session now, for the session
+// the box's record names, handed that record as the box holds it, in a login shell
+// with the box's bin directory first on PATH, within [sandbox.SessionPackWait].
+// Packed says it made its archive; not packed and no error, that there is nothing
+// to pack ([packNothing]). An error is a session no box of this build continues
+// ([sandbox.UnrestorableError]), a record pack refused, a failed pack with what it
+// said ([packFailed]), or a box without the room ([sandbox.ErrSaveNoRoom]).
 //
-// ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason: it names the home's
-// paths so many times that under a home of 1,000 bytes Qwen Code's passes the one
-// argument Linux takes. The script removes it first, so a pack killed as it runs leaves
-// none; one that never ran is removed here, and by the clear.
+// ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason: it names the home's paths
+// so often that under a home of 1,000 bytes Qwen Code's passes the one argument Linux
+// takes. It removes itself first; one that never ran is removed here, and by the clear.
 func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at string,
 	pack func(paths Paths, rec sessionRecord) (string, error)) (sessionRecord, bool, error) {
 

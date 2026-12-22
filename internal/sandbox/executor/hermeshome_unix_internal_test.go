@@ -899,7 +899,7 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 		"hermes tools enable moa":   {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"enabled, then a save":      {then: []string{`{"platform_toolsets": {"cli": ["moa", "tts"]}}`, `{"platform_toolsets": {"cli": ["moa", "tts"]}, "model": "m"}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"an empty list":             {then: []string{`{"agent": {"disabled_toolsets": []}}`, saved}, want: []string{"browser"}, search: "off", notSaid: true},
-		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"the key taken out by hand": {then: []string{`{"platform_toolsets": {"cli": ["web", "tts"]}}`}, want: []string{"moa", "tts", "browser"}, search: "off", said: "write that list there without it, [] where none is left"},
 		"nothing dropped":           {then: []string{own}, want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
 		"the machine's list": {then: []string{saved}, machine: `{"agent": {"disabled_toolsets": ["homeassistant"]}, "tools": {"tool_search": {"enabled": "auto"}}}`,
@@ -946,6 +946,43 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 			}
 			if dropped := strings.Contains(said, "no longer holds"); dropped == tc.notSaid || !strings.Contains(said, tc.said) {
 				t.Errorf("the run's record says %q, want %q in it, or nothing dropped: %v", said, tc.said, tc.notSaid)
+			}
+		})
+	}
+}
+
+// A TOOLSET STAYS OFF BY WHICHEVER READER OF A config.yaml HERMES HAS LEFT, the one of
+// that file or the YAML one, where a release moved the other: one the linked home
+// switches off, and one a save dropped from the run's own.
+//
+// Mutation: read by either reader alone.
+func TestAToolsetStaysOffWhereHermesMovedAReader(t *testing.T) {
+	t.Parallel()
+	py := hermesLauncherStandIn(t) + "/py"
+	config, reads := readAt(py+"/hermes_cli/config.py"), readAt(py+"/hermes_yaml.py")
+	for name, moved := range map[string]map[string]string{
+		"none":       nil,
+		"the file's": {"hermes_cli/config.py": strings.ReplaceAll(config, "read_user_config_raw", "moved_read_user_config_raw")},
+		"the YAML one": {"hermes_yaml.py": "raise ImportError('moved')\n", "moved_yaml.py": reads,
+			"hermes_cli/config.py": strings.Replace(config, "import hermes_yaml\n", "import moved_yaml as hermes_yaml\n", 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := ownGatewayAsked(t, map[string]string{"config.yaml": `{"agent": {"disabled_toolsets": ["moa"]}}`},
+				map[string]string{"config.yaml": `{"agent": {"disabled_toolsets": ["tts"]}}`}, moved, nil, func(p Paths) string {
+					q := shellword.Quote
+					staged := q(p.HermesOverlayStaged())
+					launch := "printf '{}' > " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+					return launch + "printf '{}' > " + q(p.HermesHome()+"/config.yaml") + "\n" + launch + "printf 'OVERLAY '; cat " + q(p.HermesOverlay())
+				})
+			_, written, _ := strings.Cut(out, "OVERLAY ")
+			var overlay struct {
+				Agent struct {
+					Disabled []string `json:"disabled_toolsets"`
+				} `json:"agent"`
+			}
+			if err != nil || json.Unmarshal([]byte(written), &overlay) != nil || !slices.Equal(overlay.Agent.Disabled, []string{"moa", "tts"}) {
+				t.Errorf("the run's overlay reads %s (%v), want moa and tts off", out, err)
 			}
 		})
 	}
@@ -1067,6 +1104,43 @@ func TestAReadOfTheReleaseRefusesAHermesHomeTheBoxCannotFollow(t *testing.T) {
 			if ran := readAt(log); ran != "" {
 				t.Errorf("%s, %s: hermes ran before the refusal: %s", name, asker, said)
 			}
+		}
+	}
+}
+
+// A READ OF THE RELEASE LEAVES THE HOME A BOX'S RUNS HAVE AS IT IS, since one may work
+// there: a linked config.yaml that changed since, or a link that leads nowhere for
+// now, is the next run's to settle.
+//
+// Mutation: settle the home at every read.
+func TestAReadOfTheReleaseLeavesTheHomeARunHas(t *testing.T) {
+	t.Parallel()
+	sh := boxShellsHere(t)[0]
+	paths, person := linkedHermesHome(t, map[string]string{"config.yaml": "a: 1\n"})
+	settled(t, sh.argv, paths)
+	box, log := &askedBox{home: paths.Home}, filepath.Join(t.TempDir(), "log")
+	if _, _, err := releaseIn(t.Context(), box, Hermes{}, Hermes{}); err == nil || box.asked == "" {
+		t.Fatalf("the box was asked %q (%v)", box.asked, err)
+	}
+	if err := os.MkdirAll(paths.BinDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, paths.BinDir()+"/hermes", []byte("#!/bin/sh\nprintf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\n"), 0o700)
+	putAt(t, person+"/config.yaml", "a: 2\n")
+	before := ownConfig(paths)
+	for _, when := range []string{"the linked file changed", "the link leads nowhere"} {
+		_ = os.Remove(log)
+		cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", box.asked)...) //nolint:gosec // the script under test
+		cmd.Env = append(os.Environ(), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
+		said, err := cmd.CombinedOutput()
+		if ran := strings.TrimSpace(readAt(log)); err != nil || ran != paths.HermesRunHome() {
+			t.Errorf("%s: the read ended %v, hermes run in %q, want the run's own home: %s", when, err, ran, said)
+		}
+		if got := ownConfig(paths); got != before {
+			t.Errorf("%s: the read leaves %q, want %q", when, got, before)
+		}
+		if err := os.RemoveAll(person); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
