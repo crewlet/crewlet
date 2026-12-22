@@ -2159,6 +2159,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// trim's policy (Tier A, fixed for this process).
 			Backups:     e.Backends().Fleet,
 			BackupFloor: boot.Stream.TrackerRetention.Floor(),
+			EachOwnLogs: engine.EachOwnLogs(),
 			NodeID:      nodeID,
 			Incarnation: e.Node().Owner(),
 			// Artifacts, decided per artifact and shaped by the reader's role;

@@ -166,7 +166,7 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 		}
 	}
 	for stream := range logs {
-		if newest, ok := coord.NewestBackupOf(countedPoints, stream); ok {
+		if newest, ok := coord.NewestBackupOf(countedPoints, stream, s.EachOwnLogs[stream]); ok {
 			read[coord.BackupPointKey(newest)] = true
 		}
 	}

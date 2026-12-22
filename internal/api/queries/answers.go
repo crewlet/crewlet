@@ -623,6 +623,10 @@ type Sources struct {
 	// counts. Empty reads as the default, `engine`.
 	BackupFloor config.BackupFloor
 
+	// EachOwnLogs is the logs every data node re-anchors for itself, whose newest
+	// backup is chosen by its time alone ([coord.NewestBackupOf]).
+	EachOwnLogs map[string]bool
+
 	// NodeID names this node in the fleet answer, so a reader can tell
 	// which row is the one they are talking to. The RESOLVED id
 	// (config.ResolveNodeID), which is also the name the node's presence

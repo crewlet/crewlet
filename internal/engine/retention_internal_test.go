@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -962,7 +963,7 @@ func TestTheBackupTermFollowsTheOperatorsOwnPolicy(t *testing.T) {
 	engineFloor := onDutysClock(&retention{cfg: config.TrackerRetention{
 		BackupFloor: config.BackupFloorEngine,
 	}})
-	seq, _, _, have := engineFloor.backupTerm(points, "CREWLET_TRACKER_LOG")
+	seq, _, _, have := engineFloor.backupTerm(points, "CREWLET_TRACKER_LOG", false)
 	if !have || seq != 900 {
 		t.Fatalf("under `engine` the term is (%d, %v), want the newest copy at 900",
 			seq, have)
@@ -970,7 +971,7 @@ func TestTheBackupTermFollowsTheOperatorsOwnPolicy(t *testing.T) {
 	operatorFloor := onDutysClock(&retention{cfg: config.TrackerRetention{
 		BackupFloor: config.BackupFloorOperator,
 	}})
-	seq, _, _, have = operatorFloor.backupTerm(points, "CREWLET_TRACKER_LOG")
+	seq, _, _, have = operatorFloor.backupTerm(points, "CREWLET_TRACKER_LOG", false)
 	if !have || seq != 400 {
 		t.Fatalf("under `operator` the term is (%d, %v), want the acknowledgement "+
 			"at 400 — counting the engine's own copy trims against a backup "+
@@ -987,7 +988,7 @@ func TestAnUnverifiedBackupSatisfiesNoPolicy(t *testing.T) {
 	_, _, _, have := r.backupTerm([]coord.BackupPoint{{
 		Owner: "node-a", At: provedAt(time.Now()), Verified: false,
 		Streams: map[string]coord.Position{"S": {Stream: "S", Seq: 900}},
-	}}, "S")
+	}}, "S", false)
 	if have {
 		t.Fatal("an unverified backup satisfied the backup term — the trim would " +
 			"delete the log against a copy nobody opened")
@@ -1005,7 +1006,7 @@ func TestABackupThatDoesNotCoverALogIsNotABackupAtZero(t *testing.T) {
 		Streams: map[string]coord.Position{
 			"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 900},
 		},
-	}}, "CREWLET_TRACKER_VECTORS")
+	}}, "CREWLET_TRACKER_VECTORS", true)
 	if have {
 		t.Fatalf("a backup covering another log answered (%d, true) for the "+
 			"vectors — an absent term must block rather than permit", seq)
@@ -1032,13 +1033,97 @@ func TestTheBackupTermReadsTheNewestBackupCoveringItsLog(t *testing.T) {
 		},
 	}}
 	r := onDutysClock(&retention{cfg: config.TrackerRetention{BackupFloor: config.BackupFloorEngine}})
-	if seq, _, _, have := r.backupTerm(points, "CREWLET_TRACKER_LOG"); !have || seq != 900 {
+	if seq, _, _, have := r.backupTerm(points, "CREWLET_TRACKER_LOG", false); !have || seq != 900 {
 		t.Errorf("tracker term = (%d, %v), want node-a's newer 900", seq, have)
 	}
-	seq, taken, _, have := r.backupTerm(points, "CREWLET_PAGES_LOG")
+	seq, taken, _, have := r.backupTerm(points, "CREWLET_PAGES_LOG", false)
 	if !have || seq != 300 || !taken.Equal(provedAt(at.Add(-time.Hour))) {
 		t.Errorf("pages term = (%d at %v, %v), want node-b's 300 at its own "+
 			"instant — node-a's newer copy does not reach this log", seq, taken.Shown(), have)
+	}
+}
+
+// A BACKUP OF THE LOG BEFORE IT WAS RE-ANCHORED STANDS FOR NO COPY OF IT NOW, however new:
+// a node the reanchor passed goes on backing up its own rows. The trim and the alarm read
+// the peer's older copy of the log as it is, and where there is none they say why, on a
+// node that is itself the one passed too. A log each node re-anchors for itself goes by
+// time alone, since a higher generation there says nothing of a newer copy.
+//
+// Mutations: choose by time alone; judge by this node's own generation; order the
+// usage log's copies by generation.
+func TestABackupFromBeforeAReanchorStandsForNoLaterOne(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	e.stopRetention()
+	s := e.core.Load().log
+	tracker, days := s.Domain(worklet.Domain{}.Name()), s.Domain(usage.Domain{}.Name())
+	was := tracker.runner.Committed().Generation
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: s.nodeID})
+	now, logs := r.clock(), everyLog(s)
+	stats, err := tracker.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A PEER RE-ANCHORED THE TRACKER'S LOG, and this node's rows are from before.
+	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
+		NodeID: "node-peer", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {Generation: was + 1, Seq: stats.LastSeq,
+			AppliedThrough: stats.LastSeq, StreamCreatedAt: stats.CreatedAt}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(owner string, age time.Duration, trackerGen, usageGen uint32) coord.BackupPoint {
+		t.Helper()
+		p := coveringEvery(owner, now.Add(-age), logs)
+		p.Streams[tracker.spec.Name] = coord.Position{Stream: tracker.spec.Name, Generation: trackerGen, Seq: 7}
+		p.Streams[days.spec.Name] = coord.Position{Stream: days.spec.Name, Generation: usageGen, Seq: 7}
+		if err := e.backends.Fleet.PutBackupPoint(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	term := func(points ...coord.BackupPoint) statelog.Term {
+		t.Helper()
+		in := statelog.TrimInputs{Generation: was + 1, FleetTime: r.fleetTime.Pinned(), BackupMaxAge: r.cfg.BackupMaxAge()}
+		in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
+			r.backupTerm(points, tracker.spec.Name, false)
+		for _, term := range in.Terms() {
+			if term.Name == statelog.TermBackupFloor {
+				return term
+			}
+		}
+		t.Fatal("the trim has no backup term")
+		return statelog.Term{}
+	}
+
+	own := put(s.nodeID, time.Hour, was, 0)
+	if got := term(own); got.Known || !strings.Contains(got.Detail, "is at generation") {
+		t.Errorf("over a copy from before the reanchor alone the term says %+v, want it to name the generation", got)
+	}
+	fired := backupAlarms(t, r.Report(t.Context()))
+	if detail := fired[tracker.domain.Name()]; !strings.Contains(detail, "since the log was re-anchored") {
+		t.Errorf("nothing of the tracker's log as it is was backed up, and backup_age says %q", detail)
+	}
+	if len(fired) != 1 {
+		t.Errorf("one log was re-anchored and backup_age names %v", fired)
+	}
+
+	peer := put("node-peer", 3*time.Hour, was+1, 5)
+	if got := term(own, peer); !got.Known || got.Seq != 7 {
+		t.Errorf("beside a peer's older copy of the log as it is the term says %+v", got)
+	}
+	report := r.Report(t.Context())
+	if fired := backupAlarms(t, report); len(fired) != 0 {
+		t.Errorf("every log has a copy inside the policy and backup_age names %v", fired)
+	}
+	for _, d := range report.Domains {
+		want := own.At.Shown()
+		if d.Domain == tracker.domain.Name() {
+			want = peer.At.Shown()
+		}
+		if !d.BackupAt.Equal(want) {
+			t.Errorf("%s's trim counts the copy of %s, want that of %s", d.Domain, d.BackupAt, want)
+		}
 	}
 }
 
@@ -2029,7 +2114,7 @@ func TestEachLogIsTrimmedAndAgedByItsOwnAcknowledgement(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	for domain, stream := range logs {
-		seq, at, _, have := r.backupTerm(shared.backups, stream)
+		seq, at, _, have := r.backupTerm(shared.backups, stream, false)
 		if !have {
 			t.Errorf("%s: the backup term has no backup after every log was "+
 				"acknowledged in turn — a later acknowledgement withdrew this one",

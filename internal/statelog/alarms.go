@@ -418,9 +418,12 @@ type Reading struct {
 	// HeadroomFraction's reason: zero is reassuring (verified this second), nil
 	// is "none ever recorded", and the condition says so in words. LogAge is how
 	// long the log has existed, nil where unknown: what "none" is judged by.
-	BackupAge    *time.Duration
-	BackupMaxAge time.Duration
-	LogAge       *time.Duration
+	// BackupEarlier is that the newest is of the log before it was re-anchored, which
+	// no age excuses: BackupAge is nil beside it.
+	BackupAge     *time.Duration
+	BackupEarlier bool
+	BackupMaxAge  time.Duration
+	LogAge        *time.Duration
 
 	// TrimBlockedFor is how long the trim has been unable to advance, and
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
@@ -1325,6 +1328,10 @@ var table = []rule{
 				return "", false
 			}
 			// Worded for one log or many: carried once after all their names.
+			if r.BackupEarlier {
+				return fmt.Sprintf("no verified backup has been recorded since the log was "+
+					"re-anchored, and the policy asks for one every %s", spoken(r.BackupMaxAge)), true
+			}
 			if r.BackupAge == nil {
 				if r.LogAge != nil && *r.LogAge <= r.BackupMaxAge {
 					return "", false

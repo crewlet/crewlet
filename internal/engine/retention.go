@@ -887,7 +887,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	in.Counted = shared.counted(running, clock, tombs)
 	in.Holds = holdsFor(shared.holds, shared.silent, running.spec.Name)
 	in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
-		r.backupTerm(shared.backups, running.spec.Name)
+		r.backupTerm(shared.backups, running.spec.Name, in.EachOwn)
 	in.FeedAckFloor, in.HasFeed, in.FeedReadable = r.feedTerm(ctx, running)
 	in.AgeFloor, err = r.ageFloor(ctx, running.log, stats, r.cfg.MinAge(), clock)
 	if err != nil {
@@ -1369,10 +1369,10 @@ func holdsFor(holds []coord.TrimHold, silent map[string]time.Duration, stream st
 // follows the copies this fleet's own nodes wrote and verified, `operator`
 // follows the acknowledgement a person gave once the copy left the host — a
 // fact the engine cannot see for itself.
-func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
+func (r *retention) backupTerm(points []coord.BackupPoint, stream string, eachOwn bool) (
 	seq uint64, at fleettime.Proved, generation uint32, have bool) {
 
-	newest, ok := r.newestCounted(points, stream)
+	newest, ok := r.newestCounted(points, stream, eachOwn)
 	if !ok {
 		// NO COUNTED BACKUP COVERS THIS LOG, which is not a backup at
 		// sequence zero — it is no backup of this domain at all, which
@@ -1395,9 +1395,9 @@ func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
 // did not: under `backup_floor: operator` an acknowledgement names one log, so
 // the newest one covered the log acknowledged last and every other log's trim
 // stopped, while the alarm aged that newest row and stayed green.
-func (r *retention) newestCounted(points []coord.BackupPoint, stream string) (coord.BackupPoint, bool) {
+func (r *retention) newestCounted(points []coord.BackupPoint, stream string, eachOwn bool) (coord.BackupPoint, bool) {
 	return coord.NewestBackupOf(coord.CountedBackups(points,
-		r.cfg.Floor() == config.BackupFloorOperator), stream)
+		r.cfg.Floor() == config.BackupFloorOperator), stream, eachOwn)
 }
 
 // feedTerm is how far this domain's wake feed has acknowledged.

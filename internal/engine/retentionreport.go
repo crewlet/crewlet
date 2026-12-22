@@ -96,6 +96,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// entries from the broker, and a listing of a feed's only when that count
 	// moved. A read that failed carries the last listing that answered.
 	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
+	present := r.presentGenerations(ctx, held, in.Register, read)
 	for _, running := range held {
 		name := running.domain.Name()
 		d := statelog.DomainInputs{
@@ -220,11 +221,19 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// while the trim waits on an acknowledgement, and each log is
 		// acknowledged on its own: an alarm aging any one point stayed
 		// green beside the logs that point left out.
-		if newest, ok := r.newestCounted(backups, running.spec.Name); ok {
+		eachOwn := !running.domain.ClaimsIdentity()
+		if newest, ok := r.newestCounted(backups, running.spec.Name, eachOwn); ok {
 			d.BackupAt = newest.At.Shown()
 			// AGED AS THE TRIM AGES IT, on the fleet's time: the alarm
 			// never reads a copy younger than the term refuses it.
-			d.BackupAge = statelog.Age(newest.At.Age(fleet))
+			//
+			// ONE FROM BEFORE THE LOG WAS RE-ANCHORED HAS NO AGE: the trim refuses it
+			// whatever its age, and a node the reanchor passed renews it for ever.
+			if !eachOwn && newest.Streams[running.spec.Name].Generation < present[name] {
+				d.BackupEarlier = true
+			} else {
+				d.BackupAge = statelog.Age(newest.At.Age(fleet))
+			}
 		}
 		in.Domains = append(in.Domains, d)
 	}
@@ -241,6 +250,25 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	in.Maintenance = r.openMaintenance(ctx, windows)
 	in.MaintenanceUnread = windows.unread
 	return statelog.NewReport(in)
+}
+
+// presentGenerations is the generation each log is at now: the fleet's, since a peer's
+// reanchor can have passed this node, or this node's own where the fleet's is unread.
+func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
+	rows []coord.NodePositions, floors publishedFloors) map[string]uint32 {
+
+	own := make(map[string]uint32, len(held))
+	for _, running := range held {
+		own[running.domain.Name()] = running.runner.Committed().Generation
+	}
+	if len(own) == 0 {
+		return own
+	}
+	fleet, _ := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
+	for name, generation := range own {
+		own[name] = max(generation, fleet[name])
+	}
+	return own
 }
 
 // deferral fills one log's held record: the oldest this node's applier retains

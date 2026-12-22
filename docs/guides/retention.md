@@ -301,12 +301,16 @@ Two policies decide which copies count:
 
 Each log's trim reads **the newest counted backup that covers that log**: under
 `engine`, a node's copy that leaves a log out does not stand in for it, and an
-older copy of another node's that covers it does. The **backup-age alarm**
+older copy of another node's that covers it does. So does an older copy of the log
+as it is now beside a newer one from before it was
+[re-anchored](#re-anchoring-a-recreated-or-restored-log): a node the reanchor
+passed goes on backing up its own rows. The **backup-age alarm**
 (`backup_age`) ages the same point per log under the same policy: under
 `operator` a node's own copies are fresh while each trim waits on its
 acknowledgement, so the alarm fires on each log's own missing or stale
 acknowledgement. A log younger than `backup_max_age` is owed no backup yet, so a
-new company raises nothing before its first one. It is one alarm naming every
+new company raises nothing before its first one. A log re-anchored since its last
+backup is named at once, until the next one. It is one alarm naming every
 such log, leading with the one whose backup is missing or oldest. A log it names whose trim the backup term has
 held longer than that log's `min_age` replay window plus a trim tick, while the
 log keeps records older than the window (exactly a log that would otherwise
@@ -316,7 +320,7 @@ term, the instant the trim stopped and what the hold is keeping, because the
 backup is the one thing to do. A younger hold, or one that keeps nothing past the
 window, is listed under no alarm; `crewlet retention status` still shows its
 block from the first tick. A log the backup term holds while its own backup is
-inside the policy (a copy taken on an earlier generation of the log) stays under
+inside the policy (one that counts records the log lost) stays under
 `trim_blocked`. The retention report carries each log's point as that domain's
 `backup_at`, and **Settings › Backups & retention** marks every point some log's
 trim reads **counted · newest**.

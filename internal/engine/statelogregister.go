@@ -821,6 +821,18 @@ func registeredLogs() []string {
 	return out
 }
 
+// EachOwnLogs is every log each data node re-anchors for itself, by stream
+// ([statelog.Domain.ClaimsIdentity] false): its generations are its nodes' own.
+func EachOwnLogs() map[string]bool {
+	out := map[string]bool{}
+	for _, d := range registeredDomains() {
+		if !d.ClaimsIdentity() {
+			out[d.Stream().Name] = true
+		}
+	}
+	return out
+}
+
 // registeredNames is every registered domain's name, in the register's order —
 // the same derivation, for the readers that key on the name alone.
 func registeredNames() []string {
