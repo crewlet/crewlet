@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -36,7 +35,7 @@ func applyRevise(ctx context.Context, tx *sql.Tx, at applyContext, r Revise) (in
 	if _, err = tx.ExecContext(ctx, writeFactsSQL, r.ChangeID, r.N, r.TargetRef, r.TargetOID,
 		r.TargetPosition.Packed(), r.BaseOID, r.BaseTree, r.HeadTree, r.PatchID, r.PatchIDOmitted, len(r.Touched),
 		r.TouchesAll, r.Node, r.OwnersDigest, r.HumanPathsDigest, wide.bytes(), at.packed, wide.owners,
-		wide.skipped, wide.humanPaths, wide.classes, wide.touched, measuredMicros(r.MeasuredAt)); err != nil {
+		wide.skipped, wide.humanPaths, wide.classes, wide.touched, store.EncodeTime(r.MeasuredAt)); err != nil {
 		return 0, conversationCounts{}, fmt.Errorf("gitlet: write revision %d of %s's facts at %s: %w", r.N,
 			r.ChangeID, at.position, err)
 	}
@@ -153,14 +152,6 @@ func touchedOwners(owners []MatchedOwner) []TouchedOwner {
 		}
 	}
 	return out
-}
-
-// measuredMicros is a revise's measured instant as its row keeps it: 0 for none.
-func measuredMicros(at time.Time) int64 {
-	if at.IsZero() {
-		return 0
-	}
-	return store.EncodeTime(at)
 }
 
 // A revise's writes, every one with a WHERE registered in plan_test.go: the

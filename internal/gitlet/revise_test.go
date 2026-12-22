@@ -70,19 +70,6 @@ func (n *node) revising(repo, change string, rev int64, head, target string, own
 // home's clock gives it, so a case's figures price an instant's widest spelling.
 var measuredAt = harnessAt.Add(123_456 * time.Microsecond)
 
-// olderHome is w's revise as a home before gitlet.OwnedPathsVersion sends it: no instant, and no
-// owner naming its globs.
-func olderHome(w gitlet.ConversationWrite) gitlet.ConversationWrite {
-	r := *w.Revise
-	r.MeasuredAt = time.Time{}
-	r.RequestedOwners = slices.Clone(r.RequestedOwners)
-	for i := range r.RequestedOwners {
-		r.RequestedOwners[i].Paths = nil
-	}
-	w.Revise = &r
-	return w
-}
-
 // gatesOfID is the merge gates of the repository whose id is repo, as a
 // person's read of its detail that asks for them answers them (gatesOf).
 func (n *node) gatesOfID(repo string) []gitlet.RuleGate {
@@ -751,10 +738,9 @@ func factsWake(t *testing.T, n *node, p statelog.Position, want string) notify.R
 // TestARevisionsFactsAreItsPushersErrand, a seat's push in a turn worked for
 // somebody is theirs, so the facts carry whom the revision's row was made for and
 // the woken turn works for them. Revision 1, dev's open in a turn founder woke,
-// wakes Platform's lead written by dev for founder, at WorkingForVersion; so does
-// the cto's lead fallback of a change asking nobody who may review. Revision 2,
-// the push of the person on harness, carries nobody, at version 1. Each revise is
-// an olderHome's, since this build stamps every revise at OwnedPathsVersion.
+// wakes Platform's lead written by dev for founder; so does the cto's lead
+// fallback of a change asking nobody who may review. Revision 2, the push of the
+// person on harness, carries nobody.
 //
 // Mutations: the open's revision kept without its carrier, or revisionPusher
 // reading none (revision 1's wakes written for nobody, red); wakesASeat skipping
@@ -768,23 +754,21 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 	repo, change := ownedChangeFor(t, n, "web", types.ForTurn(founder), owners...)
 	w, _ := writerOn(t, n, n.pub)
 	ctx := t.Context()
-	// carried is whom the facts at p route for, and the version they are
-	// stamped at.
-	carried := func(p statelog.Position) (*types.WorkingFor, int) {
+	// carried is whom the facts at p route for.
+	carried := func(p statelog.Position) *types.WorkingFor {
 		t.Helper()
 		r := decodedRevise(t, n, p).Routing
 		if r == nil {
 			t.Fatalf("the facts at %s carry no routing, and the case reads whom it is for", p)
 		}
-		return r.WorkingFor, n.recordAt(p).V
+		return r.WorkingFor
 	}
 
-	first, err := w.Converse(ctx, olderHome(n.revising(repo, change, 1, oidOf("B"), mainRef, owners,
-		"upload/retry.go")))
+	first, err := w.Converse(ctx, n.revising(repo, change, 1, oidOf("B"), mainRef, owners,
+		"upload/retry.go"))
 	requireConversed(t, first, err)
-	if f, v := carried(first.Position); !reflect.DeepEqual(f, founder) || v != gitlet.WorkingForVersion {
-		t.Errorf("revision 1's facts route for %+v at version %d, want founder, for whom dev opened the change, "+
-			"at %d", f, v, gitlet.WorkingForVersion)
+	if f := carried(first.Position); !reflect.DeepEqual(f, founder) {
+		t.Errorf("revision 1's facts route for %+v, want founder, for whom dev opened the change", f)
 	}
 	if asked := factsWake(t, n, first.Position, "plat-lead:review_requested"); asked.Writer == nil ||
 		!reflect.DeepEqual(*asked.Writer, byDevForFounder) {
@@ -794,8 +778,8 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 
 	// THE LEAD'S FALLBACK, the one seat a change nobody may review tells.
 	fallback, fallbackChange := ownedChangeFor(t, n, "api", types.ForTurn(founder))
-	res, err := w.Converse(ctx, olderHome(n.revising(fallback, fallbackChange, 1, oidOf("B"), mainRef, nil,
-		"upload/retry.go")))
+	res, err := w.Converse(ctx, n.revising(fallback, fallbackChange, 1, oidOf("B"), mainRef, nil,
+		"upload/retry.go"))
 	requireConversed(t, res, err)
 	if r := decodedRevise(t, n, res.Position).Routing; r == nil || r.LeadFallback != "cto" || len(r.PathOwners) != 0 ||
 		len(r.ReReview) != 0 {
@@ -814,12 +798,12 @@ func TestARevisionsFactsWakeForWhomItsRevisionWasPushed(t *testing.T) {
 	review, err := w.Converse(ctx, reviewing(repo, change, platLead, 1, gitlet.VerdictRequestChanges, nil))
 	requireReviewed(t, review, err)
 	n.revise(repo, "B", "B2")
-	second, err := w.Converse(ctx, olderHome(n.revising(repo, change, 2, oidOf("B2"), mainRef, owners,
-		"upload/retry.go")))
+	second, err := w.Converse(ctx, n.revising(repo, change, 2, oidOf("B2"), mainRef, owners,
+		"upload/retry.go"))
 	requireConversed(t, second, err)
-	if f, v := carried(second.Position); f != nil || v != 1 {
-		t.Errorf("revision 2's facts route for %+v at version %d, want nobody at 1: the person on harness "+
-			"pushed it for nobody but themselves", f, v)
+	if f := carried(second.Position); f != nil {
+		t.Errorf("revision 2's facts route for %+v, want nobody: the person on harness pushed it for nobody "+
+			"but themselves", f)
 	}
 	byHarness := types.NotificationWriter{Kind: iam.ActorHuman, Seat: "harness"}
 	if again := factsWake(t, n, second.Position, "plat-lead:re_review"); again.Writer == nil ||
@@ -1156,12 +1140,10 @@ func TestAnAsksGlobsStopAtTheirBoundsWithACount(t *testing.T) {
 // A REVISION TOUCHING ALL IS ASKED FOR EVERY GLOB OF ITS OWNERS: its home names
 // no glob, since every glob matches, and the decide asks plat-lead for every
 // glob of Platform and Infra the snapshot holds; the facts keep both owners
-// with none. The same revise from a home before gitlet.OwnedPathsVersion asks
-// plat-lead for nothing, its record stamped 1.
+// with none.
 //
-// Mutations: name no glob on a touches-all ask (plat-lead asked for nothing,
-// red); fill them whatever the home's build (the older home's record stamped
-// OwnedPathsVersion, red).
+// Mutation: name no glob on a touches-all ask (plat-lead asked for nothing,
+// red).
 func TestARevisionTouchingAllIsAskedForEveryGlobOfItsOwners(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -1195,23 +1177,12 @@ func TestARevisionTouchingAllIsAskedForEveryGlobOfItsOwners(t *testing.T) {
 	if f := n.facts(change, 1); f.owners != string(bare) {
 		t.Fatalf("the facts keep the owners %s, want %s, naming no glob", f.owners, bare)
 	}
-
-	repo, change = ownedChange(t, n, "api", owners...)
-	res, err = w.Converse(t.Context(), olderHome(all(repo, change)))
-	requireConversed(t, res, err)
-	older := decodedRevise(t, n, res.Position)
-	if len(older.Asked) != 1 || older.Asked[0].Handle != "plat-lead" || older.Asked[0].Paths != nil {
-		t.Fatalf("an older home's revise asks %+v, want plat-lead for no glob", older.Asked)
-	}
-	if v := n.recordAt(res.Position).V; v != 1 {
-		t.Fatalf("an older home's revise is stamped %d, want 1", v)
-	}
 }
 
 // A REVISE'S GLOBS ARE HELD TO THE OWNERS THEY NAME: an owner's globs are
-// named where the facts were measured and do not touch all, and nowhere else,
-// at most MaxPathOwnerPaths of them, each a path glob, sorted and once, and a
-// measured instant is after 1970; each refusal names its field before
+// named where the facts do not touch all, and nowhere else, at most
+// MaxPathOwnerPaths of them, each a path glob, sorted and once, and the facts
+// name when they were measured, after 1970; each refusal names its field before
 // anything is read. A glob the owner does not hold in the snapshot is refused
 // superseded, nothing appended.
 //
@@ -1243,7 +1214,7 @@ func TestARevisesGlobsAreHeldToTheOwnersTheyName(t *testing.T) {
 			"names none of unit Platform"},
 		"globs where the revision touches all": {func(r *gitlet.Revise) { r.Touched, r.TouchesAll = nil, true },
 			"a revision that touches all names no glob"},
-		"globs never measured": {func(r *gitlet.Revise) { r.MeasuredAt = time.Time{} }, "measured_at"},
+		"facts never measured": {func(r *gitlet.Revise) { r.MeasuredAt = time.Time{} }, "revise.measured_at"},
 		"asks the home sends": {func(r *gitlet.Revise) {
 			r.Asked = []gitlet.OwnerAsk{{Reviewer: gitlet.Reviewer{Handle: "plat-lead"}}}
 		}, "the writer stamps"},
@@ -1268,10 +1239,10 @@ func TestARevisesGlobsAreHeldToTheOwnersTheyName(t *testing.T) {
 
 // A REVISION'S FACTS KEEP WHEN THEY WERE MEASURED: the instant its home read
 // them, as the home sent it, on the row and in a change read; the same tip read
-// again is refused and leaves it; facts that replace them, matched against
-// changed owners or against a new target, carry their own; and an older
-// home's facts carry none. Facts matched again ask the owner they add for its
-// globs, and an ask the change held keeps the globs it was asked for.
+// again is refused and leaves it; and facts that replace them, matched against
+// changed owners or against a new target, carry their own. Facts matched again
+// ask the owner they add for its globs, and an ask the change held keeps the
+// globs it was asked for.
 //
 // Mutations: bind the record's broker instant instead (M1 reads the broker's,
 // red); leave measured_at out of the upsert's SET (step 3 reads M1, red).
@@ -1290,10 +1261,7 @@ func TestARevisionsFactsKeepWhenTheyWereMeasured(t *testing.T) {
 	reads := func(step string, want time.Time) {
 		t.Helper()
 		f := factsRead(t, n, 1, 1)
-		var stored int64
-		if !want.IsZero() {
-			stored = want.UnixMicro()
-		}
+		stored := want.UnixMicro()
 		if !f.MeasuredAt.Equal(want) || n.facts(change, 1).measured != stored {
 			t.Fatalf("%s: the facts read measured at %s, kept as %d; want %s, %d", step, f.MeasuredAt,
 				n.facts(change, 1).measured, want, stored)
@@ -1339,22 +1307,14 @@ func TestARevisionsFactsKeepWhenTheyWereMeasured(t *testing.T) {
 		"upload/retry.go"), m4))
 	requireConversed(t, res, err)
 	reads("the retarget's facts", m4)
-
-	n.push(repo, entry(uuid.Must(uuid.NewV7()).String(), set(releaseRef, oidOf("R"), oidOf("R2"))))
-	res, err = w.Converse(ctx, olderHome(n.revising(repo, change, 1, oidOf("B"), releaseRef, now,
-		"upload/retry.go")))
-	requireConversed(t, res, err)
-	reads("an older home's facts", time.Time{})
 }
 
-// ONLY A REVISE'S NEW FACTS STAMP ITS RECORD: a home of this build's revise
-// matching no owner is stamped gitlet.OwnedPathsVersion by its measured
-// instant alone; an older home's, decided by this build, is stamped 1, its
-// asks naming no globs.
+// A REVISE IS STAMPED BY THE FACTS IT CARRIES: every one carries its measured
+// instant, so one matching no owner is stamped gitlet.OwnedPathsVersion by that
+// alone.
 //
-// Mutations: drop the Revise.MeasuredAt row (stamped 1, red); tag MeasuredAt
-// without omitzero (the older home's stamped OwnedPathsVersion, red).
-func TestOnlyARevisesNewFactsStampItsRecord(t *testing.T) {
+// Mutation: drop the Revise.MeasuredAt row (stamped 1, red).
+func TestARevisesMeasuredInstantStampsItsRecord(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
 	w, _ := writerOn(t, n, n.pub)
@@ -1362,20 +1322,7 @@ func TestOnlyARevisesNewFactsStampItsRecord(t *testing.T) {
 	res, err := w.Converse(t.Context(), n.revising(repo, change, 1, oidOf("B"), mainRef, nil, "upload/retry.go"))
 	requireConversed(t, res, err)
 	if v := n.recordAt(res.Position).V; v != gitlet.OwnedPathsVersion {
-		t.Fatalf("a measured revise matching no owner is stamped %d, want %d", v, gitlet.OwnedPathsVersion)
-	}
-
-	owners := []gitlet.PathOwner{pathOwner(gitlet.OwnerUnit, "Platform", "upload/**")}
-	repo, change = ownedChange(t, n, "api", owners...)
-	res, err = w.Converse(t.Context(), olderHome(n.revising(repo, change, 1, oidOf("B"), mainRef, owners,
-		"upload/retry.go")))
-	requireConversed(t, res, err)
-	if v := n.recordAt(res.Position).V; v != 1 {
-		t.Fatalf("an older home's revise is stamped %d, want 1", v)
-	}
-	if asked := decodedRevise(t, n, res.Position).Asked; len(asked) != 1 || asked[0].Paths != nil ||
-		asked[0].PathsOmitted != 0 {
-		t.Fatalf("an older home's revise asks %+v, want plat-lead for no glob", asked)
+		t.Fatalf("a revise matching no owner is stamped %d, want %d", v, gitlet.OwnedPathsVersion)
 	}
 }
 

@@ -7029,8 +7029,7 @@ resolving to them that the revision touched, sorted, at most 32 and 1 KiB, and
 path owner again by name drops them. A card's face carries the same where that
 ask waits, was answered by their review or ended with the change. Each
 revision's `facts` carry `measured_at`, when its home read them by its own
-clock, to the microsecond. Facts and asks recorded before this build carry
-none of these, nor does an older data node's answer.
+clock, to the microsecond.
 
 `?part=finding_paths` on `GET /gitlet/repos/{name}/changes/{n}` answers
 `finding_paths`: the change's findings counted by `path`, `state` and
@@ -7682,8 +7681,7 @@ page handed out. Also served as the `executor_sessions` query.
 - **`kept`** says the row still names a session's object, of `object_bytes`
   sealed. A row naming none is an ending alone, for one of four reasons its
   transcript's `why` and its `not_continuable` say: its turn captured nothing
-  (yet, while it runs); its newest capture was not kept and none before it was
-  (or an end an earlier engine version recorded took the older one off the row);
+  (yet, while it runs); its newest capture was not kept and none before it was;
   a run [ran out of context](../concepts/conversation-sessions.md#a-session-that-ran-out-of-context-is-retired)
   in its session, which retired it; or the seat's session budget
   (`turn_engine.conversation_session.max_bytes_per_seat`) released its object for

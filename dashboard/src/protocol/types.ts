@@ -9886,8 +9886,8 @@ export interface CodeRevisionFacts {
   /** The revision's change classes, each a list of places in `touched`; absent where none is classed. */
   classes?: CodeRevisionClasses;
   node: string;
-  /** When its home read them, by its own clock, to the microsecond; absent on facts recorded before the engine kept it. */
-  measured_at?: string;
+  /** When its home read them, by its own clock, to the microsecond. */
+  measured_at: string;
 }
 
 /**

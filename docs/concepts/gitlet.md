@@ -3685,7 +3685,7 @@ past its bound.
   row, as do facts of a retargeted change's new branch: one row a revision.
 - **The facts keep when they were read**: the home's clock, to the microsecond
   (`measured_at`), answered with the facts. Replacing facts carry their own; a
-  write refused `superseded` leaves it; facts from an earlier build carry none.
+  write refused `superseded` leaves it.
 - **A head its target holds has no facts.** Whatever moved the target there
   merged the change; the home records the merge itself, and a revise naming its
   head as its own base is refused before anything is read.
