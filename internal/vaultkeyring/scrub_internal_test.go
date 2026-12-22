@@ -30,4 +30,9 @@ func TestATransportErrorCarriesNoToken(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), token) {
 		t.Errorf("a transport failure answered %v, which must exist and not carry the token", err)
 	}
+	// And as a proxy's JSON holds a key's base64.
+	c.secrets = []string{"a2V5/of+the/keyring"}
+	if got := c.scrub(`sent {"plaintext":"a2V5\/of\u002bthe\/keyring"}`); got != `sent {"plaintext":"[redacted]"}` {
+		t.Errorf("a quoted body reads %q", got)
+	}
 }
