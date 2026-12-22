@@ -13,10 +13,10 @@ import (
 
 // A node's status record is filed as ROWS, each a key of its own in the node
 // status bucket (ADR-0175, "The node status bucket declares its classes"): the
-// node's own row (what [NodeStatusRecord] holds beside its lists, its growth and its
-// machine), one per configured MCP server, one per model entry, one of its growth
-// signals, and one of what its machine is doing. One record per node had no bound but
-// the configuration's size, and every reader of one part read them all.
+// node's own row, one per configured MCP server, one per model entry, one of its growth
+// signals, one of what its machine is doing, and one of the errors it logged. One record
+// per node had no bound but the configuration's size, and every reader of one part read
+// them all.
 //
 // EVERY ROW CARRIES ITS EPOCH, and a reader counts a node's rows only at the
 // epoch of its own row ([AssembleNodeStatusRecords]) and of its live presence
@@ -45,11 +45,15 @@ const (
 	// `machine_status.<node>`: a row of its own, since it moves with every
 	// reading and the rest of a node's own row hardly ever does.
 	NodeStatusMachine NodeStatusClass = "machine_status"
+	// NodeStatusErrors keys the errors a node logged within the last hour,
+	// `error_status.<node>`: a row of their own, since [MaxNodeErrors] of them take most
+	// of [MaxNodeStatusRowBytes] alone and one reader wants them.
+	NodeStatusErrors NodeStatusClass = "error_status"
 )
 
 // NodeStatusClasses is every class, the node's own first.
 var NodeStatusClasses = []NodeStatusClass{NodeStatusOwn, NodeStatusMCP, NodeStatusModel, NodeStatusGrowth,
-	NodeStatusMachine}
+	NodeStatusMachine, NodeStatusErrors}
 
 // Valid reports whether c is a class this build names.
 func (c NodeStatusClass) Valid() bool { return slices.Contains(NodeStatusClasses, c) }
@@ -150,7 +154,7 @@ func NodeStatusRowEpoch(value []byte) (int64, bool) {
 // NodeStatusRead is which classes a listing reads beside every node's own row,
 // which it always reads: a reader of one part pays for that part alone.
 type NodeStatusRead struct {
-	MCP, Models, Growth, Machine bool
+	MCP, Models, Growth, Machine, Errors bool
 }
 
 // Classes is the classes the listing reads, the node's own first: read
@@ -169,14 +173,17 @@ func (r NodeStatusRead) Classes() []NodeStatusClass {
 	if r.Machine {
 		out = append(out, NodeStatusMachine)
 	}
+	if r.Errors {
+		out = append(out, NodeStatusErrors)
+	}
 	return out
 }
 
 // Rows is the record as its rows, in the order a writer writes them: every
-// MCP, model, growth and machine row, then the node's own LAST. A row naming no
-// server or entry is left out, as a reader would drop it, and so are the growth
-// row of a node that met nothing and the machine row of one that has read none.
-// Each row is within [MaxNodeStatusRowBytes].
+// MCP, model, growth, machine and error row, then the node's own LAST. A row naming
+// no server or entry is left out, as a reader would drop it, and so are the growth
+// row of a node that met nothing, the machine row of one that has read none and the
+// error row of one that logged none. Each row is within [MaxNodeStatusRowBytes].
 func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	if err := r.Check(); err != nil {
 		return nil, err
@@ -216,6 +223,11 @@ func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	}
 	if r.Machine != nil {
 		if err := add(NodeStatusMachine, "", map[string]any{"machine": fitMachine(*r.Machine)}); err != nil {
+			return nil, err
+		}
+	}
+	if errs := errorsMeta(r.Errors); errs != nil {
+		if err := add(NodeStatusErrors, "", errs); err != nil {
 			return nil, err
 		}
 	}
@@ -303,6 +315,8 @@ func AssembleNodeStatusRecords(rows []NodeStatusRow) []NodeStatusRecord {
 			r.Growth = growthFromMeta(meta)
 		case NodeStatusMachine:
 			r.Machine = machineFromRow(row.Value)
+		case NodeStatusErrors:
+			r.Errors = errorsFromMeta(meta)
 		}
 	}
 	out := make([]NodeStatusRecord, 0, len(byNode))

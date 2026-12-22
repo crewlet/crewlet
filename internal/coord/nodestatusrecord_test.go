@@ -67,6 +67,8 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 			out["growth"] = obj
 		case coord.NodeStatusMachine:
 			out["machine"] = obj["machine"]
+		case coord.NodeStatusErrors:
+			out["errors"] = obj["errors"]
 		}
 	}
 	if mcp != nil {
@@ -117,6 +119,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			}
 		case "machine":
 			row(coord.NodeStatusMachine, "", map[string]any{"machine": value})
+		case "errors":
+			row(coord.NodeStatusErrors, "", map[string]any{"errors": value})
 		default:
 			own[key] = value
 		}
@@ -719,6 +723,49 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 	}})
 	if got.Growth != nil {
 		t.Errorf("rows naming nothing read as %+v, want no signal", got.Growth)
+	}
+}
+
+// A NODE SAYS WHICH ERRORS IT LOGGED THIS HOUR, which no other node can read: each
+// travels whole (its name, who logged it, how often, since when and its newest words) and
+// in the order the node gave them, since a row keeps the first. The list, the names and
+// the words are bounded on the wire. A node that logged none writes no row, and an error
+// with no name or no line is dropped.
+//
+// Mutation: leave the errors off the wire, carry a list past its bound, or drop the order
+// they came in, and a case goes red.
+func TestAStatusRecordCarriesTheErrorsItsNodeLogged(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 9, 0, 0, 7, time.UTC)
+	want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, Errors: []coord.NodeError{
+		{Name: "code_repos_not_applied", Component: "gitlet", Lines: 12, Since: at.Add(-3 * time.Hour), Last: at,
+			Recurring: true, Said: "no space left"},
+		{Name: "feed_unread", Component: "atlas", Lines: 40, Since: at.Add(-time.Minute), Last: at}}}
+	if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+		t.Errorf("read back %+v, want %+v", got.Errors, want.Errors)
+	}
+
+	long := strings.Repeat("e", 4*coord.MaxErrorSaidBytes)
+	many := coord.NodeStatusRecord{Node: "n1", Epoch: 2}
+	for i := range coord.MaxNodeErrors + 5 {
+		many.Errors = append(many.Errors, coord.NodeError{Name: fmt.Sprintf("e%d", i), Component: long, Lines: 1,
+			Said: long})
+	}
+	got := recorded(t, many).Errors
+	if len(got) != coord.MaxNodeErrors || got[0].Name != "e0" || got[len(got)-1].Name != fmt.Sprintf("e%d", len(got)-1) {
+		t.Fatalf("%d errors crossed as %+v, want the first %d", len(many.Errors), got, coord.MaxNodeErrors)
+	}
+	if len(got[0].Component) != coord.MaxErrorNameBytes || len(got[0].Said) != coord.MaxErrorSaidBytes ||
+		!strings.HasSuffix(got[0].Said, "…") {
+		t.Errorf("an error of %d-byte words crossed as %+v, want them held to their bounds and marked", len(long), got[0])
+	}
+
+	if _, sent := wireOf(t, coord.NodeStatusRecord{Node: "n1", Epoch: 2, Errors: []coord.NodeError{}})["errors"]; sent {
+		t.Error("a node that logged no error wrote a row of them")
+	}
+	if got := decoded(t, map[string]any{"epoch": 2, "errors": []any{map[string]any{"lines": 3},
+		map[string]any{"name": "feed_unread"}, "x"}}); got.Errors != nil {
+		t.Errorf("rows naming no error, or counting no line, read as %+v, want none", got.Errors)
 	}
 }
 

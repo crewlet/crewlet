@@ -36,7 +36,7 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth and Machine are nil where not read.
+// ([NodeStatusRead]): MCP, Models, Growth, Machine and Errors are nil where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -107,6 +107,72 @@ type NodeStatusRecord struct {
 	// node that has not read it yet, or one that does not say. ON THE RECORD
 	// because a node's kernel answers that node alone.
 	Machine *machine.Reading
+
+	// Errors is what this node logged at error within the last hour, by name
+	// (internal/errorcount), at most [MaxNodeErrors] of them. Nil is a node that logged
+	// none. ON THE RECORD because a node's log is its own, and what keeps going wrong is
+	// judged over the fleet's (internal/advisor).
+	Errors []NodeError
+}
+
+// NodeError is one name a node logged at error within the last hour, and how often.
+type NodeError struct {
+	// Name is the line's fixed name, and Component the subsystem that logged it.
+	Name, Component string
+	// Lines is how many came within the hour.
+	Lines int
+	// Since is the first line that no hour without one lies after, and Last the newest:
+	// the writer's clock, shown only, never judged.
+	Since, Last time.Time
+	// Recurring is the node's own word that it keeps coming back.
+	Recurring bool
+	// Said is the newest line's own words, redacted. They can quote whoever answered.
+	Said string
+}
+
+// Bounds on a node's errors. MaxNodeErrors names at once is one cause that many
+// subsystems met, and its first sixteen say so as well as all of them. A name is at most
+// MaxErrorNameBytes where it is counted (internal/errorcount); a subsystem's is cut to it.
+// MaxErrorSaidBytes bounds the words as [MaxMCPErrorBytes] does a server's. At their
+// widest they store 12,904 bytes.
+const (
+	MaxNodeErrors     = 16
+	MaxErrorNameBytes = 64
+	MaxErrorSaidBytes = 512
+)
+
+// errorsMeta is a node's errors as their row, nil where it logged none.
+func errorsMeta(errs []NodeError) map[string]any {
+	if len(errs) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, min(len(errs), MaxNodeErrors))
+	for _, e := range errs[:min(len(errs), MaxNodeErrors)] {
+		out = append(out, map[string]any{"name": fitBytes(e.Name, MaxErrorNameBytes),
+			"component": fitBytes(e.Component, MaxErrorNameBytes), "lines": e.Lines,
+			"since": stamp(e.Since), "last": stamp(e.Last), "recurring": e.Recurring,
+			"said": fitWithin(e.Said, MaxErrorSaidBytes)})
+	}
+	return map[string]any{"errors": out}
+}
+
+// errorsFromMeta reads a node's error row, nil where it names none: one with no name or
+// counting no line, which no build writes, is dropped, and the list is read to its bound.
+func errorsFromMeta(row map[string]any) []NodeError {
+	var out []NodeError
+	for _, item := range listFromMeta(row["errors"]) {
+		m, ok := item.(map[string]any)
+		e := NodeError{Name: textcut.Bytes(stringFromMeta(m["name"]), MaxErrorNameBytes),
+			Component: textcut.Bytes(stringFromMeta(m["component"]), MaxErrorNameBytes),
+			Lines:     intFromMeta(m["lines"]), Since: instant(m["since"]), Last: instant(m["last"]),
+			Said: textcut.Within(stringFromMeta(m["said"]), MaxErrorSaidBytes)}
+		e.Recurring, _ = m["recurring"].(bool)
+		if !ok || e.Name == "" || e.Lines <= 0 || len(out) == MaxNodeErrors {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // Bounds on a machine's row. MaxMachineVolumes is past what a node writes to,
