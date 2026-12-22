@@ -237,9 +237,9 @@ func (s *Service) measure(ctx context.Context, dir string, files held, last last
 		if f.holds == 0 || s.sameVolume(dir, live) {
 			continue
 		}
-		free, err := s.volumeFree(live)
-		if err != nil {
-			return nil, fmt.Errorf("backup: %w", err)
+		free, readErr := s.volumeFree(live)
+		if readErr != nil {
+			return nil, fmt.Errorf("backup: %w", readErr)
 		}
 		if free < f.holds {
 			return nil, &NoRoomError{Dir: live, Database: f.path, Needs: f.holds, Free: free}
