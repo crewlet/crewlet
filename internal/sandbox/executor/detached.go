@@ -1666,8 +1666,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if unheld == "" {
 			unheld = got.unheld
 		}
-		// AND ITS HARNESS'S OWN TOTAL, where it keeps one ([chargedTotal]).
-		if t, ok := r.harness.(usageTotalled); ok {
+		// AND ITS HARNESS'S OWN TOTAL, where it keeps one ([chargedTotal]): none
+		// yet of a harness still in its passes, which writes it as it exits.
+		if t, ok := r.harness.(usageTotalled); ok && !handle.Finishing {
 			total, err := t.usageTotal(ctx, box, paths, got.before)
 			if err != nil {
 				return sandbox.Result{}, err
@@ -1869,6 +1870,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.JobEnd = ended
 	}
 
+	// A REQUEST OUT AS ITS ANSWER IS READ IN FINISHING is one the harness is still
+	// making, its passes' own: the collection at OVER says whether it was answered.
+	if handle.Finishing {
+		lost.unanswered, lost.subagentCut = false, false
+	}
 	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, charged)
 	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:

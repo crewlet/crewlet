@@ -17,7 +17,8 @@
 //     (qwenstream.go). Stops with session/cancel, never a signal: SIGTERM
 //     tears the chat file Qwen Code is writing (measured on 0.28.4). A run is
 //     over once its turn is, every subagent left in the background has
-//     reported to it (settle) and its memory's own agents are done
+//     reported to it (settle) and its memory's own agents are done, which its
+//     answer does not wait for: the finishing marker says they alone run
 //     (memorySettle).
 //
 //   node qwen-helper.mjs skill <config>
@@ -181,17 +182,18 @@ const exitWaitMs = 10_000
 // 0.28.4 and 0.30.9, testdata/qwen/<release>/dream/measured.json). Nothing of
 // ACP's lists them, but each request of theirs is a session/update whose
 // lifecycle names the agent `managed-...`, so the run waits until none is out
-// and none has started for memoryIdleMs, as a person's headless `qwen -p`
-// waits for its memory tasks. memoryAgentPrefix is that name's start.
+// and none has started for a while (memorySettle), as a person's headless
+// `qwen -p` waits for its memory tasks. memoryAgentPrefix is that name's start, and
+// reviewAgentPrefix its skill review's; every other is a pass over its notes.
 const memoryAgentPrefix = "managed-"
+const reviewAgentPrefix = "managed-skill-"
 
-// memoryIdleMs is how long no memory request may have been out before the
-// agents are taken as done: across 38 runs on 0.28.4 and 0.30.9 the longest
-// time with none out past the turn's answer was 0.36 s (a dream scanning 400
-// notes), and the first started within 0.1 s of the answer (measured), so two
-// seconds is five times the worst seen, room on a slower box. The wait is
-// bounded by memoryBoundMs.
-const memoryIdleMs = 2_000
+// memoryStartMs is how long past the turn a run that has seen no memory request
+// waits for one, holding its answer: the first starts within 0.1 s of the
+// answer (measured, 38 runs on 0.28.4 and 0.30.9), and two seconds is room on a
+// slower box. Once one was seen the answer is out (the finishing marker), and
+// each agent is waited for by how its last request ended (memory).
+const memoryStartMs = 2_000
 
 const [mode, configPath, sessionID, fourth] = process.argv.slice(2)
 
@@ -261,9 +263,13 @@ class Host {
     this.turned = 0
     this.lastTurn = "end_turn"
     // memoryOut is each request of memory's own agents still out, by its
-    // execution, and memoryAt when one last started or ended (memorySettle).
-    this.memoryOut = new Set()
-    this.memoryAt = 0
+    // execution, with the agent it is of; memoryAgents each agent of theirs that
+    // made one, with its pass (memorySettle), when its last ended (at) and how
+    // long after that it is taken as done (ms); marked how many passes the
+    // finishing marker names.
+    this.memoryOut = new Map()
+    this.memoryAgents = new Map()
+    this.marked = 0
     this.memoryWaiting = false
     // settling is set while the run waits on them, and nudge ends one wait.
     this.settling = false
@@ -380,7 +386,6 @@ class Host {
     const jobs = this.schedule.pending()
     if (jobs.length > 0) this.out({ type: "crewlet_qwen_scheduled", jobs })
     await this.inbox.stop(this.stopping)
-    if (briefed === "end_turn") await this.memorySettle()
     if (!this.stopping && !this.outputClosed) {
       const usage = await this.call("qwen/status/session/context_usage", { sessionId: session }, true, stopWaitMs)
       const window = usage?.result?.usage?.contextWindowSize
@@ -404,7 +409,12 @@ class Host {
       // cap left none.
       this.out({ type: "crewlet_qwen_end", stop_reason: String(ended?.result?.stopReason ?? ""), brief_reason: String(briefed ?? "") })
     }
+    // ITS ANSWER IS WHOLE IN THE STREAM before the marker says so (a file, which
+    // node writes at once), and the status the marker states is the run's own
+    // from then on: a stop that ends the passes takes nothing from the answer.
     if (this.stopping) code = stoppedExit
+    if (briefed === "end_turn") await this.memorySettle(code)
+    if (this.stopping && this.marked === 0) code = stoppedExit
     const gone = await this.close()
     if (!gone.ok) process.stderr.write("crewlet: Qwen Code did not exit once its turn was over; it was killed\n")
     return code
@@ -911,37 +921,93 @@ class Host {
   }
 
   // memorySettle waits for memory's own agents (memoryAgentPrefix): until no
-  // request of theirs is out and none started or ended for memoryIdleMs, the
-  // turn's end counting as one, up to memoryBoundMs (none where Qwen Code's
-  // own limit is 0), a signal or Qwen Code's going.
-  async memorySettle() {
+  // request of theirs is out and each agent's own quiet time is past
+  // (memoryLeft), up to memoryBoundMs, a signal or Qwen Code's going. THE FIRST
+  // OF THEIR REQUESTS WRITES THE FINISHING MARKER, code in it, so the engine
+  // reads the answer while they work; where none starts within memoryStartMs
+  // there is none, and the run ends as one with no passes does. An agent whose
+  // request ended before the wait counts while its quiet time runs: it may be
+  // waiting to send it again. How each pass ended is recorded once the wait is
+  // over.
+  async memorySettle(code) {
     this.memoryWaiting = true
     const bound = this.memoryBound
-    const deadline = Date.now() + bound
-    this.memoryAt = Math.max(this.memoryAt, Date.now())
+    const from = Date.now()
+    const deadline = from + bound
+    const working = new Set(this.memoryOut.values())
+    for (const [agent, { at, ms }] of [...this.memoryAgents]) {
+      if (!working.has(agent) && from - at >= ms) this.memoryAgents.delete(agent)
+    }
     while (!this.stopping && !this.outputClosed) {
       const now = Date.now()
-      const idle = now - this.memoryAt
-      if (this.memoryOut.size === 0 && idle >= memoryIdleMs) break
+      this.markFinishing(code, deadline - now)
+      const left = this.memoryAgents.size > 0 ? this.memoryLeft(now) : from + memoryStartMs - now
+      if (left <= 0) break
       if (now >= deadline) {
         process.stderr.write(`crewlet: Qwen Code's memory agents were still at work after ${bound / 1000}s; ` +
           "the run ended without them\n")
         break
       }
-      const left = this.memoryOut.size > 0 ? taskPollMs : memoryIdleMs - idle
       await this.pause(Math.min(left, deadline - now))
     }
     this.memoryWaiting = false
+    this.recordPasses()
   }
 
-  // memory follows one request of memory's own agents (memorySettle).
+  // memoryLeft is how long until every agent of memory's, or of pass where
+  // given, is taken as done at now, 0 or less where each is; taskPollMs while a
+  // request of one is out.
+  memoryLeft(now, pass) {
+    const working = new Set(this.memoryOut.values())
+    let left = 0
+    for (const [agent, one] of this.memoryAgents) {
+      if (pass !== undefined && one.pass !== pass) continue
+      left = Math.max(left, working.has(agent) ? taskPollMs : one.at + one.ms - now)
+    }
+    return left
+  }
+
+  // memoryPasses is each pass memory's agents made, once.
+  memoryPasses() {
+    return [...new Set([...this.memoryAgents.values()].map((one) => one.pass))]
+  }
+
+  // markFinishing writes the finishing marker (passes.go, finishingMarker) as a
+  // pass is first seen, and again as another kind joins it: whole each time,
+  // its bound what is left of the wait and the room to exit after it.
+  markFinishing(code, leftMs) {
+    const passes = this.memoryPasses()
+    if (passes.length === this.marked) return
+    if (writeMarker(this.config.finishing, { v: 1, code, passes,
+      bound_s: Math.ceil((Math.max(leftMs, 0) + this.config.passExitMs) / 1000) })) this.marked = passes.length
+  }
+
+  // recordPasses writes how each marked pass ended (passes.go, passesEnded):
+  // done where each of its agents is (memoryLeft), else crashed where Qwen Code
+  // went, else cut, by the bound or a signal, whose reason the engine that sent
+  // it has.
+  recordPasses() {
+    if (this.marked === 0) return
+    const now = Date.now()
+    writeMarker(this.config.passesEnded, { v: 1, passes: this.memoryPasses().map((pass) => ({ pass,
+      outcome: this.memoryLeft(now, pass) <= 0 ? "done" : this.outputClosed ? "crashed" : "cut" })) })
+  }
+
+  // memory follows one request of memory's own agents (memorySettle). AN AGENT
+  // WHOSE LAST ONE FAILED MAY BE WAITING TO SEND IT AGAIN: Qwen Code ends each
+  // attempt's lifecycle before the wait (read: 0.30.9's
+  // loggingContentGenerator, startRequestLifecycle), so it is given
+  // config.passRetryMs; one answered, or cancelled, config.passIdleMs.
   memory(life) {
     if (life?.kind !== "request" || !String(life.subagentId ?? "").startsWith(memoryAgentPrefix)) return
     const id = String(life.executionId ?? "")
-    if (life.phase === "started") this.memoryOut.add(id)
+    const agent = String(life.subagentId)
+    if (life.phase === "started") this.memoryOut.set(id, agent)
     else if (life.phase === "ended") this.memoryOut.delete(id)
     else return
-    this.memoryAt = Date.now()
+    const settled = life.outcome === "success" || life.outcome === "cancelled"
+    this.memoryAgents.set(agent, { pass: agent.startsWith(reviewAgentPrefix) ? "skill_review" : "memory",
+      at: Date.now(), ms: settled ? this.config.passIdleMs : this.config.passRetryMs })
     this.nudge()
   }
 
@@ -2042,7 +2108,8 @@ function defaultsEnv(config) {
 // above 0 as JavaScript compares). Unset, config.memoryChainMs, the agents'
 // own limits' longest chain; T, twice T, a chain being two agents; each with
 // config.memoryAnswerMs for the last answer (qwen.go, qwenMemoryChain). 0 is
-// Qwen Code's no limit: none here either, the run's own end bounding it.
+// Qwen Code's no limit. None is past config.passBoundMs, the engine's bound on
+// a harness's passes (qwen.go, qwenPassBound).
 function memoryBoundMs(config, env) {
   const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH || "/etc/qwen-code/settings.json"
   for (const file of [system, path.join(os.homedir(), ".qwen", "settings.json"),
@@ -2051,9 +2118,24 @@ function memoryBoundMs(config, env) {
     if (memory === null || typeof memory !== "object" || !Object.hasOwn(memory, "agentTimeoutMinutes")) continue
     const minutes = memory.agentTimeoutMinutes
     if (minutes === null || !(minutes >= 0)) break
-    return Number(minutes) === 0 ? Infinity : 2 * Number(minutes) * 60_000 + config.memoryAnswerMs
+    return Number(minutes) === 0 ? config.passBoundMs
+      : Math.min(2 * Number(minutes) * 60_000 + config.memoryAnswerMs, config.passBoundMs)
   }
   return config.memoryChainMs + config.memoryAnswerMs
+}
+
+// writeMarker writes body to file, one JSON line, whole or not at all: the
+// engine reads it from outside the box. False where it could not be, said on
+// stderr: the run then ends as one with no passes does.
+function writeMarker(file, body) {
+  try {
+    fs.writeFileSync(file + ".next", JSON.stringify(body) + "\n")
+    fs.renameSync(file + ".next", file)
+    return true
+  } catch (err) {
+    process.stderr.write(`crewlet: could not write ${file}: ${err.message}\n`)
+    return false
+  }
 }
 
 // settingsFiles is the settings files below the run's system tier, lowest
