@@ -507,6 +507,9 @@ func (b *fakeBox) Files(_ context.Context, dir string, max int) ([]string, error
 	return out, nil
 }
 
+// Workspace is where the box's files are.
+func (*fakeBox) Workspace() string { return "/home/user/workspace" }
+
 // Open streams a file, and refuses a path that names none as the engine's box
 // does: as one that is no regular file.
 func (b *fakeBox) Open(_ context.Context, p string) (io.ReadCloser, error) {

@@ -11,10 +11,11 @@ import (
 const tokenPath, ownPath = ".config/crewlet/token", ".config/crewlet/own"
 
 // homePathsReq is launchReq handing its job tokenPath under CLI_TOKEN_FILE,
-// and ownPath under CLI_OWN_FILE, which its own environment also sets.
+// and ownPath under CLI_OWN_FILE, which its own environment also sets, as it
+// does the workspace's variable, which it may not.
 func homePathsReq(turnID string) LaunchRequest {
 	req := launchReq(turnID)
-	req.Spec.Env = map[string]string{"CLI_OWN_FILE": "/srv/own"}
+	req.Spec.Env = map[string]string{"CLI_OWN_FILE": "/srv/own", WorkspaceVar: "/srv/elsewhere"}
 	req.HomePaths = map[string]string{"CLI_TOKEN_FILE": tokenPath, "CLI_OWN_FILE": ownPath}
 	return req
 }
@@ -22,9 +23,10 @@ func homePathsReq(turnID string) LaunchRequest {
 // A JOB IS HANDED EACH PATH JOINED ONTO ITS OWN BOX'S HOME, which differs by
 // backend: a direct box's is a directory minted for it on the engine host,
 // where the box's own write of the file lands, and a container box's is its
-// mount inside the container. A variable the launch's environment sets wins.
-// Mutation: join onto the default home, or lay the paths over the launch's
-// environment, and this goes red.
+// mount inside the container. A variable the launch's environment sets wins;
+// its workspace's path wins over one it sets.
+// Mutation: join onto the default home, lay the paths over the launch's
+// environment, or the workspace's path beneath it, and this goes red.
 func TestAJobIsHandedEachPathJoinedOntoItsOwnBoxsHome(t *testing.T) {
 	t.Parallel()
 	m, err := NewManager(ManagerOptions{
@@ -48,6 +50,10 @@ func TestAJobIsHandedEachPathJoinedOntoItsOwnBoxsHome(t *testing.T) {
 		t.Errorf("a direct box's job was handed %q, which reads %q (%v): want the file the box wrote",
 			env["CLI_TOKEN_FILE"], held, err)
 	}
+	if info, err := os.Stat(env[WorkspaceVar]); err != nil || !info.IsDir() ||
+		env[WorkspaceVar] != direct.Home()+"/"+WorkspaceSubdir {
+		t.Errorf("a direct box's job was handed %s=%q (%v), want its workspace", WorkspaceVar, env[WorkspaceVar], err)
+	}
 	if env["CLI_OWN_FILE"] != "/srv/own" {
 		t.Errorf("a direct box's job was handed CLI_OWN_FILE=%q, want the launch's own", env["CLI_OWN_FILE"])
 	}
@@ -55,6 +61,9 @@ func TestAJobIsHandedEachPathJoinedOntoItsOwnBoxsHome(t *testing.T) {
 	container, _ := NewContainerBoxAt(t.TempDir())
 	if env, err = jobEnvFor(m, req, container, nil); err != nil {
 		t.Fatalf("jobEnvFor: %v", err)
+	}
+	if env[WorkspaceVar] != "/home/user/workspace" {
+		t.Errorf("a container box's job was handed %s=%q, want its workspace", WorkspaceVar, env[WorkspaceVar])
 	}
 	if want := "/home/user/" + tokenPath; env["CLI_TOKEN_FILE"] != want {
 		t.Errorf("a container box's job was handed %q, want %q", env["CLI_TOKEN_FILE"], want)
@@ -73,7 +82,8 @@ func TestAJobIsHandedEachPathJoinedOntoItsOwnBoxsHome(t *testing.T) {
 // telemetry alone, and this goes red.
 func TestALaunchHandsItsJobThePathsInTheBoxItGot(t *testing.T) {
 	t.Parallel()
-	want := map[string]string{"CLI_TOKEN_FILE": DefaultHome + "/" + tokenPath, "CLI_OWN_FILE": "/srv/own"}
+	want := map[string]string{"CLI_TOKEN_FILE": DefaultHome + "/" + tokenPath, "CLI_OWN_FILE": "/srv/own",
+		WorkspaceVar: DefaultHome + "/" + WorkspaceSubdir}
 	handed := func(t *testing.T, env map[string]string) {
 		t.Helper()
 		for name, value := range want {

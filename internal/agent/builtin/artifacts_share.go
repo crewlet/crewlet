@@ -275,9 +275,8 @@ func (t *uploadArtifactAsset) Parameters() map[string]any {
 				"description": "How `content` is written: `text` (the default) or `base64`.",
 			},
 			"from_sandbox": map[string]any{
-				"type": "string",
-				"description": "A file written in this turn's box, relative to its " +
-					"workspace.",
+				"type":        "string",
+				"description": "A file written in this turn's box, " + boxPathRule + ".",
 			},
 			"from_project_file": map[string]any{
 				"type": "object",

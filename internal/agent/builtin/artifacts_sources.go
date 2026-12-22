@@ -301,15 +301,25 @@ func (s *fileSources) openBox(ctx context.Context) (ArtifactBox, *tools.Result) 
 }
 
 // boxPath is a path in the box as the caller wrote it, held to the workspace:
-// relative, cleaned, and never above the workspace root.
-func (s *fileSources) boxPath(raw string) (string, *tools.Result) {
+// relative to it, cleaned, and never above it. An absolute one is taken where
+// it lies in the workspace, whose own path the run is told.
+func (s *fileSources) boxPath(ctx context.Context, raw string) (string, *tools.Result) {
 	p := strings.TrimSpace(raw)
-	p = strings.TrimPrefix(p, "./")
 	clean := path.Clean(p)
-	if p == "" || strings.HasPrefix(p, "/") || clean == ".." || strings.HasPrefix(clean, "../") ||
+	if path.IsAbs(p) {
+		box, refusal := s.openBox(ctx)
+		if refusal != nil {
+			return "", refusal
+		}
+		if rel, inside := strings.CutPrefix(clean+"/", box.Workspace()+"/"); inside {
+			clean = path.Clean(rel)
+		}
+	}
+	if p == "" || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") ||
 		strings.ContainsAny(p, "\x00\n\r") {
 		r := failed(fmt.Sprintf("%s: %q is not a path inside your workspace. "+
-			"Name it relative to the workspace, e.g. `dist/index.html`.", s.tool, clip(raw)))
+			"Name it relative to the workspace, whatever directory you are in, e.g. `web/dist/index.html` for a "+
+			"file of the checkout `web`, or by its absolute path there.", s.tool, clip(raw)))
 		return "", &r
 	}
 	return clean, nil
@@ -317,7 +327,7 @@ func (s *fileSources) boxPath(raw string) (string, *tools.Result) {
 
 // boxFile is one file of the box, its digest read.
 func (s *fileSources) boxFile(ctx context.Context, published, raw string) (artifactFile, *tools.Result) {
-	from, refusal := s.boxPath(raw)
+	from, refusal := s.boxPath(ctx, raw)
 	if refusal != nil {
 		return artifactFile{}, refusal
 	}
@@ -337,7 +347,7 @@ func (s *fileSources) boxFile(ctx context.Context, published, raw string) (artif
 // at its path below dir: the whole file set of a build. One more file than a
 // version holds is a refusal, never a truncation.
 func (s *fileSources) addBoxDir(ctx context.Context, raw string) *tools.Result {
-	dir, refusal := s.boxPath(raw)
+	dir, refusal := s.boxPath(ctx, raw)
 	if refusal != nil {
 		return refusal
 	}

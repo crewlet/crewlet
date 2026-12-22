@@ -206,7 +206,7 @@ func checkoutAnswer(req RepoRequest, got Checkout) tools.Result {
 		fmt.Fprintf(&b, " A change into %s opens from what you push once the run succeeds.",
 			strings.TrimPrefix(r.Open.Target, branchRoot))
 	}
-	b.WriteString(" Clone it by running these commands in your working directory, in order:\n\n```sh\n")
+	b.WriteString(" Clone it into your workspace by running these commands, in order, from any directory:\n\n```sh\n")
 	for _, step := range got.Steps {
 		for _, command := range step.Commands {
 			b.WriteString(command)

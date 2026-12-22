@@ -151,7 +151,7 @@ func (b artifactBoxes) Box(ctx context.Context, t *turnctx.Turn) (builtin.Artifa
 	if err != nil {
 		return nil, err
 	}
-	return &runBox{box: box, root: path.Join(box.Home(), sandbox.WorkspaceSubdir),
+	return &runBox{box: box, root: sandbox.Workspace(box.Home()),
 		listed: map[string]bool{}}, nil
 }
 
@@ -206,6 +206,9 @@ type runBox struct {
 	mu     sync.Mutex
 	listed map[string]bool
 }
+
+// Workspace is where b's paths count from.
+func (b *runBox) Workspace() string { return b.root }
 
 // boxListTimeout bounds the listing command, in seconds: a find over a build
 // directory, which a box under load answers in seconds.

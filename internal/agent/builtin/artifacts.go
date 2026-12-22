@@ -139,9 +139,12 @@ type ArtifactBoxes interface {
 }
 
 // ArtifactBox is one executor's box as a publish reads it. Every path is
-// relative to the executor's workspace (the harness's working directory)
-// and slash-separated.
+// slash-separated and relative to the executor's workspace, never to the
+// harness's directory, which may be a checkout in it.
 type ArtifactBox interface {
+	// Workspace is the workspace's absolute path in the box, as the run is told it.
+	Workspace() string
+
 	// Files lists every regular file under dir, at most max of them. The
 	// listing is untrusted: the caller holds every path to the workspace and
 	// the published-path grammar again. A dir naming no directory of the

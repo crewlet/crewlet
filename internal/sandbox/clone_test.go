@@ -195,22 +195,25 @@ func fill(paths []string) {
 // is changed with.
 func TestTheCloneRecipesAreTheirShapes(t *testing.T) {
 	t.Parallel()
-	coding := `if [ ! -e 'web'/.git ]; then
+	coding := `( cd "$CREWLET_WORKSPACE" || exit 1
+if [ ! -e 'web'/.git ]; then
   git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet -B 'seats/swe/ENG-7' '` + cloneBase + `'
-fi`
-	empty := `if [ ! -e 'web'/.git ]; then
+fi )`
+	empty := `( cd "$CREWLET_WORKSPACE" || exit 1
+if [ ! -e 'web'/.git ]; then
   git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' symbolic-ref HEAD 'refs/heads/seats/swe/ENG-7'
-fi`
-	single := `if [ ! -e 'web'/.git ]; then
+fi )`
+	single := `( cd "$CREWLET_WORKSPACE" || exit 1
+if [ ! -e 'web'/.git ]; then
   git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "$CREWLET_GIT_URL"/'web.git' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --depth=1 --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet --detach '` + cloneBase + `'
-fi`
+fi )`
 	noCone := cloned()
 	noCone.Paths, noCone.Base = nil, ""
 	for _, tc := range []struct {
@@ -238,6 +241,60 @@ fi`
 		syntax(t, tc.name, step.Commands[0])
 	}
 	syntax(t, "the version step", sandbox.GitVersionStep().Commands[0])
+}
+
+// A RUN STANDING IN A CHECKOUT CLONES BESIDE IT: a harness may start in one, so
+// the repository it stands in is found and not cloned again inside itself, and
+// a second one is the first's sibling, where a later launch looks for it. A
+// workspace that is gone fails the step rather than cloning where it stands.
+//
+// Mutations: drop the recipes' step into the workspace, and all three are red;
+// leave its path unquoted, and the first is.
+func TestARunInACheckoutClonesBesideIt(t *testing.T) {
+	t.Parallel()
+	stub := gittest.Fake(t, "git version 2.56.0", `while [ "$1" = -c ]; do shift 2; done
+case "$1" in clone) for dir in "$@"; do :; done; mkdir -p "$dir/.git" ;; esac
+exit 0`)
+	// A direct box's home may be any path of its host's.
+	work := filepath.Join(t.TempDir(), `a "home" of o'brien's $HOME`)
+	web := filepath.Join(work, "web")
+	if err := os.MkdirAll(filepath.Join(web, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clone := func(repo, workspace string) error {
+		r := cloned()
+		r.Repo = repo
+		step, err := sandbox.CloneRecipe(r, sandbox.CloneCoding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", step.Commands[0])
+		cmd.Dir = web
+		cmd.Env = []string{"PATH=" + filepath.Dir(stub) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"CREWLET_GIT_URL=https://git.example.com/box/git", sandbox.WorkspaceVar + "=" + workspace}
+		return cmd.Run()
+	}
+	for _, repo := range []string{"web", "api"} {
+		if err := clone(repo, work); err != nil {
+			t.Fatalf("cloning %s: %v", repo, err)
+		}
+	}
+	if err := clone("api", filepath.Join(work, "gone")); err == nil {
+		t.Error("a clone with no workspace to go to succeeded")
+	}
+	for dir, want := range map[string][]string{work: {"api", "web"}, web: {".git"}} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s holds %q, want %q", dir, names, want)
+		}
+	}
 }
 
 // syntax fails t unless a POSIX shell parses command.
@@ -283,9 +340,9 @@ exit 0`)
 		t.Helper()
 		calls := filepath.Join(t.TempDir(), "calls")
 		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", step.Commands[0])
-		cmd.Dir = box
+		cmd.Dir = t.TempDir() // the workspace is named to it, never where it runs
 		cmd.Env = []string{"PATH=" + filepath.Dir(stub) + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"CREWLET_GIT_URL=" + url, "STUB_CALLS=" + calls, "HOME=" + t.TempDir()}
+			"CREWLET_GIT_URL=" + url, "CREWLET_WORKSPACE=" + box, "STUB_CALLS=" + calls, "HOME=" + t.TempDir()}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", step.Name, err, out)
 		}
@@ -416,14 +473,14 @@ func TestACloneStepsBriefSaysWhereTheCheckoutIs(t *testing.T) {
 		want    []string
 		not     []string
 	}{
-		{"write", cloned(), sandbox.CloneCoding, []string{"`./web`", "branch `seats/swe/ENG-7`", cloneBase[:12],
+		{"write", cloned(), sandbox.CloneCoding, []string{"`$CREWLET_WORKSPACE/web`", "branch `seats/swe/ENG-7`", cloneBase[:12],
 			"the default branch alone", "`git fetch origin <branch>`, which leaves it at `FETCH_HEAD`",
 			"`src`, `docs`", "git push origin seats/swe/ENG-7"}, []string{"refused"}},
-		{"read", read, sandbox.CloneCoding, []string{"`./web`", "the default branch alone",
+		{"read", read, sandbox.CloneCoding, []string{"`$CREWLET_WORKSPACE/web`", "the default branch alone",
 			"to read: a push to it is refused"}, []string{"git push"}},
 		{"empty", empty, sandbox.CloneCoding, []string{"no commits yet", "git push origin seats/swe/ENG-7"},
 			[]string{"sparse-checkout"}},
-		{"single-sha", checked(), sandbox.CloneSingleSHA, []string{"`./web`", "at commit " + cloneBase[:12],
+		{"single-sha", checked(), sandbox.CloneSingleSHA, []string{"`$CREWLET_WORKSPACE/web`", "at commit " + cloneBase[:12],
 			"no history"}, []string{"git push", "branch"}},
 	} {
 		step, err := sandbox.CloneRecipe(tc.r, tc.purpose)

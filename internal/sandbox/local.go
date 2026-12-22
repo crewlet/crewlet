@@ -33,6 +33,15 @@ var localLog = logging.Get("sandbox.local")
 // needs exactly one bind mount.
 const WorkspaceSubdir = "workspace"
 
+// WorkspaceVar is the variable a box's commands read its workspace's absolute
+// path from ([Workspace]): a harness may start in a checkout below it, so
+// nothing a run is told counts from its working directory. The ENGINE'S, set
+// for every job and check (config.ReservedSandboxEnv lists it).
+const WorkspaceVar = "CREWLET_WORKSPACE"
+
+// Workspace is the absolute path of the workspace of a box whose home is home.
+func Workspace(home string) string { return home + "/" + WorkspaceSubdir }
+
 // ContainerPrefix names every container this backend starts, so a stray box is
 // identifiable — and greppable in `docker ps` — without consulting Crewlet.
 const ContainerPrefix = "crewlet-sbx-"

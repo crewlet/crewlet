@@ -17,9 +17,9 @@ import (
 // so a failure fails the launch naming the step rather than leaving the
 // harness to find a missing checkout.
 //
-// THE CHECKOUT IS RELATIVE: setup commands and the harness both run in their
-// backend's default directory, whichever it is, so `./<repo>` is the same
-// directory to the clone and to the agent.
+// THE CHECKOUT IS IN THE BOX'S WORKSPACE, wherever the command runs: a harness
+// may start in a checkout, so each recipe enters "$CREWLET_WORKSPACE"
+// ([WorkspaceVar]) in a subshell, which leaves the agent's own shell where it is.
 
 // ClonePurpose is what a box is given a repository FOR, which decides how much
 // of the repository the step fetches.
@@ -156,6 +156,9 @@ func cloneStepName(r RunRepo, purpose ClonePurpose) string {
 // (docs/concepts/code-sandbox.md), so a detached one would be ended half done.
 const boxGit = "git -c gc.autoDetach=false -c maintenance.autoDetach=false"
 
+// inWorkspace opens a recipe's subshell in the box's workspace.
+const inWorkspace = `( cd "$` + WorkspaceVar + `" || exit 1`
+
 // cloneWords are the quoted words every recipe writes: the directory, the
 // remote, the branch's name and ref, the base and the cone.
 type cloneWords struct {
@@ -232,6 +235,7 @@ func codingClone(r RunRepo) string {
 	// arms). A HEAD naming a branch nobody pushed gives no branch; the base, a
 	// seat's tip, still arrives by id.
 	lines := []string{
+		inWorkspace,
 		"if [ ! -e " + w.dir + "/.git ]; then",
 		"  " + boxGit + " clone --quiet --single-branch --filter=blob:none --no-checkout -- " + w.url + " " + w.dir + " &&",
 	}
@@ -245,7 +249,7 @@ func codingClone(r RunRepo) string {
 			w.fetchBase(""),
 			"  "+boxGit+" -C "+w.dir+" checkout --quiet -B "+w.branch+" "+w.base)
 	}
-	lines = append(lines, "fi")
+	lines = append(lines, "fi )")
 	return strings.Join(lines, "\n")
 }
 
@@ -258,6 +262,7 @@ func codingClone(r RunRepo) string {
 func singleSHAClone(r RunRepo) string {
 	w := wordsOf(r)
 	lines := []string{
+		inWorkspace,
 		"if [ ! -e " + w.dir + "/.git ]; then",
 		"  " + boxGit + " init --quiet " + w.dir + " && " + boxGit + " -C " + w.dir + " remote add origin " + w.url + " &&",
 		w.fetchBase(" --depth=1"),
@@ -267,7 +272,7 @@ func singleSHAClone(r RunRepo) string {
 	}
 	lines = append(lines,
 		"  "+boxGit+" -C "+w.dir+" checkout --quiet --detach "+w.base,
-		"fi")
+		"fi )")
 	return strings.Join(lines, "\n")
 }
 
@@ -278,16 +283,16 @@ func cloneBrief(r RunRepo, purpose ClonePurpose) string {
 	var b strings.Builder
 	switch {
 	case purpose == CloneSingleSHA:
-		fmt.Fprintf(&b, "Repository `%s` is checked out at `./%s` at commit %s, with no history "+
+		fmt.Fprintf(&b, "Repository `%s` is checked out at `$"+WorkspaceVar+"/%s` at commit %s, with no history "+
 			"(file contents are fetched as git needs them)", r.Repo, r.Repo, shortCommit(r.Base))
 	case r.Base == "":
-		fmt.Fprintf(&b, "Repository `%s` is at `./%s` on branch `%s`, which has no commits yet: the "+
+		fmt.Fprintf(&b, "Repository `%s` is at `$"+WorkspaceVar+"/%s` on branch `%s`, which has no commits yet: the "+
 			"repository is empty", r.Repo, r.Repo, r.Branch)
 	default:
 		// HOW TO FETCH ANOTHER BRANCH, and where it lands, since `git branch -r`
 		// shows the default branch alone: otherwise an agent concludes the host
 		// lacks it.
-		fmt.Fprintf(&b, "Repository `%s` is checked out at `./%s` on branch `%s`, from %s (a blobless "+
+		fmt.Fprintf(&b, "Repository `%s` is checked out at `$"+WorkspaceVar+"/%s` on branch `%s`, from %s (a blobless "+
 			"clone of the default branch alone: file contents are fetched as git needs them, and another "+
 			"branch with `git fetch origin <branch>`, which leaves it at `FETCH_HEAD`)", r.Repo, r.Repo,
 			r.Branch, shortCommit(r.Base))
