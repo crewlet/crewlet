@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -193,16 +194,20 @@ func claudeMemoryPath(v string, tilde bool, home string) (string, bool) {
 }
 
 // claudeProjectNameRule is the name CLAUDE_CODE_PROJECT_DIR_NAME must be.
-var claudeProjectNameRule = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var claudeProjectNameRule = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+})
 
 // claudeReservedNames are the names Claude Code refuses for a project
 // directory, any case: the devices Windows reserves.
-var claudeReservedNames = regexp.MustCompile(`(?i)^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
+var claudeReservedNames = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
+})
 
 // claudeValidProjectName reports whether Claude Code takes name for a
 // project directory.
 func claudeValidProjectName(name string) bool {
-	return claudeProjectNameRule.MatchString(name) && !claudeReservedNames.MatchString(name)
+	return claudeProjectNameRule().MatchString(name) && !claudeReservedNames().MatchString(name)
 }
 
 // claudeProjectKeyMax is the length, in UTF-16 units, past which Claude Code
