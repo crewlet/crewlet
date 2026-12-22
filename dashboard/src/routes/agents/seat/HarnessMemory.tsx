@@ -44,13 +44,14 @@
  * runs get, and sent to whoever may read the panel.
  */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button, Callout, Card, CodeBlock, EmptyState, Skeleton, Tag } from "@crewlethq/ui";
 import { BrainGlyph } from "@crewlethq/icons/glyphs";
 import { href, useRoute } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useShown } from "~/components/useShown.tsx";
 import { fmtBytes, fmtDateTime, plural, relTime } from "~/lib/format.ts";
+import { ago } from "~/lib/ago.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { usePaged } from "~/lib/usePaged.ts";
@@ -89,12 +90,26 @@ const pickSets = (a: HarnessMemoryAnswer) => a.harnesses;
 const setId = (s: HarnessMemorySet) => s.harness;
 const nextOf = (a: HarnessMemoryAnswer) => a.next_cursor ?? "";
 
+/**
+ * How often the listing is read again while memory of the seat waits: a node
+ * applying it pushes nothing, and tries what waits as a run starts or ends and
+ * every quarter of an hour, so a minute is as soon as a reader is served.
+ */
+const WAITING_POLL_MS = 60_000;
+
 export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
   const { socket } = useClient();
   const handle = seat.handle;
   const asked = { id: handle };
+  const [waits, setWaits] = useState(false);
+  const listing = useQuery("seat_harness_memory", asked, {
+    enabled: handle !== "",
+    pollMs: waits ? WAITING_POLL_MS : undefined,
+  });
+  const waiting = (listing.data?.waiting?.runs ?? 0) > 0;
+  useEffect(() => setWaits(waiting), [waiting]);
   const sets = usePaged(
-    useQuery("seat_harness_memory", asked, { enabled: handle !== "" }),
+    listing,
     asked,
     (cursor) =>
       socket.query(
@@ -173,7 +188,7 @@ export function MemoryWaiting({
         {runs > 0 && (
           <span className="t-caption">
             {`What ${plural(runs, "run")} saved waits for a data node that can apply it, and is not listed here.`}
-            {since && ` The oldest was taken ${relTime(since, now)}.`}
+            {since && ` The oldest was taken ${ago(since, now)}.`}
           </span>
         )}
         {unread > 0 && (
@@ -307,7 +322,7 @@ export function SetLeftOuts({
 }
 
 /** One file left out and why, the last turn whose take left it out, when the log
- *  applied that take, and how many did where more than one. */
+ *  recorded that take, and how many did where more than one. */
 function LeftOutLine({ line, now }: { line: HarnessMemoryLeftOut; now: number }) {
   return (
     <div className="col gap-1">
@@ -325,7 +340,7 @@ function LeftOutLine({ line, now }: { line: HarnessMemoryLeftOut; now: number })
         words={line.takes > 1 ? "Last taken from turn" : "Taken from turn"}
       />
       <span className="t-caption">
-        applied {relTime(line.at, now)}
+        recorded {ago(line.at, now)}
         {line.takes > 1 && `, ${line.takes} times in all`}
       </span>
     </div>

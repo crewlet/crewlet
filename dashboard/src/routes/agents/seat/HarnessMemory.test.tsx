@@ -301,11 +301,11 @@ function leftOut(over: Partial<HarnessMemoryLeftOut> = {}): HarnessMemoryLeftOut
 
 // WHAT A SET'S TAKES LEFT OUT heads its panel, the newest take's files by why
 // in words (a newer build's reason as it came) with the turn whose take it was
-// and when it was applied, how many takes left it out, and what only earlier
+// and when it was recorded, how many takes left it out, and what only earlier
 // ones did under it as past, at a press where there are many.
 //
 // Mutations, each red: draw one line for a file two reasons left out; say no
-// count; draw the past inside the warning; say when it was, not when applied.
+// count; draw the past inside the warning; say it was applied, which a dropped one never is.
 test("a set's left-out files head its panel, the newest take's as a warning", () => {
   const OLDER = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c22";
   const past = (path: string) =>
@@ -330,7 +330,7 @@ test("a set's left-out files head its panel, the newest take's as a warning", ()
   expect(screen.getAllByText("notes.md")).toHaveLength(2);
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
   expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();
-  expect(screen.getByText("applied just now, 9 times in all")).toBeTruthy();
+  expect(screen.getByText("recorded just now, 9 times in all")).toBeTruthy();
   expect(screen.getByText("2 files, not named")).toBeTruthy();
   expect(screen.getAllByRole("link", { name: TURN })[0]?.getAttribute("href")).toContain(
     `session=${TURN}`,
@@ -364,7 +364,7 @@ test("what only earlier takes left out is listed and warns of nothing", () => {
 test("what waits of a seat's memory is said, and not known is not none", () => {
   const since = new Date(NOW - 2 * 60 * 60 * 1000).toISOString();
   render(<MemoryWaiting waiting={{ runs: 3, since, unread: 1 }} now={NOW} />);
-  expect(screen.getByText(/What 3 runs saved waits/).textContent).toContain("taken 2h ago");
+  expect(screen.getByText(/What 3 runs saved waits/).textContent).toContain("taken 2 hours ago");
   expect(screen.getByText(/1 waiting record cannot be read/)).toBeTruthy();
   cleanup();
   render(<MemoryWaiting waiting={null} now={NOW} />);
