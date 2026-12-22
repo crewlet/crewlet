@@ -181,7 +181,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	b.WriteString(agyArgs(paths))
 	line(`cd "$rd" || { echo 'crewlet: the run directory could not be entered' >&2; exit 1; }`)
 	b.WriteString(agyThread(paths))
-	line(`( while kill -0 $$ 2> /dev/null; do agythread && exit 0; sleep 0.1; done ) &`)
+	line(`%s`, watcher(`while kill -0 $$ 2> /dev/null; do agythread && exit 0; sleep 0.1; done`))
 	line(`tpid=$!`)
 	line(`wpid=; rm -f %s || exit 1`, q(paths.AgyDenied()))
 	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :; rm -rf "$rd"; exit "$1"; }`)

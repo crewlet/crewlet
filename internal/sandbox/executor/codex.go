@@ -259,8 +259,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ([codexPointer]), then its sub-agents' as they start ([codexSpawnedPointer]).
 	b.WriteString(codexPointer(paths))
 	b.WriteString(codexSpawnedPointer(paths))
-	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do spawned; sleep %s; done ) &`,
-		spawnedRecordsPoll)
+	line(`%s`, watcher(`while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; `+
+		`while kill -0 $$ 2> /dev/null; do spawned; sleep `+spawnedRecordsPoll+` & wait $!; done`))
 	line(`tpid=$!`)
 
 	if helped {
@@ -283,9 +283,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
 			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	}
-	// The watcher stopped before the last read, so no two writers race on the
-	// report's staging file; the rollout read too, for the count of a run
-	// whose first turn failed and never reached the loop that reads it.
+	// The watcher and all it started gone before the last read ([watcher]), so
+	// no two writers race on a staging file; the rollout read too, for the count
+	// of a run whose first turn failed and never reached the loop that reads it.
 	line(`end "$tpid"; tpid=; thread || :; rollout || :`)
 	b.WriteString(codexSettledLine(paths))
 	if limit := req.Limits.MaxTurns; limit > 0 {

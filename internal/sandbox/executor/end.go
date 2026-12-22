@@ -52,6 +52,14 @@ func endFunction(stop time.Duration) string {
 `, int(stop/(100*time.Millisecond)))
 }
 
+// watcher is the shell that runs loop beside a script's harness, writing what
+// the harness reports as it runs with functions the script runs once more once
+// it is over. SIGTERM ENDS IT BETWEEN TWO COMMANDS, so nothing it started
+// outlives it: a shell killed outright leaves the cp or mv it was waiting for
+// to meet the script's own last one on the same staging file, and that one
+// then fails with nothing in place.
+func watcher(loop string) string { return "( trap exit TERM; " + loop + " ) &" }
+
 // endPrologue opens every run's script: the protocol's variables — endasked (a
 // request came), endhalted (the harness's end is under way), harness (its pid
 // while it runs), endedas (how the job ended, for [Paths.JobEnded]) — and its
