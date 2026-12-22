@@ -95,6 +95,29 @@ func TestAKnownValueLeavesTheEscapeBeforeItWhole(t *testing.T) {
 	}
 }
 
+// A PRIVATE KEY'S LINES ARE THE ONES THAT ARE ITS OWN: its body's, whatever
+// stands before each, from a key alone, one after a certificate and one in a JSON
+// document's string; never its armour, a header, a certificate's line, or the
+// first line of several, which every key of its kind may share.
+//
+// Mutation: keep the first line, a header or the text outside the block.
+func TestAPrivateKeysLinesAreItsOwn(t *testing.T) {
+	t.Parallel()
+	const begin, end = "-----BEGIN " + "RSA PRIVATE KEY-----", "-----END " + "RSA PRIVATE KEY-----"
+	for value, want := range map[string][]string{
+		begin + "\nfirstline0\nsecondline\nthirdline0==\n" + end + "\n":                                                                 {"secondline", "thirdline0=="},
+		begin + "\r\nProc-Type: 4,ENCRYPTED\r\n\r\nfirstline0\r\nsecondline\r\n" + end + "\r\n":                                         {"secondline"},
+		begin + "\nonlyline00\n" + end:                                                                                                  {"onlyline00"},
+		`{"type": "account", "key": "` + begin + `\nfirstline0\nsecondline\n` + end + `\n", "id": "12345678"}`:                          {"secondline"},
+		"-----BEGIN CERTIFICATE-----\ncertline00\ncertline01\n-----END CERTIFICATE-----\n" + begin + "\nfirstline0\nsecondline\n" + end: {"secondline"},
+		"a value\nof two lines": nil,
+	} {
+		if got := redact.KeyLines(value); !slices.Equal(got, want) {
+			t.Errorf("the lines of %q are %q, want %q", value, got, want)
+		}
+	}
+}
+
 // NOTHING ELSE IS TAKEN: a value cut short, one with another character, an
 // escape no encoder writes, a letter's among them, and an ordinary text stay as they are; the longest
 // of two values that begin alike goes; and a value that is not UTF-8 goes as

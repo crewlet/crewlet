@@ -215,10 +215,16 @@ func (e *secretAt) Error() string {
 const spelledMost = scanChunk
 
 // knownOf finds every value of secrets at least [minSecretBytes] long, as it is
-// and as any JSON encoder writes it: a tool that printed one into a file of the
-// home may have printed a document.
+// and as any JSON encoder writes it, and a private key by each line of its body
+// too ([redact.KeyLines]): a tool that wrote one into a file of the home may have
+// written a document. NO OTHER VALUE IS SPLIT: a line of a JSON document is as
+// likely to be another file's.
 func knownOf(secrets []string) *redact.Known {
-	return redact.NewKnown(slices.DeleteFunc(slices.Clone(secrets), func(s string) bool {
+	values := slices.Clone(secrets)
+	for _, s := range secrets {
+		values = append(values, redact.KeyLines(s)...)
+	}
+	return redact.NewKnown(slices.DeleteFunc(values, func(s string) bool {
 		return len(s) < minSecretBytes
 	}), spelledMost)
 }

@@ -105,6 +105,32 @@ func spelledMost(v string) int {
 	return n
 }
 
+// KeyLines is the body of every private key value holds in PEM armour, a line at
+// a time: a key a tool wrote again, indented or one line to a string, holds each
+// line and never the whole. A HEADER OF THE BLOCK IS NO LINE OF IT, nor is a
+// body's first line where more follow, which a key's format fills: the same in
+// every key of OpenSSH's, so another key's file would read as this one's.
+func KeyLines(value string) []string {
+	var out []string
+	// A key in a JSON document is one string of it, its line breaks escaped.
+	for _, block := range keyBegin().Split(strings.ReplaceAll(value, `\n`, "\n"), -1)[1:] {
+		if end := keyEnd().FindStringIndex(block); end != nil {
+			block = block[:end[0]]
+		}
+		var body []string
+		for line := range strings.Lines(block) {
+			if line = strings.TrimSpace(line); line != "" && !strings.ContainsAny(line, " :") {
+				body = append(body, line)
+			}
+		}
+		if len(body) > 1 {
+			body = body[1:]
+		}
+		out = append(out, body...)
+	}
+	return out
+}
+
 // Longest is the most bytes of text [Known.Match] reads.
 func (k *Known) Longest() int { return k.longest }
 
