@@ -1070,13 +1070,13 @@ type PendingRun struct {
 	// younger. Cleared wherever the row stops naming a box.
 	BoxSince coord.Stored[coord.InRuns] `json:"box_since,omitzero"`
 
-	// BoxWeight is what the box this row names holds of its node's box budget
-	// ([BoxBudget]): its run's harness at the session it resumes, written by
-	// the attach that names the box from its launch's admission. Read only
-	// beside a box the row names, so a row whose box went holds nothing
-	// whatever it still says: the node's budget recounts what its rows hold
+	// BoxWeight is what this row's job holds of its node's box budget while it is
+	// at work in the box the row names ([BoxBudget], [PendingRun.jobAtWork]): its
+	// harness at the session it resumes, written by the attach that names the box
+	// from its launch's admission. The node's budget recounts what its rows hold
 	// from them ([BoxBudget.Recount]). Zero for a box in a cell the budget does
-	// not count.
+	// not count, and from a relaunch's reset to its attach: the box named then is
+	// the last job's.
 	BoxWeight int64 `json:"box_weight,omitempty"`
 
 	// MemoryWaitSince is when the launching run began waiting for its node's

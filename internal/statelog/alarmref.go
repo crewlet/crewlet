@@ -246,7 +246,7 @@ var alarmMeaning = map[Kind]string{
 		"the harness, that size and the memory to add, and clears once the line holds the " +
 		"run or no seat runs that harness on the node's host.",
 	KindBoxMemoryHeld: "A launch on this node has waited more than " + spoken(BoxMemoryHeldAlarm) + " for its share " +
-		"of the memory the node keeps for its boxes' harness runs, which other runs' boxes " +
+		"of the memory the node keeps for its boxes' harness runs, which the runs at work " +
 		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
 		"has waited that long.",
 	KindRunHoldTurnedAway: "A run this node launched is held open for work its agent left running, and the engine " +

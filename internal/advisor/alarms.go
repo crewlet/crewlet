@@ -148,7 +148,7 @@ func poolWaits(ev Evidence, _ func(string) SeatKind) []Finding {
 
 // boxMemoryHeld is one finding per node whose `box_memory_held` alarm stood
 // often or long enough ([waitsOf]): its launches waited for the memory it
-// keeps for its boxes' harness runs, held by other runs' boxes.
+// keeps for its boxes' harness runs, held by the runs at work.
 func boxMemoryHeld(ev Evidence, _ func(string) SeatKind) []Finding {
 	var out []Finding
 	for _, w := range waitsOf(ev, AlarmBoxMemoryHeld) {

@@ -2059,12 +2059,11 @@ var table = []rule{
 					r.BoxMemoryHeld, r.BoxMemoryHeldSeat, spoken(r.BoxMemoryHeldFor), spoken(BoxMemoryHeldAlarm)),
 				r.BoxMemoryHeld > 0 && r.BoxMemoryHeldFor > BoxMemoryHeldAlarm
 		},
-		remedy: "Every box on the node's host holds its run's weight of the box line until the box is " +
-			"gone, a paused one included, and launches wait for it in arrival order; a paused box " +
-			"whose session is kept is reclaimed for the first of them, one holding the only copy of " +
-			"its work is not. Give the node more memory (with node.max_box_runs set, raise it too) and " +
-			"restart it, or move the waiting seats to a cell whose boxes have memory of their own. The " +
-			"wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
+		remedy: "Every run in a box on the node's host holds its weight of the box line while its job is " +
+			"at work, and launches wait for it in arrival order; a finished run holds none, whatever " +
+			"its box is kept for. Give the node more memory (with node.max_box_runs set, raise it too) " +
+			"and restart it, or move the waiting seats to a cell whose boxes have memory of their own. " +
+			"The wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
 			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
 	},
 	{

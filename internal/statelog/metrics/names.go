@@ -239,7 +239,6 @@ const (
 	ExecutorBoxMemoryHeldBytes      = "crewlet.executor.box_memory.held_bytes"
 	ExecutorBoxMemoryWait           = "crewlet.executor.box_memory.wait"
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
-	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
 	ExecutorReadingsDropped          = "crewlet.executor.readings.dropped"
 	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
