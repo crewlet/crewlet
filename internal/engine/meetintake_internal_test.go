@@ -520,11 +520,11 @@ func TestWhatASeatSaidIsJudgedAsTheCallIsClaimed(t *testing.T) {
 	claimed("its run works, and it no longer decides", "qa", false, "t3")
 }
 
-// A WORKING SEAT THAT WAS NOT ASKED NEVER JOINS UNASKED. Something else answered
-// for it: its run on the caller's work joins, its cap or a pause keeps it out, or it
-// did not decide then. Where that is over as the call is claimed, the seat stays
-// out while it works at all, or it would take the meet on beside its work with no
-// say in it; and its caller is told no reason that has ended.
+// A WORKING SEAT THAT WAS NOT ASKED NEVER JOINS UNASKED. It had no run, it did not
+// decide then, or something else answered for it: its run on the caller's work
+// joins, its cap or a pause keeps it out. Where that is over as the call is
+// claimed, the seat stays out while it works at all, or it would take the meet on
+// beside its work with no say in it; and its caller is told no reason that has ended.
 //
 // Mutation: go by its room, and it is called; or answer by what kept it out as the
 // others were asked, and a seat the caller needs stops the meet for nothing.
@@ -534,6 +534,14 @@ func TestAWorkingSeatThatWasNotAskedNeverJoinsUnasked(t *testing.T) {
 		stands func(*testing.T, *meetRig) (ends func())
 		joins  bool
 	}{
+		"it had no run, and has none": {joins: true, stands: func(t *testing.T, r *meetRig) func() {
+			r.ends(t, "t2")
+			return func() {}
+		}},
+		"it had no run, and began one": {stands: func(t *testing.T, r *meetRig) func() {
+			r.ends(t, "t2")
+			return func() { r.works(t, "qa", "t3", "boss") }
+		}},
 		"its run on the work": {stands: func(t *testing.T, r *meetRig) func() {
 			r.works(t, "qa", "c1", "boss")
 			return func() { r.ends(t, "c1") }

@@ -93,24 +93,25 @@ func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q m
 }
 
 // staysOut is why handle's seat, of company, stays out of the call q is about, and
-// the turns it decided beside: "" where it joins, a seat with no run working and one
-// that decided nothing among them. A WORKING SEAT SOMETHING ELSE ANSWERS FOR (its
-// cap, a pause, its run on the work) IS NOT ASKED, so nobody can tell whether it
-// joins where that no longer answers as the call is claimed.
+// the turns it decided beside: "" where it joins, as one that decided nothing does. A
+// SEAT WITH NO RUN, OR THAT SOMETHING ELSE ANSWERS FOR (its cap, a pause, its run on
+// the work), IS NOT ASKED, so nobody can tell whether it joins where it works, and
+// that no longer answers, as the call is claimed.
 func (h meetHolder) staysOut(ctx context.Context, company *Company, handle string,
 	q meetClaimAsk) (why meet.Reason, beside []string) {
 
 	e, what := h.e, slog.String("meet", q.Meet.String())
 	runs, err := e.workingRuns(ctx, handle)
 	working := turnsOf(runs)
-	switch {
-	case err != nil:
+	if err != nil {
 		e.noteIntake(ctx, handle, what, working, "", "", err)
 		return "", nil
-	case len(working) == 0:
-		return "", nil
 	}
-	if _, settled := h.standing(ctx, handle); settled {
+	settled := len(working) == 0
+	if !settled {
+		_, settled = h.standing(ctx, handle)
+	}
+	if settled {
 		return meet.ReasonUnavailable, nil
 	}
 	if !e.intakes.asks(handle, working) {
@@ -140,8 +141,11 @@ func (h meetHolder) keptOut(ctx context.Context, seat string, said []meetStaysOu
 	if err == nil && !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
 		return len(said[i].Beside) == 0 || slices.Contains(said[i].Beside, run.TurnID)
 	}) {
-		log.InfoContext(ctx, "meet_seat_free_since", "seat", seat, "meet", h.id.String(), "reason", string(said[i].Why),
-			"detail", "every run the seat stayed out for has stopped, so its room answers the call")
+		if len(said[i].Beside) > 0 {
+			log.InfoContext(ctx, "meet_seat_free_since", "seat", seat, "meet", h.id.String(),
+				"reason", string(said[i].Why),
+				"detail", "every run the seat stayed out for has stopped, so its room answers the call")
+		}
 		return ""
 	}
 	return said[i].Why
