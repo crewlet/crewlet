@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +33,20 @@ func launchThreads(t *testing.T, r *Runner, box sandbox.Sandbox, body string, ro
 		noSetup, threadsRow); err != nil {
 		t.Fatalf("a launch that carries a memory of threads: %v", err)
 	}
+}
+
+// takeThreads is threadsRow's take of box as its reader makes it, the run's
+// harness asked ([sandbox.MemoryTake]'s Check): nothing where that refuses it.
+func takeThreads(t *testing.T, r *Runner, box sandbox.Sandbox, room sandbox.MemoryRoom) (sandbox.MemoryTake, error) {
+	t.Helper()
+	take, err := r.takeRow(t.Context(), box, nil, room, threadsRow)
+	if err != nil || take.Check == nil {
+		t.Fatalf("the take came to %+v (%v), want one with its harness to ask", take, err)
+	}
+	if take.Unheard, err = take.Check(t.Context()); err != nil {
+		return sandbox.MemoryTake{}, err
+	}
+	return take, nil
 }
 
 // threadsDatabase is a memory database of rememberedA.
@@ -89,7 +104,7 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingOfItsMemory(t *testing.T) {
 			if err := os.Remove(filepath.Join(paths.CodexHome(), codexSummariesDir, "a.md")); err != nil {
 				t.Fatal(err)
 			}
-			take, err := r.takeRow(t.Context(), box, nil, room, threadsRow)
+			take, err := takeThreads(t, r, box, room)
 			if c.why == "" {
 				if err != nil || len(take.Changes) != 2 || take.Together != codexMemoryDatabase {
 					t.Errorf("the take came to %+v (%v), want the note's change and the summary's removal", take, err)
@@ -171,41 +186,56 @@ func TestALaunchHandsItsRunTheThreadsItsMemoryIsOf(t *testing.T) {
 }
 
 // A MEMORY CODEX EMPTIED IS NOT KEPT, WHATEVER KEPT IT FROM THE THREADS: where a
-// consolidation that ended in this run chose none of those it was handed, the
-// seat's memory stands. One that chose any is the run's, and so is one whose
-// every thread is past the age Codex chooses to, or that failed, or ended
-// before the run. A database the take cannot keep takes the rest with it, and
-// so does one the run left missing.
+// consolidation of this run chose none of those it was handed, or one that was
+// cut or failed had removed the summary of each, the seat's memory stands. One
+// that chose any is the run's, and so is one whose every thread was past the age
+// Codex chooses to AS THE RUN BEGAN, whatever it used since; whose threads made
+// way for as many as Codex keeps; or that ended before the run. A database not
+// kept, or left missing, takes the rest with it.
 //
-// Mutations, each red: judge a consolidation of an earlier run, or a failed one;
-// count a thread past its age, or by the default where a person set another;
-// take a new thread's choice for a handed one's; or keep the files of a
-// database that was not kept.
+// Mutations, each red: judge a consolidation of an earlier run, or pass over one
+// cut or failed; count a thread past its age, by the run's own use of it, or by
+// another limit than the one in force; count past Codex's most; take a new
+// thread's choice for a handed one's; or keep the files of a database not kept.
 func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 	t.Parallel()
 	const thread, ended = 1796112000, 1796112100 // the thread's last time, and the consolidation the launch restored
 	const day = 24 * 60 * 60
 	body := threadsDatabase(t)
-	left := func(at int, failed string, chosen, others int) string {
-		return madeStore(t, codexOutputsTable, codexJobsTable, codexConsolidated(at, failed), fmt.Sprintf(`INSERT INTO
-			stage1_outputs (thread_id, source_updated_at, raw_memory, rollout_summary, generated_at, selected_for_phase2)
-			VALUES ('%s', %d, 'words', '', 1, %d), ('%s', %d, 'new', '', 2, %d)`,
-			rememberedA, thread, chosen, rememberedB, at, others))
+	left := func(job string, at, used, chosen, others int) string {
+		return madeStore(t, codexOutputsTable, codexJobsTable, job, fmt.Sprintf(`INSERT INTO stage1_outputs
+			(thread_id, source_updated_at, raw_memory, rollout_summary, generated_at, last_usage, selected_for_phase2)
+			VALUES ('%s', %d, 'words', '', 1, NULLIF(%d, 0), %d), ('%s', %d, 'new', '', 2, NULL, %d)`,
+			rememberedA, thread, used, chosen, rememberedB, at, others))
 	}
+	ran := func(at, chosen, others int) string { return left(codexConsolidated(at, ""), at, 0, chosen, others) }
+	limits := func(said string) string { return `{"threads":1,"answered":1,` + said + `,"whole":true}` }
+	const lost, none = "no summary of the 1 threads", "chose none of the 1 threads"
 	for name, c := range map[string]struct {
 		left, answer, why string
+		gone              bool // the run left no summary of the thread
 	}{
-		"chosen":                       {left: left(thread+day, "", 1, 1)},
-		"none chosen":                  {left: left(thread+day, "", 0, 0), why: "chose none of the 1 threads"},
-		"a new one alone chosen":       {left: left(thread+day, "", 0, 1), why: "chose none of the 1 threads"},
-		"no consolidation in this run": {left: left(ended, "", 0, 0)},
-		"a failed one":                 {left: left(thread+day, "refused", 0, 0)},
-		"past Codex's age":             {left: left(thread+31*day, "", 0, 1)},
-		"within it":                    {left: left(thread+29*day, "", 0, 1), why: "chose none"},
-		"past a person's age": {left: left(thread+8*day, "", 0, 1),
-			answer: `{"threads":1,"answered":1,"unused_days":7,"whole":true}`},
-		"a database not kept": {left: strings.Repeat("no store ", 200), why: "was not kept (store_refused)"},
-		"no database left":    {why: "no database that names them"},
+		"chosen":                             {left: ran(thread+day, 1, 1)},
+		"none chosen":                        {left: ran(thread+day, 0, 0), why: none},
+		"none chosen, its summary gone":      {left: ran(thread+day, 0, 0), gone: true, why: none},
+		"a new one alone chosen":             {left: ran(thread+day, 0, 1), why: none},
+		"no consolidation in this run":       {left: ran(ended, 0, 0)},
+		"a failed one":                       {left: left(codexConsolidated(thread+day, "refused"), thread+day, 0, 0, 0)},
+		"a failed one, its summary gone":     {left: left(codexConsolidated(thread+day, "refused"), thread+day, 0, 0, 0), gone: true, why: lost},
+		"a cut one":                          {left: left(codexClaimed(thread+day), thread+day, 0, 0, 0)},
+		"a cut one, its summary gone":        {left: left(codexClaimed(thread+day), thread+day, 0, 0, 0), gone: true, why: lost},
+		"a cut one, past its age":            {left: left(codexClaimed(thread+31*day), thread+31*day, 0, 0, 0), gone: true},
+		"past Codex's age":                   {left: ran(thread+31*day, 0, 1)},
+		"past it, used by the run":           {left: left(codexConsolidated(thread+31*day, ""), thread+31*day, thread+31*day, 0, 1)},
+		"within it":                          {left: ran(thread+29*day, 0, 1), why: none},
+		"past a person's age":                {left: ran(thread+8*day, 0, 1), answer: limits(`"unused_days":7`)},
+		"past Codex's bound on a person's":   {left: ran(thread+400*day, 0, 1), answer: limits(`"unused_days":900`)},
+		"past a person's most":               {left: ran(thread+day, 0, 1), answer: limits(`"most":1`)},
+		"past Codex's bound on their most":   {left: ran(thread+day, 0, 1), answer: limits(`"most":0`)},
+		"within a person's most":             {left: ran(thread+day, 0, 1), answer: limits(`"most":2`), why: none},
+		"a database not kept":                {left: strings.Repeat("no store ", 200), why: "was not kept (store_refused)"},
+		"no database left":                   {why: "no database that names them"},
+		"no database, and no summary either": {gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -216,16 +246,22 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 			put(t, filepath.Dir(paths.codexRememberedAnswer()), filepath.Base(paths.codexRememberedAnswer()),
 				cmp.Or(c.answer, `{"threads":1,"answered":1,"whole":true}`))
 			put(t, paths.CodexHome(), threadsNote, "a changed note\n")
-			if err := os.Remove(filepath.Join(paths.CodexHome(), codexMemoryDatabase)); err != nil {
-				t.Fatal(err)
+			gone, changes := []string{codexMemoryDatabase}, 2
+			if c.gone {
+				gone, changes = append(gone, codexSummariesDir+"/a.md"), 3
+			}
+			for _, p := range gone {
+				if err := os.Remove(filepath.Join(paths.CodexHome(), p)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if c.left != "" {
 				put(t, paths.CodexHome(), codexMemoryDatabase, c.left)
 			}
-			take, err := r.takeRow(t.Context(), box, nil, room, threadsRow)
+			take, err := takeThreads(t, r, box, room)
 			if c.why == "" {
-				if err != nil || len(take.Changes) != 2 {
-					t.Errorf("the take came to %+v (%v), want the note's change and the database's", take, err)
+				if err != nil || len(take.Changes) != changes || take.Unheard != "" {
+					t.Errorf("the take came to %+v (%v), want the run's %d changes", take, err, changes)
 				}
 				return
 			}
@@ -233,6 +269,99 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 				t.Errorf("the take came to %+v (%v), want nothing kept, saying %q", take, err, c.why)
 			}
 		})
+	}
+}
+
+// A THREAD CODEX DROPPED BESIDE OTHERS IT KEPT IS NAMED: one of the memory's own,
+// young enough as the run began and that it did not refuse, though the rest is
+// kept. A summary written anew under another name is its thread's still.
+//
+// Mutations, each red: name none; name one Codex refused, or one past its age;
+// or tell a thread's summary by its path alone.
+func TestAThreadCodexDroppedBesideOthersIsNamed(t *testing.T) {
+	t.Parallel()
+	const thread, day = 1796112000, 24 * 60 * 60
+	handed := memoryHanded{Consolidated: thread, Threads: []handedThread{
+		{ID: rememberedA, Used: thread, Text: codexSummariesDir + "/a.md"},
+		{ID: rememberedB, Used: thread, Text: codexSummariesDir + "/b.md"},
+		{ID: rememberedC, Used: thread - 40*day, Text: codexSummariesDir + "/c.md"}, {ID: rememberedD, Used: thread}}}
+	anew := "thread_id: " + rememberedB + "\n\nwords\n"
+	of := func(job string, chosen ...string) string {
+		rows := make([]string, len(handed.Threads))
+		for i, h := range handed.Threads {
+			rows[i] = fmt.Sprintf("('%s', %d, 'words', '', 1, %d)", h.ID, thread, strings.Count(strings.Join(chosen, " "), h.ID))
+		}
+		return madeStore(t, codexOutputsTable, codexJobsTable, job, `INSERT INTO stage1_outputs (thread_id,
+			source_updated_at, raw_memory, rollout_summary, generated_at, selected_for_phase2) VALUES `+strings.Join(rows, ", "))
+	}
+	done, cut := codexConsolidated(thread+day, ""), codexClaimed(thread+day)
+	for name, c := range map[string]struct {
+		body, refused string
+		texts         map[string]*string
+		named         []string
+	}{
+		"every one young enough chosen": {body: of(done, rememberedA, rememberedB, rememberedD)},
+		"two passed over":               {body: of(done, rememberedA), named: []string{rememberedB, rememberedD}},
+		"one of them refused": {body: of(done, rememberedA), refused: rememberedB,
+			named: []string{rememberedD}},
+		"cut, one summary gone": {body: of(cut), texts: map[string]*string{codexSummariesDir + "/a.md": nil},
+			named: []string{rememberedB}},
+		"cut, one written anew": {body: of(cut), texts: map[string]*string{codexSummariesDir + "/a.md": nil,
+			codexSummariesDir + "/b-anew.md": &anew}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			put(t, filepath.Dir(paths.codexRememberedAnswer()), filepath.Base(paths.codexRememberedAnswer()),
+				`{"threads":4,"answered":3,"refused":1,"refused_ids":["`+c.refused+`"],"whole":true}`)
+			said, err := codexThreadsChosen(t.Context(), box, paths, handed, memoryLeft{database: storedStore(c.body),
+				texts: c.texts}, (&storeRoom{}).memoryRoom(t.TempDir()))
+			if err != nil || (said != "") != (len(c.named) > 0) {
+				t.Fatalf("the take is told %q (%v), want %v named", said, err, c.named)
+			}
+			for _, h := range handed.Threads {
+				if strings.Contains(said, h.ID) != slices.Contains(c.named, h.ID) {
+					t.Errorf("the take is told %q, want exactly %v named", said, c.named)
+				}
+			}
+		})
+	}
+}
+
+// A DATABASE THAT STANDS AS THE LAUNCH RESTORED IT IS KEPT, however many other
+// files the take only counted: what became of it is the take's own word, never
+// guessed from those.
+//
+// Mutation, red: take a database for lost where files were only counted.
+func TestADatabaseThatStandsIsNotTakenForLost(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	put(t, filepath.Dir(paths.codexRememberedAnswer()), filepath.Base(paths.codexRememberedAnswer()),
+		`{"threads":1,"answered":1,"whole":true}`)
+	rec := memoryLaunch{Base: map[string]executorkeep.FileBase{codexMemoryDatabase: {}, codexSummariesDir + "/a.md": {}}}
+	take := sandbox.MemoryTake{LeftOut: executorkeep.LeftOuts{More: 3}}
+	for became, kept := range map[string]map[string]executorkeep.LeftOutReason{"stands": {codexMemoryDatabase: ""},
+		"refused": {codexMemoryDatabase: executorkeep.LeftStoreRefused}, "never read": nil} {
+		said, err := threadsRow.Threads.check(t.Context(), box, paths, rec, take, kept, nil)
+		if (err == nil) != (became == "stands") || said != "" {
+			t.Errorf("a database that %s came to %q (%v)", became, said, err)
+		}
+	}
+}
+
+// THE IDS A LAUNCH RECORDED ARE CHECKED AGAIN WHERE THEY ARE READ BACK.
+//
+// Mutation, red: use one as it stands.
+func TestTheIDsALaunchRecordedAreCheckedWhereTheyAreReadBack(t *testing.T) {
+	t.Parallel()
+	for id, ok := range map[string]bool{rememberedA: true, strings.ToUpper(rememberedA): false, "": false,
+		"{" + rememberedA + "}": false, rememberedA + "\n": false, "words": false} {
+		ids, err := codexThreadIDs([]handedThread{{ID: rememberedB}, {ID: id}})
+		if (err == nil) != ok || ok && !slices.Equal(ids, []string{rememberedB, id}) {
+			t.Errorf("the id %q was read back as %v (%v)", id, ids, err)
+		}
 	}
 }
 
@@ -265,7 +394,7 @@ func codexThreadsShell(t *testing.T, paths Paths, helper string) string {
 // thread always or never, or ask with no file written.
 func TestARunsScriptHasCodexReadItsMemorysThreads(t *testing.T) {
 	t.Parallel()
-	row := rememberedA + "\t202612010800.00\tremembered/rollout-1-" + rememberedA + ".jsonl\t{}\n"
+	row := rememberedA + "\t202612010800.00\t2026/12/02/rollout-2026-12-02T09-10-11-" + rememberedA + ".jsonl\t{}\n"
 	for name, c := range map[string]struct {
 		handed, helper, asked, answer string
 		sealed, held                  bool
@@ -296,7 +425,7 @@ func TestARunsScriptHasCodexReadItsMemorysThreads(t *testing.T) {
 				put(t, paths.CodexSessions(), "2026/rollout-1-"+rememberedA+".jsonl", "a session\nof two lines\n")
 			}
 			if c.sealed {
-				put(t, paths.CodexSessions(), "remembered", "a file where the directory goes")
+				put(t, paths.CodexSessions(), "2026", "a file where the directory goes")
 			}
 			if asked := codexThreadsShell(t, paths, c.helper); asked != c.asked {
 				t.Errorf("Codex was asked for %q, want %q", asked, c.asked)

@@ -81,6 +81,12 @@ type MemoryTake struct {
 	// nothing.
 	Unheard string
 
+	// Check asks what the harness itself left whether the take may be kept, nil
+	// for one with nothing to ask: words for the log ([MemoryTake.Unheard]), or
+	// why none of it is. CALLED BY THE TAKE'S READER, once the box's record is
+	// known for the launch's own (Launch), which the asking goes by.
+	Check func(ctx context.Context) (string, error)
+
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
 	Web bool
@@ -380,6 +386,10 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 		return take.leftAll(executorkeep.LeftUnbased), executorkeep.TakeUnbased, nil
 	case !over:
 		return take.leftAll(executorkeep.LeftStillRunning), executorkeep.TakeStillRunning, nil
+	case take.Check != nil:
+		if take.Unheard, err = take.Check(ctx); err != nil {
+			return MemoryTake{}, "", err
+		}
 	}
 	return take, executorkeep.TakeFinal, nil
 }

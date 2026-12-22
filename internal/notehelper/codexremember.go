@@ -32,14 +32,12 @@ type rememberConfig struct {
 // thousand ids, where Codex keeps a memory of far fewer.
 const rememberMaxBytes = 1 << 20
 
-// rememberNamesMax bounds the refused threads named, the rest counted.
-const rememberNamesMax = 64
-
 // remembered is what codex-remember says on stdout, one line of JSON: how
 // many threads the memory holds, how many Codex answered for and how many it
 // refused, both over again for those of a file the launch placed, which the
 // refused were and why the first was, what stopped the asking short, the days
-// Codex's configuration keeps an unused thread, where it sets them, and Whole:
+// Codex's configuration keeps an unused thread and the most threads it keeps,
+// where it sets them, and Whole:
 // that Codex was asked for every one, answered for at least one, and did not
 // refuse every file the launch placed, which would be the files' form and no
 // thread's own fault. NOT WHOLE IS A MEMORY CODEX MAY DROP THREADS OF THAT
@@ -53,6 +51,7 @@ type remembered struct {
 	Refusal       string   `json:"refusal,omitempty"`
 	RefusedIDs    []string `json:"refused_ids,omitempty"`
 	UnusedDays    *int64   `json:"unused_days,omitempty"`
+	Most          *int64   `json:"most,omitempty"`
 	Stopped       string   `json:"stopped,omitempty"`
 	Whole         bool     `json:"whole"`
 }
@@ -112,7 +111,7 @@ func codexRemember(ctx context.Context, config string) (remembered, error) {
 		return got, err
 	}
 	defer a.close()
-	if got.UnusedDays, err = codexUnusedDays(ctx, a); err != nil {
+	if got.UnusedDays, got.Most, err = codexMemoryLimits(ctx, a); err != nil {
 		return got, err
 	}
 	for _, line := range threads {
@@ -126,9 +125,7 @@ func codexRemember(ctx context.Context, config string) (remembered, error) {
 			if got.Refused++; got.Refused == 1 {
 				got.Refusal = refusal.Error()
 			}
-			if len(got.RefusedIDs) < rememberNamesMax {
-				got.RefusedIDs = append(got.RefusedIDs, id)
-			}
+			got.RefusedIDs = append(got.RefusedIDs, id)
 			if placed {
 				got.PlacedRefused++
 			}
@@ -151,25 +148,30 @@ func codexRemember(ctx context.Context, config string) (remembered, error) {
 	return got, nil
 }
 
-// codexUnusedDays is the memories.max_unused_days in force, nil where the
-// configuration sets none or Codex refuses to say: then its default holds.
-func codexUnusedDays(ctx context.Context, a *appServer) (*int64, error) {
+// codexMemoryLimits is the memories.max_unused_days and
+// memories.max_raw_memories_for_consolidation in force, nil for one the
+// configuration does not set, or not as a whole number, or where Codex refuses
+// to say: then its default holds. NEITHER STOPS THE ASKING, whatever it holds.
+func codexMemoryLimits(ctx context.Context, a *appServer) (days, most *int64, err error) {
 	answer, err := a.call(ctx, "config/read", map[string]any{})
 	if refusal := (*rpcError)(nil); errors.As(err, &refusal) {
-		return nil, nil //nolint:nilnil // unset, which the caller has a default for
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var read struct {
 		Config struct {
-			Memories struct {
-				Days *int64 `json:"max_unused_days"`
-			} `json:"memories"`
+			Memories map[string]json.RawMessage `json:"memories"`
 		} `json:"config"`
 	}
-	if err = json.Unmarshal(answer, &read); err != nil {
-		return nil, fmt.Errorf("the answer to config/read: %w", err)
+	_ = json.Unmarshal(answer, &read)
+	set := func(key string) *int64 {
+		var n *int64
+		if json.Unmarshal(read.Config.Memories[key], &n) != nil {
+			return nil
+		}
+		return n
 	}
-	return read.Config.Memories.Days, nil
+	return set("max_unused_days"), set("max_raw_memories_for_consolidation"), nil
 }

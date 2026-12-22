@@ -23,7 +23,8 @@ import (
 // Mutations, each red: stop at the first refusal, take an answer unread, call
 // a memory whole that nobody answered for or whose placed files were all
 // refused, take a held file for a placed one, or drop a refusal's reason, its
-// thread, what stopped the asking, or the age limit in force.
+// thread, what stopped the asking, or a limit in force; or stop at one of
+// another form.
 func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 	t.Parallel()
 	refused := &rpcError{Code: -32600, Message: "thread not loaded"}
@@ -34,7 +35,7 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 		other   string   // the thread answered with another's id
 		silent  string   // the thread never answered
 		stopped bool     // the asking stops short of the rest, saying why
-		days    int64    // the memories.max_unused_days in force, 0 for unset
+		limits  string   // the [memories] in force as JSON, "" for a configuration without
 		want    remembered
 		asked   []string
 	}{
@@ -49,8 +50,15 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 		{name: "every one placed refused", threads: "a\tplaced\nb\tplaced\nc\theld\n", refuse: []string{"a", "b"},
 			asked: []string{"a", "b", "c"}, want: remembered{Threads: 3, Answered: 1, Refused: 2, Placed: 2,
 				PlacedRefused: 2, Refusal: "-32600 thread not loaded", RefusedIDs: []string{"a", "b"}}},
-		{name: "an age limit of a person's", threads: "a\n", days: 7, asked: []string{"a"},
+		{name: "an age limit of a person's", threads: "a\n", limits: `{"max_unused_days":7,"version":"v2"}`, asked: []string{"a"},
 			want: remembered{Threads: 1, Answered: 1, UnusedDays: new(int64(7)), Whole: true}},
+		{name: "a person's most", threads: "a\n", limits: `{"max_unused_days":null,"max_raw_memories_for_consolidation":1}`,
+			asked: []string{"a"}, want: remembered{Threads: 1, Answered: 1, Most: new(int64(1)), Whole: true}},
+		{name: "limits of another form", threads: "a\n", asked: []string{"a"},
+			limits: `{"max_unused_days":"seven","max_raw_memories_for_consolidation":2}`,
+			want:   remembered{Threads: 1, Answered: 1, Most: new(int64(2)), Whole: true}},
+		{name: "no table of limits", threads: "a\n", limits: `[7]`, asked: []string{"a"},
+			want: remembered{Threads: 1, Answered: 1, Whole: true}},
 		{name: "none answered", threads: "a\nb\n", refuse: []string{"a", "b"}, asked: []string{"a", "b"},
 			want: remembered{Threads: 2, Refused: 2, Refusal: "-32600 thread not loaded",
 				RefusedIDs: []string{"a", "b"}}},
@@ -64,8 +72,8 @@ func TestCodexIsAskedForEachThreadItsMemoryIsOf(t *testing.T) {
 			t.Parallel()
 			asked, held := &record[string]{}, make(chan struct{})
 			socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
-				if method == "config/read" && c.days > 0 {
-					return map[string]any{"config": map[string]any{"memories": map[string]any{"max_unused_days": c.days}}}, nil
+				if method == "config/read" && c.limits != "" {
+					return map[string]any{"config": map[string]any{"memories": json.RawMessage(c.limits)}}, nil
 				}
 				if method != "thread/read" {
 					return map[string]any{}, nil

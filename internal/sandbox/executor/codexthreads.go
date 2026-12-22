@@ -1,15 +1,20 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -35,23 +40,41 @@ type memoryThreads struct {
 	// words for the log, empty for none.
 	Kept func(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded) (string, error)
 
-	// Chosen is why the database the run left, read in room, shows that the
-	// harness dropped the threads it was handed, nil where it does not.
-	Chosen func(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded,
-		database sandbox.HarnessMemoryFile, room sandbox.MemoryRoom) error
+	// Chosen is why what the run left, its database read in room, shows that the
+	// harness dropped the threads it was handed, nil where it does not, and the
+	// ones it dropped where it kept others: words for the log, empty for none.
+	Chosen func(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded, left memoryLeft,
+		room sandbox.MemoryRoom) (string, error)
 }
 
 // memoryHanded is what a launch handed its run of a memory's threads, as its
 // record keeps it for the take.
 type memoryHanded struct {
-	// Threads is each one's id, and Unread how many the database names in a
+	// Threads is each one handed, and Unread how many the database names in a
 	// form this build does not read.
-	Threads []string `json:"threads,omitempty"`
-	Unread  int      `json:"unread,omitempty"`
+	Threads []handedThread `json:"threads,omitempty"`
+	Unread  int            `json:"unread,omitempty"`
 
 	// Consolidated is when the harness had last consolidated the memory, in
 	// the seconds its database states, 0 for never.
 	Consolidated int64 `json:"consolidated,omitempty"`
+}
+
+// handedThread is one thread handed: its id, the time the harness told its age
+// by AS THE LAUNCH READ IT, in seconds, since a run that uses the memory makes an
+// old thread new; and its file under [memoryThreads.Texts], stored, "" for none.
+type handedThread struct {
+	ID   string `json:"id"`
+	Used int64  `json:"used"`
+	Text string `json:"text,omitempty"`
+}
+
+// memoryLeft is what a run left of a memory of threads: its database, and each
+// file standing under [memoryThreads.Texts] by its stored path, its content
+// where the run wrote it, nil where it is the launch's own.
+type memoryLeft struct {
+	database sandbox.HarnessMemoryFile
+	texts    map[string]*string
 }
 
 // ready writes File for a launch that restored mem as rec records, answering
@@ -86,47 +109,60 @@ func (m *memoryThreads) ready(ctx context.Context, box sandbox.Sandbox, paths Pa
 	return "", nil
 }
 
-// whole is why take, of the job rec launched, holds no memory to keep, nil
-// where it does: a database it could not keep, whose files would name threads
-// the next launch hands nobody, or one that shows them dropped ([memoryThreads.Chosen]).
-func (m *memoryThreads) whole(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
-	take sandbox.MemoryTake, room sandbox.MemoryRoom) error {
-	if room == nil {
-		return nil // of a job that still runs, of which nothing is kept
+// check is [sandbox.MemoryTake]'s Check for take, of the job rec launched:
+// what the harness said it read, then what the run left. A database the take did
+// not keep, for why in came, would leave files naming threads the next launch
+// hands nobody.
+func (m *memoryThreads) check(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
+	take sandbox.MemoryTake, came map[string]executorkeep.LeftOutReason, room sandbox.MemoryRoom) (string, error) {
+	unread, err := m.Kept(ctx, box, paths, rec.Handed)
+	if err != nil {
+		return "", fmt.Errorf("executor: %w", err)
 	}
-	for _, f := range take.LeftOut.Files {
-		if f.Path == m.Store {
-			return fmt.Errorf("executor: the database of the threads the memory is of was not kept (%s), so none "+
-				"of the memory is", f.Why)
+	left := memoryLeft{database: sandbox.HarnessMemoryFile{Path: m.Store, Store: take.Stores[m.Store]},
+		texts: map[string]*string{}}
+	for p := range rec.Base {
+		if path.Dir(p) == m.Texts {
+			left.texts[p] = nil
 		}
 	}
 	_, had := rec.Base[m.Store]
-	had = had && take.LeftOut.More == 0 // the database may be among those only counted
-	texts, database := false, false
 	for _, c := range take.Changes {
 		switch {
-		case c.Path == m.Store && c.Digest == "":
-			had = false
 		case c.Path == m.Store:
-			database = true
-		case path.Dir(c.Path) == m.Texts && c.Digest != "":
-			texts = true
+			had = c.Digest != ""
+		case path.Dir(c.Path) != m.Texts:
+		case c.Digest == "":
+			delete(left.texts, c.Path)
+		default:
+			left.texts[c.Path] = c.Captured
 		}
 	}
-	for p := range rec.Base {
-		texts = texts || path.Dir(p) == m.Texts
+	why, lost := came[m.Store]
+	for _, f := range take.LeftOut.Files {
+		if f.Path == m.Store {
+			why, lost = f.Why, true
+		}
 	}
-	switch store := take.Stores[m.Store]; {
-	case !had && !database && texts:
-		return errors.New("executor: the run left files of the threads its memory is of and no database that " +
+	switch {
+	case left.database.Store != nil:
+	case lost && why != "" || !lost && had:
+		return "", fmt.Errorf("executor: the database of the threads the memory is of was not kept (%s), so none "+
+			"of the memory is", cmp.Or(why, executorkeep.LeftUntaken))
+	case lost:
+		return unread, nil // it stands as the launch restored it, so the harness consolidated nothing
+	case len(left.texts) > 0:
+		return "", errors.New("executor: the run left files of the threads its memory is of and no database that " +
 			"names them, so none of the memory is kept")
-	case database && len(rec.Handed.Threads) > 0:
-		if err := m.Chosen(ctx, box, paths, rec.Handed, sandbox.HarnessMemoryFile{Path: m.Store, Store: store},
-			room); err != nil {
-			return fmt.Errorf("executor: %w", err)
-		}
 	}
-	return nil
+	if left.database.Store == nil || len(rec.Handed.Threads) == 0 {
+		return unread, nil
+	}
+	dropped, err := m.Chosen(ctx, box, paths, rec.Handed, left, room)
+	if err != nil {
+		return "", fmt.Errorf("executor: %w", err)
+	}
+	return strings.Join(slices.DeleteFunc([]string{unread, dropped}, func(s string) bool { return s == "" }), "; "), nil
 }
 
 // memoryThreadsWait bounds a launch's reading of those threads, its wait for
@@ -148,6 +184,7 @@ const codexSummariesDir = "memories_v2/rollout_summaries"
 func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMemory, room sandbox.MemoryRoom) (string,
 	memoryHanded, error) {
 	var summaries []string
+	texts := map[string]string{} // each thread's summary, by its stored path
 	var database sandbox.HarnessMemoryFile
 	for _, f := range mem.Files {
 		switch {
@@ -155,6 +192,7 @@ func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMem
 			database = f
 		case path.Dir(f.Path) == codexSummariesDir:
 			summaries = append(summaries, f.Content)
+			texts[readCodexSummaryHead(f.Content).thread] = f.Path
 		}
 	}
 	if database.Store == nil {
@@ -169,7 +207,7 @@ func codexThreadsReady(ctx context.Context, paths Paths, mem *sandbox.HarnessMem
 		return "", memoryHanded{}, fmt.Errorf("the database names %d in a form this build does not read", len(rows))
 	}
 	for i, t := range threads {
-		handed.Threads = append(handed.Threads, t.id)
+		handed.Threads = append(handed.Threads, handedThread{ID: t.id, Used: t.used, Text: texts[t.id]})
 		if i == 0 {
 			handed.Consolidated = t.consolidated
 		}
@@ -196,6 +234,7 @@ type codexAnswered struct {
 	Refusal       string   `json:"refusal"`
 	RefusedIDs    []string `json:"refused_ids"`
 	UnusedDays    *int64   `json:"unused_days"`
+	Most          *int64   `json:"most"`
 	Stopped       string   `json:"stopped"`
 	Whole         bool     `json:"whole"`
 }
@@ -231,12 +270,8 @@ func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, han
 	}
 	var lost []string
 	if said.Refused > 0 {
-		named := strings.Join(said.RefusedIDs, ", ")
-		if more := said.Refused - len(said.RefusedIDs); more > 0 {
-			named += fmt.Sprintf(" and %d more", more)
-		}
 		lost = append(lost, fmt.Sprintf("codex refused %d of the %d threads the memory is of, and may drop what it "+
-			"learned there: %s (the first: %s)", said.Refused, said.Threads, named,
+			"learned there: %s (the first: %s)", said.Refused, said.Threads, namedThreads(said.RefusedIDs, said.Refused),
 			firstLine(said.Refusal, transcriptDetailLimit)))
 	}
 	if handed.Unread > 0 {
@@ -246,44 +281,138 @@ func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, han
 	return strings.Join(lost, "; "), nil
 }
 
-// codexUnusedDays is Codex 0.171.0's default of memories.max_unused_days: how
-// long since a thread was last used, or last went on, its consolidation still
-// chooses it. codex-remember says what is in force where a person set another.
-const codexUnusedDays = 30
+// namedThreads is the first of ids, of many in all, as words.
+func namedThreads(ids []string, many int) string {
+	const most = 64
+	named := ids[:min(len(ids), most)]
+	words := strings.Join(named, ", ")
+	if more := many - len(named); more > 0 {
+		words += fmt.Sprintf(" and %d more", more)
+	}
+	return words
+}
 
-// codexThreadsChosen is [memoryThreads.Chosen] for Codex: a consolidation that
-// finished in this run and chose none of the threads it was handed, though one
-// is recent enough for it. JUDGED BY WHAT CAME OUT, so it holds whatever kept
-// Codex from choosing them. One whose every thread is past its age passes them
-// over by right, and is kept: held, that memory would stand still for good.
-func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded,
-	database sandbox.HarnessMemoryFile, room sandbox.MemoryRoom) error {
-	said, err := readCodexAnswered(ctx, box, paths, paths.codexRememberedAnswer())
+// Codex 0.171.0's defaults of memories.max_unused_days, how long since a thread
+// was last used, or last went on, its consolidation still chooses it, and of
+// memories.max_raw_memories_for_consolidation, how many it chooses at most; and
+// the bounds it holds each to. codex-remember says what a person set.
+const (
+	codexUnusedDays    = 30
+	codexUnusedDaysMax = 365
+	codexMost          = 256
+	codexMostMax       = 4096
+)
+
+// codexThreadIDs is the ids a launch's record names, each checked again here,
+// where it comes back out of the box and becomes part of a query.
+func codexThreadIDs(threads []handedThread) ([]string, error) {
+	ids := make([]string, len(threads))
+	for i, t := range threads {
+		id, err := uuid.Parse(t.ID)
+		if err != nil || id.String() != t.ID {
+			return nil, errors.New("the box's record names a thread the memory is of by no id")
+		}
+		ids[i] = t.ID
+	}
+	return ids, nil
+}
+
+// codexHeldThreads is what a Codex database says of the threads a launch handed
+// ([codexHeldQuery]).
+type codexHeldThreads struct {
+	chosen                    map[string]bool // each it holds, and whether it was chosen
+	total, consolidated, last int64
+}
+
+// readCodexHeld is database read for ids in room.
+func readCodexHeld(ctx context.Context, database sandbox.HarnessMemoryFile, room sandbox.MemoryRoom,
+	ids []string) (codexHeldThreads, error) {
+	rows, err := readStore(ctx, database, room, codexHeldQuery(ids))
 	if err != nil {
-		return err
+		return codexHeldThreads{}, err
 	}
-	days := int64(codexUnusedDays)
-	if said.UnusedDays != nil {
-		days = *said.UnusedDays
-	}
-	rows, err := readStore(ctx, database, room, codexChosenQuery(handed.Threads, days))
-	if err != nil {
-		return fmt.Errorf("whether codex kept the threads the memory is of could not be read: %w", err)
-	}
-	var n [3]int64 // when it last consolidated, the threads it could choose, and those it chose
-	if len(rows) != 1 || len(rows[0]) != len(n) {
-		return errors.New("whether codex kept the threads the memory is of could not be read")
-	}
-	for i, v := range rows[0] {
-		if n[i], err = strconv.ParseInt(v, 10, 64); err != nil {
-			return fmt.Errorf("whether codex kept the threads the memory is of could not be read: %w", err)
+	held := codexHeldThreads{chosen: map[string]bool{}}
+	for _, row := range rows {
+		if len(row) != 5 {
+			return codexHeldThreads{}, errors.New("its answer is of another form")
+		}
+		held.chosen[row[0]] = row[1] == "1"
+		for i, into := range []*int64{&held.total, &held.consolidated, &held.last} {
+			if *into, err = strconv.ParseInt(row[2+i], 10, 64); err != nil {
+				return codexHeldThreads{}, err
+			}
 		}
 	}
-	if n[0] == 0 || n[0] == handed.Consolidated || n[1] == 0 || n[2] > 0 {
-		return nil
+	return held, nil
+}
+
+// codexThreadsChosen is [memoryThreads.Chosen] for Codex, JUDGED BY WHAT CAME
+// OUT, so it holds whatever kept Codex from choosing a thread. One it could
+// choose, by the age it had at the launch, and did not is one it dropped: past
+// its own limit alone may it pass one over. A consolidation that ended chose
+// what the database marks; ONE THAT WAS CUT OR FAILED HAD REMOVED THE SUMMARIES
+// ALREADY, before it changed a word of the memory, and is told by those. Where
+// none it was handed is left, nothing is kept; where some are, the others are
+// named. A memory whose every thread is past its age is emptied by right: held,
+// it would stand still for good. So is one of threads Codex refused each.
+func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, handed memoryHanded, left memoryLeft,
+	room sandbox.MemoryRoom) (string, error) {
+	ids, err := codexThreadIDs(handed.Threads)
+	if err != nil {
+		return "", err
 	}
-	return fmt.Errorf("codex consolidated the memory and chose none of the %d threads it is of, so it dropped what "+
-		"nobody removed", n[1])
+	said, err := readCodexAnswered(ctx, box, paths, paths.codexRememberedAnswer())
+	if err != nil {
+		return "", err
+	}
+	held, err := readCodexHeld(ctx, left.database, room, ids)
+	if err != nil {
+		return "", fmt.Errorf("whether codex kept the threads the memory is of could not be read: %w", err)
+	}
+	days, most := int64(codexUnusedDays), int64(codexMost)
+	if said.UnusedDays != nil {
+		days = min(max(*said.UnusedDays, 0), codexUnusedDaysMax)
+	}
+	if said.Most != nil {
+		most = min(max(*said.Most, 1), codexMostMax)
+	}
+	ended := held.consolidated != 0 && held.consolidated != handed.Consolidated
+	total, summarised := held.total, map[string]bool{}
+	if !ended {
+		total = int64(len(left.texts))
+		for _, content := range left.texts {
+			if content != nil {
+				summarised[readCodexSummaryHead(*content).thread] = true
+			}
+		}
+	}
+	oldest := max(held.consolidated, held.last) - days*24*60*60
+	kept, dropped := 0, []string(nil)
+	for _, t := range handed.Threads {
+		chosen, holds := held.chosen[t.ID]
+		if !ended {
+			_, stands := left.texts[t.Text]
+			chosen, holds = stands || summarised[t.ID], holds && t.Text != ""
+		}
+		switch {
+		case chosen:
+			kept++
+		case holds && t.Used >= oldest && !slices.Contains(said.RefusedIDs, t.ID):
+			dropped = append(dropped, t.ID)
+		}
+	}
+	switch {
+	case len(dropped) == 0 || total >= most:
+		return "", nil
+	case kept > 0:
+		return fmt.Sprintf("codex kept %d of the %d threads the memory is of and dropped what it learned in %d it "+
+			"could have kept: %s", kept, len(handed.Threads), len(dropped), namedThreads(dropped, len(dropped))), nil
+	case ended:
+		return "", fmt.Errorf("codex consolidated the memory and chose none of the %d threads it is of, so it dropped "+
+			"what nobody removed", len(dropped))
+	}
+	return "", fmt.Errorf("the run left no summary of the %d threads the memory is of, which codex's database still "+
+		"holds, so codex dropped what nobody removed", len(dropped))
 }
 
 // readCodexAnswered reads a report the run's script left at p, an empty one

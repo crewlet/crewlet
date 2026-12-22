@@ -156,6 +156,52 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 	}
 }
 
+// A TAKE'S HARNESS IS ASKED ONLY WHERE THE BOX'S RECORD IS THE LAUNCH'S OWN and
+// the job is over, since the asking goes by that record. What it refuses is not
+// kept, and what it says of the rest is logged.
+//
+// Mutations, each red: ask of another launch's record, or of a job that runs;
+// apply a take it refused; or drop its words.
+func TestATakesHarnessIsAskedOnlyByItsOwnLaunchsRecord(t *testing.T) {
+	for name, c := range map[string]struct {
+		launch  string
+		over    bool
+		refuses error
+		asked   int
+		state   executorkeep.TakeState
+		says    string
+	}{
+		"kept":             {launch: "launch-digest", over: true, asked: 1, state: executorkeep.TakeFinal, says: "one thread went"},
+		"refused":          {launch: "launch-digest", over: true, refuses: errors.New("it dropped them"), asked: 1, state: executorkeep.TakeUntaken, says: "it dropped them"},
+		"another's record": {launch: "rewritten", over: true, state: executorkeep.TakeUnbased},
+		"a running job":    {launch: "launch-digest", state: executorkeep.TakeStillRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			store, writes, asked := NewCoordStore(memory.NewFleet(), fleetOf(time.Now)), &memoryApplies{}, 0
+			run := memoryRun(t, store, "launch-digest", nil)
+			c2 := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second}
+			due, err := c2.dueMemory(t.Context(), run, nil, &FakeRunner{Memory: func(context.Context, Sandbox, MemoryRoom) MemoryTake {
+				return MemoryTake{Harness: "claude-code", Launch: c.launch, Changes: []executorkeep.FileChange{memoryChange("a.md", "a")},
+					Check: func(context.Context) (string, error) { asked++; return "one thread went", c.refuses }}
+			}}, errors.New("no box here"))
+			if err != nil || due == nil {
+				t.Fatalf("a take of the run's memory is due as %+v, %v, want one", due, err)
+			}
+			due.untaken = nil // the box answers the take
+			c2.takeMemory(t.Context(), due, nil, c.over)
+			got := writes.applied()
+			if asked != c.asked || len(got) != 1 || got[0].State != c.state ||
+				(len(got[0].Changes) == 1) != (c.state == executorkeep.TakeFinal) {
+				t.Errorf("the harness was asked %d times and the take handed on as %+v; want %d and %s", asked, got, c.asked, c.state)
+			}
+			if said := logs.String(); c.says != "" && !strings.Contains(said, c.says) || c.asked == 0 && strings.Contains(said, "one thread went") {
+				t.Errorf("the take's log says %q, want %q", said, c.says)
+			}
+		})
+	}
+}
+
 // AN APPLY NO DATA NODE TOOK IS NAMED ON THE RUN, NEVER DROPPED SILENTLY:
 // what the engine answers left out (each file an older node refused,
 // LeftUnapplied) is what the run's record says, and a later take of the same

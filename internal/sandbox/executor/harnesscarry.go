@@ -2110,11 +2110,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		return sandbox.MemoryTake{}, fmt.Errorf("executor: the launch could not hand %s the threads its memory is "+
 			"of: %s", r.harness.Name(), rec.Unready)
 	}
-	if row.Threads != nil {
-		if take.Unheard, err = row.Threads.Kept(ctx, box, paths, rec.Handed); err != nil {
-			return sandbox.MemoryTake{}, fmt.Errorf("executor: %w", err)
-		}
-	}
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
@@ -2402,10 +2397,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	take = boundTake(take, given)
 	if row.Threads != nil {
-		if err = row.Threads.whole(ctx, box, paths, rec, take, room); err != nil {
-			return sandbox.MemoryTake{}, err
-		}
 		take.Together = row.Threads.Store
+		asked := take
+		take.Check = func(ctx context.Context) (string, error) {
+			return row.Threads.check(ctx, box, paths, rec, asked, stores.came, room)
+		}
 	}
 	return take, nil
 }

@@ -39,6 +39,12 @@ func codexConsolidated(at int, failed string) string {
 		('memory_consolidate_global', 'global', 'done', %d, %s)`, at, failed)
 }
 
+// codexClaimed is the row of a consolidation begun at at that never ended.
+func codexClaimed(at int) string {
+	return fmt.Sprintf(`INSERT INTO jobs (kind, job_key, status, started_at) VALUES
+		('memory_consolidate_global', 'global', 'running', %d)`, at)
+}
+
 // storedStore is body as a launch is handed a stored store.
 func storedStore(body string) sandbox.HarnessMemoryFile {
 	return sandbox.HarnessMemoryFile{Path: codexMemoryDatabase, Store: &sandbox.HarnessStore{Size: int64(len(body)),
@@ -65,8 +71,8 @@ func TestTheThreadsOfCodexsMemoryAreReadInItsOwnOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"used-often", "50", "700"}, {"used-late", "100", "700"}, {"newest", "900", "700"},
-		{"older", "300", "700"}}
+	want := [][]string{{"used-often", "50", "700", "60"}, {"used-late", "100", "700", "950"},
+		{"newest", "900", "700", "900"}, {"older", "300", "700", "300"}}
 	if !slices.EqualFunc(rows, want, slices.Equal[[]string]) {
 		t.Errorf("the memory is of %v, want %v", rows, want)
 	}
