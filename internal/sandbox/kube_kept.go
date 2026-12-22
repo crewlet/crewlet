@@ -1079,9 +1079,10 @@ func kubeKeepScan(secrets []string) (script, values string) {
 		n := strconv.Itoa(len(patterns))
 		b.WriteString("C=\"$P-cores\"\ntrap 'rm -f \"$P\" \"$C\"' EXIT\nLC_ALL=C; export LC_ALL\n" +
 			// The patterns, then as many cores, counted as they were written: a list
-			// cut short fails it.
+			// cut short fails it. The counts are compared as text, which no shell's
+			// integers can wrap.
 			`awk -v n=` + n + ` -v p="$P" 'NR <= n { print > p; next } { print }' > "$C" || exit 1
-[ "$(wc -l < "$P")" -eq ` + n + ` ] && [ "$(wc -l < "$C")" -eq ` + n + ` ] || exit 1` + "\n" +
+[ "$(wc -l < "$P" | tr -d ' ')" = ` + n + ` ] && [ "$(wc -l < "$C" | tr -d ' ')" = ` + n + ` ] || exit 1` + "\n" +
 			// A pattern grep refuses would read as every file holding it; busybox's
 			// reads its patterns only once it has a line.
 			`echo | grep -qE -f "$P"; [ $? -le 1 ] || exit 1` + "\n")
