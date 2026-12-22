@@ -2086,7 +2086,7 @@ same words; `reading` says which was asked.
   "reading": "admin",
   "fleets": [{
     "key": "claude-opus", "name": "Claude Opus", "is_default": false,
-    "class": "Claude Opus", "harness": "claude-code", "strategy": "balanced",
+    "harness": "claude-code", "strategy": "balanced",
     "threshold_points": 5, "spread": 8,
     "members": [
       {"entry": "claude-max", "kind": "plan", "state": "available", "until": null, "why": "",
