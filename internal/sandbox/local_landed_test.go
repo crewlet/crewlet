@@ -119,7 +119,7 @@ func TestAKeptContainerHoldsNoCredentialBeyondItsHome(t *testing.T) {
 	h := newLandedHost(t)
 	local, box, _ := h.box(t, "box1")
 	step, polled, closed, sealed, plain := filepath.Join(h.layer, "netrc"), filepath.Join(h.layer, "token"),
-		filepath.Join(h.layer, "closed"), filepath.Join(h.layer, "sealed"), filepath.Join(h.layer, "settings")
+		filepath.Join(h.layer, "closed"), filepath.Join(h.volume, "sealed"), filepath.Join(h.layer, "settings")
 	files := map[string]string{linked(t, box, ".netrc", step): "password " + landedToken,
 		linked(t, box, ".closed", closed): landedToken, linked(t, box, ".sealed", sealed): landedToken, linked(t, box, ".settings", plain): "color = blue"}
 	if err := setsUp(t, box, files); err != nil {
@@ -373,14 +373,21 @@ func TestAFileThatCannotBeEmptiedStopsNoOther(t *testing.T) {
 }
 
 // ONLY WHAT THE ENGINE WROTE IS EMPTIED, at the keep and at the end: a write
-// that failed once its landing was recorded leaves the person's file, one its
-// person wrote again since is left and said with its path, and a token written
-// again is emptied, whichever writing the file holds.
+// that failed once its landing was recorded leaves the file there, one changed
+// since in a volume is left and said with its path, and a token written again is
+// emptied, whichever writing the file holds. IN THE CONTAINER'S OWN LAYER, which
+// is nobody's but the box's, one written goes whatever the run made of it.
 //
 // Mutation: empty a file whatever it holds, keep the first or the last digest
-// alone, or say a file no write landed in, and a row goes red.
+// alone, say a file no write landed in, or judge the box's own layer as a
+// volume, and a row goes red.
 func TestOnlyWhatTheEngineWroteIsEmptied(t *testing.T) {
 	const theirs = "written by its person since"
+	adds := func(t *testing.T, _ landedHost, _ *containerBox, _, target string) {
+		if err := os.WriteFile(target, []byte(landedToken+"\n"+theirs), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
 	renews := func(t *testing.T, _ landedHost, box *containerBox, asked, _ string) {
 		if err := ReplaceCredentialFile(t.Context(), box, asked, []byte("renewed-since")); err != nil {
 			t.Fatalf("the poll's write: %v", err)
@@ -388,11 +395,15 @@ func TestOnlyWhatTheEngineWroteIsEmptied(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		failed bool
+		own    bool // in the container's own layer, which goes with a box that ends
 		since  func(t *testing.T, h landedHost, box *containerBox, asked, target string)
 		want   string
 		said   bool
 	}{
-		"a write that failed": {failed: true, want: "the person's"},
+		"a write that failed":                                {failed: true, want: "the person's"},
+		"a write that failed in the box's own layer":         {failed: true, own: true, want: "the person's"},
+		"one the run added a line to":                        {since: adds, want: landedToken + "\n" + theirs, said: true},
+		"one the run added a line to in the box's own layer": {own: true, since: adds},
 		"one its person wrote again": {since: func(t *testing.T, _ landedHost, _ *containerBox, _, target string) {
 			if err := os.WriteFile(target, []byte(theirs), 0o640); err != nil {
 				t.Fatal(err)
@@ -407,10 +418,16 @@ func TestOnlyWhatTheEngineWroteIsEmptied(t *testing.T) {
 		}},
 	} {
 		for _, kept := range []bool{true, false} {
+			if c.own && !kept {
+				continue
+			}
 			logs := captureLogs(t)
 			h := newLandedHost(t)
 			local, box, _ := h.box(t, "box1")
 			target := filepath.Join(h.volume, "netrc")
+			if c.own {
+				target = filepath.Join(h.layer, "netrc")
+			}
 			asked, mv := linked(t, box, ".netrc", target), filepath.Join(h.bin, "mv")
 			if c.failed {
 				writeExecutable(t, mv, "#!/bin/sh\necho 'mv: No space left on device' >&2\nexit 1\n")
@@ -482,15 +499,59 @@ func TestTheLastBoxOverASharedFileEmptiesWhatAnotherWrote(t *testing.T) {
 	}
 }
 
-// A BOX THAT CANNOT TELL WHAT A FILE HOLDS SAYS SO, never passing it for
-// another's: with no program that digests, or one that fails, its keep is
-// refused and its end logged, each naming the file.
+// WHAT ANOTHER BOX WROTE IS SAID, NEVER TAKEN FOR THIS ONE'S: a changed file in a
+// volume is logged by the last box that records it, though its own write failed;
+// one at the same path in this box's own layer, which the other never wrote, is
+// left.
 //
-// Mutation: read no digest as another's content, and both rows go red.
-func TestAFileNoProgramCanDigestIsSaid(t *testing.T) {
+// Mutation: drop the other's writing, and nothing is logged; take it for this
+// box's, and its own layer's file is emptied.
+func TestAFileAnotherBoxWroteIsSaidByTheLast(t *testing.T) {
+	logs := captureLogs(t)
+	h := newLandedHost(t)
+	mounted, own := filepath.Join(h.volume, "netrc"), filepath.Join(h.layer, "own")
+	first, one, _ := h.box(t, "box1")
+	last, two, _ := h.box(t, "box2")
+	if err := setsUp(t, one, map[string]string{linked(t, one, ".netrc", mounted): landedToken,
+		linked(t, one, ".own", own): landedToken}); err != nil {
+		t.Fatalf("ApplySetup: %v", err)
+	}
+	links := []string{linked(t, two, ".netrc", mounted), linked(t, two, ".own", own)}
+	writeExecutable(t, filepath.Join(h.bin, "mv"), "#!/bin/sh\nexit 1\n")
+	for _, asked := range links {
+		if err := ReplaceCredentialFile(t.Context(), two, asked, []byte("the-last-ones")); err == nil {
+			t.Fatal("a write whose rename fails was taken for one that landed")
+		}
+	}
+	if err := first.Kill(t.Context(), "box1"); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if strings.Contains(logs.String(), "local_sandbox_landing_left") {
+		t.Errorf("the first box logged a file the last one still reads: %q", logs.String())
+	}
+	if _, err := last.KeepBox(t.Context(), "box2", nil); err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	if got := []string{holds(t, mounted), holds(t, own)}; !slices.Equal(got, []string{"the person's", "the person's"}) {
+		t.Errorf("the files hold %q, want what stands there since", got)
+	}
+	if said := logs.String(); strings.Count(said, "local_sandbox_landing_left") != 1 || !strings.Contains(said, mounted) {
+		t.Errorf("the log is %q; want the volume's file said to be left, and no other", said)
+	}
+}
+
+// A BOX THAT CANNOT TELL WHOSE A FILE IS SAYS SO, never passing it for
+// another's: with no program that digests, or one that fails, or with a changed
+// file whose filesystem it cannot tell, its keep is refused and its end logged,
+// each naming the file.
+//
+// Mutation: read no digest as another's content, or no filesystem as a volume,
+// and a row goes red.
+func TestAFileThatCannotBeToldIsSaid(t *testing.T) {
 	for name, why := range map[string]string{
 		"none":  "neither sha256sum nor shasum is here to tell what it holds",
 		"fails": "what it holds could not be told",
+		"no df": "whether a volume holds it could not be told",
 	} {
 		logs := captureLogs(t)
 		h := newLandedHost(t)
@@ -499,10 +560,16 @@ func TestAFileNoProgramCanDigestIsSaid(t *testing.T) {
 		if err := setsUp(t, box, map[string]string{linked(t, box, ".netrc", target): landedToken}); err != nil {
 			t.Fatalf("ApplySetup: %v", err)
 		}
-		if name == "fails" {
+		switch name {
+		case "fails":
 			writeExecutable(t, filepath.Join(h.bin, "sha256sum"), "#!/bin/sh\nexit 1\n")
-		} else {
-			for _, tool := range []string{"cat", "chmod", "mkdir", "rm", "rmdir", "sed", "tail"} {
+		case "no df":
+			writeExecutable(t, filepath.Join(h.bin, "df"), "#!/bin/sh\nexit 1\n")
+			if err := os.WriteFile(target, []byte(landedToken+"\nmore"), 0o640); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			for _, tool := range []string{"cat", "chmod", "mkdir", "rm", "rmdir", "sed"} {
 				at, err := exec.LookPath(tool)
 				if err != nil {
 					t.Fatal(err)

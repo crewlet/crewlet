@@ -24,9 +24,10 @@ import (
 // operator's (run_args), which outlasts the box. Its path and the digest of
 // what is written, never its value, are recorded in the box's records on the
 // engine host, out of the run's reach, before the write. The keep and the box's
-// end empty what the record names where it still is what the engine wrote, and
-// clear the stage a write cut short left beside it. A kubernetes box's go with
-// its pod, and a direct box's are the person's own files, left as written.
+// end empty what the record names, in a volume only where it still is what the
+// engine wrote, and clear the stage a write cut short left beside it. A
+// kubernetes box's go with its pod, and a direct box's are the person's own
+// files, left as written.
 
 // landedRecord is that record, a JSON list of [landing] values.
 const landedRecord = "landed.json"
@@ -34,11 +35,13 @@ const landedRecord = "landed.json"
 // landing is one file beyond a container's home the engine writes a credential
 // to: Path in the container, and in Sums the SHA-256 of each content it was
 // about to be given, in hex. Written is set once such a write returned: until
-// then the file there may be the person's own.
+// then the file there may be the person's own. Beside is set where another box
+// that recorded Path, and is done with it, had written it.
 type landing struct {
 	Path    string   `json:"path"`
 	Sums    []string `json:"sums"`
 	Written bool     `json:"written,omitempty"`
+	Beside  bool     `json:"beside,omitempty"`
 }
 
 // landedMinValue is the shortest value a file is known for a credential by, the
@@ -170,7 +173,7 @@ func (b *containerBox) leaveLanded(landed []landing) ([]string, error) {
 				continue
 			}
 			handed, shared = true, append(shared, l.Path)
-			theirs[i].Written = theirs[i].Written || l.Written
+			theirs[i].Beside = theirs[i].Beside || l.Written || l.Beside
 			for _, sum := range l.Sums {
 				if !slices.Contains(theirs[i].Sums, sum) {
 					theirs[i].Sums = append(theirs[i].Sums, sum)
@@ -187,44 +190,64 @@ func (b *containerBox) leaveLanded(landed []landing) ([]string, error) {
 	return shared, nil
 }
 
-// landedShared marks a path another box records too for [landedEmptyScript].
-const landedShared = "+"
+// The marks of a path for [landedEmptyScript]: one another box records too, and
+// one a write of the engine's landed in ([landing.Written]).
+const (
+	landedShared  = "s"
+	landedWritten = "w"
+)
 
 // landedLeft begins the line on which [landedEmptyScript] names a file it left
 // for holding something else.
 const landedLeft = "crewlet-landed-left:"
 
-// landedEmptyScript empties each file its arguments name after a mark, the
-// digests it is known by and a colon, in place, so its owner and mode stay, one
-// the run closed being opened for it. A file holding something else is left and
-// answered ([landedLeft]). One gone, or no regular file by now, holds nothing
-// the engine wrote, and is gone only where the nearest directory left on its
-// way can be searched. One marked [landedShared] is emptied only on the
-// container's own layer (its filesystem is the root's). A file nobody could look
-// for, or read, or tell for want of a program that digests, fails: it is named,
-// and the script fails once the rest were tried.
+// landedEmptyScript empties each file its arguments name as MARKS:DIGESTS:PATH,
+// in place, so its owner and mode stay, one the run closed being opened for it.
+// IN THE CONTAINER'S OWN LAYER (its filesystem is the root's) one the engine
+// wrote goes whatever it holds by now: nobody outside the box has a file there.
+// Any other goes where it holds one of the digests and is else left, answered
+// ([landedLeft]) but in that layer; in a volume, one another box records is that
+// box's. One gone, or no regular file by now, holds nothing the engine wrote,
+// and is gone only where the nearest directory left can be searched. WHAT CANNOT
+// BE TOLD FAILS (its directory, digest or filesystem), or a credential would
+// stay unsaid: it is named, and the script fails once the rest were tried.
 const landedEmptyScript = `no() { printf '%s: %s\n' "$f" "$1" >&2; bad=1; }
 crs=
 if command -v sha256sum > /dev/null 2>&1; then crs=sha256sum
 elif command -v shasum > /dev/null 2>&1; then crs='shasum -a 256'; fi
 for a; do
-	f=${a#*:} k=${a%%:*}
+	f=${a#*:*:} k=${a#*:}
+	k=${k%%:*}
 	d=${f%/*}
 	while [ -n "$d" ] && [ ! -d "$d" ]; do d=${d%/*}; done
 	( cd -- "${d:-/}" ) 2> /dev/null || { no 'its directory cannot be searched'; continue; }
-	if [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
-	case $a in
-	` + landedShared + `*) case $(df -P -- "$f" | tail -n 1) in *' /') ;; *) continue ;; esac ;;
+	if [ ! -f "$f" ] || [ -L "$f" ] || [ ! -s "$f" ]; then continue; fi
+	at=$(df -P -- "$f" 2> /dev/null) || at=
+	case $at in *' /') at=:own ;; *' /'*) at=:volume ;; *) at=:unknown ;; esac
+	at=${a%%:*}$at
+	case $at in
+	` + landedShared + `*:volume) continue ;;
+	` + landedShared + `*:unknown) no 'whether a volume holds it could not be told'; continue ;;
+	*` + landedWritten + `:own) ;;
+	*)
+		[ -n "$crs" ] || { no 'neither sha256sum nor shasum is here to tell what it holds'; continue; }
+		o=
+		[ -r "$f" ] || { chmod u+r -- "$f" && o=u-r; }
+		s=$($crs < "$f") || s=
+		[ -z "$o" ] || chmod "$o" -- "$f"
+		s=${s%% *}
+		case $s in '' | *[!0-9a-f]*) no 'what it holds could not be told'; continue ;; esac
+		case ,$k, in
+		*",$s,"*) ;;
+		*)
+			case $at in
+			*` + landedWritten + `:unknown) no 'whether a volume holds it could not be told' ;;
+			*:own) ;;
+			*) printf '%s\n' "` + landedLeft + `$f" ;;
+			esac
+			continue ;;
+		esac ;;
 	esac
-	[ -s "$f" ] || continue
-	[ -n "$crs" ] || { no 'neither sha256sum nor shasum is here to tell what it holds'; continue; }
-	o=
-	[ -r "$f" ] || { chmod u+r -- "$f" && o=u-r; }
-	s=$($crs < "$f") || s=
-	[ -z "$o" ] || chmod "$o" -- "$f"
-	s=${s%% *}
-	case $s in '' | *[!0-9a-f]*) no 'what it holds could not be told'; continue ;; esac
-	case ,${k#?}, in *",$s,"*) ;; *) printf '%s\n' "` + landedLeft + `$f"; continue ;; esac
 	( : > "$f" ) 2> /dev/null && continue
 	chmod u+w -- "$f" && ( : > "$f" ) && chmod u-w -- "$f" || no 'it could not be emptied'
 done
@@ -239,11 +262,14 @@ done
 func landedScript(home string, landed []landing, shared []string) string {
 	args := make([]string, 0, len(landed))
 	for _, l := range landed {
-		mark := "="
+		marks := ""
 		if slices.Contains(shared, l.Path) {
-			mark = landedShared
+			marks = landedShared
 		}
-		args = append(args, shellword.Quote(mark+strings.Join(l.Sums, ",")+":"+l.Path))
+		if l.Written {
+			marks += landedWritten
+		}
+		args = append(args, shellword.Quote(marks+":"+strings.Join(l.Sums, ",")+":"+l.Path))
 	}
 	at := path.Join(WorkDirName, homeRecordsDir)
 	return "bad=\n(\n" + homeDirVar + "=" + shellword.Quote(home) + "\n" +
@@ -254,19 +280,21 @@ func landedScript(home string, landed []landing, shared []string) string {
 }
 
 // landedAnswer is why a [landedScript] over landed left a credential, nil where
-// it left none it knows of. A file it left for holding something else is logged
-// where the engine's own write had landed: what is there now is another's, and
-// may hold the credential still.
+// it left none it knows of. A file it left in a volume for holding something
+// else is logged where a write of the engine's had landed, this box's or
+// another's: what is there now is somebody else's, and may hold the credential
+// still.
 func (b *containerBox) landedAnswer(landed []landing, res ExecResult, err error) error {
 	if err != nil {
 		return err
 	}
 	said := strings.Split(res.Stdout, "\n")
 	for _, l := range landed {
-		if l.Written && slices.Contains(said, landedLeft+l.Path) {
+		if (l.Written || l.Beside) && slices.Contains(said, landedLeft+l.Path) {
 			localLog.Warn("local_sandbox_landing_left", "sandbox_id", b.layout.id, "path", l.Path, "detail",
 				"the credential file the box's setup or token refresh wrote there through a link was changed "+
-					"since, so it was left as it is: if it still holds the credential, remove that by hand")
+					"since, in a volume run_args mounts, so it was left as it is: if it still holds the credential, "+
+					"remove that by hand")
 		}
 	}
 	switch {
