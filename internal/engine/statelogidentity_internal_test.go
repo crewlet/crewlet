@@ -471,8 +471,12 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 func requireLogTruncatedAlone(t *testing.T, e *Engine, end, checkpoint uint64) {
 	t.Helper()
 	r := quietRetention(t, e)
-	e.metrics.Add(metrics.StatelogReadRefusals, 1, metrics.Attrs{"domain": worklet.Domain{}.Name(),
-		"level": string(statelog.ReadLinearizable), "code": string(statelog.RefuseWrongStream)})
+	var refusal *statelog.Refused
+	if _, err := r.state.Domain(worklet.Domain{}.Name()).reader.Read(t.Context(),
+		statelog.Query{Level: statelog.ReadLinearizable},
+		func(*sql.Tx) error { return nil }); !errors.As(err, &refusal) || refusal.Code != statelog.RefuseWrongStream {
+		t.Fatalf("a read past the log's end = %v, want it refused %s", err, statelog.RefuseWrongStream)
+	}
 	if rep := r.Report(t.Context()); alarmed(rep, statelog.KindLogTruncated) ||
 		alarmed(rep, statelog.KindReadRefusals) {
 		t.Errorf("inside the grace, where a member may only be catching up, it raised %+v", rep.Alarms)

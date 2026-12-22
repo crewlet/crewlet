@@ -333,6 +333,10 @@ type passedGeneration struct {
 	fleet  uint32
 	writer string
 	holder passedHolder
+
+	// waits is why this node's last ask for a snapshot brings none until somebody
+	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
+	waits StopCause
 }
 
 // passedHolder is who holds the generation a log moved to past this node's

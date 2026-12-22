@@ -63,10 +63,12 @@ var alarmMeaning = map[Kind]string{
 		"moving does. A log `log_stopped` names is left out.",
 	KindLogStopped: "This node stopped applying a log at a record or a stream it " +
 		"cannot go past, and only somebody can end that. It is raised within a " +
-		"heartbeat of the stop, one alarm naming every such log with why. A shutdown, " +
-		"a snapshot install and a log a peer re-anchored, whose snapshot this node " +
-		"adopts by itself, do not raise it; one of those that does not finish shows " +
-		"as `apply_lag`.",
+		"heartbeat of the stop, one alarm naming every such log with why. A shutdown " +
+		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
+		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
+		"where that needs somebody: this node has asked the fleet, and the peer did " +
+		"not answer or its own snapshots are held up, or this node could not " +
+		"install what it was offered.",
 	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
 		"a minute, as after a broker restored from an older copy. No rows were " +
 		"deleted. The node with those rows refuses the log's reads and writes, every " +
@@ -74,9 +76,8 @@ var alarmMeaning = map[Kind]string{
 		"until somebody chooses which history to keep. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
-		"ordinary lag, and have been for longer than a heartbeat. The refusals of " +
-		"a log `log_stopped` names, or of one that ends below this node's rows " +
-		"(`log_truncated`), are that alarm's.",
+		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
+		"while `log_stopped` or `log_truncated` said why is not counted.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
 		"waits on) is spending a quarter of the whole read budget.",
 	KindLogHeadroom: "A log is within a tenth of the byte ceiling its " +

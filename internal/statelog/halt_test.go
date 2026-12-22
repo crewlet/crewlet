@@ -2,13 +2,17 @@ package statelog_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // EVERY STOP THAT WAITS FOR SOMEBODY SAYS WHY, and the alarm it raises tells an
@@ -42,7 +46,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, []byte("not a frame"))
 			return halted(t, h, statelog.ErrStopped)
-		}, "cut its access to the broker"},
+		}, "Check first that this node's `secrets.keys`"},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, probeSeal([]byte("not an envelope")))
@@ -81,7 +85,19 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return halted(t, h, statelog.ErrGenerationPassed)
-		}, reanchor},
+		}, "also finishes one that stopped part-way"},
+		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotAsked(statelog.StopNoDonor)
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "waits for that peer's snapshot"},
+		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotAsked(statelog.StopNotInstalled)
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "`statelog_join_unable`"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -101,7 +117,126 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
 					tc.cause, fired[0].Detail)
 			}
+			// NO COMMAND ENDS THREE OF THEM, and their lines say so rather than
+			// leave somebody to try one that costs the log.
+			unrepaired := tc.cause == statelog.StopForged || tc.cause == statelog.StopUnreadable
+			if said := strings.Contains(fired[0].Detail, "no crewlet command ends this stop yet"); said != unrepaired {
+				t.Errorf("the alarm over %s says %q", tc.cause, fired[0].Detail)
+			}
+			// A READ REFUSED FOR THIS STOP IS THIS ALARM'S, by the one code it
+			// refuses with: another code on the same log is another fault.
+			explained := statelog.RefuseStalled
+			switch tc.cause {
+			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
+				statelog.StopNotInstalled:
+				explained = statelog.RefuseWrongStream
+			}
+			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
+				statelog.RefuseBelowFloor} {
+				kind, named := h.runner.NamedBy(code)
+				if named != (code == explained) || (named && kind != statelog.KindLogStopped) {
+					t.Errorf("over %s a %s refusal is named by %q (%v)", tc.cause, code, kind, named)
+				}
+			}
 		})
+	}
+}
+
+// A HALT OUTLIVES THE RUN IT ENDED. A rejoin that found no donor starts every
+// loop again over the same rows, and the broker redelivers the record that
+// stopped one only after its acknowledgement window: until then nothing has been
+// repaired, so the alarm may not clear. The record that moves the checkpoint does.
+//
+// Mutation: clear the stop as a run starts, and the halt is gone while the rows
+// stand still.
+func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 1)
+	h.fetch.offerFramed(2, []byte("not a frame"))
+	halted(t, h, statelog.ErrStopped)
+
+	fetched := h.fetch.fetchCount()
+	loop := h.looping(t)
+	// PAST ITS START, reading the log, with the record not delivered again.
+	until(t, "the second run fetching", func() bool { return h.fetch.fetchCount() > fetched+1 })
+	if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopForged {
+		t.Fatalf("Halted = %+v (%v) in a second run that applied nothing, want the first one's", halt, stands)
+	}
+	if kind, named := h.runner.NamedBy(statelog.RefuseStalled); !named {
+		t.Errorf("a read refused meanwhile is named by %q (%v)", kind, named)
+	}
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	until(t, "the record past the stop", func() bool { return h.runner.Committed().Seq == 2 })
+	if halt, stands := h.runner.Halted(); stands {
+		t.Errorf("Halted = %+v once the checkpoint moved past the stop, want none", halt)
+	}
+	if err := loop.stop(); err != nil {
+		t.Fatalf("the second run stopped: %v", err)
+	}
+}
+
+// NOR DOES THE STOPPED RUN'S OWN LAST COMMIT ANSWER IT: the transaction beside
+// the loop still commits the barriers it was handed, which are below the record
+// the loop stopped at.
+//
+// Mutation: let any commit answer a stop, and a stop behind a slow fsync is said
+// by nobody.
+func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
+	t.Parallel()
+	hold := storetest.HoldCommits(t)
+	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	ended := h.stopping(t)
+	until(t, "the write before the hold", func() bool { return h.fetch.ackCount(1) >= 1 })
+	hold.Arm()
+	defer hold.Release()
+	h.fetch.offer(2, barrierEnv())
+	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+		t.Fatalf("the barrier's checkpoint never reached its commit: %v", err)
+	}
+	h.fetch.offerFramed(3, []byte("not a frame"))
+	until(t, "the stop, with the commit held", func() bool { return h.runner.Stopped() != nil })
+	hold.Release()
+	if err := stoppedWith(t, ended); !errors.Is(err, statelog.ErrStopped) {
+		t.Fatalf("Run = %v, want the stop", err)
+	}
+	if got := h.runner.Committed().Seq; got != 2 {
+		t.Fatalf("the checkpoint is at %d, want the barrier's 2 committed after the stop", got)
+	}
+	if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopForged {
+		t.Errorf("Halted = %+v (%v) once the commit beside the stop landed, want the stop", halt, stands)
+	}
+}
+
+// A START THAT GETS PAST WHAT STOPPED THE LAST ONE ANSWERS IT, though the
+// checkpoint has not moved: the retained forgery is gone from the rows.
+//
+// Mutation: let only the checkpoint answer a stop, and a node whose log is quiet
+// says it is halted until somebody writes.
+func TestAStartPastItsOwnStopAnswersIt(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, probeDomain{})
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	if err := h.run(2); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	h.keyedRunner(recordseal.Keyring{ActiveID: "k1", Keys: []recordseal.Key{
+		{ID: "k1", Material: "test-material"},
+		{ID: "k9", Material: "the-fleets-real-k9"},
+	}})
+	halted(t, h, statelog.ErrStopped)
+	at := h.runner.Committed()
+	h.dropRetained()
+
+	fetched := h.fetch.fetchCount()
+	h.looping(t)
+	until(t, "the second run fetching", func() bool { return h.fetch.fetchCount() > fetched })
+	if halt, stands := h.runner.Halted(); stands {
+		t.Errorf("Halted = %+v in a run that started past the stop, want none", halt)
+	}
+	if got := h.runner.Committed(); got != at {
+		t.Fatalf("the checkpoint moved from %s to %s, so nothing here was held", at, got)
 	}
 }
 
@@ -135,6 +270,57 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		passByPeer(t, h)
 		quiet(t, h, "the register's generation")
 		quiet(t, halted(t, h, statelog.ErrGenerationPassed), "the stop over it")
+	})
+
+	// ITS SNAPSHOT IS THE ANSWER, whatever else this node found about its own rows,
+	// and a reanchor here would be refused.
+	t.Run("a recreated log a peer re-anchored", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t, probeDomain{})
+		h.rebuild(probeDomain{}, born)
+		if h.runner.ObserveStream(rebuilt) == nil {
+			t.Fatal("a stream created an hour later established no rebuild")
+		}
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopRecreated {
+			t.Fatalf("Halted = %+v (%v) before the peer re-anchored, want the recreation", halt, stands)
+		}
+		passByPeer(t, h)
+		quiet(t, h, "a recreated log whose peer re-anchored")
+	})
+
+	// WHILE SOMEBODY CAN DONATE: a node that asked the fleet and got no offer
+	// waits for somebody until one comes, and an evicted peer's generation moves
+	// what it waits for.
+	t.Run("a log a peer re-anchored, once a node offers its snapshot", func(t *testing.T) {
+		t.Parallel()
+		h := appliedThrough(t, 1)
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
+		quiet(t, h, "a node nobody re-anchored past, offered nothing")
+		passByPeer(t, h)
+		quiet(t, h, "a node that has not asked")
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+			t.Fatalf("Halted = %+v (%v) with no donor, want %s", halt, stands, statelog.StopNoDonor)
+		}
+		h.runner.SnapshotFound()
+		quiet(t, h, "a node a donor answered")
+		// ONE THIS NODE COULD NOT INSTALL is not installed by finding it again: the
+		// next ask finds it first, and the alarm would clear and fire on each.
+		h.runner.SnapshotAsked(statelog.StopNotInstalled)
+		h.runner.SnapshotFound()
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNotInstalled {
+			t.Fatalf("Halted = %+v (%v) as the snapshot is offered again, want %s", halt, stands,
+				statelog.StopNotInstalled)
+		}
+		h.runner.SnapshotAsked("")
+		quiet(t, h, "a node whose peer is taking its snapshot")
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
+		if _, err := h.runner.RecheckPassed(t.Context(), 1); err != nil {
+			t.Fatalf("RecheckPassed: %v", err)
+		}
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopPassed {
+			t.Errorf("Halted = %+v (%v) once only evicted nodes hold it, want %s", halt, stands, statelog.StopPassed)
+		}
 	})
 
 	t.Run("a recreation nobody confirmed", func(t *testing.T) {
@@ -204,5 +390,22 @@ func passByPeer(t *testing.T, h *applyHarness) {
 	t.Helper()
 	if !h.runner.ObserveFleetGeneration(2) {
 		t.Fatal("the register's generation 2 established nothing")
+	}
+}
+
+// dropRetained takes every retained record out of h's rows, as adopting a peer's
+// snapshot at the same checkpoint does.
+func (h *applyHarness) dropRetained() {
+	h.t.Helper()
+	w, err := h.estate.Writer(h.t.Context())
+	if err != nil {
+		h.t.Fatalf("writer: %v", err)
+	}
+	defer func() { _ = w.Close() }()
+	if err := w.Tx(h.t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(h.t.Context(), `DELETE FROM probe_log_deferred`)
+		return err
+	}); err != nil {
+		h.t.Fatalf("drop the retained records: %v", err)
 	}
 }

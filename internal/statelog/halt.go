@@ -36,16 +36,45 @@ const (
 	// ([ErrLogDiverged]).
 	StopDiverged StopCause = "diverged"
 
-	// StopPassed is a log re-anchored past the rows ([ErrGenerationPassed]).
+	// StopPassed is a log re-anchored past the rows into a generation no live peer
+	// holds ([ErrGenerationPassed]): an evicted node's, or this node's own
+	// unfinished reanchor's.
 	StopPassed StopCause = "passed"
+
+	// StopNoDonor is a log a live peer re-anchored past the rows, while no node
+	// has the snapshot this one would adopt or is about to
+	// ([Runner.SnapshotAsked]).
+	StopNoDonor StopCause = "no_donor"
+
+	// StopNotInstalled is a log a live peer re-anchored past the rows, whose
+	// snapshot this node was offered and could not install.
+	StopNotInstalled StopCause = "not_installed"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
-	StopHole, StopRecreated, StopDiverged, StopPassed}
+	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNotInstalled}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
+
+// anotherHistory is whether the cause is a verdict on which history the log
+// continues, so its reads refuse [RefuseWrongStream]; every other cause is a
+// record the loop cannot go past, and refuses [RefuseStalled] ([Health.Refusal]).
+func (c StopCause) anotherHistory() bool {
+	switch c {
+	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNotInstalled:
+		return true
+	}
+	return false
+}
+
+// unrepaired ends the advice of the three stops that stay after what it says to
+// check: a forged, an unreadable or a missing record is met again by every
+// restart, and by every peer, since each reads the same log. It names the one
+// thing an operator would try, for what that costs.
+const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
+	"deleting the log loses everything written after it"
 
 // stopWords is what each cause says happened, then what somebody does about it.
 // `%s` in the second is the log's stream.
@@ -54,18 +83,31 @@ var stopWords = map[StopCause][2]string{
 		"which this build cannot read", "Upgrade this node"},
 	StopUnknownKey: {"the next record decides what later records may do and is signed under a key this node " +
 		"does not hold", "Give this node every key of the fleet's `secrets.keys` and restart it"},
-	StopForged: {"a record on it is not signed by this fleet, so something else that can reach the broker " +
-		"wrote it", "Find what wrote it, and cut its access to the broker, before anything else"},
+	StopForged: {"a record on it fails its signature under the key it names, so either this node holds " +
+		"other material for that key id than its peers or something outside this fleet wrote the record",
+		"Check first that this node's `secrets.keys` holds what its peers hold for that id: if not, " +
+			"correct it and restart this node. If it does, find what wrote the record and cut its access " +
+			"to the broker" + unrepaired},
 	StopUnreadable: {"a record on it is not one any build of this engine writes",
-		"Find what wrote it: only the engine writes this stream"},
+		"Check first what else writes the broker's stream %s, since only the engine should, and cut its " +
+			"access" + unrepaired},
 	StopHole: {"a record the log should hold never arrived, while later ones did",
-		"Check the broker's stream %s for lost records"},
+		"Check first whether the broker's stream %s still holds that record: if it does, restart this " +
+			"node, which reads on" + unrepaired},
 	StopRecreated: {"the log was deleted and built again under this node's rows",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`"},
 	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",
 		"Re-anchor it with `crewlet retention reanchor -stream %s`, or replace this node's rows with a peer's"},
-	StopPassed: {"the log was re-anchored past this node's rows and no live node holds what it continues from",
-		"Re-anchor it: `crewlet retention reanchor -stream %s`"},
+	StopPassed: {"the log was re-anchored past this node's rows, by a node since evicted or by a reanchor " +
+		"of this node's own that did not finish, so there is no snapshot to adopt",
+		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
+	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
+		"continues from", "This node waits for that peer's snapshot and adopts it by itself. If the peer " +
+		"runs, `crewlet retention status` on it says why it takes none. If it is gone for good, evict it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log " +
+		"here: `crewlet retention reanchor -stream %s`"},
+	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
+		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable` or " +
+		"`statelog_adoption_refused`: it asks again and adopts the snapshot by itself"},
 }
 
 // stopError is a stop that says its cause. Its text is the error's own.
@@ -115,17 +157,16 @@ func (h Halt) said() string {
 }
 
 // Halted is the stop this applier stays at until somebody acts, and false for
-// one that is running or that needs nobody:
+// one that is running or that needs nobody: a loop its context ended stopped at
+// nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
+// that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
+// recreation no live reading has confirmed may be this runner's own stale
+// instant ([Runner.RecreationStale]).
 //
-//   - a loop its context ended (a shutdown, a snapshot install, a reanchor)
-//     stopped at nothing ([Runner.Run]);
-//   - a log a peer re-anchored is followed by the snapshot this node adopts on
-//     its own ([passedByPeer]);
-//   - a recreation no live reading has confirmed may be this runner's own stale
-//     instant, which a rejoin re-keys ([Runner.RecreationStale]).
-//
-// The verdicts first, in [Runner.StreamIdentity]'s order: each is the cause of
-// the stop it leads to, and refuses the rows before the loop meets it.
+// The verdicts first, since each refuses the rows before the loop meets it, and
+// a live peer's generation before every other: its snapshot answers them all,
+// while a reanchor here, which a recreation asks for, is refused
+// ([PermitReanchor]).
 func (r *Runner) Halted() (Halt, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -133,14 +174,38 @@ func (r *Runner) Halted() (Halt, bool) {
 	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
 	halt := func(cause StopCause) Halt { return Halt{Cause: cause, At: at} }
 	switch {
+	case r.passed != nil && r.passed.holder == passedByPeer:
+		return halt(r.passed.waits), r.passed.waits != ""
 	case r.foreign != nil:
 		return halt(StopRecreated), r.foreign.confirmed
 	case r.passed != nil:
-		return halt(StopPassed), r.passed.holder != passedByPeer
+		return halt(StopPassed), true
 	case r.diverged != nil:
 		return halt(StopDiverged), true
 	case r.stopped != nil:
 		return halt(stopCauseOf(r.stopped)), true
 	}
 	return Halt{}, false
+}
+
+// NamedBy is the alarm that already says why this log refuses a read with code,
+// and false where none does. Asked as the read is refused, since the stop
+// it names may have ended by the time anybody counts the refusal.
+//
+// BY THE CODE THE STOP REFUSES WITH, never any refusal of a stopped log: another
+// code is another fault, a stopped loop's `wrong_stream` too.
+func (r *Runner) NamedBy(code ReadRefusal) (Kind, bool) {
+	halt, stands := r.Halted()
+	refuses := RefuseStalled
+	if halt.Cause.anotherHistory() {
+		refuses = RefuseWrongStream
+	}
+	if stands {
+		return KindLogStopped, code == refuses
+	}
+	// A peer's rows alone past the end refuse this node's writes, never its reads.
+	if rewind, rewound := r.Rewound(r.now()); rewound && rewind.Ahead {
+		return KindLogTruncated, code == RefuseWrongStream
+	}
+	return "", false
 }

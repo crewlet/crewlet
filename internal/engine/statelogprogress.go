@@ -86,9 +86,9 @@ func (p *progress) stalled(now time.Time) bool {
 // the first look.
 //
 // It is the half of a stall the request path and the `apply_lag` alarm read,
-// where a health reads [progress.stalled]: both compare [runningLog.Lag]
-// against [statelog.StallGrace], and a backlog over the drain rate alone stays
-// small while a wedged applier runs no batch to re-measure the rate. How long
+// where a health reads [progress.stalled]: both compare a lag of two terms
+// ([runningLog.Lag], [applyLagOf]) against [statelog.StallGrace], and a backlog
+// over the drain rate alone stays small while a wedged applier runs no batch to re-measure the rate. How long
 // the checkpoint has been frozen is the one figure a wedge cannot hold down (nor
 // a retained record, see [progress]), so the lag is the larger of the two.
 // Gated on behind, as the stall is, so a quiet company's lag does not grow

@@ -71,6 +71,15 @@ func TestALogBelowTheFleetsRowsIsNamedByWhoeverRefusesOverIt(t *testing.T) {
 			if past.Node != tc.node || past.At.Seq != tc.seq || past.Ahead != tc.ahead {
 				t.Errorf("Rewound = %+v, want %s at %d, ahead %v", past, tc.node, tc.seq, tc.ahead)
 			}
+			// A READ REFUSED OVER THIS NODE'S OWN ROWS is this alarm's, and a peer's
+			// rows alone refuse no read, so one refused then is another fault.
+			for _, code := range []statelog.ReadRefusal{statelog.RefuseWrongStream, statelog.RefuseStalled} {
+				kind, named := h.runner.NamedBy(code)
+				if named != (tc.ahead && code == statelog.RefuseWrongStream) ||
+					(named && kind != statelog.KindLogTruncated) {
+					t.Errorf("a %s refusal is named by %q (%v)", code, kind, named)
+				}
+			}
 			fired := statelog.Evaluate(statelog.Reading{Rewound: &past})
 			if len(fired) != 1 || fired[0].Kind != statelog.KindLogTruncated {
 				t.Fatalf("past the grace it raised %+v, want log_truncated alone", fired)

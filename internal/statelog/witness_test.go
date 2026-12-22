@@ -337,6 +337,7 @@ func TestARetainedRecordAppliesOnceItsKeyArrives(t *testing.T) {
 // was written by something outside this fleet, so neither applying nor
 // retaining it for ever is right.
 //
+// Mutation: return a start's stop unrecorded and nothing says the node halted.
 // Mutation: treat a reprocessed Tampered like KeyUnknown and the node goes on
 // retaining a forgery with the key in hand.
 func TestARetainedRecordThatFailsUnderItsArrivedKeyStopsTheNode(t *testing.T) {
@@ -359,6 +360,14 @@ func TestARetainedRecordThatFailsUnderItsArrivedKeyStopsTheNode(t *testing.T) {
 	if err := h.boot(0); !errors.Is(err, statelog.ErrStopped) {
 		t.Fatalf("reprocessing a record that fails under its named key: err = %v, "+
 			"want ErrStopped", err)
+	}
+	// AND THE STOP IS SAID, though it came before the loop consumed anything: an
+	// error the loop returned unrecorded raised no alarm and refused no read.
+	if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopForged {
+		t.Errorf("Halted = %+v (%v) after the stop, want %s", halt, stands, statelog.StopForged)
+	}
+	if err := h.runner.Stopped(); !errors.Is(err, statelog.ErrStopped) {
+		t.Errorf("Stopped = %v after the stop, so a read of the frozen rows is served", err)
 	}
 	if h.probeRowAt(1) {
 		t.Error("a record that failed under the key it names was applied")
