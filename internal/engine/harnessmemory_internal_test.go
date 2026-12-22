@@ -607,8 +607,9 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	}
 }
 
-// A STATE FILE NO OBJECT TOOK IS NAMED ONE, so nothing the run removed waits for
-// it. Mutation: name it by the object store's refusal.
+// A STATE FILE NO OBJECT TOOK IS NAMED ONE on a take that comes to nothing, as
+// any text's does, so nothing the run removed waits for it. Mutations, each red:
+// name it by why the take was not made; apply the take without it.
 func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
 	t.Parallel()
 	const at = "projects/p/dream-baseline.json"
@@ -619,8 +620,9 @@ func TestAStateFileNoObjectTookHoldsNothing(t *testing.T) {
 			Changes: []executorkeep.FileChange{{
 				Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), StateFile: true,
 				Digest: executorkeep.FileDigest(big), Size: int64(len(big)), Captured: &big}}})
-	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; as != executorkeep.TakeFinal ||
+	if want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftStateFile}}; as != "" || len(log.turns) != 0 ||
 		!slices.Equal(left.Files, want) || left.HoldRemovals() {
-		t.Errorf("the apply left out %+v (taken as %q), want %+v", left.Files, as, want)
+		t.Errorf("the apply left out %+v (taken as %q in %d applies), want %+v unapplied and none", left.Files, as,
+			len(log.turns), want)
 	}
 }

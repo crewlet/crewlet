@@ -660,7 +660,7 @@ func TestTwoTakesNeverBothFillTheLastPlace(t *testing.T) {
 		t.Errorf("%d of %d takes at once were filed, want %d", len(heads), tried, coord.MaxHarnessPendingCaptures)
 	}
 	for i := range heads[1:] {
-		if !heads[i+1].ID.TakenAt.After(heads[i].ID.TakenAt) {
+		if heads[i+1].ID.TakenAt.Compare(heads[i].ID.TakenAt) <= 0 {
 			t.Errorf("two were filed at %s, so their order is not told", heads[i].ID.TakenAt)
 		}
 	}
