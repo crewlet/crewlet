@@ -56,8 +56,8 @@ interface HarnessFileRow {
   format: string;
   size: number;
   /** A store of its harness's, a SQLite file kept whole and never shown as
-   *  text; absent for a file of text. */
-  binary?: boolean;
+   *  text. */
+  binary: boolean;
   /** The actor of the record that last wrote it, and when. */
   written_by: string;
   written_at: string;
@@ -105,15 +105,16 @@ export type HarnessLeftOutWhy =
   | "store_refused"
   | "not_restored"
   | "changed_meanwhile"
-  | "removal_held";
+  | "removal_held"
+  | "state_file";
 
 /** One file an apply left out, and why; `size` is a store's bytes, those of
  *  any file `changed_meanwhile`, or the disk space of an `other_key`
- *  directory, absent for one not sized. */
+ *  directory, null for one nobody sized. */
 interface HarnessLeftOutFile {
   path: string;
   why: string;
-  size?: number;
+  size: number | null;
 }
 
 /** What a set's newest apply left out, kept on the executor log beside the

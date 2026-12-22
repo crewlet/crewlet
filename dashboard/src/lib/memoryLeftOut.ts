@@ -46,11 +46,13 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "changed or deleted by another turn or a person while this one ran, and theirs stands",
   removal_held:
     "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
+  state_file:
+    "its harness's own state, with no note's text in it, whose change was not kept, so the stored copy stands",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named
  *  it, led by its size where the engine sent one. */
-export function leftOutWords(file: { why: string; size?: number }): string {
+export function leftOutWords(file: { why: string; size: number | null }): string {
   const words = (LEFT_OUT_WHY as Record<string, string>)[file.why] ?? file.why;
   return file.size ? `${fmtBytes(file.size)}, ${words}` : words;
 }

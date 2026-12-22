@@ -45,6 +45,7 @@ function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {
     kind: "memory",
     format: "whole_file",
     size: 36,
+    binary: false,
     written_by: "sandbox",
     written_at: "2026-12-14T09:00:00Z",
     entries: [{ key: "", turn_id: TURN, read: null }],
@@ -292,8 +293,8 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
               turn_id: TURN,
               at: new Date(NOW).toISOString(),
               files: [
-                { path: "skills/deploy/SKILL.md", why: "delivered" },
-                { path: "notes.md", why: "some_newer_reason" },
+                { path: "skills/deploy/SKILL.md", why: "delivered", size: null },
+                { path: "notes.md", why: "some_newer_reason", size: null },
                 { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
               ],
               more: 2,
