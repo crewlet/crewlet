@@ -188,8 +188,8 @@ var (
 	// most 83 bytes escaped, two per Slack link and one per GitHub App state
 	// within coord.MaxSpendClaimTTL: about 256 bytes stored with its subject
 	// and headers, so a thousand setup links an hour hold under 1.2 MB, inside
-	// the gibibyte the coordination buckets grow in (internal/engine's
-	// objectsCoordinationFloor).
+	// the 768 MiB the harness pending bucket leaves the others
+	// ([coord.HarnessPendingMaxBytes]).
 	claimHolding = holding{rest: smallValue}
 	// ledgerHolding is the completion ledger's: a completion's detail
 	// ([coord.MaxLedgerDetailBytes]) and instant, or a seen-through mark

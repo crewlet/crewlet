@@ -275,7 +275,8 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 //	harnessPending
 //	           none: a capture waits until a node can apply it, however long
-//	           none can, and the one that applies it purges it
+//	           none can, and the one that applies it purges it. The one bucket
+//	           with a ceiling, and one a company may not have (pendingBucket)
 //	secrets    none: an expiring credential is an outage on a timer
 
 //	integrations
@@ -492,7 +493,7 @@ type FleetStore struct {
 	fires          jetstream.KeyValue
 	rebases        jetstream.KeyValue
 	runs           jetstream.KeyValue
-	harnessPending jetstream.KeyValue
+	harnessPending *pendingBucket
 	integrations   jetstream.KeyValue
 	atlasSources   jetstream.KeyValue
 	atlasCode      jetstream.KeyValue
@@ -529,7 +530,8 @@ type FleetStore struct {
 
 	// ageless is every bucket the broker never ages, whose removal markers
 	// stay until [FleetStore.SweepMarkers]. DERIVED from each bucket's
-	// retention, so a new ageless bucket is swept without being listed.
+	// retention, so a new ageless bucket is swept without being listed. The
+	// harness pending bucket is swept beside them where there is one.
 	ageless []jetstream.KeyValue
 
 	maxRateWindow time.Duration
@@ -566,7 +568,8 @@ type FleetStore struct {
 
 var _ coord.Fleet = (*FleetStore)(nil)
 
-// OpenFleet creates or adopts every bucket and returns the backend.
+// OpenFleet creates or adopts every bucket and returns the backend, all but
+// the harness pending bucket, which it only names ([pendingBucket]).
 //
 // Idempotent and safe to call from every node at once, like [Open]: an
 // existing bucket is ADOPTED, never rewritten ([openBucket]).
@@ -606,6 +609,10 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 	store := &FleetStore{
 		js: js, reach: cfg.Reach, now: time.Now,
 		maxRateWindow: cfg.MaxRateWindow, freshness: cfg.StatusFreshness,
+		harnessPending: &pendingBucket{js: js, reach: cfg.Reach, clustered: jsprovision.Clustered(cfg.Clustered),
+			cfg: jetstream.KeyValueConfig{Bucket: cfg.BucketPrefix + harnessPendingSuffix,
+				Description: "Crewlet harness memory no node has applied yet; NO TTL — it waits until one can",
+				MaxBytes:    coord.HarnessPendingMaxBytes, Replicas: cfg.Replicas}},
 	}
 	store.tallies.codec = codec[coord.Tally]{
 		decode: decodeTally, encode: encodeTally,
@@ -677,8 +684,6 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			cfg.RebaseRetention, claimHolding},
 		{&store.runs, runsSuffix,
 			"Crewlet detached sandbox runs; NO TTL — a parked run's box outlives any clock", 0, runsHolding},
-		{&store.harnessPending, harnessPendingSuffix,
-			"Crewlet harness memory no node has applied yet; NO TTL — it waits until one can", 0, harnessPendingHolding},
 		{&store.secrets, secretsSuffix,
 			"Crewlet sealed credentials; NO TTL: an expiring secret is an outage on a timer", 0, secretsHolding},
 		{&store.integrations, integrationsSuffix,

@@ -31,7 +31,20 @@ import (
 // ITS OWN BUCKET, WITH NO AGE: the executor log would have an older data node
 // defer the record, and a run's row goes as the run finishes.
 
-// HarnessPendings is the captures that wait.
+// WHERE THE BROKER HAS ROOM FOR IT ALONE. The bucket reserves its ceiling when a
+// data node makes it, after the logs and the files have theirs, and only where
+// that leaves the other coordination records enough. So every writer is held to
+// one ceiling by the broker, a node that cannot read the broker's room included.
+// A company without the bucket keeps no queue: nothing waits, and a create is
+// refused.
+
+// ErrNoHarnessPendingRoom refuses a capture for good: the company keeps no queue
+// for harness memory, or keeps a full one. Never [ErrUnavailable], which a
+// store that does not answer is.
+var ErrNoHarnessPendingRoom = errors.New("coord: no room for harness memory to wait")
+
+// HarnessPendings is the captures that wait. A company that keeps no queue
+// answers every read and removal as an empty one does.
 type HarnessPendings interface {
 	// HarnessPendingHeads is the head of every capture that waits, by seat,
 	// then harness, then oldest first ([SortHarnessPending]). A head that is
@@ -50,12 +63,15 @@ type HarnessPendings interface {
 	// it no longer waits.
 	HarnessPending(ctx context.Context, id HarnessPendingID) (HarnessPending, bool, error)
 	// CreateHarnessPending files p where nothing waits under its id, reporting
-	// whether it did. After an error p may have been filed: asked again with
-	// the SAME id, false says it was.
+	// whether it did. [ErrNoHarnessPendingRoom] is a refusal: p is not filed.
+	// After any other error p may have been: asked again with the SAME id,
+	// false says it was.
 	CreateHarnessPending(ctx context.Context, p HarnessPending) (bool, error)
 	// UpdateHarnessPending writes p over its record at p.Version, answering
 	// the record's head as written and whether that version still held. A
-	// version of zero never holds.
+	// version of zero never holds. [ErrNoHarnessPendingRoom] leaves the record
+	// as it was: a store near its ceiling may refuse a change it would take in
+	// place of the old record, so a caller keeps one record's room spare.
 	UpdateHarnessPending(ctx context.Context, p HarnessPending) (HarnessPendingHead, bool, error)
 	// PurgeHarnessPending removes id's record at or below version, reporting
 	// whether it removed one: a newer record stays. It leaves no marker, and a
@@ -92,6 +108,12 @@ const (
 	// the widest one (4.4 MB) beside a day of the usual, 31 of 84 KiB (Claude
 	// Code's full index and a 4 KB note, sealed), is 7.1 MB.
 	MaxHarnessPendingSeatBytes = 8 << 20
+
+	// HarnessPendingMaxBytes is the queue's ceiling, reserved whole on every
+	// replica: the engine's bound for a company of a hundred agent seats or
+	// more (internal/engine's harnessPendingBound), and a quarter of the
+	// gibibyte the coordination records grow in, so the rest keep 768 MiB.
+	HarnessPendingMaxBytes = 256 << 20
 
 	// MaxHarnessPendingBytes is the most one record stores, head and body
 	// together. The widest is about 4.4 MB: a set at its two mebibytes sealed

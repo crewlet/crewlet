@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -109,7 +111,20 @@ func openFleetForTest(t *testing.T, nc *nats.Conn, prefix string) *FleetStore {
 // The retentions are the suite's, not production's seven days, which would
 // make a "this has lapsed" case wait a week: each is above the broker's
 // 100 ms floor and far longer than a case takes.
+//
+// It keeps the harness pending bucket too, as a data node's boot does; a case
+// about a company without one opens [openFleetAlone].
 func openFleetVia(t testing.TB, client jetstream.JetStream, reach Reach, prefix string) *FleetStore {
+	t.Helper()
+	store := openFleetAlone(t, client, reach, prefix)
+	if err := store.KeepHarnessPending(context.Background(), func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("keep the harness pending bucket: %v", err)
+	}
+	return store
+}
+
+// openFleetAlone is what [OpenFleet] itself opens.
+func openFleetAlone(t testing.TB, client jetstream.JetStream, reach Reach, prefix string) *FleetStore {
 	t.Helper()
 	store, err := OpenFleet(context.Background(), client, FleetConfig{
 		Reach:            reach,
@@ -136,6 +151,23 @@ func jumpable(store *FleetStore, prefix string) *FleetStore {
 	jump, _ := storeJumps.LoadOrStore(prefix, new(atomic.Int64))
 	store.jumped = jump.(*atomic.Int64)
 	return store
+}
+
+// bucketsByField is every bucket handle f holds, by its field's name: read off
+// the fields rather than a list, so a bucket added later is held too.
+func bucketsByField(t testing.TB, f *FleetStore) map[string]jetstream.KeyValue {
+	t.Helper()
+	out := map[string]jetstream.KeyValue{"harnessPending": f.harnessPending.found}
+	fields := reflect.ValueOf(f).Elem()
+	for i := range fields.NumField() {
+		if field := fields.Field(i); field.Type() == reflect.TypeFor[jetstream.KeyValue]() {
+			// The field is the package's own, so it is read as itself:
+			// reflection hands out no unexported field's value otherwise.
+			handle, _ := reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Interface().(jetstream.KeyValue)
+			out[fields.Type().Field(i).Name] = handle
+		}
+	}
+	return out
 }
 
 // storeJumps is each store's jump by its prefix, shared by every handle on it

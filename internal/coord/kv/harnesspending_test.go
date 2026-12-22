@@ -48,7 +48,7 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 			if tc.head != "" {
 				beside = headStated(tc.head)
 			}
-			if _, err := createKey(t.Context(), f.js, f.harnessPending, tc.key, []byte("body"), beside); err != nil {
+			if _, err := createKey(t.Context(), f.js, f.harnessPending.found, tc.key, []byte("body"), beside); err != nil {
 				t.Fatalf("plant the record: %v", err)
 			}
 			whole := coordtest.WidestHarnessPending()
@@ -132,13 +132,13 @@ func TestAWaitingCaptureIsRemovedFromAFullBroker(t *testing.T) {
 		MaxConsumers: -1}}); err != nil {
 		t.Fatalf("hold the broker at what it stores: %v", err)
 	}
-	if err = f.harnessPending.Delete(ctx, coord.HarnessPendingKey(p.ID)); err == nil {
+	if err = f.harnessPending.found.Delete(ctx, coord.HarnessPendingKey(p.ID)); err == nil {
 		t.Fatal("a full broker took a marker, so this case shows nothing")
 	}
 	if removed, err := f.PurgeHarnessPending(ctx, p.ID, held.Version); err != nil || !removed {
 		t.Fatalf("purge from a full broker = (%v, %v), want it removed", removed, err)
 	}
-	if n := streamMessages(ctx, t, f, f.harnessPending); n != 0 {
+	if n := streamMessages(ctx, t, f, f.harnessPending.found); n != 0 {
 		t.Errorf("the stream holds %d messages after the purge, want none", n)
 	}
 }
@@ -170,5 +170,141 @@ func TestASilentStoreNeverReadsAsNothingWaiting(t *testing.T) {
 	if created, err := f.CreateHarnessPending(t.Context(), p); err == nil || created ||
 		strings.Contains(err.Error(), "too large") {
 		t.Errorf("a create with no store = (%v, %v), want it unfiled", created, err)
+	}
+}
+
+// A COMPANY WITH NO ROOM KEEPS NO QUEUE, and says so as an answer: every read
+// is an empty queue's, and a capture is refused for good, never as an outage.
+// The bucket is made only where the room is there, by the caller's figure and
+// then by the broker's, at its whole ceiling, and a node that opened its store
+// before then finds it. Once seen, a bucket that is gone is a failure.
+//
+// Mutations, each red: make the bucket before asking for the room; answer a
+// refusal for room as unavailable; look the bucket up once, at the open; look
+// it up again after it was seen.
+func TestTheHarnessQueueIsKeptOnlyWhereTheBrokerHasRoom(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	ns, nc := embeddedServer(t)
+	prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
+	early, booting := openFleetAlone(t, jsOf(nc), InProcess, prefix), openFleetAlone(t, jsOf(nc), InProcess, prefix)
+	p := coordtest.WidestHarnessPending()
+
+	none := func(why string) {
+		t.Helper()
+		listing, listed := early.ListHarnessPending(ctx, "")
+		_, found, read := early.HarnessPending(ctx, p.ID)
+		size, sized := early.HarnessPendingBytes(ctx)
+		purged, purging := early.PurgeHarnessPending(ctx, p.ID, 1)
+		gone, deleting := early.PurgeSeatHarnessPending(ctx, p.ID.Handle, "")
+		at := p
+		at.Version = 1
+		_, updated, updating := early.UpdateHarnessPending(ctx, at)
+		_, swept := early.SweepMarkers(ctx, time.Now())
+		if err := errors.Join(listed, read, sized, purging, deleting, updating, swept); err != nil ||
+			len(listing.Heads) != 0 || found || size != 0 || purged || gone != 0 || updated {
+			t.Fatalf("%s: (%d heads, found %t, %d bytes, purged %t, %d gone, updated %t, %v), want an empty queue's",
+				why, len(listing.Heads), found, size, purged, gone, updated, err)
+		}
+		created, err := early.CreateHarnessPending(ctx, p)
+		if created || !errors.Is(err, coord.ErrNoHarnessPendingRoom) || errors.Is(err, coord.ErrUnavailable) {
+			t.Fatalf("%s: a create = (%t, %v), want it refused for room and never as an outage", why, created, err)
+		}
+	}
+	none("before any data node kept one")
+
+	unread := errors.New("the room did not read")
+	for why, room := range map[string]error{"short of room": coord.ErrNoHarnessPendingRoom, "unread": unread} {
+		if err := booting.KeepHarnessPending(ctx, func(context.Context) error { return room }); !errors.Is(err, room) {
+			t.Fatalf("keeping it where the room is %s = %v, want that answer", why, err)
+		}
+	}
+	none("where the room is not there")
+
+	limits := func(most int64) {
+		t.Helper()
+		if err := ns.GlobalAccount().UpdateJetStreamLimits(map[string]server.JetStreamAccountLimits{"": {
+			MaxMemory: -1, MaxStore: most, MaxStreams: -1, MaxConsumers: -1}}); err != nil {
+			t.Fatalf("set the broker's limit: %v", err)
+		}
+	}
+	fits := func(context.Context) error { return nil }
+	limits(coord.HarnessPendingMaxBytes - 1)
+	if err := booting.KeepHarnessPending(ctx, fits); !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
+		t.Fatalf("keeping it on a broker a byte short of its ceiling = %v, want no room", err)
+	}
+	none("where the broker refused it")
+
+	limits(-1)
+	if err := booting.KeepHarnessPending(ctx, fits); err != nil {
+		t.Fatalf("keeping it where there is room: %v", err)
+	}
+	if err := booting.KeepHarnessPending(ctx, func(context.Context) error { return unread }); err != nil {
+		t.Fatalf("keeping one that is there = %v, want no room asked for", err)
+	}
+	stream, err := early.js.Stream(ctx, "KV_"+prefix+harnessPendingSuffix)
+	if err != nil {
+		t.Fatalf("read the bucket's stream: %v", err)
+	}
+	if most := stream.CachedInfo().Config.MaxBytes; most != coord.HarnessPendingMaxBytes {
+		t.Errorf("the bucket reserves %d bytes, want %d", most, coord.HarnessPendingMaxBytes)
+	}
+	if created, filed := early.CreateHarnessPending(ctx, p); filed != nil || !created {
+		t.Fatalf("a store opened before the bucket was made files = (%t, %v), want filed", created, filed)
+	}
+
+	if err = early.js.DeleteStream(ctx, "KV_"+prefix+harnessPendingSuffix); err != nil {
+		t.Fatalf("remove the bucket: %v", err)
+	}
+	if heads, listed := early.HarnessPendingHeads(ctx); listed == nil {
+		t.Errorf("a bucket lost after it was seen lists %d heads, want an error", len(heads))
+	}
+	if _, filed := early.CreateHarnessPending(ctx, p); filed == nil || errors.Is(filed, coord.ErrNoHarnessPendingRoom) {
+		t.Errorf("a create in a bucket lost after it was seen = %v, want an outage", filed)
+	}
+}
+
+// A FULL QUEUE REFUSES THE NEWEST, for every writer and as an answer: what
+// waits stays, neither a create nor a change goes past the ceiling, and a purge
+// makes the room again.
+//
+// Mutations, each red: make the bucket with no ceiling; answer the broker's
+// refusal as unavailable, in the create or in the change.
+func TestAFullHarnessQueueRefusesTheNewest(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := openFleetAlone(t, jsOf(embeddedNATS(t)), InProcess, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	f.harnessPending.cfg.MaxBytes = 64 << 10
+	if err := f.KeepHarnessPending(ctx, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("keep the bucket: %v", err)
+	}
+	capture := func(op string, size int) coord.HarnessPending {
+		p := coordtest.WidestHarnessPending()
+		p.Databases, p.ID.OpID, p.Body = nil, op, make([]byte, size)
+		return p
+	}
+	first := capture("first", 40<<10)
+	if created, err := f.CreateHarnessPending(ctx, first); err != nil || !created {
+		t.Fatalf("file the first = (%t, %v), want filed", created, err)
+	}
+	second := capture("second", 30<<10)
+	if created, err := f.CreateHarnessPending(ctx, second); created || !errors.Is(err, coord.ErrNoHarnessPendingRoom) ||
+		errors.Is(err, coord.ErrUnavailable) {
+		t.Fatalf("a capture past the ceiling = (%t, %v), want it refused for room", created, err)
+	}
+	heads, err := f.HarnessPendingHeads(ctx)
+	if err != nil || len(heads) != 1 || heads[0].ID != first.ID {
+		t.Fatalf("after the refusal %+v waits (%v), want the first alone", heads, err)
+	}
+	wider := capture("first", 100<<10)
+	wider.Version = heads[0].Version
+	if _, updated, err := f.UpdateHarnessPending(ctx, wider); updated || !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
+		t.Errorf("a change past the ceiling = (%t, %v), want it refused for room", updated, err)
+	}
+	if removed, err := f.PurgeHarnessPending(ctx, first.ID, heads[0].Version); err != nil || !removed {
+		t.Fatalf("purge from a full queue = (%t, %v), want it removed", removed, err)
+	}
+	if created, err := f.CreateHarnessPending(ctx, second); err != nil || !created {
+		t.Errorf("file it again with the room there = (%t, %v), want filed", created, err)
 	}
 }
