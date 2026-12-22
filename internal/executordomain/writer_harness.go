@@ -1453,9 +1453,13 @@ func (p *harnessPlanner) since(path string) executorkeep.Since {
 // turn was filed, none for one in order. The turn never saw the line, so a file it
 // removed that one names stands with it: a newer run keeps it. A line that says
 // what the index the turn was given did is not newer, where the turn changed
-// that index and so says what it was given.
+// that index and so says what it was given. A turn that removed no file asks
+// nothing, and reads no index out of the object store for it.
 func (p *harnessPlanner) linedSince(t HarnessTurn) (map[string]bool, error) {
 	out := map[string]bool{}
+	if !slices.ContainsFunc(t.Files, executorkeep.FileChange.Removed) {
+		return out, nil
+	}
 	for i := range p.snap.set.Files {
 		f := &p.snap.set.Files[i]
 		index, ok := p.format(f.Format).(executorkeep.Index)

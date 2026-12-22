@@ -400,6 +400,27 @@ func TestAFileALateRunRemovedStandsWithANewerLine(t *testing.T) {
 	}
 }
 
+// A LATE TURN THAT REMOVED NO FILE READS NO INDEX: one a newer run grew past a
+// record's room, in an object this node cannot read, holds up nothing the turn did
+// not touch. Mutation: ask every index of every late turn.
+func TestALateTurnThatRemovedNothingReadsNoIndex(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	taken := time.Unix(1, 0).UTC()
+	big := "- [a](a.md) — " + strings.Repeat("a", executordomain.HarnessInlineMaxBytes) + "\n"
+	applyTurn(t, w, turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, &big)))
+	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Object.Key.IsZero() {
+		t.Fatal("the premise: the index is no object")
+	}
+	elsewhere, _ := sessionStore(t, "k1")
+	applyTurn(t, harnessWriter(t, n, elsewhere), filedAt(turnOf(newTurnID(), memory("b.md", nil, some("b"))), taken))
+	if got := contentOf(t, n, "b.md"); got != "b" {
+		t.Errorf("the turn's file holds %q; want it applied", got)
+	}
+}
+
 // A ROW'S INSTANT IS NEVER LOWERED, AND EVERY NODE HOLDS THE SAME: a turn whose
 // second job landed in order stays as of that once its first lands late, its
 // file and the one it removed too, a late record's own rows say its filing, and a
