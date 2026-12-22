@@ -761,7 +761,7 @@ func TestANodeThatDiesBeforeItsDropsMarkRunsTheMessageOnce(t *testing.T) {
 // delivery runs.
 //
 // Mutation: take every copy whatever the ending gives back, and the delivery is
-// dropped for a copy nothing publishes.
+// asked again and again of a copy nothing publishes.
 func TestAHandedBackMessagesCopyIsLeftToItsDelivery(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -778,8 +778,10 @@ func TestAHandedBackMessagesCopyIsLeftToItsDelivery(t *testing.T) {
 	if err := r.runs.ended(ctx, r.endingRow(t, `{"outcome":"lost"}`, nil)); err != nil {
 		t.Fatalf("ended: %v", err)
 	}
-	if kept, _ := r.keeps(ctx, r.dispatcher(), handed); len(kept) != 1 || len(r.republished()) != 0 {
-		t.Errorf("%d deliveries kept and %d copies published, want the delivery alone", len(kept), len(r.republished()))
+	kept, _, _, undecided := r.dispatcher().dropWorkedTelling(ctx, "swe", []*events.Event{handed})
+	if len(kept) != 1 || undecided || len(r.republished()) != 0 {
+		t.Errorf("%d deliveries kept (undecided %v) and %d copies published, want the delivery alone, decided",
+			len(kept), undecided, len(r.republished()))
 	}
 }
 
