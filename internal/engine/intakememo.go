@@ -181,11 +181,19 @@ func (m *intakeMemo) start(handle string, ids []string) {
 	m.mark(handle, ids, func(w *intakeWait) { w.started = true })
 }
 
-// take records that a run of handle's seat took ids: they hold none of their
-// conversation back, and handed back they are weighed again, their writer told
-// anew, to wait no longer than the runs they first came to.
+// take records that a run of handle's seat took ids: until it hands them back
+// ([intakeMemo.handBack]) they hold none of their conversation back. They are then
+// weighed again, their writer told anew, to wait no longer than the runs they were
+// first weighed beside.
 func (m *intakeMemo) take(handle string, ids []string) {
 	m.mark(handle, ids, func(w *intakeWait) { w.taken, w.last = true, nil })
+}
+
+// handBack records that the run that took ids of handle's seat handed them back:
+// they wait again AT ONCE, though their inbox keeps them until that run has left, or
+// their writer's newer message would run ahead of them meanwhile.
+func (m *intakeMemo) handBack(handle string, ids []string) {
+	m.mark(handle, ids, func(w *intakeWait) { w.taken = false })
 }
 
 // mark sets, with set, each of ids that handle's seat weighed.

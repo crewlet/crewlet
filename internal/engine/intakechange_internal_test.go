@@ -185,6 +185,31 @@ func TestAMessageARunHandsBackWaitsNoLongerThanTheRunsItCameTo(t *testing.T) {
 	}
 }
 
+// A MESSAGE A RUN HANDED BACK KEEPS ITS PLACE AHEAD OF ITS WRITER'S NEXT ONE, from
+// the hand-back on: its inbox gives it out only once that run has left, and until
+// then the next one waits with it. They are weighed, and run, as one delivery.
+//
+// Mutation: have it wait only from when it is weighed again, and the next one is
+// weighed alone and may run ahead of it.
+func TestAMessageARunHandedBackKeepsItsPlaceAheadOfTheNextOne(t *testing.T) {
+	t.Parallel()
+	r, coordinator, ran := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst))
+	first := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
+	for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack} {
+		r.e.tookOver(t.Context(), "swe", tookWakes{turn: "run-1", as: as,
+			wakes: []steer.Wake{{ID: first.ID.String(), Triggers: []string{first.ID.String()}}}})
+	}
+	next := r.post(t, "ceo", "chat:C2", "it blocks the launch", 8)
+	if asked := decisionsAsked(r); len(asked) != 2 || !strings.Contains(asked[1], "what is the build status") ||
+		!strings.Contains(asked[1], "it blocks the launch") {
+		t.Fatalf("the seat was asked %q, want a second decision over both messages", asked)
+	}
+	runLeaves(t, r, coordinator)
+	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{first.ID.String(), next.ID.String()}) {
+		t.Errorf("turns ran on %v, want one on both messages, in their order", got)
+	}
+}
+
 // A MESSAGE A GATE DROPPED HOLDS NONE OF ITS CONVERSATION BACK. What another turn
 // answered while it waited is dropped from its delivery as that is handed back:
 // its writer is told nothing of a wait from then on, not from when the rest has

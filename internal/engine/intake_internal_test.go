@@ -582,17 +582,15 @@ func TestASeatIsAskedABoundedNumberOfTimesBesideTheSameRuns(t *testing.T) {
 }
 
 // WHAT A SEAT DECIDED IS FORGOTTEN AS THE MAIL IS GONE AND AS THE SEAT IS LET GO,
-// so a message that comes back to another node is weighed anew and none that is
-// dealt with keeps a conversation's next message back; and a waiting message is
-// held behind an older one of its writer's alone, never behind a newer, or the two
-// would hold each other. One let start waits no more, though its turn may yet be
-// refused: it holds nothing back, and is not weighed again. One a run took holds
-// nothing back either; handed back it is, but waits past none it came to.
+// so mail back at another node is weighed anew, and none dealt with keeps its
+// conversation's next message back. Waiting mail is held behind an older one of its
+// writer's alone, or two would hold each other. Mail let start, or taken by a run,
+// holds nothing back: the first is not weighed again, and the second, once handed
+// back, waits again at once, past no run it was not first weighed beside.
 //
-// Mutation: keep a message that is gone, or hold the next one behind one let start
-// or taken, and the conversation's next one is regrouped with it; keep a released
-// seat's, and its mail is not weighed anew; hold a message behind any other of its
-// conversation, and the older is never asked about.
+// Mutation: keep mail that is gone or a released seat's, hold the next message
+// behind one let start or taken or behind any other of its conversation, or let it
+// past one handed back.
 func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	t.Parallel()
 	var m intakeMemo
@@ -638,15 +636,20 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeAsk {
 		t.Errorf("behind a message a run took the next one met step %d, want asked", step)
 	}
+	m.handBack("swe", []string{"w4"})
+	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeUnchanged {
+		t.Errorf("behind a message its run just handed back the next one met step %d, want waiting behind it", step)
+	}
+	m.take("swe", []string{"w4"})
 	if step := m.next("swe", []string{"w4"}, "chat:C1", working); step != intakeAsk {
-		t.Errorf("handed back beside the run it came to it met step %d, want asked again", step)
+		t.Errorf("back beside the run it was weighed beside it met step %d, want asked again", step)
 	}
 	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeUnchanged {
-		t.Errorf("behind a message a run handed back the next one met step %d, want waiting behind it", step)
+		t.Errorf("behind a message a run gave up unsaid the next one met step %d, want waiting behind it", step)
 	}
 	m.take("swe", []string{"w4"})
 	if step := m.next("swe", []string{"w4"}, "chat:C1", []string{"run-2"}); step != intakeDue {
-		t.Errorf("handed back past the run it came to it met step %d, want started unasked", step)
+		t.Errorf("back past the run it was weighed beside it met step %d, want started unasked", step)
 	}
 	m.forgetSeat("swe")
 	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeAsk {
