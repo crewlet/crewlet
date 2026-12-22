@@ -1560,7 +1560,7 @@ CONTRACT_INTERNALS = (
 )
 
 # WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for
-# what costs a run nothing it would miss (a smaller hand to a checkout cloned during the run, the plugin's _room; a
+# what costs a run nothing it would miss (less room to hand a checkout cloned during the run in, the plugin's _room; a
 # turn's end, after which Hermes rejects a note), said nowhere; the others are said at the launch (lost_to_plugin). A
 # name of None is a module that names its logger after itself, a dotted one a class's own, and a quoted one a string:
 # a hook's name, or a call's to the gateway, whose package is searched whole, since a call may move within it.

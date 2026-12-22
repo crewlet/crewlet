@@ -353,14 +353,16 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 }
 
 // A HERMES THAT MOVED WHAT ONLY SIZES A HAND STILL HANDS ITS CHECKOUTS, at launch
-// and during the run: whole where its result budget is where a release put it
-// ([executor.HermesModules]), and cut to the floor every budget keeps, 8,000
-// characters with the result, where its budget or its hint tracker is in no place
-// the runner knows.
+// and during the run. A clone's instructions of 10,000 characters are handed whole
+// where its result budget is where a release put it ([executor.HermesModules]).
+// Where its budget or its hint tracker is in no place the runner knows, the room is
+// the floor every budget keeps, 8,000 characters with the result, so the clone's
+// file is named to be read instead: instructions are never cut.
 //
 // Mutation: list either among what checkout handing cannot do without
-// (CHECKOUT_INTERNALS), and its case hands nothing; lift the floor, and the clone
-// is handed whole; read the budget in one place alone, and a release's case is cut.
+// (CHECKOUT_INTERNALS), and its case says nothing of the clone; lift the floor, and
+// the clone is handed whole; read the budget in one place alone, and a release's
+// case only names it.
 func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
 	t.Parallel()
 	const head, tail = "LATE-INSTRUCTIONS", "LATE-END"
@@ -398,11 +400,13 @@ func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
 			var nested map[string]*string
 			seenBy(t, box, "nested", &nested)
 			got := nested["main-1"]
-			if got == nil || !strings.Contains(*got, head) {
-				t.Fatalf("the clone was not handed: %v\n%s", got, errs)
+			if got == nil {
+				t.Fatalf("nothing was said of the clone\n%s", errs)
 			}
-			if whole := strings.Contains(*got, tail); whole != (c.gone == "") || c.gone != "" && len(*got) > 8000 {
-				t.Errorf("the clone was handed whole: %v, in %d characters", whole, len(*got))
+			whole := strings.Contains(*got, head) && strings.Contains(*got, tail)
+			named := strings.Contains(*got, "AGENTS.md for its instructions") && !strings.Contains(*got, head)
+			if c.gone == "" && !whole || c.gone != "" && !named {
+				t.Errorf("the clone was handed whole: %v, only named: %v\n%q\n%s", whole, named, *got, errs)
 			}
 		})
 	}
