@@ -130,7 +130,7 @@
 // A draining node saves each direct job it launched ([Coordinator.SaveHosted]),
 // most stale first; container boxes outlive it. Every pack in a box
 // sharing the node's memory takes the node's one slot ([Coordinator.sharedPack]),
-// and an OpenCode save checks its room first ([ErrSaveNoRoom]); a final pack
+// and an OpenCode or Pi save checks its room first ([ErrSaveNoRoom]); a final pack
 // does not, since refusing it loses the job's newest state.
 //
 // # Each process's own spool directory

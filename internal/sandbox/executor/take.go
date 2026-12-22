@@ -1061,7 +1061,7 @@ const packDetailLimit = 512
 // session packed: packNothing, a session there is nothing of to pack (no
 // transcript its harness wrote, no session its harness holds); packFailed,
 // one there is and the pack could not make, its error stream saying why; and
-// packNoRoom, a save its box lacks the memory to pack now ([openCodeSaveRoom]).
+// packNoRoom, a save its box lacks the memory to pack now ([saveRoom]).
 const (
 	packFailed  = 2
 	packNothing = 3

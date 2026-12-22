@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -402,7 +403,7 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 		"a parent written after its child": append(piFixtureLines(t, "compacted-twice.session.jsonl", 1, 3, 2),
 			piFixtureLines(t, "compacted-twice.session.jsonl", through(24)[3:]...)...),
 		"a last line of another shape": append(slices.Clone(twice),
-			`{"id":"cccc0001","type":"message","parentId":"c4c6fcf4","timestamp":"t"}`+"\n"...),
+			`{"id":"cccc0001","type":"message","parentId":"c4c6fcf4","timestamp":"t","message":{"role":"user","content":"x"}}`+"\n"...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -416,11 +417,13 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 }
 
 // A PI SESSION READ TO BE DAMAGED IS NOT PACKED, at the run's end, on demand or
-// as a save: the last archive stands, and the pack fails saying why. One the
-// check could not read, or that lost no message, is packed.
+// as a save: the last archive stands, and the pack fails saying why. So it stands
+// before a file of no conversation, which the launch itself leaves where pi wrote
+// nothing after it: nothing to pack, and no damage. One the check could not read,
+// or that lost no message, is packed.
 //
-// Mutation: pack a damaged file, refuse one that was not checked, or move the
-// archive before the check, and a case goes red.
+// Mutation: pack a damaged file or a header alone, call the header damaged, refuse
+// one that was not checked, or move the archive before the check: a case goes red.
 func TestADamagedPiSessionIsNotPacked(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
@@ -432,8 +435,11 @@ func TestADamagedPiSessionIsNotPacked(t *testing.T) {
 		record []byte
 		node   string // the box's node, "" for this machine's
 		packs  bool
+		empty  bool // it holds no conversation
 	}{
 		"damaged":                         {record: lines(23)},
+		"a header alone":                  {record: piFixtureLines(t, "compacted-twice.session.jsonl", 1), empty: true},
+		"a header and pi's own settings":  {record: piFixtureLines(t, "compacted-twice.session.jsonl", 1, 2, 3), empty: true},
 		"no message lost":                 {record: lines(7), packs: true},
 		"damaged, by a node that says no": {record: lines(23), node: "#!/bin/sh\nexit 1\n", packs: true},
 	} {
@@ -472,6 +478,17 @@ func TestADamagedPiSessionIsNotPacked(t *testing.T) {
 					}
 					return
 				}
+				if c.empty {
+					want := packNothing
+					if pack == "end" {
+						want = packFailed // the case's own word for a pack not made
+					}
+					if code != want || string(kept) != "earlier" || errText != "" {
+						t.Fatalf("the pack exited %d, keeps %.20q and says %q; want %d, the last archive kept and nothing said",
+							code, kept, errText, want)
+					}
+					return
+				}
 				if code != packFailed || string(kept) != "earlier" || !strings.Contains(errText, "its file is damaged") {
 					t.Fatalf("the pack exited %d, keeps %.20q and says %q; want it refused and the last archive kept", code,
 						kept, errText)
@@ -498,6 +515,61 @@ func TestOnlyTheMeasuredPiReleaseIsTrimmed(t *testing.T) {
 					len(member), len(record), mark)
 			}
 		})
+	}
+}
+
+// A PI SAVE WAITS FOR THE ROOM ITS CHECK TAKES beside the working run: once its
+// session plus 96 MiB, read before any Node starts, else [packNoRoom] and nothing
+// made. A room not read refuses nothing, and a pack on demand is held to none: it
+// would lose the job's newest state.
+//
+// Mutation: drop the check, leave the session out of the need, check after the
+// file is read, or hold the pack on demand to it, and a case goes red.
+func TestAPiSaveWaitsForTheRoomItsCheckTakes(t *testing.T) {
+	t.Parallel()
+	piGateTools(t)
+	const id = "3f1c2a4e-5b00-4c00-8000-000000000001"
+	record := piFixture(t, "compacted-twice.session.jsonl")
+	need := len(record) + 96<<20
+	for name, c := range map[string]struct {
+		room string // what the box's memory reads
+		want int
+	}{
+		"just enough":     {fmt.Sprintf("limit=%d\nheld=1000\n", need+1000), 0},
+		"one byte short":  {fmt.Sprintf("limit=%d\nheld=1000\n", need+999), packNoRoom},
+		"a room not read": {"limit=max\n", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, bin := Paths{Home: t.TempDir()}, t.TempDir()
+			dest, ran := p.WorkDir()+"/kept.tar.gz", filepath.Join(bin, "ran")
+			if err := errors.Join(os.MkdirAll(p.PiSessions(), 0o700), os.MkdirAll(p.WorkDir(), 0o700),
+				os.WriteFile(p.PiSessionFile(id), record, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			writeHostProgram(t, filepath.Join(bin, "node"), []byte("#!/bin/sh\n: > "+shellword.Quote(ran)+"\n"), 0o700)
+			save, err := Pi{}.PackSave(p, sessionRecord{id: id}, p.SessionSaveStaging("t", "1"), dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const read = "crewlet_memory 2> /dev/null |"
+			if strings.Count(save, read) != 1 {
+				t.Fatalf("a save reads its box's memory %d times, want once", strings.Count(save, read))
+			}
+			save = strings.Replace(save, read, "printf %s "+shellword.Quote(c.room)+" |", 1)
+			_, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+`:"$PATH"`+"\n"+save)
+			_, checked := os.Stat(ran)
+			_, packed := os.Stat(dest)
+			if fits := c.want == 0; code != c.want || (checked == nil) != fits || (packed == nil) != fits ||
+				strings.Contains(errText, "the save's check needs about") == fits {
+				t.Errorf("the save ended %d, its session read %v and packed %v, saying %q; want %d", code,
+					checked == nil, packed == nil, errText, c.want)
+			}
+		})
+	}
+	p := Paths{Home: "/home/user"}
+	if strings.Contains(Pi{}.Pack(p, id, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true), "crewlet_memory") {
+		t.Error("a pack on demand is held to its box's room")
 	}
 }
 
