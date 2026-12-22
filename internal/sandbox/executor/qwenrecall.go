@@ -22,21 +22,45 @@ import (
 // QWEN_DEBUG_LOG_FILE is on. No setting moves it apart from the sessions.
 func (p Paths) QwenDebugDir() string { return p.QwenDir() + "/debug" }
 
+// QwenDebugged is the session whose debug log a run has Qwen Code keep in a
+// directory not known to lie in the box's home, written before Qwen Code starts,
+// so the clear removes the log of a run killed first ([qwenDebuggedGone]).
+func (p Paths) QwenDebugged() string { return p.WorkDir() + "/qwen-debugged" }
+
+// qwenOwnLogGone is the shell function `qrown SESSION` removing that session's
+// debug log, and `latest` where it leads there.
+func qwenOwnLogGone(paths Paths) string {
+	dir := shellword.Quote(paths.QwenDebugDir())
+	return `qrown() { rm -f ` + dir + `/"$1".txt; case $(readlink ` + dir + `/latest 2> /dev/null) in "$1".txt | */"$1".txt) rm -f ` + dir + `/latest;; esac; }`
+}
+
+// qwenDebuggedGone is the shell removing the debug log [Paths.QwenDebugged]
+// names, and the record. One a run left as no file, or naming no session, is none.
+func qwenDebuggedGone(paths Paths) string {
+	at := shellword.Quote(paths.QwenDebugged())
+	return qwenOwnLogGone(paths) + `; if [ -f ` + at + ` ] && [ ! -L ` + at + ` ]; then qro=$(cat ` + at + `); ` +
+		`case $qro in '' | *[!0-9A-Za-z_-]*) ;; *) qrown "$qro";; esac; fi; rm -f ` + at + ` || :`
+}
+
 // qwenRecallStart is the part of a run's script that has Qwen Code keep its
 // debug log: qr says it is kept, ql is the session's, qp its lines before the run,
 // and qm a memory the run started with, one to recall. A box whose own environment
 // has the log on keeps its files; any other's are the run's to remove, by qrgone
 // now and, where this run keeps one (qd), however it ends ([qwenCheckoutsGate]).
-// A directory that is a link goes as one, never what it names.
+// A directory that is a link goes as one, never what it names. IN A DIRECTORY NOT
+// KNOWN TO LIE IN THE HOME ONLY THIS SESSION'S LOG GOES: the others there are a
+// person's or another box's. qrmark records the session first ([Paths.QwenDebugged]).
 func qwenRecallStart(paths Paths) string {
 	q := shellword.Quote
-	dir := q(paths.QwenDebugDir())
+	dir, home, at := q(paths.QwenDebugDir()), "crinhome "+q(paths.QwenDir()), q(paths.QwenDebugged())
 	return bareReleaseShell("qr") + `case "$qr" in ` + strings.Join(lostReleases[QwenCodeName], "|") + `) ;; *) qr= ;; esac
-qrgone() { qd=; if [ -L ` + dir + ` ]; then rm -f ` + dir + `; else rm -f ` + dir + `/*.txt ` + dir + `/latest; rmdir ` + dir + ` 2> /dev/null || :; fi; }
+` + homeInsideShell(paths.Home) + qwenOwnLogGone(paths) + `
+qrmark() { ` + home + ` || printf '%s\n' "$s" > ` + at + `; }
+qrgone() { qd=; if ! ` + home + `; then qrown "$s"; rm -f ` + at + `; elif [ -L ` + dir + ` ]; then rm -f ` + dir + `; else rm -f ` + dir + `/*.txt ` + dir + `/latest; rmdir ` + dir + ` 2> /dev/null || :; fi; }
 qb=${` + qwenMemoryBase + `:-}; [ -n "$qb" ] || qb=` + q(paths.QwenMemoryDir()) + `
 qd= qp=0 ql=` + dir + `/"$s".txt qm=$(find "$qb" -type f -name '*.md' ! -name MEMORY.md 2> /dev/null | head -n 1)
 case "$(printf %s "${QWEN_DEBUG_LOG_FILE-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
-''|0|false|off|no) qrgone; [ -z "$qr" ] || { qd=1; export QWEN_DEBUG_LOG_FILE=1; };;
+''|0|false|off|no) qrgone; [ -z "$qr" ] || ! qrmark || { qd=1; export QWEN_DEBUG_LOG_FILE=1; };;
 *) [ ! -f "$ql" ] || qp=$(wc -l < "$ql" | tr -d ' ');; esac
 `
 }
