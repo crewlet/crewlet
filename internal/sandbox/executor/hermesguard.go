@@ -19,9 +19,9 @@ import (
 // finds suspicious or a malformed `tool_costs`; the plugin gated off, which
 // holds the run's record, notes and skill loads; a box file's own switch the
 // overlay would state back (`enabled: false`, `disabled: true`, a `tools`
-// list hiding its tools). Nor may a home of the run's own connect a chat
-// platform. What only cuts the nested hand short ([hermesGateCommand]), and
-// entries naming another server, toolset or plugin, refuse nothing.
+// list hiding its tools). What only cuts the nested hand short
+// ([hermesGateCommand]), and entries naming another server, toolset or plugin,
+// refuse nothing.
 
 // hermesGuarded is the servers the guard judges: Crewlet's own, the run's and
 // a fresh session's ([crewletServers]), sorted.
@@ -63,6 +63,17 @@ func hermesGuard(req sandbox.RunRequest) string {
 		skills = append(skills, s.Listed())
 	}
 	listed, _ := json.Marshal(skills) // names always marshal
-	return fmt.Sprintf(`hg=$(hcarry guard %s %s %s); case "$hg" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not start with the run'"'"'s own plugin and MCP servers as written: %%s. The run was refused before Hermes Agent started.\n' "${hg#crewlet-carry refused }" >&2; exit 1;; 'crewlet-carry connects '*) printf 'crewlet: the gateway of the run'"'"'s own Hermes home would connect to the chat platforms %%s, and a run'"'"'s own gateway connects to none. The run was refused before Hermes Agent started.\n' "${hg#crewlet-carry connects }" >&2; exit 1;; esac
+	return fmt.Sprintf(`hg=$(hcarry guard %s %s %s); case "$hg" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not start with the run'"'"'s own plugin and MCP servers as written: %%s. The run was refused before Hermes Agent started.\n' "${hg#crewlet-carry refused }" >&2; exit 1;; esac
 `, hermesPluginName, shellword.Quote(string(raw)), shellword.Quote(string(listed)))
 }
+
+// hermesQuiet is the part of a run's script that ends it before Hermes starts
+// where the gateway of a home of the run's own ([hermesOwnHome]) would connect
+// a chat platform though the overlay states each off, naming the setting it
+// comes from. APART FROM THE GUARD, WHOSE SILENCE STARTS A RUN: here only
+// `none` does, so a Hermes that cannot be asked refuses it.
+const hermesQuiet = `if [ -n "$hhown" ]; then hg=$(hcarry connects); case "$hg" in
+'crewlet-carry none') ;;
+'crewlet-carry connects '*) printf "crewlet: the gateway of the run's own Hermes home would connect to the chat platforms %s, and a run's own gateway connects to none. The run was refused before Hermes Agent started.\n" "${hg#crewlet-carry connects }" >&2; exit 1;;
+*) echo "crewlet: this box's Hermes Agent did not say which chat platforms the gateway of the run's own Hermes home would connect to, and a run's own gateway connects to none. The run was refused before Hermes Agent started." >&2; exit 1;; esac; fi
+`
