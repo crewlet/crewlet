@@ -2,7 +2,6 @@ package executor_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,42 +13,35 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// holdWatcherAt stands in front of box's mv and holds the first that moves a
-// file to to, the watcher's, until the script, its harness over, either waits
-// for the watcher or moves one there as well. It answers the directory it says
-// so in: `holding` once the first is held.
-//
-// THE SECOND IS THEN MADE TO MEET THE FIRST at the worst point: it has begun,
-// the first moves the file both were given, and it goes on. The script WAITS
-// where it has probed six times for something it ended to go: a watcher killed
-// outright is gone by the next.
+// holdWatcherAt puts [executor.HeldMove]'s stand-ins in box, the second mv to to
+// meeting the first in its midst, and answers the directory they say so in.
 func holdWatcherAt(t *testing.T, box sandbox.Sandbox, to string) string {
 	t.Helper()
-	p, held, q := executor.PathsFor(box), t.TempDir(), shellword.Quote
-	found := func(name string) string {
-		at, err := exec.LookPath(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return q(at)
+	p, held := executor.PathsFor(box), t.TempDir()
+	for name, script := range executor.HeldMove(t, p, held, to, false) {
+		writeBoxStandIn(t, box, p.BinDir()+"/"+name, script)
 	}
-	writeBoxStandIn(t, box, p.BinDir()+"/sleep", "#!/bin/sh\nh="+q(held)+"\n"+
-		`if [ -e "$h/holding" ] && [ -s `+q(p.Done())+` ] && read -r _ script < `+q(p.JobScript())+` && [ "$PPID" = "$script" ]; then
-  echo >> "$h/probes"; [ "$(wc -l < "$h/probes")" -lt 6 ] || : > "$h/waits"
-fi
-exec `+found("sleep")+` "$@"
-`)
-	writeBoxStandIn(t, box, p.BinDir()+"/mv", "#!/bin/sh\nh="+q(held)+"\n"+
-		`for to; do :; done
-[ "$to" = `+q(to)+` ] || exec `+found("mv")+` "$@"
-if ( set -C; : > "$h/holding" ) 2> /dev/null; then
-  until [ -e "$h/waits" ] || [ -e "$h/second" ]; do `+found("sleep")+` 0.01; done
-  `+found("mv")+` "$@"; code=$?; : > "$h/first"; exit "$code"
-fi
-: > "$h/second"; until [ -e "$h/first" ]; do `+found("sleep")+` 0.01; done
-exec `+found("mv")+` "$@"
-`)
 	return held
+}
+
+// A WATCHER LEAVES ITS POLL AT ONCE, under every sh a box may have: it is gone
+// while the sleep it polls by still runs, so stopping one holds no run's end
+// up. That sleep is a program of its own, as a box's is: within a function the
+// shell would take the signal anyway.
+//
+// Mutation: poll by a plain sleep, and end has to kill the watcher.
+func TestAWatcherLeavesItsPollAtOnce(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		run := startPieces(t, sh, `sleep() { if [ "$1" = 0.1 ]; then command sleep 0.1; else sh -c ': > polls; until [ -e over ]; do sleep 0.1; done'; fi; }
+`+executor.Watcher("wpid", 10*time.Second)+`until [ -e polls ]; do sleep 0.1; done
+end "$wpid" again || echo killed
+: > over
+`).wait()
+		if run.code != 0 || run.stdout != "" {
+			t.Errorf("exit %d, %q: want the watcher gone on SIGTERM; it said:\n%s", run.code, run.stdout, run.stderr)
+		}
+	})
 }
 
 // AN AGY RUN THAT ENDS AS ITS WATCHER NAMES ITS CONVERSATION'S ROOTS KEEPS THEM
