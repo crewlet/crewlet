@@ -82,19 +82,41 @@ func TestAPiRunIsHeadlessAndTrustsItsWorkingDirectory(t *testing.T) {
 // the arguments it handed pi.
 func piGate(t *testing.T, home, cwd, release string, session Session) []string {
 	t.Helper()
+	settled, unchecked := piGateUnder(t, os.Getenv("PATH"), home, cwd, release, session)
+	if unchecked != "" {
+		t.Fatalf("the gate left the session unchecked: %s", unchecked)
+	}
+	return settled
+}
+
+// piGateUnder is [piGate] with its programs found on path, and what the gate
+// says it could not check.
+func piGateUnder(t *testing.T, path, home, cwd, release string, session Session) (settled []string, unchecked string) {
+	t.Helper()
 	paths := Paths{Home: home}
 	script := "v=" + shellword.Quote(release) + "\n" + piReleaseParse() + piHeader + "set --\n" +
 		piSessionGate(session, paths, false) +
-		`printf '%s\n' "$s" "$k" "$w" "$@"` + "\n"
+		`printf '%s\n' "$u" "$s" "$k" "$w" "$@"` + "\n"
 	cmd := exec.Command("sh", "-c", script) //nolint:gosec // the runner's own script
 	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), "PATH="+path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("the gate failed: %v\n%s", err, stderr.String())
 	}
-	return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	said := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	return said[1:], said[0]
+}
+
+// piGateTools fails or skips t where a program the session gate runs is not
+// here.
+func piGateTools(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"sh", "tar", "gzip", "cksum", "sed", "date", "node"} {
+		prereqtest.OnPath(t, tool, "the Pi session gate runs under sh with it", "install it")
+	}
 }
 
 // piArchive is a carried archive of session's file holding body.
@@ -130,9 +152,7 @@ func piArchive(t *testing.T, session string, body []byte) []byte {
 // continue a session the box does not hold: this goes red.
 func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{"sh", "tar", "gzip", "cksum", "sed", "date"} {
-		prereqtest.OnPath(t, tool, "the Pi session gate runs under sh with it", "install it")
-	}
+	piGateTools(t)
 	const id = "22222222-2222-4222-8222-222222222222"
 	cwd := t.TempDir()
 	header := func(t *testing.T, file string) (map[string]any, []string) {
@@ -269,6 +289,145 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 		if len(got) != 5 || got[0] != "fresh-1" || got[1] != "no" || !strings.Contains(got[2], "not in this box") ||
 			got[4] != (Paths{Home: home}).PiSessionFile("fresh-1") {
 			t.Fatalf("the gate settled %q", got)
+		}
+	})
+}
+
+// A PI SESSION IS CONTINUED ONLY WHERE PI READS ALL OF IT, the box's own copy
+// as much as a carried archive's: one whose header pi refuses, or whose way
+// from its last entry to its root is broken, gives way to the archive carried,
+// even one this box has restored before, and else to a fresh session that says
+// why. What pi passes over without losing the rest is no damage: a torn last
+// line, an entry of an unknown type, a message of no shape, a later version.
+//
+// Mutation: check neither copy, only one, the header or the chain alone, or
+// the header by its id's text; stop the walk at a compaction, start it at a
+// line that does not parse, or refuse a later version: a case goes red.
+func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
+	t.Parallel()
+	piGateTools(t)
+	const id = "22222222-2222-4222-8222-222222222222"
+	cwd, session := t.TempDir(), Session{ID: id, Continues: true, Fresh: "fresh-1"}
+	whole := piFixture(t, "steered.session.jsonl")
+	// The fixture's lines with the one numbered n, from 1, put as edit says;
+	// "" leaves it out.
+	edited := func(record []byte, n int, edit func(line string) string) []byte {
+		lines := strings.SplitAfter(string(record), "\n")
+		if lines[n-1] = edit(strings.TrimSuffix(lines[n-1], "\n")); lines[n-1] != "" {
+			lines[n-1] += "\n"
+		}
+		return []byte(strings.Join(lines, ""))
+	}
+	replaced := func(old, repl string) func(string) string {
+		return func(line string) string {
+			if strings.Count(line, old) != 1 {
+				t.Fatalf("the line %.80q does not hold %q once", line, old)
+			}
+			return strings.Replace(line, old, repl, 1)
+		}
+	}
+	half := func(line string) string { return line[:len(line)/2] }
+	gone := func(string) string { return "" }
+	twice := edited(piFixture(t, "compacted-twice.session.jsonl"), 1,
+		replaced("3f1c2a4e-5b00-4c00-8000-000000000001", id))
+	// box is a home holding own, "" for none, as this box's copy, and carried,
+	// "" for none, as the archive handed to the run; before, whether the box
+	// has restored that archive already.
+	box := func(t *testing.T, own, carried []byte, before bool) Paths {
+		t.Helper()
+		paths := Paths{Home: t.TempDir()}
+		for _, dir := range []string{paths.WorkDir(), paths.PiSessions()} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write := func(path string, body []byte) {
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if before {
+			write(paths.SessionCarried(), piArchive(t, id, carried))
+			piGate(t, paths.Home, cwd, piSupported(), session)
+		}
+		if carried != nil {
+			write(paths.SessionCarried(), piArchive(t, id, carried))
+		}
+		if own != nil {
+			write(paths.PiSessionFile(id), own)
+			write(paths.PiSessionFile(id)+".release", []byte(piSupported()+"\n"))
+		}
+		return paths
+	}
+	continues := func(t *testing.T, paths Paths, want []byte) {
+		t.Helper()
+		if got := piGate(t, paths.Home, cwd, piSupported(), session); !slices.Equal(got,
+			[]string{id, "yes", "", "--session", paths.PiSessionFile(id)}) {
+			t.Fatalf("the gate settled %q, want the session continued", got)
+		}
+		got, err := os.ReadFile(paths.PiSessionFile(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, got, _ = bytes.Cut(got, []byte("\n"))
+		if _, want, _ = bytes.Cut(want, []byte("\n")); !bytes.Equal(got, want) {
+			t.Errorf("the session's lines after its header are not those of the copy to continue:\n%s",
+				firstApart(string(got), string(want)))
+		}
+	}
+	fresh := func(t *testing.T, paths Paths, why string) {
+		t.Helper()
+		if got := piGate(t, paths.Home, cwd, piSupported(), session); !slices.Equal(got,
+			[]string{"fresh-1", "no", why, "--session", paths.PiSessionFile("fresh-1")}) {
+			t.Fatalf("the gate settled %q, want a fresh session because %q", got, why)
+		}
+	}
+	for name, damaged := range map[string][]byte{
+		"a header that is another record": edited(whole, 1, func(string) string { return `{"crewlet":1}` }),
+		"a header cut after its id": edited(whole, 1, func(line string) string {
+			return strings.TrimSuffix(line, "}")
+		}),
+		"another session's header":                             edited(whole, 1, replaced(id, "33333333-3333-4333-8333-333333333333")),
+		"a header of another type holding its id":              edited(whole, 1, replaced(`"type":"session"`, `"type":"sessio"`)),
+		"a line cut in half":                                   edited(whole, 7, half),
+		"a line missing":                                       edited(whole, 7, gone),
+		"a last entry whose parent is missing":                 edited(whole, 15, replaced(`"parentId":"1737cce8"`, `"parentId":"deadbeef"`)),
+		"a line missing between a compaction and what it kept": edited(twice, 20, gone),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fresh(t, box(t, damaged, nil, false), "its copy in this box is damaged, and no archive of it was carried here")
+			continues(t, box(t, damaged, whole, true), whole)
+			fresh(t, box(t, nil, damaged, false), "its archive is damaged")
+			fresh(t, box(t, damaged, damaged, false), "its copy in this box is damaged, and its archive is damaged")
+		})
+	}
+	for name, read := range map[string][]byte{
+		"whole":                     whole,
+		"compacted twice":           twice,
+		"a torn last line":          whole[:len(whole)-100],
+		"a torn line, ended":        edited(whole, 15, half),
+		"an entry of unknown type":  edited(whole, 7, replaced(`{"type":"message"`, `{"type":"later"`)),
+		"a message of no shape":     edited(whole, 7, replaced(`"message":{`, `"message":null,"was":{`)),
+		"a header of version 99":    edited(whole, 1, replaced(`"version":3`, `"version":99`)),
+		"a tree moved back":         piMovedTree(twice, "c4c6fcf4"),
+		"a separator inside a text": edited(whole, 7, replaced(`"message":{`, `"was":"`+"\u2028"+`","message":{`)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			continues(t, box(t, read, nil, false), read)
+			continues(t, box(t, nil, read, false), read)
+		})
+	}
+	// THREE ANSWERS: a check that could not be made gives up no session.
+	t.Run("unchecked", func(t *testing.T) {
+		t.Parallel()
+		bin := t.TempDir()
+		writeHostProgram(t, filepath.Join(bin, "node"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+		paths := box(t, edited(whole, 7, gone), nil, false)
+		got, unchecked := piGateUnder(t, bin+":"+os.Getenv("PATH"), paths.Home, cwd, piSupported(), session)
+		if len(got) != 5 || got[0] != id || got[1] != "yes" || unchecked != piUnchecked {
+			t.Fatalf("the gate settled %q, unchecked %q; want the session continued and said unchecked", got, unchecked)
 		}
 	})
 }
