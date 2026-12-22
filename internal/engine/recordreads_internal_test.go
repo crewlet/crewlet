@@ -316,7 +316,7 @@ func (h *timedHost) EnsureDomainStream(ctx context.Context, spec jetstream.Domai
 // response from stream" for an answer, and this is red.
 func TestABootWritesItsRecordsThroughAnElection(t *testing.T) {
 	t.Parallel()
-	electing := &electingStore{asked: map[string]int{}}
+	electing := &electingRecords{asked: map[string]int{}}
 	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(b *Backends) {
 		electing.stampedStore = b.Fleet
 		b.Fleet = electing
@@ -332,15 +332,15 @@ func TestABootWritesItsRecordsThroughAnElection(t *testing.T) {
 	}
 }
 
-// electingStore is a fleet store whose first write of each record meets a
+// electingRecords is a fleet store whose first write of each record meets a
 // stream with no leader, in the client's own words.
-type electingStore struct {
+type electingRecords struct {
 	stampedStore
 	mu    sync.Mutex
 	asked map[string]int
 }
 
-func (f *electingStore) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
+func (f *electingRecords) PutRecordReads(ctx context.Context, r coord.RecordReads) error {
 	f.mu.Lock()
 	f.asked[r.Log]++
 	first := f.asked[r.Log] == 1
