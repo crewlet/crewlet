@@ -573,9 +573,10 @@ func (h *heldCopies) fillNew(built, name string, list copyList) error {
 }
 
 // changedMark, after a copied file's name and before the first digits of the
-// changed text's SHA-256, names what a run changed once it was set aside. No
-// harness reads one: each looks for a SKILL.md by that whole name, and the one
-// that lists loose files too (Kimi Code) for names ending in .md.
+// changed text's SHA-256, names what a run changed once it was set aside. It ends
+// in no .md, so it is no skill by name: Codex, Hermes Agent, Kimi Code and Qwen
+// Code open SKILL.md by that whole name (read in their code), and Kimi Code's
+// loose files are those ending in .md.
 //
 // changedKept is how many of one file stay: a skill whose script keeps its state
 // in a file of its own leaves one a run, so the last eight runs', never a
