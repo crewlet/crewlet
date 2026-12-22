@@ -30,8 +30,10 @@ func linkedHermesHome(t *testing.T, files map[string]string) (Paths, string) {
 		putAt(t, filepath.Join(person, rel), body)
 	}
 	link(t, person, paths.HermesHome())
-	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{person, paths.WorkDir()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return paths, person
 }
