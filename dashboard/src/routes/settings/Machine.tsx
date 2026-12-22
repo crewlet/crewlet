@@ -24,7 +24,7 @@ import {
   type DescriptionListEntry,
 } from "@crewlethq/ui";
 
-import { fmtBytes, fmtPct, openSentence } from "~/lib/format.ts";
+import { fmtBytes, fmtCores, fmtPct, openSentence } from "~/lib/format.ts";
 import { numberFormat } from "~/lib/formatters.ts";
 import type {
   MachineCPU,
@@ -54,11 +54,7 @@ export interface InUse {
   words: string;
 }
 
-const TWO_FIGURES: Intl.NumberFormatOptions = Object.freeze({ maximumSignificantDigits: 2 });
 const TWO_PLACES: Intl.NumberFormatOptions = Object.freeze({ maximumFractionDigits: 2 });
-
-/** A count of processors to two figures: "3.1", "0.04", "12". */
-export const cores = (n: number) => numberFormat(undefined, TWO_FIGURES).format(n);
 
 /** The processors the node may use: "8 cores", "1.5 cores". */
 const coresWords = ({ cores: n }: MachineCPU) =>
@@ -67,7 +63,7 @@ const coresWords = ({ cores: n }: MachineCPU) =>
 export function cpuInUse(m: MachineReading | undefined): InUse | null {
   const cpu = m?.cpu;
   if (cpu?.used === undefined) return null;
-  return { used: cpu.used, of: cpu.cores, words: `${cores(cpu.used)} of ${coresWords(cpu)}` };
+  return { used: cpu.used, of: cpu.cores, words: `${fmtCores(cpu.used)} of ${coresWords(cpu)}` };
 }
 
 /**
@@ -142,7 +138,7 @@ function lines({ cpu, memory, network, pressure, system }: MachineReading, now: 
   );
   say(
     "Load average",
-    cpu?.load_average && `${cpu.load_average.map(cores).join(", ")} over 1, 5 and 15 minutes`,
+    cpu?.load_average && `${cpu.load_average.map(fmtCores).join(", ")} over 1, 5 and 15 minutes`,
   );
   const waited = measured([
     [pressure?.cpu, (n) => `a processor ${timeShare(n)}`],

@@ -9040,6 +9040,13 @@ Each seat row carries `acquired_at`: since when its node has held it, an RFC
 `epoch` was minted and kept through renewals, so it moves exactly when `epoch`
 does: on a takeover, and on the same node re-claiming after its lease lapsed.
 
+It carries `last_runs` too: what the seat's last runs used, `count` of them, at most
+ten and none older than seven days. `most_memory_bytes` and `most_cores` are the most
+any of them used, and `cores` is what one kept busy on average, of the runs [on a
+node's own machine](../concepts/code-sandbox.md#what-each-run-used-is-kept) alone. A
+figure read of none of them is absent, as `last_runs` itself is where nothing was
+measured.
+
 Every node, seat and duty row carries `expires_in`: how long its lease has
 left, in whole seconds, on the coordination store's clock, never the serving
 node's ([Coordination](../concepts/coordination.md#the-three-valued-answer)).
@@ -9129,7 +9136,8 @@ not said yet.
   ],
   "seats": [
     {"handle": "ceo", "node": "core-1", "owner": "core-1:8f2a",
-     "epoch": 4, "expires_in": 41, "acquired_at": "2026-09-23T08:02:11.482Z"}
+     "epoch": 4, "expires_in": 41, "acquired_at": "2026-09-23T08:02:11.482Z",
+     "last_runs": {"count": 10, "cores": 0.82, "most_cores": 3.914, "most_memory_bytes": 3325034496}}
   ],
   "duties": [{"duty": "maintenance", "node": "core-1", "expires_in": 41}],
   "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
