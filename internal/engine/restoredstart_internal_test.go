@@ -156,6 +156,8 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		}
 	}
 	if restored {
+		// NODE B'S TRIM IS STOPPED FIRST, whose tick would put back the row it had read.
+		quietRetention(t, e)
 		// THE FLOOR OF THE TAIL OUTLIVES IT: a tick publishes where the log starts,
 		// which rises with every replaced record, and lowers it only past the log's end.
 		for _, name := range own {
@@ -461,6 +463,8 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// NOT BESIDE THE NODE'S OWN DUTY, whose tick would put back the row it had read.
+	quietRetention(t, a)
 	row, _, err := back.Fleet.Floor(t.Context(), vectors)
 	if err != nil {
 		t.Fatal(err)
