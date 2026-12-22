@@ -1942,7 +1942,7 @@ Claude Code keeps a seat's memory in four directories: its auto memory (`.claude
 
 #### A memory directory that really lies outside the home
 
-A person who keeps `~/.claude` or `~/.hermes` behind a link to a directory outside the box's home keeps files of their own there, and another box may work in the same directory. Crewlet judges each memory directory by where the directory it stands in really lies, links followed and paths compared name by name, at every launch and again at the take. A link that stays in the home changes nothing.
+A person who keeps `~/.claude` or `~/.hermes` behind a link to a directory outside the box's home keeps files of their own there, and another box may work in the same directory. Crewlet judges each memory directory by where the directory it stands in really lies, links followed and paths compared name by name, at every launch and again at the take. Behind a link that stays in the home, relative or absolute, it is emptied, restored and taken as ever. A host directory mounted there through `run_args` is no link and counts as the box's own, so each launch empties it: mount one only where no memory directory lies in it.
 
 Outside the home, or behind a link that leads nowhere, Crewlet **empties, restores and takes nothing**, the files the box's setup left there included, and nothing there reads as deleted. The harness still reads and writes its memory there as it does for a person, so what one run saves the next in that directory finds, whichever seat's it is. The run's **Memory left out** and the seat's **Memory** name the directory (`place_unusable`; `unlisted` where the run itself left a link that leads nowhere).
 

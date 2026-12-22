@@ -15,9 +15,9 @@ import (
 
 // linkParent makes the directory the store's scope stands in, in box's home, a
 // link to target, what it held moved there, and answers the link. The link is
-// relative where target lies in the home. A keyed scope's is the directory
+// absolute where asked or where target lies outside the home. A keyed scope's is the directory
 // above its keys', which the launch empties.
-func (s linkedStore) linkParent(t *testing.T, box sandbox.Sandbox, target string) string {
+func (s linkedStore) linkParent(t *testing.T, box sandbox.Sandbox, target string, absolute bool) string {
 	t.Helper()
 	paths, dir := PathsFor(box), s.dir(t, box)
 	if err := os.MkdirAll(dir, 0o755); err != nil { // a launch with nothing to restore makes none
@@ -34,7 +34,7 @@ func (s linkedStore) linkParent(t *testing.T, box sandbox.Sandbox, target string
 		t.Fatal(err)
 	}
 	to := target
-	if within(target, paths.Home) {
+	if !absolute && within(target, paths.Home) {
 		var err error
 		if to, err = filepath.Rel(filepath.Dir(parent), target); err != nil {
 			t.Fatal(err)
@@ -69,16 +69,19 @@ func (s linkedStore) movedDir(t *testing.T, box sandbox.Sandbox) (string, bool) 
 // two takes and a revert leave every byte there as the person and the harness
 // left it, and name the scope; a harness with a variable for it keeps the seat's
 // memory in a directory of the box's own instead, restored and taken there. One
-// inside the home, whatever link leads to it, is restored and taken as ever.
+// inside the home, whatever link leads to it, relative or absolute, is restored
+// and taken as ever, launch after launch.
 //
 // Mutations, each red: judge no parent at the clear, or at the take; judge by a
-// link's standing above; judge private scopes alone; list a shared scope there
-// for the setup; restore there; move no memory, or tell the take nothing of it.
+// link's standing above; judge private scopes alone; write by the path as it is
+// spelled; list a shared scope there for the setup; restore there; move no
+// memory, or tell the take nothing of it.
 func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 	t.Parallel()
 	for name, s := range linkedStores(t) {
-		for _, outside := range []bool{true, false} {
-			t.Run(name+map[bool]string{true: "/outside", false: "/inside"}[outside], func(t *testing.T) {
+		for _, lies := range []string{"outside", "inside", "inside, absolute"} {
+			outside := lies == "outside"
+			t.Run(name+"/"+lies, func(t *testing.T) {
 				t.Parallel()
 				box := storesBox(t)
 				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
@@ -89,7 +92,7 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 				if outside {
 					target = filepath.Join(t.TempDir(), "theirs")
 				}
-				parent := s.linkParent(t, box, target)
+				parent := s.linkParent(t, box, target, lies == "inside, absolute")
 				if err := os.Remove(PathsFor(box).memoryLaunchRecord()); err != nil {
 					t.Fatal(err)
 				}
@@ -103,6 +106,11 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
 					if outside && !maps.Equal(treeOf(t, target), before) {
 						t.Fatalf("launch %d changed the person's directory:\n%v\nwant\n%v", i, treeOf(t, target), before)
+					}
+					for f := range readLaunchRecord(t, box).Setup {
+						if outside && within(path.Join(PathsFor(box).Home, f), at) {
+							t.Errorf("launch %d records the person's %s as the setup's", i, f)
+						}
 					}
 					kept, want := at, executorkeep.LeftOutReason("")
 					moved, goes := "", false
@@ -168,7 +176,7 @@ func TestTwoBoxesOverOneDirectoryTakeNothingOfEachOthers(t *testing.T) {
 					to = filepath.Join(t.TempDir(), "unused")
 				}
 				dir := s.dir(t, box)
-				parent := s.linkParent(t, box, to)
+				parent := s.linkParent(t, box, to, true)
 				if i > 0 {
 					if err := os.Remove(parent); err != nil {
 						t.Fatal(err)
@@ -231,7 +239,7 @@ func TestAParentTheRunMovedOutsideTakesNothing(t *testing.T) {
 			box := storesBox(t)
 			from := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
 			dir, target := s.dir(t, box), filepath.Join(t.TempDir(), "theirs")
-			s.linkParent(t, box, target)
+			s.linkParent(t, box, target, true)
 			if err := os.Remove(filepath.Join(dir, s.under(s.files[0]))); err != nil {
 				t.Fatal(err)
 			}
@@ -347,5 +355,31 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A STORE IS RESTORED BEHIND AN ABSOLUTE LINK THAT STAYS IN THE HOME, where its
+// directory really lies.
+//
+// Mutation, red: stream it to the path as it is spelled.
+func TestAStoreIsRestoredBehindAnAbsoluteLinkInTheHome(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	home := PathsFor(box).Home
+	row := databaseRow
+	row.Root = func(p Paths) string { return path.Join(p.Home, "state") }
+	really := filepath.Join(home, "dotfiles", "state")
+	if err := os.MkdirAll(really, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link(t, really, filepath.Join(home, "state"))
+	want := storeFixture(t, "wal-only.store")
+	if _, err := r.restoreRow(t.Context(), box, PathsFor(box), sandbox.RunRequest{Memory: &sandbox.HarnessMemory{
+		Files: []sandbox.HarnessMemoryFile{{Path: declaredAt, Store: heldStore([]byte(want))}}}}, noSetup, row); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBoxFile(really, declaredAt); got != want || len(readLaunchRecord(t, box).NotRestored) != 0 {
+		t.Errorf("the store holds %d bytes, want %d, and the launch names %v not restored", len(got), len(want),
+			readLaunchRecord(t, box).NotRestored)
 	}
 }

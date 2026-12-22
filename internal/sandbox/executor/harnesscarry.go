@@ -1560,12 +1560,12 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	if len(dirs) > 0 {
-		quoted := make([]string, 0, len(dirs))
-		for _, d := range slices.Sorted(maps.Keys(dirs)) {
-			quoted = append(quoted, shellword.Quote(d))
+		var at map[string]string
+		if at, err = makeInHome(ctx, box, paths.Home, slices.Sorted(maps.Keys(dirs))); err != nil {
+			return "", fmt.Errorf("executor: making the seat's memory directories: %w", err)
 		}
-		if err = execOK(ctx, box, "mkdir -p -- "+strings.Join(quoted, " "), "making the seat's memory directories"); err != nil {
-			return "", err
+		for i, p := range boxPaths {
+			boxPaths[i] = path.Join(at[path.Dir(p)], path.Base(p))
 		}
 	}
 	var runnable []string
