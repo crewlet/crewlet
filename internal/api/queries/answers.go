@@ -260,8 +260,9 @@ type Sources struct {
 	// each instance's health. Nil answers the detail with no instances read.
 	MCPInstances MCPInstanceReader
 
-	// IssueReports reads the company's issue reports and what one would say;
-	// nil on a build with no reporter, whose question is not registered.
+	// IssueReports reads the defects the engine found in itself and what a report
+	// of one would say; nil on a build with no reporter, whose question is not
+	// registered and whose Advisor says that source is unread.
 	IssueReports IssueReportReader
 
 	// Insights is the fleet's record of the operating insights the company
