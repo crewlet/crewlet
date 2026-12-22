@@ -556,12 +556,12 @@ func setDirMode(dir string, mode os.FileMode) error {
 //
 // Across this package's test files, the external suite's included, it refuses
 // every os.WriteFile, os.OpenFile and os.Chmod whose mode has an exec bit, and
-// every mode that is not a literal, but in setDirMode, which refuses all but a
-// directory. It requires writeExecutable's own write ([programtest.WriteFile])
+// every mode that is not a literal, but setDirMode's one os.Chmod, which sets a
+// directory's. It requires writeExecutable's own write ([programtest.WriteFile])
 // to be found, or a reader that recognised nothing would pass on any tree.
 //
-// Mutation: write the paused-container stub with os.WriteFile(…, 0o700)
-// again, and this names the line.
+// Mutations, each red: write the paused-container stub with
+// os.WriteFile(…, 0o700) again; write a file in setDirMode.
 func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 	t.Parallel()
 	// Where each call takes its mode among its arguments.
@@ -571,7 +571,7 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	settled := 0
+	settled, dirModes := 0, 0
 	for _, name := range files {
 		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 		if err != nil {
@@ -579,9 +579,7 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 		}
 		for _, decl := range file.Decls {
 			fn, isFunc := decl.(*ast.FuncDecl)
-			if isFunc && fn.Recv == nil && fn.Name.Name == "setDirMode" {
-				continue
-			}
+			dirMode := isFunc && fn.Recv == nil && fn.Name.Name == "setDirMode"
 			helper := isFunc && fn.Recv == nil && fn.Name.Name == "writeExecutable"
 			ast.Inspect(decl, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
@@ -598,6 +596,10 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 				}
 				at, writes := modeAt[sel.Sel.Name]
 				if !ok || pkg.Name != "os" || !writes || len(call.Args) <= at {
+					return true
+				}
+				if dirMode && sel.Sel.Name == "Chmod" {
+					dirModes++
 					return true
 				}
 				where := fset.Position(call.Pos())
@@ -624,5 +626,8 @@ func TestEveryExecutableThisSuiteWritesIsWrittenUnderTheForkLock(t *testing.T) {
 	if settled != 1 {
 		t.Fatalf("found %d executable writes in writeExecutable, want its one programtest.WriteFile: "+
 			"this gate is not reading what it thinks it reads", settled)
+	}
+	if dirModes != 1 {
+		t.Errorf("found %d modes set in setDirMode, want its one os.Chmod: nothing else is excepted", dirModes)
 	}
 }
