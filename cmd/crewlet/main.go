@@ -1108,12 +1108,12 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	// folds in, so they describe the node this run starts.
 	logBootstrapAdvisories(log, boot)
 	// What the last process left for issue reports, before anything here can
-	// crash: its crash output moves aside for the first revision to judge,
-	// and this process's is armed if the node last applied the setting on.
+	// crash: its crash output moves aside for the first revision to hand over,
+	// and this process's gets a file of its own.
 	nextStart, nextErr := issuereport.OpenNextStart(filepath.Dir(boot.Store.Path), issuereport.OriginOf(version.String()))
 	if nextErr != nil {
 		log.Warn("issue_reports_next_start_unread", "error", nextErr.Error(),
-			"hint", "the node could not read or arm its crash output; a crash of this process may go unreported")
+			"hint", "the node could not read or arm its crash output; a crash of this process may go unrecorded")
 	}
 
 	// The engine owns the process signals exclusively: a graceful drain is
@@ -1188,7 +1188,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 			return engine.New(ctx, opts)
 		}, log)
 	if err != nil {
-		// A migration that stopped the start is kept for the next successful one to report.
+		// A migration that stopped the start is kept for the next successful one to record.
 		if keepErr := nextStart.MigrationFailed(err); keepErr != nil {
 			log.Warn("issue_reports_migration_unkept", "error", keepErr.Error())
 		}

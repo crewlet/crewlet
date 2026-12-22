@@ -805,7 +805,7 @@ type Engine struct {
 	// log; nil elsewhere.
 	custody *observe.Custody
 
-	// issueReports is the opt-in defect reporter (ADR-0101); nil on an engine
+	// issueReports finds the engine's own defects (ADR-0101); nil on an engine
 	// with no broker, which has nothing to detect.
 	issueReports *issuereport.Reporter
 	// endIssueSender stops the sender [Engine.startIssueSender] started.
@@ -1383,8 +1383,8 @@ type Options struct {
 	Recovered func()
 
 	// NextStart is what this node keeps on its disk between processes for its
-	// issue reports: the setting's copy and a crash's output, opened once by
-	// the process before the engine ([issuereport.OpenNextStart]). Nil keeps
+	// issue reports, a crash's output and a migration that failed, opened once
+	// by the process before the engine ([issuereport.OpenNextStart]). Nil keeps
 	// nothing.
 	NextStart *issuereport.NextStart
 

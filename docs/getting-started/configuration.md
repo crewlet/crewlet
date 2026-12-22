@@ -43,6 +43,7 @@ diagnostics:                            # optional: what this engine may say abo
   issue_reports:                        #   the company. See Engine Issue Reports.
     enabled: false                      # off by default: an administrator's, and anonymous, typed
                                         #   reports of the engine's own defects, nothing of the company's.
+                                        #   Off, the engine still finds them and tells the company alone.
 notification_rate_limit: 10             # optional — inbound notifications one seat may be woken by
                                         #   per second. 0 (the DEFAULT) is unlimited, so the valve is
                                         #   off unless you set it. Drop-based safety valve against
