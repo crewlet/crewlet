@@ -10,11 +10,10 @@ import (
 
 // THE TWIN NAMES A RECORD THAT DOES NOT READ AS THE BROKER DOES: beside the
 // heads that read in the listing a drain works from, and as a failure of the
-// ones that hand back heads alone. Deleting the seat's memory takes it all the
-// same.
+// ones that hand back heads alone. It is removed as it was listed.
 //
-// Mutation: leave the record out of the listing, out of the failure, or out of
-// the deletion, and this is red.
+// Mutation: leave the record out of the listing or out of the failure, or keep
+// it at its removal, and this is red.
 func TestTheTwinNamesAWaitingCaptureItCannotRead(t *testing.T) {
 	t.Parallel()
 	f := NewFleet()
@@ -47,11 +46,12 @@ func TestTheTwinNamesAWaitingCaptureItCannotRead(t *testing.T) {
 	if heads, err := f.SeatHarnessPendingHeads(t.Context(), whole.ID.Handle); err == nil {
 		t.Errorf("the seat's heads = %d heads, want an error", len(heads))
 	}
-	if gone, err := f.PurgeSeatHarnessPending(t.Context(), broken.ID.Handle, broken.ID.Harness); err != nil || gone != 1 {
-		t.Errorf("deleting that harness's memory = (%d, %v), want the unread record gone", gone, err)
+	unread := coord.UnreadHarnessPending{Key: key, Version: held.version}
+	if removed, err := f.PurgeUnreadHarnessPending(t.Context(), unread); err != nil || !removed {
+		t.Errorf("removing the unread record as listed = (%t, %v), want it gone", removed, err)
 	}
 	if heads, err := f.HarnessPendingHeads(t.Context()); err != nil || len(heads) != 1 {
-		t.Errorf("after it %d heads list (%v), want the other harness's alone", len(heads), err)
+		t.Errorf("after it %d heads list (%v), want the one that reads alone", len(heads), err)
 	}
 }
 

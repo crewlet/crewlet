@@ -77,12 +77,10 @@ type HarnessPendings interface {
 	// whether it removed one: a newer record stays. It leaves no marker, and a
 	// store at its limit takes it.
 	PurgeHarnessPending(ctx context.Context, id HarnessPendingID, version uint64) (bool, error)
-	// PurgeSeatHarnessPending removes every record waiting under handle's keys,
-	// of one harness's or of every one's where harness is empty, one that does
-	// not read included: found by its key, neither head nor body opened. Each
-	// goes at the version it was listed at, so one written since stays.
-	// Reports how many went, beside an error too: what is left is asked again.
-	PurgeSeatHarnessPending(ctx context.Context, handle, harness string) (int, error)
+	// PurgeUnreadHarnessPending is [HarnessPendings.PurgeHarnessPending] of a
+	// record that does not read, by its key as a listing named it, which may
+	// name no capture. Neither its head nor its body is opened.
+	PurgeUnreadHarnessPending(ctx context.Context, u UnreadHarnessPending) (bool, error)
 	// HarnessPendingBytes is what the bucket stores now, on one replica, which
 	// the engine holds its bound on the company's waiting captures to.
 	HarnessPendingBytes(ctx context.Context) (int64, error)
@@ -232,6 +230,18 @@ type UnreadHarnessPending struct {
 	Err error
 }
 
+// Validate refuses a key a listing cannot have named: one outside the captures'
+// own, or one with a wildcard in it, which a purge would take for every record
+// it matches.
+func (u UnreadHarnessPending) Validate() error {
+	parts := strings.Split(u.Key, KeySeparator)
+	if len(parts) < 2 || parts[0] != HarnessPendingClass ||
+		slices.ContainsFunc(parts[1:], func(p string) bool { return p == "" || p == "*" || p == ">" }) {
+		return fmt.Errorf("coord: %q is no key of waiting harness memory", u.Key)
+	}
+	return nil
+}
+
 // Whole is every head of the listing, or why one did not read: the answer for
 // a reader to whom a record left out would be a record that is not there.
 func (l HarnessPendingListing) Whole() ([]HarnessPendingHead, error) {
@@ -260,19 +270,6 @@ func SortHarnessPending(heads []HarnessPendingHead) {
 func HarnessPendingKey(id HarnessPendingID) string {
 	return DocumentKey(HarnessPendingClass, id.Handle, id.Harness,
 		fmt.Sprintf("%013d", id.TakenAt.UnixMilli()), id.OpID)
-}
-
-// HarnessPendingOf is the segments every key of handle's captures begins with,
-// of one harness's or of every one's where harness is empty.
-func HarnessPendingOf(handle, harness string) ([]string, error) {
-	if handle == "" {
-		return nil, errors.New("coord: a seat's waiting harness memory needs its handle")
-	}
-	of := []string{HarnessPendingClass, handle}
-	if harness != "" {
-		of = append(of, harness)
-	}
-	return of, nil
 }
 
 // HarnessPendingIDOf is the id a key names, false for a key of another shape.

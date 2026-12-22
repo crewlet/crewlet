@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -160,28 +158,26 @@ func (f *Fleet) PurgeHarnessPending(_ context.Context, id coord.HarnessPendingID
 	if err := id.Validate(); err != nil {
 		return false, err
 	}
-	key := coord.HarnessPendingKey(id)
+	return f.purgePending(coord.HarnessPendingKey(id), version), nil
+}
+
+// PurgeUnreadHarnessPending removes the record listed as u.
+func (f *Fleet) PurgeUnreadHarnessPending(_ context.Context, u coord.UnreadHarnessPending) (bool, error) {
+	if err := u.Validate(); err != nil {
+		return false, err
+	}
+	return f.purgePending(u.Key, u.Version), nil
+}
+
+// purgePending removes the record under key at or below version.
+func (f *Fleet) purgePending(key string, version uint64) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if held, ok := f.harnessPending[key]; !ok || held.version > version {
-		return false, nil
+		return false
 	}
 	delete(f.harnessPending, key)
-	return true, nil
-}
-
-// PurgeSeatHarnessPending removes what waits under handle's keys.
-func (f *Fleet) PurgeSeatHarnessPending(_ context.Context, handle, harness string) (int, error) {
-	of, err := coord.HarnessPendingOf(handle, harness)
-	if err != nil {
-		return 0, err
-	}
-	under := coord.DocumentKey(of...) + coord.KeySeparator
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	held := len(f.harnessPending)
-	maps.DeleteFunc(f.harnessPending, func(key string, _ pendingCapture) bool { return strings.HasPrefix(key, under) })
-	return held - len(f.harnessPending), nil
+	return true
 }
 
 // HarnessPendingBytes is what the captures take: each one's key, head and
