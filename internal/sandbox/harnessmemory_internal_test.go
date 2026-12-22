@@ -701,6 +701,7 @@ func TestThePassesReadAloneTakesTheMemory(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		ctx := t.Context()
 		rig, writes, box := memoryRig(t)
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
 		if _, won, err := rig.pending.MarkFinishing(ctx, "t1", rig.get("t1").LaunchID, []HarnessPass{PassMemory},
 			time.Hour); err != nil || !won {
 			t.Fatalf("MarkFinishing = %v, %v", won, err)
