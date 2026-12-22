@@ -1500,9 +1500,9 @@ CONTRACT_INTERNALS = (
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
 )
 
-# WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for a
-# smaller hand to a checkout cloned during the run (its floor, the plugin's _room), said nowhere; the others are said at
-# the launch (lost_to_plugin). A name of None is a module that names its logger after itself.
+# WHAT THE RUN'S PLUGIN READS OF HERMES'S OWN CODE beside the gate's, each group by what the run loses with it: "" for
+# less room to hand a checkout cloned during the run in (the floor, the plugin's _room), said nowhere; the others are
+# said at the launch (lost_to_plugin). A name of None is a module that names its logger after itself.
 PLUGIN_INTERNALS = (
     ("", ((BUDGET_PLACES, "budget_for_context_window"), ("agent.runtime_cwd", "scope_terminal_cwd"),
           ("agent.subdirectory_hints", "SubdirectoryHintTracker"))),
