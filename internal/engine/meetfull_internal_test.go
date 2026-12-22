@@ -13,13 +13,17 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // silentMeets is a fleet's meets, whose writes go unanswered while silent.
@@ -355,6 +359,68 @@ func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
 			eventually(t, "the word to be settled", func() bool { return r.e.meetSettled(ctx, "swe", word) })
 			if got := seen(other); len(got) != 1 {
 				t.Errorf("the other mail that waits on the run was handed back %d times, want it left aside", len(got)-1)
+			}
+		})
+	}
+}
+
+// A COMMENT A FULL RUN REFUSED IS STILL HANDED OVER ONCE THAT RUN ENDS, whether or
+// not the run waited in a meet meanwhile: the wait hands back the meet's words
+// alone, so the comment stays aside for the run, carries no wait on, and runs as a
+// turn of its own at the run's end.
+//
+// Mutation: hand back as a run ends only its meet's words, or hand back all that
+// waits on a run as it starts to wait in a meet, and a case goes red.
+func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
+	t.Parallel()
+	for _, meets := range []bool{false, true} {
+		t.Run("in a meet meanwhile "+strconv.FormatBool(meets), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, m, _ := fullMeetRig(t, true)
+			ran := subscribeBeside(t, r)
+			row := mustRow(t, r.store, "run-1")
+			ledger := newBridgeLedger(r.store)
+			ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: row.Round})
+			if err := ledger.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "code_open_change"}, Seq: 1,
+				StartedAt: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
+				Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
+				t.Fatal(err)
+			}
+			refused := r.commentOn(t, "lead", "c-1", "drop the old flag with it", 7).ID.String()
+			if got := r.filed(t); slices.Contains(got, refused) {
+				t.Fatal("the full record took the comment")
+			}
+			if meets {
+				run := mustRow(t, r.store, "run-1")
+				readAll(t, r, run)
+				if _, err := r.e.parkInMeet(ctx, run, m, "swe"); err != nil {
+					t.Fatal(err)
+				}
+				if got := mustRow(t, r.store, "run-1"); got.Status != sandbox.StatusAwaiting || got.MeetWait == nil ||
+					got.MeetWait.Heard != nil {
+					t.Fatalf("the run left its wait in the meet: %s, %+v", got.Status, got.MeetWait)
+				}
+			}
+			if got := ran(); len(got) != 0 {
+				t.Fatalf("turns ran on %v while the run the comment is about still stood", got)
+			}
+
+			run, decided, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+				License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
+			if err != nil || !decided {
+				t.Fatalf("deciding the run's ending: %v, %v", decided, err)
+			}
+			if _, finished, err := r.store.Finish(ctx, "run-1", run.Ending.ID); err != nil || !finished {
+				t.Fatalf("finishing the run: %v, %v", finished, err)
+			}
+			if err := r.e.sandbox.Load().coordinator.OnStarted(ctx,
+				types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the comment to run as a turn of its own", func() bool { return len(ran()) == 1 })
+			if got := ran(); !slices.Equal(got[0], []string{refused}) {
+				t.Errorf("the turn after the run took %v, want the comment %s", got[0], refused)
 			}
 		})
 	}
