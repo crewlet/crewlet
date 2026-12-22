@@ -323,39 +323,61 @@ func TestAPooledConnectionOnAnotherFileIsReplaced(t *testing.T) {
 	}
 }
 
-// A FILE PUT IN ANOTHER'S PLACE UNDER A RUNNING NODE is another file: its
-// connections would read one database and the ones already open the other.
+// deletingDriver deletes each file it has opened.
+type deletingDriver struct{ driver.Driver }
+
+func (d deletingDriver) Open(path string) (driver.Conn, error) {
+	conn, err := d.Driver.Open(path)
+	return conn, errors.Join(err, os.Remove(path))
+}
+
+// THE FILE A CONNECTOR OPENED FIRST IS ITS FILE. Another at its path, which a
+// delete leaves too, since an open makes a new one, would have the pool's
+// connections on two databases, and is refused in words that say so.
 //
-// Mutation, red: compare each connection with the path alone.
+// Mutations, each red: compare each connection with the path alone; say a file
+// gone from both names is another file.
 func TestAFileReplacedUnderAConnectorIsAnother(t *testing.T) {
 	t.Parallel()
 	if err := prepareTursoLibrary(); err != nil {
 		t.Fatal(err)
 	}
-	drv, err := registeredDriver()
-	if err != nil {
-		t.Fatal(err)
+	drv, unregistered := registeredDriver()
+	if unregistered != nil {
+		t.Fatal(unregistered)
 	}
-	path := filepath.Join(t.TempDir(), "x.db")
-	c := &connector{drv: drv, path: path}
-	for range 2 {
-		var conn driver.Conn
-		if conn, err = c.Connect(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if err = conn.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = os.Rename(path, path+".old"); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := c.Connect(t.Context())
-	if err == nil {
-		_ = conn.Close()
-	}
-	if !errors.Is(err, ErrWrongFile) || !strings.Contains(err.Error(), "replaced") {
-		t.Errorf("connect = %v once another file is at the path, want it refused as replaced", err)
+	for name, tc := range map[string]struct {
+		drv  driver.Driver
+		done func(path string) error
+	}{
+		"replaced":             {drv, func(path string) error { return os.Rename(path, path+".old") }},
+		"deleted":              {drv, os.Remove},
+		"deleted as it opened": {deletingDriver{drv}, func(string) error { return nil }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "x.db")
+			c := &connector{drv: drv, path: path}
+			// Two, and both still open, as a running node's are.
+			for range 2 {
+				held, err := c.Connect(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = held.Close() }()
+			}
+			if err := tc.done(path); err != nil {
+				t.Fatal(err)
+			}
+			c.drv = tc.drv
+			conn, err := c.Connect(t.Context())
+			if err == nil {
+				_ = conn.Close()
+			}
+			if !errors.Is(err, ErrWrongFile) || !strings.Contains(err.Error(), "replaced or deleted") {
+				t.Errorf("connect = %v, want it refused as replaced or deleted", err)
+			}
+		})
 	}
 }
 

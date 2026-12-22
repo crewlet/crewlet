@@ -1840,8 +1840,10 @@ log says so at ERROR, `store_wrong_file`, naming both files. The other file may
 be a new, empty database with an odd name in the working directory; it is left
 for you, and may be deleted if nobody knows it. Three in a row fail the read or
 write, or the boot, with "the driver opened another file". The same line comes up
-with `replaced=true` when a store file is replaced while the engine runs: stop
-the engine before you replace one. A store path may not hold a `?`, which the
+with `replaced=true` when a store file is replaced or deleted while the engine
+runs. After a delete, the file there now is a new, empty one the driver made, so
+put the right file there before you restart. Stop the engine before you touch a
+store file. A store path may not hold a `?`, which the
 driver reads as the start of its own options.
 
 **Turso keeps a native library cache, and the engine prepares it before the

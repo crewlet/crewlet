@@ -126,13 +126,15 @@ var ErrWrongFile = errors.New("store: the driver opened another file")
 // three of them, came to another file.
 type wrongFileError struct {
 	want, opened string
-	// replaced is a file that is at the path, and was not at first.
+	// replaced is the node's own file put aside: another is at its path, which
+	// may be one the driver made because it was deleted, or none is.
 	replaced bool
 }
 
 func (e *wrongFileError) Error() string {
 	if e.replaced {
-		return fmt.Sprintf("%v: the file at %s was replaced while this process had it open; restart it",
+		return fmt.Sprintf("%v: the file at %s was replaced or deleted while this process had it open; "+
+			"put the right one there, then restart",
 			ErrWrongFile, e.want)
 	}
 	return fmt.Sprintf("%v: asked for %s, it is on %s", ErrWrongFile, e.want, e.opened)
@@ -210,8 +212,10 @@ func (c *connector) onFile(ctx context.Context, conn driver.Conn) error {
 	}
 	want, err := os.Stat(c.path)
 	if errors.Is(err, os.ErrNotExist) {
-		// An open creates its file, so a new database's is elsewhere.
-		return c.refuse(ctx, opened, false)
+		// An open creates its file, so a new database's is elsewhere. Where
+		// that one is gone as well, it was deleted since.
+		_, err = os.Stat(opened)
+		return c.refuse(ctx, opened, opened != "" && errors.Is(err, os.ErrNotExist))
 	}
 	if err != nil {
 		return fmt.Errorf("store: the file a connection is to be on: %w", err)
@@ -239,8 +243,9 @@ func (c *connector) refuse(ctx context.Context, opened string, replaced bool) er
 	detail := "the connection was closed before any statement of its caller's ran, and another is " +
 		"opened in its place; that file is left as it is, and one nobody knows may be deleted"
 	if replaced {
-		detail = "the file at this path was replaced while this process had it open, so its " +
-			"connections would be on two databases: restart it"
+		detail = "the file at this path was replaced or deleted while this process had it open, so " +
+			"its connections would be on two databases; after a delete the one there now is new " +
+			"and empty. Put the right one there, then restart"
 	}
 	log.ErrorContext(ctx, "store_wrong_file", "path", c.path, "opened", opened, "replaced", replaced,
 		"detail", detail)
