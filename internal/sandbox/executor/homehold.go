@@ -70,9 +70,10 @@ const (
 // ([heldReap]): it no longer keeps the person's own from going back, nor
 // another text from a skill's name ([heldLeaseReap]). A minute costs a box one
 // touch per held file; three ride out one missed touch plus the loop's own
-// drift (60 sleeps of a second and its work run past the minute) and clocks
-// seconds apart. A run's life has no bound to lease by instead: a turn has a
-// wall-clock cap only where a schedule's timeout_seconds sets one.
+// drift (60 sleeps of a second and its work run past the minute). No clocks need
+// agree: now is the file system's own time too ([heldReapBy]). A run's life has
+// no bound to lease by instead: a turn has a wall-clock cap only where a
+// schedule's timeout_seconds sets one.
 const (
 	heldRefreshSeconds = 60
 	heldLapseSeconds   = 3 * heldRefreshSeconds
@@ -122,11 +123,12 @@ func heldLock(failed string) string {
 
 // heldLockNow is [heldLock] for a look that waits on nobody: it exits, saying
 // nothing, where the lock stands taken or can't be written, but breaks one as
-// old as a lease ([heldLapseSeconds]), whose holder was killed.
+// old as a lease ([heldLapseSeconds]) beside its own token file, written now
+// ([heldReapBy]): that one's holder was killed.
 func heldLockNow() string {
-	return heldLockFrom(fmt.Sprintf(`hlc=%d hlb=0 hls=; if [ -e "$k.lock" ]; then %s; hrw=$(date +%%s); case $hra in ''|*[!0-9]*) ;; `+
-		`*) %s; if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d; fi;; esac; fi`,
-		heldLockGiveUp, heldTime(`"$k.lock"`), heldAge, heldLapseSeconds, heldLockBreak), "exit 0", "exit 0")
+	return heldLockFrom(fmt.Sprintf(`hlc=%d hlb=0 hls=; if [ -e "$k.lock" ]; then { : > "$k.lockn.$hln"; } 2> /dev/null; %s; hrw=$hra; %s; `+
+		`%s; if [ "$hrg" -ge %d ]; then hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hls=:$hlr hlb=%d; fi; fi`,
+		heldLockGiveUp, heldTime(`"$k.lockn.$hln"`), heldTime(`"$k.lock"`), heldAge, heldLapseSeconds, heldLockBreak), "exit 0", "exit 0")
 }
 
 // heldLockFrom is [heldLock] beginning with its counts as start sets them, and
@@ -207,14 +209,18 @@ func heldLeaseReap() string {
 
 // heldReapBy is [heldReap], proof what proves an entry live beside its lease,
 // edited whether "$t" was changed since the entry "$f"'s holder was last alive.
+// NOW IS THE TIME OF THE LOCK, a file this take has just written ([heldPut]): an
+// entry's time is the file system's, which no box's own clock need agree with. A
+// take that stood still since reads it early, which counts nobody as dead.
 func heldReapBy(proof, edited string) string {
-	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r= hed=1; for f in "$k.d"/*; do `+
+	return fmt.Sprintf(`hn=$(uname -n); %[7]s; hrw=$hra; m= b= r= hed=1; for f in "$k.d"/*; do `+
 		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; %[6]s || hed=; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; %[1]s`+
 		`%[5]s; `+
 		`case $hra in ''|*[!0-9]*) echo "crewlet: no time of $f could be read, so its holder is kept as live" >&2; `+
 		`b=1; continue;; esac; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
-		`%[3]s; r=1; done`, proof, heldLapseSeconds, removeAny(`"$f"`), heldAge, heldTime(`"$f"`), edited)
+		`%[3]s; r=1; done`, proof, heldLapseSeconds, removeAny(`"$f"`), heldAge, heldTime(`"$f"`), edited,
+		heldTime(`"$k.lock"`))
 }
 
 // heldTime is the shell setting hra to when the file the shell word names was
@@ -223,15 +229,23 @@ func heldTime(word string) string {
 	return `hra=$(stat -c %Y -- ` + word + ` 2> /dev/null) || hra=$(stat -f %m -- ` + word + ` 2> /dev/null) || hra=`
 }
 
+// heldNow is the shell setting hrw to now for a look that takes no lock
+// ([heldReapBy]): the time of a directory it makes at the shell word and removes,
+// on the file system of what it judges, "" where it can't. One a killed look
+// left there is read early.
+func heldNow(word string) string {
+	return `mkdir ` + word + ` 2> /dev/null || :; ` + heldTime(word) + `; hrw=$hra; rmdir ` + word + ` 2> /dev/null || :`
+}
+
 // heldAge is the shell setting hrg to the seconds between the clock readings
 // hra (an entry's time) and hrw (now), exactly, negative for an entry ahead
-// of this clock: their upper digits (all but the last six) are compared as
-// numbers, and the age is the last six digits' difference where they agree,
-// with 10⁶ added or taken where they differ by one. Upper digits further
-// apart, or no reading, set more than any lease. So a shell of 32-bit
-// integers (mksh), which wraps the clock itself from 2038-01-19, meets no
-// number past 2·10⁶ ([sinceShell]).
-const heldAge = `hrg=9999999; case $hrw:$hra in :*|*:|*[!0-9:]*) ;; *) hrp=${hrw%??????} hrq=${hra%??????}; ` +
+// of now: their upper digits (all but the last six) are compared as numbers,
+// and the age is the last six digits' difference where they agree, with 10⁶
+// added or taken where they differ by one. Upper digits further apart set more
+// than any lease; either not read sets 0, so nobody is dead for want of a clock.
+// So a shell of 32-bit integers (mksh), which wraps the clock itself from
+// 2038-01-19, meets no number past 2·10⁶ ([sinceShell]).
+const heldAge = `hrg=0; case $hrw:$hra in :*|*:|*[!0-9:]*) ;; *) hrg=9999999 hrp=${hrw%??????} hrq=${hra%??????}; ` +
 	`hrs=${hrw#"$hrp"} hrt=${hra#"$hrq"}; case ${#hrs}${#hrt} in 66) if [ "$hrp" = "$hrq" ]; then ` +
 	`hrg=$((1$hrs - 1$hrt)); elif [ "${#hrp}" = "${#hrq}" ] && [ "${#hrq}" -le 9 ] && [ "$((1$hrq + 1))" = "1$hrp" ]; ` +
 	`then hrg=$((1$hrs + 1000000 - 1$hrt)); elif [ "${#hrp}" = "${#hrq}" ] && [ "${#hrp}" -le 9 ] && ` +

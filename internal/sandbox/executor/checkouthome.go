@@ -162,7 +162,8 @@ const stagingRecord = ".staging"
 // in its sibling staging ([siblingStagings]) and its record, and every other
 // box's whose lease lapsed: its script touches it as it does a shared hold's
 // entry ([heldRefresh], [heldLapseSeconds]), so one touched since is being
-// built in. A time that cannot be read removes nothing. A lapsed one is
+// built in. Now is the directory's own time ([heldNow]), and a time that
+// cannot be read removes nothing. A lapsed one is
 // renamed before it is removed, so a run that only stalled past its lease
 // finds its copy gone and moves no half of it into place. Nothing where the
 // skills directory is not there.
@@ -170,12 +171,12 @@ func (h checkoutHome) removeSiblingStaging() string {
 	if h.skills == "" {
 		return ":"
 	}
-	return fmt.Sprintf(`{ rm -rf %[1]s; rs=$(cd -P %[2]s 2> /dev/null && cd .. && pwd -P) && { rm -rf "$rs"/%[3]s; hrw=$(date +%%s); `+
+	return fmt.Sprintf(`{ rm -rf %[1]s; rs=$(cd -P %[2]s 2> /dev/null && cd .. && pwd -P) && { rm -rf "$rs"/%[3]s; %[8]s; `+
 		`for rsf in "$rs"/%[4]s*; do [ -d "$rsf" ] && [ ! -L "$rsf" ] || continue; %[5]s; `+
-		`case $hrw:$hra in :*|*:|*[!0-9:]*) continue;; esac; %[6]s; [ "$hrg" -ge %[7]d ] || continue; `+
+		`%[6]s; [ "$hrg" -ge %[7]d ] || continue; `+
 		`mv "$rsf" "$rsf.gone" 2> /dev/null && rm -rf "$rsf.gone"; done; }; } || :`,
 		shellword.Quote(h.state+stagingRecord), shellword.Quote(h.skills), shellword.Quote(siblingStagings+h.box),
-		siblingStagings, heldTime(`"$rsf"`), heldAge, heldLapseSeconds)
+		siblingStagings, heldTime(`"$rsf"`), heldAge, heldLapseSeconds, heldNow(`"$rs"/`+shellword.Quote(siblingStagings+h.box+".now")))
 }
 
 // checkoutSpec is what a runner's harness reads from a checkout's root, for

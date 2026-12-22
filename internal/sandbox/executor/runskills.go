@@ -275,11 +275,12 @@ func releaseRunSkills(dir string, held func(string) string, paths Paths) string 
 // ones no live run holds any more, giving back what stood there
 // ([dropDeadHold]): their boxes may never launch again, and every harness that
 // reads dir lists them until then. What a launch killed as it took a hold left
-// of its own goes too, once as old as a lease ([skillIn], [skillNew]). A skill
-// with no hold beside it stays, and a failure is said alone.
+// of its own goes too, once as old as a lease ([skillIn], [skillNew]), now read
+// where the first of them is met ([heldNow]). A skill with no hold beside it
+// stays, and a failure is said alone.
 func dropDeadSkills(dir string) string {
-	old := `skold() { ` + heldTime(`"$1"`) + `; hrw=$(date +%s); case $hra in ''|*[!0-9]*) return 1;; esac; ` + heldAge +
-		`; [ "$hrg" -ge ` + strconv.Itoa(heldLapseSeconds) + ` ]; }; `
+	old := `hrw=; skold() { { [ -e "$1" ] || [ -L "$1" ]; } || return 1; [ -n "$hrw" ] || { ` + heldNow(`BESIDE$$`) + `; }; ` +
+		heldTime(`"$1"`) + `; ` + heldAge + `; [ "$hrg" -ge ` + strconv.Itoa(heldLapseSeconds) + ` ]; }; `
 	return strings.NewReplacer("INSIDE", heldShared+skillIn, "BESIDE", shellword.Quote(dir)+"/"+skillNew, "NEW", skillNew,
 		"DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
 		"GONE", skillDirGone()).Replace(
