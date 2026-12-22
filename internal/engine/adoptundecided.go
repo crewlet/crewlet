@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -24,28 +26,40 @@ import (
 // The other two logs keep nothing waiting, since what is lost of them comes back:
 // a missing vector is computed again, and a usage day is published again after an
 // adoption ([usage.Publisher.RowsReplaced]).
+//
+// Every log at once, from the ends the join has just read: a boot waits for this.
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,
-	want statelog.OfferRequest, fleet map[string]uint32) ([]statelog.LostRows, error) {
+	created map[string]time.Time, ends map[string]statelog.LogEnds, fleet map[string]uint32) ([]statelog.LostRows, error) {
 
-	var kept []statelog.LostRows
-	for _, domain := range registeredDomains() {
+	domains := registeredDomains()
+	lost := make([]*statelog.LostRows, len(domains))
+	errs := make([]error, len(domains))
+	var wg sync.WaitGroup
+	for i, domain := range domains {
 		name := domain.Name()
 		if !domain.ClaimsIdentity() {
 			continue
 		}
 		cp, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
 		if err != nil {
-			return nil, err
+			errs[i] = err
+			break
 		}
 		if !found || passedByAReanchor(domain, cp.At, found, fleet[name]) {
 			continue
 		}
-		lost, err := statelog.RowsTheLogLost(ctx, logs[name], s.db, want.StreamCreatedAt[name], cp)
-		if err != nil {
-			return nil, err
+		wg.Go(func() {
+			lost[i], errs[i] = statelog.RowsTheLogLost(ctx, logs[name], s.db, created[name], ends[name], cp)
+		})
+	}
+	wg.Wait()
+	var kept []statelog.LostRows
+	for i := range domains {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
-		if lost != nil {
-			kept = append(kept, *lost)
+		if lost[i] != nil {
+			kept = append(kept, *lost[i])
 		}
 	}
 	return kept, nil

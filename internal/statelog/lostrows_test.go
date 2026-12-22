@@ -69,7 +69,12 @@ func TestWhatTheRowsHoldThatTheLogLost(t *testing.T) {
 			if tc.rebuilt {
 				created = created.Add(time.Hour)
 			}
-			got, err := statelog.RowsTheLogLost(t.Context(), h.fetch, h.db, created, cp)
+			first, last, err := h.fetch.Bounds(t.Context())
+			if err != nil {
+				t.Fatalf("read the log's ends: %v", err)
+			}
+			got, err := statelog.RowsTheLogLost(t.Context(), h.fetch, h.db, created,
+				statelog.LogEnds{First: first, Last: last}, cp)
 			if err != nil {
 				t.Fatalf("RowsTheLogLost: %v", err)
 			}

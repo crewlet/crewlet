@@ -1085,10 +1085,20 @@ func compareCheckpoint(ctx context.Context, log CheckpointLog, at Position,
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's ends to verify the "+
 			"record at the checkpoint %s: %w", at.Stream, at, err)
 	}
+	return compareRecord(ctx, log, at, consumed, LogEnds{First: first, Last: last})
+}
+
+// compareRecord is [compareCheckpoint] over ends the caller already read.
+func compareRecord(ctx context.Context, log LogReader, at Position, consumed time.Time,
+	ends LogEnds) (checkpointCheck, time.Time, error) {
+
+	if at.Seq == 0 || consumed.IsZero() {
+		return checkpointSettled, time.Time{}, nil
+	}
 	switch {
-	case pastEnd(at.Seq, last):
+	case pastEnd(at.Seq, ends.Last):
 		return checkpointUnreached, time.Time{}, nil
-	case at.Seq < first:
+	case at.Seq < ends.First:
 		return checkpointSettled, time.Time{}, nil
 	}
 	_, _, held, ok, err := log.At(ctx, at.Seq)
