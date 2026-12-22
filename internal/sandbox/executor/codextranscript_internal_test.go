@@ -13,13 +13,13 @@ import (
 )
 
 // codexArchive is rollout packed as a Codex run packs it: a gzipped tar of
-// one member ([codexArchiveMember]).
+// one member, named by its path under sessions/.
 func codexArchive(t *testing.T, rollout []byte) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	zw := gzip.NewWriter(&out)
 	tw := tar.NewWriter(zw)
-	h := &tar.Header{Name: codexArchiveMember(codexThread), Mode: 0o600, Size: int64(len(rollout)),
+	h := &tar.Header{Name: codexOwnPath, Mode: 0o600, Size: int64(len(rollout)),
 		Typeflag: tar.TypeReg}
 	if err := tw.WriteHeader(h); err != nil {
 		t.Fatal(err)

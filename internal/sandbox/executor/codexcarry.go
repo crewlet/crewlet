@@ -11,12 +11,12 @@ import (
 // A CODEX SESSION CARRIED BETWEEN BOXES is its rollout alone (codexrollout.go):
 // a resume needs nothing else of CODEX_HOME, finds the file by its name
 // anywhere under sessions/, and continues it in another cwd (measured on
-// 0.171.0). So the archive is a gzipped tar of ONE member,
-// [codexArchiveMember], laid out as Claude Code's is ([archiveTar]): the scrub
-// rewrites a `.jsonl` member line by line, as it does a Claude transcript. A
-// pack copies the rollout's whole lines only, never a line Codex is still
-// writing; the rollout is append-only, so a copy beside a working Codex is a
-// prefix of the session and needs no lock ([Codex.PackSave]).
+// 0.171.0). So the archive is a gzipped tar of ONE member, laid out as Claude
+// Code's is ([archiveTar]): the scrub rewrites a `.jsonl` member line by line,
+// as it does a Claude transcript. A pack copies the rollout's whole lines only,
+// never a line Codex is still writing; the rollout is append-only, so a copy
+// beside a working Codex is a prefix of the session and needs no lock
+// ([Codex.PackSave]).
 
 // The capabilities the carry gives [Codex], held at compile time.
 var (
@@ -36,14 +36,11 @@ var (
 const codexCarryRelease = "0.171.0"
 
 // codexArchiveFormat is the layout a Codex run packs its session in: a gzipped
-// tar of the rollout's whole lines as one member ([codexArchiveMember]),
-// restored to [codexRestoredRollout]. A change to what is packed is a new
-// format, which a box of this build refuses rather than reads.
-const codexArchiveFormat = 1
-
-// codexArchiveMember is the one member of a Codex archive: the rollout under
-// the name it is restored by, which a resume finds ([codexRestoredRollout]).
-func codexArchiveMember(threadID string) string { return codexCarriedName(threadID) }
+// tar of the rollout's whole lines as one member, named by the rollout's path
+// under sessions/ ([codexMemberOf]) and restored to that path
+// ([codexRestore]). A change to what is packed is a new format, which a box of
+// this build refuses rather than reads.
+const codexArchiveFormat = 2
 
 // Resumes says Codex continues a session it reported: `exec resume <id>`
 // continues the rollout of that thread, under the same id.
@@ -178,7 +175,7 @@ func codexPack(paths Paths, staged, dest, nothing, compressed string) string {
 
 // codexPackAt is a pack trimmed past at: the rollout of the thread whose id is
 // in sid copied to its whole lines (wc counts the newlines, head copies that
-// many lines of a file that only grows) under [codexArchiveMember], trimmed
+// many lines of a file that only grows) as the member [codexMemberOf] names, trimmed
 // ([trimStaged], [trimPacked]), tarred and gzipped in staged, its digest
 // recorded ([packDigest]) and moved over dest, its trim said beside it
 // ([trimMarked]); packed=1 where it was. nothing is the shell run where the box
@@ -190,19 +187,20 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
-	member := `rollout-` + codexCarriedStamp + `-"$sid".jsonl`
+	const member = `"$pm"`
 	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
 	repack := fmt.Sprintf(`tar -czf %s -C %s %s < /dev/null > /dev/null 2>> %s`, capture, in, member, errs)
-	line(`pf= pn=0 pz= zw=`)
+	line(`pf= pm= pn=0 pz= zw=`)
 	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
 		q(paths.CodexSessions()), q(paths.CodexNoteHelper()), q(codexCompressedNoHelper),
 		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()))
-	line(`if [ -n "$pf" ] && [ -f "$pf" ] && [ ! -L "$pf" ]; then pn=$(wc -l < "$pf" 2> /dev/null | tr -d ' '); fi`)
+	line(`if [ -n "$pf" ]; then %s; fi`, codexMemberOf(paths))
+	line(`if [ -n "$pm" ] && [ -f "$pf" ] && [ ! -L "$pf" ]; then pn=$(wc -l < "$pf" 2> /dev/null | tr -d ' '); fi`)
 	line(`if %s; then`, sizePast("pn", 0))
 	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    trm=%s/%s`, in, member)
-	line(`    rm -rf %[1]s; if mkdir -p %[2]s && head -n "$pn" "$pf" > "$trm" 2> %[3]s && %[4]s && %[5]s && %[6]s && %[7]s && %[8]s && mv -f %[9]s %[10]s; then packed=1; %[11]s; else echo "crewlet: the session $sid was not packed to be continued in another box: $(cat %[3]s 2> /dev/null)" >&2; fi`,
-		q(staged), in, errs, trimStaged(Codex{}, at, `"$trm"`), repack,
+	line(`    rm -rf %[1]s; if mkdir -p "${trm%%/*}" && head -n "$pn" "$pf" > "$trm" 2> %[2]s && %[3]s && %[4]s && %[5]s && %[6]s && %[7]s && mv -f %[8]s %[9]s; then packed=1; %[10]s; else echo "crewlet: the session $sid was not packed to be continued in another box: $(cat %[2]s 2> /dev/null)" >&2; fi`,
+		q(staged), errs, trimStaged(Codex{}, at, `"$trm"`), repack,
 		trimPacked(Codex{}, at, `"$trm"`, staged, repack), packDigest(paths, "sid", staged), packUnmark(dest),
 		capture, q(dest), trimMarked(dest)+"; "+wholeKept(paths, "sid", staged, dest))
 	line(`    rm -rf %s`, q(staged))
@@ -383,20 +381,25 @@ func codexIndented(lines string) string {
 // staging, its one member required to be a plain file, every other rollout of
 // the thread under sessions/ removed, compressed ones too (a resume takes the
 // first it finds, and a dated `.zst` before the restored one: measured on
-// 0.171.0), and the member moved to [codexRestoredRollout] LAST, so a box
-// that holds it holds it whole.
+// 0.171.0), and the member moved to its own path LAST, so a box that holds it
+// holds it whole. THE PATH IS THE ONE CODEX GAVE IT: a box that ran the thread
+// names that path in Codex's own state database, and Codex refuses a thread
+// whose row names a file that is gone rather than look for another.
 func codexRestore(paths Paths, thread string) string {
 	q := shellword.Quote
-	in := paths.SessionStaging() + "/in"
-	from := in + "/" + codexArchiveMember(thread)
+	in := q(paths.SessionStaging() + "/in")
+	name := codexRolloutHead + q(thread+".jsonl")
 	return strings.Join([]string{
 		"rm -rf " + q(paths.SessionStaging()),
-		"mkdir -p " + q(in) + " " + q(paths.CodexSessions()),
-		"tar -xzf " + q(paths.SessionCarried()) + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
-		"[ -f " + q(from) + " ]",
-		"[ ! -L " + q(from) + " ]",
+		"mkdir -p " + in + " " + q(paths.CodexSessions()),
+		"tar -xzf " + q(paths.SessionCarried()) + " -C " + in + " < /dev/null > /dev/null 2>&1",
+		"pm= && for pf in " + in + "/" + name + " " + in + "/" + codexRolloutDays + name +
+			`; do if [ -f "$pf" ] && [ ! -L "$pf" ]; then pm=${pf#` + in + `/}; fi; done`,
+		`[ -n "$pm" ]`,
 		shellword.OverFound("find "+q(paths.CodexSessions())+" -type f \\( -name "+q("rollout-*-"+thread+".jsonl")+
 			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "rm -f"),
-		"mv " + q(from) + " " + q(codexRestoredRollout(paths, thread)),
+		"pf=" + q(paths.CodexSessions()) + `/"$pm"`,
+		`mkdir -p "${pf%/*}"`,
+		"mv " + in + `/"$pm" "$pf"`,
 	}, " && ")
 }

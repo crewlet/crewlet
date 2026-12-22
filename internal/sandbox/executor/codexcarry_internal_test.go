@@ -6,9 +6,12 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +20,10 @@ import (
 
 // codexThread is the thread of the rollout fixture ([codexRolloutFixture]).
 const codexThread = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
+
+// codexOwnPath is where codexBox's rollout stands under sessions/, as Codex
+// names one, and so the member it is packed as.
+const codexOwnPath = "2026/11/21/rollout-2026-11-21T18-33-59-" + codexThread + ".jsonl"
 
 // codexBox is a box home with Codex's rollout of codexThread written where
 // Codex dates it, holding rollout.
@@ -134,13 +141,12 @@ func codexFile(t *testing.T, path string) []byte {
 // A CODEX SESSION PACKED IN ONE BOX IS RESUMED FROM A FRESH CODEX_HOME IN
 // ANOTHER CWD: the run's capture packs the rollout's whole lines as the one
 // member, its digest kept; the gate of a box that holds nothing restores it
-// under the name a resume looks for, at the sessions root, records its digest
-// and names the thread to resume. A resume needs nothing else and no matching
+// at the path it had in the first box, records its digest and names the thread
+// to resume. A resume needs nothing else and no matching
 // cwd (measured on 0.171.0), so the restored file alone is the session.
 //
-// Mutation: pack the torn tail, pack under another member name, restore under
-// a name without the thread id or outside sessions/, or skip the digest, and a
-// case below fails.
+// Mutation: pack the torn tail, pack under another member name, restore at
+// another path, or skip the digest, and a case below fails.
 func TestACodexSessionPackedInOneBoxIsResumedFromAFreshCodexHome(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
@@ -152,9 +158,9 @@ func TestACodexSessionPackedInOneBoxIsResumedFromAFreshCodexHome(t *testing.T) {
 	}
 	archive := codexFile(t, from.SessionCapture())
 	members := codexMembers(t, archive)
-	if len(members) != 1 || members[codexArchiveMember(codexThread)] != string(whole) {
+	if len(members) != 1 || members[codexOwnPath] != string(whole) {
 		t.Fatalf("the capture holds %d members, want the rollout's whole lines as %s", len(members),
-			codexArchiveMember(codexThread))
+			codexOwnPath)
 	}
 	if !strings.Contains(string(codexFile(t, from.SessionDigests())), codexThread+" ") {
 		t.Error("the capture kept no digest of its archive")
@@ -168,11 +174,11 @@ func TestACodexSessionPackedInOneBoxIsResumedFromAFreshCodexHome(t *testing.T) {
 	if s != codexThread || k != "yes" || w != "" {
 		t.Fatalf("the gate named %q continued %q why %q, want the carried thread continued", s, k, w)
 	}
-	if got := codexFile(t, codexRestoredRollout(to, codexThread)); !bytes.Equal(got, whole) {
+	if got := codexFile(t, codexDated(to)); !bytes.Equal(got, whole) {
 		t.Error("the restored rollout is not the packed one")
 	}
 	found, _, _ := codexShell(t, t.TempDir(), codexRolloutPath(to, codexThread))
-	if strings.TrimSpace(found) != codexRestoredRollout(to, codexThread) {
+	if strings.TrimSpace(found) != codexDated(to) {
 		t.Errorf("the locator found %q, not the restored rollout", found)
 	}
 	if _, err := os.Stat(to.SessionCarried()); !errors.Is(err, os.ErrNotExist) {
@@ -204,7 +210,7 @@ func TestACodexSaveIsTheRolloutsWholeLinesAsTheyStand(t *testing.T) {
 		t.Fatalf("the save exited %d: %s", code, errText)
 	}
 	members := codexMembers(t, codexFile(t, p.SessionSave("t", "1")))
-	if members[codexArchiveMember(codexThread)] != string(whole) {
+	if members[codexOwnPath] != string(whole) {
 		t.Error("the save is not the rollout's whole lines")
 	}
 
@@ -222,12 +228,13 @@ func TestACodexSaveIsTheRolloutsWholeLinesAsTheyStand(t *testing.T) {
 
 // A BOX'S OWN CODEX COPY IS KEPT ONLY WHERE IT HOLDS THE CARRIED ARCHIVE: a
 // copy that went on past the archive (its digest among the box's) is resumed
-// as it stands; one that does not hold it is replaced, every other rollout of
-// the thread removed so the resume finds the restored one; a copy Codex was
-// cut off in is replaced whatever it holds.
+// as it stands; one that does not hold it is replaced, and a copy Codex was cut
+// off in is replaced whatever it holds. THE FILE KEEPS ITS PATH, which Codex's
+// own state database names, and is the thread's only one: another rollout of it
+// under sessions/ is removed.
 //
-// Mutation: restore over a copy that holds the archive, leave the dated copy
-// beside the restored one, or ignore Replaces, and a case below fails.
+// Mutation: restore over a copy that holds the archive, restore under another
+// name, leave a second copy, or ignore Replaces, and a case below fails.
 func TestABoxsOwnCodexCopyIsKeptOnlyWhereItHoldsTheCarriedArchive(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
@@ -238,9 +245,6 @@ func TestABoxsOwnCodexCopyIsKeptOnlyWhereItHoldsTheCarriedArchive(t *testing.T) 
 	archive := codexFile(t, packed.SessionCapture())
 	digests := codexFile(t, packed.SessionDigests())
 	wentOn := append(append([]byte(nil), whole...), `{"type":"event_msg","payload":{"type":"task_started"}}`+"\n"...)
-	dated := func(p Paths) string {
-		return filepath.Join(p.CodexSessions(), "2026", "11", "21", "rollout-2026-11-21T18-33-59-"+codexThread+".jsonl")
-	}
 	for _, c := range []struct {
 		name     string
 		held     bool
@@ -258,6 +262,10 @@ func TestABoxsOwnCodexCopyIsKeptOnlyWhereItHoldsTheCarriedArchive(t *testing.T) 
 				t.Fatal(err)
 			}
 		}
+		second := filepath.Join(p.CodexSessions(), "rollout-2026-12-01T00-00-00-"+codexThread+".jsonl")
+		if err := os.WriteFile(second, wentOn, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(p.SessionCarried(), archive, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -266,11 +274,71 @@ func TestABoxsOwnCodexCopyIsKeptOnlyWhereItHoldsTheCarriedArchive(t *testing.T) 
 			t.Fatalf("%s: the gate named %q continued %q why %q", c.name, s, k, w)
 		}
 		found, _, _ := codexShell(t, p.Home, codexRolloutPath(p, codexThread))
-		if got := codexFile(t, strings.TrimSpace(found)); !bytes.Equal(got, c.want) {
+		if strings.TrimSpace(found) != codexDated(p) {
+			t.Errorf("%s: the resume finds %q, want the path Codex gave it, %s", c.name, found, codexDated(p))
+		}
+		if got := codexFile(t, codexDated(p)); !bytes.Equal(got, c.want) {
 			t.Errorf("%s: the resume finds %d bytes, want %d", c.name, len(got), len(c.want))
 		}
-		if _, err := os.Stat(dated(p)); c.restored != errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s: the dated copy is there: %v, want it removed: %v", c.name, err == nil, c.restored)
+		if _, err := os.Stat(second); c.restored != errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: a second copy is there: %v, want it removed: %v", c.name, err == nil, c.restored)
+		}
+	}
+}
+
+// A CODEX SESSION IS PACKED UNDER THE PATH CODEX GAVE ITS FILE, and a box that
+// never held it gets it there: at the sessions root as in a day's directory. A
+// person's own directory is left out, which a resume does not need, and a file
+// under a name Codex refuses is nothing to pack.
+//
+// Mutation: pack a fixed name, keep any directory, or pack any file with the
+// thread's id, and a row fails.
+func TestACodexSessionIsRestoredAtThePathCodexGaveIt(t *testing.T) {
+	t.Parallel()
+	whole := codexRolloutFixture(t)
+	name := path.Base(codexOwnPath)
+	for _, c := range []struct{ at, member string }{
+		{codexOwnPath, codexOwnPath},
+		{name, name},
+		{"my old runs/" + name, name},
+		{"2026/11/" + name, name},
+		{"rollout-carried-" + codexThread + ".jsonl", ""},
+	} {
+		from := codexBox(t, nil)
+		at := filepath.Join(from.CodexSessions(), c.at)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, whole, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pack := Codex{}.Pack(from, codexThread, from.SessionPackStaging("p"), from.SessionPackHeld("p"), true)
+		_, errText, code := codexShell(t, from.Home, pack)
+		if c.member == "" {
+			if code != packNothing {
+				t.Errorf("%s: the pack exited %d (%s), want packNothing", c.at, code, errText)
+			}
+			continue
+		}
+		if code != 0 {
+			t.Fatalf("%s: the pack exited %d: %s", c.at, code, errText)
+		}
+		archive := codexFile(t, from.SessionPackHeld("p"))
+		if members := codexMembers(t, archive); len(members) != 1 || members[c.member] != string(whole) {
+			t.Errorf("%s: the pack holds %q, want the rollout as %q", c.at, slices.Sorted(maps.Keys(members)), c.member)
+		}
+		if !codexIsMember(c.member) {
+			t.Errorf("%s: a person's read passes the member %q over", c.at, c.member)
+		}
+		to := codexBox(t, nil)
+		if err := os.WriteFile(to.SessionCarried(), archive, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, k, w, _ := codexGate(t, to, to.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+			t.Fatalf("%s: continued %q because %q", c.at, k, w)
+		}
+		if got := codexFile(t, filepath.Join(to.CodexSessions(), c.member)); !bytes.Equal(got, whole) {
+			t.Errorf("%s: the restored rollout is not the packed one", c.at)
 		}
 	}
 }
@@ -500,7 +568,7 @@ func TestACodexBoxRestoresACarriedSessionOnlyOnTheOneSupportedRelease(t *testing
 		if k != c.k || (c.why == "" && w != "") || !strings.Contains(w, c.why) {
 			t.Errorf("%q: continued %q because %q, want %q because %q", c.version, k, w, c.k, c.why)
 		}
-		if _, err := os.Stat(codexRestoredRollout(p, codexThread)); (c.k == "yes") != (err == nil) {
+		if _, err := os.Stat(codexDated(p)); (c.k == "yes") != (err == nil) {
 			t.Errorf("%q: restored %v, want %v", c.version, err == nil, c.k == "yes")
 		}
 	}

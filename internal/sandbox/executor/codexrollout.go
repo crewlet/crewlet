@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -88,27 +89,32 @@ func codexMaterialize(p Paths, thread string) string {
 		shellword.Quote(p.CodexSessions()) + " -thread " + thread + " < /dev/null"
 }
 
-// codexCarriedStamp is the timestamp a carried rollout is named with. A resume
-// takes only `rollout-YYYY-MM-DDThh-mm-ss-<thread>.jsonl` at any depth under
-// sessions/, with any valid time, and refuses another name (measured on
-// 0.171.0: `rollout-carried-<id>.jsonl` was refused as no canonical rollout
-// filename). This one was measured to resume; the thread id alone tells
-// rollouts apart, and a restore removes the thread's others ([codexRestore]).
-const codexCarriedStamp = "2020-01-01T00-00-00"
+// The names Codex gives a rollout under sessions/, as shell patterns before the
+// thread's id: `YYYY/MM/DD/rollout-YYYY-MM-DDThh-mm-ss-<thread>.jsonl`. A
+// resume takes the file name alone at any depth, with any valid time, and
+// refuses another name (measured on 0.171.0: `rollout-carried-<id>.jsonl` was
+// refused as no canonical rollout filename).
+const (
+	codexRolloutDays = "[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/"
+	codexRolloutHead = "rollout-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"
+)
 
-// codexCarriedName is the name a carried rollout of thread is restored under.
-func codexCarriedName(threadID string) string {
-	return "rollout-" + codexCarriedStamp + "-" + threadID + ".jsonl"
-}
+// codexMemberName is a Codex archive's member name, as Go reads it: the
+// rollout's path under sessions/ ([codexArchiveFormat]).
+var codexMemberName = regexp.MustCompile(
+	`^([0-9]{4}/[0-9]{2}/[0-9]{2}/)?rollout-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9_-]+\.jsonl$`)
 
-// codexRestoredRollout is where a carried rollout is restored in a box: the
-// sessions root, under [codexCarriedName]. "" for an id [codexRolloutPath]
-// refuses.
-func codexRestoredRollout(p Paths, threadID string) string {
-	if !sandbox.ValidSessionID(threadID) {
-		return ""
-	}
-	return p.CodexSessions() + "/" + codexCarriedName(threadID)
+// codexIsMember reports whether name is a Codex archive's member, whatever
+// thread it names.
+func codexIsMember(name string) bool { return codexMemberName.MatchString(name) }
+
+// codexMemberOf is the shell that sets pm to the archive member the rollout in
+// pf is packed as: its path under [Paths.CodexSessions], or its file name
+// alone where a person keeps it in a directory Codex does not make; "" where
+// Codex would not resume it by its name. The thread's id is in sid.
+func codexMemberOf(p Paths) string {
+	return fmt.Sprintf(`pm=${pf#%s/}; case "$pm" in %[2]s%[3]s"$sid".jsonl) ;; *) pm=${pm##*/}; case "$pm" in %[3]s"$sid".jsonl) ;; *) pm=;; esac;; esac`,
+		shellword.Quote(p.CodexSessions()), codexRolloutDays, codexRolloutHead)
 }
 
 // codexRollout is what [readCodexRollout] read of one rollout.
