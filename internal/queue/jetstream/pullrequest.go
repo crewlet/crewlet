@@ -176,6 +176,15 @@ func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
 	p.begun = info.NumAckPending > 0
 }
 
+// countsWith reports whether the consumer info describes has delivered exactly what
+// reached this pull, by its own count. A pull not counting yet takes its count from the
+// info ([puller.countFrom]).
+func (p *puller) countsWith(info *jetstream.ConsumerInfo) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.counting || info.Delivered.Consumer == p.arrived
+}
+
 // outOfStep is a delivery the consumer did not count next: what lies between never
 // arrived. NOT where all it missed is this record's own, on the first to arrive: the
 // handle closed before this one was handed it and gave it back, and nothing else is

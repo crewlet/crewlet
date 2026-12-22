@@ -265,6 +265,10 @@
 // because a handle kept on a guess fails every fetch
 // ([DomainConsumer.afterFailedRebuild]).
 //
+// A running loop asks the same of its consumer each time it drops what it held
+// ([DomainConsumer.ResumeAt]), and there no failure is excused: the loop fetches
+// nothing until the reader stands at the checkpoint.
+//
 // # Every connection presents a key
 //
 // ADR-0094. Every embedded broker this package starts installs ONE authenticator

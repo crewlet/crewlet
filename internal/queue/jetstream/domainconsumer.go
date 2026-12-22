@@ -331,17 +331,19 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 
 // ResumeAt implements [statelog.Fetcher]: the next fetch begins with the first record
 // after `after`. A consumer placed there and never pulled from since is there already,
-// as every open and every reset leaves one; any other is rebuilt ([DomainConsumer.Reset]),
-// because what it delivered and nobody consumed would come back behind newer records.
+// as every open and every reset leaves one. Any other is looked up, and rebuilt
+// ([DomainConsumer.Reset]) unless it stands there ([DomainConsumer.standsAt]): what it
+// delivered and nobody consumed comes back an ack window later, behind newer records.
 //
-// NEVER PULLED FROM, not "delivered nothing": a pull nobody served (`503`) is refused
-// alike by a consumer not reachable yet, as one just placed can be, and by one the broker
-// no longer holds, which only the rebuild brings back.
+// LOOKED UP, never told from the pull: a pull nobody served (`503`) is refused alike by a
+// consumer not reachable yet, which stays, and by one the broker no longer holds. A lookup
+// nobody answers rebuilds too, which is always correct and all that brings back a consumer
+// whose own group has no leader.
 func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
+	config := domainConsumerConfig(c.name, after)
 	c.mu.Lock()
-	closed := c.closed
-	there := c.cons != nil && c.pull == nil &&
-		c.want.OptStartSeq == domainConsumerConfig(c.name, after).OptStartSeq
+	closed, p := c.closed, c.pull
+	there := c.cons != nil && p == nil && c.want.OptStartSeq == config.OptStartSeq
 	c.mu.Unlock()
 	switch {
 	case closed:
@@ -350,7 +352,28 @@ func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
 	case there:
 		return nil
 	}
+	if cons, err := c.lookup(ctx); err == nil && c.standsAt(ctx, cons.CachedInfo(), p, after) {
+		c.mu.Lock()
+		c.cons, c.want = cons, config
+		c.mu.Unlock()
+		return nil
+	}
 	return c.Reset(ctx, after)
+}
+
+// standsAt reports whether the consumer info describes hands over the first record after
+// `after` next, to the reader p (nil for one that has not pulled yet): it agrees with that
+// position ([driftOf]), and has delivered exactly what p counted. A higher count is a
+// delivery p never had, and a lower one an answer from a member behind the leader that
+// served p, which would call a consumer in place that is past it.
+func (c *DomainConsumer) standsAt(ctx context.Context, info *jetstream.ConsumerInfo,
+	p *puller, after uint64) bool {
+
+	if info == nil || p != nil && !p.countsWith(info) {
+		return false
+	}
+	drift, _, _ := c.driftFrom(ctx, info, after)
+	return drift == driftNone
 }
 
 // consumerFor is the current broker-side consumer, created if a failed reset
@@ -418,21 +441,7 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 			return fmt.Errorf("read the consumer's state: %w", err)
 		}
 	}
-	// Raw positions are judged first, and the stream's first sequence read
-	// only when it can change the answer ([consumerDrift.firstMatters]), so
-	// the in-flight consumer a busy restart leaves costs no request. When that
-	// read fails the skip is not credited and the consumer is rebuilt, which
-	// is always correct, so the failure does not fail the open.
-	drift := driftOf(info.Delivered.Stream, info.AckFloor.Stream,
-		info.NumAckPending, 0, after)
-	var first uint64
-	var firstErr error
-	if drift.firstMatters() {
-		if first, firstErr = c.q.firstSequence(ctx, c.stream); firstErr == nil {
-			drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream,
-				info.NumAckPending, first, after)
-		}
-	}
+	drift, first, firstErr := c.driftFrom(ctx, info, after)
 	if drift == driftNone {
 		// Kept as it is: every consumer of this name came from
 		// [domainConsumerConfig]. The rebuild below takes the boot's ctx, as
@@ -487,6 +496,26 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 	c.q.log.Log(ctx, level, "jetstream_domain_consumer_rebuilt",
 		append(attrs, "detail", detail)...)
 	return nil
+}
+
+// driftFrom is how the consumer info describes disagrees with a checkpoint at
+// `after`, with the stream's first sequence where it was read.
+//
+// Raw positions are judged first, and the first sequence read only when it can
+// change the answer ([consumerDrift.firstMatters]), so the in-flight consumer a
+// busy restart leaves costs no request. When that read fails the skip is not
+// credited and the drift stands: the rebuild it asks for is always correct.
+func (c *DomainConsumer) driftFrom(ctx context.Context, info *jetstream.ConsumerInfo,
+	after uint64) (drift consumerDrift, first uint64, firstErr error) {
+
+	drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream, info.NumAckPending, 0, after)
+	if drift.firstMatters() {
+		if first, firstErr = c.q.firstSequence(ctx, c.stream); firstErr == nil {
+			drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream,
+				info.NumAckPending, first, after)
+		}
+	}
+	return drift, first, firstErr
 }
 
 // afterFailedRebuild is what an open does when the rebuild of a consumer that

@@ -1806,8 +1806,114 @@ func TestAConsumerMadeAnewUnderItsReaderFailsTheFetch(t *testing.T) {
 	}
 }
 
+// A READER AT ITS CHECKPOINT IS LEFT ALONE, its pull and its count with it: a pull ends
+// whenever the consumer's leader moves, on every idle log at once, and a rebuild each is
+// a delete and a create of the fleet's metadata group. One that owes the reader anything
+// is made anew, and hands it over.
+//
+// Mutations: rebuilt whatever it holds, and the first case pays for it; the state the
+// broker answers not asked for, and each of the others stands until the ack window ends.
+func TestAReaderAtItsCheckpointIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// owe has the broker hold something of the reader's, which has 1 to 3.
+		owe     func(t *testing.T, log *DomainLog, cons *DomainConsumer)
+		rebuilt int
+		after   uint64
+		want    []uint64
+	}{
+		"nothing owed": {
+			owe:   func(*testing.T, *DomainLog, *DomainConsumer) {},
+			after: 3, want: []uint64{4},
+		},
+		"a record it was handed and did not consume": {
+			owe: func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+				appendN(t, log, "crewlet.alone.log.task", 1)
+				fetchUnacked(t, cons, 1)
+			},
+			rebuilt: 1, after: 3, want: []uint64{4, 5},
+		},
+		"a record that never arrived": {
+			owe: func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+				appendN(t, log, "crewlet.alone.log.task", 1)
+				other, err := cons.q.js.Consumer(t.Context(), cons.stream, cons.name)
+				if err != nil {
+					t.Fatalf("look the consumer up: %v", err)
+				}
+				if _, err := other.Next(jetstream.FetchMaxWait(10 * time.Second)); err != nil {
+					t.Fatalf("take the delivery to lose: %v", err)
+				}
+			},
+			rebuilt: 1, after: 3, want: []uint64{4, 5},
+		},
+		"records it consumed past where it goes back to": {
+			owe:     func(*testing.T, *DomainLog, *DomainConsumer) {},
+			rebuilt: 1, after: 1, want: []uint64{2, 3, 4},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openDomain(t, "CREWLET_ALONE_LOG", "crewlet.alone.log")
+			cons, err := q.DomainConsumer(t.Context(), "CREWLET_ALONE_LOG", "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			appendN(t, log, "crewlet.alone.log.task", 3)
+			fetchAll(t, cons, 3)
+			awaitAcknowledged(t, cons, 3)
+			tc.owe(t, log, cons)
+
+			creates := consumerCreates(t, q, "CREWLET_ALONE_LOG")
+			if err := cons.ResumeAt(t.Context(), tc.after); err != nil {
+				t.Fatalf("ResumeAt: %v", err)
+			}
+			if n := creates(cons.Name()); n != tc.rebuilt {
+				t.Errorf("the consumer was made anew %d time(s), want %d", n, tc.rebuilt)
+			}
+			appendN(t, log, "crewlet.alone.log.task", 1)
+			if got := seqsOf(fetchAll(t, cons, len(tc.want))); !slices.Equal(got, tc.want) {
+				t.Errorf("a reader put back at %d was handed %v, want %v", tc.after, got, tc.want)
+			}
+		})
+	}
+}
+
+// AN ANSWER OLDER THAN WHAT THE READER HOLDS DOES NOT KEEP ITS CONSUMER: a member that
+// lags the leader answers for a consumer standing at the checkpoint, though it has handed
+// over the record behind it, which the reader dropped and nothing would deliver again
+// before newer ones.
+//
+// Mutation: judge the answer alone, and the consumer is taken for one in place.
+func TestAnOlderAnswerDoesNotKeepAReadersConsumer(t *testing.T) {
+	t.Parallel()
+	q, log := openDomain(t, "CREWLET_OLDER_LOG", "crewlet.older.log")
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_OLDER_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	appendN(t, log, "crewlet.older.log.task", 2)
+	fetchAll(t, cons, 2)
+	awaitAcknowledged(t, cons, 2)
+	older, err := consumerInfo(t, cons)
+	if err != nil {
+		t.Fatalf("consumer info: %v", err)
+	}
+	p, err := cons.standing()
+	if err != nil {
+		t.Fatalf("the standing pull: %v", err)
+	}
+	if !cons.standsAt(t.Context(), older, p, 2) {
+		t.Fatal("a drained reader's consumer does not stand at its checkpoint")
+	}
+	appendN(t, log, "crewlet.older.log.task", 1)
+	fetchUnacked(t, cons, 1)
+	if cons.standsAt(t.Context(), older, p, 2) {
+		t.Fatal("an answer from before the third record kept the consumer that delivered it")
+	}
+}
+
 // A CONSUMER LOST BEFORE IT DELIVERED ANYTHING COMES BACK: its reader's pull is refused
-// as one not yet reachable is, so putting the reader back rebuilds it all the same.
+// as one not yet reachable is, so putting the reader back asks the broker which it is.
 //
 // Mutation: take a pull nothing arrived on for a consumer in place, and every fetch after
 // it is refused for good.
@@ -1923,70 +2029,60 @@ func TestAReaderTellsWhatWasHandedOverFromWhatWasLost(t *testing.T) {
 	}
 }
 
-// TWO RECORDS HANDED OVER COST THEIR READER ONE FAILED FETCH, then every record arrives,
-// well inside the ack window: with the reader kept, as a strict log's loop goes on, and
-// with it put back at its checkpoint, as the loop of a log with gaps does.
+// TWO RECORDS HANDED OVER COST THEIR READER ONE FAILED FETCH: put back at its checkpoint,
+// as every loop puts it, it has every record in the log's order, well inside the ack window.
 //
-// Mutation: hand the count back with the records, and every fetch fails anew.
+// Mutation: the reader left where it stands, and the third record comes first.
 func TestAReaderSettlesAfterTwoRecordsHandedOver(t *testing.T) {
 	t.Parallel()
-	for name, putBack := range map[string]bool{"a strict log": false, "a log with gaps": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			q, log := openDomain(t, "CREWLET_TWO_LOG", "crewlet.two.log")
-			first, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
-			p := standLong(t, first, 2)
-			second, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
-			if err != nil {
-				t.Fatalf("open the successor: %v", err)
-			}
-			appendN(t, log, "crewlet.two.log.task", 2)
-			waitUntil(t, "the first handle to hold both records", func() bool {
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				return len(p.buffered) == 2
-			})
-			first.Close()
-			appendN(t, log, "crewlet.two.log.task", 1)
+	q, log := openDomain(t, "CREWLET_TWO_LOG", "crewlet.two.log")
+	first, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	p := standLong(t, first, 2)
+	second, err := q.DomainConsumer(t.Context(), "CREWLET_TWO_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open the successor: %v", err)
+	}
+	appendN(t, log, "crewlet.two.log.task", 2)
+	waitUntil(t, "the first handle to hold both records", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.buffered) == 2
+	})
+	first.Close()
+	appendN(t, log, "crewlet.two.log.task", 1)
 
-			failed, got := 0, []uint64{}
-			for deadline := time.Now().Add(20 * time.Second); len(got) < 3; {
-				if !time.Now().Before(deadline) { //fixedwait:measure a poll's own deadline
-					t.Fatalf("%v arrived, want 1 to 3", got)
-				}
-				msgs, fetchErr := second.Fetch(t.Context(), 3, 0, time.Second)
-				if fetchErr != nil {
-					if !errors.Is(fetchErr, jsapi.ErrDeliveryLost) {
-						t.Fatalf("fetch: %v", fetchErr)
-					}
-					if failed++; putBack {
-						// WHERE THE LOOP STANDS: nothing arrived before the failure.
-						if err := second.ResumeAt(t.Context(), 0); err != nil {
-							t.Fatalf("ResumeAt: %v", err)
-						}
-						got = got[:0]
-					}
-					continue
-				}
-				for _, m := range msgs {
-					if err := m.Ack(); err != nil {
-						t.Fatalf("ack %d: %v", m.Seq, err)
-					}
-					got = append(got, m.Seq)
-				}
+	failed, got := 0, []uint64{}
+	for deadline := time.Now().Add(20 * time.Second); len(got) < 3; {
+		if !time.Now().Before(deadline) { //fixedwait:measure a poll's own deadline
+			t.Fatalf("%v arrived, want 1 to 3", got)
+		}
+		msgs, fetchErr := second.Fetch(t.Context(), 3, 0, time.Second)
+		if fetchErr != nil {
+			if !errors.Is(fetchErr, jsapi.ErrDeliveryLost) {
+				t.Fatalf("fetch: %v", fetchErr)
 			}
-			if failed != 1 {
-				t.Errorf("%d fetches failed, want one", failed)
+			failed++
+			// WHERE THE LOOP STANDS: nothing arrived before the failure.
+			if err := second.ResumeAt(t.Context(), 0); err != nil {
+				t.Fatalf("ResumeAt: %v", err)
 			}
-			if !putBack {
-				slices.Sort(got) // a strict log's loop puts them in order
+			got = got[:0]
+			continue
+		}
+		for _, m := range msgs {
+			if err := m.Ack(); err != nil {
+				t.Fatalf("ack %d: %v", m.Seq, err)
 			}
-			if !slices.Equal(got, []uint64{1, 2, 3}) {
-				t.Errorf("the successor was handed %v, want each of 1 to 3 once", got)
-			}
-		})
+			got = append(got, m.Seq)
+		}
+	}
+	if failed != 1 {
+		t.Errorf("%d fetches failed, want one", failed)
+	}
+	if !slices.Equal(got, []uint64{1, 2, 3}) {
+		t.Errorf("the successor was handed %v, want 1 to 3 in order", got)
 	}
 }
