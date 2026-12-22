@@ -134,9 +134,10 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 // codexScript is a Codex run's script ([Codex.Script]): the end protocol
 // (end.go); the release, refused below [codexFloor]; the session settled, its
 // configuration installed ([codexSessionGate], [codexFreshRoutes]) and
-// recorded; the app-server on [Paths.CodexSocket], its output off the stream;
-// the note helper beside it where the run is wired to its notes; a watcher
-// writing the thread `exec --json` reports to [Paths.CodexThread], reported
+// recorded; the app-server on [Paths.CodexSocket], its output off the stream,
+// signed in with the entry's key where it has one ([codexSignIn]); the note
+// helper beside it where the run is wired to its notes; a watcher writing the
+// thread `exec --json` reports to [Paths.CodexThread], reported
 // ([reportSession]); `exec --remote`, held open until its sub-agents are done
 // ([codexRun]), under the end protocol, and their count ([codexSettledLine]);
 // the helper and server stopped; then the rollout lines the run appended, of
@@ -231,8 +232,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// commands, which start without the server's ([codexShellExcluded]).
 	line(`back() { [ -z "$2" ] || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`)
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
-	line(`RUST_LOG="${RUST_LOG:-error},%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
+	// WHERE THE RUN HOLDS A KEY, its sign-in is in the server's memory alone
+	// ([codexSignIn]).
+	line(`ak=%s`, q(codexMemoryStore))
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${%s:+-c "$ak"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), codexKeyEnv, serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
@@ -244,6 +248,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`  sleep 0.1`)
 	line(`done`)
 
+	b.WriteString(codexSignIn(paths))
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
 	}
@@ -427,6 +432,28 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
+// codexKeyEnv is the variable an entry's API key is in: its profile's
+// api_key_env, which `codex exec` reads.
+const codexKeyEnv = "CODEX_API_KEY"
+
+// codexMemoryStore keeps the app-server's sign-in in its own memory: a key it
+// is signed in with is written to no file, and a login the home holds is
+// neither read nor changed (measured on 0.171.0 and 0.179.0).
+const codexMemoryStore = `cli_auth_credentials_store="ephemeral"`
+
+// codexSignIn is the part of a run's script that, where its environment holds
+// an API key, has the note helper's codex-sign-in sign the app-server in with
+// it (internal/notehelper). The server makes the run's requests and does not
+// read the key, so they would go out unsigned, or on a login the home holds.
+// It comes before anything else is asked of the server, on every launch, since
+// the sign-in ends with the server; a run it refuses is not started.
+func codexSignIn(paths Paths) string {
+	return `if [ -n "${` + codexKeyEnv + `-}" ]; then
+` + codexAsk("codex-sign-in", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
+		"key_env": codexKeyEnv}, "Codex was not signed in with the run's API key") + `fi
+`
+}
+
 // codexResume is the part of a continued run's script that has the note
 // helper's codex-resume load the session's thread on this launch's model and
 // effort before `exec --remote … resume` joins it (internal/notehelper): Codex
@@ -521,6 +548,12 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// codexFrameLog holds the server's WebSocket library to its errors whatever
+// filter the box sets, since at trace it writes each frame and a handshake's
+// headers: the key [codexSignIn] hands over, and the one each request is signed
+// with (measured on 0.171.0 and 0.179.0).
+const codexFrameLog = "tungstenite=error"
 
 // codexRetryLog is the server's log filter that writes each model request Codex
 // sends again, a sub-agent's too, which nothing else states: its core's where a
@@ -674,7 +707,7 @@ func (Codex) Output(paths Paths) Output {
 // routing answers [router] with the key alone: a Codex run's calls go to its
 // built-in provider, and OPENAI_BASE_URL in its env moved no request (measured
 // on 0.171.0, stand-ins at both routes: neither was reached).
-func (Codex) routing() []routeVar { return routes(roleSigns, "CODEX_API_KEY") }
+func (Codex) routing() []routeVar { return routes(roleSigns, codexKeyEnv) }
 
 // Pins is CODEX_HOME, the box's own [Paths.CodexHome], where the run's
 // configuration, login, sessions and skills are, whatever a profile sets.

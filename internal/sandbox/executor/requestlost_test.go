@@ -776,11 +776,15 @@ func TestAnEarlierAntigravityRunsLogMarksNoLaterRun(t *testing.T) {
 
 // A BOX'S OWN RUST_LOG REACHES THE MODEL'S COMMANDS as it set it, beside the
 // filter the run's server logs its retries by, which reaches none of them.
+// Whatever the box sets, trace included, the server's WebSocket library logs its
+// errors alone: at trace it writes the key the run is signed in with.
 //
-// Mutation: drop the hand-back, or the exclusion, and it goes red.
+// Mutation: drop the hand-back, the exclusion, or the library's level, and it
+// goes red.
 func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 	t.Parallel()
-	for own, want := range map[string]string{"": "", `info,a="b\c"`: `shell_environment_policy.set.RUST_LOG="info,a=\"b\\c\""`} {
+	for own, want := range map[string]string{"": "", "trace": `shell_environment_policy.set.RUST_LOG="trace"`,
+		`info,a="b\c"`: `shell_environment_policy.set.RUST_LOG="info,a=\"b\\c\""`} {
 		runner, b, record := shellCodexBox(t)
 		if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte("printenv RUST_LOG; printenv LOG_FORMAT\n")); err != nil {
 			t.Fatal(err)
@@ -807,7 +811,7 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 		if first == "" {
 			first = "error"
 		}
-		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace\njson\n" {
+		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",tungstenite=error,codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace\njson\n" {
 			t.Errorf("RUST_LOG=%q: the server logs by %q", own, got)
 		}
 		if excluded := codexShellExcluded(t, argv); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {
