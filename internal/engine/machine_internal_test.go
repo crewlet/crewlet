@@ -23,14 +23,20 @@ import (
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// A NODE SAYS WHAT ITS MACHINE IS DOING, on its status record: nothing before
-// its meter has read, then a reading at once, and a new one, rates and all,
-// each time the reconcile interval has passed, until the meter is stopped.
+// A NODE SAYS WHAT ITS MACHINE IS DOING, on its status record: nothing until its
+// meter's first reading is whole, however long one takes, then that reading at once,
+// and a new one the reconcile interval after each, until the meter is stopped.
+//
+// WHAT CREWLET USES IS THE CASE'S OWN FIGURE here, never this process's
+// ([TestANodesMeterReadsItsOwnVolumesAndProcess] reads that): processes are counted
+// again, after a sleep, where one ends meanwhile, as other cases' do, and
+// [synctest.Wait] returns during a sleep.
 //
 // Mutation: leave Machine out of statusRecordRows' rows, wait before the first
 // reading, or read once, and a case goes red.
@@ -38,27 +44,36 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
+		const takes, held = 5 * time.Second, 64 << 20
 		e := &Engine{boot: &config.Bootstrap{Store: config.Store{Path: filepath.Join(dir, "crewlet.db")}}}
 		e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
 		defer func() { _, _ = e.mcp.StopAll(context.Background()) }()
 		row := func() *machine.Reading { return e.statusRecordRows(t.Context()).Machine }
-		if got := row(); got != nil {
-			t.Fatalf("a node that has read nothing says %+v", got)
-		}
 		began := time.Now()
-		e.startMachineMeter(t.Context())
+		// Before any claim: one that fails with the meter running ends every case of the package.
+		defer e.stopMachineMeter()
+		e.measureWith(t.Context(), machine.NewMeter(e.machineDirs, func(context.Context) (machine.Counted, error) {
+			time.Sleep(takes)
+			return machine.Counted{Engine: &procgroup.Use{Memory: held}}, nil
+		}))
+		synctest.Wait()
+		if got := row(); got != nil {
+			t.Fatalf("a node whose first reading is not whole says %+v", got)
+		}
+		time.Sleep(takes)
 		synctest.Wait()
 		first := row()
-		if first == nil || !first.At.Equal(began.Truncate(time.Millisecond)) || first.CPU == nil || first.Memory == nil ||
-			len(first.Volumes) == 0 || first.Crewlet == nil || first.Crewlet.Engine.Memory == nil {
-			t.Fatalf("a node just started says %+v, want what its machine has and what it uses of it, read at %s", first,
-				began)
+		if first == nil || !first.At.Equal(began.Add(takes)) || first.CPU == nil || first.Memory == nil ||
+			len(first.Volumes) == 0 || first.Crewlet == nil || first.Crewlet.Engine.Memory == nil ||
+			*first.Crewlet.Engine.Memory != held {
+			t.Fatalf("a node whose first reading took %s says %+v, want what its machine has and what it uses of it, "+
+				"read at %s", takes, first, began.Add(takes))
 		}
-		time.Sleep(coord.ReconcileInterval)
+		time.Sleep(coord.ReconcileInterval + takes)
 		synctest.Wait()
 		second := row()
-		if got := second.At.Sub(first.At); got != coord.ReconcileInterval {
-			t.Errorf("the reading after the first is %s later, want %s", got, coord.ReconcileInterval)
+		if got := second.At.Sub(first.At); got != coord.ReconcileInterval+takes {
+			t.Errorf("the reading after the first is %s later, want %s", got, coord.ReconcileInterval+takes)
 		}
 		e.stopMachineMeter()
 		time.Sleep(3 * coord.ReconcileInterval)
@@ -66,6 +81,23 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 		if last := row(); last != second {
 			t.Errorf("a stopped meter read again: %+v after %+v", last, second)
 		}
+	})
+}
+
+// THE METER A NODE STARTS READS THE VOLUMES IT KEEPS THINGS ON, AND THIS PROCESS as
+// what its engine uses. On the real clock, and on the next reading where the first
+// could not tell what the processes had used.
+//
+// Mutation: start the meter with no directories, or with a count of nothing, and no
+// reading has both.
+func TestANodesMeterReadsItsOwnVolumesAndProcess(t *testing.T) {
+	t.Parallel()
+	e := &Engine{boot: &config.Bootstrap{Store: config.Store{Path: filepath.Join(t.TempDir(), "crewlet.db")}}}
+	defer e.stopMachineMeter()
+	e.startMachineMeter(t.Context())
+	waitUntil(t, 2*time.Minute, "a reading of the node's volumes and of its own process", func() bool {
+		r := e.machine.latest.Load()
+		return r != nil && len(r.Volumes) > 0 && r.Crewlet != nil && r.Crewlet.Engine.Memory != nil
 	})
 }
 
