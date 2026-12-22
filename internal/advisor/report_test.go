@@ -41,8 +41,8 @@ func TestAReportCoversTheLastWholeWeekOnTheCompanysClock(t *testing.T) {
 
 // A WEEK'S NUMBERS COME FROM THE RECORDS THE DETECTORS READ, and a source
 // that could not be read is named rather than counted as nothing. Mutation:
-// count an absorbed wake as a turn, or report an unread source's zero, and a
-// number fails.
+// count an absorbed wake as a turn, report an unread source's zero, or count
+// only the runs a harness stopped at their cap, and a number fails.
 func TestAWeeksNumbersNameWhatCouldNotBeRead(t *testing.T) {
 	t.Parallel()
 	alarm := started("dev", "alarm:fired", "nothing", 3)
@@ -50,7 +50,8 @@ func TestAWeeksNumbersNameWhatCouldNotBeRead(t *testing.T) {
 	ev := advisor.Evidence{
 		Ledger: []usage.TurnLedgerRow{alarm, started("dev", "chat:message", "nothing", 2),
 			started("qa", "chat:message", "moved", 5), absorbed("qa", 9)},
-		Runs:  []advisor.EndedRun{capped("dev", "t1", 1, 30), {Seat: "qa", Kind: types.ExecutorErrorOutOfMemory}},
+		Runs: []advisor.EndedRun{capped("dev", "t1", 1, 30), {Seat: "dev", Kind: types.ExecutorErrorTurnCapExceeded},
+			{Seat: "qa", Kind: types.ExecutorErrorOutOfMemory}},
 		Stops: []advisor.BudgetStop{{Seat: "dev"}, {Seat: "qa"}}, StopsUnread: true,
 	}
 	metrics, unread := advisor.WeekMetrics(ev, nil)
@@ -62,7 +63,7 @@ func TestAWeeksNumbersNameWhatCouldNotBeRead(t *testing.T) {
 		}
 	}
 	want := map[string]int64{"turns": 10, "turns_nothing": 5, "tokens": 3_000, "alarm_turns_nothing": 3,
-		"alarm_tokens_nothing": 3_000, "round_caps": 1}
+		"alarm_tokens_nothing": 3_000, "round_caps": 2}
 	if len(got) != len(want) {
 		t.Errorf("metrics %v, want %v", got, want)
 	}

@@ -179,9 +179,15 @@ func roleOf(c *config.Company, handle string) (*config.Role, config.Path) {
 // [minCappedRuns] times, or at [minSeatTokens], while a cap at or under the
 // rounds they reached still holds: a seat whose cap was raised since is fixed.
 func roundCap(c *config.Company, ev Evidence) []Finding {
+// EndedOnCap reports whether a run that failed with kind ended on its round cap,
+// stopped there by its harness or, where that let it past, by the engine.
+func EndedOnCap(kind string) bool {
+	return kind == types.ExecutorErrorMaxTurns || kind == types.ExecutorErrorTurnCapExceeded
+}
+
 	bySeat := map[string][]EndedRun{}
 	for _, r := range ev.Runs {
-		if r.Kind == types.ExecutorErrorMaxTurns {
+		if EndedOnCap(r.Kind) {
 			bySeat[r.Seat] = append(bySeat[r.Seat], r)
 		}
 	}

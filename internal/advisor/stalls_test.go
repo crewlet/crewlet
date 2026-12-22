@@ -67,12 +67,15 @@ func capped(seat, turn string, tokens, rounds int64) advisor.EndedRun {
 }
 
 // A SEAT WHOSE RUNS END ON THEIR ROUND CAP is the owner's to raise: twice in a week, or once at a
-// million tokens, while the cap holds; its records are the turns, costliest first, and its fix
-// raises the seat's cap. Mutation: drop the token floor or count another kind, and a row fails.
+// million tokens, while the cap holds, whether its harness stopped them there or the engine did; its
+// records are the turns, costliest first, and its fix raises the seat's cap. Mutation: drop the token
+// floor, count another kind, or count only the runs a harness stopped, and a row fails.
 func TestARunEndedOnItsCapIsTheOwnersToRaise(t *testing.T) {
 	t.Parallel()
+	past := capped("dev", "t2", 25_500_000, 31)
+	past.Kind = types.ExecutorErrorTurnCapExceeded
 	ev := advisor.Evidence{Runs: []advisor.EndedRun{
-		capped("dev", "t1", 1_000_000, 30), capped("dev", "t2", 25_500_000, 30),
+		capped("dev", "t1", 1_000_000, 30), past,
 		capped("qa", "t3", 100_000, 30),
 		capped("ops", "t4", 2_000_000, 30),
 		{Seat: "qa", Kind: types.ExecutorErrorOutOfMemory},
