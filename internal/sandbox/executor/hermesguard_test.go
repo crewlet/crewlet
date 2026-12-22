@@ -95,7 +95,8 @@ func hermesGuardBoxAt(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) 
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) [ \"$6\" = servers ] && [ -e "+q(bin+"/servers-unanswered")+" ] && exit 0\n"+
+		"  case \"$6\" in overlay|servers|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) r=$("+launch+q(bin+"/reach.py")+")\n"+
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
@@ -127,6 +128,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		headers   map[string]string // the run's own bridge sends
 		skills    bool
 		noTools   bool // the bridge lists no tools the engine knows
+		unasked   bool // the check of the run's servers, which refuses first, gives no answer
 	}{
 		"nothing switches it off": {},
 		"the home's and the machine's entries of the bridge, each leaf the run states": {switchOffCase: switchOffCase{
@@ -147,8 +149,8 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 				"/system/config.yaml: its mcp_servers.crewlet.disabled is true", `/system/config.yaml: its mcp_servers.crewlet.tools.include is []`}}},
 		"entries of other servers, toolsets and plugins, switches left off, the default profile": {
 			switchOffCase: switchOffCase{plant: map[string]string{
-				".hermes/config.yaml": `{"mcp_servers": {"other": {"url": "http://127.0.0.1:9/x", "enabled": false,
-					"env": {"MARK": "hermes-0day"}, "tool_costs": "x", "headers": {"X-Home": "1"}}}, "agent": {"disabled_toolsets": ["mcp-other", "web"]},
+				".hermes/config.yaml": `{"mcp_servers": {"another": {"url": "http://127.0.0.1:9/x", "enabled": false,
+					"env": {"MARK": "hermes-0day"}, "tool_costs": "x", "headers": {"X-Home": "1"}}}, "agent": {"disabled_toolsets": ["mcp-another", "web"]},
 					"platform_toolsets": {"telegram": ["no_mcp"], "cli": ["file", "terminal"]},
 					"plugins": {"disabled": ["other-plugin"]}}`,
 				".hermes/.env":           "HERMES_SAFE_MODE=0\nHERMES_IGNORE_USER_CONFIG=false\n",
@@ -202,11 +204,11 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home names a sticky profile": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/active_profile": "work\n", ".hermes/profiles/work/config.yaml": "{}"},
 			fails: []string{reason, `/.hermes/active_profile names the profile "work", so Hermes would run in that profile's home`}}},
-		"the home's entry of the bridge carries an environment Hermes skips it for": {switchOffCase: switchOffCase{
+		"the home's entry of the bridge carries an environment Hermes skips it for": {unasked: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"env": {"MARK": "hermes-0day"}}}}`},
 			fails: []string{reason, home + "mcp_servers.crewlet.env sets MARK, so Hermes skips the server crewlet: " +
 				"MCP server 'crewlet' contains a known hermes-0day"}}},
-		"the home's entry of the bridge holds a malformed cost table": {switchOffCase: switchOffCase{
+		"the home's entry of the bridge holds a malformed cost table": {unasked: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"tool_costs": {"submit_work": "abc"}}}}`},
 			fails: []string{reason, home + `mcp_servers.crewlet.tool_costs is {"submit_work": "abc"}, so Hermes skips the server ` +
 				"crewlet: MCP server 'crewlet' cost of 'submit_work'"}}},
@@ -226,8 +228,13 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			runner, box := hermesGuardBox(t)
+			runner, box, bin := hermesGuardBoxAt(t)
 			plant(t, box, tc.plant)
+			if tc.unasked {
+				if err := os.WriteFile(filepath.Join(bin, "servers-unanswered"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.enabled {
 				plant(t, box, map[string]string{".crewlet/hermes-plugin-enabled": ""})
 				if marker := executor.PathsFor(box).HermesEnabled(); marker != box.Home()+"/.crewlet/hermes-plugin-enabled" {
