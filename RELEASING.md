@@ -26,10 +26,10 @@ flowchart TD
     H["<b>hold the tag to its issue report catalogue</b><br/>frozen in the tree"] --> G
     G["<b>goreleaser release</b><br/>4 targets, CGO_ENABLED=0, the tag stamped in<br/>archives, checksums, keyless cosign signature<br/>the GitHub Release, as a draft"] --> V
     V["<b>run the binary</b><br/>it must report the tag"] --> I
-    I["<b>image</b><br/>the Dockerfile over goreleaser's dist/<br/>linux/amd64 + linux/arm64, pushed by digest, no tag"] --> Q
+    I["<b>image</b><br/>the Dockerfile over goreleaser's dist/<br/>linux/amd64 + linux/arm64, pushed by digest, no tag<br/>then provenance for every archive, verified as a user would"] --> Q
     Q["<b>scan</b><br/>each platform's digest held to the image scan"] --> S
-    S["<b>sign and tag the image</b><br/>keyless, by the digest scanned<br/>latest only on a stable tag"] --> P
-    P["<b>provenance</b><br/>SLSA build provenance for every archive<br/>and the image, verified as a user would"] --> R
+    S["<b>sign and attest the image</b><br/>keyless, by the digest scanned<br/>both listed by the registry, both verified as a user would"] --> P
+    P["<b>tag the image</b><br/>latest only on a stable tag"] --> R
     R["<b>publish the Release</b><br/>the draft goes public"]
 ```
 
@@ -404,6 +404,16 @@ when it runs:
 - **The release verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives: the build job for every archive, the publish job for the image.
+- **No tag names a release's image until the registry shows it signed and
+  attested.** cosign and `actions/attest` write to one list, and while the
+  registry doesn't show that list yet, the attestation is written over the
+  signature with both steps green. `cosign verify` doesn't notice, since it
+  passes on the provenance too. So the publish job first finds both in one
+  read of the list (`scripts/check-signed.sh`), then runs `cosign verify` and
+  `gh attestation verify`, and only then tags the image. A lost signature ends
+  the run red with the image public by its digest alone.
+  `internal/publishgate` holds that order, and runs these steps' scripts with
+  stand-ins for the registry.
 - **`release-check.yml`'s snapshot builds everything** (four targets, archives,
   checksums, container images) on demand and on any pull request touching the
   release surface ([Rehearsing a release](#rehearsing-a-release)). A dependency
@@ -698,7 +708,7 @@ For other prose titles cannot carry (a migration note, a breaking change), put i
 
 ## If a release goes wrong
 
-**Before the Release was published** (any failure up to the publish job's last step): nothing is public but, at most, an image no tag names. Delete the draft Release on GitHub and the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`; only an admin can, by the tag ruleset), fix the problem, merge, re-tag. The untagged image is deleted by `main`'s next cleanup. Before deleting anything, a publish job that failed on something transient (a registry or attestation blip) can instead be re-run within the hour; after that the cleanup may have deleted the untagged image, and its steps fail with *manifest unknown*.
+**Before the Release was published** (any failure up to the publish job's last step): nothing is public but, at most, an image, by its digest alone unless the step that tags it is the one that failed. Delete the draft Release on GitHub and the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`; only an admin can, by the tag ruleset), fix the problem, merge, re-tag. The untagged image is deleted by `main`'s next cleanup. Before deleting anything, a publish job that failed on something transient (a registry or attestation blip) can instead be re-run within the hour; after that the cleanup may have deleted the untagged image, and its steps fail with *manifest unknown*.
 
 **After the Release was published**: the artifacts and image tag are public, so treat the version as spent and fix forward with a new patch release. Deleting a Release and re-pushing the tag is the wrong instinct: anyone who pulled the image by digest or scripted the download URL is left with something that no longer matches what the tag means.
 
@@ -711,3 +721,4 @@ Failures that name their cause (deleting a tag and re-tagging take an admin, as 
 - **The scan failed**: fix the finding (a toolchain or module to bump, or a rebuild that takes a Debian fix), then re-tag.
 - **The image push was rejected**: the build job's token could not write packages. Check **Settings → Actions → General** (workflow permissions) and that the package at `ghcr.io/crewlet/crewlet`, if it exists, lists this repository under its *Manage Actions access*.
 - **A signature or provenance step failed**: the job got no OIDC token, or may not write attestations. Confirm `id-token: write` and `attestations: write` in that job's `permissions`; they are not inherited from the workflow-level block. A re-run replaces the draft from the same pull request list (`release.mode: replace`), and an attestation written twice for one digest is harmless.
+- **The registry's list for the image holds no signature, or no provenance** (`check-signed.sh`): one was written over the other. Re-run the publish job, which signs and attests again.

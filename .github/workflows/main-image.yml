@@ -170,6 +170,10 @@ jobs:
       # this run's OIDC identity, as the release does.
       id-token: write
     steps:
+      # For scripts/check-tag.sh.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -196,11 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx imagetools create --tag ghcr.io/crewlet/crewlet:main "ghcr.io/crewlet/crewlet@${DIGEST}"
-          tagged="$(docker buildx imagetools inspect ghcr.io/crewlet/crewlet:main --format '{{.Manifest.Digest}}')"
-          if [ "${tagged}" != "${DIGEST}" ]; then
-            echo "::error::main names ${tagged}, not the image built and signed, ${DIGEST}"
-            exit 1
-          fi
+          scripts/check-tag.sh ghcr.io/crewlet/crewlet:main "${DIGEST}"
 
       # The images no tag names any more, which is every earlier image of
       # main. Untagged IMAGES, not untagged package VERSIONS: GHCR lists each

@@ -1290,7 +1290,11 @@ qwen-code:
   #                            no usage statistics, which 0.28.4 otherwise
   #                            sent to the vendor's collector
   #                            (*.rum.aliyuncs.com) on every call. It also
-  #                            stops the models.dev catalogue refresh.
+  #                            stops the models.dev catalogue refresh, and
+  #                            leaves the list of models the build ships in
+  #                            use. QWEN_CODE_MODELS_DEV=off drops that list
+  #                            too: claude-sonnet-5-5 then ran in 200,000
+  #                            tokens, not its 1,000,000 (measured on 0.28.4).
   #   general.enableAutoUpdate no update install, which would replace the
   #                            binary every seat runs; no call opened an
   #                            update connection.
@@ -1465,12 +1469,6 @@ qwen-code:
   # (measured on 0.28.4). The harness's code for that one cause.
   cap:
     exit_code: 53
-  env:
-    # 0.28.4 refreshes the models.dev catalogue in the background, a
-    # connection of its own (measured: a call in a home that leaves usage
-    # statistics on looked models.dev up); "off" keeps it on the table the
-    # build ships (the same call opened no such connection).
-    QWEN_CODE_MODELS_DEV: "off"
   # What a call can leave in the seat's home for the next one: transcripts
   # and project memory under projects, the managed memories, per-project
   # scratch under tmp (a directory per call's working directory), the usage

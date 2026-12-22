@@ -327,7 +327,10 @@ class Host {
   }
 
   async run(brief) {
-    const args = ["--acp", "--auth-type", this.config.authType, "--approval-mode", "yolo"]
+    // THE RUN'S MODEL BY FLAG: a home's own `model.name` outranks OPENAI_MODEL,
+    // and the paid sign-in reads that variable not at all (measured on 0.28.4).
+    const { authType, model } = this.config
+    const args = ["--acp", "--auth-type", authType, "--approval-mode", "yolo", ...(model ? ["--model", model] : [])]
     // ITS OWN PROCESS GROUP, so a signal meant for the job's processes
     // reaches the helper, which stops the turn with session/cancel, and never
     // Qwen Code itself; a helper killed outright closes Qwen Code's stdin,
@@ -365,7 +368,8 @@ class Host {
         // live view and spend.
         this.loading = true
         try {
-          await this.call("session/load", { sessionId: session, cwd: workingDir(), mcpServers: [] })
+          const loaded = await this.call("session/load", { sessionId: session, cwd: workingDir(), mcpServers: [] })
+          if (model) await this.onModel(session, loaded.result?.models)
         } finally {
           this.loading = false
         }
@@ -440,6 +444,25 @@ class Host {
     const gone = await this.close()
     if (!gone.ok) process.stderr.write("crewlet: Qwen Code did not exit once its turn was over; it was killed\n")
     return code
+  }
+
+  // onModel puts a session just loaded, of models as its answer names them, on
+  // the run's model. QWEN CODE LOADS A SESSION ON THE MODEL IT WAS LAST RUN ON,
+  // whatever `--model` says, wherever the box offers that one with a credential
+  // (measured on 0.28.4), so a seat whose model changed kept the old one in
+  // every conversation it went on with. The model is set by the id Qwen Code
+  // offers it under, or, offered under none, as the one its `--model` made. A
+  // refusal ends the run: it never goes on on a model its entry does not name.
+  async onModel(session, models) {
+    const { authType, model } = this.config
+    const its = (models?.availableModels ?? []).filter(({ _meta }) => _meta?.baseModelId === model && _meta.authType === authType)
+      .map(({ modelId }) => modelId)
+    if ([model, ...its].includes(models?.currentModelId)) return
+    const set = await this.call("session/set_config_option", { sessionId: session, configId: "model",
+      value: its[0] ?? `$runtime|${authType}|${model}` }, true)
+    if (set.error) {
+      throw new Error(`Qwen Code did not put the session it loaded on ${model}: ` + (set.error.data?.details ?? set.error.message))
+    }
   }
 
   // awaitServers waits for the run's MCP servers to connect, and is why the

@@ -141,6 +141,11 @@
 // loadSession does: the session's history replayed first as session/update
 // (one agent message here, its text replayedHistory), then the load's answer;
 // the load's parameters are logged.
+//   QWEN_FAKE_MODELS  what that answer says of models, as JSON: current, the id
+//                     of the one the session is on; offered, each model the box
+//                     offers as [id, model, sign-in]; and refuses, the words
+//                     setting one is refused with. Unset, it says nothing of
+//                     models. Each set asked for is logged as {set}
 //
 // Like Qwen Code it records a drained note in the session's chat file as a
 // `mid_turn_user_message` record, the captured record's shape with the note's
@@ -197,6 +202,7 @@ let statusAsks = 0
 let nextID = 1000
 const waiting = new Map()
 const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
+const models = JSON.parse(env.QWEN_FAKE_MODELS ?? "null")
 // scheduleNow is the clock the run's schedule is told by, stopped where the
 // test's preload stops the helper's (QWEN_FAKE_CLOCK_MS).
 const fakeClockMs = Number(env.QWEN_FAKE_CLOCK_MS)
@@ -664,7 +670,14 @@ process.stdin.on("data", (chunk) => {
         log({ load: m.params })
         send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session,
           update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: replayedHistory } } } })
-        send({ jsonrpc: "2.0", id: m.id, result: {} })
+        send({ jsonrpc: "2.0", id: m.id, result: models === null ? {} : { models: { currentModelId: models.current,
+          availableModels: models.offered.map(([modelId, baseModelId, authType]) => ({ modelId, name: baseModelId,
+            description: null, _meta: { contextLimit: 200000, authType, baseModelId, isRuntime: modelId.startsWith("$runtime|") } })) } } })
+        break
+      case "session/set_config_option":
+        log({ set: m.params })
+        if (models?.refuses) send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error", data: { details: models.refuses } } })
+        else send({ jsonrpc: "2.0", id: m.id, result: { configOptions: [] } })
         break
       case "qwen/status/workspace/mcp":
         statusAsks++
