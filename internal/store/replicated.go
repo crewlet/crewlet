@@ -222,7 +222,7 @@ func (d *DB) ReplicatedDB() (*DB, error) {
 // close answers [ErrNoEstate] rather than a handle on its way down.
 //
 // IT RETURNS ONCE NOTHING READS THE FILE ([DB.Close]), which is what lets an
-// adoption fold the file's log and replace it.
+// adoption fold the file's log and replace it. It waits for a close under way.
 func (d *DB) CloseReplicated() error {
 	if err := d.node("close the replicated estate"); err != nil {
 		return err
@@ -232,7 +232,14 @@ func (d *DB) CloseReplicated() error {
 	if err := d.stillOpen("close the replicated estate"); err != nil {
 		return err
 	}
-	held := d.slot.open.Swap(nil)
+	return d.slot.close()
+}
+
+// close empties the slot and closes what it held. The caller holds mu until it
+// returns, so whoever else closes or opens the estate meanwhile waits for the
+// file's last reader too.
+func (s *replicatedSlot) close() error {
+	held := s.open.Swap(nil)
 	if held == nil {
 		return nil
 	}
@@ -240,15 +247,6 @@ func (d *DB) CloseReplicated() error {
 		return fmt.Errorf("store: close the replicated estate: %w", err)
 	}
 	return nil
-}
-
-// forget empties the slot when it holds r — the half of closing the
-// replicated estate through its OWN handle that the node has to do. See
-// [DB.Close].
-func (d *DB) forget(r *DB) {
-	d.slot.mu.Lock()
-	defer d.slot.mu.Unlock()
-	d.slot.open.CompareAndSwap(r, nil)
 }
 
 // ReplicatedHandle is the replicated estate AS A LONG-LIVED HOLDER KEEPS IT:

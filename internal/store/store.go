@@ -565,14 +565,9 @@ type DB struct {
 	// alternative is a writer that silently takes a reader's connection
 	// and a read burst that queues behind it with nothing to read.
 	//
-	// conns is the connection each writer runs on, which Close hands back
-	// ([DB.releasePins]): a writer holds one between transactions too.
-	pins struct {
-		mu       sync.Mutex
-		declared int
-		held     int
-		conns    map[*Writer]*sql.Conn
-	}
+	// Close hands back the connection each of them runs on ([DB.releasePins]),
+	// which a writer holds between transactions too.
+	pins writerPins
 
 	// reserve is [identityReserve]'s connection, drawn at open and HELD for
 	// the life of the handle; [Identity] spends it. HELD RATHER THAN COUNTED,
@@ -716,15 +711,6 @@ func openEstate(ctx context.Context, estate Estate, path string, opts Options) (
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		// Released on every failure below. A handle that never reached a
-		// caller has no Close coming, and the lock would outlive the
-		// attempt for the life of the process.
-		if err != nil {
-			lock.release()
-		}
-	}()
-
 	db := &DB{path: path, lock: lock, estate: estate,
 		busy: opts.busyTimeout(), pool: opts.poolSize(), writes: lock.queue()}
 	// DECLARED, and only the replicated estate's handle declares any: a
@@ -732,12 +718,17 @@ func openEstate(ctx context.Context, estate Estate, path string, opts Options) (
 	// replicated estate, so the node's own file keeps its readers and
 	// nothing else.
 	db.pins.declared = opts.pins
+	// RELEASED ON EVERY FAILURE: a handle that never reached a caller has no
+	// Close coming, and the lock would outlive the attempt for the life of the
+	// process.
 	if db.sql, db.connector, err = openConnected(ctx, path, opts); err != nil {
+		lock.release()
 		return nil, err
 	}
 	applied, err := db.migrate(ctx)
 	if err != nil {
-		_ = db.sql.Close()
+		// A migration cut short may still be rolling back.
+		_ = db.end()
 		return nil, err
 	}
 	// THE IDENTITY RESERVE, drawn AFTER the migrator: a migration runs a
@@ -861,14 +852,17 @@ func engineVersion(ctx context.Context, pool *sql.DB) string {
 // can stop (TestCapabilityMatrix/CopyStops): then an adoption may replace the
 // file. Called from inside a transaction of its own it would wait for itself.
 //
-// The lock goes last: a peer that saw it free with a connection still open here
-// would be the two-writer case it exists to prevent. The replicated estate's
-// handle leaves its node's slot first, as in [DB.CloseReplicated]: left there it
-// would be answered as open, and never reopened.
+// The replicated estate's handle leaves its node's slot first, as in
+// [DB.CloseReplicated]: left there it would be answered as open, and never
+// reopened.
 func (d *DB) Close() error {
-	if d != nil && d.owner != nil {
-		d.owner.forget(d)
+	if d == nil || d.owner == nil {
+		return d.close()
 	}
+	slot := d.owner.slot
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	slot.open.CompareAndSwap(d, nil)
 	return d.close()
 }
 
@@ -888,14 +882,19 @@ func (d *DB) close() error {
 	var errs []error
 	if d.slot != nil {
 		d.slot.mu.Lock()
-		held := d.slot.open.Swap(nil)
+		errs = append(errs, d.slot.close())
 		d.slot.mu.Unlock()
-		if held != nil {
-			if err := held.close(); err != nil {
-				errs = append(errs, fmt.Errorf("store: close the replicated estate: %w", err))
-			}
-		}
 	}
+	return errors.Join(append(errs, d.end())...)
+}
+
+// end ends every connection to the file, waits for the last of them, and then
+// releases this process's claim on it: the one way a handle goes down, an open
+// that failed at its migration included.
+//
+// THE LOCK LAST: a peer that saw it free with a connection still open here would
+// be the two-writer case it exists to prevent.
+func (d *DB) end() error {
 	// WHAT NOBODY USES ENDS FIRST: the reserve and the pool's idle
 	// connections, so the count is of what is still running. The pool's Close
 	// leaves a checked-out connection to close when it is handed back, which
@@ -909,11 +908,11 @@ func (d *DB) close() error {
 	})()
 	d.releaseIdentityReserve()
 	d.connector.open.refuse()
-	errs = append(errs, d.sql.Close())
+	err := d.sql.Close()
 	d.releasePins()
 	d.connector.open.wait()
 	d.lock.release()
-	return errors.Join(errs...)
+	return err
 }
 
 // Estate names which of a node's two files this handle is on: the node's own,

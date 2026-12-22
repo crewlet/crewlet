@@ -24,6 +24,12 @@ import (
 // other's transactions.
 type Writer struct {
 	db *DB
+	// turn holds one token while an attempt of a transaction runs, so the
+	// handle's close takes the connection between attempts and never under one:
+	// a [sql.Conn] closed as it begins can dereference nil
+	// ([beginModeConn.IsValid]). A channel, since a close waits on it for as long
+	// as a transaction runs, and a test's clock stands still behind a mutex.
+	turn chan struct{}
 	// conn is the pinned connection. REPLACED rather than kept when a
 	// transaction on it fails to end — see Tx — and nil only when that
 	// replacement could not be had.
@@ -59,70 +65,87 @@ func (d *DB) Writer(ctx context.Context) (*Writer, error) {
 	if !d.isOpen() {
 		return nil, ErrNoEstate
 	}
-	d.pins.mu.Lock()
-	if d.pins.held >= d.pins.declared {
-		declared := d.pins.declared
-		d.pins.mu.Unlock()
-		return nil, fmt.Errorf(
-			"store: this handle declared %d pinned writer(s) and %d are held: "+
-				"the replicated estate's pins are one per log it carries — "+
-				"open it with DB.OpenReplicated for the number of logs whose "+
-				"apply loops run on it, so the pool is sized for them",
-			declared, declared)
+	w := &Writer{db: d, turn: make(chan struct{}, 1)}
+	if err := d.pins.add(w); err != nil {
+		return nil, err
 	}
-	d.pins.held++
-	d.pins.mu.Unlock()
-
-	conn, err := d.conn(ctx)
-	if err != nil {
-		d.pins.mu.Lock()
-		d.pins.held--
-		d.pins.mu.Unlock()
-		return nil, fmt.Errorf("store: pin a writer connection: %w", err)
-	}
-	w := &Writer{db: d, conn: conn, retire: retireSwitch(conn)}
-	if err := d.pinOn(w); err != nil {
-		d.pins.mu.Lock()
-		d.pins.held--
-		d.pins.mu.Unlock()
+	// DRAWN ONCE RECORDED, so a close that comes meanwhile waits for the draw
+	// and hands back what it drew.
+	defer w.take()()
+	if _, err := w.pinned(ctx); err != nil {
+		d.pins.drop(w)
 		return nil, fmt.Errorf("store: pin a writer connection: %w", err)
 	}
 	return w, nil
 }
 
-// pinOn records the connection w runs on, for the handle's close to hand back.
-// One drawn as the handle closed is handed back here, and [ErrNoEstate]
-// answered: the close may already have read the record.
-func (d *DB) pinOn(w *Writer) error {
-	d.pins.mu.Lock()
-	defer d.pins.mu.Unlock()
-	if d.closed.Load() {
-		_ = w.conn.Close()
-		w.conn, w.retire = nil, nil
-		return fmt.Errorf("%w: %s was closed while this call was in flight", ErrNoEstate, d.path)
+// writerPins is the writers a handle has handed out and not seen closed. Its
+// lock is taken inside a writer's turn, never around one.
+type writerPins struct {
+	mu       sync.Mutex
+	declared int
+	writers  map[*Writer]struct{}
+}
+
+func (p *writerPins) add(w *Writer) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.writers) >= p.declared {
+		return fmt.Errorf(
+			"store: this handle declared %d pinned writer(s) and %d are held: "+
+				"the replicated estate's pins are one per log it carries — "+
+				"open it with DB.OpenReplicated for the number of logs whose "+
+				"apply loops run on it, so the pool is sized for them",
+			p.declared, len(p.writers))
 	}
-	if d.pins.conns == nil {
-		d.pins.conns = map[*Writer]*sql.Conn{}
+	if p.writers == nil {
+		p.writers = map[*Writer]struct{}{}
 	}
-	d.pins.conns[w] = w.conn
+	p.writers[w] = struct{}{}
 	return nil
 }
 
+func (p *writerPins) drop(w *Writer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.writers, w)
+}
+
+func (p *writerPins) all() []*Writer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Collect(maps.Keys(p.writers))
+}
+
 // releasePins hands every pinned writer's connection back, for [DB.Close],
-// each once the transaction on it has ended ([sql.Conn.Close] waits for it) and
-// none waiting on another's.
+// each once the attempt running on it has ended and none waiting on another's.
 // The writers stay their owners' to close, and a transaction asked of one
 // answers [ErrNoEstate].
 func (d *DB) releasePins() {
-	d.pins.mu.Lock()
-	conns := slices.Collect(maps.Values(d.pins.conns))
-	d.pins.conns = nil
-	d.pins.mu.Unlock()
 	var handed sync.WaitGroup
-	for _, conn := range conns {
-		handed.Go(func() { _ = conn.Close() })
+	for _, w := range d.pins.all() {
+		handed.Go(func() {
+			defer w.take()()
+			_ = w.handBack()
+		})
 	}
 	handed.Wait()
+}
+
+// take waits for the writer's turn, and answers what ends it.
+func (w *Writer) take() (leave func()) {
+	w.turn <- struct{}{}
+	return func() { <-w.turn }
+}
+
+// handBack gives the pinned connection up, if there is one. Called in w's turn.
+func (w *Writer) handBack() error {
+	if w.conn == nil {
+		return nil
+	}
+	err := w.conn.Close()
+	w.conn, w.retire = nil, nil
+	return err
 }
 
 // Tx runs fn inside a transaction on the pinned connection, with [DB.Tx]'s
@@ -131,6 +154,7 @@ func (d *DB) releasePins() {
 // returns rather than inside it.
 func (w *Writer) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return retryTransient(ctx, budget(w.db.busy, w.db.pool), func() (err error) {
+		defer w.take()()
 		conn, err := w.pinned(ctx)
 		if err != nil {
 			return err
@@ -150,11 +174,6 @@ func (w *Writer) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 			}
 		}()
 		fit, err = w.db.writeOn(ctx, conn, fn)
-		if errors.Is(err, sql.ErrConnDone) && w.db.closed.Load() {
-			// CLOSED BETWEEN THE CHECK ABOVE AND THE BEGIN, which the
-			// close had already handed this connection back for.
-			return fmt.Errorf("%w: %s was closed while this call was in flight", ErrNoEstate, w.db.path)
-		}
 		return err
 	})
 }
@@ -183,9 +202,11 @@ func (w *Writer) replace(ctx context.Context, conn *sql.Conn) {
 	_, _ = w.pinned(bounded)
 }
 
-// pinned is the writer's connection, drawn afresh if the last was retired.
+// pinned is the writer's connection, drawn afresh if there is none. Called in
+// w's turn. A close marks the handle before it takes that turn, so a handle found
+// open here has its connection handed back later, whatever is drawn meanwhile.
 func (w *Writer) pinned(ctx context.Context) (*sql.Conn, error) {
-	if w == nil || w.closed {
+	if w.closed {
 		return nil, ErrWriterClosed
 	}
 	if !w.db.isOpen() {
@@ -194,12 +215,9 @@ func (w *Writer) pinned(ctx context.Context) (*sql.Conn, error) {
 	if w.conn == nil {
 		conn, err := w.db.conn(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("store: re-pin a writer connection: %w", err)
+			return nil, fmt.Errorf("store: draw a writer connection: %w", err)
 		}
 		w.conn, w.retire = conn, retireSwitch(conn)
-		if err := w.db.pinOn(w); err != nil {
-			return nil, fmt.Errorf("store: re-pin a writer connection: %w", err)
-		}
 	}
 	return w.conn, nil
 }
@@ -216,7 +234,10 @@ func (w *Writer) pinned(ctx context.Context) (*sql.Conn, error) {
 // (ExecerContext is already one round trip). What pays is the multi-row insert,
 // 137 ms against 573 ms: [InsertRows] over [RowsPerInsert] and [Chunks], with
 // BenchmarkLogApplyDrain the record of both.
-func (w *Writer) Conn() *sql.Conn { return w.conn }
+func (w *Writer) Conn() *sql.Conn {
+	defer w.take()()
+	return w.conn
+}
 
 // Close releases the pinned connection back to the pool and gives up the pin.
 //
@@ -226,22 +247,16 @@ func (w *Writer) Conn() *sql.Conn { return w.conn }
 // Close, again on the second, and accepted a Tx afterwards that dereferenced
 // nothing.
 func (w *Writer) Close() error {
-	if w == nil || w.closed {
+	if w == nil {
+		return nil
+	}
+	defer w.take()()
+	if w.closed {
 		return nil
 	}
 	w.closed = true
-	var err error
-	if w.conn != nil {
-		// DONE ALREADY is a handle closed first, which handed it back.
-		if err = w.conn.Close(); errors.Is(err, sql.ErrConnDone) {
-			err = nil
-		}
-		w.conn, w.retire = nil, nil
-	}
-	w.db.pins.mu.Lock()
-	delete(w.db.pins.conns, w)
-	w.db.pins.held--
-	w.db.pins.mu.Unlock()
+	err := w.handBack()
+	w.db.pins.drop(w)
 	return err
 }
 
