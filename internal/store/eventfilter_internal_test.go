@@ -37,6 +37,9 @@ func TestEveryPartiallyIndexedFilterSeeksItsIndex(t *testing.T) {
 		{"meet_id", ListQuery{MeetID: "m-1"}, "crewlet_events_meet_idx"},
 		{"agent_id", ListQuery{AgentID: "id-sre"}, "crewlet_events_agent_id_time_idx"},
 		{"answered_by", ListQuery{AnsweredBy: "ana"}, "crewlet_events_answered_by_idx"},
+		// A TYPE BESIDE THE TURN, as the Advisor asks how a turn's last run ended:
+		// the turn's few rows are sought, never every row of the type.
+		{"turn_id and a type", ListQuery{TurnID: "t-1", Type: "executor_collected"}, "crewlet_events_turn_idx"},
 	} {
 		query, args := c.q.listSQL(DefaultListLimit, now())
 		plan := planOf(t, db, query, args)
