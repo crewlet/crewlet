@@ -239,17 +239,17 @@ piheader() { printf '{"type":"session","version":3,"id":"%s","timestamp":"%s","c
 // before its brief was written) holds no conversation to continue.
 const piConversation = `{"type":"message"`
 
-// piWholeProgram exits 0 where pi would continue all of the session file its
-// first argument names, under the id its second gives, and [piDamaged] where it
-// would not: its first line that parses is not that session's header, which pi
-// refuses, or a parent is missing on the way from its last entry to the root,
-// where pi stops without a word and hands the model only what follows (measured
-// on 1.11.0). TO THE ROOT, past what the newest compaction kept: pi rebuilds its
-// tools from the system messages it reaches, and one that only changed them
-// leaves the run without the rest (1.6.0's code). READ AS PI READS IT, by
-// JSON.parse, breaking lines at a newline alone and passing over one that does
-// not parse: so a torn last line, an entry of an unknown type and a header of a
-// later version continue. Any other exit is a check that could not be made.
+// piWholeProgram exits 0 where pi would continue the session file its first
+// argument names, under the id its second gives, with nothing lost, and
+// [piDamaged] where it would not: its first line that parses is not that
+// session's header, or a parent is missing on the way from its last entry to the
+// root, where pi stops without a word and hands the model only what follows
+// (measured on 1.11.0). PAST WHAT THE NEWEST COMPACTION KEPT no message is lost,
+// but pi takes its tools from the system messages it reaches (1.6.0's code), so
+// a break there is damage once one was reached; the thinking level alone falls
+// back to the box's default. READ AS PI READS IT, by JSON.parse, lines ending at
+// a newline alone and one that does not parse passed over: a torn last line, an
+// unknown type and a later version continue. Any other exit is no answer.
 const piWholeProgram = `const fs = require("fs"), [, file, id] = process.argv, up = new Map()
 let head, last
 const entry = (line) => {
@@ -258,7 +258,11 @@ const entry = (line) => {
   try { e = JSON.parse(text) } catch { return }
   if (!e) return
   if (head === undefined) head = e
-  else if (e.type !== "session") { last = e.id; up.set(e.id, e.parentId) }
+  else if (e.type !== "session") {
+    last = e.id
+    up.set(e.id, { parent: e.parentId, system: e.type === "message" && e.message?.role === "system",
+      kept: e.type === "compaction" ? e.firstKeptEntryId ?? null : undefined })
+  }
 }
 const fd = fs.openSync(file, "r"), piece = Buffer.alloc(1 << 20)
 let parts = []
@@ -273,11 +277,18 @@ for (let n; (n = fs.readSync(fd, piece, 0, piece.length, null)) > 0;) {
 }
 entry(Buffer.concat(parts))
 let whole = head !== undefined && head.type === "session" && head.id === id && up.has(last)
+let kept, reached = false, system = false
 for (let at = last; whole && at !== null;) {
-  whole = up.has(at)
-  const parent = up.get(at)
-  up.delete(at)
-  at = parent
+  const e = up.get(at)
+  if (!e || e.seen) {
+    whole = !e && reached && !system
+    break
+  }
+  e.seen = true
+  system ||= e.system
+  if (kept === undefined) kept = e.kept
+  reached ||= kept !== undefined && at === kept
+  at = e.parent
 }
 process.exitCode = whole ? 0 : 40`
 

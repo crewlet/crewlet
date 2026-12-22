@@ -298,12 +298,12 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 // from its last entry to its root is broken, gives way to the archive carried,
 // even one this box has restored before, and else to a fresh session that says
 // why. What pi passes over without losing the rest is no damage: a torn last
-// line, an entry of an unknown type, a message of no shape, a later version.
+// line, an unknown type, a message of no shape, a later version, a break before
+// what the newest compaction kept with no system message after it.
 //
-// Mutation: check neither copy, only one, the header or the chain alone, or
-// the header by its id's text; stop the walk at a compaction or at what it
-// kept, start it at a line that does not parse, or refuse a later version: a
-// case goes red.
+// Mutation: check one copy, the header or the chain alone, or the header by its
+// id's text; take a break before what was kept for damage always or never, or
+// one after it for none; start at a line that does not parse: a case goes red.
 func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
@@ -396,7 +396,7 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		"a line missing between a compaction and what it kept": edited(twice, 20, gone),
 		// NO WORD IS LOST HERE, but the run's tools are: the first system
 		// message, which declared them, is out of reach and a later one is not.
-		"a line missing before what a compaction kept": slices.Concat(edited(twice, 7, gone),
+		"a line missing before what a compaction kept, a system message after it": slices.Concat(edited(twice, 7, gone),
 			piTreeLine("message", "cccc0001", "6e891265", `"message":{"role":"system","content":"a later text"}`)),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -408,15 +408,16 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		})
 	}
 	for name, read := range map[string][]byte{
-		"whole":                     whole,
-		"compacted twice":           twice,
-		"a torn last line":          whole[:len(whole)-100],
-		"a torn line, ended":        edited(whole, 15, half),
-		"an entry of unknown type":  edited(whole, 7, replaced(`{"type":"message"`, `{"type":"later"`)),
-		"a message of no shape":     edited(whole, 7, replaced(`"message":{`, `"message":null,"was":{`)),
-		"a header of version 99":    edited(whole, 1, replaced(`"version":3`, `"version":99`)),
-		"a tree moved back":         piMovedTree(twice, "c4c6fcf4"),
-		"a separator inside a text": edited(whole, 7, replaced(`"message":{`, `"was":"`+"\u2028"+`","message":{`)),
+		"whole":                    whole,
+		"compacted twice":          twice,
+		"a torn last line":         whole[:len(whole)-100],
+		"a torn line, ended":       edited(whole, 15, half),
+		"an entry of unknown type": edited(whole, 7, replaced(`{"type":"message"`, `{"type":"later"`)),
+		"a message of no shape":    edited(whole, 7, replaced(`"message":{`, `"message":null,"was":{`)),
+		"a header of version 99":   edited(whole, 1, replaced(`"version":3`, `"version":99`)),
+		"a line missing before what a compaction kept": edited(twice, 7, gone),
+		"a tree moved back":                            piMovedTree(twice, "c4c6fcf4"),
+		"a separator inside a text":                    edited(whole, 7, replaced(`"message":{`, `"was":"`+"\u2028"+`","message":{`)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
