@@ -47,8 +47,8 @@ func newPendingRig(t *testing.T) *pendingRig {
 	writes.rebases = func() rebaseStore { return fleet }
 	r.harnessPending = &harnessPending{store: fleet, runs: sandbox.NewCoordStore(fleet, unmeasuredFleet),
 		cipher: func() secrets.Cipher { return valueRing(t, "k1") }, writes: writes, seats: func() int { return 1 },
-		room: func(context.Context, int64) error { return nil }, filing: &ctxGate{},
-		swept: &harnessSweepTurn{}}
+		filing: &ctxGate{},
+		swept:  &harnessSweepTurn{}}
 	return r
 }
 
@@ -518,8 +518,8 @@ func TestAnAppliedOneStaysUntilItsRunIsTold(t *testing.T) {
 }
 
 // PAST ANY BOUND THE NEWEST IS THE ONE REFUSED, named on its run, and what
-// waited still does: the seat's captures, the company's bytes, the broker's
-// room, and a size that could not be read.
+// waited still does: the seat's captures, the company's bytes, a queue the broker
+// has no room for, and a size that could not be read.
 //
 // Mutations, each red: drop any one of the bounds; file where the size is not
 // read; drop the oldest instead.
@@ -535,11 +535,9 @@ func TestPastABoundTheNewestIsRefusedByName(t *testing.T) {
 				}
 			}
 		},
-		"company": func(r *pendingRig) { r.store = weighedPendings{r.fleet, harnessPendingBound(1), nil} },
-		"unread":  func(r *pendingRig) { r.store = weighedPendings{r.fleet, 0, errors.New("the store is silent")} },
-		"room": func(r *pendingRig) {
-			r.room = func(context.Context, int64) error { return errors.New("the broker is full") }
-		},
+		"company":  func(r *pendingRig) { r.store = weighedPendings{r.fleet, harnessPendingBound(1), nil} },
+		"unread":   func(r *pendingRig) { r.store = weighedPendings{r.fleet, 0, errors.New("the store is silent")} },
+		"no queue": func(r *pendingRig) { r.fleet.HoldHarnessPending(1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -975,42 +973,13 @@ func TestTheSampleSaysTheFullestSeatAndTheOldest(t *testing.T) {
 	}
 }
 
-// statedRoomQueue is a queue whose broker states room.
-type statedRoomQueue struct {
-	queue.EventQueue
-	room  int64
-	holds bool
-	err   error
-}
-
-func (q statedRoomQueue) CoordinationRoom() (int64, bool, error) { return q.room, q.holds, q.err }
-
-// A RECORD LEAVES THE COORDINATION RECORDS THEIR OWN ROOM, three quarters of
-// the floor to the byte; a broker elsewhere is its operator's to size, and one
-// in this process that does not answer files nothing.
-//
-// Mutations: allow one byte less; file where the room is not read.
-func TestAWaitingRecordLeavesTheCoordinationRecordsRoom(t *testing.T) {
+// THE COMPANY'S BOUND FOLLOWS ITS SEATS, never past a record under the queue's
+// own ceiling. Mutation: let it reach the ceiling.
+func TestTheCompanysBoundFollowsItsSeats(t *testing.T) {
 	t.Parallel()
-	const keeps, size = objectsCoordinationFloor - harnessPendingMost, 5000
-	for name, c := range map[string]struct {
-		queue queue.EventQueue
-		fits  bool
-	}{
-		"to the byte":      {statedRoomQueue{room: keeps + size, holds: true}, true},
-		"a byte short":     {statedRoomQueue{room: keeps + size - 1, holds: true}, false},
-		"holds no streams": {statedRoomQueue{}, true},
-		"unread":           {statedRoomQueue{err: errors.New("no answer")}, false},
-		"states no figure": {struct{ queue.EventQueue }{}, true},
-	} {
-		e := &Engine{backends: &Backends{Queue: c.queue}}
-		if err := e.harnessPendingRoom(t.Context(), size); (err == nil) != c.fits {
-			t.Errorf("%s: %v, want fits %v", name, err, c.fits)
+	for seats, want := range map[int]int64{1: 64 << 20, 50: 50 * harnessPendingSeatShare, 1000: 251 << 20} {
+		if got := harnessPendingBound(seats); got != want {
+			t.Errorf("the bound of %d seats is %d, want %d", seats, got, want)
 		}
-	}
-	if harnessPendingBound(1) != 64<<20 || harnessPendingBound(50) != 50*harnessPendingSeatShare ||
-		harnessPendingBound(1000) != 256<<20 {
-		t.Errorf("the bounds of 1, 50 and 1000 seats are %d, %d and %d", harnessPendingBound(1),
-			harnessPendingBound(50), harnessPendingBound(1000))
 	}
 }

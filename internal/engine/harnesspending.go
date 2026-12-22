@@ -59,10 +59,12 @@ const (
 	// The bound on what the company's captures store together: a day of every
 	// agent seat's every turn writing memory, 32 captures of 84 KiB (Claude
 	// Code's full index and a 4 KB note, sealed), never under what eight seats at
-	// their own bound hold, nor past a quarter of [objectsCoordinationFloor].
+	// their own bound hold. A RECORD UNDER THE QUEUE'S OWN CEILING at the most: a
+	// broker of several members counts a rewritten record before it lets the old
+	// one go, and [harnessPending.freshKeys] rewrites one.
 	harnessPendingSeatShare = 32 * 84 << 10
 	harnessPendingLeast     = 64 << 20
-	harnessPendingMost      = objectsCoordinationFloor / 4
+	harnessPendingMost      = coord.HarnessPendingMaxBytes - coord.MaxHarnessPendingBytes
 )
 
 // harnessPendingBound is the bound of a company of seats agent seats.
@@ -100,11 +102,9 @@ type harnessPending struct {
 	cipher func() secrets.Cipher
 	writes harnessMemoryWrites
 
-	// seats is how many agent seats the company runs, and room refuses a record
-	// of size bytes the broker's volume has no room for beside what else it
-	// keeps, by why. Either failing refuses the record.
+	// seats is how many agent seats the company runs, which its bound follows
+	// ([harnessPendingBound]).
 	seats func() int
-	room  func(ctx context.Context, size int64) error
 
 	// filing is held from the measure of what waits to the write beside it, so
 	// two takes of one node never both pass a bound one of them fills. Takes of
@@ -285,13 +285,14 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 		return fmt.Errorf("%w: the company's would hold %d bytes, past the %d they may", errPendingRefused,
 			held+size, bound)
 	}
-	if err = p.room(ctx, size); err != nil {
-		return fmt.Errorf("%w: %w", errPendingRefused, err)
-	}
-	if _, err = p.store.CreateHarnessPending(ctx, entry); err != nil {
+	_, err = p.store.CreateHarnessPending(ctx, entry)
+	if err != nil && !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
 		// IT MAY HAVE BEEN FILED: asked again under the same id, a filed one
 		// answers that it was.
 		_, err = p.store.CreateHarnessPending(ctx, entry)
+	}
+	if errors.Is(err, coord.ErrNoHarnessPendingRoom) {
+		return fmt.Errorf("%w: %w", errPendingRefused, err)
 	}
 	return err
 }
@@ -844,31 +845,4 @@ func (e *Engine) harnessPendingReading(now time.Time, out *statelog.Reading) {
 		e.metrics.Set(metrics.HarnessMemoryWaitingMaxBytes, float64(s.bound), nil)
 		e.metrics.Set(metrics.HarnessMemoryWaitingAge, age.Seconds(), nil)
 	}
-}
-
-// brokerRoom is the embedded broker's room beside what every stream it keeps
-// reserves or holds ([jetstream.Queue.CoordinationRoom]).
-type brokerRoom interface {
-	CoordinationRoom() (int64, bool, error)
-}
-
-// harnessPendingRoom refuses a record that would leave the broker in this
-// process under three quarters of [objectsCoordinationFloor], the rest of which
-// is these records' own ([harnessPendingMost]). A broker elsewhere says no such
-// figure, and its operator sizes it (docs/guides/deployment.md).
-func (e *Engine) harnessPendingRoom(_ context.Context, size int64) error {
-	broker, ok := e.backends.Queue.(brokerRoom)
-	if !ok {
-		return nil
-	}
-	room, holds, err := broker.CoordinationRoom()
-	switch {
-	case err != nil:
-		return fmt.Errorf("the broker's room could not be read: %w", err)
-	case holds && room-size < objectsCoordinationFloor-harnessPendingMost:
-		return fmt.Errorf("the broker has %s left beside its logs and files, and the coordination records "+
-			"keep %s of it", objstore.SizeWords(max(room, 0)),
-			objstore.SizeWords(objectsCoordinationFloor-harnessPendingMost))
-	}
-	return nil
 }

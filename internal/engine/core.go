@@ -170,6 +170,11 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 		return err
 	}
 	c.log = sl
+	// THE QUEUE FOR HARNESS MEMORY AFTER EVERY LOG HAS ITS RESERVATION: it takes
+	// what they leave, or is not kept.
+	if err = e.keepHarnessPending(ctx); err != nil {
+		return err
+	}
 	if c.gate, err = newNodeGate(sl, e.backends.Coord); err != nil {
 		return err
 	}

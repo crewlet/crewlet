@@ -259,7 +259,9 @@ func sizeCeilings(ctx context.Context, host domainHost, stream config.Stream,
 			"detail", "the state logs' ceilings are sized from this node's free "+
 				"space instead, and the broker still refuses one it cannot reserve")
 	}
-	grantable := logsGrantable(budget, err, free, holding)
+	// THE QUEUE FOR HARNESS MEMORY COUNTS AS THE LOGS' OWN, made of what they left
+	// ([Engine.keepHarnessPending]): this boot then divides what the one before did.
+	grantable := logsGrantable(budget, err, free, holding+harnessPendingReserved(ctx, host))
 	// A ZERO LIMIT FROM AN ACCOUNT DECLARING NONE FOR THIS NODE IS SAID
 	// OUT LOUD: the one zero that is a misconfiguration. The broker refuses
 	// every create on it, so a node whose objects all exist works until it

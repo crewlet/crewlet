@@ -202,7 +202,7 @@ var alarmMeaning = map[Kind]string{
 		"upload, though nothing else on the broker is affected.",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
-		"of one seat and harness, or the company's bound, 64 MiB to 256 MiB by its agent " +
+		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
 		"seats. Past either bound a job's new memory is dropped and its run says so. Or a " +
 		"waiting record cannot be read. Raised by the maintenance duty's holder, a data " +
 		"node, which reads it every quarter of an hour: with no data node running, nothing " +

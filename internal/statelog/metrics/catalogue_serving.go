@@ -94,7 +94,7 @@ func servingInstruments() []Instrument {
 		{
 			Name: HarnessMemoryWaitingMaxBytes, Kind: KindGauge, Unit: UnitBytes,
 			Shows: "The most that may wait: 2.625 MiB an agent seat, never " +
-				"under 64 MiB nor over 256 MiB.",
+				"under 64 MiB nor over 251 MiB.",
 		},
 		{
 			Name: HarnessMemoryWaitingAge, Kind: KindGauge, Unit: UnitSeconds,
