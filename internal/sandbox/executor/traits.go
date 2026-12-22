@@ -229,6 +229,14 @@ type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }
 
+// homeArtifactDirHolder is a harness whose directory in the home holds
+// directories a run may have filled and no record tells from a person's: the
+// clear removes each only where the one it stands in is known to lie in the
+// box's home ([clearHomeDirs]).
+type homeArtifactDirHolder interface {
+	homeArtifactDirs(p Paths) []string
+}
+
 // boxPointHarness is a harness whose box says where it compacts, which only the
 // box can: its model's window and what a person set are the harness's to know.
 type boxPointHarness interface {

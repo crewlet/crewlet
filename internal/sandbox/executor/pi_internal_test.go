@@ -679,6 +679,80 @@ func TestAReusedPiBoxKeepsTheHomesAgentDirectoryLessItsBin(t *testing.T) {
 	}
 }
 
+// PI'S BIN GOES ONLY WHERE THE AGENT DIRECTORY IS KNOWN TO LIE IN THE HOME: one
+// outside it, or behind a link the box cannot follow, may hold a person's own
+// programs, so its `bin` stands. In the home it goes, one a run left as a link
+// as that link, never what it names.
+//
+// Mutations, each red: remove it wherever the directory lies; count one not
+// known to lie inside as inside; judge `bin` itself rather than where it stands.
+func TestAPiBinOutsideTheHomeOutlivesTheClear(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		// lay links the agent directory, or its bin, to theirs, which holds bin/rg.
+		lay  func(t *testing.T, agent, theirs string)
+		gone bool // agent's bin after the clear
+	}{
+		"the agent directory linked outside": {lay: func(t *testing.T, agent, theirs string) { link(t, theirs, agent) }},
+		"its parent linked outside": {lay: func(t *testing.T, agent, theirs string) {
+			link(t, theirs, filepath.Join(theirs, "agent"))
+			link(t, theirs, filepath.Dir(agent))
+		}},
+		"a bin linked outside, in the home's directory": {gone: true, lay: func(t *testing.T, agent, theirs string) {
+			put(t, agent, "settings.json", "{}")
+			link(t, filepath.Join(theirs, "bin"), filepath.Join(agent, "bin"))
+		}},
+		"the agent directory linked in the home": {gone: true, lay: func(t *testing.T, agent, _ string) {
+			inside := filepath.Join(filepath.Dir(filepath.Dir(agent)), "dotfiles")
+			put(t, inside, "bin/rg", "a run's\n")
+			link(t, inside, agent)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := storesBox(t)
+			agent, theirs := PathsFor(box).PiAgentDir(), t.TempDir()
+			put(t, theirs, "bin/rg", "a person's\n")
+			if err := os.MkdirAll(filepath.Dir(filepath.Dir(agent)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c.lay(t, agent, theirs)
+			if _, err := NewPi().ClearArtifacts(t.Context(), box); err != nil {
+				t.Fatal(err)
+			}
+			if got := readBoxFile(theirs, "bin/rg"); got != "a person's\n" {
+				t.Errorf("the person's bin/rg reads %q after the clear, want it as it stood", got)
+			}
+			if _, err := os.Lstat(filepath.Join(agent, "bin")); os.IsNotExist(err) != c.gone {
+				t.Errorf("the agent directory's bin after the clear: %v, want it gone: %v", err, c.gone)
+			}
+		})
+	}
+}
+
+// THE CLEAR REMOVES NO BIN IT CANNOT PLACE: with the home itself not to be
+// entered, where the agent directory lies is unknown, which counts as outside.
+//
+// Mutation, red: remove it unless it is known to lie outside.
+func TestTheClearLeavesABinItCannotPlace(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	p := Paths{Home: home}
+	put(t, home, ".pi/agent/bin/rg", "a person's\n")
+	script := clearHomeDirs(p)
+	known := homeInsideShell(home)
+	if !strings.HasPrefix(script, known) {
+		t.Fatalf("the clear does not judge by where the home lies:\n%s", script)
+	}
+	script = homeInsideShell(home+"/none") + strings.TrimPrefix(script, known)
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput(); err != nil { //nolint:gosec // the script under test
+		t.Fatalf("the clear's step failed: %v\n%s", err, out)
+	}
+	if got := readBoxFile(home, ".pi/agent/bin/rg"); got != "a person's\n" {
+		t.Errorf("bin/rg reads %q, want it as it stood", got)
+	}
+}
+
 // A PI REQUEST'S FAILED ATTEMPTS AND THEIR RETRY ARE ONE REQUEST: pi writes
 // each failed attempt as an assistant message of its own (`stopReason:
 // "error"`) before it retries, and a refused attempt bills nothing, so a 429
