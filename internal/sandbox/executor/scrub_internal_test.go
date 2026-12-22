@@ -224,6 +224,38 @@ func TestTheScrubTakesOutCredentialsNotWords(t *testing.T) {
 	}
 }
 
+// A HANDED VALUE A TOOL PRINTED INSIDE A DOCUMENT IS TAKEN OUT OF THE KEPT
+// SESSION, whatever encoder wrote it: in a transcript's line, whose own string
+// holds the document as text, and in a file kept as text.
+//
+// Mutation: look for the value as it is and as plainjson writes it alone.
+func TestAHandedValueIsTakenOutOfADocumentAToolPrinted(t *testing.T) {
+	t.Parallel()
+	const value = `s3cr&t<v>"l\é/longer`
+	s := newScrubber([]string{value})
+	printed, err := json.Marshal(map[string]string{"answer": value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, document := range []string{string(printed),
+		`{"answer": "s3cr&t<v>\"l\\\u00e9/longer"}`,
+		`{"answer":"s3cr&t<v>\"l\\\u00e9\/longer"}`} {
+		line, err := json.Marshal(map[string]string{"type": "user", "text": document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, text := range map[string]string{"the text": document, "the record's text": string(line)} {
+			got := s.apply(text)
+			if strings.Contains(got, "s3cr") || strings.Contains(got, "longer") || !strings.Contains(got, scrubMarker) {
+				t.Errorf("%s %q was kept as %q", what, text, got)
+			}
+			if !json.Valid([]byte(got)) {
+				t.Errorf("%s %q is no JSON once scrubbed: %q", what, text, got)
+			}
+		}
+	}
+}
+
 // A credential's key is read however its words are joined (`SessionToken`,
 // `aws_session_token`, `X-Amz-Security-Token`, `x-api-key`, `PRIVATE-TOKEN`,
 // refresh, authorization, client credentials, API, bearer and ID tokens, and a

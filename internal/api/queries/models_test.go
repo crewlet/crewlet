@@ -481,6 +481,33 @@ func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 	}
 }
 
+// THE WINDOW SHOWN REACHED IS THE ONE THE REFUSAL NAMED, whatever the vendor calls
+// it: an entry whose model stands in another window's name keeps that one as it
+// was read, and gains no window beside the two.
+//
+// Mutation: drop the name on the way from the node's record to the page, and the
+// window named after the entry's model is shown reached instead.
+func TestTheWindowShownReachedIsTheOneTheRefusalNamed(t *testing.T) {
+	t.Parallel()
+	backend := coordmemory.New()
+	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{{
+		Key: "default", SignIn: "token", Resolves: true,
+		Limits: []coord.ModelLimit{
+			{Window: "model", Hours: 168, Model: "opus", State: "ok", Seen: pinned},
+			{Window: "model", Hours: 168, Model: "overage included", State: "ok", Seen: pinned},
+		},
+		SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Since: pinned, Left: time.Hour,
+			Window: "model", Of: "overage included"},
+	}}})
+	s := modelSources(t, backend)
+	s.Now = func() time.Time { return pinned }
+	limits := entryOf(t, answer(t, s, "llm_entries", nil).(queries.ModelEntriesAnswer), "default").Limits
+	if len(limits) != 2 || limits[0].State != "ok" || limits[0].Until != nil ||
+		limits[1].Model != "overage included" || limits[1].State != "reached" || limits[1].Until == nil {
+		t.Errorf("the entry's limits read %+v, want opus's as it was read and the named one reached", limits)
+	}
+}
+
 // A MODEL'S HEALTH IS THE FIRST READING THAT HOLDS, in the order a person has
 // to act on them.
 func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {

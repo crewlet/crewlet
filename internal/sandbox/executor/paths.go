@@ -678,8 +678,8 @@
 // take's scrub (scrub.go) makes two passes, in this order:
 //
 //  1. BY VALUE: every secret the engine itself put in the box, its login and
-//     its environment's credentials, is taken out wherever it appears, in its
-//     raw form and in the form a JSON string holds it in, so a value redact's
+//     its environment's credentials, is taken out wherever it appears, as it
+//     is and as any JSON encoder writes it ([redact.Known]), so a value redact's
 //     rules would never recognise (an operator's opaque token) is gone too.
 //     First, so the second pass sees a marker, not a half it cannot place.
 //  2. BY SHAPE: redact.Secrets, the one denylist every surface uses, which
@@ -753,9 +753,9 @@
 // its stages' windows ([textScrub]); and a transcript's line is never held to
 // learn what it is ([measureLines]).
 //
-// A [valueStream] writes what strings.Replacer writes of the whole text
-// ([scrubber.apply]), however it is cut: a value taken out leftmost, and
-// longest first at one place, as [newScrubber] orders the replacer's pairs.
+// A [valueStream] writes what [scrubber.apply] writes of the whole text,
+// however it is cut: a value taken out leftmost, and longest first at one
+// place ([redact.Known]).
 // It HOLDS UNDER TWICE THE LONGEST VALUE between pieces, short ones gathered:
 // a place is decided once that many bytes past it are read, or at the end.
 //

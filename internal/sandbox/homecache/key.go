@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // formatVersion is the layout a tree is built and kept in. Raising it gives
@@ -101,9 +102,9 @@ var shellVariable = sync.OnceValue(func() *regexp.Regexp {
 // before the first step that needs what a build is not handed (see the package
 // doc). withheld and secrets are [Input.Withheld] and [Input.Secrets].
 func CachedPrefix(steps []Step, withheld, secrets []string) int {
-	needles := needlesOf(secrets)
+	known := knownOf(secrets)
 	for i, step := range steps {
-		if step.EveryBox || referencesCredential(step, needles) || namesWithheld(step, withheld) {
+		if step.EveryBox || referencesCredential(step, known) || namesWithheld(step, withheld) {
 			return i
 		}
 	}
@@ -115,14 +116,14 @@ func CachedPrefix(steps []Step, withheld, secrets []string) int {
 // resolves a whole reference before the box sees it): what a build is not
 // handed. A reference inside a longer file is text the box's own tools read
 // (npm expands `${NPM_TOKEN}` in an .npmrc), the same in every box.
-func referencesCredential(step Step, needles [][]byte) bool {
+func referencesCredential(step Step, known *redact.Known) bool {
 	for _, value := range step.Env {
 		if envref.Has(value) {
 			return true
 		}
 	}
 	for _, body := range step.Files {
-		if _, whole := envref.Whole(body); whole || containsAny([]byte(body), needles) {
+		if _, whole := envref.Whole(body); whole || known.Within([]byte(body)) {
 			return true
 		}
 	}

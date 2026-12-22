@@ -1302,8 +1302,8 @@ the runner's own (internal/sandbox/executor), the same pack the run's script
 makes, so every pack keeps its archive's digest in the box.
 
 **Scrubbed on its way out**, file by file, each read and written as what it is:
-every secret the engine itself put in the box, by value, raw and as a JSON
-string escapes it, then the redaction every text leaving a box passes — a
+every secret the engine itself put in the box, by value, as it is and as any
+JSON encoder writes it, then the redaction every text leaving a box passes — a
 transcript line string by string, a document a token at a time, anything else
 as text as the redaction settles it.
 The scrub changes the archive's bytes, so the box records the kept archive's
