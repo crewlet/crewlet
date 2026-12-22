@@ -194,6 +194,13 @@ var harnessPendingCases = []fleetCase{{
 		if _, err := h.f.SeatHarnessPendingHeads(h.ctx, ""); err == nil {
 			h.t.Error("no seat's captures listed, want a refusal: an empty handle is a caller's mistake")
 		}
+		for handle, want := range map[string]string{"": want + " ada2/codex/op-1", "ada": want, "bo": ""} {
+			listing, err := h.f.ListHarnessPending(h.ctx, handle)
+			if got := pendingOps(listing.Heads); err != nil || got != want || len(listing.Unread) != 0 {
+				h.t.Errorf("the listing of %q is %q with %d unread (%v), want %q and none", handle, got,
+					len(listing.Unread), err, want)
+			}
+		}
 	},
 }, {
 	// A CAPTURE IS FILED ONCE: asked again after an answer that was lost, the

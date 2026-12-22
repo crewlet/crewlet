@@ -24,33 +24,43 @@ func (p pendingCapture) read() (coord.HarnessPendingHead, error) {
 }
 
 // HarnessPendingHeads is the head of every capture that waits.
-func (f *Fleet) HarnessPendingHeads(context.Context) ([]coord.HarnessPendingHead, error) {
-	return f.harnessPendingOf(func(coord.HarnessPendingID) bool { return true })
+func (f *Fleet) HarnessPendingHeads(ctx context.Context) ([]coord.HarnessPendingHead, error) {
+	listing, err := f.ListHarnessPending(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return listing.Whole()
 }
 
 // SeatHarnessPendingHeads is the head of every capture of one seat's.
-func (f *Fleet) SeatHarnessPendingHeads(_ context.Context, handle string) ([]coord.HarnessPendingHead, error) {
+func (f *Fleet) SeatHarnessPendingHeads(ctx context.Context, handle string) ([]coord.HarnessPendingHead, error) {
 	if handle == "" {
 		return nil, errors.New("coord/memory: a seat's waiting harness memory needs its handle")
 	}
-	return f.harnessPendingOf(func(id coord.HarnessPendingID) bool { return id.Handle == handle })
+	listing, err := f.ListHarnessPending(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	return listing.Whole()
 }
 
-func (f *Fleet) harnessPendingOf(which func(coord.HarnessPendingID) bool) ([]coord.HarnessPendingHead, error) {
+// ListHarnessPending lists what waits, of one seat's or of every one's.
+func (f *Fleet) ListHarnessPending(_ context.Context, handle string) (coord.HarnessPendingListing, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []coord.HarnessPendingHead
-	for _, p := range f.harnessPending {
-		if !which(p.id) {
+	var out coord.HarnessPendingListing
+	for key, p := range f.harnessPending {
+		if handle != "" && p.id.Handle != handle {
 			continue
 		}
 		head, err := p.read()
 		if err != nil {
-			return nil, err
+			out.Unread = append(out.Unread, coord.UnreadHarnessPending{Key: key, ID: p.id, Version: p.version, Err: err})
+			continue
 		}
-		out = append(out, head)
+		out.Heads = append(out.Heads, head)
 	}
-	coord.SortHarnessPending(out)
+	out.Sort()
 	return out, nil
 }
 
