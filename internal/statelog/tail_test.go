@@ -165,6 +165,10 @@ func TestRowsHoldWhatTheyConsumedBeforeAReanchor(t *testing.T) {
 			t.Errorf("another record of operation op-%d at sequence %d reads as %v", seq, seq, got)
 		}
 	}
+	h.fetch.offerStored(applied, probeStoredAt(applied), env(applied, "edit", "3", "op-other", 1))
+	if got := unheldBy(t, h, consumedIn+1, applied); got == nil || got.OpID != "op-other" {
+		t.Errorf("another operation's record at sequence %d, stored in the same instant, reads as %v", applied, got)
+	}
 }
 
 // A RECORD WITH NO KNOWN INSTANT IS HELD BY NOBODY.
