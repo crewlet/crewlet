@@ -1915,6 +1915,7 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.plugins_discovery", "collect_directory_manifests"), ("hermes_cli.plugins_discovery", "gate_manifest"),
     ("hermes_cli.plugins_discovery", "_get_disabled_plugins"), ("hermes_cli.plugins_discovery", "_get_enabled_plugins"),
     ("hermes_cli.skills_config", "get_disabled_skills"), ("hermes_cli.tools_config", "_get_platform_tools"),
+    ("hermes_cli.tools_config", "_disabled_entry_tools"),
     *((MCP_PLACES, name) for name in MCP_NAMES), ("hermes_yaml", "safe_load"),
     ("persistence_assembly", "open_persistence_reader"), ("gateway.session_local_recovery", "display_rows"),
     ("gateway.session_local_recovery", "_live_rows"),
