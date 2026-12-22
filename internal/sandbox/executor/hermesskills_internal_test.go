@@ -313,12 +313,16 @@ func TestARepositorysSkillAnotherRunCopiedIsNotTheSeats(t *testing.T) {
 					next, _ = launchHermes(t, c.r, box, sandbox.RunRequest{Memory: mem, MemorySetup: next})
 				}
 				paths := PathsFor(box)
-				read, err := listScopes(t.Context(), box, paths, row, nil, sharedListScopes(paths, row, nil), memoryNameEach(),
-					memoryBounds{files: 1, alone: 1})
+				// Not [sharedListScopes], which leaves a directory a checkout may hold to the take.
+				scopes := slices.DeleteFunc(memoryListScopes(paths, row, nil, nil), func(s memoryListScope) bool { return !s.skills })
+				if len(scopes) != 1 {
+					t.Fatalf("%s has %d directories runs' skills may stand in, want one", harness, len(scopes))
+				}
+				read, err := listScopes(t.Context(), box, paths, row, nil, scopes, memoryNameEach(), memoryBounds{files: 1, alone: 1})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if slices.Contains(read.unlisted, path.Dir(stored("x"))) || len(read.listed()) != 1 {
+				if len(read.unlisted) != 0 || !slices.Equal(keysOf(read.listed()), []string{mine.Path}) {
 					t.Errorf("a listing of one file at most names %v and has %v unlisted, want the seat's skill alone",
 						keysOf(read.listed()), read.unlisted)
 				}
