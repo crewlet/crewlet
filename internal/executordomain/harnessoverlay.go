@@ -43,12 +43,18 @@ func NewHarnessOverlay(set HarnessSet, instants HarnessInstants, objects Harness
 	if set.Version != instants.Version {
 		return nil, ErrHarnessMoved
 	}
+	// LATER THAN EVERYTHING STORED, which the broker dated: the bounds let go of what
+	// was written first, and by a clock behind its own a laid file would be that.
+	at := now
 	for _, f := range set.Files {
+		if f.WrittenAt.After(at) {
+			at = f.WrittenAt
+		}
 		snap.basis.versions = append(snap.basis.versions, harnessFileVersion{path: f.Path,
 			asOf: store.EncodeTime(instants.Files[f.Path])})
 	}
 	return &HarnessOverlay{harnessPlans: harnessPlans{now: func() time.Time { return now },
-		formats: executorkeep.BuiltinFormats()}, objects: objects, contentKey: contentKey, snap: snap, at: now}, nil
+		formats: executorkeep.BuiltinFormats()}, objects: objects, contentKey: contentKey, snap: snap, at: at}, nil
 }
 
 // Set is the set with what was laid. A file whose content an object of the log's
@@ -72,8 +78,7 @@ func (o *HarnessOverlay) Lay(ctx context.Context, c Call, t HarnessTurn) (execut
 	if !t.FiledAt.IsZero() && !jobSince(o.snap.removedAt, c.OpID, t.Unless) {
 		return none, fmt.Errorf("%w: %s's %s files", ErrSeatRemoved, t.Handle, t.Harness)
 	}
-	// LATER THAN EVERYTHING STORED OR FILED, as each landing is on the log: two
-	// clocks must not have it land before what it is judged against.
+	// AND THAN ITS OWN FILING, as each landing is on the log.
 	at := o.at.Add(time.Millisecond)
 	if !t.FiledAt.Before(at) {
 		at = t.FiledAt.Add(time.Millisecond)

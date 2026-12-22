@@ -14,15 +14,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// overlayOf is an overlay of ana's Claude Code set as n holds it now.
-func overlayOf(t *testing.T, n *writeNode, objects *executordomain.SessionStore) (*executordomain.HarnessOverlay, error) {
+// overlayOf is an overlay of ana's Claude Code set as n holds it, by a clock that
+// reads now.
+func overlayOf(t *testing.T, n *writeNode, objects *executordomain.SessionStore, now time.Time) (
+	*executordomain.HarnessOverlay, error) {
 	t.Helper()
 	instants, err := n.reader().HarnessInstants(t.Context(), "ana", "claude-code",
 		statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
 		t.Fatalf("read when ana's files were changed: %v", err)
 	}
-	return executordomain.NewHarnessOverlay(harnessSet(t, n), instants, objects, objects.HarnessKeyID(), time.Now())
+	return executordomain.NewHarnessOverlay(harnessSet(t, n), instants, objects, objects.HarnessKeyID(), now)
 }
 
 // told is what a set says of each file, content and entries' turns with it: all a
@@ -58,7 +60,8 @@ func told(t *testing.T, objects *executordomain.SessionStore, set executordomain
 //
 // Mutations, each red: judge a laid capture as one in order; land each at the
 // filing's instant; forget what a file the set lost was as of; keep the stored
-// file's entries; count a kept file at its plain size; lay it without the bounds.
+// file's entries; count a kept file at its plain size; lay it without the bounds; land
+// it by this node's clock alone.
 func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 	t.Parallel()
 	line := func(name, said string) string { return "- [" + name + "](" + name + ".md) — " + said + "\n" }
@@ -86,6 +89,7 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 		stored  func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange
 		since   func(*testing.T, *executordomain.Writer) // done after every capture was filed
 		waiting func(*testing.T, *executordomain.SessionStore) [][]executorkeep.FileChange
+		behind  time.Duration // how far this node's clock is, and twice what the filings are
 	}{
 		"text": {
 			stored: func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange {
@@ -144,6 +148,23 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 				}
 			},
 		},
+		"at the bounds, by a clock behind the log's": {
+			stored: func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange {
+				return []executorkeep.FileChange{memory("a.md", nil, some("a"))}
+			},
+			since: func(t *testing.T, w *executordomain.Writer) {
+				var files []executorkeep.FileChange
+				for i := range 16 {
+					files = append(files, unloaded(fmt.Sprintf("%c-old", 'a'+i), 120<<10))
+				}
+				applyTurn(t, w, turnOf(newTurnID(), files...))
+			},
+			waiting: func(*testing.T, *executordomain.SessionStore) [][]executorkeep.FileChange {
+				return [][]executorkeep.FileChange{{unloaded("z-new", 60<<10)},
+					{memory("big.md", nil, some(strings.Repeat("x", 250<<10)))}}
+			},
+			behind: time.Hour,
+		},
 		"a database": {
 			stored: func(t *testing.T, objects *executordomain.SessionStore) []executorkeep.FileChange {
 				return []executorkeep.FileChange{storeChange(db, storeBytes(1<<10), sealStore(t, objects, db, storeBytes(1<<10)))}
@@ -169,9 +190,9 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 				w := harnessWriter(t, n, objects)
 				applyTurn(t, w, turnOf(newTurnID(), c.stored(t, objects)...))
 				waiting := c.waiting(t, objects)
-				filed := time.Now()
+				filed := time.Now().Add(-c.behind / 2)
 				c.since(t, w)
-				overlay, err := overlayOf(t, n, objects)
+				overlay, err := overlayOf(t, n, objects, time.Now().Add(-c.behind))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -202,7 +223,7 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 }
 
 // A CAPTURE APPLIED BETWEEN THE TWO READS IS IN BOTH, and laid over the set that
-// holds it changes nothing.
+// holds it changes nothing while nobody changed what it left.
 func TestACaptureTheSetHoldsAlreadyIsLaidOverItUnchanged(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -215,7 +236,7 @@ func TestACaptureTheSetHoldsAlreadyIsLaidOverItUnchanged(t *testing.T) {
 	turn := filedAt(turnOf(newTurnID(), change("MEMORY.md", executorkeep.ClaudeMemoryIndex, &given, &left),
 		memory("b.md", some("b"), nil), memory("c.md", nil, some("c"))), time.Now())
 	applyTurn(t, w, turn)
-	overlay, err := overlayOf(t, n, objects)
+	overlay, err := overlayOf(t, n, objects, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +317,7 @@ func TestWhatTheWriterWouldRefuseIsNotLaid(t *testing.T) {
 				}
 			}
 			applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), memory("a.md", nil, some("a"))))
-			overlay, err := overlayOf(t, n, objects)
+			overlay, err := overlayOf(t, n, objects, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}

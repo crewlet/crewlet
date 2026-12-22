@@ -83,7 +83,7 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 		harnessFileAtCaps(maxPath, executorkeep.HarnessSetMaxEntries))
 
 	set := executordomain.HarnessSet{Handle: strings.Repeat("h", iam.MaxLogin),
-		Harness: strings.Repeat("c", executorkeep.HarnessMaxBytes), Version: "1024.9223372036854775807"}
+		Harness: strings.Repeat("c", executorkeep.HarnessMaxBytes)}
 	perFile := executorkeep.HarnessSetMaxEntries / executorkeep.HarnessSetMaxFiles
 	for i := range executorkeep.HarnessSetMaxFiles {
 		path := strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)

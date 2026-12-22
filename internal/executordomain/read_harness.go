@@ -175,7 +175,7 @@ type HarnessSet struct {
 	// Version is the set the files are of, whichever node answered: how many
 	// files it holds and the last position one was written at. A write puts that
 	// past every earlier one and a delete leaves one file fewer, so two sets of
-	// one version hold the same files.
+	// one version hold the same files. Read by [Reader.HarnessSet] alone.
 	Version string
 }
 
@@ -356,9 +356,6 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 				return err
 			}
 			if set.LeftOuts, err = readLeftOuts(ctx, tx, handle, harness); err != nil {
-				return err
-			}
-			if set.Version, err = readHarnessSetVersion(ctx, tx, handle, harness); err != nil {
 				return err
 			}
 			if !held.TakeEncoded(set) {
