@@ -3333,7 +3333,7 @@ func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
 // [PendingStore].
 //
 // A WRITE WHERE ANY CHANGES: an end already recorded beside a new measure,
-// count, provider, writer or next-request estimate is still one to record,
+// count, anchor, writer or next-request estimate is still one to record,
 // which testing the end alone would drop.
 func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {
 	if !read.End.Valid() {
@@ -3348,18 +3348,18 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 			return false
 		}
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
-		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
+		count, anchor, release := run.Launch.counted(read.Count, read.CountAnchor, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
 		refused := cmp.Or(run.Launch.FellBackRefusal, read.FellBackRefusal)
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
-			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
+			count.same(run.Launch.ResumedCount) && anchor == run.Launch.CountAnchor &&
 			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
 			refused == run.Launch.FellBackRefusal {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
 		run.Launch.FellBackRefusal = refused
-		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
+		run.Launch.CountAnchor, run.Launch.CountRelease = anchor, release
 		run.Launch.setNextRequest(estimate)
 		return true
 	})

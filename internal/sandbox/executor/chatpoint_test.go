@@ -121,7 +121,7 @@ func TestAQwenPointIsMarkedWhereABoxSettingMovesIt(t *testing.T) {
 			if tc.mark != "" {
 				return
 			}
-			if point.Tokens != tc.tokens || point.Charge != 1 || point.Anchored {
+			if point.Tokens != tc.tokens || point.Charge != 1 || point.Anchor != "" {
 				t.Errorf("the point reads %+v, want %d at a byte a token, unanchored", point, tc.tokens)
 			}
 			if point.BoxBytes != tc.boxBytes {

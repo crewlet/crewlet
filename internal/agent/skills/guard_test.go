@@ -105,17 +105,22 @@ func TestTheGuardNeverBlocksWhatWouldBrickTheSession(t *testing.T) {
 	// exemption exists for.
 	everything := skills.Trigger{AnyOf: []skills.Trigger{
 		{Tool: "load_tool_skill"}, {Tool: "submit_work"},
-		{Tool: "submit_review"},
+		{Tool: "submit_review"}, {Tool: "hand_back_message"},
 		{Tool: "create_mr"},
 	}}
 	r := registry(t, skill("greedy", everything, true))
 	g := skills.NewGuard(r, prompts.PhaseExecute,
-		withLoader([]string{"submit_work", "submit_review", "create_mr"}))
+		withLoader([]string{"submit_work", "submit_review", "hand_back_message", "create_mr"}))
 
 	for _, exempt := range skills.ExemptTools {
 		if got := g.Check(exempt, ""); got != "" {
 			t.Fatalf("%q was blocked: %s", exempt, got)
 		}
+	}
+	// A message the run cannot answer would stay owed by it with its
+	// hand-back blocked.
+	if got := g.Check("hand_back_message", ""); got != "" {
+		t.Fatalf("hand_back_message was blocked: %s", got)
 	}
 	// And the tool that is not plumbing IS still gated, so the exemption
 	// is narrow rather than a disarm.

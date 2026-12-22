@@ -427,7 +427,7 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Reply:             waiting,
 		PickupAnswer:      opts.answer,
 		Launcher:          launcher,
-		Resume:            opts.resume,
+		Resume:            recordedJob(opts.resume),
 		Fence:             opts.fence,
 		Publisher:         opts.pub,
 		OnPhase:           opts.onPhase,

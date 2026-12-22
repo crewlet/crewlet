@@ -179,6 +179,12 @@ const followUpVersion = 22
 // file the harness loads. Gated as [HarnessRecordVersion] is.
 const harnessUnloadedVersion = 23
 
+// deliveredAlsoVersion stamps an end naming every further surface its turn's
+// reply was owed on ([executorkeep.Ending.DeliveredAlso]). An older build
+// retains it: applied without them, its row would say the turn owed its head
+// writer alone, and the next turn would be told so.
+const deliveredAlsoVersion = 24
+
 // harnessBinaryVersion stamps a record writing a harness file that is a store
 // ([HarnessPut.Binary]), or naming a left-out file with its size, a text file's
 // included ([executorkeep.LeftOut.Size]), which the apply keeps on their rows.
@@ -186,7 +192,7 @@ const harnessUnloadedVersion = 23
 // text, which its restore would refuse as not the content the row names and its
 // view would hand a model, or a left-out file unsized. Gated as
 // [HarnessRecordVersion] is.
-const harnessBinaryVersion = 24
+const harnessBinaryVersion = 25
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -269,6 +275,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "plain_bytes"}},
 	{Name: "End.Ending.KeptOn", Since: keptOnVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "kept_on"}},
+	{Name: "End.Ending.DeliveredAlso", Since: deliveredAlsoVersion, Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "delivered_also"}},
 	{Name: "RecordEnvelope.Op harness_apply", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessApply)},
 	{Name: "RecordEnvelope.Op harness_remove", Since: harnessVersion, Path: []string{"op"},

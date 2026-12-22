@@ -7,6 +7,6 @@
 -- column of the row is (0229).
 --
 -- NO BACKFILL: no record written before this build writes a store, and one
--- that does is stamped at executor record version 24, which an older build
+-- that does is stamped at executor record version 25, which an older build
 -- retains rather than applies without it.
 ALTER TABLE executor_harness_files ADD COLUMN binary INTEGER NOT NULL DEFAULT 0;

@@ -30,16 +30,14 @@ func TestEveryCountMarkIsValid(t *testing.T) {
 }
 
 // THE WORSE OF TWO COUNTS IS THE ONE THAT TELLS MORE ([ResumedCount.Worse]):
-// none, the first mark in precedence, or the larger bound beside the smaller
-// window.
+// none, the first mark in precedence, or the larger bound.
 //
-// Mutation: take the first count's bound, or the larger window, and a case goes
-// red.
+// Mutation: take the first count's bound, and a case goes red.
 func TestTheWorseOfTwoCountsIsTheOneThatTellsMore(t *testing.T) {
 	t.Parallel()
-	small, large := &ResumedCount{Tokens: 10_000, Window: 1_000_000}, &ResumedCount{Tokens: 160_000, Window: 200_000}
-	if got := small.Worse(large); got == nil || got.Tokens != 160_000 || got.Window != 200_000 || got.Mark != "" {
-		t.Errorf("the worse of %+v and %+v is %+v, want 160,000 under 200,000", small, large, got)
+	small, large := &ResumedCount{Tokens: 10_000}, &ResumedCount{Tokens: 160_000}
+	if got := small.Worse(large); got == nil || got.Tokens != 160_000 || got.Mark != "" {
+		t.Errorf("the worse of %+v and %+v is %+v, want 160,000", small, large, got)
 	}
 	marked := &ResumedCount{Mark: CountMedia}
 	if got := large.Worse(marked); got == nil || got.Mark != CountMedia || got.Tokens != 0 {

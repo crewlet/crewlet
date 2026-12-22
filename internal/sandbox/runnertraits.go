@@ -5,14 +5,13 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // What the layer asks a runner instead of its harness's name: each fact an
 // optional capability of the [Runner] the manager holds for the harness
 // ([Manager.RunnerFor]), never a method of [Runner] itself, so a runner that
 // states none is read as the zero answer. What only the engine and a relaunch
-// read ([SessionTraits], the window) the engine asks the executor for.
+// read ([SessionTraits]) the engine asks the executor for.
 
 // ThreadTraits is what a runner's main-thread read can settle
 // ([mainThreadReader]). The zero value reads no thread.
@@ -90,12 +89,9 @@ func (c Charge) Tokens(n int64) int64 {
 // it continues, set by the engine from that harness's runner
 // (internal/sandbox/executor's SessionTraits).
 type SessionTraits struct {
-	// FirstRequest is the harness's built-in profile's, which the issue
-	// report reads too ([harnessprofile.Executor]).
-	FirstRequest harnessprofile.FirstRequest
-	CallKeying   CallKeying
-	// Charge is what a brief counts for in the harness's own estimate, for
-	// the relaunch's account of a first request it judged.
+	// CallKeying is the key a reading of the session names a call by.
+	CallKeying CallKeying
+	// Charge is what a brief counts for in the harness's own estimate.
 	Charge Charge
 }
 

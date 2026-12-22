@@ -18,7 +18,9 @@ import (
 // tools only once its model looks, and an actor gave up on a tool not in
 // front of it. The full arc: comment triggers ended in recon and "I don't have
 // write tools". The originating channel: a requester got silence, or a work
-// item they never heard of. What an outcome means is the submission schema's
+// item they never heard of. Another writer's message: a run folded it into
+// its requester's work or left it unanswered, and nothing said it may give it
+// back (`hand_back_message`). What an outcome means is the submission schema's
 // (runner/schema.go).
 const ExecutorHeader = "\n## Your turn" +
 	"\nDecide what to do about the task below and do it, in this one pass. " +
@@ -38,7 +40,14 @@ const ExecutorHeader = "\n## Your turn" +
 	"the requester still has to be told. Ask a follow-up when something is " +
 	"missing, confirm completion, report a partial failure, or decline in " +
 	"one line through the originating channel's reply tool, naming the right " +
-	"owner. Without a reply the requester gets silence."
+	"owner. Without a reply the requester gets silence." +
+	"\n" +
+	"\n**A message from somebody other than your requester** may also be a " +
+	"request: fold it in where your requester's ask covers it, and answer it " +
+	"where it asks. Escalate the rest as \"When a decision is not yours to " +
+	"make\" says, or hand it back with `" + toolname.HandBack + "` by the id it states. One " +
+	"you read after `" + toolname.SubmitWork + "` is answered, then `" +
+	toolname.SubmitWork + "` called again, or handed back."
 
 // untrustedTextHeading titles the standing sentence about fenced text.
 const untrustedTextHeading = "\n## Text somebody else wrote"
