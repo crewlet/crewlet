@@ -1474,7 +1474,14 @@ def plugoff(plugin):
     without it is no switch-off: it is Hermes's opt-in list, which every plugin joins as it is enabled.
 
     WHERE HERMES'S READERS FAIL the home's config.yaml is read here: the enabling edits no other file, and a disable
-    in the machine's outlives it, the guard's to refuse. One that cannot be read here either is that failure."""
+    in the machine's outlives it, the guard's to refuse. One that cannot be read here either is that failure.
+
+    A CONFIG.YAML THAT DOES NOT READ is refused here, as the guard would: the enabling, which saves the file, comes
+    before the guard, and must find one it can save whole."""
+    with contextlib.suppress(Exception):  # no YAML reader to ask: the lists below say what was not checked
+        why = unreadable(os.path.join(os.environ["HERMES_HOME"], "config.yaml"))
+        if why:
+            return "refused " + why
     held = []
     try:
         layers = box_layers()[0]
@@ -1484,7 +1491,7 @@ def plugoff(plugin):
         disabled = (doc.get("plugins") or {}).get("disabled") if isinstance(doc.get("plugins"), dict) else None
         if isinstance(disabled, list) and plugin in disabled:
             held.append("%s: its plugins.disabled names %s" % (file, plugin))
-    return "ok" if not held else "refused " + " and ".join(held)
+    return "ok" if not held else "refused %s, which the run never switches back on (remove it)" % " and ".join(held)
 
 
 # WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the

@@ -176,7 +176,7 @@ func TestAHermesRunsBridgeAndPluginCannotBeSwitchedOffUnseen(t *testing.T) {
 			fails: []string{reason, "/.hermes/config.yaml is there but cannot be read"}}},
 		"the home disables the plugin before its first run, which its enabling would undo": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"plugins": {"disabled": ["crewlet-runner"]}}`},
-			fails: []string{"Hermes Agent would not load the run's own plugin: /", "/.hermes/config.yaml: its plugins.disabled " +
+			fails: []string{reason + "/", "/.hermes/config.yaml: its plugins.disabled " +
 				"names crewlet-runner, which the run never switches back on"}}},
 		"the home disables the bridge's toolset": {switchOffCase: switchOffCase{
 			plant: map[string]string{".hermes/config.yaml": `{"agent": {"disabled_toolsets": ["mcp-crewlet"]}}`},
@@ -491,6 +491,32 @@ func TestAHermesRunNeverSwitchesItsPluginOnOverADisable(t *testing.T) {
 				t.Errorf("the home's configuration became %s", now)
 			}
 		})
+	}
+}
+
+// A HOME'S CONFIG.YAML THAT DOES NOT READ REFUSES THE BOX'S FIRST RUN AS IT STANDS:
+// Hermes's `plugins enable` saves that file, so nothing enables the plugin until it
+// reads, and the person's file keeps its bytes. The stand-in here saves over a file it
+// cannot read, where Hermes 0.23.3, 0.23.6 and 1.0.8 refuse to (read in their code).
+//
+// Mutation: enable the plugin before the file is known to read, and the file is
+// replaced by one that names the plugin alone.
+func TestAHermesRunLeavesAConfigThatDoesNotReadAsItIs(t *testing.T) {
+	t.Parallel()
+	const broken = `{"model": "home-model", "plugins": {"enabled": ["other-plugin"]`
+	runner, box, bin := hermesGuardBoxAt(t)
+	if err := os.WriteFile(filepath.Join(bin, "enable.py"), []byte(`import json, os, sys
+json.dump({"plugins": {"enabled": [sys.argv[1]]}}, open(os.path.join(os.environ["HERMES_HOME"], "config.yaml"), "w"))
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, box, map[string]string{".hermes/config.yaml": broken})
+	res, _, _ := hermesGuarded(t, runner, box)
+	if want := "/.hermes/config.yaml does not read as YAML ("; res.Success || !strings.Contains(res.Error, want) {
+		t.Errorf("the run ended %v: %s\nwant it refused for %q", res.Success, res.Error, want)
+	}
+	if now := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); now != broken {
+		t.Errorf("the home's configuration became %s", now)
 	}
 }
 

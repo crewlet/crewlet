@@ -63,7 +63,13 @@ func hermesGuard(req sandbox.RunRequest) string {
 		skills = append(skills, s.Listed())
 	}
 	listed, _ := json.Marshal(skills) // names always marshal
-	return fmt.Sprintf(`hg=$(hcarry guard %s %s %s); case "$hg" in 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not start with the run'"'"'s own plugin and MCP servers as written: %%s. The run was refused before Hermes Agent started.\n' "${hg#crewlet-carry refused }" >&2; exit 1;; %s esac
-`, hermesPluginName, shellword.Quote(string(raw)), shellword.Quote(string(listed)),
+	return fmt.Sprintf(`hg=$(hcarry guard %s %s %s); case "$hg" in %s %s esac
+`, hermesPluginName, shellword.Quote(string(raw)), shellword.Quote(string(listed)), hermesRefused("hg"),
 		hermesUnchecked("hg", "whether the box's own configuration switches off the run's plugin, tools or skills was not checked"))
+}
+
+// hermesRefused is the case of an answer of the carry script's, in the shell
+// variable answer, that refuses the run before Hermes starts: said and ended.
+func hermesRefused(answer string) string {
+	return fmt.Sprintf(`'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would not start with the run'"'"'s own plugin and MCP servers as written: %%s. The run was refused before Hermes Agent started.\n' "${%s#crewlet-carry refused }" >&2; exit 1;;`, answer)
 }
