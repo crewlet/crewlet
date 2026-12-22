@@ -148,15 +148,15 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 		// node reads what it holds, which nothing is changing.
 		Pin: e.Mode().Publishes(),
 		Waiting: func(ctx context.Context) ([]objstore.Key, error) {
-			keys, err := coord.HarnessPendingObjects(ctx, e.backends.Fleet)
-			if errors.Is(err, coord.ErrHarnessPendingUnread) {
+			keys, readErr := coord.HarnessPendingObjects(ctx, e.backends.Fleet)
+			if errors.Is(readErr, coord.ErrHarnessPendingUnread) {
 				// NO NODE IN MAINTENANCE MODE REMOVES ONE, however long it waits.
 				return nil, migrationRefused("the files it names cannot be told, so the pass could leave one "+
 					"behind: %v. A node in normal mode removes such a record a day after its memory was "+
 					"taken: start one with `crewlet run`, wait until the alarm `harness_memory_held_up` no "+
-					"longer names it, and run this again", err)
+					"longer names it, and run this again", readErr)
 			}
-			return keys, err
+			return keys, readErr
 		},
 	}
 	if final {
