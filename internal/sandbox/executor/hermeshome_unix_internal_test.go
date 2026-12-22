@@ -899,7 +899,7 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 		"hermes tools enable moa":   {then: []string{`{"platform_toolsets": {"cli": ["moa", "web", "tts"]}}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"enabled, then a save":      {then: []string{`{"platform_toolsets": {"cli": ["moa", "tts"]}}`, `{"platform_toolsets": {"cli": ["moa", "tts"]}, "model": "m"}`}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"an empty list":             {then: []string{`{"agent": {"disabled_toolsets": []}}`, saved}, want: []string{"browser"}, search: "off", notSaid: true},
-		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
+		"a list without it":         {then: []string{`{"agent": {"disabled_toolsets": ["tts"]}, "platform_toolsets": {"cli": ["web", "tts"]}}`, saved}, want: []string{"tts", "browser"}, search: "off", said: "so tts stays off"},
 		"the key taken out by hand": {then: []string{`{"platform_toolsets": {"cli": ["web", "tts"]}}`}, want: []string{"moa", "tts", "browser"}, search: "off", said: "write that list there without it, [] where none is left"},
 		"nothing dropped":           {then: []string{own}, want: []string{"moa", "tts", "browser"}, search: "off", notSaid: true},
 		"the machine's list": {then: []string{saved}, machine: `{"agent": {"disabled_toolsets": ["homeassistant"]}, "tools": {"tool_search": {"enabled": "auto"}}}`,

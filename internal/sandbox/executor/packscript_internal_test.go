@@ -51,7 +51,7 @@ func packedBy(t *testing.T, b *sandbox.FakeSandbox) string {
 func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	t.Parallel()
 	const id = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
-	releases := map[string]string{OpenCodeName: openCodeRelease(), CodexName: codexCarryRelease}
+	releases := map[string]string{ClaudeCodeName: claudeCarriedWriterFloor, OpenCodeName: openCodeRelease(), CodexName: codexCarryRelease}
 	home, packed := "/"+strings.Repeat("h", 3799), 0
 	for _, h := range Registered() {
 		runner := New(h)
