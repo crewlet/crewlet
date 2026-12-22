@@ -62,36 +62,38 @@ func TestAStepIsOneCallToldWhereItFailed(t *testing.T) {
 
 // A CALL MADE TEN TIMES IS TOLD though none failed, and nine times is not. One
 // whose stream says nothing of what it was given is never the same call again:
-// ten of them are ten calls, and one of those that fails is a step of its own.
+// ten of them are ten calls, and each of those that fails is a step of its own.
 //
-// Mutations, each red: tell a call at nine; merge the calls whose input the
-// stream does not say.
+// Mutations, each red: tell a call at nine; merge the calls, or the failures,
+// whose input the stream does not say.
 func TestACallMadeOverAndOverIsTold(t *testing.T) {
 	t.Parallel()
 	calls := slices.Concat(slices.Repeat([]string{"Bash sleep 60"}, runstep.Repeated),
 		slices.Repeat([]string{"Bash git status"}, runstep.Repeated-1),
-		slices.Repeat([]string{"shell"}, 2*runstep.Repeated), []string{"! shell => denied"})
+		slices.Repeat([]string{"shell"}, 2*runstep.Repeated), []string{"! shell => denied", "! shell => refused"})
 	steps, _ := run(calls...).Steps()
 	want := []runstep.Step{
-		{Tool: "Bash", Call: "sleep 60", Made: 10, At: 10, Of: 40},
-		{Tool: "shell", Made: 1, Failed: 1, At: 40, Of: 40, First: "denied"},
+		{Tool: "Bash", Call: "sleep 60", Made: 10, At: 10, Of: 41},
+		{Tool: "shell", Made: 1, Failed: 1, At: 40, Of: 41, First: "denied"},
+		{Tool: "shell", Made: 1, Failed: 1, At: 41, Of: 41, First: "refused"},
 	}
 	if !slices.Equal(steps, want) {
 		t.Errorf("steps = %+v\nwant    %+v", steps, want)
 	}
 }
 
-// A CALL TOLD AGAIN WITH WHAT IT WAS GIVEN IS THAT CALL, one and not two: some
-// harnesses name a command only as its result comes. It is then the same call as
-// any other made with those words.
+// A CALL TOLD AGAIN WITH WHAT IT WAS GIVEN IS THAT CALL, one and not two, however
+// often it is told: some harnesses name a command only as its result comes. It is
+// then the same call as any other made with those words.
 //
-// Mutations, each red: count the second telling as a call; keep the first,
+// Mutations, each red: count a second telling as a call; keep the first,
 // unnamed one beside it.
 func TestACallToldAgainIsThatCall(t *testing.T) {
 	t.Parallel()
 	var tally runstep.Tally
 	for seq := 1; seq <= runstep.Repeated; seq++ {
 		tally.Call(seq, "bash", "")
+		tally.Call(seq, "bash", "make test")
 		tally.Call(seq, "bash", "make test")
 		if seq == 1 {
 			tally.Failed(seq, "exit code 2")
@@ -155,28 +157,30 @@ func TestAResultAnswersItsOwnCallOnce(t *testing.T) {
 	}
 }
 
-// NO SECRET REACHES A STEP, in the call or in either line of why it failed,
-// whichever line of a long text it is on, and none is cut into a piece no rule
-// recognises.
+// NO SECRET REACHES A STEP, in the call or in either line of why it failed, and
+// none is cut into a piece no rule recognises, whether a tally told the step or a
+// box did.
 //
-// Mutation: cut a line before it is redacted ([activityline.Redact]).
+// Mutations, each red: cut a tally's text before it is redacted
+// ([activityline.Redact]); cut a box's before it is.
 func TestNoSecretReachesAStep(t *testing.T) {
 	t.Parallel()
-	pad := strings.Repeat("x", runstep.LineLimit-20)
 	for _, shape := range redacttest.Shapes() {
-		steps, _ := run("! Bash curl -H 'Authorization: Bearer " + shape.Sample + "' https://example.com => refused " +
-			shape.Sample + "\n" + pad + " " + shape.Sample + " was refused").Steps()
-		bound, _ := runstep.Bound([]runstep.Step{{Tool: "Bash", Call: "echo " + shape.Sample, Made: 1, Failed: 1,
-			At: 1, Of: 1, First: "refused " + shape.Sample, Last: pad + " " + shape.Sample}}, 0)
+		across := shape.Across(runstep.LineLimit)
+		steps, _ := run("! Bash curl -H 'Authorization: Bearer "+shape.Sample+"' https://example.com => refused "+
+			shape.Sample+"\n"+across+" was refused", "! Bash "+across+" => "+across).Steps()
+		bound, _ := runstep.Bound([]runstep.Step{
+			{Tool: "Bash", Call: "echo " + shape.Sample, Made: 1, Failed: 1, At: 1, Of: 2, First: "refused " + shape.Sample},
+			{Tool: "Bash", Call: across, Made: 1, Failed: 1, At: 2, Of: 2, First: across, Last: across}}, 0)
+		if len(steps) != 2 || len(bound) != 2 {
+			t.Errorf("%s: %d steps and %d bound, want two of each", shape.Name, len(steps), len(bound))
+		}
 		for _, s := range slices.Concat(steps, bound) {
 			for _, text := range []string{s.Tool, s.Call, s.First, s.Last} {
-				if strings.Contains(text, shape.Sample) {
+				if shape.In(text) {
 					t.Errorf("%s: a step carries the credential: %q", shape.Name, text)
 				}
 			}
-		}
-		if len(steps) != 1 || len(bound) != 1 {
-			t.Errorf("%s: %d steps and %d bound, want one of each", shape.Name, len(steps), len(bound))
 		}
 	}
 }

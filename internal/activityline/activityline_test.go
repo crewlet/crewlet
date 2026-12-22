@@ -9,7 +9,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/clientsource"
-	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
 
@@ -98,12 +97,14 @@ func TestAnInputIsWrittenOnlyWhereThePreviewCutsIt(t *testing.T) {
 // Mutation: leave out a subject a preview would hold.
 func TestAnInputByItselfIsTheWholeSubject(t *testing.T) {
 	t.Parallel()
-	if got := activityline.Input(3, "go vet ./...\ngo test ./..."); !slices.Equal(got,
-		[]string{"[input 3] go vet ./...", "[input 3] go test ./..."}) {
-		t.Errorf("a subject told after its call = %q, want each of its lines", got)
-	}
-	if got := activityline.Input(3, ""); got != nil {
-		t.Errorf("no subject = %q, want no line", got)
+	for subject, want := range map[activityline.Redacted][]string{
+		"go vet ./...\ngo test ./...": {"[input 3] go vet ./...", "[input 3] go test ./..."},
+		"go vet ./...":                {"[input 3] go vet ./..."},
+		"":                            nil,
+	} {
+		if got := activityline.Input(3, subject); !slices.Equal(got, want) {
+			t.Errorf("%q told after its call = %q, want %q", subject, got, want)
+		}
 	}
 }
 
@@ -145,22 +146,11 @@ func TestNoCredentialReachesAPreviewOrAnInput(t *testing.T) {
 		} {
 			got := strings.Join(activityline.Call(1, "Bash", activityline.Redact(subject)), "\n")
 			got += "\n" + activityline.Failed(1, activityline.Redact("refused: "+shape.Sample), activityline.Took{})
-			if strings.Contains(got, shape.Sample) || containsPiece(got, shape.Sample, redact.Secrets(shape.Sample)) {
+			if shape.In(got) {
 				t.Errorf("%s, %s: the lines carry the credential:\n%s", shape.Name, name, got)
 			}
 		}
 	}
-}
-
-// containsPiece reports whether text holds 24 bytes of the sample that its own
-// redaction takes out: a key's name the pass keeps is no piece of it.
-func containsPiece(text, sample, kept string) bool {
-	for i := 0; i+24 <= len(sample); i++ {
-		if piece := sample[i : i+24]; !strings.Contains(kept, piece) && strings.Contains(text, piece) {
-			return true
-		}
-	}
-	return false
 }
 
 // THE DASHBOARD KNOWS EVERY TAG, in this build's order: a tag it lacks reads
