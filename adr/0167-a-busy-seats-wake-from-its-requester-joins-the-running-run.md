@@ -31,6 +31,8 @@
   - `internal/engine.TestAClaimAfterAHandBackDropsNothing`
   - `internal/engine.TestNoDropFollowsAHandBackWhicheverKeyWouldDropIt`
   - `internal/engine.TestNoHandBackFollowsADropWhicheverKeyDroppedIt`
+  - `internal/engine.TestAHandBackMarkedAsDispatchDecidesKeepsTheDelivery`
+  - `internal/engine.TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack`
   - `internal/engine.TestADeliveryWhoseMarksCannotBeReadIsKept`
   - `internal/engine.TestAHandedBackMessageOwesTheRunNothing`
   - `internal/engine.TestHandBackRefusesAMessageTheJobWasNeverHanded`
