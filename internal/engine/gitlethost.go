@@ -794,8 +794,8 @@ func codeCacheBudget(boot *config.Bootstrap, layout cache.Layout, transfers int,
 	}
 	size := codeCacheSize{free: f, held: layout.Held, spools: host.SpoolAllowance(transfers),
 		transfers: transfers, patches: query.PatchSpoolAllowance, dedicated: true}
-	for _, tenant := range cacheVolumeTenants(boot) {
-		if v.same(layout.Dir, tenant) {
+	for _, tenant := range storeDirs(boot, true) {
+		if v.same(layout.Dir, tenant.Path) {
 			size.dedicated = false
 			break
 		}
@@ -869,18 +869,6 @@ func (s codeCacheSize) remedies() string {
 	}
 	return out + fmt.Sprintf(", or lower gitlet.max_transfers, whose every transfer may spool "+
 		"%d MiB of request on this volume", host.SpoolPerTransfer>>20)
-}
-
-// cacheVolumeTenants is every directory of this node's other disk the cache's
-// volume may share, beside the broker's store directory, which its claim
-// names ([codeCacheBudget]): the store's, the replicated estate's where it
-// lives apart, and the snapshots'.
-func cacheVolumeTenants(boot *config.Bootstrap) []string {
-	dirs := []string{filepath.Dir(boot.Store.Path), boot.Store.SnapshotDirFor()}
-	if p := strings.TrimSpace(boot.Store.ReplicatedPath); p != "" {
-		dirs = append(dirs, filepath.Dir(p))
-	}
-	return dirs
 }
 
 // stopGitletHost ends Gitlet on this node: it refuses new git requests, cancels
