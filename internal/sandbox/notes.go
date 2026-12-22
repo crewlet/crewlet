@@ -615,13 +615,6 @@ func (r PendingRun) briefNeverRan(n RunNote) bool {
 		n.Read.Launch == r.LaunchID && n.Read.Boundary == string(types.SteerBoundaryBrief)
 }
 
-// endsNotes reports whether the run's record holds a note its ending reports,
-// or a wake, which [PendingRun.EndedNotes] leaves out and the ending settles all
-// the same ([RunNote.WakeEnd]).
-func (r PendingRun) endsNotes() bool {
-	return len(r.EndedNotes()) > 0 || slices.ContainsFunc(r.Steer.Notes, RunNote.IsWake)
-}
-
 // NoteRead is where a note was read: the phase, iteration and round on the
 // phase's own scale, the kind of step (the agent layer's vocabulary, carried as
 // text: the record is this package's wire format and imports no agent

@@ -512,12 +512,12 @@ type CoordinatorOptions struct {
 	// never confirmed), MISSED (a take whose answer was lost recorded them read,
 	// no later job told them), EXPIRED (still WAITING, [RunSteer], or first read
 	// by a job that never started). And what became of every wake the record
-	// holds, a run holding wakes alone included. The engine implements it: only
-	// it opens a note's seal. A STEP OF THE ENDING like CloseStopped, repeated after a crash
-	// under identities from the run, ending and note ([RecordedEnding.ID],
-	// [RecordedEnding.At]); an error keeps the ending for retry. A note filed once
-	// the ending is decided is refused ([PendingStore.FileNote]). Nil publishes
-	// nothing.
+	// holds. CALLED AT EVERY RUN'S ENDING: a message it took may be on no record,
+	// and the engine drops there what it kept of it. The engine implements it: only
+	// it opens a note's seal. A STEP OF THE ENDING like CloseStopped, repeated
+	// after a crash under identities from the run, ending and note
+	// ([RecordedEnding.ID], [RecordedEnding.At]); an error keeps it for retry. A
+	// note filed once it is decided is refused ([PendingStore.FileNote]).
 	SteersEnded func(ctx context.Context, run PendingRun) error
 
 	// MeetsLeft takes an ending run out of every meet its row names
@@ -5198,7 +5198,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				run = owing
 			}
 		}
-		if !ended && c.steersEnded != nil && run.endsNotes() {
+		if !ended && c.steersEnded != nil {
 			if err := c.steersEnded(ctx, run); err != nil {
 				return fmt.Errorf("sandbox: ending run %s, whose notes' ends could not be "+
 					"recorded: %w", run.TurnID, err)

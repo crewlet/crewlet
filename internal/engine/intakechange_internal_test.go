@@ -303,6 +303,61 @@ func TestACopyARunsEndingPublishesWaitsAsItsMessageDid(t *testing.T) {
 	}
 }
 
+// WHAT A SEAT WEIGHED OF A MESSAGE ITS RUN TOOK IS FORGOTTEN AS THAT RUN ENDS,
+// whatever else the run's record holds: an absorbed message is on none, and a
+// lead's filed as a steer note that was read leaves nothing to report.
+//
+// Mutation: have the ending told only of a run with a note to report, or a wake,
+// and each such message is kept until the seat is let go.
+func TestARunsEndingForgetsEveryMessageItTook(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		as   chatlet.Taken
+		note bool
+	}{
+		"absorbed":             {as: chatlet.TakenAbsorbed},
+		"read as a steer note": {as: chatlet.TakenJoined, note: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			c := newSteerCase(t, nil)
+			memo := &c.e.intakes
+			c.e.runSteers.weighedIn(memo)
+			parkOnARun(t, c.e, c.rig, "run-1")
+			memo.next("swe", []string{"w1"}, "chat:C1", []string{"run-1"})
+			memo.wait("swe", []string{"w1"}, "chat:C1", []string{"run-1"})
+			if tc.note {
+				c.file(t, "run-1", "w1", "use the staging database")
+				store := c.e.sandbox.Load().pending
+				row := mustRow(t, store, "run-1")
+				if took, err := store.TakeNotes(ctx, "run-1", sandbox.NoteTake{IDs: []string{"w1"}, Launch: row.LaunchID,
+					Statuses: steerTakeStatuses, Read: sandbox.NoteRead{Phase: "execute", Boundary: "tool_batch",
+						Launch: row.LaunchID}}); err != nil || len(took) != 1 {
+					t.Fatalf("the run read %d notes (%v), want the one filed", len(took), err)
+				}
+			}
+			c.e.tookOver(ctx, "swe", tookWakes{turn: "run-1", as: tc.as,
+				wakes: []steer.Wake{{ID: "w1", Triggers: []string{"w1"}}}})
+			memo.forget("swe", []string{"w1"})
+			kept := func() int {
+				memo.mu.Lock()
+				defer memo.mu.Unlock()
+				return len(memo.seats["swe"].waits)
+			}
+			if kept() != 1 {
+				t.Fatal("what the run took was forgotten as its delivery went, so the case asserts nothing")
+			}
+			pause := janeStops()
+			c.e.applySeatPause(ctx, coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+			stopFinished(t, c.e, "run-1")
+			if got := kept(); got != 0 {
+				t.Errorf("the seat still keeps %d messages the ended run took, want none", got)
+			}
+		})
+	}
+}
+
 // A MESSAGE A GATE DROPPED HOLDS NONE OF ITS CONVERSATION BACK. What another turn
 // answered while it waited is dropped from its delivery as that is handed back:
 // its writer is told nothing of a wait from then on, not from when the rest has
