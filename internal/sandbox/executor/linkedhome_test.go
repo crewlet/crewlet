@@ -47,10 +47,17 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 // it could not be written through refuses the launch; stays says a run leaves
 // what it laid for the box's later runs, as Hermes Agent's plugin, enabled once
 // a box, is left.
+//
+// in is the one of `container` and `kubernetes` whose case links it inside the
+// home, the other's out of it ([linkedEntry.inside]); `direct` links it both ways.
 type linkedEntry struct {
 	entry, file, own, lands string
+	in                      string
 	engine, stays           bool
 }
+
+// inside reports whether backend's case of e links it inside the home.
+func (e linkedEntry) inside(backend string) bool { return e.in == backend }
 
 // linkedRunner is one runner's rows: its harness stood in, filing record (a
 // fixture under testdata) as the session a run of theirs works in, and what
@@ -109,11 +116,11 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"done","s
 `}),
 		record: "claude/2.1.322/holdings/s1/projects/crewlet/5e55100a-0000-4000-8000-000000000113.jsonl", summary: "PROBE SU",
 		entries: []linkedEntry{
-			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md"},
-			{entry: ".claude/CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md"},
-			{entry: ".claude/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
-			{entry: ".claude/projects", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".claude.json", own: `{"theme":"dark"}`},
+			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
+			{entry: ".claude/CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
+			{entry: ".claude/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
+			{entry: ".claude/projects", file: "mine.txt", own: "Mine.\n", in: "container"},
+			{entry: ".claude.json", own: `{"theme":"dark"}`, in: "kubernetes"},
 		},
 	},
 	executor.CodexName: {
@@ -135,11 +142,11 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"done","s
 		},
 		record: "codex/0.171.0/compaction-note-after.jsonl", summary: "Another language model",
 		entries: []linkedEntry{
-			{entry: ".codex", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL},
-			{entry: ".codex/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true},
-			{entry: ".codex/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
-			{entry: ".codex/AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".codex/sessions", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".codex", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, in: "container"},
+			{entry: ".codex/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true, in: "container"},
+			{entry: ".codex/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true, in: "kubernetes"},
+			{entry: ".codex/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".codex/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.QwenCodeName: {
@@ -158,10 +165,10 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 		},
 		record: "qwen/0.28.4/holdings/compacted.chat.jsonl.gz", summary: "SUMMARY-BY-STUB",
 		entries: []linkedEntry{
-			{entry: ".qwen", file: "QWEN.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".qwen/QWEN.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".qwen/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
-			{entry: ".qwen/projects", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".qwen", file: "QWEN.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".qwen/QWEN.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".qwen/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
+			{entry: ".qwen/projects", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.OpenCodeName: {
@@ -179,11 +186,11 @@ FAKE_MCP_LIST='{"data":[{"name":"crewlet","status":{"status":"connected"}}]}'`, 
 		},
 		record: "opencode/2.3.2/holdings/compaction.json.gz", summary: "Fix the flaky cache test",
 		entries: []linkedEntry{
-			{entry: ".config", file: "opencode/opencode.json", own: `{"theme":"mine"}`},
-			{entry: ".config/opencode", file: "opencode.json", own: `{"theme":"mine"}`},
-			{entry: ".opencode", file: "skills/mine/SKILL.md", own: "Mine.\n"},
-			{entry: ".local", file: "share/opencode/mine.txt", own: "Mine.\n"},
-			{entry: ".local/share/opencode", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".config", file: "opencode/opencode.json", own: `{"theme":"mine"}`, in: "container"},
+			{entry: ".config/opencode", file: "opencode.json", own: `{"theme":"mine"}`, in: "kubernetes"},
+			{entry: ".opencode", file: "skills/mine/SKILL.md", own: "Mine.\n", in: "container"},
+			{entry: ".local", file: "share/opencode/mine.txt", own: "Mine.\n", in: "kubernetes"},
+			{entry: ".local/share/opencode", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.CopilotName: {
@@ -199,12 +206,12 @@ p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jso
 `}),
 		record: "copilot/1.0.129/compacted-after-tools.events.jsonl", summary: "SUMMARY of the scripted steps",
 		entries: []linkedEntry{
-			{entry: ".copilot", file: "settings.json", own: `{"theme":"mine"}`, lands: "experimental"},
-			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true},
-			{entry: ".copilot/config.json", own: `{"trustedFolders":["/"]}`},
-			{entry: ".copilot/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
-			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".copilot/session-state", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".copilot", file: "settings.json", own: `{"theme":"mine"}`, lands: "experimental", in: "container"},
+			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true, in: "container"},
+			{entry: ".copilot/config.json", own: `{"trustedFolders":["/"]}`, in: "kubernetes"},
+			{entry: ".copilot/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
+			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".copilot/session-state", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.GrokName: {
@@ -220,13 +227,13 @@ case "$3" in export | snapshot) cp "$4" "$5";; *) exit 3;; esac
 `}),
 		record: "grok/2.0.15/compacted.record.jsonl", summary: "partial transcript of a prior conversation",
 		entries: []linkedEntry{
-			{entry: ".grok", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL},
-			{entry: ".grok/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true},
-			{entry: ".grok/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
-			{entry: ".grok/AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".grok/agent-host", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".grok/agent-host/sessions", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".grok/agent-host/daemon-logs", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".grok", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, in: "container"},
+			{entry: ".grok/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true, in: "container"},
+			{entry: ".grok/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true, in: "kubernetes"},
+			{entry: ".grok/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".grok/agent-host", file: "mine.txt", own: "Mine.\n", in: "container"},
+			{entry: ".grok/agent-host/sessions", file: "mine.txt", own: "Mine.\n", in: "kubernetes"},
+			{entry: ".grok/agent-host/daemon-logs", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.AntigravityCLIName: {
@@ -240,12 +247,12 @@ printf '{"event":"init","conversation_id":"%s"}\n{"event":"result","result":{"co
 `}),
 		record: "agy/1.5.30/notes.transcript.jsonl", take: sandbox.AskedTake{Take: executor.AgyTake},
 		entries: []linkedEntry{
-			{entry: ".gemini", file: "GEMINI.md", own: "Mine.\n"},
-			{entry: ".gemini/config", file: "mcp_config.json", own: `{"mcpServers":{"mine":{"command":"true"}}}`},
-			{entry: ".gemini/antigravity-cli", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".gemini/antigravity-cli/brain", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".gemini/antigravity-cli/conversations", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".gemini/antigravity-cli/log", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".gemini", file: "GEMINI.md", own: "Mine.\n", in: "container"},
+			{entry: ".gemini/config", file: "mcp_config.json", own: `{"mcpServers":{"mine":{"command":"true"}}}`, in: "kubernetes"},
+			{entry: ".gemini/antigravity-cli", file: "mine.txt", own: "Mine.\n", in: "container"},
+			{entry: ".gemini/antigravity-cli/brain", file: "mine.txt", own: "Mine.\n", in: "kubernetes"},
+			{entry: ".gemini/antigravity-cli/conversations", file: "mine.txt", own: "Mine.\n", in: "container"},
+			{entry: ".gemini/antigravity-cli/log", file: "mine.txt", own: "Mine.\n", in: "kubernetes"},
 		},
 	},
 	executor.MuseName: {
@@ -257,15 +264,15 @@ p=$HOME/.local/share/muse/sessions/2026/11/22/$s; mkdir -p "$p" && cp "$c/record
 `}),
 		record: "muse/1.4.25/compacted.session.jsonl", summary: "done default",
 		entries: []linkedEntry{
-			{entry: ".config", file: "muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem},
-			{entry: ".config/muse", file: "settings.json", own: `{"theme":"mine"}`, lands: linkedSystem},
-			{entry: ".config/muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, engine: true},
-			{entry: ".config/muse/AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".agents", file: "skills/mine/SKILL.md", own: "Mine.\n", lands: linkedSkill},
-			{entry: ".agents/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
-			{entry: ".local", file: "share/muse/mine.txt", own: "Mine.\n"},
-			{entry: ".local/share/muse", file: "mine.txt", own: "Mine.\n"},
-			{entry: ".local/share/muse/sessions", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".config", file: "muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, in: "container"},
+			{entry: ".config/muse", file: "settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, in: "kubernetes"},
+			{entry: ".config/muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, engine: true, in: "container"},
+			{entry: ".config/muse/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".agents", file: "skills/mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, in: "container"},
+			{entry: ".agents/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true, in: "kubernetes"},
+			{entry: ".local", file: "share/muse/mine.txt", own: "Mine.\n", in: "container"},
+			{entry: ".local/share/muse", file: "mine.txt", own: "Mine.\n", in: "kubernetes"},
+			{entry: ".local/share/muse/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.KimiName: {
@@ -278,11 +285,11 @@ echo "$s" > "$HOME/.crewlet/session-report"
 `}),
 		record: "kimi/2.7.2/compacted.wire.jsonl", summary: "SUMMARY-OF-WORK",
 		entries: []linkedEntry{
-			{entry: ".kimi-code", file: "mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL},
-			{entry: ".kimi-code/mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL, engine: true},
-			{entry: ".kimi-code/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
-			{entry: ".kimi-code/AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".kimi-code/sessions", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".kimi-code", file: "mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL, in: "container"},
+			{entry: ".kimi-code/mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL, engine: true, in: "container"},
+			{entry: ".kimi-code/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
+			{entry: ".kimi-code/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".kimi-code/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 	executor.HermesName: {
@@ -301,9 +308,9 @@ case "$1" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) 
 `}),
 		record: "hermes/0.23.3/session-compacted.jsonl", summary: "CONTEXT COMPACTION",
 		entries: []linkedEntry{
-			{entry: ".hermes", file: "config.yaml", own: "model: mine\n", lands: linkedSkill},
-			{entry: ".hermes/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill},
-			{entry: ".hermes/plugins", file: "mine/plugin.yaml", own: "name: mine\n", lands: "crewlet", stays: true},
+			{entry: ".hermes", file: "config.yaml", own: "model: mine\n", lands: linkedSkill, in: "container"},
+			{entry: ".hermes/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, in: "kubernetes"},
+			{entry: ".hermes/plugins", file: "mine/plugin.yaml", own: "name: mine\n", lands: "crewlet", stays: true, in: "container"},
 		},
 	},
 	executor.PiName: {
@@ -315,10 +322,10 @@ tail -n +2 "$c/record" >> "$f"
 `}),
 		record: "pi/1.6.0/compacted.session.jsonl", summary: "STUB SUMMARY",
 		entries: []linkedEntry{
-			{entry: ".pi", file: "agent/AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".pi/agent", file: "AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".pi/agent/AGENTS.md", own: "Mine.\n", lands: linkedRule},
-			{entry: ".pi/sessions", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".pi", file: "agent/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".pi/agent", file: "AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".pi/agent/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".pi/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
 }
@@ -448,10 +455,19 @@ func (c linkedCase) dotfiles(t *testing.T, inside bool) string {
 	return filepath.Join(shortDir(t), "dotfiles")
 }
 
-// link makes entries links to copies of their own, the person's in them, in
-// dotfiles, relative to the entry where asked; the home otherwise as it was
-// before any case.
-func (c linkedCase) link(t *testing.T, entries []linkedEntry, dotfiles string, relative bool) []linkedAt {
+// linkPlace is where a case's entry leads: the directory its target is below,
+// by a relative link or an absolute one.
+type linkPlace struct {
+	dotfiles string
+	relative bool
+}
+
+// all leads every entry of a case to p.
+func (p linkPlace) all(linkedEntry) linkPlace { return p }
+
+// link makes entries links to copies of their own, the person's in them, each
+// where place leads it; the home otherwise as it was before any case.
+func (c linkedCase) link(t *testing.T, entries []linkedEntry, place func(linkedEntry) linkPlace) []linkedAt {
 	t.Helper()
 	home := c.box.Home()
 	for _, name := range namesIn(t, home) {
@@ -464,10 +480,10 @@ func (c linkedCase) link(t *testing.T, entries []linkedEntry, dotfiles string, r
 	var linked []linkedAt
 	var listed strings.Builder
 	for _, e := range entries {
-		at := filepath.Join(home, e.entry)
-		l := linkedAt{linkedEntry: e, target: filepath.Join(dotfiles, e.entry)}
+		at, to := filepath.Join(home, e.entry), place(e)
+		l := linkedAt{linkedEntry: e, target: filepath.Join(to.dotfiles, e.entry)}
 		l.text = l.target
-		if relative {
+		if to.relative {
 			text, err := filepath.Rel(filepath.Dir(at), l.target)
 			if err != nil {
 				t.Fatal(err)
@@ -548,11 +564,11 @@ func (c linkedCase) collects(t *testing.T, handle sandbox.RunHandle) {
 // EVERY HOME ENTRY KEPT AS A LINK LAUNCHES, COLLECTS AND CLEARS, ITS LINK AND
 // TARGET KEPT: for each registered runner on each backend, each entry of
 // #2891's table and each other home entry the runner reads, writes or streams,
-// linked inside the home and out of it: a launch, collected with what its
-// harness wrote through the link, a launch killed as its harness starts, and
-// the next launch of another harness all succeed, the link stays to its
-// target, and the target holds the person's own after each. A test a runner,
-// so shards deal them apart.
+// linked inside the home and out of it (both on `direct`, one each on the other
+// two): a launch, collected with what its harness wrote through the link, one
+// killed as its harness starts, and the next of another harness all succeed,
+// the link stays, and its target holds the person's own after each. A test a
+// runner, so shards deal them apart.
 //
 // Mutations, each red: reach one runner's home file, at its launch, its clear
 // or its collection, around its HomeFiles; rename a write over the link; drop
@@ -563,6 +579,40 @@ func TestEveryRunnerHasItsLinkedHomeEntriesTested(t *testing.T) {
 		if len(linkedRunners[h.Name()].entries) == 0 || linkedTests[h.Name()] == nil {
 			t.Errorf("%s drives a box and has no linked home entry here: add its rows to linkedRunners and its test to "+
 				"linkedTests", h.Name())
+		}
+	}
+}
+
+// EVERY LINKED ENTRY LEADS BOTH WAYS IN A BOX THAT IS NOT THIS HOST: `container`
+// and `kubernetes` link each entry once, one inside the home and the other out
+// of it, and wherever a runner has two files, or two directories, each backend
+// links one of them each way, since the two are held and streamed differently.
+//
+// Mutation: swap one row's side, or leave it out, and its runner goes red.
+func TestEveryLinkedEntryLeadsBothWaysInABoxApart(t *testing.T) {
+	t.Parallel()
+	for name, r := range linkedRunners {
+		kinds := map[bool][]linkedEntry{}
+		for _, e := range r.entries {
+			kinds[e.file == ""] = append(kinds[e.file == ""], e)
+			if e.inside("container") == e.inside("kubernetes") {
+				t.Errorf("%s: %s is linked inside the home on container %v and on kubernetes %v, want one of them", name,
+					e.entry, e.inside("container"), e.inside("kubernetes"))
+			}
+		}
+		for file, rows := range kinds {
+			for _, backend := range []string{"container", "kubernetes"} {
+				in := 0
+				for _, e := range rows {
+					if e.inside(backend) {
+						in++
+					}
+				}
+				if len(rows) > 1 && (in == 0 || in == len(rows)) {
+					t.Errorf("%s on %s links %d of its %d entries (files: %v) inside the home, want some each way", name, backend,
+						in, len(rows), file)
+				}
+			}
 		}
 	}
 }
@@ -641,18 +691,26 @@ func linkedEntries(t *testing.T, runner string) {
 				for i, e := range group {
 					names[i] = strings.ReplaceAll(e.entry, "/", "_")
 				}
-				for _, inside := range []bool{true, false} {
-					where := " out of the home"
-					if inside {
-						where = " in the home"
-					}
+				in, out := func(linkedEntry) bool { return true }, func(linkedEntry) bool { return false }
+				cases := map[string]func(linkedEntry) bool{" in the home": in, " out of the home": out}
+				if b.name != "direct" { // ONE CASE, half its entries each way: the other backend's has them swapped
+					cases = map[string]func(linkedEntry) bool{" split": func(e linkedEntry) bool { return e.inside(b.name) }}
+				}
+				for where, inside := range cases {
 					t.Run(strings.Join(names, " ")+where, func(t *testing.T) {
+						home, beyond := linkPlace{c.dotfiles(t, true), true}, linkPlace{c.dotfiles(t, false), false}
+						place := func(e linkedEntry) linkPlace {
+							if inside(e) {
+								return home
+							}
+							return beyond
+						}
 						// THE NEXT HARNESS LAUNCHES WHOLE ONCE A BOX, and is its
 						// launch's clear alone else ([executor.Runner.ClearArtifacts]), the
 						// first a launch writes in a home and all this one does to
 						// another harness's entries.
-						whole := g == len(groups)-1 && !inside
-						c.launchesAndClears(t, c.link(t, group, c.dotfiles(t, inside), inside), whole)
+						whole := g == len(groups)-1 && where != " in the home"
+						c.launchesAndClears(t, c.link(t, group, place), whole)
 					})
 				}
 			}
@@ -701,7 +759,7 @@ func TestALinkedRecordIsReadAsItsBoxHoldsIt(t *testing.T) {
 				if i < 0 {
 					t.Fatalf("%s has no row for %s", name, entry)
 				}
-				c.link(t, c.entries[i:i+1], here, false)
+				c.link(t, c.entries[i:i+1], linkPlace{here, false}.all)
 				res, err := c.run.Collect(t.Context(), c.box, c.ended(t, "the launch", c.run, c.req), queue.NewAnswerBudget(nil))
 				if err != nil {
 					t.Fatalf("Collect: %v", err)
@@ -754,7 +812,7 @@ func TestATakesSecondReadIsTheBoxsArchive(t *testing.T) {
 			t.Parallel()
 			box := b.box(t).(hostHomed)
 			c := newLinkedCase(t, executor.CodexName, box)
-			c.link(t, nil, "", false)
+			c.link(t, nil, linkPlace{}.all)
 			res, err := c.run.Collect(t.Context(), box, c.ended(t, "the launch", c.run, c.req), queue.NewAnswerBudget(nil))
 			if err != nil {
 				t.Fatalf("Collect: %v", err)
@@ -915,7 +973,7 @@ func TestAHomeEntryALaunchCannotWriteRefusesItByNameWithNothingHeld(t *testing.T
 						// is spelled; a directory it writes a file of its own
 						// in by an absolute link alone, since a relative one
 						// may reach the work directory (package sandbox's doc).
-						l := c.link(t, []linkedEntry{e}, executor.PathsFor(c.box).WorkDir()+"/mine", e.file == "")[0]
+						l := c.link(t, []linkedEntry{e}, linkPlace{executor.PathsFor(c.box).WorkDir() + "/mine", e.file == ""}.all)[0]
 						c.refused(t, l, sandbox.PathEngineDir)
 					})
 					// ROOT WRITES PAST A FILE'S MODE, so nothing here is
@@ -924,7 +982,7 @@ func TestAHomeEntryALaunchCannotWriteRefusesItByNameWithNothingHeld(t *testing.T
 						continue
 					}
 					t.Run(entry+" read-only", func(t *testing.T) {
-						l := c.link(t, []linkedEntry{e}, c.dotfiles(t, false), false)[0]
+						l := c.link(t, []linkedEntry{e}, linkPlace{c.dotfiles(t, false), false}.all)[0]
 						readOnly(t, l.target)
 						c.refused(t, l, sandbox.PathDenied)
 					})
