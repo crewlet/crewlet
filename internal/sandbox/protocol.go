@@ -793,14 +793,16 @@ type Result struct {
 	// succeed, and the box's word, as ContextExhausted is.
 	RequestRefused bool
 
-	// ResumeRefused says the harness refused to resume the session the run
-	// continued, before it made a model request: what every later launch of
-	// that session meets again, so none continues it ([resumeRefused]) and its
-	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
-	// whose decoder reads the refusal as its release was measured to say it;
-	// today Hermes Agent's alone (a resume answer past its client's 8 MiB
-	// frame). Read only on a run that did not succeed, and the box's word, as
-	// ContextExhausted is.
+	// ResumeRefused says the harness could not take up the session the run
+	// continued, before it asked the run's model anything: what every later
+	// launch of that session meets again, so none continues it
+	// ([resumeRefused]) and its record says so
+	// (types.ExecutorErrorResumeRefused). Set only by a runner whose decoder
+	// reads the refusal as its releases were measured to say it: Hermes Agent's
+	// (a resume answer past its client's 8 MiB frame) and Codex's (the model of
+	// the session's last turn, which Codex has summarise it for another,
+	// refusing). Read only on a run that did not succeed, and the box's word,
+	// as ContextExhausted is.
 	ResumeRefused bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it
@@ -846,10 +848,11 @@ type Result struct {
 	// harness.Provider.RunEnded; empty past [MaxRunEventBytes] ([boundBox]).
 	Limits string
 
-	// NoLimitExit says the run's exit status is not the one its harness ends
-	// a run with on its vendor's limit, so its ending reads as no limit
-	// whatever its words say: a box file the model can write could spell one.
-	// Set by a runner that knows that status (Qwen Code's 173), never by one
+	// NoLimitExit says the run's ending is no limit of its entry, whatever its
+	// words say: its exit status is not the one its harness ends a run with on
+	// its vendor's limit (Qwen Code's 173), so a box file the model can write
+	// could spell one, or the limit is of a model the run was not on (Codex's,
+	// [Result.ResumeRefused]). Set by a runner that knows either, never by one
 	// that does not, whose endings read as they always have.
 	NoLimitExit bool
 

@@ -498,8 +498,9 @@ func codexAborted(paths Paths) string {
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
 // [codexRolloutKinds] matches it, a rollout that is there and cannot be read
-// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]) and
-// the shells that ended with it ([codexShells]); and the session is packed
+// said ([unreadRecordShell]), then the last turn of a session the run began none
+// in ([codexLastTurn]), its sub-agents' spend ([codexSpawned]) and the shells
+// that ended with it ([codexShells]); and the session is packed
 // ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
@@ -512,6 +513,7 @@ func codexFinish(paths Paths) string {
 if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+	b.WriteString(codexLastTurn())
 	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexRequestsRead(paths))
 	b.WriteString(codexShells(paths))
@@ -549,12 +551,14 @@ const (
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
 // event's own type first in its payload): a turn's context or spend, a token
-// count or an aborted turn. Matched at the line's head, never anywhere in it,
-// so no other line that quotes one in its text reaches the result's
-// whole-line read ([readCodexRollout]): an MCP call's end whose structured
-// content names one runs past its bound beside an image.
-const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
-	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
+// count, an aborted turn, the settings applied, or a turn's end with an error
+// (its own key, since a text that quotes one has its quotes escaped). Matched
+// at the line's head, never anywhere in it, so no other line that quotes one in
+// its text reaches the result's whole-line read ([readCodexRollout]): an MCP
+// call's end whose structured content names one runs past its bound beside an
+// image.
+const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
+	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|thread_settings_applied"|task_complete".*,"error":[{]))`
 
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply

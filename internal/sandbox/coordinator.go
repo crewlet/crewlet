@@ -293,14 +293,15 @@ type RunEnding struct {
 	Event string
 	// Limits is the run's last limit report — see [Result.Limits].
 	Limits string
-	// NoLimitExit says the run's exit names no limit — see [Result.NoLimitExit].
+	// NoLimitExit says the run's ending is no limit of its entry — see
+	// [Result.NoLimitExit].
 	NoLimitExit bool
 	Success     bool
 	// Refused says the provider refused the request its harness made as built
 	// ([requestRefused]): the resume carries its round on once in a fresh
 	// session, or ends the turn on the provider's message.
 	Refused bool
-	// ResumeRefused says the harness refused to resume the session the run
+	// ResumeRefused says the harness could not take up the session the run
 	// continued ([resumeRefused]): the resume carries its round on once in a
 	// fresh session, as a refused request's.
 	ResumeRefused bool

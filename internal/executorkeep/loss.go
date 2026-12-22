@@ -68,8 +68,8 @@ const (
 	// session makes, and it is retired. Deliberate.
 	LossRequestRefused Loss = "request_refused"
 
-	// LossResumeRefused is when the harness refused to resume the session before
-	// it made a model request, and it is retired. Deliberate.
+	// LossResumeRefused is when the harness could not take up the session before
+	// it asked the run's model anything, and it is retired. Deliberate.
 	LossResumeRefused Loss = "resume_refused"
 
 	// LossRootsWithheld is when the run's script refused to resume the session

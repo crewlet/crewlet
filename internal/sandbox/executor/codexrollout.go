@@ -122,6 +122,10 @@ type codexRollout struct {
 	// the order they began ([codexRollout.Usage]).
 	spawned []codexSpawnedUsage
 	torn    bool
+	// settings is the model in force, as the newest thread_settings_applied
+	// names it, and failure how the newest turn that failed did, nil for none.
+	settings string
+	failure  *codexFailure
 }
 
 // codexSpawnedUsage is what one turn of a sub-agent's thread spent, and the
@@ -265,6 +269,8 @@ type (
 			ModelContextWindow int64 `json:"model_context_window"`
 		} `json:"info"`
 		RateLimits *codexRateLimitsWire `json:"rate_limits"`
+		Settings   codexTurnContextWire `json:"thread_settings"`
+		Error      *codexErrorWire      `json:"error"`
 	}
 	codexRateLimitsWire struct {
 		LimitID   string           `json:"limit_id"`
@@ -407,18 +413,33 @@ func (r *codexRollout) take(line codexLine, at codexTurnsAt) {
 		r.turns = append(r.turns, codexTurnUsage{TurnID: rec.TurnID, Tokens: *rec.Turn})
 	case "event_msg":
 		var ev codexEventWire
-		if wireDecode(line.Payload, &ev) != nil || ev.Type != "token_count" {
+		if wireDecode(line.Payload, &ev) != nil {
 			return
 		}
-		if ev.Info != nil && ev.Info.ModelContextWindow > 0 {
-			r.contextWindow = ev.Info.ModelContextWindow
-		}
-		if rl := ev.RateLimits; rl != nil {
-			r.hasLimits = true
-			r.limits = codexLimits{LimitID: rl.LimitID, Primary: rl.Primary.window(), Secondary: rl.Secondary.window()}
-			if rl.PlanType != nil {
-				r.limits.PlanType = *rl.PlanType
+		switch ev.Type {
+		case "token_count":
+			r.count(ev)
+		case "thread_settings_applied":
+			r.settings = firstNonBlank(ev.Settings.Model, r.settings)
+		case "task_complete":
+			if ev.Error != nil {
+				r.failure = ev.Error.failure()
 			}
+		}
+	}
+}
+
+// count reads a token_count: the window Codex held the model to, and the plan's
+// limits where it states any.
+func (r *codexRollout) count(ev codexEventWire) {
+	if ev.Info != nil && ev.Info.ModelContextWindow > 0 {
+		r.contextWindow = ev.Info.ModelContextWindow
+	}
+	if rl := ev.RateLimits; rl != nil {
+		r.hasLimits = true
+		r.limits = codexLimits{LimitID: rl.LimitID, Primary: rl.Primary.window(), Secondary: rl.Secondary.window()}
+		if rl.PlanType != nil {
+			r.limits.PlanType = *rl.PlanType
 		}
 	}
 }

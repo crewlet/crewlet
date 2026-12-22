@@ -159,6 +159,9 @@ type codexEvents struct {
 	// state or may state one ([codexEvents.spendGap]).
 	lost        codexResponses
 	lostSkipped int
+	// lastModel is the model of the session's last turn before the run, where
+	// the run began none of its own ([codexLastTurnEvent]).
+	lastModel string
 	// tornUsage is the rollout lines the script appended that came torn, so
 	// did not decode, and may hold usage ([codexTornUsage]).
 	tornUsage int
@@ -234,6 +237,8 @@ func (d *codexEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagNote, ev.Message))
 	case codexRolloutEvent:
 		d.keepRollout(ev.Line)
+	case codexLastTurnEvent:
+		d.lastModel = codexTurnModel(ev.Line)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
 	case codexFurtherEvent:
@@ -786,6 +791,8 @@ func (d *codexEvents) Result() sandbox.Result {
 			res.Error = codexHoldLostWords
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
+		case d.lastModelRefused():
+			res.Error, res.ResumeRefused, res.NoLimitExit = d.lastModelWords(), true, true
 		}
 	}
 	return res

@@ -176,7 +176,7 @@ older session instead, which ends before that work."
 | `box_lost` | yes | the job was lost with its box before any capture of it |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
-| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
+| `resume_refused` | no | the harness could not take up the session, the run's model asked nothing, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
 | `roots_withheld` | no | the run's script refused to resume the session because its resume would load a repository's config its start does not, and started a session of its own ([Antigravity CLI](code-sandbox.md#antigravity-cli)) |
 | `history_too_large` | no | the run's script refused to resume the session because its history is past what its harness loads on a resume, and started a session of its own ([Hermes Agent](code-sandbox.md#hermes-agent)) |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
@@ -335,15 +335,17 @@ keeps its own kind.
 
 ## A session its harness will not resume is retired too
 
-A harness can refuse to resume a session before it makes any request of its
-model: Hermes Agent 0.23.3's client drops a resume answer past 8 MiB
-([Hermes Agent](code-sandbox.md#hermes-agent)). Every later launch of that
+A harness can fail to take up a session before it asks the run's model
+anything: Hermes Agent 0.23.3's client drops a resume answer past 8 MiB
+([Hermes Agent](code-sandbox.md#hermes-agent)), and Codex has the model of the
+session's last turn summarise it for another, which that model can refuse
+([Codex](code-sandbox.md#a-codex-runs-session)). Every later launch of that
 session is refused the same way, so:
 
 - **The launch failed, with a kind of its own.** Its record says `error_kind`
   `resume_refused`, read by the harness's runner from what its measured release
-  says on such a refusal, and only where the run continued a session, made
-  no model request, and was neither killed for memory nor ended on request.
+  says on such a refusal, and only where the run continued a session, asked
+  its model nothing, and was neither killed for memory nor ended on request.
 - **The session is retired**, as one out of context is: nothing kept, no
   relaunch continues it, and the next launch of the conversation starts a
   session of its own, told the loss.
