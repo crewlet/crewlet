@@ -301,8 +301,9 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 // line, an entry of an unknown type, a message of no shape, a later version.
 //
 // Mutation: check neither copy, only one, the header or the chain alone, or
-// the header by its id's text; stop the walk at a compaction, start it at a
-// line that does not parse, or refuse a later version: a case goes red.
+// the header by its id's text; stop the walk at a compaction or at what it
+// kept, start it at a line that does not parse, or refuse a later version: a
+// case goes red.
 func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
@@ -393,6 +394,10 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		"a line missing":                                       edited(whole, 7, gone),
 		"a last entry whose parent is missing":                 edited(whole, 15, replaced(`"parentId":"1737cce8"`, `"parentId":"deadbeef"`)),
 		"a line missing between a compaction and what it kept": edited(twice, 20, gone),
+		// NO WORD IS LOST HERE, but the run's tools are: the first system
+		// message, which declared them, is out of reach and a later one is not.
+		"a line missing before what a compaction kept": slices.Concat(edited(twice, 7, gone),
+			piTreeLine("message", "cccc0001", "6e891265", `"message":{"role":"system","content":"a later text"}`)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

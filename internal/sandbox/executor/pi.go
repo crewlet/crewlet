@@ -244,10 +244,12 @@ const piConversation = `{"type":"message"`
 // would not: its first line that parses is not that session's header, which pi
 // refuses, or a parent is missing on the way from its last entry to the root,
 // where pi stops without a word and hands the model only what follows (measured
-// on 1.11.0). READ AS PI READS IT, by JSON.parse, breaking lines at a newline
-// alone and passing over one that does not parse: so a torn last line, an entry
-// of an unknown type and a header of a later version continue. Any other exit
-// is a check that could not be made.
+// on 1.11.0). TO THE ROOT, past what the newest compaction kept: pi rebuilds its
+// tools from the system messages it reaches, and one that only changed them
+// leaves the run without the rest (1.6.0's code). READ AS PI READS IT, by
+// JSON.parse, breaking lines at a newline alone and passing over one that does
+// not parse: so a torn last line, an entry of an unknown type and a header of a
+// later version continue. Any other exit is a check that could not be made.
 const piWholeProgram = `const fs = require("fs"), [, file, id] = process.argv, up = new Map()
 let head, last
 const entry = (line) => {
