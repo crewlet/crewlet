@@ -456,7 +456,8 @@ func TestAChatAKilledQwenRunPlacedGoesBeforeTheNextRun(t *testing.T) {
 		placed + "/" + qwenEarlierC + ".jsonl":         "the box's own\n",
 		"outside.jsonl":                                "a person's\n",
 		record: "d1 " + placed + "/" + qwenEarlierA + ".jsonl\nd2 " + placed + "/" + qwenEarlierB + ".jsonl\n" +
-			"d3 outside.jsonl\nd4 " + placed + "/../../../../outside.jsonl\nd5 .qwen/projects/../../outside.jsonl\nd6\n\n",
+			"d3 outside.jsonl\nd4 " + placed + "/../../../../outside.jsonl\nd5 .qwen/projects/../../outside.jsonl\nd6\n\n" +
+			"d7 " + filepath.Dir(placed) + "/" + qwenEarlierC + ".jsonl\n",
 	})
 	runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin"})
 	if got := chatsIn(t, filepath.Join(box.Home(), "seen")); !slices.Equal(got, []string{qwenEarlierC + ".jsonl"}) {
