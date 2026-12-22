@@ -59,6 +59,13 @@ print("reached" if not why else "the bridge is cut off: " + ", ".join(why))
 // only where [hermesReach] says the bridge is reached.
 func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
+	runner, box, _ := hermesGuardBoxAt(t)
+	return runner, box
+}
+
+// hermesGuardBoxAt is [hermesGuardBox], and the stand-in's directory.
+func hermesGuardBoxAt(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) {
+	t.Helper()
 	runner, box := standInBox(t, executor.NewHermes(), nil)
 	bin := executor.HermesStandIn(t, box.Home()+"/system")
 	stream, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "stream-steered.jsonl"))
@@ -80,7 +87,7 @@ func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
 		"  cat "+q(bin+"/stream.jsonl")+"; exit 0;;\n"+
 		"esac\nexit 0\n")
-	return runner, box
+	return runner, box, bin
 }
 
 // A BOX CANNOT SWITCH A HERMES RUN'S BRIDGE OR PLUGIN OFF UNSEEN. Hermes
@@ -372,15 +379,18 @@ func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) 
 	t.Parallel()
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
 	const list = "  enabled:\n    - crewlet-runner\n"
-	const alone, noList = "/.hermes/config.yaml cannot take crewlet-runner in its plugins.enabled without another change (add it there yourself)",
-		"/.hermes/config.yaml is no list of names, so Hermes loads no plugin by it (fix it)"
+	const byHand = "(add crewlet-runner to the list plugins.enabled there by hand)"
+	const alone, noList = "/.hermes/config.yaml cannot take crewlet-runner in its plugins.enabled without another change " + byHand,
+		"/.hermes/config.yaml is no list, so Hermes loads no plugin by it (write it as `enabled: [one, two]`)"
 	for name, tc := range map[string]struct{ before, after, says string }{
 		"as Hermes's installer writes it": {before: hermesSeededConfig, after: strings.Replace(hermesSeededConfig, "\nplugins:\n", "\nplugins:\n"+list, 1)},
 		"no plugins":                      {before: "# mine\ndisplay: y  # plain\n\n# more\n", after: "# mine\ndisplay: y  # plain\n\n# more\nplugins:\n" + list},
 		"comments alone":                  {before: "# mine", after: "# mine\nplugins:\n" + list},
 		"an empty file":                   {after: "plugins:\n" + list},
 		"plugins with nothing under it":   {before: "plugins:  # none\ndisplay: y\n", after: "plugins:  # none\n" + list + "display: y\n"},
-		"a list with nothing under it":    {before: "plugins:\n  enabled:  # none\ndisplay: y\n", after: "plugins:\n  enabled:  # none\n    - crewlet-runner\ndisplay: y\n"},
+		"plugins without the list": {before: "plugins:  # mine\n  # off\n  disabled:\n    - one\n  entries:\n    one: 1\ndisplay: y\n",
+			after: "plugins:  # mine\n" + list + "  # off\n  disabled:\n    - one\n  entries:\n    one: 1\ndisplay: y\n"},
+		"a list with nothing under it": {before: "plugins:\n  enabled:  # none\ndisplay: y\n", after: "plugins:\n  enabled:  # none\n    - crewlet-runner\ndisplay: y\n"},
 		"a list and its comments": {before: "plugins:\n  enabled:  # mine\n    # first\n    - one  # why\n    # last\ndisplay: y\n",
 			after: "plugins:\n  enabled:  # mine\n    - crewlet-runner\n    # first\n    - one  # why\n    # last\ndisplay: y\n"},
 		"a list as far left as its key": {before: "plugins:\n  enabled:\n  - one\ndisplay: y\n", after: "plugins:\n  enabled:\n  - crewlet-runner\n  - one\ndisplay: y\n"},
@@ -390,6 +400,8 @@ func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) 
 		"JSON":                          {before: "{\n  \"display\": 1\n}\n", after: "{\"plugins\": {\"enabled\": [\"crewlet-runner\"]}, \n  \"display\": 1\n}\n"},
 		"line ends of Windows":          {before: "plugins:\r\n  enabled:\r\n    - one\r\n", after: "plugins:\r\n  enabled:\r\n    - crewlet-runner\r\n    - one\r\n"},
 		"the plugin there":              {before: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n", after: "plugins:\n  enabled:\n    - one\n    - crewlet-runner\n"},
+		"null written out":              {before: "plugins: null\ndisplay: y\n", says: alone},
+		"not YAML":                      {before: "plugins: {enabled: [one\n", says: "/.hermes/config.yaml does not read as YAML ("},
 		"no place for it":               {before: `{"plugins": {"enabled": null}}`, says: alone},
 		"a list written as a string":    {before: "plugins:\n  enabled: \"['one']\"\n", says: noList},
 		"a map for a list":              {before: "plugins:\n  enabled:\n    one: 1\n", says: noList},
@@ -449,6 +461,45 @@ func TestALaunchAddsTheRunnersPluginAloneToTheHermesConfiguration(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+// WHERE A HERMES RELEASE MOVED WHAT EDITS ITS config.yaml, a box whose file names
+// the runner's plugin starts, the file unwritten, and any other is refused with
+// what to add by hand, the file as it was.
+//
+// Mutation: ask for the editor before whether the name is there; start the run.
+func TestAHermesThatCannotEditItsConfigurationNeedsThePluginNamedInIt(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	for config, says := range map[string]string{
+		"plugins:\n  enabled:\n    - crewlet-runner  # by hand\n": "",
+		"plugins:\n  enabled:\n    - one\n": "/.hermes/config.yaml cannot be edited by this Hermes Agent's own code: moved " +
+			"(add crewlet-runner to the list plugins.enabled there by hand)",
+	} {
+		runner, box, bin := hermesGuardBoxAt(t)
+		reader, err := os.ReadFile(bin + "/py/hermes_yaml.py")
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, err := os.ReadFile(bin + "/py/hermes_cli/config.py")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for module, src := range map[string]string{"moved_yaml.py": string(reader), "hermes_yaml.py": "raise ImportError('moved')\n",
+			"hermes_cli/config.py": strings.Replace(string(settings), "import hermes_yaml\n", "import moved_yaml as hermes_yaml\n", 1)} {
+			if err := os.WriteFile(bin+"/py/"+module, []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		plant(t, box, map[string]string{".hermes/config.yaml": config})
+		_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+		if res.Success != (says == "") || !strings.Contains(res.Error, says) {
+			t.Errorf("with %q the run answered %v, %q, want it refused with %q, or none", config, res.Success, res.Error, says)
+		}
+		if got := boxFile(t, box, box.Home()+"/.hermes/config.yaml"); got != config {
+			t.Errorf("the config.yaml reads %q, want %q", got, config)
+		}
 	}
 }
 
