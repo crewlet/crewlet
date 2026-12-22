@@ -327,6 +327,11 @@ type Request struct {
 	// it travels so an ask this turn makes names the whole path instead of
 	// only its immediate asker.
 	DelegationChain []string
+
+	// HandsBack is whether a break hands Events back to the seat's inbox, as
+	// [Dispatcher.Dispatch] does ([goesBack]). False for a meet's start, whose
+	// message is settled before its turn runs.
+	HandsBack bool
 }
 
 // Ask is the events a turn's task text is rendered from.
@@ -475,12 +480,18 @@ func goneBy(ctx context.Context, result queue.Result, evs, requeued []*events.Ev
 }
 
 // deadLetters reports whether handing this delivery back retires one of its
-// messages: the backend dead-letters a message whose deliveries are spent. An
-// unstated headroom is not taken as spent, as [settledBy]'s is not.
+// messages ([onLastDelivery]).
 func deadLetters(ctx context.Context, result queue.Result, evs []*events.Event) bool {
 	if result.Outcome == queue.OutcomeAck || result.Outcome == queue.OutcomeAside {
 		return false
 	}
+	return onLastDelivery(ctx, evs)
+}
+
+// onLastDelivery reports whether handing evs back retires one of them: the
+// backend dead-letters a message whose deliveries are spent. An unstated headroom
+// is not taken as spent, as [settledBy]'s is not.
+func onLastDelivery(ctx context.Context, evs []*events.Event) bool {
 	return slices.ContainsFunc(evs, func(ev *events.Event) bool {
 		if ev == nil {
 			return false
@@ -809,6 +820,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		// question until a budget runs out was inert.
 		Depth:           depth,
 		DelegationChain: chain,
+		HandsBack:       true,
 	}
 	// Held from the mint, before anything below can publish under it — the
 	// turn's own start is the first thing that does. See [holding].
@@ -1002,7 +1014,7 @@ func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
 // outside, a panic, or a refusal every redelivery would meet
 // ([turn.ErrPermanent]). All else keeps its retry: a moved seat by DEFERRAL
 // ([seat.Host.Fence]), a recurring failure parked or paused. Not silent: the
-// failed completion ([Engine.publishTurnCompleted]) lacks that it won't return.
+// failed completion says it won't return ([goesBack]), and this frame why.
 func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, cause error, reason string) queue.Result {
 	// BOTH IDENTITIES. This record is paired with the turn's own completion
 	// event (see [Engine.publishTurnCompleted]) and the two are joined by a
@@ -1020,6 +1032,19 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 	d.recordUnrun(ctx, handle, req.Events)
 	d.noteAbandoned(ctx, handle, req.Events, cause, reason, "")
 	return queue.Ack()
+}
+
+// goesBack reports whether the messages of req go back to its seat's inbox once
+// its turn ended on res and err, as [Dispatcher.Dispatch] decides when the turn
+// returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and none
+// of them is on its last delivery ([onLastDelivery]). SAID HERE TOO because the
+// turn's completion is published before that decision, and no later record says it.
+func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool {
+	if !req.HandsBack || err == nil || turn.Stopped(err) {
+		return false
+	}
+	_, abandon := turn.Abandon(res, err)
+	return !abandon && !onLastDelivery(ctx, req.Events)
 }
 
 // recordUnrun records evs worked without a turn, so a redelivery is dropped.

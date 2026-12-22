@@ -360,6 +360,16 @@ func ExtractTags(payload []byte) map[string]string {
 	if failed {
 		tags["failed"] = "true"
 	}
+	// AND WHETHER A LATER TURN TRIES ITS MESSAGES AGAIN
+	// (types.AgentTurnCompleted), so a count of the work that ended failed is
+	// read off a listing too.
+	var retried bool
+	if raw, ok := flat[WillRetryTagKey]; ok {
+		_ = json.Unmarshal(raw, &retried)
+	}
+	if retried {
+		tags[WillRetryTagKey] = "true"
+	}
 	// THE WORK ITEM A TURN IS CHARGED TO, from the object
 	// `work_item{backend, id, key, project}` every turn-level record carries.
 	// The tag is its identity across trackers, `<backend>:<id>`
@@ -426,6 +436,10 @@ func ExtractTags(payload []byte) map[string]string {
 	}
 	return tags
 }
+
+// WillRetryTagKey is the tag [ExtractTags] marks a failed turn under whose
+// messages went back to its seat's inbox.
+const WillRetryTagKey = "will_retry"
 
 // OutsideUnlinkedTagKey is the tag [ExtractTags] writes an answer's unlinked
 // vendors under.

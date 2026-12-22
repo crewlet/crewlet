@@ -742,7 +742,10 @@ agent_turn_completed       # full LLM reasoning cycle with tokens and tools,
                            # `suspended` on a segment that parked on its
                            # executor rather than ended, and `stopped`
                            # (never with `failed`) on a turn a person ended.
-                           # A failed one carries `error_function` and
+                           # A failed one says in `will_retry` whether its
+                           # messages went back to the seat's inbox, for a
+                           # later turn (a turn_id of its own) to try, and
+                           # carries `error_function` and
                            # `error_file` where its error was stamped on
                            # the way out (internal/origin): the engine
                            # function it left the code through
