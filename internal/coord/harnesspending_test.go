@@ -3,6 +3,9 @@ package coord_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,6 +113,90 @@ func TestANewerBuildsHeadStillNamesItsDatabases(t *testing.T) {
 		t.Errorf("a newer build's head reads as %d databases of turn %q (readable %v, %v)", len(head.Databases),
 			head.Turn, head.Readable(), err)
 	}
+}
+
+// A RECORD OF THIS CLASS IS ONE EVERY BUILD THAT KNOWS THE CLASS CAN READ: its key
+// has this shape, and its head states these fields so. A node that cannot read one
+// REMOVES IT A DAY AFTER ITS CAPTURE, a newer build's as well as a damaged one, and
+// a run's memory with it. So the example never changes, and a field may only be
+// added. A record that needs another key, or a head without one of these, IS A NEW
+// RECORD CLASS beside [coord.HarnessPendingClass].
+//
+// Mutations, each red: rename, drop or omit a field of the head; write its instant
+// in seconds; state the version as text; write the key's parts in another order.
+func TestAWaitingRecordKeepsTheShapeAnOlderNodeReads(t *testing.T) {
+	t.Parallel()
+	const (
+		key  = "harness_pending.ada.claude-code.1797935400000.op=2E1"
+		head = `{"v":1,"turn":"t1","launch":"l1","changes":3,"bytes":4,` +
+			`"objects":["0197a3c0-0000-7000-8000-000000000001"],` +
+			`"databases":[{"path":"db.sqlite","digest":"%s","size":9,"object":"0197a3c0-0000-7000-8000-000000000001"},` +
+			`{"path":"old.sqlite","removed":true}],"keys":["k1"]}`
+		instead = "an older node removes a record it cannot read, so this needs a record class of its own"
+	)
+	digest := strings.Repeat("ab", 32)
+	object, err := objstore.ParseKey("0197a3c0-0000-7000-8000-000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := coord.HarnessPendingHead{ID: coord.HarnessPendingID{Handle: "ada", Harness: "claude-code",
+		TakenAt: time.UnixMilli(1797935400000).UTC(), OpID: "op.1"}, V: 1, Turn: "t1", Launch: "l1", Changes: 3,
+		Bytes: 4, Objects: []objstore.Key{object}, Keys: []string{"k1"}, Version: 7,
+		Databases: []coord.HarnessPendingDatabase{{Path: "db.sqlite", Digest: digest, Size: 9, Object: object},
+			{Path: "old.sqlite", Removed: true}}}
+	stored := fmt.Sprintf(head, digest)
+	id, ok := coord.HarnessPendingIDOf(key)
+	if !ok || id != want.ID {
+		t.Fatalf("the stored key reads as (%+v, %v), want %+v: %s", id, ok, want.ID, instead)
+	}
+	got, err := coord.DecodeHarnessPendingHead(id, stored, 7)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the stored head reads as (%+v, %v), want %+v: %s", got, err, want, instead)
+	}
+	// WHAT IS WRITTEN NOW, by an older node's reading: the same key, and every
+	// field of the example stated as it is there. The version may only rise.
+	if written := coord.HarnessPendingKey(want.ID); written != key {
+		t.Errorf("the record is written under %q, want %q: %s", written, key, instead)
+	}
+	filed := want
+	filed.V = coord.HarnessPendingVersion
+	raw, err := coord.EncodeHarnessPending(coord.HarnessPending{HarnessPendingHead: filed, Body: []byte("body")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrote, example map[string]any
+	if err = errors.Join(json.Unmarshal([]byte(raw), &wrote), json.Unmarshal([]byte(stored), &example)); err != nil {
+		t.Fatal(err)
+	}
+	example["v"] = float64(coord.HarnessPendingVersion)
+	for field, states := range example {
+		if !statedIn(states, wrote[field]) {
+			t.Errorf("the head's %q is written as %v, want %v: %s", field, wrote[field], states, instead)
+		}
+	}
+	// NONE IS STATED, never left out, which an older node takes for damage.
+	filed.Databases = nil
+	raw, err = coord.EncodeHarnessPending(coord.HarnessPending{HarnessPendingHead: filed, Body: []byte("body")})
+	if err != nil || !strings.Contains(raw, `"objects":[]`) || !strings.Contains(raw, `"databases":[]`) {
+		t.Errorf("a head of no database is written as %s (%v), want both lists stated empty: %s", raw, err, instead)
+	}
+}
+
+// statedIn reports whether in states everything the decoded JSON of has, as of
+// has it: a field in alone has is no difference.
+func statedIn(of, in any) bool {
+	switch of := of.(type) {
+	case map[string]any:
+		fields, ok := in.(map[string]any)
+		for name, value := range of {
+			ok = ok && statedIn(value, fields[name])
+		}
+		return ok
+	case []any:
+		items, _ := in.([]any)
+		return slices.EqualFunc(of, items, statedIn)
+	}
+	return of == in
 }
 
 // AN ID IS ITS KEY'S AND NOTHING ELSE'S: read back from the key to the
