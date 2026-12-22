@@ -895,6 +895,21 @@ describe("the Nodes table", () => {
     }
   });
 
+  // THE BOXES ON KUBERNETES ARE ON NO NODE, so the fleet's own screen says what they
+  // use, and says nothing of them where the answer has none.
+  //
+  // Mutation: leave the card off the screen, or draw it for an answer without it.
+  test("the boxes on Kubernetes have a card of their own, where the fleet has any", async () => {
+    mount(<Fleet />);
+    expect(await screen.findByText("workers")).toBeDefined();
+    expect(screen.queryByText("Boxes on Kubernetes")).toBeNull();
+    cleanup();
+    const box_pods = { at: "2026-12-22T12:00:00Z", runs: 3, checks: 0, measured: 0 };
+    mount(<Fleet />, "#/settings/nodes", { ...answer, box_pods } as typeof answer);
+    expect(await screen.findByText("Boxes on Kubernetes")).toBeDefined();
+    expect(screen.getByText("3 runs")).toBeDefined();
+  });
+
   // A NODE THAT DIED LEAVES NO ROW, so what its machine was doing is found here
   // or nowhere: under the table, and on the page its address still opens.
   //

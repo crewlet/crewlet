@@ -3139,6 +3139,37 @@ export interface FleetSeatLease {
   last_runs?: SeatLastRuns;
 }
 
+/** So much of what a quota allows, taken by anything it counts. */
+export interface QuotaTaken {
+  used: number;
+  hard: number;
+}
+
+/** What the quota on the boxes' namespace holds them to, what it does not limit absent. */
+export interface BoxQuota {
+  pods?: QuotaTaken;
+  /** What the boxes ask the cluster to set aside for them. */
+  requests_cores?: QuotaTaken;
+  requests_memory_bytes?: QuotaTaken;
+  /** The most they may each use, added up. */
+  limits_cores?: QuotaTaken;
+  limits_memory_bytes?: QuotaTaken;
+}
+
+/** The boxes on Kubernetes together (`coord.BoxPods`), as the node that counts them read them. */
+export interface BoxPods {
+  at: string;
+  runs: number;
+  checks: number;
+  /** How many of those the cluster has measured, which are the ones that follow. */
+  measured: number;
+  /** Absent where boxes are open and none is measured. */
+  cores?: number;
+  memory_bytes?: number;
+  /** Absent where it could not be read, and empty where nothing limits them. */
+  quota?: BoxQuota;
+}
+
 export interface FleetDutyLease {
   duty: string;
   node: string;
@@ -3188,6 +3219,8 @@ export interface FleetAnswer {
   activation?: FleetActivation | null;
   /** Where the company's files are kept; absent where the node reads no record. */
   objects?: FleetObjects;
+  /** Absent where no node counts any, and where none could read them. */
+  box_pods?: BoxPods;
 }
 
 // ---------------------------------------------------------------------------
