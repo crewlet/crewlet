@@ -292,9 +292,9 @@ func TestWorkOrHomesARowCouldNotNameAreCountedAndNeverGuessed(t *testing.T) {
 		kinds[j.Job] = j.NowKind
 	}
 	if kinds["executor"] != queries.NowNext || kinds["review"] != queries.NowNext ||
-		kinds["triage"] != queries.NowUnlisted {
+		kinds["intake"] != queries.NowUnlisted {
 		t.Errorf("night's jobs read %v, want its homed executor and its reviewer pinned to solo next, its "+
-			"unhomed triage unlisted: b has homes its row could not name", kinds)
+			"unhomed intake unlisted: b has homes its row could not name", kinds)
 	}
 	if w := assignmentOf(t, got, "writer"); deref(w.Now) != "a" || w.NowKind != queries.NowNext {
 		t.Errorf("writer pinned to a = now %v (%s), want a next: a pinned entry has no home to steer it",
@@ -323,7 +323,7 @@ func TestEveryAssignmentNamesTheEnginesJobs(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(jobs, []string{"executor", "review", "triage"}) {
+	if !slices.Equal(jobs, []string{"executor", "review", "intake"}) {
 		t.Errorf("jobs = %v, want the engine's three seat jobs", jobs)
 	}
 	assistant := assignmentOf(t, got, "assistant")

@@ -1717,7 +1717,7 @@ export interface ConfigRole {
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_triage?: ProviderKeys;
+  llm_intake?: ProviderKeys;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
   availability?: string;
@@ -1948,7 +1948,7 @@ export interface WriteResult {
  *
  *      llm: fast                        one provider for every phase
  *      llm: [fast, backup]              a fallback chain for every phase
- *      llm: {default: fast, triage: tiny} a chain per phase
+ *      llm: {default: fast, intake: tiny} a chain per phase
  *
  *  A phase left unset in the mapping form falls back to `default`. */
 export type ProviderKeys = string | string[];
@@ -1957,7 +1957,7 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      triage?: ProviderKeys;
+      intake?: ProviderKeys;
     };
 
 /**

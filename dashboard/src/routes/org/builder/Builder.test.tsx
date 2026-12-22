@@ -913,8 +913,8 @@ describe("checking the draft", () => {
     const triaging = (seat: string, at: number) => ({
       kind: "advisory",
       ref: "",
-      path: `roles[${at}].llm_triage`,
-      segments: ["roles", at, "llm_triage"],
+      path: `roles[${at}].llm_intake`,
+      segments: ["roles", at, "llm_intake"],
       seat,
       unit: "",
       from: "",

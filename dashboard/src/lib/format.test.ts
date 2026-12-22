@@ -465,10 +465,10 @@ describe("a seat's model setting, as rows a person reads", () => {
   });
 
   test("a mapping is one row per phase, in the engine's own order", () => {
-    expect(formatPhaseLLM({ triage: "tiny", review: "tiny", default: ["big", "fast"] })).toEqual([
+    expect(formatPhaseLLM({ intake: "tiny", review: "tiny", default: ["big", "fast"] })).toEqual([
       { phase: "default", chain: "big, then fast" },
       { phase: "review", chain: "tiny" },
-      { phase: "triage", chain: "tiny" },
+      { phase: "intake", chain: "tiny" },
     ]);
   });
 

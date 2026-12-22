@@ -4442,7 +4442,7 @@
                     }
                   ]
                 },
-                "triage": {
+                "intake": {
                   "anyOf": [
                     {
                       "type": [
@@ -4495,7 +4495,7 @@
           ],
           "description": "Provider chain for the reviewer."
         },
-        "llm_triage": {
+        "llm_intake": {
           "anyOf": [
             {
               "type": [
@@ -5760,7 +5760,7 @@
           ]
         },
         "concurrency": {
-          "description": "How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_triage a decision.",
+          "description": "How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
           "enum": [
             "fixed",
             "auto",

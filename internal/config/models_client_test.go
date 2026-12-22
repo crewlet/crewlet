@@ -110,7 +110,7 @@ roles:
     handle: flat
     llm: big
     llm_review: big
-    llm_triage: big
+    llm_intake: big
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

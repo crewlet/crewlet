@@ -24,8 +24,8 @@ const SEATS = [seat("backend-engineer", "Backend Engineer"), seat("qa", "QA"), s
 
 const USED_BY: ModelUse[] = [
   { seat: "backend-engineer", job: "executor", position: 0 },
-  { seat: "backend-engineer", job: "triage", position: 0 },
-  { seat: "qa", job: "triage", position: 0 },
+  { seat: "backend-engineer", job: "intake", position: 0 },
+  { seat: "qa", job: "intake", position: 0 },
   { seat: "pm", job: "executor", position: 1 },
   { assistant: "chat", position: 0 },
 ];
@@ -53,8 +53,8 @@ test("who runs on it is grouped by category, a backup apart", () => {
   expect(coding.backups.map((s) => s.seat)).toEqual(["pm"]);
   const routines = who.categories[1]!;
   expect(routines.runs).toEqual([
-    { seat: "backend-engineer", jobs: ["triage"], whole: true },
-    { seat: "qa", jobs: ["triage"], whole: true },
+    { seat: "backend-engineer", jobs: ["intake"], whole: true },
+    { seat: "qa", jobs: ["intake"], whole: true },
   ]);
   expect(who.assistant).toBe(true);
   expect(who.seats).toBe(3);
@@ -69,7 +69,7 @@ test("the card names seats by their names and says the Dashboard Assistant once"
   expect(links[0]!.getAttribute("href")).toContain("backend-engineer");
   expect(list.textContent).toContain("Backup for PM.");
   expect(list.textContent).toContain("Ask Crewlet runs on it.");
-  expect(list.textContent).not.toMatch(/backend-engineer|llm_triage/);
+  expect(list.textContent).not.toMatch(/backend-engineer|llm_intake/);
 });
 
 // QA M12: one empty state, no headed table, the assistant on a line of its own.
@@ -219,7 +219,7 @@ test("a member reads the condition with no action, no credential's name and no v
 // listed where it runs.
 test("a seat running every job on the model is named once, under Everything", () => {
   const every: ModelUse[] = [
-    ...(["executor", "review", "triage"] as const).map((job) => ({
+    ...(["executor", "review", "intake"] as const).map((job) => ({
       seat: "qa",
       job,
       position: 0,

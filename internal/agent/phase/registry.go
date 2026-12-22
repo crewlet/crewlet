@@ -465,12 +465,12 @@ func roleKeys(role *org.Role, ph Phase) org.ProviderKeys {
 	switch ph {
 	case Review:
 		return role.LLMReview
-	case Triage:
-		return role.LLMTriage
+	case Intake:
+		return role.LLMIntake
 	default:
 		return nil
 	}
 }
 
 // All is every phase, for callers that must cover the set exhaustively.
-var All = []Phase{Execute, Review, Triage}
+var All = []Phase{Execute, Review, Intake}
