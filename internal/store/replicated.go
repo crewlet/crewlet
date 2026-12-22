@@ -220,6 +220,9 @@ func (d *DB) ReplicatedDB() (*DB, error) {
 //
 // THE HANDLE LEAVES THE SLOT BEFORE IT CLOSES, so a lookup that races the
 // close answers [ErrNoEstate] rather than a handle on its way down.
+//
+// IT RETURNS ONCE NOTHING READS THE FILE ([DB.Close]), which is what lets an
+// adoption fold the file's log and replace it.
 func (d *DB) CloseReplicated() error {
 	if err := d.node("close the replicated estate"); err != nil {
 		return err

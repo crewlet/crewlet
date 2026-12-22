@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"sync"
 )
 
 // Writer is a connection PINNED to one caller for its lifetime, and the
@@ -77,7 +80,49 @@ func (d *DB) Writer(ctx context.Context) (*Writer, error) {
 		d.pins.mu.Unlock()
 		return nil, fmt.Errorf("store: pin a writer connection: %w", err)
 	}
-	return &Writer{db: d, conn: conn, retire: retireSwitch(conn)}, nil
+	w := &Writer{db: d, conn: conn, retire: retireSwitch(conn)}
+	if err := d.pinOn(w); err != nil {
+		d.pins.mu.Lock()
+		d.pins.held--
+		d.pins.mu.Unlock()
+		return nil, fmt.Errorf("store: pin a writer connection: %w", err)
+	}
+	return w, nil
+}
+
+// pinOn records the connection w runs on, for the handle's close to hand back.
+// One drawn as the handle closed is handed back here, and [ErrNoEstate]
+// answered: the close may already have read the record.
+func (d *DB) pinOn(w *Writer) error {
+	d.pins.mu.Lock()
+	defer d.pins.mu.Unlock()
+	if d.closed.Load() {
+		_ = w.conn.Close()
+		w.conn, w.retire = nil, nil
+		return fmt.Errorf("%w: %s was closed while this call was in flight", ErrNoEstate, d.path)
+	}
+	if d.pins.conns == nil {
+		d.pins.conns = map[*Writer]*sql.Conn{}
+	}
+	d.pins.conns[w] = w.conn
+	return nil
+}
+
+// releasePins hands every pinned writer's connection back, for [DB.Close],
+// each once the transaction on it has ended ([sql.Conn.Close] waits for it) and
+// none waiting on another's.
+// The writers stay their owners' to close, and a transaction asked of one
+// answers [ErrNoEstate].
+func (d *DB) releasePins() {
+	d.pins.mu.Lock()
+	conns := slices.Collect(maps.Values(d.pins.conns))
+	d.pins.conns = nil
+	d.pins.mu.Unlock()
+	var handed sync.WaitGroup
+	for _, conn := range conns {
+		handed.Go(func() { _ = conn.Close() })
+	}
+	handed.Wait()
 }
 
 // Tx runs fn inside a transaction on the pinned connection, with [DB.Tx]'s
@@ -105,6 +150,11 @@ func (w *Writer) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 			}
 		}()
 		fit, err = w.db.writeOn(ctx, conn, fn)
+		if errors.Is(err, sql.ErrConnDone) && w.db.closed.Load() {
+			// CLOSED BETWEEN THE CHECK ABOVE AND THE BEGIN, which the
+			// close had already handed this connection back for.
+			return fmt.Errorf("%w: %s was closed while this call was in flight", ErrNoEstate, w.db.path)
+		}
 		return err
 	})
 }
@@ -147,6 +197,9 @@ func (w *Writer) pinned(ctx context.Context) (*sql.Conn, error) {
 			return nil, fmt.Errorf("store: re-pin a writer connection: %w", err)
 		}
 		w.conn, w.retire = conn, retireSwitch(conn)
+		if err := w.db.pinOn(w); err != nil {
+			return nil, fmt.Errorf("store: re-pin a writer connection: %w", err)
+		}
 	}
 	return w.conn, nil
 }
@@ -179,10 +232,14 @@ func (w *Writer) Close() error {
 	w.closed = true
 	var err error
 	if w.conn != nil {
-		err = w.conn.Close()
+		// DONE ALREADY is a handle closed first, which handed it back.
+		if err = w.conn.Close(); errors.Is(err, sql.ErrConnDone) {
+			err = nil
+		}
 		w.conn, w.retire = nil, nil
 	}
 	w.db.pins.mu.Lock()
+	delete(w.db.pins.conns, w)
 	w.db.pins.held--
 	w.db.pins.mu.Unlock()
 	return err
