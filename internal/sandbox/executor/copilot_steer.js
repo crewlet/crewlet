@@ -467,8 +467,10 @@ async function arm({
   // leaveMapped ends this attempt before its first model request, which Copilot
   // holds for this hook: the mark for the script, a new session deleted, and
   // Copilot ended: this process's parent, which the SDK joins the session
-  // through, by SIGTERM and, where it stays, SIGKILL. The hook is answered only
-  // then: a launch let go on would work in a session already deleted.
+  // through, by SIGTERM and, where it ignores that, SIGKILL. The hook is
+  // answered only then: a launch let go on would work in a session already
+  // deleted. A Copilot that heeds SIGTERM ends this process first, so one that
+  // then hangs is left to the run's deadline.
   const leaveMapped = async () => {
     const copilot = process.ppid
     const end = (signal) => {

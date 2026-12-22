@@ -32,10 +32,12 @@ const (
 
 // copilotMapDelete is the most the extension waits on Copilot's delete of a
 // leaking launch's new session, a call inside one process, before it ends
-// Copilot whatever became of it; copilotMapLeave how long Copilot then has to
-// leave on SIGTERM before SIGKILL: many times the 2 s 1.0.129 takes, for a
-// loaded box, and the two together well inside the 136 s Copilot holds the
-// hook, past which it would send its first request.
+// Copilot whatever became of it: a session not deleted by then may be resumed
+// by the next launch, which records no kept checkouts in it and does not delete
+// it where Copilot refuses it for its budget. copilotMapLeave is how long
+// Copilot then has to leave on SIGTERM, many times the 2 s 1.0.129 takes, before
+// SIGKILL. That covers a Copilot that ignores SIGTERM; one that ends its
+// extensions and then hangs is ended by the run's deadline.
 const (
 	copilotMapDelete = 5 * time.Second
 	copilotMapLeave  = 30 * time.Second
@@ -93,8 +95,8 @@ func copilotMap(paths Paths, mirrors map[string]string) string {
 		copilotMapRemote)
 	line(`  } 2> /dev/null && git config --file "$gw/origin" remote.origin.url "$mu" && git config --file "$gw/origin" remote.origin.pushurl "$gu" &&`)
 	// AND WHAT NAMES THE MIRROR ITSELF: a push to its address is Gitlet's too,
-	// where a checkout's later empty pushurl drops the one above; and the box's
-	// git files name it no credential helper, so a private mirror fails at once.
+	// where a checkout's later empty pushurl drops the one above; and the
+	// credential helpers of the box's git files are not asked for the mirror.
 	line(`    git config --file "$gw/origin" "url.$gu.pushInsteadOf" "$mu" && git config --file "$gw/origin" "credential.$mu.helper" '' &&`)
 	// GIT'S OWN TWO USER FILES, in its order; one missing is passed over. Git
 	// follows no include for `git config --global`, which here reads nothing of

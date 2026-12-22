@@ -76,7 +76,7 @@ func TestALaunchReadsGitletBeforeItSealsItsHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reads []token.Pos
+	reads, mirrors := []token.Pos{}, 0
 	sealed := token.NoPos
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -85,17 +85,25 @@ func TestALaunchReadsGitletBeforeItSealsItsHolds(t *testing.T) {
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
-				if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "CodeToolDeps" {
-					reads = append(reads, call.Pos())
-				} else if ok && name.Name == "launchHolds" {
-					sealed = call.Pos()
+				switch name := call.Fun.(type) {
+				case *ast.Ident:
+					if name.Name == "launchHolds" {
+						sealed = call.Pos()
+					} else if name.Name == "CodeToolDeps" {
+						reads = append(reads, call.Pos())
+					}
+				case *ast.SelectorExpr:
+					if name.Sel.Name == "launchMirrors" {
+						mirrors++
+						reads = append(reads, call.Pos())
+					}
 				}
 			}
 			return true
 		})
 	}
-	if len(reads) == 0 || !sealed.IsValid() {
-		t.Fatalf("launch has %d reads of Gitlet and its seal at %d: this no longer recognises what it checks", len(reads), sealed)
+	if mirrors == 0 || !sealed.IsValid() {
+		t.Fatalf("launch reads its mirrors %d times and seals at %d: this no longer recognises what it checks", mirrors, sealed)
 	}
 	for _, at := range reads {
 		if at > sealed {

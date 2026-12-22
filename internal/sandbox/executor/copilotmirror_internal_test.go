@@ -3,17 +3,18 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
 )
 
 // mapWatch is what a case's extension watches the mapping /work/map by, its
-// mark in a directory of the case's, its waits cut to millis.
-func mapWatch(t *testing.T, millis int64) *copilotMapWatch {
+// mark in a directory of the case's.
+func mapWatch(t *testing.T, del, leave time.Duration) *copilotMapWatch {
 	t.Helper()
 	return &copilotMapWatch{Var: copilotMapVar, Dir: "/work/map", Seen: filepath.Join(t.TempDir(), "seen"),
-		DeleteMs: millis, LeaveMs: millis}
+		DeleteMs: del.Milliseconds(), LeaveMs: leave.Milliseconds()}
 }
 
 // mapProbe starts the extension of a run watching mapping, with env added to
@@ -53,7 +54,7 @@ func TestTheCopilotExtensionEndsALaunchThatLeaksItsGitConfiguration(t *testing.T
 		"a run handed no configuration": {source: "new", env: mapLeaked, unmapped: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			mapping := mapWatch(t, copilotMapLeave.Milliseconds())
+			mapping := mapWatch(t, copilotMapDelete, copilotMapLeave)
 			handed := mapping
 			if tc.unmapped {
 				handed = nil
@@ -81,17 +82,31 @@ func TestTheCopilotExtensionEndsALaunchThatLeaksItsGitConfiguration(t *testing.T
 
 // A LEAKING COPILOT THAT STAYS IS KILLED, AND ITS HOOK ANSWERED ONLY THEN: it
 // would otherwise work on in a session already deleted. A delete it never
-// answers holds up neither signal.
+// answers holds up neither signal: only there may the signal come before the
+// delete is reported.
 //
 // Mutation: answer the hook in the kill's place, or wait for the delete.
 func TestTheCopilotExtensionKillsALeakingLaunchThatStays(t *testing.T) {
-	for name, env := range map[string][]string{"it ignores SIGTERM": nil, "its delete hangs too": {"PROBE_DELETE_HANGS=1"}} {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		del time.Duration
+		env []string
+	}{
+		"it ignores SIGTERM":   {del: copilotMapDelete},
+		"its delete hangs too": {del: 2 * time.Second, env: []string{"PROBE_DELETE_HANGS=1"}},
+	} {
 		t.Run(name, func(t *testing.T) {
-			p := mapProbe(t, mapWatch(t, 200), "new", append(env, mapLeaked, "PROBE_STAYS=1")...)
-			p.expect("client")
-			p.expect("bulkDelete")
-			p.expect("terminated")
-			p.expect("hooked")
+			t.Parallel()
+			p := mapProbe(t, mapWatch(t, tc.del, 4*time.Second), "new", append(tc.env, mapLeaked, "PROBE_STAYS=1")...)
+			if tc.env == nil {
+				p.expect("client")
+				p.expect("bulkDelete")
+				p.expect("terminated")
+				p.expect("hooked")
+			} else {
+				p.expectPast("terminated", "client", "bulkDelete")
+				p.expectPast("hooked", "client", "bulkDelete")
+			}
 			// THE EXTENSION OUTLIVES ITS PARENT HERE, and holds its output.
 			_ = p.stdin.Close()
 			_ = p.cmd.Wait()
@@ -103,11 +118,31 @@ func TestTheCopilotExtensionKillsALeakingLaunchThatStays(t *testing.T) {
 	}
 }
 
-// A LEAKING LAUNCH IS OVER BEFORE COPILOT GIVES ITS HOOK UP, 136 s after it
-// called it (measured on 1.0.129): past that its first request goes, in a
-// session already deleted.
+// expectPast waits for the report op, past any of others.
+func (p *copilotProbe) expectPast(op string, others ...string) {
+	p.t.Helper()
+	bound := time.After(30 * time.Second) //fixedwait:liveness
+	for {
+		select {
+		case r, ok := <-p.reports:
+			switch {
+			case ok && r.Op == op:
+				return
+			case !ok || !slices.Contains(others, r.Op):
+				p.t.Fatalf("the probe reported %q (%+v), want %s", r.Op, r, op)
+			}
+		case <-bound:
+			p.t.Fatalf("waited 30s for the probe to report %s", op)
+		}
+	}
+}
+
+// A LEAKING LAUNCH IS OVER WELL BEFORE COPILOT GIVES A HOOK UP: past that its
+// first request goes, in a session already deleted. 1.0.129 gave the prompt's
+// hook up after 136 s; how long it holds the session start's was not measured.
 func TestALeakingLaunchIsEndedWithinCopilotsOwnWait(t *testing.T) {
+	t.Parallel()
 	if held := copilotMapDelete + copilotMapLeave; held > 60*time.Second {
-		t.Errorf("a leaking launch may hold its hook %s, want at most half of Copilot's 136 s", held)
+		t.Errorf("a leaking launch may hold its hook %s, want at most half of the 136 s Copilot held another", held)
 	}
 }
