@@ -3739,10 +3739,11 @@ the source does not, the run is told so.
 **Of several runs, first one that can take it now, then the closest, and a run
 that waits on a person last.** An answer goes to the run that asked. Any other
 comment is for the run whose own conversation it was written in, then one working
-on the item, then one that read or wrote where it was written. A run parked on
-another run or on its own calls, or in a meet while the seat is at its cap, takes
-nothing now, so a run at work the comment is also about comes before it. A comment
-in the conversation of a run being collected waits for that run's next job. Where
+on the item, then one that read or wrote where it was written. A run that waits
+for another, from the moment it asks to, takes nothing now, and neither does one
+parked in a meet or on its own calls while the seat is at its cap, so a run at work
+the comment is also about comes before it. A comment in the conversation of a run
+being collected waits for that run's next job. Where
 every run it is about waits on a person, the comment starts a turn of its own, at
 the seat's cap once a slot is free or the parked run goes on; its writer is told
 it waits.

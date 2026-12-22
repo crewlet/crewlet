@@ -118,6 +118,8 @@
   - `internal/engine.TestAMembersLastMessageReachesTheRunThoughTheMeetIsOver`
   - `internal/engine.TestAWaitInAMeetHearsTheWordSetAsideForItsRun`
   - `internal/engine.TestACommentAFullRunRefusedIsHandedOverOnceItEnds`
+  - `internal/engine.TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor`
+  - `internal/engine.TestAWaitInAMeetHearsWhatComesAsItsJobEnds`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -152,10 +154,10 @@
 3. The runs charged to its work item.
 4. The runs that read or wrote where it was written. Here and in 3, a run that works takes what one that waits does not.
 
-**First a run that can take the message now, then the closer of two, and a run left to a person last.** A parked run takes nothing until what it waits for has happened, and that may be the very run a lead's "stop" is for. So the order above holds within each of three steps, and a run of a later step is asked only where no run of an earlier one is related:
+**First a run that can take the message now, then the closer of two, and a run left to a person last.** A run that waits for another takes nothing until that one leaves, and that may be the very run a lead's "stop" is for. So the order above holds within each of three steps, and a run of a later step is asked only where no run of an earlier one is related:
 
-1. A run that works, or whose job is being collected or finishing, which lasts minutes; and one waiting in a meet below the cap, where the message itself ends the wait.
-2. A run parked on another run or on its own calls, and one waiting in a meet at the cap, where no message reaches it until a slot is free.
+1. A run that works, or whose job is being collected or finishing, which lasts minutes; and, below the cap, one parked in a meet, where the message itself ends the wait, or on its own calls, which have returned.
+2. A run that waits for another run, from the moment its job asks to; and, at the cap, one parked in a meet or on its own calls, which no message reaches until a slot is free.
 3. A run left to a person: one that waits for the answer to its question, or has it and waits for its seat to be free. Its answer is its own by 1 of the order above; anything else might wait days for it.
 
 Below the cap a message waits aside for the run it is for, though another keeps its conversation busy: that one may wait for this very run.

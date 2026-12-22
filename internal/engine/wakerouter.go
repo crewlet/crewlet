@@ -325,19 +325,28 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped
 // farther is how far at's run is from what it is related to, on a seat at its cap
 // or below it: FIRST A RUN THAT CAN TAKE THE MESSAGE NOW, then the closer of two
 // ([routeRule.farther]), and a run left to a person last ([leftToPerson]), whose
-// question may stay open for days. A parked run is reached only once what it
-// waits for has happened, which may be the very run the message should stop.
-// In a meet below the cap the mail itself ends that wait
-// ([Engine.mailCarriesOn]). The answer to a question never gets here
+// question may stay open for days. A run that waits for another goes on only as
+// that one leaves, and that may be the very run the message should stop. Any other
+// parked run is carried on at once below the cap, in a meet by the mail itself
+// ([Engine.mailCarriesOn]) and on its own calls by their return, and at the cap
+// only once a slot is free. The answer to a question never gets here
 // ([Engine.forParked]).
 func (at routed) farther(capped bool) int {
 	switch {
 	case leftToPerson(at.run):
 		return 2*len(routeRules) + at.rule.farther()
-	case parkedRun(at.run) && (capped || at.run.MeetWait == nil):
+	case waitsForRun(at.run) || capped && parkedRun(at.run):
 		return len(routeRules) + at.rule.farther()
 	}
 	return at.rule.farther()
+}
+
+// waitsForRun reports whether run waits for another run, FROM ITS ASK ON: its job
+// parks within minutes, and what is kept for it until then would be handed over
+// only as that other run leaves. One being carried on already waits no more. A
+// run's own calls are no such wait: it takes its mail once they have returned.
+func waitsForRun(run sandbox.PendingRun) bool {
+	return run.WaitsFor != nil && (run.WaitOver == nil || parkedRun(run))
 }
 
 // leftToPerson reports whether run works on nothing because of a question to a

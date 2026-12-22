@@ -364,6 +364,94 @@ func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
 	}
 }
 
+// WHAT COMES AS A JOB THAT ASKED TO WAIT IN A MEET ENDS IS HEARD, before its run is
+// parked: the engine's word, a member's message, the close and a comment each end
+// the wait, and none makes the seat leave the meet as busy or waits for a job the
+// run may never get. A comment written while that job still works is on its record
+// instead, to be read by it, and ends no wait.
+//
+// Mutation: hear nothing while the job is collected, let mail carry on only a
+// parked run, or let it carry on one still at work, and a case goes red.
+func TestAWaitInAMeetHearsWhatComesAsItsJobEnds(t *testing.T) {
+	t.Parallel()
+	for _, collected := range []bool{false, true} {
+		for _, what := range []string{"the engine's word", "a member's message", "the close", "a comment"} {
+			t.Run(what+", its job ended "+strconv.FormatBool(collected), func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				r, m, _ := fullMeetRig(t, false)
+				ran := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) {
+					d.Meet = func(ctx context.Context, seat string, evs []*events.Event, _ inbox.Conditions,
+						s inbox.Screening) (queue.Result, bool) {
+						return r.e.dispatchMeet(ctx, seat, evs,
+							inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}, s)
+					}
+				})
+				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+					t.Fatal(err)
+				}
+				if collected {
+					r.collects(t, "run-1")
+				}
+				var msg types.MeetMessage
+				switch what {
+				case "the engine's word":
+					msg = m.Message(2, "", "", []string{"swe"}, "ops did not get message 1", false, false)
+				case "a member's message":
+					msg = m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false, false)
+				case "the close":
+					closed, err := r.e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
+						next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+						return next, err
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					msg = closed.Message(closed.Seq, "", "", nil, "ops closed the meet", false, true)
+				}
+				var ev *events.Event
+				if what == "a comment" {
+					ev = r.post(t, "lead", "chat:C1", "stop, do not push that", 7)
+				} else {
+					ev = events.New(meetFor("swe", msg), events.TraceContext{})
+					if err := r.q.Publish(ctx, r.subject, ev); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				wait := mustRow(t, r.store, "run-1").MeetWait
+				switch {
+				case what != "a comment":
+					if wait.Heard == nil || wait.Heard.ID != ev.ID.String() || !r.e.meetSettled(ctx, "swe", ev) {
+						t.Errorf("the wait heard %+v and the message is settled %v, want it heard and settled",
+							wait.Heard, r.e.meetSettled(ctx, "swe", ev))
+					}
+				case wait.Mail != collected || slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()) == collected:
+					t.Errorf("the comment ended the wait %v and is on the job's record %v, want one alone: the wait "+
+						"ended once the job has", wait.Mail, slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()))
+				}
+				if !collected {
+					r.collects(t, "run-1")
+				}
+				r.parked(t, "run-1")
+				if got := mustRow(t, r.store, "run-1").MeetWait; got == nil || got.Over() != wait.Over() {
+					t.Errorf("the parked run's wait is %+v, want what it was before the park, %+v", got, wait)
+				}
+				now, err := r.e.meets.Get(ctx, m.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p, _ := now.Participant("swe"); p.State != meet.StateJoined {
+					t.Errorf("the seat is %s (%s) in the meet, want it still joined", p.State, p.Reason)
+				}
+				if got := ran(); len(got) != 0 {
+					t.Errorf("turns ran on %v, want none", got)
+				}
+			})
+		}
+	}
+}
+
 // A COMMENT A FULL RUN REFUSED IS STILL HANDED OVER ONCE THAT RUN ENDS, whether or
 // not the run waited in a meet meanwhile: the wait hands back the meet's words
 // alone, so the comment stays aside for the run, carries no wait on, and runs as a
@@ -397,8 +485,11 @@ func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 				if _, err := r.e.parkInMeet(ctx, run, m, "swe"); err != nil {
 					t.Fatal(err)
 				}
+				r.collects(t, "run-1")
+				r.parked(t, "run-1")
+				r.recount(t, "run-1")
 				if got := mustRow(t, r.store, "run-1"); got.Status != sandbox.StatusAwaiting || got.MeetWait == nil ||
-					got.MeetWait.Heard != nil {
+					got.MeetWait.Over() {
 					t.Fatalf("the run left its wait in the meet: %s, %+v", got.Status, got.MeetWait)
 				}
 			}
@@ -414,10 +505,7 @@ func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 			if _, finished, err := r.store.Finish(ctx, "run-1", run.Ending.ID); err != nil || !finished {
 				t.Fatalf("finishing the run: %v, %v", finished, err)
 			}
-			if err := r.e.sandbox.Load().coordinator.OnStarted(ctx,
-				types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
-				t.Fatal(err)
-			}
+			r.recount(t, "run-1")
 			eventually(t, "the comment to run as a turn of its own", func() bool { return len(ran()) == 1 })
 			if got := ran(); !slices.Equal(got[0], []string{refused}) {
 				t.Errorf("the turn after the run took %v, want the comment %s", got[0], refused)
