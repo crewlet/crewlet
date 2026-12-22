@@ -30,7 +30,7 @@
 // keeps its last look, and each reading's rates cover the time since: an
 // average over the whole interval, which a burst between two readings cannot
 // hide from. Its first reading has none. What crossed the network and the disks
-// in that time is handed out as bytes too ([Moved]), which a counter adds up:
+// in that time is handed out as bytes too ([Since]), which a counter adds up:
 // a rate read once a minute says nothing of the rest of it.
 //
 // # What Crewlet uses
@@ -40,6 +40,11 @@
 // told from them. Their owner counts them ([Counted]: internal/sandbox's
 // MachineUse); this package makes the counts figures. A box on a cluster is a pod
 // on a machine of its own, and in none of them.
+//
+// A run is followed from reading to reading, and what it used in all is handed out
+// once it is over ([RunUse]): what the next of its agent's may need. The most
+// memory, since a run that finds none dies; and the processors on average, since
+// one that finds them busy is only slower.
 package machine
 
 import (
@@ -136,12 +141,13 @@ type Pressure struct {
 	IO     *float64 `json:"io,omitempty"`
 }
 
-// Moved is the bytes behind a reading's rates, since the reading before: what
-// crossed the network, and what each disk did. Absent where the reading has no
-// rate.
-type Moved struct {
+// Since is what happened between a reading and the one before: the bytes behind its
+// rates, which crossed the network and which each disk moved, absent where it has
+// no rate, and what each run used that was over in that time.
+type Since struct {
 	Network *Bytes
 	Disks   []Disk
+	Over    []RunUse
 }
 
 // Disk is what one disk read and wrote, and everything the node keeps on it:
@@ -211,6 +217,7 @@ type Meter struct {
 
 	mu   sync.Mutex
 	last look
+	runs following
 }
 
 // NewMeter is a meter of the machine this process runs on, of the volumes dirs
@@ -223,7 +230,7 @@ func NewMeter(dirs func() []Dir, uses func(context.Context) (Counted, error)) *M
 // Read measures the machine now. The reading stands whatever the error: that
 // names each figure that ought to have read and did not, never one this
 // platform or kernel has none of.
-func (m *Meter) Read(ctx context.Context) (Reading, Moved, error) {
+func (m *Meter) Read(ctx context.Context) (Reading, Since, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// FIRST, and timed on its own: a container runtime may take seconds to say.
@@ -233,9 +240,10 @@ func (m *Meter) Read(ctx context.Context) (Reading, Moved, error) {
 	next.at = m.now()
 	next.stands.At = next.at.UTC().Truncate(time.Millisecond)
 	next.uses = counted{uses, usesAt}
-	r, moved := next.since(m.last)
+	r, since := next.since(m.last)
+	since.Over = m.runs.read(m.last.uses, next.uses)
 	m.last = next
-	return r, moved, errors.Join(err, usesErr)
+	return r, since, errors.Join(err, usesErr)
 }
 
 // look is one look at the machine: the figures that stand as read, and the
@@ -286,8 +294,8 @@ type cpuTicks struct {
 
 // since is l as a reading, its rates over the time from before to l, and the
 // bytes moved in it; neither where before is no look.
-func (l look) since(before look) (Reading, Moved) {
-	r, moved := l.stands, Moved{}
+func (l look) since(before look) (Reading, Since) {
+	r, moved := l.stands, Since{}
 	r.Crewlet = l.uses.since(before.uses)
 	elapsed := l.at.Sub(before.at)
 	if before.at.IsZero() || elapsed <= 0 {

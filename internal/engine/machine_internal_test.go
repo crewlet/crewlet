@@ -288,7 +288,7 @@ func TestTheMetricsSayAMachinesReadingAndWithdrawWhatItLacks(t *testing.T) {
 			Runs:   &machine.Together{Count: 3, Share: machine.Share{Cores: new(1.5), Memory: new(int64(30))}},
 			Checks: &machine.Together{Share: machine.Share{Cores: new(0.0), Memory: new(int64(0))}}},
 	}
-	moved := machine.Moved{Network: &machine.Bytes{In: 11, Out: 12},
+	moved := machine.Since{Network: &machine.Bytes{In: 11, Out: 12},
 		Disks: []machine.Disk{{Holds: whole.Volumes[0].Holds, Bytes: machine.Bytes{In: 5, Out: 6}},
 			{Holds: whole.Volumes[1].Holds, Bytes: machine.Bytes{In: 50, Out: 60}}}}
 	recordMachine(rec, whole, moved)
@@ -321,7 +321,7 @@ func TestTheMetricsSayAMachinesReadingAndWithdrawWhatItLacks(t *testing.T) {
 		}
 	}
 
-	recordMachine(rec, machine.Reading{}, machine.Moved{Network: &machine.Bytes{In: 1}})
+	recordMachine(rec, machine.Reading{}, machine.Since{Network: &machine.Bytes{In: 1}})
 	stands := map[string]float64{"network.in_bytes": 12, "network.out_bytes": 12}
 	for series, v := range want {
 		if strings.HasPrefix(series, "volume.read_bytes") || strings.HasPrefix(series, "volume.written_bytes") {
