@@ -189,9 +189,11 @@ func TestAnUnreachableStoreStopsTheBootInOneWordingAtEitherRead(t *testing.T) {
 // end or a term of the step's own, and this is red.
 func TestAStoreThatHangsEndsTheBootWithItsWindow(t *testing.T) {
 	t.Parallel()
-	boot := &expiringContext{Context: t.Context(), ended: make(chan struct{})}
-	hung := &hungStore{expire: sync.OnceFunc(func() { close(boot.ended) })}
-	_, err := aNodeBootedUnder(boot, t, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
+	ended := make(chan struct{})
+	hung := &hungStore{expire: sync.OnceFunc(func() { close(ended) })}
+	_, err := aNodeBootedUnder(t, func(ctx context.Context) context.Context {
+		return &expiringContext{Context: ctx, ended: ended}
+	}, nativeCleanupCompany, Options{}, nil, func(b *Backends) {
 		hung.stampedStore = b.Fleet
 		b.Fleet = hung
 	})

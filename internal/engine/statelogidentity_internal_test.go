@@ -672,13 +672,14 @@ func aNodeBooted(t *testing.T, company string, opts Options,
 	amendBoot func(*config.Bootstrap), amend func(*Backends)) (*Engine, error) {
 
 	t.Helper()
-	return aNodeBootedUnder(t.Context(), t, company, opts, amendBoot, amend)
+	return aNodeBootedUnder(t, func(ctx context.Context) context.Context { return ctx },
+		company, opts, amendBoot, amend)
 }
 
-// aNodeBootedUnder is [aNodeBooted] with the boot's own context, which ends the
-// boot and not what the test opened for it.
-func aNodeBootedUnder(ctx context.Context, t *testing.T, company string, opts Options,
-	amendBoot func(*config.Bootstrap), amend func(*Backends)) (*Engine, error) {
+// aNodeBootedUnder is [aNodeBooted] with the boot under the context bound makes
+// of the test's, which ends the boot and not what the test opened for it.
+func aNodeBootedUnder(t *testing.T, bound func(context.Context) context.Context, company string,
+	opts Options, amendBoot func(*config.Bootstrap), amend func(*Backends)) (*Engine, error) {
 
 	t.Helper()
 	b := testBootstrap(t)
@@ -703,7 +704,7 @@ func aNodeBootedUnder(ctx context.Context, t *testing.T, company string, opts Op
 	}
 	opts.Bootstrap, opts.Company, opts.Backends = &b, cfg, back
 	RequireNodeGit(t, &b, cfg)
-	e, err := New(brokertest.GitletMemoryIn(ctx), opts)
+	e, err := New(brokertest.GitletMemoryIn(bound(t.Context())), opts)
 	if err != nil {
 		return nil, err
 	}
