@@ -83,3 +83,36 @@ func TestASecondBackupWhileOneRunsIsRefused(t *testing.T) {
 		t.Fatalf("a backup after one that failed was refused: %v", err)
 	}
 }
+
+// A NODE THAT IS STOPPING BEGINS NO FURTHER COPY. A backup outlives its request,
+// so one between its two databases as the teardown begins would start the next,
+// and the store's close would wait for the whole of it. It ends there, with no
+// manifest, and says to take it again. Mutation, red: do not ask before each.
+func TestABackupBeginsNoCopyOnceItsNodeIsStopping(t *testing.T) {
+	t.Parallel()
+	fleet := memory.NewFleet()
+	stopping := errors.New("the teardown has begun")
+	asked := 0
+	svc := build(t, backup.Options{
+		Store: openStore(t), Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
+		Now: func() time.Time { return clock },
+		// The teardown begins while the node's own file is copied.
+		Closing: func() error {
+			if asked++; asked == 1 {
+				return nil
+			}
+			return stopping
+		},
+	})
+	dir := filepath.Join(t.TempDir(), "backup")
+	if _, err := svc.Take(t.Context(), dir); !errors.Is(err, stopping) {
+		t.Fatalf("a backup its node's teardown met = %v, want the teardown's own reason", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "store.db" {
+		t.Errorf("the directory holds %v, want the node's own file alone", entries)
+	}
+}
