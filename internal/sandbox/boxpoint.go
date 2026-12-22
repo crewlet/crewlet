@@ -38,8 +38,8 @@ const (
 	// `contextManagement` option, which edits the conversation server-side.
 	PointContextManagement PointMark = "contextmanagement"
 	// PointNoModel is a launch that names no model its harness's point can be
-	// read for: no `provider/model` on OpenCode, none in the box's own
-	// configuration either on Codex.
+	// read for: none at all on Qwen Code, no `provider/model` on OpenCode, none
+	// in the box's own configuration either on Codex.
 	PointNoModel PointMark = "nomodel"
 	// PointAbsent is a model the box's catalog does not list (its provider's
 	// credential not in the box among the causes).
@@ -53,13 +53,13 @@ const (
 	// PointNoLimit is a model whose limit reads as zero with compaction on:
 	// only the provider's refusal compacts it, at a size nothing here knows.
 	PointNoLimit PointMark = "nolimit"
-	// PointSettings is a box whose own settings, environment or sign-in move
-	// where its harness compacts by a rule this build does not read: a Qwen
-	// Code box's, found by the key's name in each source's raw bytes, never
-	// parsed, so a false find only tells more; a Claude Code box's, where a
-	// variable moves it off the point it states; a Codex box's, where its
-	// limit counts a part of the session or its model runs under a token
-	// budget.
+	// PointSettings is a box whose own settings or environment change its
+	// first request by a rule the point does not state: a Qwen Code box's,
+	// where one has it drop images or not go out, found by its name in each
+	// source's raw bytes, never parsed, so a false find only tells more; a
+	// Claude Code box's, where a variable moves it off the point it states; a
+	// Codex box's, where its limit counts a part of the session or its model
+	// runs under a token budget.
 	PointSettings PointMark = "settings"
 )
 

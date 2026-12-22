@@ -933,6 +933,96 @@ func TestALoadedQwenSessionsEarlierJobIsNeitherTheStreamNorTheConfirm(t *testing
 	}
 }
 
+// EVERY QWEN CODE RUN IS ON ITS ENTRY'S MODEL, A LOADED SESSION'S OWN PUT BACK.
+// Each start names the model by flag. A session loaded on another model, the
+// one it was last run on, is set to the run's by the id Qwen Code offers it
+// under for the run's sign-in, or, offered under none, as the one its flag
+// made, before anything is sent; one already on the run's model, by whichever
+// id, is left as it is. Where the set is refused the run ends with Qwen Code's
+// words, having sent nothing.
+//
+// Mutations, each red: name no model at a start; leave a loaded session on its
+// own; set one that is on the run's model already, or by an id Qwen Code does
+// not offer; pass another sign-in's model of the same name for the run's; go on
+// past a refusal.
+func TestEveryQwenRunIsOnItsEntrysModel(t *testing.T) {
+	t.Parallel()
+	held, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "chat-note.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const made = "$runtime|openai|new"
+	old := []string{"old(openai)", "old", "openai"}
+	for name, tc := range map[string]struct {
+		models  map[string]any
+		set     string
+		refused string
+	}{
+		"a new session": {},
+		"on the run's model, as its flag made it": {models: map[string]any{"current": made + "(openai)",
+			"offered": [][]string{{made + "(openai)", "new", "openai"}}}},
+		"on the run's model, one of two routes to it": {models: map[string]any{"current": "qwen-route:v1:b",
+			"offered": [][]string{{"qwen-route:v1:a", "new", "openai"}, {"qwen-route:v1:b", "new", "openai"}}}},
+		"on the run's model, by its bare name": {models: map[string]any{"current": "new",
+			"offered": [][]string{old, {"new(openai)", "new", "openai"}}}},
+		"on the model it was last run on": {set: "new(openai)", models: map[string]any{"current": old[0],
+			"offered": [][]string{old, {"new(openai)", "new", "openai"}}}},
+		"on the model it was last run on, the run's not offered": {set: made, models: map[string]any{"current": old[0],
+			"offered": [][]string{old}}},
+		"on another sign-in's model of the run's name": {set: "new(openai)", models: map[string]any{
+			"current": "new(qwen-subscription)", "offered": [][]string{{"new(qwen-subscription)", "new", "qwen-subscription"},
+				{"new(openai)", "new", "openai"}}}},
+		"refused": {set: "new(openai)", refused: "Missing credentials for modelProviders model 'new'.",
+			models: map[string]any{"current": old[0], "offered": [][]string{old, {"new(openai)", "new", "openai"}},
+				"refuses": "Missing credentials for modelProviders model 'new'."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mode, chat, env := "new", []byte(nil), []string(nil)
+			if tc.models != nil {
+				mode, chat, env = "load", held, []string{"QWEN_FAKE_MODELS=" + string(mustJSON(t, tc.models))}
+			}
+			run := startQwenHelperAs(t, mode, chat, "", "acp-note.jsonl", map[string]any{"model": "new"}, env...)
+			lines, code := run.finish(t)
+			var sets []any
+			var methods []string
+			for _, saw := range run.standinSaw(t) {
+				if argv, ok := saw["argv"].([]any); ok {
+					if at := slices.Index(argv, any("--model")); at < 0 || at+1 >= len(argv) || argv[at+1] != "new" {
+						t.Errorf("Qwen Code was started as %v, want --model new", argv)
+					}
+				}
+				if set, ok := saw["set"]; ok {
+					sets = append(sets, set)
+				}
+				if m, ok := saw["method"].(string); ok {
+					methods = append(methods, m)
+				}
+			}
+			var want []any
+			if tc.set != "" {
+				want = []any{map[string]any{"sessionId": qwenCapturedSession, "configId": "model", "value": tc.set}}
+			}
+			if string(mustJSON(t, sets)) != string(mustJSON(t, want)) {
+				t.Errorf("the session was set %s, want %s", mustJSON(t, sets), mustJSON(t, want))
+			}
+			prompt := slices.Index(methods, "session/prompt")
+			end := typed(lines, "crewlet_qwen_end")
+			if tc.refused != "" {
+				if said := string(mustJSON(t, end)); code != 1 || prompt >= 0 || !strings.Contains(said, "on new: "+tc.refused) {
+					t.Errorf("a refused set ended the run %d with %s, having asked %v; want Qwen Code's words and nothing sent",
+						code, said, methods)
+				}
+				return
+			}
+			if code != 0 || prompt < 0 || slices.Index(methods, "session/set_config_option") > prompt {
+				t.Errorf("the run ended %d with %v, having asked %v; want its session set before its one prompt", code, end,
+					methods)
+			}
+		})
+	}
+}
+
 // A CARRIED QWEN CODE SESSION IS FILED UNDER THE BOX'S OWN KEY. Qwen Code
 // 0.28.4's chat file, recorded at /work/proj, restored in another working
 // directory: it lies under that directory's key, its first line's cwd the
