@@ -145,11 +145,17 @@
 **Whose work a wake is about is asked of every run the seat has**, one being collected, waiting on a person or finishing among them. A run that takes nothing now leaves its comments undecided: its next job takes them, or they run as turns once it ends. **How a message relates to a run comes before how old the run is**, in this order:
 
 1. An answer a parked run waits for, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), is that run's and offered to no other.
-2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run takes nothing.
+2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run is being collected or finishing.
 3. The runs charged to its work item.
 4. The runs that read or wrote where it was written. Here and in 3, a run that works takes what one that waits does not.
 
-**A run left to a person comes after every other run the message is about, however close**: one that waits for the answer to its question, or has it and waits for its seat to be free. Its answer is its own by 1. Anything else is about work another run may be doing now, and a lead's "stop" must not wait days for an answer to reach it. A run that is being collected, or that the engine carries on by itself (it waits on another run, a meet or its own calls), keeps its place: a message in its conversation waits for its next job.
+**First a run that can take the message now, then the closer of two, and a run left to a person last.** A parked run takes nothing until what it waits for has happened, and that may be the very run a lead's "stop" is for. So the order above holds within each of three steps, and a run of a later step is asked only where no run of an earlier one is related:
+
+1. A run that works, or whose job is being collected or finishing, which lasts minutes; and one waiting in a meet below the cap, where the message itself ends the wait.
+2. A run parked on another run or on its own calls, and one waiting in a meet at the cap, where no message reaches it until a slot is free.
+3. A run left to a person: one that waits for the answer to its question, or has it and waits for its seat to be free. Its answer is its own by 1 of the order above; anything else might wait days for it.
+
+Below the cap a message waits aside for the run it is for, though another keeps its conversation busy: that one may wait for this very run.
 
 **Where every run a message is about is left to a person, none takes it**: below the cap it starts a turn of its own at once, and at the cap it waits on the inbox for the parked run's next job or a free slot, whichever is first.
 

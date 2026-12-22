@@ -3727,15 +3727,16 @@ slide, quoted apart from the comment's words. GitLab
 names the line of a comment on a diff in most events and Confluence in none; where
 the source does not, the run is told so.
 
-**Of several runs, the closest takes it**: the run an answer is for, then the run
-whose own conversation it was written in, then one working on the item, then one
-that read or wrote where it was written. A run's own conversation is asked of no
-other run: while that run is being collected, or waits on another run or in a
-meet, a comment there waits for it. Elsewhere a run that takes messages now may
-have it. A run that waits on a person comes last: the answer is its own, and any
-other comment goes to a run at work it is also about. Where there is none, the
-comment starts a turn of its own, at the seat's cap once a slot is free or the
-parked run goes on; its writer is told it waits.
+**Of several runs, first one that can take it now, then the closest, and a run
+that waits on a person last.** An answer goes to the run that asked. Any other
+comment is for the run whose own conversation it was written in, then one working
+on the item, then one that read or wrote where it was written. A run parked on
+another run or on its own calls, or in a meet while the seat is at its cap, takes
+nothing now, so a run at work the comment is also about comes before it. A comment
+in the conversation of a run being collected waits for that run's next job. Where
+every run it is about waits on a person, the comment starts a turn of its own, at
+the seat's cap once a slot is free or the parked run goes on; its writer is told
+it waits.
 
 **Only a comment does**: a message, or a comment as it is made. An assignment, a
 closed issue, a review, a failed check, an answered decision and an edited
@@ -3767,8 +3768,7 @@ authority of their own then runs as their turn.
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
 
-A comment on the work of a run that takes nothing now (it is being collected, or
-waits on a person) reaches the run's next job, or runs as a turn once the run
+A comment on the work of a run that takes nothing now, and of no other, reaches the run's next job, or runs as a turn once the run
 ends.
 
 A message about none of the seat's runs' work starts a turn beside them where the
