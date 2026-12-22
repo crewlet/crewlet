@@ -38,6 +38,8 @@ func keptRecords(p Paths) []keptRecord {
 		// last kept its memory ([Paths.memoryStated]).
 		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
 		p.CredentialDocument(), p.memoryStated("*"),
+		// The debug logs the clear could not reach ([qwenDebuggedGone]).
+		p.QwenDebugged(),
 	}
 	out := make([]keptRecord, 0, len(files)+4)
 	for _, f := range files {
