@@ -44,11 +44,11 @@ func TestACloseStillWaitingReportsWhatItWaitsFor(t *testing.T) {
 			defer o.report(func(open int, waited time.Duration) { reports <- report{open, waited} })()
 			o.wait()
 		}()
-		if got, want := <-reports, (report{2, closeWaitReport}); got != want {
+		if got, want := <-reports, (report{2, CloseWaitReport}); got != want {
 			t.Errorf("the first report = %+v, want %+v", got, want)
 		}
 		o.leave()
-		if got, want := <-reports, (report{1, 2 * closeWaitReport}); got != want {
+		if got, want := <-reports, (report{1, 2 * CloseWaitReport}); got != want {
 			t.Errorf("the second report = %+v, want %+v", got, want)
 		}
 		select {
@@ -91,7 +91,7 @@ func TestACloseReportsATransactionOnAPinnedWriter(t *testing.T) {
 		go func() { closed <- db.Close() }()
 		// The bubble's clock moves only while everything in it is blocked, so
 		// this fires after the close's first report and never beside it.
-		<-time.After(closeWaitReport + 1)
+		<-time.After(CloseWaitReport + 1)
 		synctest.Wait()
 		if !strings.Contains(out.String(), "store_close_waiting") || !strings.Contains(out.String(), "connections=1") {
 			t.Errorf("a close waiting on a pinned writer's transaction said %q, want "+

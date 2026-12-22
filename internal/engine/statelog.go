@@ -321,6 +321,7 @@ type stateLog struct {
 	// donor) run under, and stop ends them. Held rather than re-derived: a
 	// goroutine started under the caller's context is one stop cannot end,
 	// and the wait then blocks for ever (package doc, "The core runtime").
+	// done is every one of them but the snapshot loop ([Engine.snapshots]).
 	run  context.Context
 	stop context.CancelFunc
 	done sync.WaitGroup
@@ -728,7 +729,8 @@ func (s *stateLog) startLog(ctx, consumerCtx context.Context, host domainHost,
 	return s.start(ctx, consumerCtx, host, domain, appendTo)
 }
 
-// Stop ends every loop this node started and waits for them. The appliers are
+// Stop ends every loop this node started and waits for them, but for the
+// snapshot loop, which [Engine.waitSnapshots] joins. The appliers are
 // halted last, after [stateLog.done] drains: a runtime rejoin is in that group
 // and relaunches them on its way out ([Engine.rejoin]), so halting first let a
 // Stop mid-rejoin return with a relaunched set running against a store its
@@ -2914,11 +2916,34 @@ func (e *Engine) startSnapshots(ctx context.Context, boot *config.Bootstrap, s *
 	if snapErr != nil {
 		return
 	}
-	s.done.Add(1)
-	go func() {
-		defer s.done.Done()
+	e.snapshots.Go(func() {
 		e.snapshotLoop(s, snapshotter, root, snapshotWaitsFor(interval))
+	})
+}
+
+// waitSnapshots returns once the snapshot loop, which the state log's stop
+// ended, has returned. The store cannot cut a copy, so that is as long as the
+// copy it is in takes: it says so as often as the store's close does.
+func (e *Engine) waitSnapshots(ctx context.Context) {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		e.snapshots.Wait()
 	}()
+	began := time.Now()
+	tick := time.NewTicker(store.CloseWaitReport)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ended:
+			return
+		case <-tick.C:
+			log.WarnContext(ctx, "statelog_snapshot_stop_waiting",
+				"waited", time.Since(began).String(),
+				"detail", "the stop goes on once the snapshot still copying the "+
+					"replicated estate has ended; a node killed now loses only that copy")
+		}
+	}
 }
 
 // donorDeps is this node's donor: it answers every request with its newest
@@ -2985,6 +3010,11 @@ func (e *Engine) snapshotLoop(s *stateLog, snap snapshotTaker,
 			return
 		}
 		m, err := snap.Take(ctx)
+		if err != nil && ctx.Err() != nil {
+			// The stop's doing, not a fault of the node's, and nobody is left
+			// to tell: the heartbeat that would publish it has ended.
+			return
+		}
 		// The register is told every tick, taken or skipped: that row is the
 		// only place the fleet sees this node's artefact (the trim's snapshot
 		// term counts donors from it).

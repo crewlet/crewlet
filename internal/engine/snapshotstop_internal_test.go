@@ -1,0 +1,176 @@
+package engine
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// heldTaker is a take in the middle of a copy the store cannot cut: it returns
+// once released, whatever its context says, and then says the context ended.
+type heldTaker struct{ began, release chan struct{} }
+
+func (h heldTaker) Take(ctx context.Context) (statelog.Manifest, error) {
+	close(h.began)
+	<-h.release
+	return statelog.Manifest{}, ctx.Err()
+}
+
+// A STOP WAITS FOR A SNAPSHOT'S COPY LAST. The wait is as long as the copy, so a
+// node may be killed in it, and what had not gone by then is lost: the sign-ins
+// yet to publish, the MCP servers' reaping. The backends stay up for the copy,
+// and the wait says so in the log. A boot that failed before its core was
+// published waits for it too, with no core to reach the loop through.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+func TestATeardownWaitsForASnapshotsCopyLast(t *testing.T) {
+	for _, booted := range []bool{true, false} {
+		name := "a node that ran"
+		if !booted {
+			name = "a boot that failed before its core was published"
+		}
+		t.Run(name, func(t *testing.T) {
+			logs := &stopLineBuffer{}
+			logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+			t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				var ended []string
+				end := func(what string) func() {
+					return func() {
+						mu.Lock()
+						defer mu.Unlock()
+						ended = append(ended, what)
+					}
+				}
+				so := func() []string {
+					mu.Lock()
+					defer mu.Unlock()
+					return slices.Clone(ended)
+				}
+				run, stop := context.WithCancel(t.Context())
+				s := &stateLog{run: run, stop: stop, snapshotNudge: make(chan struct{}, 1)}
+				e := &Engine{ownsBackends: true,
+					backends:      &Backends{stopServer: end("the broker")},
+					stopAuthTrail: end("the sign-ins"),
+					stopDataView:  end("the data nodes' watch"),
+				}
+				if booted {
+					e.core.Store(&core{log: s})
+				} else {
+					stop()
+				}
+				taker := heldTaker{began: make(chan struct{}), release: make(chan struct{})}
+				e.snapshots.Go(func() {
+					e.snapshotLoop(s, taker, t.TempDir(), snapshotWaitsFor(time.Hour))
+				})
+				if booted {
+					<-taker.began
+				} else {
+					// The loop of a stopped log takes nothing more, so the copy
+					// under way is one of its own.
+					e.snapshots.Go(func() { <-taker.release })
+				}
+				go func() {
+					e.teardown(context.Background())
+					end("the teardown")()
+				}()
+
+				synctest.Wait()
+				before := []string{"the sign-ins", "the data nodes' watch"}
+				if got := so(); !slices.Equal(got, before) {
+					t.Errorf("with a copy still running, what has ended is %q, want %q", got, before)
+				}
+				time.Sleep(2*store.CloseWaitReport + time.Second) // the bubble's clock
+				synctest.Wait()
+				waited := 0
+				for _, record := range logs.records(t) {
+					if record["msg"] == "statelog_snapshot_stop_waiting" {
+						waited++
+					}
+				}
+				if waited != 2 {
+					t.Errorf("a wait of two reports wrote %d statelog_snapshot_stop_waiting lines, want 2", waited)
+				}
+				close(taker.release)
+				synctest.Wait()
+				if got, want := so(), append(before, "the broker", "the teardown"); !slices.Equal(got, want) {
+					t.Errorf("once the copy ended, what has ended is %q, want %q", got, want)
+				}
+				// A take the stop cut is no failed snapshot.
+				if held := s.snapshot.Load(); held != nil {
+					t.Errorf("the take the stop cut was recorded as %+v, want nothing", held)
+				}
+				for _, record := range logs.records(t) {
+					if record["msg"] == "statelog_snapshot_failed" {
+						t.Errorf("the take the stop cut was logged as a fault: %v", record)
+					}
+				}
+			})
+		})
+	}
+}
+
+// heldRegister is a register whose positions read, the first thing a take asks,
+// does not return until released, whatever its context says.
+type heldRegister struct {
+	coord.Fleet
+	asked, release chan struct{}
+	answered       atomic.Bool
+}
+
+func (h *heldRegister) Positions(context.Context) ([]coord.NodePositions, error) {
+	close(h.asked)
+	<-h.release
+	h.answered.Store(true)
+	return nil, context.Canceled
+}
+
+// THE STATE LOG'S STOP DOES NOT WAIT FOR ITS SNAPSHOT LOOP, which would put the
+// copy's whole length ahead of everything the teardown does after it.
+func TestAStateLogsStopLeavesItsSnapshotToTheTeardown(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	booted := e.core.Load().log
+	register := &heldRegister{Fleet: booted.fleet,
+		asked: make(chan struct{}), release: make(chan struct{})}
+	run, stop := context.WithCancel(t.Context())
+	s := &stateLog{nodeID: booted.nodeID, db: booted.db, logs: booted.logs, fleet: register,
+		run: run, stop: stop, snapshotNudge: make(chan struct{}, 1), heartbeatNudge: make(chan struct{}, 1)}
+	boot := *e.boot
+	boot.Store.SnapshotDir = t.TempDir()
+	release := sync.OnceFunc(func() { close(register.release) })
+	// Before the booted node's own stop, which waits for this loop.
+	t.Cleanup(func() { stop(); release() })
+	e.startSnapshots(t.Context(), &boot, s)
+	<-register.asked
+
+	// The half of [stateLog.Stop] that waits; the logs are the booted node's.
+	stop()
+	ended := make(chan struct{})
+	go func() { defer close(ended); s.done.Wait() }()
+	select {
+	case <-ended:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the state log's stop waits for a take still under way")
+	}
+
+	// The teardown's wait does. Late only so that a wait that does not is seen
+	// to return first; one that does passes however long this takes.
+	time.AfterFunc(100*time.Millisecond, release) //fixedwait:liveness
+	e.waitSnapshots(context.Background())
+	if !register.answered.Load() {
+		t.Error("the teardown's wait returned with the take still under way")
+	}
+}
