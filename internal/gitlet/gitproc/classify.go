@@ -453,7 +453,7 @@ type stderrSink struct {
 	// secret. A secret holds no line break (Remote.WithHeader), so a line
 	// holds it whole, but for a line past MaxLine, kept in pieces, across
 	// whose cut only the secret's own remote could have written it.
-	known *strings.Replacer
+	known *redact.Known
 	// redacting is a remote run's way into the tail, or nil: the tail is
 	// then the end of what redact.Secrets makes of ALL git wrote, cut after
 	// the redaction. Cut first, the cut could split what a rule reads (a key
@@ -466,7 +466,7 @@ type stderrSink struct {
 
 // newStderrSink is the sink of a run whose remote, if any, has the secrets
 // known; a remote run's text is from outside, so it is redacted ([stderrSink.redacting]).
-func newStderrSink(remote bool, known *strings.Replacer) *stderrSink {
+func newStderrSink(remote bool, known *redact.Known) *stderrSink {
 	s := &stderrSink{known: known}
 	if remote {
 		s.redacting = redact.NewStream(&s.kept)
@@ -513,7 +513,7 @@ func (s *stderrSink) line(l []byte) {
 // as git wrote it.
 func (s *stderrSink) piece(l []byte) {
 	if s.known != nil {
-		l = []byte(s.known.Replace(string(l)))
+		l = []byte(s.known.Replace(string(l), remoteMarker))
 	}
 	s.keep(l)
 }

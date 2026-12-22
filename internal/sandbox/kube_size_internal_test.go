@@ -35,19 +35,19 @@ func TestABoxsUseSizesItsSeatForAWeekAndTenBoxes(t *testing.T) {
 	kept := []coord.BoxUse{heavy}
 	light := coord.BoxUse{CPUMillicores: 600, MemoryMiB: 1500, At: now}
 	for range coord.MaxSeatBoxUses - 1 {
-		kept = kubeUsesAfter(kept, light)
+		kept = usesAfter(kept, light)
 	}
 	if got := kubeSize(kept, now, floor, ceiling); got.MemoryMiB != 4096 {
 		t.Fatalf("with the heavy box among the last ten the next asks %+v, want its memory", got)
 	}
-	kept = kubeUsesAfter(kept, light)
+	kept = usesAfter(kept, light)
 	if len(kept) != coord.MaxSeatBoxUses {
 		t.Fatalf("the seat keeps %d boxes, want %d", len(kept), coord.MaxSeatBoxUses)
 	}
 	if got := kubeSize(kept, now, floor, ceiling); got != (KubeSize{700, 1792}) {
 		t.Errorf("ten light boxes after the heavy one size the next as %+v, want 700m and 1792 MiB", got)
 	}
-	if aged := kubeUsesAfter([]coord.BoxUse{heavy}, coord.BoxUse{MemoryMiB: 1, At: now.Add(2 * 24 * time.Hour)}); len(aged) != 1 {
+	if aged := usesAfter([]coord.BoxUse{heavy}, coord.BoxUse{MemoryMiB: 1, At: now.Add(2 * 24 * time.Hour)}); len(aged) != 1 {
 		t.Errorf("a box kept after the heavy one aged out keeps %d, want only itself", len(aged))
 	}
 }
@@ -61,7 +61,7 @@ func TestAUseDatedAheadOfTheFleetsClocksDoesNotCount(t *testing.T) {
 	t.Parallel()
 	floor, ceiling := KubeSize{CPUMillicores: 500, MemoryMiB: 1024}, KubeSize{CPUMillicores: 2000, MemoryMiB: 4096}
 	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	skewed := coord.BoxUse{CPUMillicores: 1700, MemoryMiB: 3500, At: now.Add(kubeUseAhead + time.Minute)}
+	skewed := coord.BoxUse{CPUMillicores: 1700, MemoryMiB: 3500, At: now.Add(useAhead + time.Minute)}
 	if got := kubeSize([]coord.BoxUse{skewed}, now, floor, ceiling); got != floor {
 		t.Errorf("a use dated past the fleet's skew sizes the next box as %+v, want the default", got)
 	}
@@ -69,7 +69,7 @@ func TestAUseDatedAheadOfTheFleetsClocksDoesNotCount(t *testing.T) {
 	if got := kubeSize([]coord.BoxUse{ahead}, now, floor, ceiling); got.MemoryMiB != 2304 {
 		t.Errorf("a use dated within the fleet's skew sizes the next box as %+v, want its memory", got)
 	}
-	if kept := kubeUsesAfter([]coord.BoxUse{skewed, ahead}, coord.BoxUse{MemoryMiB: 1, At: now}); len(kept) != 2 ||
+	if kept := usesAfter([]coord.BoxUse{skewed, ahead}, coord.BoxUse{MemoryMiB: 1, At: now}); len(kept) != 2 ||
 		kept[0] != ahead {
 		t.Errorf("the seat's next write keeps %+v, want the use within the skew and its own", kept)
 	}

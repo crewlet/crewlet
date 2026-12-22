@@ -217,8 +217,8 @@ hold:
   sanctioned block under: a joining node inside its rejoin window (whose 24-hour
   ceiling is `min_age`'s floor), a young fleet waiting for donors (the
   [cross-field rule](#the-cross-field-rule) keeps the snapshot cadence below it),
-  a first backup (which `backup_age` raises on its own: at once where none has
-  been taken, at the policy's age where one has gone stale). The tick is the
+  a first backup (which `backup_age` raises on its own once the log, or the
+  newest backup covering it, is older than `backup_max_age`). The tick is the
   block's resolution: `blocked_since` moves only when the trim runs, so a block
   that ended is seen to end up to a tick later;
 - **and** the log holds records older than `min_age`, which the age term would
@@ -251,7 +251,9 @@ and it bounds the window a joining node's vector gap is refilled from.
 
 The log is the only copy of what no node has applied yet, and trimming past the
 newest backup deletes the last thing that could rebuild it. So `backup_floor` refuses until a backup exists and is
-younger than `backup_max_age` (default 24 h).
+younger than `backup_max_age` (default 24 h). Every data node takes one of its
+own every 6 hours unless told not to
+([the schedule](backup.md#every-data-node-backs-itself-up)).
 
 `crewlet retention status` says so in prose, before any table:
 
@@ -262,8 +264,8 @@ Nothing is being trimmed on tracker: the newest backup is 72h0m0s old, past the 
 Two policies decide which copies count:
 
 - **`backup_floor: engine`** (default): the copies this fleet's own nodes wrote
-  and verified. `crewlet backup` announces each one to the fleet when its
-  manifest is written.
+  and verified, on their schedule or when asked. Each is announced to the fleet
+  when its manifest is written.
 - **`backup_floor: operator`**: an explicit acknowledgement, for a company whose
   policy is "trim only what is off-site". The engine cannot see that a copy left
   the host, so a person says so:
@@ -302,10 +304,11 @@ Each log's trim reads **the newest counted backup that covers that log**: under
 `engine`, a node's copy that leaves a log out does not stand in for it, and an
 older copy of another node's that covers it does. The **backup-age alarm**
 (`backup_age`) ages the same point per log under the same policy: under
-`operator` a node's nightly copies are fresh while each trim waits on its
+`operator` a node's own copies are fresh while each trim waits on its
 acknowledgement, so the alarm fires on each log's own missing or stale
-acknowledgement. It is one alarm naming every such log, leading with the one
-whose backup is missing or oldest. A log it names whose trim the backup term has
+acknowledgement. A log younger than `backup_max_age` is owed no backup yet, so a
+new company raises nothing before its first one. It is one alarm naming every
+such log, leading with the one whose backup is missing or oldest. A log it names whose trim the backup term has
 held longer than that log's `min_age` replay window plus a trim tick, while the
 log keeps records older than the window (exactly a log that would otherwise
 raise `trim_blocked`, [above](#a-blocked-trim-is-ordinary-until-it-has-kept-something)),
@@ -324,20 +327,20 @@ opened is not a backup.
 
 ### `retention.backup_owner`
 
-Set it.
+Set it where a person owes the backups: on a node whose own schedule is off
+(`backup.enabled: false`), and under `backup_floor: operator`, where somebody
+acknowledges each copy.
 
 ```yaml
 retention:
   backup_owner: platform-oncall
 ```
 
-Free text: a person, a team, a scheduler's name. The engine does not run your
-backups (`crewlet backup` is a node-client command because the coordination
-broker binds no socket), but the fleet can name who owns them in three places: `crewlet
-validate` warns whenever it is unset (under either `backup_floor`), and
-so does every start of every node in a `config_advisory` line; `crewlet retention
-status` names it in the backup term's remedy; and the retention answer
-carries it, which **Settings › Backups & retention** shows.
+Free text: a person, a team, a scheduler's name. In those two cases `crewlet
+validate` warns while it is unset, and so does every start of the node in a
+`config_advisory` line. Where it is set, `crewlet retention status` names it in
+the backup term's remedy, and the retention answer carries it, which
+**Settings › Backups & retention** shows.
 
 ## The trim floor
 
@@ -581,7 +584,7 @@ Its own verb rather than a block of `status`, because the repository is **per no
 
 **The manifest names the position the file keeps.** The checkpoint commits with the rows, so the position inside the copy is the only one that describes it. The donor reads it back out of the copy after the scrub, not from its live applier, which has moved on. A recipient verifies the two agree and refuses an artefact where they do not. A domain nobody has written to is at position zero in both, and adoptable.
 
-**On a single node the loop does not run.** It skips with the published reason `sole_node` (the fleet counts no data node but this one), because a daily full copy buys an artefact no peer can fetch. A solo deployment's recovery artefact is `crewlet backup`. Who counts is the estate's counted set, as the trim counts it: every node whose row names one of its logs and every live data node, so a joining node is counted before its first report and the lone data node already there takes the artefact the joiner needs.
+**On a single node the loop does not run.** It skips with the published reason `sole_node` (the fleet counts no data node but this one), because a daily full copy buys an artefact no peer can fetch. A solo deployment's recovery artefact is its [backup](backup.md). Who counts is the estate's counted set, as the trim counts it: every node whose row names one of its logs and every live data node, so a joining node is counted before its first report and the lone data node already there takes the artefact the joiner needs.
 
 Every skip is published on the node's own register row, so a failed join has an answer rather than a silence:
 
@@ -980,7 +983,7 @@ For several logs, run step 2 for each log before the seal restart and step 4 for
 A node in either maintenance mode **keeps its presence lease** (`crewlet fleet broker list`, the fleet view and the participant set below read it) but claims **no seat** and hands **no writer** to any surface, data node or not:
 
 - The operator's MCP endpoint serves none of the tracker's, knowledge base's or chat's room tools, reads included.
-- Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run) and, on Chatlet, a person's own read state (`mark_chat_read`).
+- Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run), a backup somebody asks for (the node's own [schedule](backup.md#every-data-node-backs-itself-up) takes none) and, on Chatlet, a person's own read state (`mark_chat_read`).
 - Not served: the purge route, a project file's upload and removal, chat's erase, prune and horizon routes. The chart's projects and containers and the repositories `code.repos` declares apply at the next normal boot. A data node answers "not here" to writes a normal-mode stateless node routes to it.
 - Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-fifteen-refusals).
 - Operator gestures that append a record are refused: eviction and readmission answer `409 not_publishing`, a reanchor `409 reanchor_refused` naming the mode. A window needs none (a participant that won't acknowledge is excluded from the operation, not evicted), and each would move the usage being measured.
@@ -1171,6 +1174,8 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 **Every log can be re-anchored, by its own domain.** A log that claims identity (Worklet's, Doclet's, the identity estate's, the artifacts log's, the artifact datastore's, Ask Crewlet's, Chatlet's, the executor log's and the code log's) appends its own generation record, which is the audit row above and the first-writer-wins between two operators; the vectors and the usage days declare that they keep none. A domain that cannot say is refused when the node boots, never when an operator first names its log.
 
 ## Proving a restore
+
+A node [reads its own newest backup back](backup.md#every-data-node-backs-itself-up) once a day. A copy you moved off its host is read by nobody until you do:
 
 ```
 crewlet retention verify --restore -dir /var/backups/crewlet
@@ -1391,8 +1396,8 @@ What a production fleet should be set to:
 |---|---|---|
 | replicas | **3 nodes**, `stream.replicas: 3`, `stream.sync: always`, distinct hosts in independent power domains | Two gives no quorum. Three is the minimum at which two donors can be satisfied while one node has lost its store. |
 | disks | store dir and JetStream store dir on **local NVMe** | Anchored to a published p99 fsync budget under 10 ms, against 1–3 ms measured on NVMe and 15–40 ms on network volumes. |
-| backups | **every 6 hours**, retained **14 days** | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
-| restore test | **monthly**, `crewlet retention verify --restore` | A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
+| backups | **every 6 hours** (the default), retained **14 days** (`keep_last: 8`, `keep_daily: 14`), on a disk that is not the node's and copied off the host | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
+| restore test | **monthly**, `crewlet retention verify --restore`, on the copies off the host | Each node tests its own newest once a day, and nothing else reads the ones you moved. A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
 | snapshot volume | **×4.2** of the store, on its own volume | The rotation state above. |
 | rejoin window | **30 m** | Against a conservative projection of 5.1 / 12.8 / 20.7 minutes at years 1 / 3 / 5. |
 | broker storage | `stream.store_max_bytes` **unset** on a host running one engine; **divided** where several share a filesystem | Unset, the embedded broker takes three quarters of `stream.store_dir`'s free space, measured once at boot: right when it is the only tenant. Free space bounds the *sum* of the engines on a volume, so two that each size themselves from what they can see over-commit it, and the failure is `insufficient storage resources available` (on a fleet, `no suitable peers for placement, insufficient storage`) on whichever stream was provisioned last. The engine names the ceiling that did not fit and this field, and on the standalone one adds the limit in force and what is already reserved, where this node can read them. Five eighths of whatever is in force is what the state logs may reserve between them, a log that exists counting at the ceiling it holds and the derived ceilings of the ones being created sharing what that leaves; the other three eighths are for the streams that reserve nothing and grow: the mailboxes, the event log, the dead-letter stream, the memory changelog and every coordination bucket. |

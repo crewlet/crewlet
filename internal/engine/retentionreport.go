@@ -104,6 +104,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			Generation:  running.runner.Committed().Generation,
 			Replay:      running.spec.Replay,
 			Reservation: statelog.ReservationOf(running.domain),
+			CreatedAt:   running.runner.StreamCreatedAt(),
 		}
 		if stats, err := running.log.Stats(ctx); err == nil {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq

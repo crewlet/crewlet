@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -24,14 +25,11 @@ const maxStderrLine = 8 << 10
 // truncationMarker is appended to a line that hit maxStderrLine.
 const truncationMarker = " …[truncated]"
 
-// stderrRelay owns one stdio server's stderr.
-//
-// Two jobs:
-//   - ATTRIBUTION: a real OS pipe, so output from the server or its package
-//     runner (uvx, npx) is not unattributed in the engine's console.
-//   - LAST WORDS, the reason it exists: a server failing to start explains
-//     itself on stderr alone (bad token, missing binary), the handshake says
-//     only "did not connect". A bounded tail is kept and surfaced.
+// stderrRelay owns one stdio server's stderr: a real OS pipe, so what it or its
+// package runner prints is attributed, and a bounded tail kept of its LAST WORDS,
+// since a server failing to start explains itself there alone (a bad token, a
+// missing binary). A VALUE IT WAS HANDED IS TAKEN OUT OF EACH LINE as it is read
+// ([handed]), so no log and no tail holds one it printed.
 //
 // The write end is a *os.File on purpose: any other io.Writer makes exec.Cmd
 // create its own pipe AND a copying goroutine Wait blocks on, so a grandchild
@@ -39,6 +37,7 @@ const truncationMarker = " …[truncated]"
 type stderrRelay struct {
 	server string
 	log    *slog.Logger
+	handed *redact.Known
 
 	w *os.File // handed to the child; also held by the parent until closeWriter
 	r *os.File // the pump reads this
@@ -52,12 +51,12 @@ type stderrRelay struct {
 	tail []string
 }
 
-func newStderrRelay(server string, log *slog.Logger) (*stderrRelay, error) {
+func newStderrRelay(spec Spec, log *slog.Logger) (*stderrRelay, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	s := &stderrRelay{server: server, log: log, r: r, w: w, done: make(chan struct{})}
+	s := &stderrRelay{server: spec.Name, log: log, handed: handed(spec), r: r, w: w, done: make(chan struct{})}
 	go s.pump()
 	return s, nil
 }
@@ -85,9 +84,12 @@ func (s *stderrRelay) pump() {
 
 	br := bufio.NewReaderSize(s.r, 64<<10)
 	for {
-		line, truncated, err := readBoundedLine(br)
+		line, truncated, err := readBoundedLine(br, maxStderrLine+s.handed.Longest())
 		if line != "" {
-			if truncated {
+			// WITHHELD FIRST, THEN CUT: a cut through a value would leave its opening.
+			kept := len(textcut.Bytes(line, maxStderrLine))
+			truncated = truncated || kept < len(line)
+			if line = s.handed.Opening(line, "[withheld]", kept); truncated {
 				line += truncationMarker
 			}
 			s.mu.Lock()
@@ -104,13 +106,13 @@ func (s *stderrRelay) pump() {
 	}
 }
 
-// readBoundedLine reads one line, keeping at most maxStderrLine bytes of it
-// and discarding the rest of an over-long line rather than buffering it.
-func readBoundedLine(br *bufio.Reader) (line string, truncated bool, err error) {
+// readBoundedLine reads one line, keeping at most most bytes of it and
+// discarding the rest of an over-long line rather than buffering it.
+func readBoundedLine(br *bufio.Reader, most int) (line string, truncated bool, err error) {
 	var buf []byte
 	for {
 		chunk, isPrefix, rerr := br.ReadLine()
-		switch room := maxStderrLine - len(buf); {
+		switch room := most - len(buf); {
 		case truncated:
 			// The line is already cut, and the rest of it is dropped:
 			// a cut on a character boundary can leave a byte or two of

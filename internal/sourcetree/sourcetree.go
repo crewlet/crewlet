@@ -125,7 +125,8 @@
 // with its in-package test files, and its external test package against the
 // package's test variant, which holds what an export_test.go declares, and
 // the variants of what imports it, all built from source, so it never
-// compiles export data for a test variant. It
+// compiles export data for a test variant. A gate that judges some files names
+// them ([TypeCheck.Bodies]), and the others are read by their signatures. It
 // was one gate's private loader, lifted so that the next gate needing types
 // calls it rather than writing a second copy; [internal/sourcetree/decltype]
 // is the other road, for a gate that cannot afford to build what the judged

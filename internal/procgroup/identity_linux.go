@@ -32,6 +32,13 @@ var procfs = procTable{
 	environ: func(pid int) ([]byte, error) {
 		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
 	},
+	rollup: func(pid int) ([]byte, error) {
+		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/smaps_rollup")
+	},
+	statm: func(pid int) ([]byte, error) {
+		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/statm")
+	},
+	page:     int64(os.Getpagesize()),
 	boot:     bootID,
 	hz:       clockTicks,
 	self:     os.Getpid(),
@@ -48,6 +55,9 @@ func groupLiving(pgid int) (bool, error) { return procfs.groupLiving(pgid) }
 // groupCPU sums the CPU of pgid's members from /proc; see
 // [procTable.groupCPU].
 func groupCPU(pgid int) (time.Duration, error) { return procfs.groupCPU(pgid) }
+
+// system is /proc.
+func system() (processes, error) { return procfs, nil }
 
 // atClockTicks is AT_CLKTCK, the auxiliary vector's entry for the clock ticks
 // a second the kernel counts a process's times in for userspace (elf.h; x/sys

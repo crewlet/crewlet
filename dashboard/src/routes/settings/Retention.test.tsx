@@ -632,12 +632,12 @@ test("a backup alarm on one log says that log's measurement once, beside it", ()
   expect(text).not.toContain("Trim held by");
 });
 
-// A YOUNG FLEET'S MISSING BACKUP IS SAID ONCE, NAMING EVERY LOG. The engine
+// A FLEET'S MISSING BACKUP IS SAID ONCE, NAMING EVERY LOG. The engine
 // measures it in the same words on each log and carries it once, naming them,
 // so the panel draws one sentence with the logs beside it — it drew the
 // headline and then that sentence once per log, one fact said six times.
 test("a measurement taken alike on every log is said once, naming them all", () => {
-  const backup = engineAlarm("young");
+  const backup = engineAlarm("never_backed_up");
   const names = (backup.domains ?? []).flatMap((d) => d.domains);
   expect(names.length).toBeGreaterThan(1);
   const { container } = render(<AlarmItem alarm={backup} now={NOW} />);
@@ -689,7 +689,7 @@ test("a model alarm is named with a link to Models & Fleets, and not drawn as a 
   const { container } = render(
     <AlarmList
       alarms={[
-        engineAlarm("young"),
+        engineAlarm("never_backed_up"),
         {
           kind: "llm_limit",
           title: "",

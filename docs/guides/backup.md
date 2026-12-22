@@ -2,7 +2,9 @@
 
 What durable state a Crewlet deployment holds, where it lives, how to back all of it up so a restore works, and which losses are survivable without one.
 
-**`crewlet backup` takes a verified copy of a running node**, without stopping it. It goes through the engine because the store's files are locked to that process and the embedded broker binds no socket. The cold runbook further down remains the fallback.
+**Every data node backs itself up**, with nothing to set up: a verified copy every 6 hours, beside its database, the newest read back once a day as a restore would ([the schedule](#every-data-node-backs-itself-up)). What is left to you is getting a copy off that disk.
+
+**`crewlet backup` takes one when you ask**, of a running node, without stopping it. It goes through the engine because the store's files are locked to that process and the embedded broker binds no socket. With no `-dir` the copy joins the node's scheduled ones and goes as newer ones come; name a directory for one that is yours to keep. The cold runbook further down remains the fallback.
 
 ```bash
 crewlet backup -dir /var/backups/crewlet/2026-08-30T18-00
@@ -111,13 +113,19 @@ The store carries a **position**: the replicated rows are derived from an ordere
 
 The manifest records the position **read from the copy itself**, not the live database: the checkpoint commits with the rows, so the position inside a file is the only one describing that file, and the applier ran throughout the copy. The hold and the assertion cover every registered domain, a domain at position zero included.
 
-**Every backup taken over `POST /backup` is audited.** Once the copy begins, the node writes a `backup_requested` event to its own event store: who asked (the token's name and the person it is bound to), which node, which directory, and whether it finished, a failed run included since it can leave files behind. A directory refused before the copy began (relative, longer than 1,024 bytes, which the fleet's backup register names and holds to a small record, not empty, or one the host cannot create or write because of the path itself) wrote nothing, answers `400`, and is not recorded. Everything else is recorded as a failed backup: one a disk had no room for (`507`), before it began or part-way, a disk that fails while the directory is prepared (`500`), and a refusal once part of the copy is in the directory. Filter the event log on `source=operator` to see it beside every other change a person made through the engine; see [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator).
+**Every backup somebody asks for is audited.** Once the copy begins, the node writes a `backup_requested` event to its own event store: who asked (the token's name and the person it is bound to), which node, which directory, and whether it finished, a failed run included since it can leave files behind. A directory refused before the copy began (relative, longer than 1,024 bytes, which the fleet's backup register names and holds to a small record, not empty, or one the host cannot create or write because of the path itself) wrote nothing, answers `400`, and is not recorded. Everything else is recorded as a failed backup: one a disk had no room for (`507`), before it began or part-way, a disk that fails while the directory is prepared (`500`), and a refusal once part of the copy is in the directory. Filter the event log on `source=operator` to see it beside every other change a person made through the engine; see [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator).
 
 ### From the dashboard
 
-**Settings › Backups & retention** takes one too: **Take a backup** asks the node serving the page (`POST /backup`) for a directory on **that node's host** (nothing is downloaded), offering a fresh directory beside that node's last copy when it has one. The copy can take minutes on a large store; closing the dialog does not stop it, and the outcome arrives as a notice either way.
+**Settings › Backups & retention** takes one too: **Take a backup** asks the node serving the page (`POST /backup`), and the copy stays on **that node's host** (nothing is downloaded). Leave the directory blank to put it with the node's scheduled backups, or name one; a node with no schedule needs one named, and is offered a fresh directory beside its last copy. The copy can take minutes on a large store; closing the dialog does not stop it, and the outcome arrives as a notice either way.
 
-The same screen shows what the fleet has backed up ([`GET /backups`](../reference/api-endpoints.md#get-backups)): each node's newest copy and the operator's newest acknowledgement of each log (directory, size, reach, whether the trim counts it, with every point some log's trim reads marked **newest**), and the **backup history**: every backup a person asked any node for over the event log's 30 days, failures included, each with the host that holds it. The register keeps only each node's newest point and each log's newest acknowledgement, so the history is where a failed night shows. A node you [evict](retention.md#eviction) loses its point once the eviction has taken effect on every log, so no log is trimmed against it and the screen stops listing it. The directory itself is untouched: keep or delete it.
+The same screen shows what the fleet has backed up ([`GET /backups`](../reference/api-endpoints.md#get-backups)):
+
+- **Backup schedule**: for each data node, when it next takes one, when one last passed its test restore, how often, how many it keeps, their size and where. A node that owes one it could not take, or whose newest failed its test, says why, and what to do about it.
+- **Newest per node and log**: each node's newest copy and the operator's newest acknowledgement of each log (directory, size, reach, whether the trim counts it, with every point some log's trim reads marked **newest**).
+- **Backup history**: every backup over the event log's 30 days, a schedule's or a person's, and every test restore, each with the host that holds it.
+
+The register keeps only each node's newest point and each log's newest acknowledgement, so the history is where a failed night shows. A node you [evict](retention.md#eviction) loses its point once the eviction has taken effect on every log, so no log is trimmed against it and the screen stops listing it. The directory itself is untouched: keep or delete it.
 
 ### One node, or every node?
 
@@ -134,30 +142,54 @@ The **node estate** is that node's alone: its audit event log (on a data node, a
 So:
 
 - **For the company's state, one data node is enough.** A restore needs the stream estate and the replicated estate, and a single data node's backup captures both. Every backup is a data node's: `crewlet backup` asks a node's API, only a node with `ingress` serves one, and `ingress` requires `data`.
-- **For the complete audit trail, take one per data node**, on the same schedule, and keep them together. The event log is per-node history with no second copy, so a fleet-wide trail is the union of every data node's. A node without `data` has its events kept in exactly one data node's ([custody](deployment.md#custody-the-rows-of-a-node-without-data)), so that node's backup is where they are. A data node without `ingress` serves no API for `crewlet backup`, so its trail is backed up only if it runs `ingress` too.
+- **For the complete audit trail, take one per data node**, as each node's own schedule does, and keep them together. The event log is per-node history with no second copy, so a fleet-wide trail is the union of every data node's. A node without `data` has its events kept in exactly one data node's ([custody](deployment.md#custody-the-rows-of-a-node-without-data)), so that node's backup is where they are. A data node without `ingress` serves no API for `crewlet backup`, so its trail is backed up by its own schedule alone.
 
 There is no fleet-wide barrier, deliberately: each node's copy is its own moment, and the stream estate, the one that must be internally consistent, is captured as one set within a single run.
 
+### Every data node backs itself up
+
+A node with `data` takes a backup whenever its newest is older than `backup.interval`, into `<backup.dir>/<node id>/<its start, in UTC>`. The first begins 10 to 30 minutes after the node starts, spread by node id so a fleet started together does not copy together. `backup:` in the node's Tier A sets it, and every field may be left out:
+
+| Field | Unset | Sets |
+|---|---|---|
+| `enabled` | on, on a node with `data` | `false` leaves the backups to a person, whom [`retention.backup_owner`](retention.md#retentionbackup_owner) then names |
+| `dir` | `backups/` beside `store.path` | where they go. Nodes may share one: each writes under its own id |
+| `interval` | 6h, or half of `backup_max_age` where that is shorter | how old the newest may be before another is taken |
+| `keep_last` | 2 | how many of the newest are kept, whatever their age |
+| `keep_daily` | 3 | of how many days (UTC) the last one is kept too, counting only days that have one |
+
+**It does not take the room the node needs.** On a disk the node writes to itself, a scheduled backup leaves a gibibyte, and beside it the larger of what [`volume_low`](../reference/alarms.md) clears at and the 5 GiB a new box wants where the node makes its boxes on that disk. When the disk is shorter than that, the oldest backups are removed, if that is enough, and enough or not once the node is down to its last gibibyte; the newest stays until another has finished. Where there is still no room, none is taken, and the node tries again an hour later.
+
+**The node counts them as free space.** What a start sizes from the disk (the broker's limit, the logs' ceilings, the git cache) comes out the same with the schedule's backups on it, since they make way. A backup you ask for counts as used, and so do the schedule's own once `enabled` is `false`: they stay until you delete them.
+
+**It removes only its own**: directories under its node id that are named for a time, one you asked for without a directory among them. A backup you put in a directory you named is yours to delete.
+
+**It shows that they would restore.** Once a day, and as soon as there is a first one, the node reads its newest backup back as [a restore](#restoring) would: every file against its digest, then each database copied aside beside the backups, opened and checked. That takes the room of the largest database while it runs, on top of what a scheduled backup leaves the node. A backup that begins ends a test, which is run again later.
+
+A backup no restore would take is no backup: the fleet stops counting it, another is taken at once, and that one is tested as soon as it is there. The one that failed stays until a later one has been tested, since what is wrong may be the test. The [Advisor](advisor.md) lists a node where two in a row failed, or none has passed for a day since one was due (`durability.backup_unproven`). A copy you moved off the host is yours to test: [Proving a restore](retention.md#proving-a-restore).
+
+**A backup that was due and is not there says why**, on [the dashboard](#from-the-dashboard) and in the node's log. `backup_schedule_skipped` names the reason once, until it changes: `no_room` (with what it needs and what is free), `busy` (another backup is running), `behind` (the node is catching up with its logs) or `stopping`. `backup_schedule_failed` is every backup that ended in an error, tried again after 5 minutes, then after twice as long each time, up to an hour. A test restore says it too: `backup_test_refused` is a backup no restore would take, and `backup_test_skipped` a test that was due and could not be run, with the same reasons or `failed`. The history holds each backup taken and each test that ended, and the first of a row that failed or had no room. The fleet says it with [`backup_age`](retention.md#a-company-that-never-backs-up-never-trims) once no backup is within `backup_max_age`.
+
 ### Where to put it, and how often
 
-The backup lands on the engine's host, so it is not a backup until it leaves: ship the directory to object storage or another machine as a second step. Schedule it like anything else against a node (cron, a systemd timer, your orchestrator), one directory per run named by timestamp, since a destination that already holds something is refused rather than merged.
+A backup on the node's own disk covers a mistake, not the disk: it is not safe until it leaves the host. Name another disk in `backup.dir`, and ship the directories to object storage or another machine as a second step. A directory with a `manifest.json` is finished, and nothing changes it after.
 
-**The schedule is yours, and so is its cost.** Every run is a full copy:
+**Every run is a full copy of the databases:**
 
 ```
 backup storage = copies retained x replicated estate bytes
 ```
 
-A flat *every 6 hours, retained 14 days* is 56 copies, **≈ 2.4 TB** at a year-five estate of ≈ 44 GB, plus a full `VACUUM INTO` four times a day on a live node, competing with the applier's commits for the same disk. The shipped guidance is **tiered**:
+The company's files are not copied again: backups on one disk share them. The four copies the default keeps are what fits beside a node; a disk of their own has room for more. A flat *every 6 hours, retained 14 days* is 56 copies, **≈ 2.4 TB** at a year-five estate of ≈ 44 GB. Two tiers cover the same fortnight:
 
-| Tier | Kept | Covers |
+| Tier | Setting | Covers |
 |---|---|---|
-| every 6 hours | 8 copies | the last two days, at the granularity an incident needs |
-| daily | 14 copies | the fortnight, at the granularity a discovered problem needs |
+| every 6 hours | `keep_last: 8` | the last two days, at the granularity an incident needs |
+| daily | `keep_daily: 14` | the fortnight, at the granularity a discovered problem needs |
 
-Twenty copies rather than fifty-six: **≈ 875 GB** at the same estate, for a recovery point worse by nothing anybody has needed. [`crewlet.backup.duration`](../reference/metrics.md) measures the copy's cost against your hardware (the window the trim hold covers and the I/O competing with the applier); start from the table and move it once you have that number.
+Twenty copies rather than fifty-six: **≈ 875 GB** at the same estate, for a recovery point worse by nothing anybody has needed. Each run is also a full `VACUUM INTO` on a live node, competing with the applier's commits for the same disk: [`crewlet.backup.duration`](../reference/metrics.md) measures it on your hardware, so start from the table and move it once you have that number.
 
-**How stale is too stale is a separate setting.** `retention.backup_max_age` is what the trim reads, deliberately not derived from the schedule: a company that never backs up never trims, loudly and by design, so the engine must know what "recent enough" means to *you*. The age the trim and the `backup_age` alarm read is the **register's**: per log, the newest verified backup your policy counts (the announcement below, or under `backup_floor: operator` your acknowledgement of that log), aged from when the copy started, on the fleet's time (so neither the taker's clock nor the trimmer's moves it; see [the six terms](retention.md#the-six-terms)), because the node holding the trim duty can never see a directory on another host.
+**How stale is too stale is a separate setting.** `backup_max_age` is what the trim reads, deliberately not derived from the schedule: a company that never backs up never trims, loudly and by design, so the engine must know what "recent enough" means to *you*. `backup.interval` may be at most half of it, so one missed run is no late backup. The age the trim and the `backup_age` alarm read is the **register's**: per log, the newest verified backup your policy counts (the announcement below, or under `backup_floor: operator` your acknowledgement of that log), aged from when the copy started, on the fleet's time (so neither the taker's clock nor the trimmer's moves it; see [the six terms](retention.md#the-six-terms)), because the node holding the trim duty can never see a directory on another host.
 
 [`crewlet.backup.age`](../reference/metrics.md) differs: the node that took the copy publishes it from its newest complete **manifest** on disk. The register records that a copy was announced, the disk that it still exists; so for a copy deleted, a volume never mounted, or a schedule pointing at a path nobody ships from, the register (and so the trim and alarm) still counts the copy while the gauge reports it gone. A node that has never taken one publishes nothing rather than a zero.
 
@@ -169,7 +201,7 @@ The announcement, the trim hold and the manifest's `node_id` are keyed on the no
 
 **A pin that outlives its owner is visible.** `crewlet.backup.holds` is how many trim holds the fleet carries; a count that does not return to zero is a backup that crashed mid-copy. The trim reads past that pin once it has watched it go a minute unrenewed: at its second look, within half an hour of the crash, and a quarter of an hour more after its duty moved. Until then the trim does not advance past it. The pin stays in the register, and the count stays up, until its node replaces or releases it.
 
-**Name the owner.** `retention.backup_owner` is free text (a person, a team, a scheduler's name) that `crewlet retention status`, **Settings › Backups & retention** and the remedy of a trim waiting on a backup name, so whoever reads that no backup is recent knows whom to ask. `crewlet validate` warns when it is unset, and every node logs the same warning at every start (`config_advisory`).
+**Name the owner where a person owes the backups**: [`retention.backup_owner`](retention.md#retentionbackup_owner).
 
 Two rules carry over from the cold runbook: the directory holds every credential the company has, so treat it as you treat the secret store; and the **keyring must not travel with it**, or the sealing is undone.
 

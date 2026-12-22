@@ -29,8 +29,8 @@ import (
 // shapes a harness writes that set SessionScrubWait: a tool result's string of
 // `pwd=x `, one of `pwd=` lines torn by a take mid-write, the same among the
 // heads of armoured keys, a tool result's file of `pwd=x` lines, and a string
-// of `password: x `. Each reports s/scrub, the plaintext and archive in MiB,
-// and held-MiB, the most live heap above the heap before it ([benchHeld]):
+// of `password: x `; and texts of nothing but escapes. Each reports s/scrub,
+// the plaintext and archive in MiB, and held-MiB, the most live heap above the heap before it ([benchHeld]):
 // the package doc's "The scrub's bounds, and what it holds" has the figures.
 //
 //	go test -run '^$' -bench '^BenchmarkTheScrubAtThePlaintextBound$' -benchtime 1x -timeout 60m
@@ -38,7 +38,8 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 	bounds := plainBounds(scrubPlainMax)
 	// Room for the tar's header and its end, and the line's own words.
 	body := int(bounds.plain) - 64<<10
-	s := newScrubber([]string{longValue}).cuttingDefinitions(true)
+	// The second value begins as an escape may, so each backslash is decoded.
+	s := newScrubber([]string{longValue, "/" + longValue}).cuttingDefinitions(true)
 	for _, bc := range []struct {
 		name   string
 		member string
@@ -124,6 +125,18 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 		}},
 		{"password_spaced_string", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
 			return benchOneString(w, body, "password: x ")
+		}},
+		// THE DENSEST IN BACKSLASHES, which the value pass decodes three deep: a
+		// torn line's, kept as text, and a file's.
+		{"backslashes_torn", benchTranscript, func(w io.Writer, _ *rand.Rand) error {
+			if err := benchOneString(w, body-64, `\`); err != nil {
+				return err
+			}
+			_, err := io.WriteString(w, `{"type":"user","message":`)
+			return err
+		}},
+		{"escaped_slashes_file", "projects/p/s/tool-results/out.txt", func(w io.Writer, _ *rand.Rand) error {
+			return benchRepeatTo(w, body, `\/`)
 		}},
 	} {
 		b.Run(bc.name, func(b *testing.B) {

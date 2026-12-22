@@ -213,16 +213,16 @@ func TestQwenCodeKeepsNothingFromOneCallForTheNext(t *testing.T) {
 }
 
 // NOTHING ABOVE THE CALL'S DIRECTORY CONFIGURES IT, AND NOTHING BUT THE CALL LEAVES THE
-// MACHINE. Qwen Code reads `.qwen/.env`, else `.env`, from the first directory that has
-// one on the walk from its working directory to the root (the engine's `.git` file does
-// not stop it) and applies every variable the environment leaves unset: measured on both
-// builds, an `.env` between a checkout and the state directory set QWEN_SYSTEM_MD for a
-// seat's call, replacing its system prompt with a file of the checkout's. A `.qwen/.env`
+// MACHINE. Qwen Code reads the first `.qwen/.env`, else `.env`, on the walk from its
+// working directory to the root (the engine's `.git` file does not stop it) and applies
+// each variable the environment leaves unset: one between a checkout and the state
+// directory replaced a seat's system prompt with a file of the checkout's. A `.qwen/.env`
 // in the call's own directory is the first the walk meets.
 //
-// The other switches keep the harness to the one connection the call is for (usage
-// statistics, update checks and the model catalogue each opened their own) and stop it
-// starting a process that holds the host awake, reading hooks or listing skills.
+// The switches keep the harness to the one connection the call is for (usage statistics
+// and update checks open their own) and stop it holding the host awake, reading hooks or
+// listing skills. Its list of models is left to it: the variable that turns the
+// catalogue off drops that list too, and a model in it runs in a fifth of its window.
 func TestQwenCodeIsConfiguredByTheCallAlone(t *testing.T) {
 	t.Parallel()
 	doc := qwenSettings(t)
@@ -243,8 +243,8 @@ func TestQwenCodeIsConfiguredByTheCallAlone(t *testing.T) {
 	}
 
 	env := childEnv(qwenCode(t), &Checkout{Home: t.TempDir(), Cache: t.TempDir(), Work: t.TempDir()}, nil, Auth{})
-	if got := env["QWEN_CODE_MODELS_DEV"]; got != "off" {
-		t.Errorf("QWEN_CODE_MODELS_DEV = %q, want off: 0.28.4 refreshes the models.dev catalogue otherwise", got)
+	if got, set := env["QWEN_CODE_MODELS_DEV"]; set {
+		t.Errorf("the call sets QWEN_CODE_MODELS_DEV=%q, which takes Qwen Code off its own list of models", got)
 	}
 
 	p, err := New(Config{

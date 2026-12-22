@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -163,7 +161,7 @@ func ceilingsFor(ctx context.Context, host domainHost, boot *config.Bootstrap) (
 		return nil, errors.New("engine: a state log's ceilings are sized from Tier A, and this node was given none")
 	}
 	volume := streamVolume(boot)
-	free, err := volumeFree(volume)
+	free, err := freeBesideBackups(ctx, boot, volume)
 	if err != nil {
 		// LOGGED AND CARRIED with a zero, which every derivation clamps
 		// up to its floor: a node that cannot measure its disk still has
@@ -634,7 +632,7 @@ func limitSource(source jetstream.BudgetSource, volume string) string {
 		return fmt.Sprintf("that limit is stream.store_max_bytes where you set "+
 			"one, and otherwise three quarters of the free space on the volume "+
 			"holding stream.store_dir (%s), counting what the broker's streams "+
-			"already hold there", volume)
+			"and this node's own backups already hold there", volume)
 	case jetstream.BudgetServerMemory:
 		return "that limit is three quarters of this host's memory, because " +
 			"stream.store_dir is unset and the embedded broker keeps its streams " +
@@ -677,20 +675,4 @@ func limitSource(source jetstream.BudgetSource, volume string) string {
 	}
 	return fmt.Sprintf("the broker's limit comes from %q, which this build does "+
 		"not know", source)
-}
-
-// volumeFree is what an unprivileged process may actually use on the volume
-// holding dir.
-//
-// Bavail rather than Bfree: the reserve only root can reach is not space this
-// engine has, and counting it would derive a ceiling the disk cannot honour.
-func volumeFree(dir string) (int64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return 0, fmt.Errorf("engine: measure the free space on %s: %w", dir, err)
-	}
-	//nolint:unconvert // Statfs_t.Bsize is int64 on linux and uint32 on
-	// darwin, and both are release targets: the conversion is what makes
-	// this one expression compile on the whole matrix.
-	return int64(st.Bavail) * int64(st.Bsize), nil
 }

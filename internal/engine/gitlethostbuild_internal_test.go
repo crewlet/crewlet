@@ -19,10 +19,10 @@ import (
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE GITLET ROLE IS NEEDED ONLY WHERE THE COMPANY HOSTS CODE, and every other
@@ -89,7 +89,7 @@ func TestTheCacheBudgetCountsWhatTheCacheHolds(t *testing.T) {
 
 	volume := cacheVolume{
 		free:   func(string) (int64, error) { return free, nil },
-		same:   store.SameVolume,
+		same:   machine.SameVolume,
 		broker: noBroker,
 	}
 	var sizes []codeCacheSize
@@ -119,6 +119,54 @@ func TestTheCacheBudgetCountsWhatTheCacheHolds(t *testing.T) {
 	if size, err := codeCacheBudget(&b, layout, transfers, volume); err != nil ||
 		size.budget != 8*gib || size.derived {
 		t.Errorf("an explicit budget sized the cache %+v (%v), want 8 GiB as written", size, err)
+	}
+}
+
+// THE NODE'S OWN BACKUPS ARE ROOM FOR THE CACHE, as what it holds is: they give way
+// as the volume fills, and counted as used each one would take its share off the
+// budget at the next start. So backups a node takes between two starts change
+// nothing, a broker holding to no limit may take their room too, and a refusal
+// names it.
+//
+// Mutation: leave them out of the room, and the second start derives less.
+func TestTheCacheBudgetCountsTheNodesOwnBackupsAsRoom(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	b := config.DefaultBootstrap()
+	base := t.TempDir()
+	b.Store.Path = filepath.Join(base, "crewlet.db")
+	layout := prepareCache(t, filepath.Join(base, "git"))
+	defer layout.Release()
+	size := func(free, backups int64, broker func() (jetstream.VolumeClaim, bool, error)) (codeCacheSize, error) {
+		return codeCacheBudget(&b, layout, 1, cacheVolume{
+			free:    func(string) (int64, error) { return free, nil },
+			backups: func(string) int64 { return backups },
+			same:    func(string, string) bool { return true },
+			broker:  broker,
+		})
+	}
+	before, err := size(40*gib, 0, noBroker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := size(12*gib, 28*gib, noBroker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.budget != before.budget || after.room != before.room || after.backups != 28*gib {
+		t.Errorf("28 GiB of backups sized the cache %+v, want the budget and the room of %+v", after, before)
+	}
+	_, err = size(4*gib, 28*gib, func() (jetstream.VolumeClaim, bool, error) {
+		return jetstream.VolumeClaim{Dir: "stream", Limit: -1}, true, nil
+	})
+	if err == nil {
+		t.Fatal("a broker that may take every byte left the cache room")
+	}
+	for _, want := range []string{fmt.Sprintf("%d bytes free", 4*gib), fmt.Sprintf("%d this node's own backups", 28*gib),
+		fmt.Sprintf("may still write %d bytes", 32*gib)} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, err)
+		}
 	}
 }
 

@@ -109,7 +109,7 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 		}()
 	}
 	done := make(chan error, 1)
-	go func() { done <- proc.Wait() }()
+	go func() { done <- waitOf(proc, cmd.env[BoxMarkVar]) }()
 	select {
 	case waited := <-done:
 		if err := exitOnly(waited); err != nil {
@@ -126,6 +126,19 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 		}
 		return nil, ctx.Err()
 	}
+}
+
+// boxTally is what the processes of each direct box use, by its id, and this
+// process apart from them.
+var boxTally = procgroup.NewTally(BoxMarkVar)
+
+// waitOf waits for proc, started in the direct box named or in none (""): what it
+// had is then that box's, not this process's.
+func waitOf(proc *exec.Cmd, box string) error {
+	if box == "" {
+		return proc.Wait()
+	}
+	return boxTally.Wait(proc, box)
 }
 
 // hostExit is the status a finished host process reports, and what it said on

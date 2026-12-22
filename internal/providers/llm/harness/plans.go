@@ -134,13 +134,19 @@ type Plan struct {
 	// ([Provider.remember]). A limit is the sit-out's, not this.
 	lastFailure *Failure
 	// limits are the vendor's windows as the sign-in's calls and plan reads
-	// last reported them, by [llm.LimitReading.Key] ([Plan.Observe]).
+	// last reported them, by [llm.LimitReading.Key], at most [MaxLimits]
+	// ([Plan.Observe]).
 	limits map[string]Limit
 	// readWanted is when a call last opened a window ([Plan.ReadWanted]).
 	readWanted time.Time
 }
 
 func newPlan() *Plan { return &Plan{scoped: map[string]*bench{}, limits: map[string]Limit{}} }
+
+// MaxLimits is how many of a vendor's windows a sign-in keeps: its plan's own
+// and the ones it gives some models. The vendor names those, so the bound is the
+// engine's: past it, the model windows heard longest ago go ([Plan.forget]).
+const MaxLimits = 8
 
 // Limit is one of a sign-in's windows as its calls last reported it.
 type Limit struct {
@@ -177,7 +183,30 @@ func (pl *Plan) observe(readings []llm.LimitReading, at time.Time, read, heard b
 		pl.limits[r.Key()] = Limit{LimitReading: r, Seen: at.UTC(), Read: read, Heard: heard}
 		newer = append(newer, r)
 	}
+	pl.forget()
 	pl.reckon(newer, onTheWall(at), read)
+}
+
+// forget holds the sign-in's windows to [MaxLimits], dropping the model windows
+// heard longest ago. A window of the whole plan always stays: it is what the
+// sign-in sits out by.
+func (pl *Plan) forget() {
+	over := len(pl.limits) - MaxLimits
+	if over <= 0 {
+		return
+	}
+	var scoped []string
+	for key, l := range pl.limits {
+		if l.Window == llm.LimitModel {
+			scoped = append(scoped, key)
+		}
+	}
+	slices.SortFunc(scoped, func(a, b string) int {
+		return cmp.Or(pl.limits[a].Seen.Compare(pl.limits[b].Seen), cmp.Compare(b, a))
+	})
+	for _, key := range scoped[:min(over, len(scoped))] {
+		delete(pl.limits, key)
+	}
 }
 
 // MaxSaid bounds the vendor's sentence a [Failure] or a [SitOut] carries. The
@@ -207,6 +236,10 @@ type SitOut struct {
 	// Model is the model argument a [llm.LimitModel] window holds, "" for a
 	// plan-wide one.
 	Model string
+	// Of is the models that window is of, as the vendor's report names them: which
+	// of the sign-in's windows it is ([llm.LimitReading.SitsOut]). "" where the
+	// report named none.
+	Of string
 	// Said is the vendor's sentence, at most [MaxSaid] bytes.
 	Said string
 }
@@ -295,8 +328,8 @@ func (pl *Plan) Hold(out SitOut) {
 	if !out.Until.After(b.until) {
 		return
 	}
-	b.until, b.said, b.resetsAt, b.since, b.window = onTheWall(out.Until), out.Said,
-		onTheWall(out.ResetsAt), onTheWall(out.Since), out.Window
+	b.until, b.said, b.resetsAt, b.since, b.window, b.of = onTheWall(out.Until), out.Said,
+		onTheWall(out.ResetsAt), onTheWall(out.Since), out.Window, out.Of
 	if !b.window.Valid() {
 		b.window = llm.LimitUnknown
 	}

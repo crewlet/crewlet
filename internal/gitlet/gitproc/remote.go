@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -75,13 +75,6 @@ const remoteKeepAliveProbes = 3
 // stood, in internal/redact's marker form, so a second redaction pass
 // recognises its work and a reader tells a removal from git's own words.
 const remoteMarker = redact.Marker + "credential]"
-
-// minDerivedSecret is the shortest piece [secretsOf] derives from a Basic
-// credential (user:password, and the password) to take out of a run's lines:
-// no forge issues a shorter credential, and taking a shorter word (a user named
-// git, a password of x) out of every line would make git's account unreadable.
-// What the run was handed whole is taken out whatever its length.
-const minDerivedSecret = 8
 
 // Remote is the one host a git process may dial ([Cmd.Remote]), and how: an
 // https URL; the addresses git connects to, resolved in Go and held to the
@@ -340,23 +333,13 @@ func headerValue(s string) bool {
 }
 
 // secretsOf is what a remote run's lines are redacted of, given its proxy and
-// its header's value: the value whole; the credential after its scheme, which
-// a remote echoing it most likely prints; for Basic, [basicSecrets]; and the
+// its header's value: what the header carries ([redact.HeaderSecrets]) and the
 // proxy's password. Longest first, so no secret leaves part of a longer one
 // behind, each once. The material the engine KNOWS is secret, not shapes
 // internal/redact (which runs after) hopes to recognise: git never prints the
 // header, but the remote may echo exactly what it was sent.
 func secretsOf(proxy, value string) []string {
-	var out []string
-	if value != "" {
-		out = append(out, value)
-		if scheme, credential, ok := strings.Cut(value, " "); ok {
-			if credential = strings.Trim(credential, " \t"); credential != "" {
-				out = append(out, credential)
-				out = append(out, basicSecrets(scheme, credential)...)
-			}
-		}
-	}
+	out := redact.HeaderSecrets(value)
 	if p, err := url.Parse(proxy); proxy != "" && err == nil {
 		if password, ok := p.User.Password(); ok && password != "" {
 			out = append(out, password)
@@ -364,28 +347,6 @@ func secretsOf(proxy, value string) []string {
 	}
 	slices.SortFunc(out, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
 	return slices.Compact(out)
-}
-
-// basicSecrets is what a Basic credential encodes that a remote may echo
-// decoded — the user and password, and the password alone — each at least
-// [minDerivedSecret] long; nothing for another scheme, or a credential that
-// is not base64.
-func basicSecrets(scheme, credential string) []string {
-	if !strings.EqualFold(scheme, "Basic") {
-		return nil
-	}
-	plain, err := base64.StdEncoding.DecodeString(credential)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	if len(plain) >= minDerivedSecret {
-		out = append(out, string(plain))
-	}
-	if _, password, ok := strings.Cut(string(plain), ":"); ok && len(password) >= minDerivedSecret {
-		out = append(out, password)
-	}
-	return out
 }
 
 // URL is the URL git is handed, as ResolveRemote wrote it: what a run's
@@ -481,16 +442,12 @@ func (r *Remote) pin() string {
 	return r.host + ":" + strconv.Itoa(r.port) + ":" + strings.Join(addrs, ",")
 }
 
-// known is the replacer that takes r's secrets out of a line, or nil for none.
-func (r *Remote) known() *strings.Replacer {
+// known finds r's secrets in a line, or is nil for none.
+func (r *Remote) known() *redact.Known {
 	if len(r.secrets) == 0 {
 		return nil
 	}
-	pairs := make([]string, 0, 2*len(r.secrets))
-	for _, s := range r.secrets {
-		pairs = append(pairs, s, remoteMarker)
-	}
-	return strings.NewReplacer(pairs...)
+	return redact.NewKnown(r.secrets, math.MaxInt)
 }
 
 // lineRedactor hands w a remote run's stdout a line at a time, Remote.known's
@@ -499,7 +456,7 @@ func (r *Remote) known() *strings.Replacer {
 // flush hands on the last once the stream has ended.
 type lineRedactor struct {
 	w       io.Writer
-	known   *strings.Replacer
+	known   *redact.Known
 	pending []byte
 }
 
@@ -532,7 +489,7 @@ func (l *lineRedactor) flush() error {
 	if len(l.pending) == 0 {
 		return nil
 	}
-	line := l.known.Replace(string(l.pending))
+	line := l.known.Replace(string(l.pending), remoteMarker)
 	l.pending = l.pending[:0]
 	_, err := io.WriteString(l.w, line)
 	return err
@@ -541,14 +498,14 @@ func (l *lineRedactor) flush() error {
 // redactDamage is the *Damage in damage's chain, its message redacted as a
 // remote run's lines are (known's secrets, nil for none, then internal/redact),
 // answered alone, since a wrap around it would carry its text unredacted.
-func redactDamage(damage error, known *strings.Replacer) error {
+func redactDamage(damage error, known *redact.Known) error {
 	var d *Damage
 	if !errors.As(damage, &d) {
 		return damage
 	}
 	redacted := *d
 	if known != nil {
-		redacted.Message = known.Replace(redacted.Message)
+		redacted.Message = known.Replace(redacted.Message, remoteMarker)
 	}
 	redacted.Message = redact.Secrets(redacted.Message)
 	return &redacted

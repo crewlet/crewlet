@@ -43,6 +43,7 @@ import {
   messageOf,
   modelId,
   fixable,
+  signsInElsewhere,
   stepOf,
   type Draft,
 } from "../draft.ts";
@@ -190,7 +191,7 @@ export function Review({
   const id = modelId(draft);
   const asked = catalogueOf(draft.harness, id);
   const listing = useQuery("llm_models", asked ?? undefined, { enabled: !!asked });
-  const named = asked ? nameIn(listing.data, id) : null;
+  const named = asked ? nameIn(listing.data, id, signsInElsewhere(draft)) : null;
   const home = editing ? null : defaultFleetOf(data);
   const fits = !!home && fitsFleet(home, draft);
   /** What joining the default fleet means for the seats on it, by the models it runs today. */

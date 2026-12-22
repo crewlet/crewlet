@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,8 @@ func newHTTPTransport(spec Spec, log *slog.Logger, d dialing) (sdk.Transport, *h
 		server:  spec.Name,
 		log:     log,
 		trace:   d.trace,
+		// Twice the longest a request may take, as its error is worded after it.
+		unsentFor: 2 * max(spec.startupTimeout(), spec.requestTimeout()),
 	}
 	// Connect runs under the startup budget; everything after it under the
 	// per-call one. See the deadline field.
@@ -206,6 +209,13 @@ type httpIdentity struct {
 	// the class of a session that ends for another reason now.
 	failed atomic.Pointer[answerFailure]
 
+	// tokens are the access tokens its requests carried ([BearerSource]), each by
+	// when it last was; one no request can still be out with is dropped at the
+	// next send, unsentFor after its last ([httpIdentity.carry]).
+	tokensMu  sync.Mutex
+	tokens    map[string]time.Time
+	unsentFor time.Duration
+
 	// deadline bounds ONE HTTP request. A caller's context bounds the
 	// JSON-RPC call, not the HTTP request under it, which the transport
 	// writes from the connection's own goroutine; so the call errors and
@@ -218,6 +228,29 @@ type httpIdentity struct {
 	// budget. So it follows the phase: startup budget during connect,
 	// per-call budget after.
 	deadline atomic.Int64 // time.Duration
+}
+
+// carry sets token on req and remembers it: a request sent before a renewal can
+// fail after it and quote the older token, which its vendor may still take. BY
+// TIME, not a count: a server that refuses every token gets a new one with each
+// request, any number while one is still out.
+func (h *httpIdentity) carry(req *http.Request, token string) {
+	req.Header.Set("Authorization", "Bearer "+token)
+	now := time.Now()
+	h.tokensMu.Lock()
+	defer h.tokensMu.Unlock()
+	maps.DeleteFunc(h.tokens, func(_ string, last time.Time) bool { return now.Sub(last) > h.unsentFor })
+	if h.tokens == nil {
+		h.tokens = map[string]time.Time{}
+	}
+	h.tokens[token] = now
+}
+
+// carried is the access tokens [httpIdentity.carry] remembers.
+func (h *httpIdentity) carried() []string {
+	h.tokensMu.Lock()
+	defer h.tokensMu.Unlock()
+	return slices.Collect(maps.Keys(h.tokens))
 }
 
 // setProtocolVersion records the negotiated version for subsequent requests.
@@ -309,11 +342,14 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 		h.log.Error("http_error", "server", h.server, "status_code", resp.StatusCode,
 			"method", req.Method, "url", redact.URL(req.URL.String()), "body_error", readErr.Error())
 	} else {
-		// AN ACCESS TOKEN THE SERVER ECHOED IS WITHHELD from the line: the
-		// engine renews it on its own, and no log is a place to keep one.
+		// WHAT THE SERVER ECHOED OF ITS CREDENTIALS IS WITHHELD from the line,
+		// its address's, an access token and a configured header alike: no log is
+		// a place to keep one. WITHHELD FIRST, THEN CUT: a cut through it would leave its
+		// opening.
 		h.log.Error("http_error", "server", h.server, "status_code", resp.StatusCode,
 			"method", req.Method, "url", redact.URL(req.URL.String()),
-			"response_body", withholdToken(boundedBody(body), sent))
+			"response_body", boundedBody(redact.Withhold(withoutAddress(string(body), req.URL.String()),
+				"[withheld]", append(headerSecrets(h.headers), sent)...)))
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	h.failed.Store(&answerFailure{status: resp.StatusCode, class: classOfStatus(resp.StatusCode,
@@ -383,7 +419,7 @@ func (h *httpIdentity) send(ctx context.Context, req *http.Request, configured b
 		h.failed.Store(&answerFailure{class: cmp.Or(ClassOf(err), FailNeedsSignIn)})
 		return nil, "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	h.carry(req, token)
 	resp, err := h.base.RoundTrip(req)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized ||
 		!bearerChallenge(resp.Header.Get("WWW-Authenticate")) {
@@ -396,7 +432,7 @@ func (h *httpIdentity) send(ctx context.Context, req *http.Request, configured b
 	if renewErr == nil && ok && renewed != token {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBufferedErrorBody))
 		_ = resp.Body.Close()
-		retry.Header.Set("Authorization", "Bearer "+renewed)
+		h.carry(retry, renewed)
 		resp, err = h.base.RoundTrip(retry)
 		return resp, renewed, err
 	}
@@ -419,15 +455,6 @@ func replay(ctx context.Context, req *http.Request) (*http.Request, bool) {
 	}
 	again.Body = body
 	return again, true
-}
-
-// withholdToken is text with every occurrence of token replaced, for a line
-// that quotes what a server answered a request that carried it.
-func withholdToken(text, token string) string {
-	if token == "" {
-		return text
-	}
-	return strings.ReplaceAll(text, token, "[withheld]")
 }
 
 // answerFailure is one answer a remote server gave that was not a success:
@@ -486,15 +513,15 @@ type readCloser struct {
 	io.Closer
 }
 
-func boundedBody(body []byte) string {
+func boundedBody(body string) string {
 	switch {
 	case len(body) == 0:
 		return "(empty)"
 	case len(body) > maxLoggedErrorBody:
 		// On a character boundary: a byte slice splits whatever rune
 		// straddles the cap, and the log's encoder writes U+FFFD for it.
-		return textcut.Bytes(string(body), maxLoggedErrorBody) + truncationMarker
+		return textcut.Bytes(body, maxLoggedErrorBody) + truncationMarker
 	default:
-		return string(body)
+		return body
 	}
 }
