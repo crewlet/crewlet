@@ -32,11 +32,12 @@
 // owes no grace when it goes. Nothing here reads when a reference was retired
 // or replaced.
 //
-// One inventory is no table's: a short-lived job's output that the whole
-// company agrees on now, not on an ordered log (a company export's parts), is
-// named by its record in the coordination store, read through [Records]
-// (ADR-0206). Such an object is kept from collection while its record names it
-// and is nothing else's: never audited, backed up, counted or moved.
+// Two inventories are no table's: what the whole company agrees on now, not on
+// an ordered log (a company export's parts, the databases a waiting harness
+// memory changes), is named by its record in the coordination store, read
+// through [Records] (ADR-0206). Such an object is kept from collection while
+// its record names it and is nothing else's: never audited, backed up, counted
+// or moved.
 //
 // # Collection: deletion is the only dangerous thing, and it needs no lock (ADR-0027)
 //
@@ -854,6 +855,9 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff
 	// moment the pass began, which is all the rule asks: every name a key
 	// past the grace will ever have was written before then.
 	var (
+		// from is the sources the pass judges by, its coordination records
+		// already read ([References.recordsRead]).
+		from   References
 		v      view
 		pinned bool
 	)
@@ -951,13 +955,17 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff
 					return errUnseen{why}
 				}
 			}
-			at, perr := c.opts.References.pin(dctx)
+			read, rerr := c.opts.References.recordsRead(dctx)
+			if rerr != nil {
+				return errPin{rerr}
+			}
+			at, perr := read.pin(dctx)
 			if perr != nil {
 				return errPin{perr}
 			}
-			v, pinned = at, true
+			from, v, pinned = read, at, true
 		}
-		refs, complete, rerr := c.opts.References.referenced(dctx, batch, v)
+		refs, complete, rerr := from.referenced(dctx, batch, v)
 		if rerr != nil {
 			return rerr
 		}
