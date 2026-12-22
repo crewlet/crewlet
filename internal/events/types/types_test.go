@@ -399,7 +399,7 @@ var wireTags = map[string][]string{
 	"seat_inbox_waiting":          {"reporter_id", "seats", "seq"},
 	"assistant_conversation_read": {"actor", "actor_kind", "conversation_id", "file_id", "operator_id", "owner_id", "reason"},
 	"assistant_turn_completed":    {"actor", "actor_kind", "assistant_turn_id", "conversation_id", "duration_ms", "error_code", "failed", "fleet", "fleet_reason", "model", "operator_id", "outside_unlinked", "plan_missed", "prompt_version", "provider_key", "share_at_pick", "state", "steps", "strategy"},
-	"auxiliary_spend":             {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id", "work_key"},
+	"auxiliary_spend":             {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id"},
 	"custody_batch":               {"events"},
 	"event_recorded":              {"record_id", "record_type", "turn_id"},
 	"llm_unavailable":             {"agent_id", "attempt_count", "last_error", "last_error_kind", "provider_chain", "role", "turn_id", "work_key"},
