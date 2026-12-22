@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/objstore"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -45,7 +45,7 @@ const meetClaimWireVersion = 1
 // healthy node; five seconds is that at a store's slowest plus a garbage
 // collector's pause. Every holder is asked at once, so it is the whole wait for
 // the claims, well inside [sandbox.MeetClaimLife], which a claim outlives it by.
-// A holder asked which seats stay out is given more ([meetClaimAsk.budget]).
+// A seat asked whether it stays out is given [meetDecideBudget] in its place.
 const meetClaimAskBudget = 5 * time.Second
 
 // meetClaimClockAllowance is how far the caller's and a holder's clocks may
@@ -53,8 +53,8 @@ const meetClaimAskBudget = 5 * time.Second
 // every signed channel here allows.
 const meetClaimClockAllowance = 2 * objstore.AssumedClockSkew
 
-// meetClaimAsk is the caller's question to one holder: which of the seats it
-// holds stay out of the call, the call itself, or the claims to give back.
+// meetClaimAsk is the caller's question to one holder: whether a seat it holds
+// stays out of the call, the call itself, or the claims to give back.
 type meetClaimAsk struct {
 	Version int `json:"v"`
 
@@ -77,9 +77,10 @@ type meetClaimAsk struct {
 	CallerTurn string   `json:"caller_turn,omitempty"`
 	Seats      []string `json:"seats,omitempty"`
 
-	// DecideSeconds, set, asks which of Seats stay out, each deciding within that
-	// many seconds, and claims nothing (meetintake.go). They weigh Summary, the
-	// meet's title, and Needed, the seats the caller meets nobody without.
+	// DecideSeconds, set, asks whether Seats, one by itself, stays out, deciding
+	// within that many seconds, and claims nothing (meetintake.go). It weighs
+	// Summary, the meet's title, and Needed, the seats the caller meets nobody
+	// without.
 	DecideSeconds int      `json:"decide_seconds,omitempty"`
 	Summary       string   `json:"summary,omitempty" untrusted:"name"`
 	Needed        []string `json:"needed,omitempty"`
@@ -93,15 +94,9 @@ type meetClaimAsk struct {
 // where q does not ask that.
 func (q meetClaimAsk) decides() time.Duration { return time.Duration(q.DecideSeconds) * time.Second }
 
-// budget is how long the caller waits for q's answer. Where seats decide, that
-// holds the time a harness cut off as theirs ran out has to stop: a holder answers
-// for its seats together, so one that will not stop would lose the others' word.
-func (q meetClaimAsk) budget() time.Duration {
-	if q.decides() == 0 {
-		return meetClaimAskBudget
-	}
-	return q.decides() + harness.TermGrace + meetClaimAskBudget
-}
+// budget is how long the caller waits for q's answer: no longer than a seat has to
+// decide, since one that has said nothing by then joins.
+func (q meetClaimAsk) budget() time.Duration { return cmp.Or(q.decides(), meetClaimAskBudget) }
 
 // subject is where q's holder is asked it.
 func (q meetClaimAsk) subject() string {
@@ -367,7 +362,11 @@ func (c *meetClaims) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	} else {
 		var err error
 		if reply, err = c.decide(ctx, q); err != nil {
-			return nil, err
+			// ANSWERED AT ONCE, WITH NOTHING: the caller reads that as it reads
+			// silence, and would sit out its whole wait to hear that.
+			log.WarnContext(ctx, "meet_call_undecided", "seats", strings.Join(q.Seats, ","), "error", err.Error(),
+				"detail", "nothing is said of the seats, so the caller goes by that")
+			reply = meetClaimReply{}
 		}
 	}
 	reply.Version, reply.Request, reply.Owner = meetClaimWireVersion, q.ID, c.owner
@@ -431,7 +430,7 @@ func (e *Engine) releaseMeetClaims(ids []uuid.UUID) int {
 // EVERY NODE SERVES, and only the addressed incarnation answers. Armed after
 // the node, whose incarnation a seat's lease names.
 //
-// WHICH SEATS STAY OUT IS A REGISTRATION OF ITS OWN: its answer waits up to
+// WHETHER A SEAT STAYS OUT IS A REGISTRATION OF ITS OWN: its answer waits up to
 // [meetDecideBudget] for a model, and a claim, whose caller waits
 // [meetClaimAskBudget], would wait behind it for a slot.
 func (e *Engine) armMeetClaims(ctx context.Context) error {
@@ -446,7 +445,7 @@ func (e *Engine) armMeetClaims(ctx context.Context) error {
 	c.stops = append(c.stops, stop)
 	stop, err = e.backends.Queue.Serve(ctx, topics.HeldIntake, queue.ConcurrentAnswers, c.answer)
 	if err != nil {
-		return fmt.Errorf("engine: answer which seats this node holds stay out of a meet: %w", err)
+		return fmt.Errorf("engine: answer whether a seat this node holds stays out of a meet: %w", err)
 	}
 	c.stops = append(c.stops, stop)
 	return nil

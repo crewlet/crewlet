@@ -244,8 +244,8 @@ func (e *Engine) meetGuards(ctx context.Context, caller sandbox.PendingRun,
 	return out
 }
 
-// meetAsked is the seats one holder was asked for, and its incarnation, ""
-// for this process.
+// meetAsked is the seats one holder is asked for, and its incarnation, "" for this
+// process, which then answers with no message sent.
 type meetAsked struct {
 	owner string
 	seats []string
@@ -330,8 +330,8 @@ func atOnce(ctx context.Context, n int, do func(i int)) {
 	wg.Wait()
 }
 
-// askMeetHolder is one holder's reply to q for a's seats: this process's own given
-// here, another's over the claim channel.
+// askMeetHolder is one holder's reply to q for a's seats: given here where a names
+// nobody, over the claim channel otherwise.
 func (e *Engine) askMeetHolder(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk,
 	a meetAsked) meetClaimReply {
 
@@ -343,7 +343,7 @@ func (e *Engine) askMeetHolder(ctx context.Context, caller sandbox.PendingRun, q
 	if err != nil {
 		detail := "its seats are answered unavailable"
 		if q.decides() > 0 {
-			detail = "its seats are called as if none of them had decided to stay out"
+			detail = "the seat is taken to have decided nothing, so its room answers the call"
 		}
 		log.WarnContext(ctx, "meet_holder_unanswered", "node", e.nodeHolding(a), "seats", strings.Join(a.seats, ","),
 			"error", err.Error(), "detail", detail)
@@ -493,8 +493,8 @@ func (e *Engine) standingCall(ctx context.Context, in meetCalling, again bool) (
 // claimedCall is the call in with every seat and run it asks answered, each seat
 // that is to start a turn claimed for meet id, and the node of each claim. While
 // the call can go on, the seats that decide what they take on are asked first
-// (meetintake.go), and it is then READ AGAIN, up to [meetClaimAsk.budget] later:
-// its run may have ended, or one it names, and a seat moved to another node.
+// (meetintake.go), and it is then READ AGAIN, up to [meetDecideBudget] later: its
+// run may have ended, or one it names, and a seat moved to another node.
 func (e *Engine) claimedCall(ctx context.Context, id uuid.UUID, in meetCalling) (standingCall,
 	map[string]string, error) {
 

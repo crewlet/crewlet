@@ -86,15 +86,39 @@ func TestAMeetClaimReplayedAfterItsHolderRestartsClaimsNothing(t *testing.T) {
 	}
 }
 
+// A HOLDER THAT CANNOT JUDGE A CALL SAYS SO AT ONCE: it answers with nothing said of
+// the seats, which the caller reads as it reads silence, or the caller would sit out
+// its whole wait, thirty seconds of a run's time where a seat was to decide.
+//
+// Mutation: hand the queue the error, which answers nothing, and this goes red.
+func TestAHolderThatCannotJudgeACallSaysSoAtOnce(t *testing.T) {
+	t.Parallel()
+	c := meetClaimHolder(t, "node-a:1", new(atomic.Int32))
+	c.decide = func(context.Context, meetClaimAsk) (meetClaimReply, error) {
+		return meetClaimReply{Seats: []meetSeatAnswer{{Seat: "swe", State: meet.StateCalled}}},
+			errors.New("the calling run could not be read")
+	}
+	id, sealed := meetClaimOf(t, c, "node-a:1")
+	raw, err := c.answer(t.Context(), sealed)
+	if err != nil {
+		t.Fatalf("a holder that cannot judge the call answered with %v, want a reply", err)
+	}
+	reply, why, err := c.wire.OpenReply(raw, id)
+	if err != nil || why != "" || reply.Owner != "node-a:1" || len(reply.StaysOut) != 0 ||
+		reply.of("swe") != declined("swe", meet.ReasonUnavailable) {
+		t.Errorf("it answered %+v (%v %s), want nothing said of its seat", reply, err, why)
+	}
+}
+
 // A CLAIM OUTLIVES THE CALLER'S WAIT FOR IT: every holder is asked at once and
 // answered within the Ask's budget, and the meet's record and starts are
 // written after, so a claim that lapsed inside the Ask would free a slot the
 // caller was told of.
 func TestAClaimOutlivesTheCallersWaitForIt(t *testing.T) {
 	t.Parallel()
-	if sandbox.MeetClaimLife <= 2*meetClaimAskBudget {
+	if wait := (meetClaimAsk{}).budget(); sandbox.MeetClaimLife <= 2*wait {
 		t.Errorf("a claim lives %s and the caller waits %s for it, then writes and starts: the claim must "+
-			"outlive the wait several times over", sandbox.MeetClaimLife, meetClaimAskBudget)
+			"outlive the wait several times over", sandbox.MeetClaimLife, wait)
 	}
 }
 

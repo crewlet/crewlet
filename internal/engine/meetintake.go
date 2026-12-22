@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -17,27 +18,34 @@ import (
 // (intake.go, ADR-0169), on the node holding it and with nothing claimed of any
 // seat: its answer takes a model's time, and a slot claimed meanwhile would be
 // held for a call that may not go on, by a seat that may since have been paused.
-// The caller's run sits through the answer, so every such seat is asked at once
-// and for a bounded time. The call is then claimed of every seat, and there one
-// that said it stays out is declined for the reason it chose, in the engine's
-// words, while a run it was asked beside still works ([meetHolder.keptOut]). The
-// start, and a later message of the meet, go by the seat's room alone: it said it
-// joins.
+// The caller's run sits through the answer, so every such seat is asked at once,
+// each alone, and for a bounded time. The call is then claimed of every seat, and
+// there one that said it stays out is declined for the reason it chose, in the
+// engine's words, while a run it was asked beside still works
+// ([meetHolder.keptOut]). The start, and a later message of the meet, go by the
+// seat's room alone: it said it joins.
 
 // meetDecideBudget is how long a called seat has to decide: THIRTY SECONDS, three
 // times the slow end of a harness's cold start and a one-word answer (3-10 s,
 // [ModelRetryProbeBudget]).
 const meetDecideBudget = 30 * time.Second
 
-// decidingSeats is asked with the seats alone that decide what they take on, as
-// the company stands on this node.
+// decidingSeats is each seat of asked that decides what it takes on, as the company
+// stands on this node, to be asked ALONE AND OVER THE CHANNEL, this process's own
+// too. A decision cut off returns once its harness has stopped and let its home go,
+// which no deadline cuts: asked so, it costs no other seat its word and the caller
+// no more than its time, and its holder's registration waits it out.
 func (e *Engine) decidingSeats(asked []meetAsked) []meetAsked {
 	company := e.Company()
 	var out []meetAsked
 	for _, a := range asked {
-		seats := slices.DeleteFunc(slices.Clone(a.seats), func(seat string) bool { return !decidesIntake(company, seat) })
-		if len(seats) > 0 {
-			out = append(out, meetAsked{owner: a.owner, seats: seats})
+		if a.owner == "" && e.meetClaims != nil {
+			a.owner = e.meetClaims.owner
+		}
+		for _, seat := range a.seats {
+			if decidesIntake(company, seat) {
+				out = append(out, meetAsked{owner: a.owner, seats: []string{seat}})
+			}
 		}
 	}
 	return out
@@ -51,21 +59,24 @@ type meetStaysOut struct {
 	Beside []string    `json:"beside,omitempty"`
 }
 
-// whoStaysOut is each seat of q that decides what it takes on and stays out of the
-// call caller's run makes, all asked at once for q's time. Nothing is claimed.
+// whoStaysOut is each seat of q, one as its caller asks, that decides what it takes
+// on and stays out of the call caller's run makes, asked within q's time, which runs
+// from q's arrival, as its caller's wait does. Nothing is claimed.
 func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk) []meetStaysOut {
-	ctx, cancel := context.WithTimeout(ctx, q.decides())
+	ctx, cancel := context.WithDeadline(ctx, queue.Arrived(ctx).Add(q.decides()))
 	defer cancel()
 	// PINNED, as [Engine.takesOn]'s company is.
 	company, holder := e.Company(), e.meetHolder(ctx, q.Meet, caller)
-	var said []meetStaysOut
+	var out []meetStaysOut
 	for _, seat := range q.Seats {
-		if decidesIntake(company, seat) {
-			said = append(said, meetStaysOut{Seat: seat})
+		if !decidesIntake(company, seat) {
+			continue
+		}
+		if why, beside := holder.staysOut(ctx, company, seat, q); why != "" {
+			out = append(out, meetStaysOut{Seat: seat, Why: why, Beside: beside})
 		}
 	}
-	atOnce(ctx, len(said), func(i int) { said[i].Why, said[i].Beside = holder.staysOut(ctx, company, said[i].Seat, q) })
-	return slices.DeleteFunc(said, func(s meetStaysOut) bool { return s.Why == "" })
+	return out
 }
 
 // staysOut is why handle's seat, of company, stays out of the call q is about, and
