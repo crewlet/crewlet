@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -357,10 +358,10 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // holdHomeBytes is [holdHome], answering the home's own bytes as held, nil
 // where it had none: read from the hold's own answer, never from the held
 // copy, a record a run could have left lost. A file whose write through its
-// links would be refused is refused first ([sandbox.HomeFiles.Writable]),
+// links would be refused is refused first ([homeHeldWritable]),
 // nothing held: the launch writes the run's own there next.
 func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
-	if err := sandbox.HomeWritable(ctx, box, live); err != nil {
+	if err := homeHeldWritable(ctx, box, live); err != nil {
 		return nil, fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
 	}
 	res, err := box.Exec(ctx, holdHomeShell(live, held, box.ID()), sandbox.ExecOptions{})
@@ -375,6 +376,24 @@ func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) 
 		return []byte(body), nil
 	}
 	return nil, nil
+}
+
+// homeHeldWritable refuses live, a file of the home's a launch holds and then
+// writes, where a write through its links would be refused
+// ([sandbox.HomeFiles.Writable]), but for one closed to it that is a link
+// leading nowhere: the hold sets that link aside whole ([heldLink]) and the
+// launch writes in its place, never where it led.
+func homeHeldWritable(ctx context.Context, box sandbox.Sandbox, live string) error {
+	refused := sandbox.HomeWritable(ctx, box, live)
+	if refused == nil || sandbox.HomeHoldable(ctx, box, live) != nil {
+		return refused
+	}
+	l := shellword.Quote(live)
+	res, err := box.Exec(ctx, `if [ -L `+l+` ] && [ ! -e `+l+` ]; then echo aside; fi`, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "aside" {
+		return nil
+	}
+	return errors.Join(refused, err)
 }
 
 // holdSaid is what a hold that held, or a put-back that put back, said on its

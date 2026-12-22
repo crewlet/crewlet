@@ -48,6 +48,21 @@ func linkedBoxes(t *testing.T, n int, target string, dirs bool) ([]sandbox.Sandb
 	return boxes, paths
 }
 
+// directBoxHere is a new direct box and its paths.
+func directBoxHere(t *testing.T) (sandbox.Sandbox, Paths) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	return box, PathsFor(box)
+}
+
 // sharedLeft is what of a shared hold of target stands beside it.
 func sharedLeft(t *testing.T, target string) []string {
 	t.Helper()
@@ -1914,6 +1929,74 @@ func TestAClearTellsAnEditItTakesBack(t *testing.T) {
 		}
 		if strings.Contains(said, "theme") {
 			t.Errorf("%s: the log holds words of the file: %q", name, said)
+		}
+	}
+}
+
+// A LINK LEADING NOWHERE IS HELD WHEREVER IT LED: one into a directory the box
+// cannot write (a /nix/store path since collected) is set aside whole, the run
+// writes its own in its place, and it comes back as it was, for a file any
+// runner holds and for Codex's configuration. One leading to a file that
+// stands there is refused still, nothing held, as the run would write to it.
+//
+// Mutations, each red: refuse the link leading nowhere; set aside, or hold, one
+// that leads to a closed file.
+func TestALinkLeadingNowhereIsHeldWhereverItLed(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	for name, c := range map[string]struct {
+		live, held func(Paths) string
+		hold       func(ctx context.Context, box sandbox.Sandbox, p Paths) error
+	}{
+		"a file any runner holds": {Paths.CopilotSettings, Paths.CopilotHeldSettings,
+			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+				return holdHome(ctx, box, p.CopilotSettings(), p.CopilotHeldSettings())
+			}},
+		"Codex's configuration": {Paths.CodexLiveConfig, Paths.CodexHomeConfig,
+			func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+				_, err := codexHomeConfig(ctx, box, p)
+				return err
+			}},
+	} {
+		for stands, content := range map[string]string{"gone": "", "standing": "the person's"} {
+			t.Run(name+", its target "+stands, func(t *testing.T) {
+				t.Parallel()
+				box, p := directBoxHere(t)
+				live, closed := c.live(p), filepath.Join(t.TempDir(), "store")
+				target := closed + "/settings"
+				if err := os.Mkdir(closed, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if content != "" {
+					putAt(t, target, content)
+				}
+				linkTo(t, target, live)
+				if err := os.Chmod(closed, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+				err := c.hold(t.Context(), box, p)
+				if content != "" {
+					if at, lerr := os.Readlink(live); err == nil || !strings.Contains(err.Error(), "cannot be held") || lerr != nil || at != target {
+						t.Fatalf("the hold = %v, the link leading to %q (%v); want it refused, nothing held", err, at, lerr)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("the hold of a link leading nowhere: %v", err)
+				}
+				if err := box.WriteFile(t.Context(), live, []byte("the run's")); err != nil {
+					t.Fatalf("the run's own in its place: %v", err)
+				}
+				if err := execOK(t.Context(), box, putBackHome(live, c.held(p), p.Box, sandbox.HomeLeftSettings), "putting back"); err != nil {
+					t.Fatal(err)
+				}
+				if at, err := os.Readlink(live); err != nil || at != target {
+					t.Errorf("after the put-back the link leads to %q (%v), want %q as it was", at, err, target)
+				}
+			})
 		}
 	}
 }
