@@ -2058,11 +2058,12 @@ drawn as "no node knows".
   `{"advisor": "findings", "position": 0}` for the Advisor.
 - `limits` is the sign-in's vendor limit windows, the newest report of each
   across live nodes: `window` (`session`, `weekly`, `model`, `unknown`),
-  `hours` (0 where unsaid), `model` (a model window's family), `state` (`ok`,
-  `warning` from 80% used or the vendor's word, `reached`), `used` (the
-  fraction, null where unsaid or the window has turned over), `resets_at`,
-  `until` (where the model sits this window out), `seen` and `stale` (older than
-  30 minutes). Empty where the harness reports no window.
+  `hours` (0 where unsaid), `model` (the models a `model` window is of, as the
+  vendor names them), `state` (`ok`, `warning` from 80% used or the vendor's
+  word, `reached`), `used` (the fraction, null where unsaid or the window has
+  turned over), `resets_at`, `until` (where the model sits this window out),
+  `seen` and `stale` (older than 30 minutes). Empty where the harness reports no
+  window.
 - `alarms` is this node's latest evaluation of the five model alarms, each with
   its `title` and `person` (the kind's words for a company owner) beside its
   `detail` and `remedy`.

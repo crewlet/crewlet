@@ -372,7 +372,7 @@ func modelRecord() coord.NodeStatusRecord {
 			Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			SittingOut: &coord.ModelSitOut{
 				Until: at.Add(time.Hour), ResetsAt: at.Add(3 * time.Hour), Since: at, Left: 59 * time.Minute,
-				Window: "session", Said: "You've hit your session limit · resets 4:30pm (America/Vancouver)",
+				Window: "model", Of: "opus", Said: "You've hit your Opus limit · resets 4:30pm (America/Vancouver)",
 			},
 			LastAnswer: at.Add(-time.Minute), AnsweredAgo: time.Minute + 7*time.Millisecond,
 			Parked: []coord.ParkedSeat{
