@@ -120,6 +120,8 @@
   - `internal/github.TestAnEventStatesWhatHappened`
   - `internal/gitlet.TestEveryReasonStatesWhatHappenedToItsChange`
   - `internal/artifactsdomain.TestAThreadsEndIsStatedAndItsRemarksAreNot`
+  - `internal/engine.TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit`
+  - `internal/sandbox.TestACommitIsTheBoxsThatCreatedIt`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -131,7 +133,7 @@
 
 **An event joins as what happened, never as somebody's words.** An assignment, a closed issue, a review's verdict or a failed check says more than any words it carries, so its source states it (`ExternalNotification.Happened`): one sentence of the engine's own, holding nothing anybody else chose, and what it names (the item, a check, its link) as quoted facts. The turn's prompt opens on the same sentence, so each source writes it once. The run is told it from the engine, with who did it, and any words it carries inside their fence. A wake its source neither declares nor states runs as a turn of its own, whose prompt says all of it: a mention in a description, a question put for a decision and its answer. The router never guesses.
 
-**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), or about a record its calls created or wrote (`wrote`). A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
+**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), about a record its calls created or wrote (`wrote`), or a check that failed on a commit the run's box made (`commit`), which the engine asks the boxes and no box reports: git logs each commit where it was created, so a run that only checked the branch out is not taken for its maker, as a remote-tracking branch would have it, and a shallow clone, which records none, is still told. A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
 
 **A lead's message to the seat joins wherever it was written** (`lead`). A lead is whoever the chart says leads the seat, a person or a seat; a seat writing for somebody counts as that person, and a credential leads nobody. A mention, a direct message, a question or anything else owed an answer, about none of the seat's runs' work, joins the run whose chat room it was written in, else the only run the seat has, a waiting one counted, else none: with several runs and nothing to say which was meant, it is a turn of its own, never the first run listed.
 
@@ -153,8 +155,9 @@
 
 1. An answer a parked run waits for, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), is that run's and offered to no other.
 2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run takes nothing.
-3. The runs charged to its work item.
-4. The runs that read or wrote where it was written. Here and in 3, a run that works takes what one that waits does not.
+3. The run whose box made the commit a check failed on. The boxes are asked only where the answer could change which run is told.
+4. The runs charged to its work item.
+5. The runs that read or wrote where it was written. Here and in 4, a run that works takes what one that waits does not.
 
 **A run left to a person comes after every other run the message is about, however close**: one that waits for the answer to its question, or has it and waits for its seat to be free. Its answer is its own by 1. Anything else is about work another run may be doing now, and a lead's "stop" must not wait days for an answer to reach it. A run that is being collected, or that the engine carries on by itself (it waits on another run, a meet or its own calls), keeps its place: a message in its conversation waits for its next job.
 

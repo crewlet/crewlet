@@ -275,6 +275,11 @@ type NotificationEvent struct {
 
 	// Left counts the facts [MaxFactsRunes] had no room for.
 	Left int `json:"left,omitempty"` //wiregate:absent-is-zero every fact it states is in Facts
+
+	// Commit is the whole id of the commit a failed check ran on, empty for any
+	// other event: the run whose box made it is the one it is about, unless it
+	// happened in another run's own conversation.
+	Commit string `json:"commit,omitempty"`
 }
 
 // MaxFactRunes bounds a [NotificationFact]'s value: past any link to a log a

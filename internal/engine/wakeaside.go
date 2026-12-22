@@ -156,6 +156,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		route.mu.Lock()
 		route.memo.prune(listed)
 		for _, ev := range evs {
+			e.findMaker(ctx, handle, listed, ev, route.memo, work)
 			about := e.relatedRuns(ctx, handle, listed, ev, work)
 			if len(about) == 0 {
 				continue

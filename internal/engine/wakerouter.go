@@ -93,6 +93,9 @@ const (
 	ruleRead routeRule = "read"
 	// ruleWrote: about a record the run's calls created or wrote ([wroteAbout]).
 	ruleWrote routeRule = "wrote"
+	// ruleCommit: a check that failed on a commit the run's box made
+	// ([Engine.findMaker]).
+	ruleCommit routeRule = "commit"
 	// ruleLead: put to the seat by a lead of it, about none of its runs' work
 	// ([leadRun]).
 	ruleLead routeRule = "lead"
@@ -121,7 +124,7 @@ const (
 )
 
 // routeRules is the closed set.
-var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleLead, ruleNone, ruleRun,
+var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleCommit, ruleLead, ruleNone, ruleRun,
 	rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent}
 
@@ -170,6 +173,8 @@ type wakeOrigin struct {
 	// room is the chat room it was written in, as its conversation's
 	// identity begins ([roomOf]), "" for a wake that is no chat message.
 	room string
+	// commit is the one a failed check ran on, "" for anything else.
+	commit string
 }
 
 // originOf is ev's [wakeOrigin] as seat handle's turn would read it.
@@ -180,7 +185,12 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	item, _ := workItemOfEvent(ev)
 	sender := speakerOf(interactions, handle)
 	self, engine := recordActor(e.Registry(), handle, ev)
+	commit := ""
+	if what := happeningOf(ev); what != nil {
+		commit = what.Commit
+	}
 	return wakeOrigin{
+		commit:       commit,
 		requester:    requesterIdentity(e.Company(), requesterOf(evs, interactions, handle)),
 		login:        login,
 		self:         self,
@@ -237,11 +247,13 @@ type routed struct {
 }
 
 // runWork is what one run worked on beside its conversation and its item: the
-// records its calls created or wrote ([wroteAbout]), and the conversations it
-// read a message of ([runSteers.served]), which its turn works as its own.
+// records its calls created or wrote ([wroteAbout]), the conversations it read a
+// message of ([runSteers.served]), which its turn works as its own, and the
+// commits an event named that its box made ([Engine.findMaker]).
 type runWork struct {
 	wrote  []types.WrittenRecord
 	served []string
+	made   []string
 }
 
 // routeOf is the runs of runs wake ev, from o, is for, in their order, or why
@@ -358,24 +370,28 @@ func leftToPerson(run sandbox.PendingRun) bool {
 }
 
 // farther is how far a run is from what r relates it to: its own conversation,
-// then its item, then what it only read or wrote in.
+// then a commit its box made, then its item, then what it only read or wrote in.
 func (r routeRule) farther() int {
 	switch r {
 	case ruleConversation:
 		return 0
-	case ruleWorkItem:
+	case ruleCommit:
 		return 1
+	case ruleWorkItem:
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // aboutRun is the closest part of the rule by which o is about run's work, or
-// [ruleNone]: its own conversation, its item, or one it read a message of or a
-// record it wrote.
+// [ruleNone]: its own conversation, a commit its box made, its item, or one it read
+// a message of or a record it wrote.
 func aboutRun(run sandbox.PendingRun, o wakeOrigin, work runWork) routeRule {
 	switch {
 	case o.conversation != "" && o.conversation == run.ConversationKey:
 		return ruleConversation
+	case o.commit != "" && slices.Contains(work.made, o.commit):
+		return ruleCommit
 	case sameItem(run.WorkItem, o.item):
 		return ruleWorkItem
 	case o.conversation != "" && slices.Contains(work.served, o.conversation):
@@ -909,6 +925,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	}
 	worked := e.workedOf(ctx, handle, mail)
 	for _, ev := range mail {
+		e.findMaker(ctx, handle, listed, ev, memo, work)
 		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, memo, work); parked {
 			// THE SEAT IS AT ITS CAP, so what a parked run is to get waits for a
 			// slot too, hours perhaps: its writer is told, as for any other mail.
@@ -1232,11 +1249,16 @@ func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
 // routeMemo is what a router remembers across reads, by job: the wakes decided
 // for it, those of them filed for it, and those a held inbox kept from it,
 // counted once ([Engine.mailHeld]).
-type routeMemo struct{ decided, filed, held map[string]map[string]bool }
+type routeMemo struct {
+	decided, filed, held map[string]map[string]bool
+	// makers is the turn whose box made the commit a wake names, by wake id, ""
+	// for none that could be told ([Engine.findMaker]).
+	makers map[string]string
+}
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, filed: map[string]map[string]bool{},
-		held: map[string]map[string]bool{}}
+		held: map[string]map[string]bool{}, makers: map[string]string{}}
 }
 
 func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
@@ -1270,4 +1292,7 @@ func (m *routeMemo) prune(runs []sandbox.PendingRun) {
 	maps.DeleteFunc(m.decided, gone)
 	maps.DeleteFunc(m.filed, gone)
 	maps.DeleteFunc(m.held, gone)
+	maps.DeleteFunc(m.makers, func(_, turn string) bool {
+		return turn != "" && !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return run.TurnID == turn })
+	})
 }

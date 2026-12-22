@@ -3467,7 +3467,7 @@ record the run created or wrote (below), and [a lead's message to the
 seat](#who-reaches-a-running-run) wherever it was written ([ADR-3065](https://github.com/crewlet/crewlet/blob/main/adr/3065-every-message-about-a-running-runs-work-joins-it.md)). A message about other work, a schedule's
 fire, a delegated review (answered on a channel of its own) and
 one the completion ledger has worked stay queued. Each wake is decided once per job (`crewlet.seat.wakes.routed`,
-rule `conversation`, `work_item`, `read`, `wrote` or `lead`). Only the engine files a wake,
+rule `conversation`, `work_item`, `read`, `wrote`, `commit` or `lead`). Only the engine files a wake,
 while the record names the job launching or running with its ending undecided,
 signed under the fleet keyring in a key domain of its own (`seat.wake.item`)
 bound to the turn, the job and the wake, so no writer of the coordination store
@@ -3645,8 +3645,9 @@ names the line of a comment on a diff in most events and Confluence in none; whe
 the source does not, the run is told so.
 
 **Of several runs, the closest takes it**: the run an answer is for, then the run
-whose own conversation it was written in, then one working on the item, then one
-that read or wrote where it was written. A run's own conversation is asked of no
+whose own conversation it was written in, then the run whose box made the commit a
+check failed on, then one working on the item, then one that read or wrote where
+it was written. A run's own conversation is asked of no
 other run: while that run is being collected, or waits on another run or in a
 meet, a comment there waits for it. Elsewhere a run that takes messages now may
 have it. A run that waits on a person comes last: the answer is its own, and any
@@ -3661,10 +3662,20 @@ check, its link) quoted, who did it, and any words it carries inside their
 fence. Failures that arrive together reach it as one message. An event is
 matched as a comment is, so a failed check reaches a run that was woken by its
 pull request or merge request, or that opened or wrote on the change through its
-tools; one on a branch the run only pushed with git matches nothing and runs as
-a turn of its own. An event never uses the room kept for the requester's and a
-lead's words, whoever caused it: where the rest is full, a run is not told that
-its issue was closed, and the event runs as a turn of its own.
+tools. An event never uses the room kept for the requester's and a lead's words,
+whoever caused it: where the rest is full, a run is not told that its issue was
+closed, and the event runs as a turn of its own.
+
+**A failed check on a branch the run only pushed with git reaches it by its
+commit.** GitHub's and GitLab's name nothing else of the run's, so the engine
+asks the boxes of the seat's working runs, once per event, which of them made
+that commit, and tells that run, naming the commit: it may have pushed a newer
+one since. A box answers from git's own log of commits in the checkouts under
+its workspace; no git is run and nothing is installed in them. The event runs as
+a turn of its own, or goes to the next closest run, where no box or more than one
+made the commit, where one does not answer within ten seconds, and where the checkout keeps no such log
+(`core.logAllRefUpdates` off, a reftable repository) or lies outside the
+workspace.
 
 **What asks for a turn of its own gets one**: a mention in a description, a
 question put for a decision and its answer, an access review, an atlas entry to
