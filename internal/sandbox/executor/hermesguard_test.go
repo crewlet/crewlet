@@ -3,10 +3,12 @@ package executor_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -390,6 +392,40 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// hermesScopeProbe reads the box's own files (argv[1] the carry script, argv[2]
+// the stand-in's modules) with the machine's one failing, and prints the managed
+// scope left behind.
+const hermesScopeProbe = `import importlib.util, os, sys
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("carry", sys.argv[1])
+carry = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(carry)
+from hermes_cli import managed_scope
+def fails():
+    raise OSError("unread")
+managed_scope.load_managed_config = fails
+os.environ["HERMES_MANAGED_DIR"] = "/the/run"
+try:
+    carry.box_layers()
+except OSError:
+    print(os.environ.get("HERMES_MANAGED_DIR"))
+`
+
+// A READ OF THE BOX'S OWN FILES THAT FAILS LEAVES THE RUN'S MANAGED SCOPE IN PLACE:
+// it is taken off to read the machine's, and every later part of the guard asks
+// Hermes under it.
+//
+// Mutation: put it back only once the machine's file was read.
+func TestAFailedReadOfTheBoxLeavesTheHermesRunsScope(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
+	bin := executor.HermesStandIn(t, t.TempDir())
+	out, err := exec.Command(python, "-I", "-B", "-c", hermesScopeProbe, "hermes_carry.py", filepath.Join(bin, "py")).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "/the/run" {
+		t.Errorf("the scope left behind is %q (%v), want the run's", out, err)
 	}
 }
 

@@ -1440,10 +1440,12 @@ def box_layers():
     run_scope = os.environ.get("HERMES_MANAGED_DIR", "")
     layers = [(str(get_config_path()), read_raw_config())]
     os.environ.pop("HERMES_MANAGED_DIR", None)
-    box_dir = managed_scope.get_managed_dir()
-    if box_dir is not None:
-        layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
-    os.environ["HERMES_MANAGED_DIR"] = run_scope
+    try:
+        box_dir = managed_scope.get_managed_dir()
+        if box_dir is not None:
+            layers.append((str(box_dir / "config.yaml"), managed_scope.load_managed_config()))
+    finally:  # whoever asks Hermes next asks it under the run's own scope
+        os.environ["HERMES_MANAGED_DIR"] = run_scope
     return layers, box_dir
 
 
