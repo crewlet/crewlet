@@ -136,8 +136,9 @@ func skillsWritable(ctx context.Context, box sandbox.Sandbox, skills []runSkill,
 		if !ask[name] {
 			continue
 		}
-		if err = sandbox.HomeWritable(ctx, box, dir+"/"+name+"/SKILL.md"); err != nil {
-			return fmt.Errorf("executor: the run's skill %q cannot be written: %w", name, err)
+		at := dir + "/" + name + "/SKILL.md"
+		if err = sandbox.HomeWritable(ctx, box, at); err != nil { // which names where the home's links lead alone
+			return fmt.Errorf("executor: the run's skill %s cannot be written: %w", at, err)
 		}
 	}
 	return nil

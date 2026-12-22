@@ -34,21 +34,27 @@ import (
 // or Hermes 0.23.4) lists or loads one here (measured). The state and the
 // skills directory are both under the box's one home (a host directory, or one
 // bind mount in a container), so the one rename stays on one filesystem;
-// where they are not, [siblingStaging].
+// where they are not, a sibling staging.
 const stagingDir = "staging"
 
-// siblingStaging is the directory beside the skills directory's real path a
-// copy is built in where the run's state is on another filesystem than the
-// skills (a skills directory, or its harness's home, mounted or linked onto
-// another one): outside the skills directory, so on its filesystem but where
-// none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and Claude
-// Code 2.1.310 lists or loads it (measured). Only a skills directory that is
-// a mount point of its own is then on another filesystem than its parent:
-// [otherFilesystemError].
-const siblingStaging = ".crewlet-staging-skills"
+// A SIBLING STAGING (checkoutSpec.Staging) is the directory beside the skills
+// directory's real path a copy is built in where the run's state is on another
+// filesystem than the skills (a skills directory, or its harness's home,
+// mounted or linked onto another one): on the skills' filesystem but outside
+// them, where none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and
+// Claude Code 2.1.310 lists or loads it (measured). Runs of several boxes may
+// share the skills directory, so each builds in one named for its own box.
+// Only a skills directory that is a mount point of its own is then on another
+// filesystem than its parent: [otherFilesystemError].
+
+// stagingRecord, after the state's path, names the file holding the sibling
+// staging's path, which the run's script touches while it lives
+// (internal/sandbox/executor's heldRefresh), so no other run takes it for a
+// dead one's.
+const stagingRecord = ".staging"
 
 // onOneFilesystem reports whether a and b are on one filesystem, by their
-// devices; a test stands in for it to build in [siblingStaging].
+// devices; a test stands in for it to build in a sibling staging.
 var onOneFilesystem = func(a, b os.FileInfo) bool {
 	as, aok := a.Sys().(*syscall.Stat_t)
 	bs, bok := b.Sys().(*syscall.Stat_t)
@@ -56,23 +62,31 @@ var onOneFilesystem = func(a, b os.FileInfo) bool {
 }
 
 // stagingFor is where a firing under state builds its copies for the skills
-// directory skills, made where the home has none: state/[stagingDir], or
-// [siblingStaging] where the state is on another filesystem than the skills.
-func stagingFor(state, skills string) string {
+// directory spec.Skills, made where the home has none: state/[stagingDir], or,
+// where the state is on another filesystem than the skills, the sibling
+// staging, recorded ([stagingRecord]) before anything is built in it.
+func stagingFor(state string, spec checkoutSpec) (string, error) {
 	inState := filepath.Join(state, stagingDir)
-	if err := os.MkdirAll(skills, 0o700); err != nil {
-		return inState
+	if spec.Skills == "" || spec.Staging == "" {
+		return inState, nil
 	}
-	real, err := filepath.EvalSymlinks(skills)
+	if err := os.MkdirAll(spec.Skills, 0o700); err != nil {
+		return inState, nil //nolint:nilerr // the copy meets it too, and says so
+	}
+	real, err := filepath.EvalSymlinks(spec.Skills)
 	if err != nil {
-		return inState
+		return inState, nil //nolint:nilerr // likewise
 	}
 	ri, rerr := os.Stat(real)
 	si, serr := os.Stat(state)
 	if rerr != nil || serr != nil || onOneFilesystem(ri, si) {
-		return inState
+		return inState, nil
 	}
-	return filepath.Join(filepath.Dir(real), siblingStaging)
+	beside := filepath.Join(filepath.Dir(real), spec.Staging)
+	if err = os.WriteFile(state+stagingRecord, []byte(beside+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("recording %s, where its copy would be built: %w", beside, err)
+	}
+	return beside, nil
 }
 
 // otherFilesystemError is a copy no one rename can move into place: the

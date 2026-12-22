@@ -51,6 +51,9 @@ type checkoutSpec struct {
 	ImportInstructions bool              `json:"importInstructions,omitempty"`
 	SkillSep           skillSep          `json:"skillSep,omitempty"`
 	Gated              bool              `json:"gated,omitempty"`
+	// Staging is the name of the directory beside Skills its copies are built
+	// in where the state is on another filesystem ([stagingFor]), "" for none.
+	Staging string `json:"staging,omitempty"`
 	// ListedAs and HomeSkills are the harness whose rule names a listed skill
 	// ([listingRules]) and the home's skill directories whose names a copy may
 	// not take ([homeHolds]).
@@ -830,10 +833,7 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 		return nil, err
 	}
 	handed := make([]handedCheckout, 0, len(claimed))
-	staging := filepath.Join(state, stagingDir)
-	if spec.Skills != "" {
-		staging = stagingFor(state, spec.Skills)
-	}
+	staging, stagingErr := stagingFor(state, spec)
 	for _, name := range claimed {
 		root := filepath.Join(work, name)
 		h := handedCheckout{name: name, root: root}
@@ -848,7 +848,10 @@ func handCheckouts(state, work string, first []string, spec checkoutSpec, firing
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}
 		for _, p := range plans[name] {
-			skill, err := copyPlanned(p, spec.handedTo(name), staging, said)
+			skill, err := handedSkill{}, stagingErr
+			if err == nil {
+				skill, err = copyPlanned(p, spec.handedTo(name), staging, said)
+			}
 			if err != nil {
 				said.say("the skill %s is left out: %v", p.src, err)
 				continue
