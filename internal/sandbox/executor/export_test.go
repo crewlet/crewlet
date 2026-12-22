@@ -710,6 +710,12 @@ func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	return before + recordsDue(), after
 }
 
+// CodexMetaLine is the line Codex opens the rollout of thread with, one of session's.
+func CodexMetaLine(session, thread string) string {
+	return `{"timestamp":"2026-12-16T22:19:32.293Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + session +
+		`","id":"` + thread + `","timestamp":"2026-12-16T22:19:32.289Z"}}` + "\n"
+}
+
 func recordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	t.Helper()
 	q := shellword.Quote
