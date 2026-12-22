@@ -619,7 +619,7 @@ func TestAFailedReplacementNamesItsFileAndReadsAlikeEachTime(t *testing.T) {
 			continue
 		}
 		if first.Error() != again.Error() || !strings.Contains(first.Error(), name) ||
-			strings.Contains(first.Error(), stagedPrefix) {
+			strings.Contains(first.Error(), StagedPrefix) {
 			t.Errorf("replacing %s refused twice reads:\n%v\n%v\nwant one refusal, naming the file", name, first, again)
 		}
 	}
