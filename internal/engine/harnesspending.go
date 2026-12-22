@@ -56,6 +56,10 @@ const (
 	// again by its own clock, and two clocks differ by twice the assumed skew.
 	harnessPendingRekey = objstore.RecordWithin - 2*objstore.AssumedClockSkew
 
+	// harnessPendingUnread is how long a record that does not read is kept: the
+	// day its alarm has to be seen in.
+	harnessPendingUnread = statelog.HarnessMemoryAlarmAge
+
 	// The bound on what the company's captures store together: a day of every
 	// agent seat's every turn writing memory, 32 captures of 84 KiB (Claude
 	// Code's full index and a 4 KB note, sealed), never under what eight seats at
@@ -650,14 +654,16 @@ func (p harnessPending) discard(ctx context.Context, handle string) error {
 	return errors.Join(failed...)
 }
 
-// unread names each record that does not read, and removes one past the
-// operation ledger's horizon, as any other ends there. Its run cannot be told.
+// unread names each record that does not read, and removes one a day after its
+// capture, or at once where its key does not say when that was. No node can apply
+// it, its run cannot be told, and THE COLLECTOR DELETES NOTHING WHILE IT IS
+// THERE, so it does not wait for the operation ledger's horizon as others do.
 func (p harnessPending) unread(ctx context.Context, records []coord.UnreadHarnessPending) error {
 	var failed []error
 	for _, u := range records {
 		log.ErrorContext(ctx, "harness_memory_unread", "seat", u.ID.Handle, "harness", u.ID.Harness, "key", u.Key,
 			"detail", u.Err.Error())
-		if minted, ok := statelog.OpMintedAt(u.ID.OpID); ok && p.writes.now().Sub(minted) > statelog.MintHorizon {
+		if minted, ok := statelog.OpMintedAt(u.ID.OpID); !ok || p.writes.now().Sub(minted) > harnessPendingUnread {
 			_, err := p.store.PurgeUnreadHarnessPending(ctx, u)
 			failed = append(failed, err)
 		}

@@ -1838,8 +1838,8 @@ var table = []rule{
 			"these. A key it is sealed under that is on some nodes only: give every node the same " +
 			"`secrets.keys`. An executor log that refuses writes has an alarm of its own. What waits is " +
 			"applied within a quarter of an hour once it can be; past a bound, or at 29 days, a run's " +
-			"memory is dropped and named on the run. A record that cannot be read goes only with the " +
-			"seat's harness memory: delete it on the seat's Memory page.",
+			"memory is dropped and named on the run. A record that cannot be read is removed by itself " +
+			"a day after it was taken, and until then no unused file is deleted from the object store.",
 	},
 	{
 		kind:  KindObjectsBucketRaiseRefused,

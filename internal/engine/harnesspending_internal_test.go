@@ -469,35 +469,46 @@ func TestARecordThatDoesNotReadStopsNobody(t *testing.T) {
 	}
 }
 
-// A RECORD THAT DOES NOT READ GOES WITH ITS SEAT, or past the horizon every other
-// ends at, and not before. Mutations, each red: remove it at the first sweep;
-// keep it past the horizon; leave it when its seat goes.
-func TestARecordThatDoesNotReadGoesAtTheHorizonOrWithItsSeat(t *testing.T) {
+// A RECORD THAT DOES NOT READ GOES A DAY AFTER ITS CAPTURE OR WITH ITS SEAT, and at
+// once where its key does not say when it was taken, since the collector deletes
+// nothing while it is there. Mutations, each red: remove it at the first sweep;
+// keep it past the day; keep one of no age; leave it when its seat goes.
+func TestARecordThatDoesNotReadGoesInADayOrWithItsSeat(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		end  func(*pendingRig) error
-		gone bool
+		end     func(*pendingRig) error
+		ageless bool
+		gone    bool
 	}{
-		"a sweep before the horizon": {func(r *pendingRig) error { _, err := r.sweep(r.t.Context()); return err }, false},
-		"a sweep past the horizon": {func(r *pendingRig) error {
-			r.now = r.now.Add(statelog.MintHorizon + time.Hour)
-			_, err := r.sweep(r.t.Context())
-			return err
-		}, true},
-		"its seat removed":    {func(r *pendingRig) error { return r.discard(r.t.Context(), "ana") }, true},
-		"another one removed": {func(r *pendingRig) error { return r.discard(r.t.Context(), "ben") }, false},
+		"a sweep within the day":                {end: sweepAfter(23 * time.Hour)},
+		"a sweep past the day":                  {end: sweepAfter(25 * time.Hour), gone: true},
+		"a sweep of one whose key gives no age": {end: sweepAfter(0), ageless: true, gone: true},
+		"its seat removed":                      {end: func(r *pendingRig) error { return r.discard(r.t.Context(), "ana") }, gone: true},
+		"another one removed":                   {end: func(r *pendingRig) error { return r.discard(r.t.Context(), "ben") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
 			at := capturedOf(1, 10)
 			at.MintedAt = r.now
-			store := &unreadPendings{HarnessPendings: r.fleet, op: r.writes.OpID(at)}
+			store := &unreadPendings{HarnessPendings: r.fleet}
+			if !c.ageless {
+				store.op = r.writes.OpID(at)
+			}
 			r.store = store
 			if err := c.end(r); err != nil || store.gone != c.gone {
 				t.Errorf("it answered %v and removed the record: %v, want %v", err, store.gone, c.gone)
 			}
 		})
+	}
+}
+
+// sweepAfter is one sweep, d after the rig's start.
+func sweepAfter(d time.Duration) func(*pendingRig) error {
+	return func(r *pendingRig) error {
+		r.now = r.now.Add(d)
+		_, err := r.sweep(r.t.Context())
+		return err
 	}
 }
 

@@ -34,7 +34,8 @@ The object collector reads those records beside the declared reference tables
 at the first pass after no record names it. It is nothing else's: never
 audited, carried by a backup or counted against the company's storage limit.
 Records that cannot be read fail the pass, which deletes nothing, and so does one
-waiting memory whose head does not read. ADR-0027's rule holds as for a row: a
+waiting memory whose head does not read, which the engine's sweep removes a day
+after it was taken: no node can apply it. ADR-0027's rule holds as for a row: a
 record names only a key minted within `objstore.RecordWithin` of its write, so no
 record comes to name a key the collector judges.
 
