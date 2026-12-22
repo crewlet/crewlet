@@ -1652,6 +1652,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
+		// uncounted is a store the box could not read, which leaves the stream's
+		// count: requests, a session's title among them, and no agents' steps.
+		uncounted bool
 		// tally is the store's count where a log of its could not be told to
 		// be the run's ([storeTally]).
 		tally storeTally
@@ -1762,7 +1765,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		case reason == "":
 			return sandbox.Result{}, err
 		default:
-			// THE STREAM'S COUNT STANDS, a lower bound no cap is judged by.
+			// THE STREAM'S COUNT STANDS, which no cap is judged by.
+			uncounted = true
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: reason})
 			if handle.TurnCap > 0 && unheld == "" {
@@ -2125,6 +2129,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
 	// not held (unheld, above), and the transcript says the count is unknown.
 	judged := handle.TurnCap
+	if uncounted {
+		judged = 0
+	}
 	if stepsUnknown && judged > 0 {
 		judged = 0
 		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnmarkedNote) + "\n" +

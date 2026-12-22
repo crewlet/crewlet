@@ -299,7 +299,8 @@ func TestAGrokRunIsChargedTheDaemonLogsOfItsHome(t *testing.T) {
 // do logs none of which is known to be its own.
 //
 // Mutations, each red: fail a run on any unplaced log; judge none by its known
-// steps; leave the log's name out; take no known step as none made.
+// steps; leave the log's name out; take no known step as none made; judge a
+// run whose logs were not read by its stream's requests.
 func TestAPersonsGrokBesideACappedRunFailsNoRunWithinItsCap(t *testing.T) {
 	t.Parallel()
 	main, other := grokFixture(t, "resumed-subagent.daemon-log.txt"), string(grokFixture(t, "capture-retried.daemon-log.txt"))
@@ -330,8 +331,8 @@ func TestAPersonsGrokBesideACappedRunFailsNoRunWithinItsCap(t *testing.T) {
 		"past its cap by its own":     {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps - 1, named: beside, past: true},
 		"no cap":                      {logs: map[string][]byte{own: main, beside: theirs}},
 		"more of them than are named": {logs: map[string][]byte{own: main, beside: theirs, "daemon-3 s.log": theirs, "daemon-4-dd.log": noServer, "daemon-5-ee.log": theirs}, turnCap: steps, named: beside + ", daemon-3?s.log, daemon-4-dd.log and 1 more"},
-		"its own log unreadable":      {logs: map[string][]byte{own: main, beside: theirs}, turnCap: 2 * steps, after: func(p Paths) { unreadable(filepath.Join(p.GrokDaemonLogs(), own)) }, uncounts: true},
-		"the launch's sizes gone bad": {logs: map[string][]byte{own: main}, turnCap: 2 * steps, after: func(p Paths) { unreadable(p.GrokDaemonStart()) }, uncounts: true},
+		"its own log unreadable":      {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps, after: func(p Paths) { unreadable(filepath.Join(p.GrokDaemonLogs(), own)) }, uncounts: true},
+		"the launch's sizes gone bad": {logs: map[string][]byte{own: main}, turnCap: steps, after: func(p Paths) { unreadable(p.GrokDaemonStart()) }, uncounts: true},
 		"none known to be the run's":  {logs: map[string][]byte{beside: theirs}, turnCap: steps, uncounts: true},
 	} {
 		t.Run(name, func(t *testing.T) {
