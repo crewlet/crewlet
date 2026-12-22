@@ -38,7 +38,7 @@
   - `internal/sandbox.TestTheScrubReadsTheLoginAgainWhereItIsRefreshed`
   - `internal/sandbox.TestEverySecretALaunchHandsItsBoxIsKeptForTheScrubAndNothingElse`
   - `internal/sandbox.TestWhatABoxWasHandedIsKeptBesideItsRowForItsJobAlone`
-  - `internal/executordomain.TestAnEndWhoseNewestCaptureWasNotKeptReleasesTheOlderOne`
+  - `internal/executordomain.TestAnEndNamingACaptureNotKeptKeepsTheOlderSessionAsOneGonePast`
   - `internal/executordomain.TestASessionSealedToASpoolUploadsAsTheObjectItsSealMinted`
   - `internal/sandbox.TestTheSwitchOffKeepsNothingAndStillEndsTheTurn`
   - `internal/sandbox/executor.TestAKeptSessionCarriesNoSecretTheEnginePutInItsBox`
@@ -256,7 +256,6 @@
   - `internal/sandbox.TestAWaiterThatRefreshesIsRefusedWithoutARecorder`
   - `internal/engine.TestTheWaiterKeepsARunsTokenFileCurrent`
   - `internal/executordomain.TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt`
-  - `internal/executordomain.TestAnEndStampedBelowFourIsAppliedByTheRuleItWasWrittenUnder`
   - `internal/executordomain.TestARowKeptUpToASessionItsTurnWentPastSaysSo`
   - `internal/sandbox.TestAnEndOfATurnThatEndedOnASaveSaysItWentOn`
   - `internal/sandbox.TestAnEndWithoutWentOnNeverCarriesAnUnkeptCaptureNewerThanItsRow`
