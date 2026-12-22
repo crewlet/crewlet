@@ -1283,7 +1283,7 @@ func (r *routerRig) sealedCopy(t *testing.T, turnID, wake string) []byte {
 // delete is all that says the message went unanswered. It fails saying what it
 // waits for, and the retry gives it back.
 //
-// Mutation: log any of the three instead of returning it, and the ending passes.
+// Mutation: log any of the four instead of returning it, and the ending passes.
 func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -1295,8 +1295,11 @@ func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 			l.refused.Store(&key)
 			r.runs.claimingIn(l)
 		}, "waits to record unanswered message"},
-		"the marks are not read": {func(r *routerRig, _ *copiesFailing, _ string) {
+		"what the ledger holds of its runs is not read": {func(r *routerRig, _ *copiesFailing, _ string) {
 			r.runs.claimingIn(marksFailing{r.ledger})
+		}, "waits to record how it ended for unanswered message"},
+		"the marks are not read": {func(r *routerRig, _ *copiesFailing, id string) {
+			r.runs.claimingIn(keyUnread{r.ledger, handedBackKey(id)})
 		}, "waits to read which unanswered messages"},
 		"the copies are not taken": {func(_ *routerRig, copies *copiesFailing, _ string) {
 			copies.on.Store(true)
@@ -1325,6 +1328,19 @@ func TestAnEndingThatCannotGiveAMessageBackFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+// keyUnread is a completion ledger that answers no read of key.
+type keyUnread struct {
+	ledgerstore.Completions
+	key string
+}
+
+func (l keyUnread) WorkedBy(ctx context.Context, handle string, keys []string) (map[string]string, error) {
+	if slices.Contains(keys, l.key) {
+		return nil, errUnread
+	}
+	return l.Completions.WorkedBy(ctx, handle, keys)
 }
 
 // copiesFailing is a run store that keeps and takes no dropped delivery while on.
