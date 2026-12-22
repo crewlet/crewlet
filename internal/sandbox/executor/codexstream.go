@@ -248,6 +248,8 @@ func (d *codexEvents) Line(line []byte) {
 		d.keepRollout(ev.Line)
 	case codexRequestsEvent:
 		d.asked = codexAsked{}
+	case codexLoggedEvent:
+		d.asked.relogged()
 	case codexRequestEvent:
 		d.asked.logged(ev)
 	case codexCappedEvent:

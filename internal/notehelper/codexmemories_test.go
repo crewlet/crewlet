@@ -6,187 +6,340 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
-// holdLock takes the flock of the lock beside the memory directory dir, as
-// Codex does while it writes one, until the test ends or let is called.
-func holdLock(t *testing.T, dir string) (let func()) {
-	t.Helper()
-	file, err := os.OpenFile(dir+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = file.Close() })
-	return func() { _ = file.Close() }
+// memorySpan is a job of the run as it stands from one time after the last turn
+// began to another, at work, then as it ended.
+type memorySpan struct {
+	kind     string
+	from, to time.Duration // to 0 for one that never ends
+	ends     string        // its status then, "" for done, "gone" for another's
 }
 
-// CODEX'S MEMORY WORK IS OVER ONCE ITS LOCK STANDS AND IS FREE, and never
-// before: none yet is work that still learns, a held one work that writes. A
-// free one proves the last turn's work alone, so where a later turn began over
-// an earlier's, or a second memory's lock never came, the wait ends once the
-// server's log is quiet, unsure. A held lock is never quiet's to end, a log that
-// grows is never quiet, a server gone or an end asked is said as that, and a Codex
-// that keeps no memory in the run's thread is waited for not at all.
+// CODEX'S MEMORY WORK IS OVER ONCE NO JOB OF THE RUN'S IS AT WORK AND NONE CAN
+// STILL BE CLAIMED: at once where each memory kept was written for the last turn,
+// else half a minute after that turn began or a job of the run's ended. A job at
+// work is held for while the log grows; one that is another Codex's now, or that
+// runs beside a silent log, is not told.
 //
-// Mutations, each red: take no lock, or a held one, for work that is over; ignore
-// the turn begun over another's; want one lock of two; let quiet end a held wait;
-// start no quiet again as the log grows; wait on a server gone, or a Codex that
-// keeps none; ask of no thread, or of it alone; take one that says nothing for none.
-func TestCodexsMemoryWorkIsOverOnceItsLockIsFree(t *testing.T) {
+// Mutations, each red: count from the turn alone; take a job at work for over, or
+// a memory written before the last turn, one that failed or one of two for that
+// turn's; let a log that grows end the wait, or a silent one not; miss a job taken
+// over; wait on a server gone, or a Codex that keeps none; end on one read that
+// failed, or never.
+func TestCodexsMemoryWorkIsOverOnceNoJobIsLeft(t *testing.T) {
 	t.Parallel()
-	const v1, v2 = "memories", "memories_v2"
-	both := map[string]any{"version": "v1", "dual_write": true}
-	list := func(on bool) (any, *rpcError) {
-		return map[string]any{"data": []map[string]any{{"name": "hooks", "enabled": !on}, {"name": "memories", "enabled": on}}}, nil
-	}
-	refused := func(string) (any, *rpcError) { return nil, &rpcError{Code: -32600, Message: "no such thing"} }
+	const learn, settle, quiet, bound = "memory_stage1", 30 * time.Second, 6 * time.Minute, time.Hour
+	none := errors.New("no store")
 	for name, c := range map[string]struct {
-		free, held []string
-		let        bool // the held lock let go once the wait has begun
-		turns      string
-		memories   map[string]any
-		grows      bool // the log is longer at every other look
-		quiet      int
-		bound      int
-		gone       bool // no server listens
-		ended      bool // an end is asked before the wait
-		once       bool
-		features   func(thread string) (any, *rpcError) // its list of features, nil for none of them
-		want       string
+		jobs   []memorySpan
+		writes int
+		off    bool // Codex keeps no memory in the run's thread
+		silent bool // the log says nothing
+		unread func(at time.Duration) bool
+		gone   time.Duration
+		ended  time.Duration
+		once   bool
+		began  time.Duration // the last turn's start before the wait
+		want   string
+		at     time.Duration
 	}{
-		"free":                             {free: []string{v2}, turns: "0\n", want: memoriesDone},
-		"held, then let go":                {held: []string{v2}, let: true, turns: "0\n", want: memoriesDone},
-		"held to the bound":                {held: []string{v2}, turns: "0\n", quiet: 1, bound: 3, want: memoriesCut},
-		"none yet, and a log that grows":   {turns: "0\n", grows: true, quiet: 2, bound: 5, want: memoriesCut},
-		"none ever":                        {turns: "0\n", quiet: 1, want: memoriesUnsure},
-		"a later turn after the earlier's": {free: []string{v2}, turns: "0\n1\n", want: memoriesDone},
-		"a later turn over the earlier's":  {free: []string{v2}, turns: "0\n0\n", quiet: 1, want: memoriesUnsure},
-		"both, one free":                   {free: []string{v1}, turns: "0\n", memories: both, quiet: 1, want: memoriesUnsure},
-		"both free":                        {free: []string{v1, v2}, turns: "0\n", memories: both, want: memoriesDone},
-		"both, a later turn over one": {free: []string{v1, v2}, turns: "0\n1\n", memories: both, quiet: 1,
-			want: memoriesUnsure},
-		"the newer alone, chosen": {free: []string{v2}, turns: "0\n",
-			memories: map[string]any{"version": "v2", "dual_write": true}, want: memoriesDone},
-		"no older memory to write beside": {free: []string{v2}, turns: "0\n",
-			memories: map[string]any{"dual_write": true}, want: memoriesDone},
-		"no server":      {held: []string{v2}, turns: "0\n", gone: true, want: memoriesCrashed},
-		"one look, free": {free: []string{v2}, turns: "0\n", once: true, want: memoriesDone},
-		"one look, held": {held: []string{v2}, turns: "0\n", once: true, want: memoriesCut},
-		"an end asked":   {held: []string{v2}, turns: "0\n", ended: true, want: memoriesCut},
-		"a Codex that keeps none": {turns: "0\n0\n", want: memoriesDone,
-			features: func(string) (any, *rpcError) { return list(false) }},
-		"none in this thread alone": {turns: "0\n", want: memoriesDone,
-			features: func(thread string) (any, *rpcError) { return list(thread != "t-1") }},
-		"none, in a thread it let go": {turns: "0\n", want: memoriesDone, features: func(thread string) (any, *rpcError) {
-			if thread != "" {
-				return refused(thread)
-			}
-			return list(false)
-		}},
-		"one kept, said": {turns: "0\n", quiet: 1, want: memoriesUnsure,
-			features: func(string) (any, *rpcError) { return list(true) }},
-		"one that lists no features": {turns: "0\n", quiet: 1, want: memoriesUnsure, features: refused},
+		"nothing to do":            {want: memoriesDone, at: settle},
+		"nothing, a turn long ago": {began: time.Minute, want: memoriesDone},
+		"learned, then written": {jobs: []memorySpan{{kind: learn, from: 2 * time.Second, to: 20 * time.Minute},
+			{kind: memoryWritten, from: 20*time.Minute + 20*time.Second, to: 25 * time.Minute}}, want: memoriesDone, at: 25 * time.Minute},
+		"learned, nothing written": {jobs: []memorySpan{{kind: learn, from: 2 * time.Second, to: 20 * time.Minute}},
+			want: memoriesDone, at: 20*time.Minute + settle},
+		"written before the last turn": {jobs: []memorySpan{{kind: memoryWritten, from: -5 * time.Second, to: 4 * time.Second}},
+			want: memoriesDone, at: 4*time.Second + settle},
+		"a writing that failed": {jobs: []memorySpan{{kind: memoryWritten, from: 0, to: 4 * time.Second, ends: "error"}},
+			want: memoriesDone, at: 4*time.Second + settle},
+		"both kept, one written": {writes: 2, jobs: []memorySpan{{kind: memoryWritten, from: 0, to: 4 * time.Second}},
+			want: memoriesDone, at: 4*time.Second + settle},
+		"both kept and written": {writes: 2, jobs: []memorySpan{{kind: memoryWritten, from: 0, to: 4 * time.Second},
+			{kind: memoryWritten, from: 5 * time.Second, to: 9 * time.Second}}, want: memoriesDone, at: 9 * time.Second},
+		"at work to the bound":  {jobs: []memorySpan{{kind: learn}}, want: memoriesCut, at: bound},
+		"at work, a silent log": {jobs: []memorySpan{{kind: learn}}, silent: true, want: memoriesUnsure, at: quiet},
+		"taken over": {jobs: []memorySpan{{kind: learn, to: 10 * time.Minute, ends: "gone"}}, want: memoriesUnsure,
+			at: 10 * time.Minute},
+		"no memory kept":      {off: true, want: memoriesDone},
+		"none kept, no store": {off: true, unread: func(time.Duration) bool { return true }, want: memoriesDone},
+		"none kept now, a job at work": {off: true, jobs: []memorySpan{{kind: learn, to: time.Minute}}, want: memoriesDone,
+			at: time.Minute},
+		"its server gone":     {jobs: []memorySpan{{kind: learn}}, gone: time.Minute, want: memoriesCrashed, at: time.Minute},
+		"an end asked":        {jobs: []memorySpan{{kind: learn}}, ended: time.Minute, want: memoriesCut, at: time.Minute},
+		"one look, at work":   {jobs: []memorySpan{{kind: learn}}, once: true, began: time.Hour, want: memoriesCut},
+		"one look, too early": {once: true, want: memoriesCut},
+		"one look, over":      {once: true, began: time.Hour, want: memoriesDone},
+		"a store not read once": {unread: func(at time.Duration) bool { return at < 5*time.Second }, want: memoriesDone,
+			at: settle},
+		"a store never read":     {unread: func(time.Duration) bool { return true }, at: settle},
+		"one look, no such read": {once: true, unread: func(time.Duration) bool { return true }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			home := t.TempDir()
-			let := func() {}
-			for _, dir := range c.free {
-				holdLock(t, filepath.Join(home, dir))()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				last := start.Add(-c.began)
+				ctx, cancel := context.WithTimeout(t.Context(), cmp.Or(c.ended, bound))
+				defer cancel()
+				gone := make(chan struct{})
+				if c.gone > 0 {
+					left := time.AfterFunc(c.gone, func() { close(gone) })
+					defer left.Stop()
+				}
+				seen := map[int]bool{}
+				w := memoryWait{keeps: !c.off, writes: max(c.writes, 1), gone: gone, last: last, settle: settle, quiet: quiet,
+					size: func() int64 {
+						if c.silent {
+							return 0
+						}
+						return int64(time.Since(start))
+					},
+					jobs: func(context.Context) (map[memoryJob]jobState, error) {
+						at := time.Since(start)
+						if c.unread != nil && c.unread(at) {
+							return nil, none
+						}
+						jobs := map[memoryJob]jobState{}
+						for i, s := range c.jobs {
+							job, state := memoryJob{kind: s.kind, key: string(rune('a' + i))}, jobState{status: memoryAtWork,
+								started: start.Add(s.from).Unix()}
+							switch over := s.to != 0 && at >= s.to; {
+							case at < s.from || over && s.ends == "gone":
+								continue
+							case over:
+								state.status, state.ended = cmp.Or(s.ends, memoryOver), start.Add(s.to).Unix()
+							default:
+								seen[i] = true
+							}
+							jobs[job] = state
+						}
+						return jobs, nil
+					}}
+				got, err := w.wait(ctx, c.once)
+				if at := time.Since(start); got != c.want || (err == nil) != (c.want != "") || at != c.at {
+					t.Errorf("the wait said %q (%v) after %v, want %q after %v", got, err, at, c.want, c.at)
+				}
+				if len(seen) != len(c.jobs) {
+					t.Errorf("the wait saw %d of its %d jobs at work", len(seen), len(c.jobs))
+				}
+			})
+		})
+	}
+}
+
+// memoriesHome is a home whose databases, by their place in it, are fixtures of
+// testdata/codexjobs, each beside its log.
+func memoriesHome(t *testing.T, stores map[string]string) string {
+	t.Helper()
+	home := t.TempDir()
+	for at, name := range stores {
+		for from, to := range map[string]string{".store": "", ".wal": "-wal"} {
+			raw, err := os.ReadFile(filepath.Join("testdata", "codexjobs", name+from))
+			if err == nil {
+				err = os.MkdirAll(filepath.Dir(filepath.Join(home, at)), 0o700)
 			}
-			for _, dir := range c.held {
-				let = holdLock(t, filepath.Join(home, dir))
+			if err == nil {
+				err = os.WriteFile(filepath.Join(home, at+to), raw, 0o600)
 			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			socket := filepath.Join(home, "none")
-			if !c.gone {
-				socket = fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
-					switch {
-					case method == "experimentalFeature/list" && c.features != nil:
-						asked := struct{ ThreadID string }{}
-						_ = json.Unmarshal(params, &asked)
-						return c.features(asked.ThreadID)
-					case method != "config/read":
-						return map[string]any{}, nil
-					}
-					if c.let {
-						let()
-					}
-					if c.ended {
-						cancel()
-					}
-					return map[string]any{"config": map[string]any{"memories": c.memories}}, nil
-				})
-			}
-			turns := filepath.Join(home, "turns")
-			if err := os.WriteFile(turns, []byte(c.turns), 0o600); err != nil {
+			if err != nil {
 				t.Fatal(err)
 			}
-			looks := int64(0)
-			got, err := waitMemories(ctx, memoriesConfig{Socket: socket, Log: "unread", Turns: turns,
-				Dirs: []string{filepath.Join(home, v1), filepath.Join(home, v2)}, Quiet: cmp.Or(c.quiet, 60),
-				Bound: cmp.Or(c.bound, 60)}, "t-1", c.once, func() int64 {
-				if c.grows {
-					looks++
+		}
+	}
+	return home
+}
+
+// THE RUN'S JOBS ARE THOSE ITS OWN THREAD CLAIMED SINCE IT BEGAN, read of each
+// store as its log has it: never one another Codex is at on the same home, nor
+// one an earlier run of the thread was killed in. A store Codex has not made
+// holds none; none made, or one of another form, is an error.
+//
+// Mutations, each red: count another thread's; or an earlier run's; read the
+// store without its log; take no store, or one that does not read, for no jobs.
+func TestARunsMemoryJobsAreItsOwnThreads(t *testing.T) {
+	t.Parallel()
+	home := memoriesHome(t, map[string]string{"v2.sqlite": "run"})
+	if err := os.WriteFile(filepath.Join(home, "torn.sqlite"), []byte("SQLite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := func(names ...string) (paths []string) {
+		for _, name := range names {
+			paths = append(paths, filepath.Join(home, name))
+		}
+		return paths
+	}
+	two := map[string]jobState{"t-a": {"done", 1000, 1040}, "t-b": {"running", 1005, 0}}
+	for name, c := range map[string]struct {
+		stores []string
+		thread string
+		began  int64
+		want   map[string]jobState // by key, nil for an error
+	}{
+		"the run's":        {stores: at("v1.sqlite", "v2.sqlite"), thread: "t-1", began: 1000, want: two},
+		"a later turn's":   {stores: at("v2.sqlite"), thread: "t-1", began: 1001, want: map[string]jobState{"t-b": two["t-b"]}},
+		"another thread's": {stores: at("v2.sqlite"), thread: "t-3", began: 1000, want: map[string]jobState{}},
+		"no store":         {stores: at("v1.sqlite"), thread: "t-1", began: 1000},
+		"another form":     {stores: at("v2.sqlite", "torn.sqlite"), thread: "t-1", began: 1000},
+	} {
+		jobs, err := readJobs(t.Context(), osFiles{}, c.stores, c.thread, time.Unix(c.began, 0))
+		got := map[string]jobState{}
+		for job, state := range jobs {
+			got[job.key] = state
+		}
+		if (err != nil) != (c.want == nil) || !maps.Equal(got, c.want) {
+			t.Errorf("%s: the jobs read as %v (%v), want %v", name, got, err, c.want)
+		}
+	}
+}
+
+// CODEX SAYS WHERE ITS DATABASES ARE AND HOW MANY MEMORIES A TURN WRITES: its
+// configuration's directory before its environment's, before its home; and both
+// memories where a person has it write the newer beside the older they chose or
+// still have.
+//
+// Mutations, each red: put the environment first, or read neither; count both
+// with no older one there, or with the newer chosen, or one of two.
+func TestCodexSaysWhereItsMemoriesJobsAre(t *testing.T) {
+	t.Parallel()
+	both := func(version string) map[string]any { return map[string]any{"version": version, "dual_write": true} }
+	for name, c := range map[string]struct {
+		config, env string
+		memories    map[string]any
+		older       bool // the older memory's directory stands
+		refused     bool
+		home        string
+		writes      int
+	}{
+		"its home":                  {home: "home", writes: 1},
+		"its environment's":         {env: "env", home: "env", writes: 1},
+		"its configuration's":       {config: "config", env: "env", home: "config", writes: 1},
+		"a refusal":                 {refused: true, home: "home", writes: 1},
+		"both, the older chosen":    {memories: both("v1"), home: "home", writes: 2},
+		"both, the newer chosen":    {memories: both("v2"), older: true, home: "home", writes: 1},
+		"both, the older there":     {memories: both(""), older: true, home: "home", writes: 2},
+		"both, no older one":        {memories: both(""), home: "home", writes: 1},
+		"one, the older one chosen": {memories: map[string]any{"version": "v1"}, older: true, home: "home", writes: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			if c.older {
+				if err := os.MkdirAll(filepath.Join(root, "home", "memories"), 0o700); err != nil {
+					t.Fatal(err)
 				}
-				return looks / 2
+			}
+			in := func(dir string) string {
+				if dir == "" {
+					return ""
+				}
+				return filepath.Join(root, dir)
+			}
+			socket := fakeCodex(t, func(method string, _ json.RawMessage) (any, *rpcError) {
+				switch {
+				case method != "config/read":
+					return map[string]any{}, nil
+				case c.refused:
+					return nil, &rpcError{Code: -32600, Message: "no such thing"}
+				}
+				config := map[string]any{"memories": c.memories}
+				if c.config != "" {
+					config["sqlite_home"] = in(c.config)
+				}
+				return map[string]any{"config": config}, nil
 			})
-			if err != nil || got != c.want {
-				t.Errorf("the wait said %q (%v), want %q", got, err, c.want)
+			a, err := askAppServer(t.Context(), socket, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.close()
+			writes, stores, err := memoriesKept(t.Context(), a, memoriesConfig{Home: in("home"),
+				Dirs: []string{"memories", "memories_v2"}, Stores: []string{"1.sqlite", "2.sqlite"}},
+				func(string) string { return in(c.env) })
+			want := []string{filepath.Join(in(c.home), "1.sqlite"), filepath.Join(in(c.home), "2.sqlite")}
+			if err != nil || writes != c.writes || !slices.Equal(stores, want) {
+				t.Errorf("it writes %d memories, their jobs in %v (%v), want %d in %v", writes, stores, err, c.writes, want)
 			}
 		})
 	}
 }
 
-// A TURN TAKES THE LAST ONE'S FREE LOCK AWAY, so the next is its own work's, and
-// says how many it took; it leaves one that is held, which Codex must not lose
-// from under itself, and says none.
+// THE STEP ASKS CODEX, READS ITS JOBS AND SAYS ONE WORD of the run its script
+// names: a job at work, whatever the thread's memory is switched to since; none
+// kept in the thread, told by the thread or, where Codex let it go, by its
+// settings; or no server. One it cannot tell is exit 1 and no word.
 //
-// Mutations, each red: remove a held lock; leave a free one; say a held one free.
-func TestATurnTakesTheLastOnesLockAway(t *testing.T) {
+// Mutations, each red: ask of no thread, or of it alone; take a Codex that says
+// nothing for one that keeps none; take a store that is not there for no work.
+func TestAWaitForCodexsMemorySaysOneWord(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	one, two := filepath.Join(home, "memories"), filepath.Join(home, "memories_v2")
-	turns, config := filepath.Join(home, "turns"), filepath.Join(home, "config.json")
-	raw, _ := json.Marshal(memoriesConfig{Socket: "s", Log: "l", Dirs: []string{one, two}, Turns: turns, Bound: 1, Quiet: 1})
-	if err := os.WriteFile(config, raw, 0o600); err != nil {
-		t.Fatal(err)
+	list := func(on bool) (any, *rpcError) {
+		return map[string]any{"data": []map[string]any{{"name": "hooks", "enabled": !on}, {"name": "memories", "enabled": on}}}, nil
 	}
-	due := func() {
-		t.Helper()
-		var errs bytes.Buffer
-		if code, once := runOnce(t.Context(), []string{"-adapter", "codex-memories-due", "-config", config},
-			func(string) string { return "" }, strings.NewReader(""), &errs, &errs); !once || code != exitDone {
-			t.Fatalf("exit %d: %s", code, errs.String())
-		}
-	}
-	stands := func(dir string) bool {
-		_, err := os.Lstat(dir + ".lock")
-		return !errors.Is(err, fs.ErrNotExist)
-	}
-	due()
-	holdLock(t, one)()
-	holdLock(t, two)()
-	due()
-	if stands(one) || stands(two) {
-		t.Error("a free lock was left standing")
-	}
-	holdLock(t, two)
-	due()
-	if !stands(two) {
-		t.Error("a held lock was removed")
-	}
-	if said, err := os.ReadFile(turns); err != nil || string(said) != "0\n2\n0\n" {
-		t.Errorf("the turns say %q (%v), want 0, 2 and 0 free", said, err)
+	refused := func(string) (any, *rpcError) { return nil, &rpcError{Code: -32600, Message: "no such thing"} }
+	all := func(on bool) func(string) (any, *rpcError) { return func(string) (any, *rpcError) { return list(on) } }
+	for name, c := range map[string]struct {
+		stores   map[string]string
+		features func(thread string) (any, *rpcError)
+		turns    string
+		gone     bool
+		says     string
+		code     int
+	}{
+		"at work":                   {stores: map[string]string{"2.sqlite": "run"}, features: all(true), says: "cut\n"},
+		"at work, switched off":     {stores: map[string]string{"2.sqlite": "run"}, features: all(false), says: "cut\n"},
+		"over, a later run's":       {stores: map[string]string{"2.sqlite": "run"}, features: all(true), turns: "2000\n", says: "done\n"},
+		"no store, a memory kept":   {features: all(true), code: exitError},
+		"no store, nothing listed":  {features: refused, code: exitError},
+		"no store, none kept":       {features: all(false), says: "done\n"},
+		"none in this thread alone": {features: func(thread string) (any, *rpcError) { return list(thread != "t-1") }, says: "done\n"},
+		"none, in a thread it let go": {says: "done\n", features: func(thread string) (any, *rpcError) {
+			if thread != "" {
+				return refused(thread)
+			}
+			return list(false)
+		}},
+		"no server":     {gone: true, says: "crashed\n"},
+		"no turn begun": {turns: "\n", features: all(true), code: exitError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home := memoriesHome(t, c.stores)
+			socket := filepath.Join(home, "none")
+			if !c.gone {
+				socket = fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+					if method != "experimentalFeature/list" {
+						return map[string]any{}, nil
+					}
+					asked := struct{ ThreadID string }{}
+					_ = json.Unmarshal(params, &asked)
+					return c.features(asked.ThreadID)
+				})
+			}
+			config, turns := filepath.Join(home, "config.json"), filepath.Join(home, "turns")
+			raw, _ := json.Marshal(memoriesConfig{Socket: socket, Log: filepath.Join(home, "log"), Home: home,
+				Dirs: []string{"memories", "memories_v2"}, Stores: []string{"1.sqlite", "2.sqlite"}, Turns: turns,
+				Bound: 3600, Settle: 30, Quiet: 360})
+			for path, held := range map[string]string{config: string(raw), turns: cmp.Or(c.turns, "1000\n1002\n")} {
+				if err := os.WriteFile(path, []byte(held), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out, errs bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "codex-memories", "-config", config, "-thread", "t-1", "-once"},
+				func(string) string { return "" }, strings.NewReader(""), &out, &errs)
+			if !once || code != c.code || out.String() != c.says || (code == exitDone) != (errs.Len() == 0) {
+				t.Errorf("it exits %d saying %q (%s), want %d and %q", code, out.String(), errs.String(), c.code, c.says)
+			}
+		})
 	}
 }

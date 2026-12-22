@@ -13,24 +13,29 @@ import (
 // CODEX WRITES ITS MEMORY BESIDE A RUN'S TURNS and goes on after the last, so a
 // run whose memory is kept holds its server until that is done
 // ([sandbox.PassMemory]), its answer out before. The note helper tells when, by
-// the lock Codex holds over it (internal/notehelper's codex-memories); stopped
+// Codex's own record of the work (internal/notehelper's codex-memories); stopped
 // earlier, what the run learned waits for a later one and what it had asked for
 // may be uncounted.
 
 // codexMemoryWait is the bounds of that wait, the zero for none: the whole of
-// it, and how long a log that says nothing takes the work for over where the lock
-// alone cannot tell.
-type codexMemoryWait struct{ bound, quiet time.Duration }
+// it, how long none of the work is claimed before it is over, and how long
+// claimed work goes on beside a log that says nothing.
+type codexMemoryWait struct{ bound, settle, quiet time.Duration }
 
 // codexMemoryBound is the lease Codex itself gives each of its memory's jobs
 // (JOB_LEASE_SECONDS), past which another Codex takes the job for a dead one's:
-// none it still counts as alive is cut. codexMemoryQuiet is past the longest a
-// model takes to begin or go on with one reply; codexMemoryExit is room for the
-// script to record how the wait ended before the engine's own bound.
+// none it still counts as alive is cut. codexMemorySettle is past what comes
+// before a claim: a few reads of its databases, the claim in the second the turn
+// starts (measured, 0.171.0 on an API key), and on a ChatGPT sign-in one request
+// for the plan's limits, not measured, which the rest is for. codexMemoryQuiet is past the five minutes Codex
+// waits on a silent reply (DEFAULT_STREAM_IDLE_TIMEOUT_MS) before it asks again;
+// codexMemoryExit is room for the script to record how the wait ended before the
+// engine's own bound.
 const (
-	codexMemoryBound = time.Hour
-	codexMemoryQuiet = 2 * time.Minute
-	codexMemoryExit  = 30 * time.Second
+	codexMemoryBound  = time.Hour
+	codexMemorySettle = 30 * time.Second
+	codexMemoryQuiet  = 6 * time.Minute
+	codexMemoryExit   = 30 * time.Second
 )
 
 // codexMemoryWaits is the wait of a run of this build.
@@ -38,7 +43,7 @@ func codexMemoryWaits() codexMemoryWait {
 	if !codexKeepsMemory() {
 		return codexMemoryWait{}
 	}
-	return codexMemoryWait{bound: codexMemoryBound, quiet: codexMemoryQuiet}
+	return codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet}
 }
 
 var _ finisher = Codex{}
@@ -60,10 +65,10 @@ func (w codexMemoryWait) pass() time.Duration {
 // figure is marked for the run rather than read off a request.
 const codexMemoryUncountedEvent = "crewlet.memory_uncounted"
 
-// CodexMemories configures the note helper's two memory steps.
+// CodexMemories configures the note helper's wait.
 func (p Paths) CodexMemories() string { return p.WorkDir() + "/codex-memories.json" }
 
-// CodexMemoryTurns is where those steps keep how each turn found the lock.
+// CodexMemoryTurns is where the script says when each turn began.
 func (p Paths) CodexMemoryTurns() string { return p.WorkDir() + "/codex-memory-turns" }
 
 // codexMemoriesConfig writes [Paths.CodexMemories], nothing without a wait.
@@ -71,35 +76,36 @@ func codexMemoriesConfig(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
 		return ""
 	}
-	dirs := make([]string, len(codexMemoryDirs))
-	for i, dir := range codexMemoryDirs {
-		dirs[i] = paths.CodexHome() + "/" + dir
-	}
-	raw, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(), "log": paths.CodexServerLog(), "dirs": dirs,
+	raw, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(), "log": paths.CodexServerLog(),
+		"home": paths.CodexHome(), "dirs": codexMemoryDirs, "stores": codexMemoryStores,
 		"turns": paths.CodexMemoryTurns(), "bound_seconds": waitSeconds(wait.bound),
-		"quiet_seconds": waitSeconds(wait.quiet)}) // strings and ints cannot fail to encode
+		"settle_seconds": waitSeconds(wait.settle),
+		"quiet_seconds":  waitSeconds(wait.quiet)}) // strings and ints cannot fail to encode
 	return fmt.Sprintf("rm -f %s; printf '%%s\\n' %s > %s\n", shellword.Quote(paths.CodexMemoryTurns()),
 		shellword.Quote(string(raw)), shellword.Quote(paths.CodexMemories()))
 }
 
-// codexMemories is the note helper's step adapter on that file.
-func codexMemories(paths Paths, adapter string) string {
-	return shellword.Quote(paths.CodexNoteHelper()) + " -adapter " + adapter + " -config " +
-		shellword.Quote(paths.CodexMemories())
-}
-
-// codexMemoriesWait is the wait itself, naming the run's thread, whose own
-// configuration says whether Codex keeps a memory in it at all.
+// codexMemoriesWait is the note helper's wait on that file, naming the run's
+// thread, by which Codex records whose work is whose.
 func codexMemoriesWait(paths Paths) string {
-	return codexMemories(paths, "codex-memories") + ` -thread "$tid"`
+	return shellword.Quote(paths.CodexNoteHelper()) + " -adapter codex-memories -config " +
+		shellword.Quote(paths.CodexMemories()) + ` -thread "$tid"`
 }
 
-// codexTurnDue readies the wait for the turn about to start.
+// codexWorkEnded is the note helper's step that ends the commands the run left
+// running, and says whether a sub-agent of it still works.
+func codexWorkEnded(paths Paths) string {
+	q := shellword.Quote
+	return q(paths.CodexNoteHelper()) + " -adapter codex-end-work -socket " + q(paths.CodexSocket()) +
+		" -thread-file " + q(paths.CodexThread())
+}
+
+// codexTurnDue says when the turn about to start began.
 func codexTurnDue(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
 		return ""
 	}
-	return codexMemories(paths, "codex-memories-due") + " < /dev/null; "
+	return openCodeClock + " >> " + shellword.Quote(paths.CodexMemoryTurns()) + "; "
 }
 
 // codexTurnWritten is how many tenths of a second a held run waits for Codex to
@@ -113,12 +119,13 @@ func codexPassesEnded(paths Paths, outcome string) string {
 		passesEndedVersion, sandbox.PassMemory, outcome, ended, ended, ended)
 }
 
-// codexPasses is the end of [codexRun] for a run whose last turn completed and
-// which nothing stops: what its turns left is read into the stream (`answered`),
-// the marker says only the memory is left ([Paths.Finishing]), and the server
-// is held until it is done. WITHIN THE HARNESS'S STEP, since a poll takes a
-// script past it for one that is ending ([harnessOver]). An end asked of the
-// run meanwhile cuts the wait, said as that.
+// codexPasses is the end of [codexRun] for a run whose answer stands and which
+// nothing stops: what its turns left is read into the stream (`answered`), the
+// marker says only the memory is left ([Paths.Finishing]), and the server is held
+// until it is done. NOTHING ELSE OF THE RUN GOES ON MEANWHILE: its commands are
+// ended first, and one with a sub-agent at work is not held, its server stopped
+// as ever. WITHIN THE HARNESS'S STEP, since a poll takes a script past it for one
+// that is ending ([harnessOver]). An end asked of the run meanwhile cuts the wait.
 func codexPasses(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
 		return ""
@@ -131,9 +138,11 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`if [ "$c" = 0 ] && [ ! -s %s ] && [ ! -e %s ] && [ ! -e %s ]; then`, q(paths.CodexCapFired()),
 		q(paths.CodexHelperLost()), q(paths.CodexHelperEnded()))
+	line(`thread || :; %s < /dev/null > %s & cp=$!; wait "$cp"; cp=`, codexWorkEnded(paths), said)
+	line(`if [ "$(cat %s 2> /dev/null)" = %s ]; then`, said, workSaidOver)
 	// THE LAST TURN'S END IN ITS ROLLOUT, which a stopped server had written: this
 	// one still runs, and writes it a moment after it said the turn is over.
-	line(`thread || :; found; pw=; while [ -n "$r" ] && [ "${#pw}" -lt %d ] && tail -n 20 "$r" 2> /dev/null | grep -E '^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"event_msg","payload":[{]"type":"(task_started|task_complete|turn_aborted)"' | tail -n 1 | grep -q '"type":"task_started"'; do pw=x$pw; sleep 0.1; done`,
+	line(`found; pw=; while [ -n "$r" ] && [ "${#pw}" -lt %d ] && crpast "$before" "$r" 2> /dev/null | grep -E '^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"event_msg","payload":[{]"type":"(task_started|task_complete|turn_aborted)"' | tail -n 1 | grep -q '"type":"task_started"'; do pw=x$pw; sleep 0.1; done`,
 		codexTurnWritten)
 	line(`settled; answered; cp=`)
 	line(`trap 'end "$cp"; %s; exit 143' TERM`, strings.ReplaceAll(codexPassesEnded(paths, string(sandbox.PassCut)), "'", `'\''`))
@@ -143,24 +152,43 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 		memoriesSaidDone, sandbox.PassDone, memoriesSaidCrashed, sandbox.PassCrashed, sandbox.PassCut)
 	line(`%s`, codexPassesEnded(paths, `"$mo"`))
 	line(`fi`)
+	line(`fi`)
 	return b.String()
 }
 
 // What codex-memories says of the wait (internal/notehelper): over, or its
-// server gone; any other word is a wait that ended before it could tell.
+// server gone; any other word is a wait that ended before it could tell. And
+// what codex-end-work says where nothing of the run's still runs.
 const (
 	memoriesSaidDone    = "done"
 	memoriesSaidCrashed = "crashed"
+	workSaidOver        = "over"
 )
 
 // codexMemoryCounted is the part of a run's script that marks its figure where
 // its memory was not known to be done, as the server is about to be stopped:
-// a run that held for it has said so, and any other is looked at once.
+// a run that held for it has said so, and any other is looked at once, but for
+// one whose server is gone. mj says that it was judged ([codexMemoryCut]).
 func codexMemoryCounted(paths Paths, wait codexMemoryWait) string {
 	if wait == (codexMemoryWait{}) {
 		return ""
 	}
-	return fmt.Sprintf(`grep -q '"outcome":"%s"' %s 2> /dev/null || [ "$(%s -once < /dev/null)" = %s ] || printf '{"type":"%s"}\n'`+"\n",
-		sandbox.PassDone, shellword.Quote(paths.PassesEnded()), codexMemoriesWait(paths),
-		memoriesSaidDone, codexMemoryUncountedEvent)
+	return fmt.Sprintf(`%s || { ! gone "$apid" && [ "$(%s -once < /dev/null)" = %s ]; } || printf '{"type":"%s"}\n'; mj=1`+"\n",
+		codexMemoryDone(paths), codexMemoriesWait(paths), memoriesSaidDone, codexMemoryUncountedEvent)
+}
+
+// codexMemoryDone is whether the run held for its memory until that was done.
+func codexMemoryDone(paths Paths) string {
+	return fmt.Sprintf(`grep -q '"outcome":"%s"' %s 2> /dev/null`, sandbox.PassDone, shellword.Quote(paths.PassesEnded()))
+}
+
+// codexMemoryCut is [codexMemoryCounted] for a script torn down, its server
+// stopped already: a run with a turn begun is marked unless its memory was done,
+// or it was judged before.
+func codexMemoryCut(paths Paths, wait codexMemoryWait) string {
+	if wait == (codexMemoryWait{}) {
+		return ":"
+	}
+	return fmt.Sprintf(`[ -n "${mj-}" ] || [ ! -e %s ] || %s || printf '{"type":"%s"}\n'`,
+		shellword.Quote(paths.CodexMemoryTurns()), codexMemoryDone(paths), codexMemoryUncountedEvent)
 }

@@ -49,7 +49,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a store put in place":             placeStoreCommand("/home/user/s.sqlite.restoring", "/home/user/s.sqlite", "1 3221225472"),
 		"a hash of Hermes's own skills":    hermesSumsCommand(hermesBundledSum, []string{"/home/user/a"}) + "\n" + hermesSumsCommand(hermesHubSum, []string{"/home/user/a"}),
 		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
-		"a run held for Codex's memory":    codexPasses(p, codexMemoryWait{bound: codexMemoryBound, quiet: codexMemoryQuiet}),
+		"a run held for Codex's memory":    codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet}),
 		"a held copy set aside":            setAsideScript(p.KimiHomeMCPConfig(), p.KimiMCPConfig())}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.

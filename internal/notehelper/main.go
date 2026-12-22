@@ -290,8 +290,8 @@
 // when the harness cannot be reached; 2 for a command line or environment it
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
-// codex-resume where the run may not start or it cannot tell, codex-settle
-// where it cannot read the threads,
+// codex-resume where the run may not start or it cannot tell, codex-settle,
+// codex-end-work and codex-memories where they cannot tell what still runs,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save

@@ -186,7 +186,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexAborted(paths))
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %s; exit "$1"; }`, serverLog)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; %s; rm -f %s; exit "$1"; }`,
+		codexMemoryCut(paths, times.memory), serverLog)
 	// said: the end of what the server printed, its retries' records left out. A
 	// line that is no JSON record is not the form asked for, so nothing tells
 	// whether it is a retry's: it is not said, only that it was there. `said all`

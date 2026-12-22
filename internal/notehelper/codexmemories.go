@@ -6,34 +6,36 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"slices"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
-// WHEN CODEX'S MEMORY WORK IS OVER (codex-memories-due, codex-memories). Codex
-// starts it beside each turn it is given and says its end nowhere: it learns
-// from earlier threads, then opens a lock file beside the memory's directory and
-// holds its flock until the memory is written, or lets it go where there is
-// nothing to write or it may not yet (memories/write/src at rust-v0.171.0, and
-// measured). So codex-memories-due removes the file before a turn, and
-// codex-memories waits until it stands and is free. A lock goes with its
-// process, so a file a killed Codex left holds nothing (measured).
+// WHEN CODEX'S MEMORY WORK IS OVER (codex-memories). Codex starts it beside each
+// turn it is given and says its end nowhere, but it keeps each job of it in a
+// database of its own, with the thread whose turn claimed it: one for each
+// earlier thread it learns from, then one for writing the memory, `done` once
+// that is written (memories/write/src and state/src at rust-v0.171.0). So the
+// wait reads those rows off the store as it stands ([quietCopy]). NEVER THE LOCK
+// Codex holds as it writes: another Codex on the same home may hold it, or have
+// left it, and nothing tells whose it is.
 
-// memoriesConfig is what -config names for both: the app-server's socket and
-// its log; the memory's directories, each lock beside its own; the file
-// codex-memories-due says in, a line a turn, how many locks stood free; and
-// the bounds, in seconds, on the whole wait and on a log that says nothing.
+// memoriesConfig is what -config names: the app-server's socket and its log;
+// Codex's home, its memory's directories there, oldest first, and each one's
+// database; the file the run's script says each turn's start in, a line each in
+// Unix seconds; and the bounds, in seconds, on the whole wait, on a job not yet
+// claimed, and on a log that says nothing.
 type memoriesConfig struct {
 	Socket string   `json:"socket"`
 	Log    string   `json:"log"`
+	Home   string   `json:"home"`
 	Dirs   []string `json:"dirs"`
+	Stores []string `json:"stores"`
 	Turns  string   `json:"turns"`
 	Bound  int      `json:"bound_seconds"`
+	Settle int      `json:"settle_seconds"`
 	Quiet  int      `json:"quiet_seconds"`
 }
 
@@ -46,97 +48,102 @@ func readMemoriesConfig(config string) (memoriesConfig, error) {
 	if err = json.Unmarshal(raw, &c); err != nil {
 		return memoriesConfig{}, fmt.Errorf("the memories config: %w", err)
 	}
-	if c.Socket == "" || c.Log == "" || len(c.Dirs) == 0 || c.Turns == "" || c.Bound <= 0 || c.Quiet <= 0 {
-		return memoriesConfig{}, errors.New("the memories config names no socket, log, directory, file of turns or bound")
+	if c.Socket == "" || c.Log == "" || c.Home == "" || len(c.Dirs) == 0 || len(c.Stores) == 0 || c.Turns == "" ||
+		c.Bound <= 0 || c.Settle <= 0 || c.Quiet <= 0 {
+		return memoriesConfig{}, errors.New("the memories config names no socket, log, home, directory, database, " +
+			"file of turns or bound")
 	}
 	return c, nil
 }
 
-// lockState is how a memory's lock file stands.
-type lockState string
+// readTurns is when the run's first turn began and its last.
+func readTurns(path string) (first, last time.Time, err error) {
+	raw, err := readBounded(path, maxConfig)
+	if err != nil {
+		return first, last, err
+	}
+	began := strings.Fields(string(raw))
+	if len(began) == 0 {
+		return first, last, errors.New("no turn is said to have begun")
+	}
+	at := func(said string) (time.Time, error) {
+		seconds, err := strconv.ParseInt(said, 10, 64)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("a turn's start: %w", err)
+		}
+		return time.Unix(seconds, 0), nil
+	}
+	if first, err = at(began[0]); err == nil {
+		last, err = at(began[len(began)-1])
+	}
+	return first, last, err
+}
 
+// memoryJob names a job of Codex's memory: its database, its kind and its key.
+type memoryJob struct{ store, kind, key string }
+
+// The kind of job that writes a memory, and the states of one Codex works on and
+// of one it did.
 const (
-	lockAbsent lockState = "absent"
-	lockHeld   lockState = "held"
-	lockFree   lockState = "free"
+	memoryWritten  = "memory_consolidate_global"
+	memoryAtWork   = "running"
+	memoryOver     = "done"
+	memoryJobTable = "jobs"
 )
 
-// memoryLock is how the lock of the memory directory dir stands, removed under
-// its own flock where remove and nobody holds it. A lock that cannot be tried
-// is free: Codex cannot take it either, and ends its work there.
-func memoryLock(dir string, remove bool) (lockState, error) {
-	name := dir + ".lock"
-	file, err := os.OpenFile(name, os.O_RDWR|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) //nolint:gosec // the lock Codex keeps beside its memory
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return lockAbsent, nil
-	case err != nil:
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
-		return lockHeld, nil
-	}
-	if remove {
-		return lockFree, os.Remove(name)
-	}
-	return lockFree, nil
+// jobState is a job as its row states it.
+type jobState struct {
+	status         string
+	started, ended int64 // Unix seconds, 0 for none
 }
 
-// memoryLocks is how each lock of dirs stands.
-func memoryLocks(dirs []string, remove bool) ([]lockState, error) {
-	states := make([]lockState, len(dirs))
-	for i, dir := range dirs {
-		var err error
-		if states[i], err = memoryLock(dir, remove); err != nil {
+// readJobs is the jobs in stores that a turn of thread claimed since began: ONE
+// AN EARLIER RUN WAS KILLED IN stays `running` under the same thread for an hour.
+// A store not there holds none; none of them there is an error, Codex making
+// the older before it listens.
+func readJobs(ctx context.Context, files storeFiles, stores []string, thread string,
+	began time.Time) (map[memoryJob]jobState, error) {
+
+	jobs, there := map[memoryJob]jobState{}, false
+	for _, store := range stores {
+		head, err := files.read(store, 1)
+		if err != nil {
+			return nil, storeUnread(store, err)
+		}
+		if head == nil {
+			continue
+		}
+		there = true
+		plain, wal, err := quietCopy(ctx, files, store)
+		if err != nil {
 			return nil, err
 		}
+		if plain, err = foldStore(plain, wal); err != nil {
+			return nil, fmt.Errorf("%s: %w", store, err)
+		}
+		rows, err := tableRows(plain, memoryJobTable, "kind", "job_key", "status", "worker_id", "started_at", "finished_at")
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", store, err)
+		}
+		for _, row := range rows {
+			kind, _ := row[0].(string)
+			key, _ := row[1].(string)
+			status, _ := row[2].(string)
+			started, _ := row[4].(int64)
+			ended, _ := row[5].(int64)
+			if row[3] == thread && started >= began.Unix() {
+				jobs[memoryJob{store, kind, key}] = jobState{status, started, ended}
+			}
+		}
 	}
-	return states, nil
+	if !there {
+		return nil, fmt.Errorf("no database of Codex's memory stands at %s", strings.Join(stores, " or "))
+	}
+	return jobs, nil
 }
 
-// freeLocks is how many of states are free, 0 where one is held.
-func freeLocks(states []lockState) int {
-	free := 0
-	for _, s := range states {
-		switch s {
-		case lockHeld:
-			return 0
-		case lockFree:
-			free++
-		}
-	}
-	return free
-}
-
-// runCodexMemoriesDue is codex-memories-due, run before each turn: exit 0 with
-// the turn's line written, 1 where it could not be, and the turn runs on.
-func runCodexMemoriesDue(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
-	err := func() error {
-		c, err := readMemoriesConfig(f.config)
-		if err != nil {
-			return err
-		}
-		states, err := memoryLocks(c.Dirs, true)
-		if err != nil {
-			return err
-		}
-		file, err := os.OpenFile(c.Turns, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // the run's own state
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(file, freeLocks(states))
-		return errors.Join(err, file.Close())
-	}()
-	if err != nil {
-		fmt.Fprintf(stderr, "notehelper: readying the wait for Codex's memory: %v\n", err)
-		return exitError
-	}
-	return exitDone
-}
-
-// What codex-memories says on stdout, one word: the work is over; it is as far
-// as anything tells; it was still at work when the wait ended; its server went.
+// What codex-memories says on stdout, one word: the work is over; it cannot be
+// told whether it is; it was still at work when the wait ended; its server went.
 const (
 	memoriesDone    = "done"
 	memoriesUnsure  = "unsure"
@@ -144,18 +151,23 @@ const (
 	memoriesCrashed = "crashed"
 )
 
-// memoriesPoll is how often the wait looks: a next message waits out what is
-// left of one, and a look is one open and one flock.
-const memoriesPoll = 200 * time.Millisecond
+// memoriesPoll is how often the wait looks, each a read of a store of some
+// megabytes at most; memoriesOnce bounds a single look, its dial and its calls,
+// which the run's script waits out before it stops the server.
+const (
+	memoriesPoll = time.Second
+	memoriesOnce = 30
+)
 
-// runCodexMemories is codex-memories: it waits until Codex's memory work is
-// over and says how it ended. A signal is an end asked of the run, so what still
-// runs is cut. Exit 1 where it cannot tell anything, saying why.
-func runCodexMemories(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+// runCodexMemories is codex-memories: it waits until the memory work of the run
+// on -thread is over and says how it ended. A signal is an end asked of the run,
+// so what still runs is cut. Exit 1 where it cannot tell anything, saying why.
+func runCodexMemories(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
+	getenv func(string) string) int {
 	c, err := readMemoriesConfig(f.config)
 	if err == nil {
 		var said string
-		if said, err = waitMemories(ctx, c, f.thread, f.once, logSize(c.Log)); err == nil {
+		if said, err = codexMemories(ctx, c, f.thread, f.once, getenv); err == nil {
 			_, err = fmt.Fprintln(stdout, said)
 		}
 	}
@@ -177,23 +189,22 @@ func logSize(path string) func() int64 {
 	}
 }
 
-// waitMemories is codex-memories' wait, one look of it where once, size its
-// log's. A LATER TURN'S WORK TAKES THE LOCK WHILE AN EARLIER TURN'S STILL LEARNS
-// (measured), and a free lock then proves only one of them over: where a later
-// turn began before the earlier's was, the wait ends once the server's log is
-// quiet too, unsure.
-func waitMemories(ctx context.Context, c memoriesConfig, thread string, once bool, size func() int64) (string, error) {
-	turns, err := readBounded(c.Turns, maxConfig)
+// codexMemories asks the app-server what the wait needs, then waits, one look of
+// it where once.
+func codexMemories(ctx context.Context, c memoriesConfig, thread string, once bool,
+	getenv func(string) string) (string, error) {
+
+	first, last, err := readTurns(c.Turns)
 	if err != nil {
 		return "", err
 	}
-	began := strings.Fields(string(turns))
-	if len(began) == 0 {
-		return "", errors.New("no turn was readied")
+	bound := c.Bound
+	if once {
+		bound = min(bound, memoriesOnce)
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Bound)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(bound)*time.Second)
 	defer cancel()
-	a, err := askAppServer(ctx, c.Socket, c.Bound)
+	a, err := askAppServer(ctx, c.Socket, min(bound, memoriesOnce))
 	switch {
 	case ctx.Err() != nil:
 		return memoriesCut, nil
@@ -201,10 +212,11 @@ func waitMemories(ctx context.Context, c memoriesConfig, thread string, once boo
 		return memoriesCrashed, nil //nolint:nilerr // a server that takes no dial has no memory work left
 	}
 	defer a.close()
-	on, err := memoriesOn(ctx, a, thread)
-	want := 0 // no memory kept, so none to wait for
-	if err == nil && on {
-		want, err = memoriesWanted(ctx, a, c.Dirs)
+	w := memoryWait{last: last, settle: time.Duration(c.Settle) * time.Second,
+		quiet: time.Duration(c.Quiet) * time.Second, size: logSize(c.Log), gone: a.gone()}
+	var stores []string
+	if w.keeps, err = memoriesOn(ctx, a, thread); err == nil {
+		w.writes, stores, err = memoriesKept(ctx, a, c, getenv)
 	}
 	if err != nil {
 		select {
@@ -216,32 +228,93 @@ func waitMemories(ctx context.Context, c memoriesConfig, thread string, once boo
 			return "", err
 		}
 	}
-	// AN EARLIER TURN'S WORK WAS OVER only where all its locks stood free.
-	overlapped := slices.ContainsFunc(began[1:], func(free string) bool {
-		n, err := strconv.Atoi(free)
-		return err != nil || n < want
-	})
+	w.jobs = func(ctx context.Context) (map[memoryJob]jobState, error) {
+		return readJobs(ctx, osFiles{}, stores, thread, first)
+	}
+	return w.wait(ctx, once)
+}
+
+// memoryWait is what a wait goes by: whether Codex keeps a memory in the run's
+// thread, how many it writes a turn, its jobs, the size of its server's log, the
+// server's end, the last turn's start, and the bounds on a job not yet claimed
+// and on a log that says nothing.
+type memoryWait struct {
+	keeps         bool
+	writes        int
+	jobs          func(ctx context.Context) (map[memoryJob]jobState, error)
+	size          func() int64
+	gone          <-chan struct{}
+	last          time.Time
+	settle, quiet time.Duration
+}
+
+// wait waits until the memory's work is over, one look of it where once.
+//
+// A JOB CODEX SKIPS LEAVES NO ROW (its plan nearly spent, nothing to learn, the
+// memory written hours ago, another Codex at it), so none at work is over only
+// once none has been claimed for settle, since the last turn began or a job
+// ended, or at once where each memory was written for that turn. A JOB THAT WAS
+// THE RUN'S AND IS NOT ANY MORE went to another Codex past its lease, and what
+// the run's still does for it nothing tells.
+func (w memoryWait) wait(ctx context.Context, once bool) (string, error) {
 	tick := time.NewTicker(memoriesPoll)
 	defer tick.Stop()
-	last := size()
-	quiet := time.NewTimer(time.Duration(c.Quiet) * time.Second)
+	size := w.size()
+	quiet := time.NewTimer(w.quiet)
 	defer quiet.Stop()
 	silent := false
+	atWork, read := map[memoryJob]bool{}, time.Now()
 	for {
-		states, err := memoryLocks(c.Dirs, false)
-		if err != nil {
+		select {
+		case <-w.gone:
+			return memoriesCrashed, nil
+		default:
+		}
+		jobs, err := w.jobs(ctx)
+		if ctx.Err() != nil {
+			return memoriesCut, nil
+		}
+		switch {
+		case err == nil:
+			read = time.Now()
+		case !w.keeps: // so it need have no database
+		case once || time.Since(read) >= w.settle:
 			return "", err
+		default: // one Codex is making now, or that changed under the read
+			if !sleep(ctx, memoriesPoll) {
+				return memoriesCut, nil
+			}
+			continue
+		}
+		for job := range atWork {
+			if _, is := jobs[job]; !is {
+				return memoriesUnsure, nil
+			}
+		}
+		clear(atWork)
+		since, written := w.last, 0
+		for job, state := range jobs {
+			if state.status == memoryAtWork {
+				atWork[job] = true
+				continue
+			}
+			if job.kind == memoryWritten && state.status == memoryOver && state.started >= w.last.Unix() {
+				written++
+			}
+			if ended := time.Unix(state.ended, 0); ended.After(since) {
+				since = ended
+			}
 		}
 		// THE LOG GROWS WITH EACH REQUEST, and nothing but the memory makes one
 		// once the run's turns are over.
-		if now := size(); now != last {
-			last, silent = now, false
-			quiet.Reset(time.Duration(c.Quiet) * time.Second)
+		if now := w.size(); now != size {
+			size, silent = now, false
+			quiet.Reset(w.quiet)
 		}
 		switch {
-		case freeLocks(states) >= want && !overlapped:
+		case len(atWork) == 0 && (!w.keeps || written >= w.writes || time.Since(since) >= w.settle):
 			return memoriesDone, nil
-		case !slices.Contains(states, lockHeld) && silent:
+		case silent:
 			return memoriesUnsure, nil
 		case once:
 			return memoriesCut, nil
@@ -249,8 +322,7 @@ func waitMemories(ctx context.Context, c memoriesConfig, thread string, once boo
 		select {
 		case <-ctx.Done():
 			return memoriesCut, nil
-		case <-a.gone():
-			return memoriesCrashed, nil
+		case <-w.gone:
 		case <-quiet.C:
 			silent = true
 		case <-tick.C:
@@ -260,8 +332,8 @@ func waitMemories(ctx context.Context, c memoriesConfig, thread string, once boo
 
 // memoriesOn is whether Codex keeps a memory in thread, "" for none known: its
 // own answer, every layer of its configuration and each name of the feature
-// counted. ONE THAT KEEPS NONE OPENS NO LOCK, and would be waited for until its
-// log is quiet. A Codex that does not say is taken to keep one.
+// counted. ONE THAT KEEPS NONE CLAIMS NO JOB, and would be waited for as one
+// that may yet. A Codex that does not say is taken to keep one.
 func memoriesOn(ctx context.Context, a *appServer, thread string) (bool, error) {
 	asks := []map[string]any{{}}
 	if thread != "" {
@@ -293,35 +365,50 @@ func memoriesOn(ctx context.Context, a *appServer, thread string) (bool, error) 
 	return true, nil
 }
 
-// memoriesWanted is how many memories Codex writes a turn: one, or both where a
-// person has it write the newer beside the older they chose or still have.
-func memoriesWanted(ctx context.Context, a *appServer, dirs []string) (int, error) {
-	answer, err := a.call(ctx, "config/read", map[string]any{})
-	if refusal := (*rpcError)(nil); errors.As(err, &refusal) {
-		return 1, nil
-	}
-	if err != nil {
-		return 0, err
-	}
+// memoriesKept is how many memories Codex writes a turn and its databases of
+// them. One, or both where a person has it write the newer beside the older they
+// chose or still have; and where Codex keeps its databases, its configuration
+// before its environment, before its home.
+func memoriesKept(ctx context.Context, a *appServer, c memoriesConfig,
+	getenv func(string) string) (int, []string, error) {
+
 	var read struct {
 		Config struct {
-			Memories struct {
+			SqliteHome string `json:"sqlite_home"`
+			Memories   struct {
 				Version string `json:"version"`
 				Both    bool   `json:"dual_write"`
 			} `json:"memories"`
 		} `json:"config"`
 	}
-	if err = json.Unmarshal(answer, &read); err != nil {
-		return 0, fmt.Errorf("the answer to config/read: %w", err)
+	answer, err := a.call(ctx, "config/read", map[string]any{})
+	if refusal := (*rpcError)(nil); err != nil && !errors.As(err, &refusal) {
+		return 0, nil, err
+	}
+	if err == nil {
+		if err = json.Unmarshal(answer, &read); err != nil {
+			return 0, nil, fmt.Errorf("the answer to config/read: %w", err)
+		}
+	}
+	home := c.Home
+	if env := strings.TrimSpace(getenv("CODEX_SQLITE_HOME")); env != "" {
+		home = env
+	}
+	if read.Config.SqliteHome != "" {
+		home = read.Config.SqliteHome
+	}
+	stores := make([]string, len(c.Stores))
+	for i, store := range c.Stores {
+		stores[i] = filepath.Join(home, store)
 	}
 	m := read.Config.Memories
 	if !m.Both || m.Version == "v2" {
-		return 1, nil
+		return 1, stores, nil
 	}
 	if m.Version == "" {
-		if _, err := os.Stat(dirs[0]); err != nil {
-			return 1, nil //nolint:nilerr // no older memory to write beside
+		if _, err := os.Stat(filepath.Join(c.Home, c.Dirs[0])); err != nil {
+			return 1, stores, nil //nolint:nilerr // no older memory to write beside
 		}
 	}
-	return len(dirs), nil
+	return len(c.Dirs), stores, nil
 }
