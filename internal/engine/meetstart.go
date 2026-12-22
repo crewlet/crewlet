@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -200,8 +201,8 @@ func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string,
 }
 
 // runMeetStart admits and runs the started turn runID of handle in m, on the
-// meet's conversation, one hop past its caller. Refused admission leaves the
-// meet, and why.
+// meet's conversation, one hop past its caller. Refused admission, or held since
+// the call, the seat leaves the meet, and why.
 func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, runID string,
 	evs []*events.Event) {
 
@@ -215,6 +216,13 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 	}
 	defer done()
 	ctx = admitted
+	// THE HOLDS ONCE MORE, as a delivery's are read last: a pause or the company's
+	// hold may have come while the start was on its way or its turn waited for a
+	// node slot, and a seat under one starts no turn.
+	if v, held := meetHeld(e.conditionsFor(nil)(handle)); held {
+		e.leaveMeetSeat(ctx, m.ID, handle, cmp.Or(v.why, meet.ReasonUnavailable))
+		return
+	}
 	depth, chain := delegationOf(evs)
 	req := Request{
 		RunID: runID, Handle: handle, Events: evs, Trigger: evs,

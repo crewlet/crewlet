@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -56,9 +59,10 @@ func newMeetRigOf(t *testing.T, doc string, depth func(*Engine) int) *meetRig {
 	r.runner.TakesNotes = true
 	e := r.start(t)
 	waitHeld(t, e, "qa")
-	eventually(t, "the seats' pause copy to be read", func() bool {
-		_, known := e.pauseOfHandle("qa")
-		return known
+	eventually(t, "the pauses and the company's hold to be read", func() bool {
+		_, pauses := e.pauseOfHandle("qa")
+		_, hold := e.companyHeld()
+		return pauses && hold
 	})
 	rt := e.sandbox.Load()
 	run := sandbox.PendingRun{TurnID: "lead-turn", AgentHandle: "lead", Role: "Lead", Harness: "claude-code",
@@ -281,6 +285,15 @@ func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
 		t.Fatalf("the premise: admit swe's turn on the meet's conversation: %v", err)
 	}
 	t.Cleanup(release)
+	if p := r.runsStart(t); p.State != meet.StateLeft || p.Reason != meet.ReasonAtCapacity {
+		t.Errorf("swe refused its turn is %s %s, want left at_capacity", p.State, p.Reason)
+	}
+}
+
+// runsStart is swe's place in a meet of lead's once swe, called and recorded
+// joined in the turn run-1, has had that turn run.
+func (r *meetRig) runsStart(t *testing.T) meet.Participant {
+	t.Helper()
 	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
 		Conversation: "chatlet:c1"}
 	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled}},
@@ -297,7 +310,43 @@ func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
 	r.e.runMeetStart(t.Context(), "swe", m, "run-1", []*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
-	if p := r.participant(t, m.ID, "swe"); p.State != meet.StateLeft || p.Reason != meet.ReasonAtCapacity {
-		t.Errorf("swe refused its turn is %s %s, want left at_capacity", p.State, p.Reason)
+	return r.participant(t, m.ID, "swe")
+}
+
+// A START OF A SEAT HELD SINCE ITS CALL RUNS NO TURN: a pause or the company's
+// hold that lands while the start is on its way finds the seat joined in no meet
+// to take it out of, so the start's own turn reads both again before it runs, and
+// the seat leaves for the one that holds it. Unheld, the turn runs.
+//
+// Mutation: run the turn on what the call read, and a turn starts on a paused
+// seat.
+func TestAStartOfASeatHeldSinceItsCallRunsNoTurn(t *testing.T) {
+	t.Parallel()
+	for what, tc := range map[string]struct {
+		holds func(*testing.T, *meetRig)
+		why   meet.Reason
+	}{
+		"held by nothing":  {holds: func(*testing.T, *meetRig) {}},
+		"a person's pause": {func(t *testing.T, r *meetRig) { r.pause(t, "swe") }, meet.ReasonPaused},
+		"a hold on the company": {func(t *testing.T, r *meetRig) {
+			r.e.adoptCompanyHold(t.Context(), billingHold())
+		}, meet.ReasonCompanyHeld},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			r := newMeetRig(t)
+			var ran atomic.Bool
+			r.e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+				if start, ok := events.DataAs[*types.AgentTurnStarted](ev); ok && start.TurnID == "run-1" {
+					ran.Store(true)
+				}
+			})
+			tc.holds(t, r)
+			p := r.runsStart(t)
+			if held := tc.why != ""; ran.Load() == held || held && (p.State != meet.StateLeft || p.Reason != tc.why) {
+				t.Errorf("swe's turn ran: %v, leaving it %s %q; want %v, for %q", ran.Load(), p.State, p.Reason,
+					!held, tc.why)
+			}
+		})
 	}
 }
