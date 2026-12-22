@@ -230,6 +230,15 @@ type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }
 
+// homeStager is a harness whose run writes a file of its own in the harness's
+// directory in the home, which other boxes may share, under a name it draws and
+// first records in the work directory: stagedGone is the shell removing the one
+// that record names, run by the clear before the record goes
+// ([Runner.ClearArtifacts]), a run killed outright having left both.
+type homeStager interface {
+	stagedGone(p Paths) string
+}
+
 // homeArtifactDirHolder is a harness whose directory in the home holds
 // directories a run may have filled and no record tells from a person's: the
 // clear removes each only where the one it stands in is known to lie in the
