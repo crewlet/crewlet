@@ -214,9 +214,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	// THE HOME'S OWN SETTINGS AND INSTRUCTIONS BACK however the script exits;
 	// a run killed first leaves them to the next run's clear ([homeKeeper]).
-	// AND WHAT THE RUN'S HANDING LEFT OUT SAID first ([checkoutHome.saySkipped]),
-	// once per run, whatever its attempts.
-	line(`cput() { %s; %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).saySkipped(), Copilot{}.homeRestore(paths))
+	// AND WHAT THE RUN'S HANDING LEFT OUT SAID ([checkoutHome.ended]), once per
+	// run, whatever its attempts.
+	line(`cput() { %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).ended(Copilot{}.homeRestore(paths)))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(copilotEndHarness(paths))
 	b.WriteString(copilotRelease)
@@ -976,13 +976,12 @@ var _ homeKeeper = Copilot{}
 
 // homeRestore puts the home's own settings.json back over the run's
 // ([putBackHome]) and its checkout home as it was ([checkoutHome.restore]:
-// copilot-instructions.md, the copied skills), and drops the skip log no
-// script printed ([checkoutHome.dropSkipped]), each whatever came of the
-// others ([everyStep]), run by the script as it exits, after it printed that
-// log, and by the clear before every run whichever harness it runs.
+// copilot-instructions.md, the copied skills), each whatever came of the other
+// ([everyStep]), run by the script as it exits and by the clear before every
+// run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
-	h := c.checkoutHome(p)
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings),
+		c.checkoutHome(p).restore())
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),

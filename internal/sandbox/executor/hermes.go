@@ -192,7 +192,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// ([Hermes.checkoutHome]), each step whatever came of the other; a run
 	// killed outright leaves them to the next run's clear ([homeKeeper]).
 	home := hermesLaunchHome(paths, req.Model)
-	line(`hput() { %s; }`, everyStep(home.restore(), home.saySkipped()))
+	line(`hput() { %s; }`, home.ended(home.restore()))
 	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput; finish; exit "$1"; }`)
 	line(`trap 'endgw; hput' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)

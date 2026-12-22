@@ -123,13 +123,12 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	// WHAT A FIRING LEFT OUT SAID, THEN THE HOME'S OWN mcp.json AND AGENTS.md
-	// BACK and the checkouts' copies removed, however the script exits, a
-	// release it refuses included, each step whatever came of the others
-	// ([everyStep]); a run killed outright leaves them to the next run's clear
-	// ([homeKeeper]).
+	// THE HOME'S OWN mcp.json AND AGENTS.md BACK, the checkouts' copies removed
+	// and what a firing left out said, however the script exits, a release it
+	// refuses included ([checkoutHome.ended]); a run killed outright leaves
+	// them to the next run's clear ([homeKeeper]).
 	home := Kimi{}.checkoutHome(paths)
-	line(`kput() { %s; %s; }; trap kput EXIT`, home.saySkipped(), Kimi{}.homeRestore(paths))
+	line(`kput() { %s; }; trap kput EXIT`, home.ended(Kimi{}.homeRestore(paths)))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
 	// THE SERVER, ENDED WHERE IT OUTLIVED ITS DRIVER: one the end had to kill

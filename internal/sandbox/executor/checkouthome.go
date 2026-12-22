@@ -586,13 +586,15 @@ func (h checkoutHome) removeCopies() string {
 // given up on it. A box without flock(1) marks it at once, as before.
 const checkoutEndedWait = codexNestedTimeout
 
-// dropSkipped is the shell removing a skip log no script printed
-// ([checkoutHome.saySkipped]), a killed run's: run by the clear before every
-// run, so the next run's script, ended before its gate remakes the state,
-// prints no line of another run's as its own.
-func (h checkoutHome) dropSkipped() string {
-	return removeAny(shellword.Quote(h.state + "/skipped"))
-}
+// ended is the shell a run's script puts its home back with once its harness
+// has stopped, however it exits: restore, the harness's own
+// ([homeKeeper]), then what the firings left out
+// ([checkoutHome.saySkipped]), LAST, since the restore waits for a firing still
+// running ([checkoutHome.restore]), whose line would otherwise be written after
+// the log was printed and never read. Each step whatever came of the other
+// ([everyStep]). A log no script printed, a killed run's, goes with the
+// checkout state at the next launch's clear ([Runner.launchClears]).
+func (h checkoutHome) ended(restore string) string { return everyStep(restore, h.saySkipped()) }
 
 // saySkipped is the shell printing what the run's nested hook left out
 // (internal/notehelper's skippedLog) to the run's error stream once the

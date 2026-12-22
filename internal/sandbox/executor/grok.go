@@ -174,13 +174,12 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	// WHAT A FIRING LEFT OUT SAID, THEN THE BOX'S OWN SETTINGS AND
-	// ~/.grok/AGENTS.md BACK and the checkouts' copies gone, however the script
-	// exits, a release it refuses included, each step whatever came of the
-	// others ([everyStep]); a run killed outright leaves them to the next
-	// run's clear ([homeKeeper]).
+	// THE BOX'S OWN SETTINGS AND ~/.grok/AGENTS.md BACK, the checkouts' copies
+	// gone and what a firing left out said, however the script exits, a release
+	// it refuses included ([checkoutHome.ended]); a run killed outright leaves
+	// them to the next run's clear ([homeKeeper]).
 	home := Grok{}.checkoutHome(paths)
-	line(`grokput() { %s; %s; }; trap grokput EXIT`, home.saySkipped(), Grok{}.homeRestore(paths))
+	line(`grokput() { %s; }; trap grokput EXIT`, home.ended(Grok{}.homeRestore(paths)))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
 	// A TEARDOWN'S SIGNAL ends grok first, then puts the home back.

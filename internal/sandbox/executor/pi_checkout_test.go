@@ -529,9 +529,8 @@ func TestAPiNoteHelpersOwnTroubleReachesTheRunsErrorStream(t *testing.T) {
 // removes every checkout-handing runner's alike, so a script ended before its
 // gate prints no line of another run's as its own.
 //
-// Mutation: drop a runner's dropSkipped from its clear (Qwen Code's or Kimi
-// Code's, say), and its row goes red; Claude Code's, OpenCode's and Pi's logs
-// sit under a directory the clear removes whole.
+// Mutation: leave the runs' checkout state out of the clear
+// ([Runner.launchClears]), and a row goes red.
 func TestTheClearDropsASkipLogNoScriptPrinted(t *testing.T) {
 	t.Parallel()
 	_, box := standInBox(t, executor.NewPi(), nil)

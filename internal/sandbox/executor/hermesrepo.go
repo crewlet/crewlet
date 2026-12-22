@@ -128,13 +128,9 @@ func hermesSystemWithCheckouts(paths Paths) string {
 var _ homeKeeper = Hermes{}
 
 // homeRestore removes the copies a killed Hermes run left in the home's
-// skills ([checkoutHome.restore]) and drops its skip log
-// ([checkoutHome.dropSkipped]), run by the clear before every run, whichever
-// harness it runs.
-func (h Hermes) homeRestore(p Paths) string {
-	home := h.checkoutHome(p)
-	return everyStep(home.restore(), home.dropSkipped())
-}
+// skills ([checkoutHome.restore]), run by the clear before every run,
+// whichever harness it runs.
+func (h Hermes) homeRestore(p Paths) string { return h.checkoutHome(p).restore() }
 
 // hermesNestedHand is the plugin's settings for a nested firing: the note
 // helper, the config checkout-launch wrote (beside which the gate may mark the
