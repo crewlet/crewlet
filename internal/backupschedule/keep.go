@@ -84,8 +84,8 @@ func givesBack(ctx context.Context, dirs []string) ([]int64, error) {
 }
 
 // Holds is how much of its disk the backups under a node's own directory take
-// up, one a stop cut short included: what the disk has again once they have
-// given way, for whatever the node sizes from its free space
+// up, one a stop cut short and a test restore's copy included: what the disk has
+// again once they have given way, for whatever the node sizes from its free space
 // ([Options.Dir]).
 func Holds(dir string) (int64, error) {
 	entries, err := os.ReadDir(dir)
@@ -97,7 +97,8 @@ func Holds(dir string) (int64, error) {
 	}
 	var dirs []string
 	for _, entry := range entries {
-		if _, err := time.Parse(Layout, entry.Name()); err == nil && entry.IsDir() {
+		_, err := time.Parse(Layout, entry.Name())
+		if entry.IsDir() && (err == nil || entry.Name() == scratchDir) {
 			dirs = append(dirs, filepath.Join(dir, entry.Name()))
 		}
 	}

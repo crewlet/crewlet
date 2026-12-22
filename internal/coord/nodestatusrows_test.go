@@ -102,7 +102,9 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
-			Since: widestInstant, Needs: math.MaxInt64, Free: math.MaxInt64},
+			Since: widestInstant, Needs: math.MaxInt64, Free: math.MaxInt64,
+			Tests: coord.BackupTests{Passed: widestInstant, Refused: widestInstant, InARow: math.MaxInt,
+				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true}},
 		Growth:  growth,
 		Machine: reading,
 	}

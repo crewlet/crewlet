@@ -1162,6 +1162,8 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 
 ## Proving a restore
 
+A node [reads its own newest backup back](backup.md#every-data-node-backs-itself-up) once a day. A copy you moved off its host is read by nobody until you do:
+
 ```
 crewlet retention verify --restore -dir /var/backups/crewlet
 ```
@@ -1382,7 +1384,7 @@ What a production fleet should be set to:
 | replicas | **3 nodes**, `stream.replicas: 3`, `stream.sync: always`, distinct hosts in independent power domains | Two gives no quorum. Three is the minimum at which two donors can be satisfied while one node has lost its store. |
 | disks | store dir and JetStream store dir on **local NVMe** | Anchored to a published p99 fsync budget under 10 ms, against 1–3 ms measured on NVMe and 15–40 ms on network volumes. |
 | backups | **every 6 hours** (the default), retained **14 days** (`keep_last: 8`, `keep_daily: 14`), on a disk that is not the node's and copied off the host | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
-| restore test | **monthly**, `crewlet retention verify --restore` | A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
+| restore test | **monthly**, `crewlet retention verify --restore`, on the copies off the host | Each node tests its own newest once a day, and nothing else reads the ones you moved. A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
 | snapshot volume | **×4.2** of the store, on its own volume | The rotation state above. |
 | rejoin window | **30 m** | Against a conservative projection of 5.1 / 12.8 / 20.7 minutes at years 1 / 3 / 5. |
 | broker storage | `stream.store_max_bytes` **unset** on a host running one engine; **divided** where several share a filesystem | Unset, the embedded broker takes three quarters of `stream.store_dir`'s free space, measured once at boot: right when it is the only tenant. Free space bounds the *sum* of the engines on a volume, so two that each size themselves from what they can see over-commit it, and the failure is `insufficient storage resources available` (on a fleet, `no suitable peers for placement, insufficient storage`) on whichever stream was provisioned last. The engine names the ceiling that did not fit and this field, and on the standalone one adds the limit in force and what is already reserved, where this node can read them. Five eighths of whatever is in force is what the state logs may reserve between them, a log that exists counting at the ceiling it holds and the derived ceilings of the ones being created sharing what that leaves; the other three eighths are for the streams that reserve nothing and grow: the mailboxes, the event log, the dead-letter stream, the memory changelog and every coordination bucket. |

@@ -96,6 +96,7 @@ func (e *Engine) backupSchedule(now func() time.Time) (backupschedule.Options, e
 		Keep:     backupschedule.Keep{Last: conf.Last(), Daily: conf.Daily()},
 		Ready:    e.backupReady,
 		Ended:    e.backupEnded,
+		Tested:   e.backupTested,
 		Now:      now,
 		Log:      log,
 	}, nil
@@ -185,6 +186,19 @@ func (e *Engine) backupEnded(ctx context.Context, ran backupschedule.Ran) {
 		types.NewScheduledBackupEnded(ran.Dir, len(ran.Manifest.Streams), failure), tracing.TraceOf(ctx)))
 }
 
+// backupTested puts a test restore of one of this node's backups in its history.
+func (e *Engine) backupTested(ctx context.Context, test backupschedule.Test) {
+	var kind types.BackupTestFailure
+	var failure string
+	if test.Err != nil {
+		kind, failure = types.BackupTestNotRun, events.Diagnostic(test.Err.Error())
+	}
+	if test.Refused() {
+		kind = types.BackupUnrestorable
+	}
+	e.publishLifecycle(ctx, events.New(types.NewBackupTested(test.Dir, kind, failure), tracing.TraceOf(ctx)))
+}
+
 // backupStatus is where this node's schedule stands, as its status record carries
 // it, nil where none runs.
 func (e *Engine) backupStatus() *coord.BackupSchedule {
@@ -195,13 +209,16 @@ func (e *Engine) backupStatus() *coord.BackupSchedule {
 	s := schedule.Status()
 	return &coord.BackupSchedule{Dir: s.Dir, Interval: s.Interval, Kept: s.Kept, Bytes: s.Bytes,
 		Newest: s.Newest, Next: s.Next, Taking: s.Taking, Owed: string(s.Owed), Since: s.Since,
-		Needs: s.Needs, Free: s.Free}
+		Needs: s.Needs, Free: s.Free, Tests: coord.BackupTests{Passed: s.Test.Passed,
+			Refused: s.Test.Refused, InARow: s.Test.InARow, Since: s.Test.Since, Owed: string(s.Test.Owed),
+			Needs: s.Test.Needs, Free: s.Test.Free, Unproven: s.Test.Unproven}}
 }
 
 // waitCopies returns once every loop that copies this node's databases has: the
 // peer snapshots', which the state log's stop ended, and the backup schedule's,
 // which the teardown did first. The store cannot cut a copy, so that is as long
-// as the copy one is in takes: it says so as often as the store's close does.
+// as the copy one is in takes, or the check a test restore is in of one: it says
+// so as often as the store's close does.
 func (e *Engine) waitCopies(ctx context.Context) {
 	ended := make(chan struct{})
 	go func() {
@@ -219,8 +236,8 @@ func (e *Engine) waitCopies(ctx context.Context) {
 			log.WarnContext(ctx, "store_copy_stop_waiting",
 				"waited", time.Since(began).String(),
 				"detail", "the stop goes on once the copy of a database still running, a "+
-					"snapshot's or a scheduled backup's, has ended; a node killed now loses "+
-					"only that copy")
+					"snapshot's or a scheduled backup's, or a test restore's check of one, "+
+					"has ended; a node killed now loses only that")
 		}
 	}
 }

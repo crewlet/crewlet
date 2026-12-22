@@ -46,6 +46,17 @@ type node struct {
 	// ended is what the schedule told of its own.
 	ended []Ran
 
+	// tests answers each test restore in turn, and every one past the last passes;
+	// tried is the backup each was of, and tested what the schedule told of them.
+	tests  []func(dir string) error
+	tried  []string
+	tested []Test
+
+	// withdrawn is what the fleet was told not to count, and deaf a fleet that does
+	// not hear it.
+	withdrawn []string
+	deaf      bool
+
 	// skip is what Ready answers.
 	skip Skip
 }
@@ -56,10 +67,11 @@ func newNode(t *testing.T) *node {
 	n.opts = Options{
 		Taker: n, Dir: filepath.Join(t.TempDir(), "node-0"), NodeID: "node-0",
 		Interval: 6 * time.Hour, Keep: Keep{Last: 2, Daily: 3},
-		Ready: func(context.Context) (Skip, string) { return n.skip, "" },
-		Ended: func(_ context.Context, ran Ran) { n.ended = append(n.ended, ran) },
-		Now:   n.now,
-		Log:   slog.New(slog.NewTextHandler(&n.logs, nil)),
+		Ready:  func(context.Context) (Skip, string) { return n.skip, "" },
+		Ended:  func(_ context.Context, ran Ran) { n.ended = append(n.ended, ran) },
+		Tested: func(_ context.Context, test Test) { n.tested = append(n.tested, test) },
+		Now:    n.now,
+		Log:    slog.New(slog.NewTextHandler(&n.logs, nil)),
 	}
 	n.start()
 	return n
@@ -133,7 +145,8 @@ func (n *node) hold(ago time.Duration) string {
 	return name
 }
 
-// held is the name of everything in the node's directory.
+// held is the name of everything in the node's directory but what the schedule
+// remembers of its tests.
 func (n *node) held() []string {
 	n.t.Helper()
 	entries, err := os.ReadDir(n.opts.Dir)
@@ -142,7 +155,9 @@ func (n *node) held() []string {
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		out = append(out, entry.Name())
+		if entry.Name() != memoryFile {
+			out = append(out, entry.Name())
+		}
 	}
 	return out
 }
@@ -728,13 +743,15 @@ func TestTheStatusSaysWhatIsKeptAndWhatIsOwed(t *testing.T) {
 	}
 	want.Owed, want.Since, want.Needs, want.Free = SkipNoRoom, since, 200, 100
 	want.Next = since.Add(2 * retryMost)
+	// The one that is there was tested at the look between the two.
+	want.Test.Passed = since.Add(Every)
 	stands("after two tries with no room")
 
 	if _, _, err := n.s.TakeNow(t.Context()); err != nil {
 		t.Fatalf("TakeNow: %v", err)
 	}
 	want = Status{Dir: n.opts.Dir, Interval: n.opts.Interval, Kept: 2, Bytes: 22,
-		Newest: n.now(), Next: n.now().Add(n.opts.Interval)}
+		Newest: n.now(), Next: n.now().Add(n.opts.Interval), Test: want.Test}
 	stands("once somebody's own was taken")
 }
 
@@ -809,6 +826,7 @@ func TestAnIncompleteScheduleIsRefused(t *testing.T) {
 		"no service":           func(o *Options) { o.Taker = nil },
 		"no readiness":         func(o *Options) { o.Ready = nil },
 		"no history":           func(o *Options) { o.Ended = nil },
+		"no history of tests":  func(o *Options) { o.Tested = nil },
 		"no clock":             func(o *Options) { o.Now = nil },
 		"no log":               func(o *Options) { o.Log = nil },
 		"a relative directory": func(o *Options) { o.Dir = "backups/node-0" },

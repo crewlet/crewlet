@@ -3833,11 +3833,13 @@ the audit says who called what, and what became of it.
 never returns payloads, so the store promotes the audit's dimensions
 into each row's `tags`: `actor_kind` and `operator_id` (beside
 the row's own `actor` column), `tool` (an `operator_acted` call's tool),
-`dir` (a `backup_requested` or `scheduled_backup_ended` copy's directory) and `conversation_id` (an
+`dir` (the directory of a `backup_requested` or `scheduled_backup_ended` copy, or of the one a
+`backup_tested` read back) and `conversation_id` (an
 `assistant_turn_completed` turn's conversation), beside `node`, the publishing node, which every event row carries. The dashboard's
 Audit log and backup history draw from these. A failure's kind is a tag too,
 `error_kind` (an `executor_collected` launch's `max_turns` or `out_of_memory`, a
-turn's `budget_exhausted`), and a spend record's row carries its `tokens` and
+turn's `budget_exhausted`, a `backup_tested`'s `unrestorable` or `not_run`), and a
+spend record's row carries its `tokens` and
 `calls` (a launch's are its harness's rounds).
 
 **What is not here.** A request refused before any tool ran (a read sent to

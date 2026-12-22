@@ -2,7 +2,7 @@
 
 What durable state a Crewlet deployment holds, where it lives, how to back all of it up so a restore works, and which losses are survivable without one.
 
-**Every data node backs itself up**, with nothing to set up: a verified copy every 6 hours, beside its database ([the schedule](#every-data-node-backs-itself-up)). What is left to you is getting a copy off that disk.
+**Every data node backs itself up**, with nothing to set up: a verified copy every 6 hours, beside its database, the newest read back once a day as a restore would ([the schedule](#every-data-node-backs-itself-up)). What is left to you is getting a copy off that disk.
 
 **`crewlet backup` takes one when you ask**, of a running node, without stopping it. It goes through the engine because the store's files are locked to that process and the embedded broker binds no socket. With no `-dir` the copy joins the node's scheduled ones and goes as newer ones come; name a directory for one that is yours to keep. The cold runbook further down remains the fallback.
 
@@ -164,7 +164,11 @@ A node with `data` takes a backup whenever its newest is older than `backup.inte
 
 **It removes only its own**: directories under its node id that are named for a time, one you asked for without a directory among them. A backup you put in a directory you named is yours to delete.
 
-**A backup that was due and is not there says why**, on [the dashboard](#from-the-dashboard) and in the node's log. `backup_schedule_skipped` names the reason once, until it changes: `no_room` (with what it needs and what is free), `busy` (another backup is running), `behind` (the node is catching up with its logs) or `stopping`. `backup_schedule_failed` is every backup that ended in an error, tried again after 5 minutes, then after twice as long each time, up to an hour. The history holds each backup taken and the first of a row that failed or had no room. The fleet says it with [`backup_age`](retention.md#a-company-that-never-backs-up-never-trims) once no backup is within `backup_max_age`.
+**It shows that they would restore.** Once a day, and as soon as there is a first one, the node reads its newest backup back as [a restore](#restoring) would: every file against its digest, then each database copied aside beside the backups, opened and checked. That takes the room of the largest database while it runs, on top of what a scheduled backup leaves the node. A backup that begins ends a test, which is run again later.
+
+A backup no restore would take is no backup: the fleet stops counting it, another is taken at once, and that one is tested as soon as it is there. The one that failed stays until a later one has been tested, since what is wrong may be the test. The [Advisor](advisor.md) lists a node where two in a row failed, or none has passed for a day since one was due (`durability.backup_unproven`). A copy you moved off the host is yours to test: [Proving a restore](retention.md#proving-a-restore).
+
+**A backup that was due and is not there says why**, on [the dashboard](#from-the-dashboard) and in the node's log. `backup_schedule_skipped` names the reason once, until it changes: `no_room` (with what it needs and what is free), `busy` (another backup is running), `behind` (the node is catching up with its logs) or `stopping`. `backup_schedule_failed` is every backup that ended in an error, tried again after 5 minutes, then after twice as long each time, up to an hour. A test restore says it too: `backup_test_refused` is a backup no restore would take, and `backup_test_skipped` a test that was due and could not be run, with the same reasons or `failed`. The history holds each backup taken and each test that ended, and the first of a row that failed or had no room. The fleet says it with [`backup_age`](retention.md#a-company-that-never-backs-up-never-trims) once no backup is within `backup_max_age`.
 
 ### Where to put it, and how often
 

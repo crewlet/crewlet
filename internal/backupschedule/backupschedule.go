@@ -35,6 +35,19 @@
 // THE NEWEST FINISHED ONE STAYS until another is finished, whatever the disk or
 // the rule says, so a node that has had a backup is never without one.
 //
+// # What it tests
+//
+// A backup nobody has read back is a hope. Once a day ([TestEvery]), and as soon as
+// there is a first one, the newest is read and opened as a restore would
+// ([backup.Service.Test]), and [memory] keeps when one last passed.
+//
+// ONE THAT FAILS IS NO BACKUP: the fleet no longer counts it, another is due at
+// once, and that one is tested as soon as it is there. Where it fails too, the
+// interval goes on from it, since what is wrong then is not one bad copy. But
+// NOTHING IS REMOVED ON A TEST'S WORD, which may be what is wrong. It stays, beside
+// what [Keep] says, until a later one has been tested, and no older one is tested
+// in its place. Only a disk that is short takes it before that, ahead of the rest.
+//
 // # What the rest of the node makes of them
 //
 // A node sizes some things from its free space once, at its start: its broker's
@@ -102,9 +115,11 @@ type Taker interface {
 	Take(ctx context.Context, dir string) (backup.Manifest, error)
 	TakeScheduled(ctx context.Context, dir string) (backup.Manifest, error)
 	Room(dir string) (backup.Room, error)
+	Test(ctx context.Context, dir, scratch string) error
+	Withdraw(ctx context.Context, dir string) error
 }
 
-// Skip is why a backup that is due was not taken.
+// Skip is why a backup that is due was not taken, or a test restore not run.
 type Skip string
 
 const (
@@ -125,6 +140,9 @@ var Skips = []Skip{SkipBusy, SkipBehind, SkipStopping, SkipNoRoom, SkipFailed}
 
 // Valid reports whether s is one of them.
 func (s Skip) Valid() bool { return slices.Contains(Skips, s) }
+
+// passes reports a reason that ends by itself, with nobody doing anything.
+func (s Skip) passes() bool { return s == SkipBusy || s == SkipBehind || s == SkipStopping }
 
 // Ran is a backup of the schedule's own that ended, for the node's history.
 type Ran struct {
@@ -159,6 +177,9 @@ type Status struct {
 	Owed        Skip
 	Since       time.Time
 	Needs, Free int64
+
+	// Test is where its test restores stand.
+	Test TestStatus
 }
 
 // Options configures a [Schedule]. Every field is required.
@@ -184,6 +205,10 @@ type Options struct {
 	// its page.
 	Ended func(ctx context.Context, ran Ran)
 
+	// Tested is told of each test restore that ended, and of the first of a row
+	// that could not be run for a reason somebody has to end.
+	Tested func(ctx context.Context, test Test)
+
 	Now func() time.Time
 	Log *slog.Logger
 }
@@ -196,6 +221,9 @@ type Schedule struct {
 	// first is when this node's first backup may begin.
 	first time.Time
 
+	// tests is what the goroutine in Run alone keeps of its test restores.
+	tests tester
+
 	// mu guards the rest, and is held over no reading or writing of the disk: a
 	// backup somebody asked for ([Schedule.TakeNow]) runs beside the schedule's
 	// own looks.
@@ -206,9 +234,9 @@ type Schedule struct {
 	retry    time.Time
 	failures int
 
-	// unread is every directory of a backup said to be unreadable, and measured
-	// the finished ones [Status.Bytes] was last read of.
-	unread   map[string]bool
+	// said is every path something was said about that is said once, and measured
+	// the finished backups [Status.Bytes] was last read of.
+	said     map[string]bool
 	measured []string
 
 	// writing is every directory a backup is being written into, by when it
@@ -221,8 +249,8 @@ type Schedule struct {
 // New builds the schedule of a node starting now.
 func New(opts Options) (*Schedule, error) {
 	switch {
-	case opts.Taker == nil, opts.Ready == nil, opts.Ended == nil, opts.Now == nil, opts.Log == nil:
-		return nil, errors.New("backupschedule: Options.Taker, Ready, Ended, Now and Log are required")
+	case opts.Taker == nil, opts.Ready == nil, opts.Ended == nil, opts.Tested == nil, opts.Now == nil, opts.Log == nil:
+		return nil, errors.New("backupschedule: Options.Taker, Ready, Ended, Tested, Now and Log are required")
 	case !filepath.IsAbs(opts.Dir):
 		return nil, fmt.Errorf("backupschedule: Options.Dir is %q, and must be absolute", opts.Dir)
 	case opts.NodeID == "":
@@ -235,7 +263,7 @@ func New(opts Options) (*Schedule, error) {
 	s := &Schedule{
 		opts:    opts,
 		first:   opts.Now().Add(FirstAfter + spread(opts.NodeID)),
-		unread:  map[string]bool{},
+		said:    map[string]bool{},
 		writing: map[string]time.Time{},
 	}
 	s.status = Status{Dir: opts.Dir, Interval: opts.Interval, Next: s.first}
@@ -252,6 +280,9 @@ func (s *Schedule) Status() Status {
 			out.Taking = at
 		}
 	}
+	// JUDGED HERE, as it is asked: whoever reads it elsewhere has another clock.
+	test := &out.Test
+	test.Unproven = test.InARow > 1 || !test.Since.IsZero() && !s.opts.Now().Before(test.Since.Add(TestEvery))
 	return out
 }
 
@@ -269,19 +300,36 @@ type held struct {
 	at  time.Time
 }
 
+// shelf is what a look at the disk finds.
+type shelf struct {
+	// copies is every finished backup this node counts, oldest first.
+	copies []held
+
+	// refused is the one that failed its test restore, while it is there: no
+	// backup, and the first to go.
+	refused held
+
+	tests memory
+}
+
 // Run does what is due and answers how long to wait before the next Run.
 func (s *Schedule) Run(ctx context.Context) time.Duration {
-	copies, err := s.finished(ctx)
+	s.clearScratch(ctx)
+	on, err := s.finished(ctx)
 	if err != nil {
 		// THE WHOLE WAIT, past [Every]: there is nothing to look at until the
 		// directory can be read, and each look would say so again.
 		return s.failed(ctx, s.opts.Dir, err)
 	}
-	if wait := s.stand(ctx, copies).Sub(s.opts.Now()); wait > 0 {
-		s.makeRoom(ctx, copies)
+	if wait := s.stand(ctx, on).Sub(s.opts.Now()); wait > 0 {
+		// ONE OR THE OTHER: a test goes by what is there, which the next look reads
+		// again where some of it went.
+		if !s.makeRoom(ctx, on) {
+			s.test(ctx, on)
+		}
 		return min(wait, Every)
 	}
-	return s.backUp(ctx, copies)
+	return s.backUp(ctx, on)
 }
 
 // TakeNow takes a backup somebody asked for beside the schedule's own, which
@@ -289,12 +337,12 @@ func (s *Schedule) Run(ctx context.Context) time.Duration {
 // was to go. It leaves the node what one asked for does ([backup.Service.Take]),
 // and [Options.Ended] is not told: whoever asked is, and records it.
 func (s *Schedule) TakeNow(ctx context.Context) (string, backup.Manifest, error) {
-	copies, err := s.finished(ctx)
+	on, err := s.finished(ctx)
 	if err != nil {
 		// NOTHING IS WRITTEN YET, which is what this error says beside its own.
 		return s.opts.Dir, backup.Manifest{}, fmt.Errorf("%w: %w", backup.ErrBadDestination, err)
 	}
-	return s.backUpBeside(ctx, copies, s.opts.Taker.Take)
+	return s.backUpBeside(ctx, on, s.opts.Taker.Take)
 }
 
 func later(a, b time.Time) time.Time {
@@ -304,18 +352,18 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// finished is every finished backup this node counts, oldest first, with what an
-// unfinished one left removed.
-func (s *Schedule) finished(ctx context.Context) ([]held, error) {
+// finished is what this node holds of finished backups, with what an unfinished
+// one left removed.
+func (s *Schedule) finished(ctx context.Context) (shelf, error) {
 	if err := os.MkdirAll(s.opts.Dir, 0o700); err != nil {
-		return nil, fmt.Errorf("backupschedule: create %s: %w", s.opts.Dir, err)
+		return shelf{}, fmt.Errorf("backupschedule: create %s: %w", s.opts.Dir, err)
 	}
 	entries, err := os.ReadDir(s.opts.Dir)
 	if err != nil {
-		return nil, fmt.Errorf("backupschedule: read %s: %w", s.opts.Dir, err)
+		return shelf{}, fmt.Errorf("backupschedule: read %s: %w", s.opts.Dir, err)
 	}
 	ahead := s.opts.Now().Add(s.opts.Interval)
-	var out []held
+	on := shelf{tests: s.recall(ctx)}
 	for _, entry := range entries {
 		at, err := time.Parse(Layout, entry.Name())
 		if err != nil || !entry.IsDir() {
@@ -334,21 +382,29 @@ func (s *Schedule) finished(ctx context.Context) ([]held, error) {
 			// NEITHER COUNTED NOR REMOVED: whether it is a backup is unknown,
 			// and one bad directory is no reason to take no more of them.
 			s.unreadable(ctx, dir, err)
-		case !at.After(ahead):
-			out = append(out, held{dir: dir, at: at})
+		case at.After(ahead):
+		case entry.Name() == on.tests.Refused:
+			on.refused = held{dir: dir, at: at}
+		default:
+			on.copies = append(on.copies, held{dir: dir, at: at})
 		}
 	}
 	// ReadDir answers by name, and [Layout]'s names sort as their times do.
-	return out, nil
+	return on, nil
+}
+
+// once reports whether nothing was said of path before.
+func (s *Schedule) once(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	said := s.said[path]
+	s.said[path] = true
+	return !said
 }
 
 // unreadable says, once, that nobody can tell whether dir holds a backup.
 func (s *Schedule) unreadable(ctx context.Context, dir string, err error) {
-	s.mu.Lock()
-	said := s.unread[dir]
-	s.unread[dir] = true
-	s.mu.Unlock()
-	if said {
+	if !s.once(dir) {
 		return
 	}
 	s.opts.Log.WarnContext(ctx, "backup_schedule_unreadable", "dir", dir, "error", err,
@@ -357,9 +413,9 @@ func (s *Schedule) unreadable(ctx context.Context, dir string, err error) {
 
 // stand notes what a look at the disk found, and answers when the next backup may
 // begin.
-func (s *Schedule) stand(ctx context.Context, copies []held) time.Time {
-	dirs := make([]string, 0, len(copies))
-	for _, c := range copies {
+func (s *Schedule) stand(ctx context.Context, on shelf) time.Time {
+	dirs := make([]string, 0, len(on.copies))
+	for _, c := range on.copies {
 		dirs = append(dirs, c.dir)
 	}
 	// MEASURED WHEN THEY CHANGE, not at every look: they are files nothing writes
@@ -379,11 +435,23 @@ func (s *Schedule) stand(ctx context.Context, copies []held) time.Time {
 	if fresh && err == nil {
 		s.measured, s.status.Bytes = dirs, bytes
 	}
-	s.status.Kept, s.status.Newest = len(copies), time.Time{}
+	var newest time.Time
+	if n := len(on.copies); n > 0 {
+		newest = on.copies[n-1].at
+	}
+	s.status.Kept, s.status.Newest = len(on.copies), newest
+	refused, test := on.tests.refusedAt(), &s.status.Test
+	test.Passed, test.Refused, test.InARow, test.Since = on.tests.Passed, refused, on.tests.InARow, on.tests.Since
 	due := s.first
-	if len(copies) > 0 {
-		s.status.Newest = copies[len(copies)-1].at
-		due = later(due, s.status.Newest.Add(s.opts.Interval))
+	switch {
+	case refused.After(newest):
+		// NO BACKUP, so another is due at once, and an interval later where the one
+		// before it was refused too.
+		if on.tests.InARow > 1 {
+			due = later(due, refused.Add(s.opts.Interval))
+		}
+	case !newest.IsZero():
+		due = later(due, newest.Add(s.opts.Interval))
 	}
 	if due.After(s.opts.Now()) {
 		// NONE IS OWED, whatever the last try came to: somebody's own has
@@ -421,11 +489,11 @@ func (s *Schedule) owe(why Skip, needs, free int64) (retry time.Duration, failur
 
 // backUp takes the backup that is due, and answers how long to wait for the
 // next.
-func (s *Schedule) backUp(ctx context.Context, copies []held) time.Duration {
+func (s *Schedule) backUp(ctx context.Context, on shelf) time.Duration {
 	if why, detail := s.opts.Ready(ctx); why != "" {
 		return s.skipped(ctx, why, "detail", detail)
 	}
-	dir, manifest, err := s.backUpBeside(ctx, copies, s.opts.Taker.TakeScheduled)
+	dir, manifest, err := s.backUpBeside(ctx, on, s.opts.Taker.TakeScheduled)
 	var short *backup.NoRoomError
 	switch {
 	case err == nil:
@@ -445,14 +513,14 @@ func (s *Schedule) backUp(ctx context.Context, copies []held) time.Duration {
 	return min(s.failed(ctx, dir, err), Every)
 }
 
-// backUpBeside takes one more beside copies, letting older ones go for it as
-// [Keep] and its disk ask, and answers the directory it went to, or was to go.
-func (s *Schedule) backUpBeside(ctx context.Context, copies []held, take taking) (string, backup.Manifest, error) {
+// backUpBeside takes one more beside those on the shelf, letting older ones go for
+// it as [Keep] and its disk ask, and answers the directory it went to, or was to go.
+func (s *Schedule) backUpBeside(ctx context.Context, on shelf, take taking) (string, backup.Manifest, error) {
 	// WHAT THE NEW ONE WOULD REPLACE GOES FIRST, so its room is there to use.
-	copies = s.prune(ctx, copies, s.opts.Now())
+	on.copies = s.prune(ctx, on.copies, s.opts.Now())
 	dir, manifest, err := s.take(ctx, take)
 	var short *backup.NoRoomError
-	if errors.As(err, &short) && s.giveWay(ctx, copies, short) {
+	if errors.As(err, &short) && s.giveWay(ctx, on, short) {
 		dir, manifest, err = s.take(ctx, take)
 	}
 	if err != nil {
@@ -460,8 +528,9 @@ func (s *Schedule) backUpBeside(ctx context.Context, copies []held, take taking)
 	}
 	// AND THE NEWEST BEFORE IT, which stayed until this one was finished. A
 	// directory that cannot be listed now is the next look's to say.
-	if copies, err := s.finished(ctx); err == nil {
-		s.stand(ctx, s.prune(ctx, copies, time.Time{}))
+	if now, err := s.finished(ctx); err == nil {
+		now.copies = s.prune(ctx, now.copies, time.Time{})
+		s.stand(ctx, now)
 	}
 	return dir, manifest, nil
 }
@@ -541,40 +610,46 @@ func (s *Schedule) prune(ctx context.Context, copies []held, next time.Time) []h
 }
 
 // makeRoom removes the oldest backups where the disk has less free than the
-// node wants left on it, as the package doc's "What it removes" says.
-func (s *Schedule) makeRoom(ctx context.Context, copies []held) {
+// node wants left on it, as the package doc's "What it removes" says, and reports
+// whether any went.
+func (s *Schedule) makeRoom(ctx context.Context, on shelf) bool {
 	room, err := s.opts.Taker.Room(s.opts.Dir)
 	if err != nil {
 		s.opts.Log.DebugContext(ctx, "backup_schedule_room_unread", "dir", s.opts.Dir, "error", err)
-		return
+		return false
 	}
-	if room.Free < room.Leaves {
-		s.free(ctx, copies, room.Leaves-room.Free, room.Reserve-room.Free)
-	}
+	return room.Free < room.Leaves && s.free(ctx, on, room.Leaves-room.Free, room.Reserve-room.Free)
 }
 
 // giveWay removes the oldest backups for the one short has no room for, and
 // reports whether it is worth another try. One stopped part-way does not say
 // how much more it wanted, so the oldest alone goes for it.
-func (s *Schedule) giveWay(ctx context.Context, copies []held, short *backup.NoRoomError) bool {
+func (s *Schedule) giveWay(ctx context.Context, on shelf, short *backup.NoRoomError) bool {
 	switch {
 	case short.Database != "":
 		// A DATABASE'S OWN DISK, which holds none of these.
 		return false
 	case short.Needs == 0:
-		return s.free(ctx, copies, 1, 0)
+		return s.free(ctx, on, 1, 0)
 	}
-	return s.free(ctx, copies, short.Needs-short.Free, 0)
+	return s.free(ctx, on, short.Needs-short.Free, 0)
 }
 
-// free removes the oldest of copies until wants bytes are given back, and none
-// where all but the newest would not give that. Where the node needs some of it
-// to go on writing, as many go as give that back, or all but the newest.
-func (s *Schedule) free(ctx context.Context, copies []held, wants, needs int64) bool {
-	if len(copies) < 2 {
+// free removes the oldest backups until wants bytes are given back, the one that
+// failed its test before them, and none where all but the newest would not give
+// that. Where the node needs some of it to go on writing, as many go as give that
+// back, or all but the newest.
+func (s *Schedule) free(ctx context.Context, on shelf, wants, needs int64) bool {
+	if len(on.copies) == 0 {
 		return false
 	}
-	older := copies[:len(copies)-1]
+	older := on.copies[:len(on.copies)-1]
+	if on.refused.dir != "" {
+		older = slices.Insert(slices.Clone(older), 0, on.refused)
+	}
+	if len(older) == 0 {
+		return false
+	}
 	dirs := make([]string, 0, len(older))
 	for _, c := range older {
 		dirs = append(dirs, c.dir)
