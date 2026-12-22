@@ -143,7 +143,7 @@ func (s *Service) resolveContract(kind artifacts.Kind, asked, current string, ca
 		// AN ENGINE BUILT WITHOUT THE RUNTIME: a page that needs none is
 		// published pinning none, and one that does is refused saying how
 		// to get it, never stored without what it asked for.
-		why := ""
+		var why string
 		switch {
 		case len(caps) > 0:
 			why = "the version declares " + capabilityList(caps)

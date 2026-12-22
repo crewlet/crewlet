@@ -31,7 +31,9 @@ var ErrNotServed = errors.New("artifactserve: this artifact is not opened in a f
 
 // ErrRuntimeMissing reports a version whose page runs on a page runtime this
 // engine's binary does not hold: an engine built without one, or a node older
-// than the one that published it.
+// than the one that published it. Refused as the frame is minted, where the
+// reader is shown why: the host tears down a page that never says hello, so the
+// page itself could say nothing.
 var ErrRuntimeMissing = errors.New("artifactserve: this engine was built without the page runtime")
 
 // ErrNoDocument reports a frame whose document is not a page of the version:
@@ -137,10 +139,6 @@ func (f *Frames) Clock() fleettime.Clock { return f.tickets.Clock() }
 // the page resolves under the same ticket and a page never handles it, and its
 // fragment carries the bridge nonce: a fragment never reaches a server, a
 // proxy log or a Referer, and the runtime reads it to say hello.
-//
-// NO FRAME WITHOUT THE RUNTIME ITS PAGE RUNS ON ([ErrRuntimeMissing]). The host
-// tears down a page that never says hello, so what is missing is said here,
-// where the reader is shown it, and never by the page.
 func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	head, v := r.Head, r.Version
 	switch {
