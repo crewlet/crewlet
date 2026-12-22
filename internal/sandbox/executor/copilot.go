@@ -800,17 +800,10 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	handing := helperErr == nil
 	extended := handing && len(guarded.off) == 0
 	// THE HELPER SETS THE FOLDERS COPILOT TRUSTS, where it reads the checkout's
-	// config; a box without it starts in no checkout and trusts none. The
-	// links of an entry are read here only on a direct box, whose files this
-	// process sees: no other box keeps one ([copilottrust.Kept]).
+	// config; a box without it starts in no checkout and trusts none.
 	if helperErr != nil {
-		config, changed, serr := copilottrust.Set(login, copilottrust.Kept(listed, copilottrust.Run{
-			Workspace: sandbox.Workspace(paths.Home), Person: req.Placement == sandbox.Direct}))
-		if serr == nil && changed {
-			serr = box.WriteFile(ctx, paths.CopilotConfig(), config)
-		}
-		if serr != nil {
-			return "", fmt.Errorf("executor: setting the folders Copilot trusts: %w", serr)
+		if err = copilotTrustUnhelped(ctx, box, paths, login, listed, req.Placement == sandbox.Direct); err != nil {
+			return "", err
 		}
 	}
 	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
@@ -960,7 +953,7 @@ func (Copilot) exportsTelemetry() bool { return true }
 // them: the run's settings and instructions are put back to the home's own
 // ([Copilot.homeRestore]).
 func (Copilot) artifactFiles(p Paths) []string {
-	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
+	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp", p.CopilotTrustAdded() + ".next",
 		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
 		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen()}
@@ -979,12 +972,13 @@ var _ homeKeeper = Copilot{}
 
 // homeRestore puts the home's own settings.json back over the run's
 // ([putBackHome]) and its checkout home as it was ([checkoutHome.restore]:
-// copilot-instructions.md, the copied skills), each whatever came of the other
-// ([everyStep]), run by the script as it exits and by the clear before every
-// run whichever harness it runs.
+// copilot-instructions.md, the copied skills), and takes out the folder the run's
+// start added to a config.json not the box's own ([copilotUntrust]), each whatever
+// came of the others ([everyStep]), run by the script as it exits and by the clear
+// before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
 	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings),
-		c.checkoutHome(p).restore())
+		c.checkoutHome(p).restore(), copilotUntrust(p))
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),

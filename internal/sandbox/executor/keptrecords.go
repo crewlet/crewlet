@@ -32,6 +32,7 @@ func keptRecords(p Paths) []keptRecord {
 		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(), p.HermesInstalledSkills(),
+		p.CopilotTrustAdded(),
 		// The sessions the box holds, the database its last OpenCode run used,
 		// the login a harness keeps in a database of its own
 		// ([CredentialDocument]), and where each harness last kept its memory

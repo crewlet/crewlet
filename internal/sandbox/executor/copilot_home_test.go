@@ -353,6 +353,77 @@ func TestACopilotRunCountsThePersonsFoldersOnADirectBoxAlone(t *testing.T) {
 	}
 }
 
+// A RUN TAKES OUT THE FOLDER IT ADDED TO A CONFIG.JSON LINKED OUT OF ITS HOME, and
+// nothing others keep there: as Copilot starts the trusted checkout stands beside
+// theirs, and the script's end leaves the file as it was, byte for byte. A run
+// killed first leaves its entry to the clear, whichever harness that is for; a file
+// the clear cannot read fails no launch of another harness's and keeps the
+// record, so the next run here takes the entry out.
+//
+// Mutations, each red: tell the helper no home; take the entry out in the script
+// alone, or in the clear alone; fail the clear with it; drop the record there.
+func TestACopilotRunTakesOutTheFolderItAddedToALinkedConfig(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
+	home, p := box.Home(), executor.PathsFor(box)
+	start := home + "/workspace/app"
+	plantFile(t, start+"/.mcp.json", `{"mcpServers":{}}`)
+	plantCopilotClone(t, start)
+	file := filepath.Join(t.TempDir(), "config.json")
+	const theirs = "{\n  \"trustedFolders\": [\n    \"/srv/theirs\"\n  ],\n  \"copilotTokens\": {}\n}\n"
+	plantFile(t, file, theirs)
+	if err := os.MkdirAll(p.CopilotHome(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, p.CopilotConfig()); err != nil {
+		t.Fatal(err)
+	}
+	req := sandbox.RunRequest{Brief: "go", Placement: sandbox.Container, RepoConfig: copilotTrusts(t, start)}
+	during := func() string {
+		t.Helper()
+		runObserved(t, runner, box, req)
+		seen := boxFile(t, box, home+"/seen/config")
+		folders, err := copilottrust.Folders([]byte(seen))
+		if err != nil || !slices.Equal(folders, []string{"/srv/theirs", start}) {
+			t.Errorf("copilot started trusting %q (%v), want theirs and %s", folders, err, start)
+		}
+		if got := boxFileIfAny(file); got != theirs {
+			t.Errorf("the run's end leaves the linked file\n%s\nwant\n%s", got, theirs)
+		}
+		return seen
+	}
+	added := during()
+
+	// AS A KILLED RUN LEAVES IT: its entry, the record of it, and its helper.
+	record := `{"file":"` + file + `","folder":"` + start + `"}`
+	plantFile(t, file, added)
+	plantFile(t, p.CopilotTrustAdded(), record)
+	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("the clear: %v", err)
+	}
+	if got := boxFileIfAny(file); got != theirs {
+		t.Errorf("the clear after a killed run leaves the linked file\n%s\nwant\n%s", got, theirs)
+	}
+
+	during() // its helper is there again
+	plantFile(t, p.CopilotTrustAdded(), record)
+	plantFile(t, file, "not json")
+	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
+		t.Errorf("a file the clear could not read failed it: %v", err)
+	}
+	if got := boxFileIfAny(p.CopilotTrustAdded()); got != record {
+		t.Errorf("the record of the folder still there reads %q, want %q", got, record)
+	}
+	plantFile(t, file, added)
+	req.RepoConfig = &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.Copilot}}
+	runObserved(t, runner, box, req)
+	for _, at := range []string{home + "/seen/config", file} {
+		if got := boxFileIfAny(at); got != theirs {
+			t.Errorf("the next run leaves %s\n%s\nwant\n%s", at, got, theirs)
+		}
+	}
+}
+
 // A COPILOT RUN KEEPS THE PERSON'S OWN INSTRUCTIONS AND SETTINGS. Copilot
 // 1.0.129 reads one copilot-instructions.md and one settings.json from its
 // home: as `copilot` starts the instructions file holds the run's text with

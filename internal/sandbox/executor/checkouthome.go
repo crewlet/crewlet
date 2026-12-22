@@ -236,10 +236,14 @@ func repoConfigInstruction(h repoconfig.Harness, helper, kinds, until string) st
 
 // checkoutRepoTrusts is the helper's launchTrusts: File, where the harness
 // keeps the folders it trusts; Person, whether the file is a person's own, so
-// that what it lists outside the workspace stays ([sandbox.RunRequest.Placement]).
+// that what it lists outside the workspace stays ([sandbox.RunRequest.Placement]);
+// Home, the box's, outside which the file may be anybody's; and Added, where a
+// start records the folder it adds to such a file ([Paths.CopilotTrustAdded]).
 type checkoutRepoTrusts struct {
 	File   string `json:"file"`
 	Person bool   `json:"person,omitempty"`
+	Home   string `json:"home"`
+	Added  string `json:"added"`
 }
 
 // read fills rc's trusts from the launch's, unread where it handed none or

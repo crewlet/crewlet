@@ -43,6 +43,9 @@ type linkedHome struct {
 	// own is where in the box a run keeps its sessions with dirs linked out; nil
 	// where it keeps them in dirs.
 	own func(executor.Paths) string
+	// files is what single files of the harness's hold, below the home, each a
+	// link out by itself, which the run reads and writes through.
+	files map[string]string
 	// session is the files a session of that id has there, below the home, as
 	// the harness lays them out; state is one more file, no session's.
 	session func(id string) map[string]string
@@ -160,6 +163,8 @@ var linkedHomes = map[string]linkedHome{
 		// The folders it trusts, read for the run's; its extension would be next.
 		refused:  []refusedLink{{dir: ".copilot", at: ".copilot/config.json"}},
 		noSkills: true,
+		files: map[string]string{".copilot/config.json": "// kept by hand\n{\n  \"trustedFolders\": [\n    \"/srv/theirs\",\n" +
+			"    \"/srv/mine\"\n  ],\n  \"copilotTokens\": {\"https://github.com:u\": \"gho_placeholder\"}\n}\n"},
 		session: func(id string) map[string]string {
 			return map[string]string{".copilot/session-state/" + id + "/events.jsonl": plantedLine(id)}
 		},
@@ -451,8 +456,8 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 	stillStands(t, stood, "the clear")
 }
 
-// plantLinked moves the home's directories home names out of the box, leaves a
-// link to each, and plants a person's and another run's files there: their
+// plantLinked moves the directories home names out of the box, leaves a link to
+// each and to each file it names, and plants a person's and another run's files there: their
 // bytes by path.
 func plantLinked(t *testing.T, boxHome string, id func(string) string, home linkedHome) map[string][]byte {
 	t.Helper()
@@ -477,6 +482,19 @@ func plantLinked(t *testing.T, boxHome string, id func(string) string, home link
 		}
 	}
 	files := map[string]string{home.state: "{\"kept\":\"by the person\"}\n"}
+	for name, body := range home.files {
+		in := filepath.Join(boxHome, name)
+		if err := os.MkdirAll(filepath.Dir(in), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(in); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, name), in); err != nil {
+			t.Fatal(err)
+		}
+		files[name] = body
+	}
 	for _, name := range home.also {
 		files[name] = "kept by the person\n"
 	}
