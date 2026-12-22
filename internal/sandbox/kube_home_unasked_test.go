@@ -80,11 +80,11 @@ func TestALaunchAsksAgainForTheHomeItsConversationLeft(t *testing.T) {
 }
 
 // A LAUNCH THAT COULD NOT ASK FOR ITS CONVERSATION'S HOME ENDS, and does not go
-// on in a new box: it says the provider is unavailable, makes no pod, and a later
-// launch under another turn's id has the home once the API server is back.
+// on in a new box: it says the provider is unavailable, or what else did not
+// answer, makes no pod, and a later launch under another turn's id has the home once the API server is back.
 //
-// Mutation: read no answer at the list, or at the take, as no home, and its rows
-// go red.
+// Mutation: read no answer at the list, at the runs' clock or at the take as no
+// home, and its rows go red.
 func TestALaunchThatCannotAskForItsHomeEnds(t *testing.T) {
 	t.Parallel()
 	// MORE CALLS THAN THE WAIT HOLDS, four in 3 s as [kubeBackOff] spaces them.
@@ -124,6 +124,25 @@ func TestALaunchThatCannotAskForItsHomeEnds(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the clock its age is read on", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		keepOneFor(t, f, homes, "swe")
+		node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+		unread, repair := node.RunsUnread()
+		if has, reason, err := node.TakeUnder(t.Context(), "t1", "t2", conversing("t2")); has || !errors.Is(err, unread) {
+			t.Fatalf("the launch = %v (%q, %v); want it ended with the store's own error", has, reason, err)
+		}
+		if left := leftHome(t, f, homes); left.Turn != "t1" || left.TakenBy != "" || len(f.cluster.Pods()) != 0 {
+			t.Errorf("the home is kept for the turn after %q, taken by %q, pods %v; want t1's, waiting, no pod",
+				left.Turn, left.TakenBy, f.cluster.Pods())
+		}
+		repair()
+		if has, reason, err := node.TakeUnder(t.Context(), "t1", "t3", conversing("t3")); err != nil || !has {
+			t.Errorf("the next launch has the home: %v (%q, %v); want it", has, reason, err)
+		}
+	})
 	t.Run("refused", func(t *testing.T) {
 		t.Parallel()
 		f := newKeptKube(t)

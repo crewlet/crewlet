@@ -262,6 +262,21 @@ func (n *KeptHomesNode) Left(t *testing.T, base string) (KeptBox, bool) {
 	return r, found
 }
 
+// runsUnread is a coordination store that does not answer its runs' clock.
+type runsUnread struct{ PendingStore }
+
+func (runsUnread) RunsNow(context.Context) (coord.StoreNow[coord.InRuns], error) {
+	return coord.StoreNow[coord.InRuns]{}, errRefusedCall
+}
+
+// RunsUnread has the runs' clock not answer the node until the function it
+// returns is called, and is the error it answers.
+func (n *KeptHomesNode) RunsUnread() (answers error, repair func()) {
+	was := n.rig.coordinator.pending
+	n.rig.coordinator.pending = runsUnread{was}
+	return errRefusedCall, func() { n.rig.coordinator.pending = was }
+}
+
 // LeadRead is the error a launch's lead reads the box base left with, its end
 // having named keptOn.
 func (n *KeptHomesNode) LeadRead(t *testing.T, base, keptOn string) error {

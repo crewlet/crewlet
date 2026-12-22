@@ -1049,6 +1049,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: r.Gone}
 	case !waits:
 		return keptTake{reason: executorkeep.BoxTaken}
+	case own != nil && runsErr != nil:
+		// AS THE LIST UNREAD ABOVE: nothing is known of the home, which waits.
+		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", runsErr.Error(), "detail", "the launch ends, and a later one looks for the home again")
+		return keptTake{err: fmt.Errorf("sandbox: reading the age of the home the conversation's last turn left: %w", runsErr)}
 	case runsErr != nil:
 		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", runsErr.Error(), "detail", "the kept box's age holds to no bound, so the launch starts in a new box")
