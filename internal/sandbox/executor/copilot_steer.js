@@ -466,7 +466,9 @@ async function arm({
 
   // leaveMapped ends this attempt before its first model request, which Copilot
   // holds for this hook: the mark for the script, a new session deleted, and
-  // Copilot ended. It never answers, so no request goes while Copilot leaves.
+  // Copilot ended: this process's parent, which the SDK joins the session
+  // through, or 1 where Copilot is gone already. It never answers, so no
+  // request goes while Copilot leaves.
   const leaveMapped = async () => {
     try {
       writeFileSync(mapSeen, "")
@@ -474,7 +476,7 @@ async function arm({
       return // no mark, no second start: the run goes on as it is
     }
     if (source === "new") await removeRefused()
-    process.kill(process.ppid, "SIGTERM")
+    if (process.ppid > 1) process.kill(process.ppid, "SIGTERM")
     await new Promise((resolve) => setTimeout(resolve, 2 ** 31 - 1))
   }
 

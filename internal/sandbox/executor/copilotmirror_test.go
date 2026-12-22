@@ -174,6 +174,57 @@ func boxFileIfAny(path string) string {
 	return string(raw)
 }
 
+// WHAT A SEAT'S CLONE LEFT OUT STILL COMES FROM GITLET in a mirrored checkout:
+// a blobless clone holds an older commit's file contents only once git asks for
+// them, and git asks Gitlet and never the mirror, which may be private or
+// behind. Where Gitlet does not answer, the mirror is asked after it, and git
+// fails as it does with no mirror.
+//
+// Mutation: leave out the promisor remote, and git asks the mirror first.
+func TestACopilotRunInAMirroredCheckoutFetchesMissingFilesFromGitlet(t *testing.T) {
+	t.Parallel()
+	for name, gone := range map[string]bool{"Gitlet answers": false, "Gitlet does not answer": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newMirrorRig(t)
+			app, bare := r.checkout("app"), strings.TrimPrefix(r.url("app"), "file://")
+			plantFile(t, app+"/README.md", "second\n")
+			r.run(app, "commit", "-q", "-a", "-m", "second")
+			r.run(app, "push", "-q", "origin", "main")
+			r.run(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+			r.run(bare, "config", "uploadpack.allowFilter", "true")
+			r.run(bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+			if err := os.RemoveAll(app); err != nil {
+				t.Fatal(err)
+			}
+			r.run("", "clone", "-q", "--filter=blob:none", r.url("app"), app)
+			if gone {
+				if err := os.Rename(bare, bare+".away"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plantFile(t, r.box.Home()+"/probe.sh", `export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+echo "origin=$(git remote get-url origin)"
+GIT_TRACE="$HOME/seen/trace" git diff HEAD~1 HEAD; echo "diff=$?"
+`)
+			r.start(nil)
+			probe, trace := r.seen("probe"), r.seen("trace")
+			if !strings.Contains(probe, "origin="+mirrorOf+"\n") {
+				t.Fatalf("Copilot's git printed\n%s\nwant the checkout mapped", probe)
+			}
+			asked := strings.Contains(trace, " fetch crewlet-gitlet ")
+			mirror := strings.Contains(trace, " fetch origin ")
+			if got := strings.Contains(probe, "-app\n+second\n"); got == gone || !asked || mirror != gone {
+				t.Errorf("git showed the change %v, asked Gitlet %v and the mirror %v, want %v, true and %v:\n%s%s",
+					got, asked, mirror, !gone, gone, probe, trace)
+			}
+			if gone && strings.Contains(probe, "diff=0") {
+				t.Errorf("git answered with Gitlet gone:\n%s", probe)
+			}
+		})
+	}
+}
+
 // NO MAPPING WHERE IT COULD SEND GIT ANYWHERE ELSE, or would do nothing: the
 // run starts as it would with no mirror, and says nothing of it.
 //
