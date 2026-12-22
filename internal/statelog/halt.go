@@ -54,12 +54,17 @@ const (
 	// StopNotInstalled is a log a live peer re-anchored past the rows, whose
 	// snapshot this node was offered and could not install.
 	StopNotInstalled StopCause = "not_installed"
+
+	// StopNotAsked is a log a live peer re-anchored past the rows, while this node
+	// keeps failing to find out whether a snapshot is coming
+	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
+	StopNotAsked StopCause = "not_asked"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
-	StopNotInstalled}
+	StopNotInstalled, StopNotAsked}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -69,7 +74,8 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 // record the loop cannot go past, and refuses [RefuseStalled] ([Health.Refusal]).
 func (c StopCause) anotherHistory() bool {
 	switch c {
-	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled:
+	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
+		StopNotAsked:
 		return true
 	}
 	return false
@@ -128,6 +134,11 @@ var stopWords = map[StopCause][2]string{
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
 		"`statelog_adoption_refused` or `statelog_estate_lost`: it asks again and adopts the snapshot by itself"},
+	StopNotAsked: {"a peer re-anchored the log past this node's rows, and this node keeps failing to find out " +
+		"whether a snapshot of what it continues from is coming", "Fix what this node's log names on " +
+		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
+		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
+		"the snapshot by itself"},
 }
 
 // stopError is a stop that says its cause. Its text is the error's own.

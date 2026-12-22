@@ -332,6 +332,24 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	if halt, stands := running.runner.Halted(); stands {
 		t.Fatalf("Halted = %+v while the peer that wrote the record runs, want none", halt)
 	}
+	// ONE THIS NODE CANNOT TELL FROM A PEER THAT IS GONE does, beat after beat.
+	reads := func(live func(context.Context) ([]statelog.Presence, error)) (was func(context.Context) ([]statelog.Presence, error)) {
+		s.publishing.Lock()
+		defer s.publishing.Unlock()
+		was, s.live = s.live, live
+		return was
+	}
+	sees := reads(func(context.Context) ([]statelog.Presence, error) { return nil, errors.New("not listed yet") })
+	s.publishPositions(t.Context())
+	s.publishPositions(t.Context())
+	if halt, stands := running.runner.Halted(); !stands || halt.Cause != statelog.StopNotAsked {
+		t.Fatalf("Halted = %+v (%v) while no beat can read who runs, want %s", halt, stands, statelog.StopNotAsked)
+	}
+	reads(sees)
+	s.publishPositions(t.Context())
+	if halt, stands := running.runner.Halted(); stands {
+		t.Fatalf("Halted = %+v once a beat saw the peer again, want none", halt)
+	}
 
 	// WHILE NOBODY CAN DONATE, SOMEBODY IS TOLD: quiet until this node has asked
 	// the fleet, then the halt that says what it waits for. The peer's row names

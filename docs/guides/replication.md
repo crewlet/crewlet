@@ -1057,7 +1057,7 @@ Four are about a peer's reanchor ([a node a peer re-anchored past](retention.md#
 
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.
 - `statelog_behind_a_reanchor` (`WARN`): the join asks the fleet for a snapshot at the new generation, naming the domains and the generations.
-- `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were.
+- `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were, and from the second such beat in a row `log_stopped` says that this node cannot find out.
 - `statelog_generations_unread` (`WARN`): a beat read the positions register but could not establish which generation the fleet is on (the trim floors unread, or an eviction record unreadable). Such a beat judges neither that nor the truncation below and leaves both verdicts where they were: the peer whose rows hold what a log lost is usually the peer that then re-anchors past it, so judging the truncation alone would lift that fence on the very beat that could not yet say the passed verdict replaces it.
 
 Two are about a broker restored from an older copy:

@@ -119,6 +119,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotAsked(statelog.StopNotInstalled)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "`statelog_join_unable`"},
+		{statelog.StopNotAsked, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotUnasked()
+			h.runner.SnapshotUnasked()
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "`statelog_rejoin_deferred`"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -148,7 +155,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled:
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
@@ -308,6 +315,16 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			}
 		}
 		quiet(t, h, "a record no heartbeat has judged")
+		// NOR CAN ONE THAT CANNOT READ WHO RUNS, which speaks from the second in a row.
+		h.runner.PassedUnread()
+		quiet(t, h, "one heartbeat that could not read who runs")
+		recheck(1, everyNodeRuns)
+		h.runner.PassedUnread()
+		quiet(t, h, "a peer seen finishing its reanchor between two failures")
+		h.runner.PassedUnread()
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNotAsked {
+			t.Fatalf("Halted = %+v (%v) once two in a row could not, want %s", halt, stands, statelog.StopNotAsked)
+		}
 		recheck(1, everyNodeRuns)
 		quiet(t, h, "a peer still finishing its reanchor")
 		recheck(1, noNodeRuns)
@@ -368,6 +385,45 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			!strings.HasPrefix(refusal.Error(), statelog.ErrStreamRecreated.Error()) {
 			t.Errorf("Halted = %+v (%v) beside the refusal %v, want both to name the recreation",
 				halt, stands, refusal)
+		}
+	})
+
+	// AN ASK THAT FAILS SAYS NOTHING of whether a snapshot is coming, even after one
+	// that did: twice in a row, somebody is told. What an ask concluded stands.
+	//
+	// Mutation: speak at the first, or never, or keep the count over an ask that was
+	// answered, and this fails.
+	t.Run("a log a peer re-anchored, whose asks fail", func(t *testing.T) {
+		t.Parallel()
+		h := appliedThrough(t, 1)
+		h.runner.SnapshotUnasked()
+		h.runner.SnapshotUnasked()
+		passByPeer(t, h)
+		quiet(t, h, "a node whose asks failed before the reanchor")
+		untold := func(when string) {
+			t.Helper()
+			h.runner.SnapshotUnasked()
+			quiet(t, h, "one failed ask "+when)
+			h.runner.SnapshotUnasked()
+			if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNotAsked {
+				t.Fatalf("Halted = %+v (%v) on the second failed ask %s, want %s", halt, stands, when,
+					statelog.StopNotAsked)
+			}
+			namedByLogStopped(t, h)
+		}
+		untold("from the start")
+		h.runner.SnapshotAsked("")
+		quiet(t, h, "a node whose peer is taking its snapshot")
+		untold("after one that said a snapshot is coming")
+		h.runner.SnapshotFound()
+		quiet(t, h, "a node a donor answered")
+		untold("after a donor answered")
+		h.runner.SnapshotAsked(statelog.StopNoDonor)
+		h.runner.SnapshotUnasked()
+		h.runner.SnapshotUnasked()
+		if halt, stands := h.runner.Halted(); !stands || halt.Cause != statelog.StopNoDonor {
+			t.Errorf("Halted = %+v (%v) as later asks fail, want %s, the last answer there was", halt, stands,
+				statelog.StopNoDonor)
 		}
 	})
 

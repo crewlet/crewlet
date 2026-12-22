@@ -2306,6 +2306,11 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	case errors.Is(err, statelog.ErrEstateNotRestored):
 		// Fetched, and no database left open: this node's own fault too.
 		s.snapshotAsked(joinUnable)
+	case err != nil && ctx.Err() == nil:
+		// Nobody answered: no log was asked for a snapshot, whichever read failed.
+		for _, running := range s.running() {
+			running.runner.SnapshotUnasked()
+		}
 	}
 	switch {
 	case outcome == joinUnable:
@@ -3633,6 +3638,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 						"re-anchored past this node nor whether a peer's rows hold "+
 						"records the log lost is judged; both verdicts stay where "+
 						"they were until a beat can read them together")
+				running.runner.PassedUnread()
 			}
 		}
 	}
@@ -3669,6 +3675,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 						"node's rows were passed by is evicted, or still running, "+
 						"could not be read, so the remedy its refusals name stays as "+
 						"it was until a beat can")
+				running.runner.PassedUnread()
 			}
 		}
 		// The instant the rows are keyed to rides beside the generation,

@@ -337,13 +337,26 @@ type passedGeneration struct {
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
 	vanished bool
+
+	// unasked and unread are how many times in a row this node failed to find out
+	// whether a snapshot is coming: asks of the fleet that ended before anybody
+	// answered ([Runner.SnapshotUnasked]), and heartbeats that could not read who
+	// holds the generation ([Runner.PassedUnread]), without which none is made.
+	unasked, unread int
 }
 
 // waitsOver is what a node a peer re-anchored past waits for somebody over, and
 // empty while nobody has to act.
+//
+// WHAT THIS NODE LAST LEARNED STANDS until it learns otherwise, so a failure to
+// find out speaks only where nothing else does. FROM THE SECOND IN A ROW, since
+// one is what a broker electing a leader costs.
 func (p passedGeneration) waitsOver() StopCause {
-	if p.vanished {
+	switch {
+	case p.vanished:
 		return StopNoDonor
+	case p.waits == "" && max(p.unasked, p.unread) > 1:
+		return StopNotAsked
 	}
 	return p.waits
 }

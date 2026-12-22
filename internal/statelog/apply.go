@@ -1168,7 +1168,9 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			p.holder, p.waits, p.vanished = r.passed.holder, r.passed.waits, r.passed.vanished
+			writer := p.writer
+			p = *r.passed
+			p.writer = writer
 		default:
 			return false
 		}
@@ -1248,13 +1250,20 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.passed != held || held.holder == holder && held.vanished == vanished {
+	next := *held
+	next.holder, next.vanished, next.unread = holder, vanished, 0
+	if r.passed != held || next == *held {
 		return false, nil
 	}
-	next := *held
-	next.holder, next.vanished = holder, vanished
 	r.passed = &next
-	return true, nil
+	return next.holder != held.holder || next.vanished != held.vanished, nil
+}
+
+// PassedUnread records a heartbeat that could not read who holds the generation a
+// passed verdict names, which [Runner.RecheckPassed] judges by. The verdict stays
+// as it was; [Runner.Halted] speaks from the second in a row.
+func (r *Runner) PassedUnread() {
+	r.updatePassed(func(p *passedGeneration) { p.unread++ })
 }
 
 // SnapshotAsked records what this node's ask for a snapshot came to:
@@ -1263,31 +1272,38 @@ func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.waitsLocked(waits)
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.unasked = waits, 0 })
+}
+
+// SnapshotUnasked records an ask that failed before anybody answered it, so it
+// says nothing of whether a snapshot is coming ([passedGeneration.waitsOver]).
+func (r *Runner) SnapshotUnasked() {
+	r.updatePassed(func(p *passedGeneration) { p.unasked++ })
 }
 
 // SnapshotFound records that a node offers a snapshot this one can use, before it
-// is fetched, or will have one with nobody acting. Only [StopNoDonor] is answered
-// by that: a snapshot this node could not install is not installed by finding it
-// again, and clearing it would raise the alarm afresh on every ask.
+// is fetched, or will have one with nobody acting. A snapshot this node could not
+// install is not installed by finding it again, so [StopNotInstalled] stands:
+// clearing it would raise the alarm afresh on every ask.
 func (r *Runner) SnapshotFound() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.passed != nil && r.passed.waits == StopNoDonor {
-		r.waitsLocked("")
-	}
+	r.updatePassed(func(p *passedGeneration) {
+		p.unasked = 0
+		if p.waits == StopNoDonor {
+			p.waits = ""
+		}
+	})
 }
 
-// waitsLocked is [Runner.SnapshotAsked]'s write. The caller holds mu.
-func (r *Runner) waitsLocked(waits StopCause) {
-	if r.passed == nil || r.passed.waits == waits {
+// updatePassed applies change to a passed verdict, where there is one. TO A NEW
+// VALUE, never through the shared pointer.
+func (r *Runner) updatePassed(change func(*passedGeneration)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed == nil {
 		return
 	}
-	// A NEW VALUE, never a write through the shared pointer.
 	next := *r.passed
-	next.waits = waits
+	change(&next)
 	r.passed = &next
 }
 
