@@ -457,8 +457,7 @@ func TestAWaitInAMeetHearsWhatComesAsItsJobEnds(t *testing.T) {
 // alone, so the comment stays aside for the run, carries no wait on, and runs as a
 // turn of its own at the run's end.
 //
-// Mutation: hand back as a run ends only its meet's words, or hand back all that
-// waits on a run as it starts to wait in a meet, and a case goes red.
+// Mutation: hand back as a run ends only its meet's words, and a case goes red.
 func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 	t.Parallel()
 	for _, meets := range []bool{false, true} {
