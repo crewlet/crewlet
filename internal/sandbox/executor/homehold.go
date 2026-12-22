@@ -97,9 +97,9 @@ func sharedStands(target string) string {
 // <date>" (past a claim C dated as long ago, its claimer killed, "$CLAIM.C":
 // each name new) and renames its token over the lock while it still holds X,
 // so the lock is never absent and a stale breaker finds X gone. A claim no
-// date reads is passed when seen so twice, a break apart. One not made (its
-// directory takes no file) fails at once, as one not had in [heldLockGiveUp]
-// polls does, saying failed.
+// date reads is passed when seen so twice, a break apart. A take whose token
+// is not written (a full disk) fails at once where no lock stands, naming the
+// write, as one not had in [heldLockGiveUp] polls does, saying failed.
 func heldLock(failed string) string {
 	// THE WINDOW the 30 s rule already assumes away: a holder stalled 30 s that
 	// releases between a breaker's check of X and its rename has the next
@@ -113,7 +113,7 @@ func heldLock(failed string) string {
 	// rename would go into, is neither taken nor broken.
 	return heldPut + fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; hlc=0 hlb=0 hls= hlh= hle=; `+
 		`until [ -n "$hlh" ] || hlput "$k.lock" "$hln"; do `+
-		`[ -e "$k.lock" ] || [ -w "$(dirname "$k")" ] || { echo "crewlet: %[4]s: $k.lock will not be made" >&2; exit 1; }; `+
+		`[ -z "$hlu" ] || [ -e "$k.lock" ] || { echo "crewlet: %[4]s: $k.lockn.$hln could not be written" >&2; exit 1; }; `+
 		`hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; hlr=:$hlr; if [ "$hlr" != "$hls" ]; then hls=$hlr hlb=0; `+
 		`elif [ "$hlb" -ge %[1]d ]; then hlr=${hls#:}; case $hlr in ''|*[!0-9A-Za-z_-]*) hlr=-;; esac; hlw=$k.lock.$hlr hlt=; while :; do `+
 		`if hlput "$hlw" "$hln $(date +%%s)"; then hlt=$hlw; break; fi; `+
@@ -132,16 +132,17 @@ func heldLock(failed string) string {
 
 // heldPut is the shell function `hlput FILE TEXT` making FILE, the lock or a
 // claim of it ([heldLock]), hold TEXT, which names the take ("$hln"), failing
-// where FILE stands: TEXT written to "$k.lockn.<token>" and hard-linked to
-// FILE, so FILE is never empty. A FILE holding TEXT though the link failed is
-// the take's (an NFS client's link sent twice). Where a link beside the token
-// file fails too while that file stands (another take's sweep may have removed
-// it), the directory takes no hard link, and FILE is created exclusively, then
-// written. THE WINDOW that leaves: a breaker whose view of an empty lock is
-// 30 s old can rename its token over such a lock in the instant it is empty;
-// its maker finds that as it reads it back, here and in [heldOurs].
-const heldPut = `hlput() { { [ ! -d "$1" ] && printf '%s' "$2" > "$k.lockn.$hln"; } 2> /dev/null || ` +
-	`{ rm -f "$k.lockn.$hln"; return 1; }; ` +
+// where FILE stands or, hlu set, TEXT is not written: TEXT is written to
+// "$k.lockn.<token>" and hard-linked to FILE, so FILE is never empty. A FILE
+// holding TEXT though the link failed is the take's (an NFS client's link sent
+// twice). Where a link beside the token file fails too while that file stands
+// (another take's sweep may have removed it), the directory takes no hard link,
+// and FILE is created exclusively, then written. THE WINDOW that leaves: a
+// breaker whose view of an empty lock is 30 s old can rename its token over
+// such a lock in the instant it is empty; its maker finds that as it reads it
+// back, here and in [heldOurs].
+const heldPut = `hlput() { hlu=; [ ! -d "$1" ] || return 1; { printf '%s' "$2" > "$k.lockn.$hln"; } 2> /dev/null || ` +
+	`{ rm -f "$k.lockn.$hln"; hlu=1; return 1; }; ` +
 	`if ln "$k.lockn.$hln" "$1" 2> /dev/null || [ "$(cat "$1" 2> /dev/null)" = "$2" ]; then rm -f "$k.lockn.$hln"; return 0; fi; ` +
 	`hlx=; [ -e "$1" ] || ln "$k.lockn.$hln" "$k.lockn.$hln.l" 2> /dev/null || ` +
 	`[ -e "$k.lockn.$hln.l" ] || [ ! -e "$k.lockn.$hln" ] || hlx=1; rm -f "$k.lockn.$hln" "$k.lockn.$hln.l"; ` +
@@ -236,7 +237,8 @@ func holdHomeAt(live, held, box string) string {
 			`{ [ -e "$k" ] || [ -e "$kNONE" ] || { OURS; if [ -e "$t" ]; then cp "$t" "$k.lockn.$o" && ` +
 			`{ ln "$k.lockn.$o" "$k" 2> /dev/null || { OURS; [ -e "$k" ] || mv -f "$k.lockn.$o" "$k"; }; }; ` +
 			`hlx=$?; rm -f "$k.lockn.$o"; [ "$hlx" = 0 ]; ` +
-			`else ( set -C; : > "$kNONE" ) 2> /dev/null || { OURS; [ -e "$kNONE" ]; }; fi; }; } && mkdir -p "$k.d" && printf '%s\n%s\n%s\n' "$hn" "$h" BOXID > "$k.d/$o" && ` +
+			`else ( set -C; : > "$kNONE" ) 2> /dev/null || { OURS; [ -e "$kNONE" ] || ` +
+			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && mkdir -p "$k.d" && printf '%s\n%s\n%s\n' "$hn" "$h" BOXID > "$k.d/$o" && ` +
 			`if [ -e "$k" ]; then cp "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi )`)
 }
 
@@ -391,12 +393,12 @@ func putBackHomeAt(live, held, box string, kind sandbox.HomeLeftKind) string {
 // and the run's own removed, and the shared copy where no live one is left;
 // with restore, the person's own first written over the file (or that file
 // removed) where the run or a dead holder held it. A shared copy that is no
-// file a script wrote ([lostFile]) is never read: with restore the shell
-// exits 3, for the clear's release without it. The target is found from the
-// live file where its record is not a file. A RUN WHOSE OWN ENTRY IS GONE
-// (the one its token names, else the one naming its box and held path) writes
-// nothing and changes nothing, saying so: a host that dropped it as lapsed, a
-// box paused past the lease, may have put the person's own back since. A
+// file a script wrote ([lostFile]) is never read: with restore the shell exits
+// 3, for the clear's release without it. The target is found from the live
+// file where its record is not a file. A RUN WHOSE OWN ENTRY IS GONE (the one
+// its token names, else the one naming its box and held path) changes nothing,
+// saying so where a record of its own stands: a host that dropped it as lapsed,
+// a box paused past the lease, may have put the person's own back since. A
 // subshell, for the lock's trap; the records go last, for a rerun.
 func sharedRelease(restore bool) string {
 	failed, gone, lost, back := "$crt was not released", `"$cro" "$crt"`, "", ""
@@ -407,8 +409,9 @@ func sharedRelease(restore bool) string {
 	return strings.NewReplacer("RESTORE", sharedRestore(`"$crl"`), "KLOST", lostFile(`"$k"`)+" || "+
 		lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLock(failed), "OURS", heldOurs(failed), "REAP", heldReap(),
 		"STANDS", sharedStands(`"$t"`), "NONE", heldNone, "SHARED", heldShared,
-		"TARGET", homeTarget(`"$crl"`, "t"), "LAPSED", `echo "crewlet: $crl was no longer held by the run, its entry `+
-			`gone (dropped as lapsed), so nothing was written back" >&2`).Replace(
+		"TARGET", homeTarget(`"$crl"`, "t"), "LAPSED", `crr=; for f in "$crh" "$crn" "$crt" "$cro"; do `+
+			`{ [ ! -e "$f" ] && [ ! -L "$f" ]; } || crr=1; done; [ -z "$crr" ] || echo "crewlet: $crl was no longer held `+
+			`by the run, its entry gone (dropped as lapsed), so nothing was written back" >&2`).Replace(
 		`( t=; if [ -f "$crt" ] && [ ! -L "$crt" ]; then t=$(cat "$crt") || t=; fi; [ -n "$t" ] || TARGET; ` +
 			`o=; if [ -f "$cro" ] && [ ! -L "$cro" ]; then o=$(cat "$cro") || o=; fi; ` +
 			`if [ -n "$t" ] && STANDS; then k=$tSHARED; LOCK; mo=; if [ -n "$o" ]; then ` +
