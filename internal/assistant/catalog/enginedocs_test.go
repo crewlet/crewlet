@@ -35,8 +35,9 @@ func docsTool(t *testing.T, name string) catalog.Tool {
 }
 
 // The docs tools are offered with no app; a search answers sections by path, a
-// read answers one within a docs answer's bound, and a missing page is refused. A catalogue handed
-// no documentation offers neither, rather than a tool that cannot answer.
+// read answers one within a docs answer's bound, and a missing page is refused.
+// A catalogue handed no documentation offers neither, rather than a tool that
+// cannot answer.
 func TestCrewletsOwnDocumentationIsEverybodysToRead(t *testing.T) {
 	t.Parallel()
 	nobody := iam.Principal{ID: uuid.New(), Kind: iam.KindPerson, Stage: iam.StageActive}

@@ -409,9 +409,9 @@ func GenericTools(table *RouteTable, p iam.Principal, acts []string) []Tool {
 	return declaredTools(tools)
 }
 
-// declaredTools are tools a value of this package declares, each with its schema as the
-// model reads it. One that does not validate is A BUILD DEFECT, as a curated tool
-// is ([Tools]): every descriptor is this package's own.
+// declaredTools are tools a value of this package declares, each with its schema
+// as the model reads it. One that does not validate is A BUILD DEFECT, as a
+// curated tool is ([Tools]): every descriptor is this package's own.
 func declaredTools(tools []Tool) []Tool {
 	for i := range tools {
 		tools[i].Parameters = tools[i].schema.JSON()
