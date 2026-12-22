@@ -126,6 +126,48 @@ func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *tes
 	}
 }
 
+// A LINK BELOW THE SESSIONS DIRECTORY IS ENTERED BY NO WALK: a compressed
+// rollout of the thread reached through a linked directory, or itself a link,
+// is left as it was, no plain file beside it or the link.
+//
+// Mutation: enter a linked directory below the root, or take a link for a
+// file, and a row fails.
+func TestACodexRolloutBehindALinkBelowTheRootIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	compressed, err := os.ReadFile(codexCompressedFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, at := range map[string]string{"a linked directory": "2026", "a linked file": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			beyond, z := compressedSessions(t, codexFixtureThread, compressed, time.Now())
+			sessions := t.TempDir()
+			target, link := filepath.Join(beyond, at), filepath.Join(sessions, at)
+			if at == "" {
+				target, link = z, filepath.Join(sessions, filepath.Base(z))
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if code, said := materialize(t, "-sessions", sessions, "-thread", codexFixtureThread); code != exitDone {
+				t.Fatalf("codex-materialize exited %d: %s", code, said)
+			}
+			if got, err := os.ReadFile(z); err != nil || !bytes.Equal(got, compressed) {
+				t.Errorf("the compressed rollout beyond the link is %d bytes (%v), want its %d", len(got), err, len(compressed))
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Errorf("the link leads to %q (%v), want %q", got, err, target)
+			}
+			for _, dir := range []string{filepath.Dir(z), sessions} {
+				if plain, _ := filepath.Glob(filepath.Join(dir, "*.jsonl")); len(plain) != 0 {
+					t.Errorf("a plain rollout was written: %q", plain)
+				}
+			}
+		})
+	}
+}
+
 // A PLAIN ROLLOUT BESIDE A COMPRESSED ONE WINS: Codex writes it before it
 // removes the `.zst`, so it is the newer, and it is never overwritten; the
 // stale `.zst` is removed, since a resume would take it over a plain copy
