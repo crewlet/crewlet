@@ -3201,7 +3201,8 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			"detail", "the coordination store did not answer the lost job's read for the host grace by "+
 				"this node's clock; the loss ends, and its served notes are reported unconfirmed")
 		if unnamed := c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err)); unnamed != nil {
-			log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", unnamed.Error())
+			log.WarnContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID,
+				"detail", unnamed.Error())
 		}
 		return nil
 	}

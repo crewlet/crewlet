@@ -1492,7 +1492,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		if c.takesMemory(req.Spec.Harness) {
 			// ITS JOB RAN UNTIL HERE, and no record says so for a read to be due
 			// ([Coordinator.dueMemory]).
-			log.InfoContext(ctx, "harness_memory_not_kept", "run", req.Turn.TurnID, "launch_id", opened.LaunchID,
+			log.InfoContext(ctx, "harness_memory_not_kept", "seat", req.Turn.AgentHandle, "run", req.Turn.TurnID,
+				"launch_id", opened.LaunchID,
 				"detail", "the start of the job could not be recorded, so its launch is abandoned; what it "+
 					"changed of its harness's memory until then is not kept")
 		}
