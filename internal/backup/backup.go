@@ -181,6 +181,17 @@
 // five seconds, counting the time it spends storing the chunks before, so the
 // broker a restore writes into must not fsync each message: internal/engine
 // opens the node's own with jetstream.OpenRestore.
+//
+// # Testing a restore
+//
+// A backup is checked as it is written, which says nothing of its files a week
+// later. [Service.Test] reads one back and opens its store copies somewhere else,
+// as a restore would, on the node that holds it, whose schedule asks for one a day
+// (internal/backupschedule). One it finds no restore would take is taken back from
+// the fleet's register ([Service.Withdraw]).
+//
+// A BACKUP ENDS A TEST THAT IS RUNNING, rather than wait for it or share a disk
+// with it: the test is asked for again, and whoever asked for the backup may not.
 package backup
 
 import (
@@ -196,6 +207,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -566,6 +578,12 @@ type Service struct {
 	// running is set while a backup runs, so a second is refused
 	// ([ErrBackupRunning]).
 	running atomic.Bool
+	// testing is the test restore that is running, nil while none is, which a
+	// backup that begins ends ([Service.Test]).
+	testing atomic.Pointer[testRun]
+	// announcing is held over each change of this node's own point in the
+	// register, since taking one back reads it first ([Service.Withdraw]).
+	announcing sync.Mutex
 	// streamDir is where this node's own broker keeps its streams
 	// ([Options.StreamDir]), and boxes where its boxes run ([Options.Boxes]).
 	streamDir string
@@ -749,6 +767,9 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		return Manifest{}, ErrBackupRunning
 	}
 	defer s.running.Store(false)
+	if err := s.endTest(ctx); err != nil {
+		return Manifest{}, err
+	}
 	made, err := emptyDir(dir)
 	if err != nil {
 		return Manifest{}, (&disk{dir: dir}).ranOut(err)
@@ -1467,6 +1488,8 @@ func (s *Service) announce(ctx context.Context, dir string, manifest Manifest, t
 			Stream: stream, Generation: at.Generation, Seq: at.Seq,
 		}
 	}
+	s.announcing.Lock()
+	defer s.announcing.Unlock()
 	if err := s.backups.PutBackupPoint(ctx, point); err != nil {
 		log.WarnContext(ctx, "backup_unannounced", "dir", dir, "err", err)
 	}

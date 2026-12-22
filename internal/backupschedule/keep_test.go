@@ -93,9 +93,10 @@ func TestOnlyWhatNothingElseNamesIsGivenBack(t *testing.T) {
 }
 
 // A NODE'S BACKUPS HOLD WHAT THEIR DISK HAS AGAIN ONCE THEY HAVE GONE: each one's
-// own files, what a stop left of one with them, and the company's files once, as
-// the newest that is whole sums them, since the backups share them. Files on the
-// broker are in every backup's own copy of its stream, so they are counted there.
+// own files, what a stop left of one or of a test restore with them, and the
+// company's files once, as the newest that is whole sums them, since the backups
+// share them. Files on the broker are in every backup's own copy of its stream, so
+// they are counted there.
 // Nothing of somebody else's counts, and a node that never took one holds none.
 //
 // Mutations: sum the shared files too, and they count with every backup; take the
@@ -126,15 +127,16 @@ func TestTheBackupsHoldTheSharedFilesOnce(t *testing.T) {
 	take(50*time.Hour, `{"dir":"objects/files","objects":1,"bytes":30000}`)
 	take(8*time.Hour, `{"dir":"objects/files","objects":2,"bytes":700000}`)
 	take(2*time.Hour, "")
+	n.write(filepath.Join(n.opts.Dir, scratchDir, "store.db"), 40)
 	n.write(filepath.Join(n.opts.Dir, "somebody-elses", "store.db"), 5000000)
 	n.write(filepath.Join(n.opts.Dir, noon.Format(Layout)+".tar"), 5000000)
 
-	if got, err := Holds(n.opts.Dir); err != nil || got != 3*1200+700000+manifests {
-		t.Errorf("three backups hold %d bytes (%v), want each one's 1200, the two manifests' %d and "+
-			"the newest whole one's 700000 of files", got, err, manifests)
+	if got, err := Holds(n.opts.Dir); err != nil || got != 3*1200+40+700000+manifests {
+		t.Errorf("three backups hold %d bytes (%v), want each one's 1200, the test restore's 40, the two "+
+			"manifests' %d and the newest whole one's 700000 of files", got, err, manifests)
 	}
 	take(time.Hour, `{"stream":"OBJ_crewlet_files","objects":2,"bytes":900000}`)
-	if got, err := Holds(n.opts.Dir); err != nil || got != 4*1200+700000+manifests {
+	if got, err := Holds(n.opts.Dir); err != nil || got != 4*1200+40+700000+manifests {
 		t.Errorf("a fourth whose files ride a stream brings it to %d bytes (%v), want its own 1200 and "+
 			"its manifest more", got, err)
 	}

@@ -1,6 +1,7 @@
 // What this fleet has backed up: the point each node last announced, the
 // operator's newest acknowledgement of each log, where each node's own backup
-// schedule stands, and every backup a schedule or a person had a node take.
+// schedule stands, every backup a schedule or a person had a node take, and every
+// test restore of one.
 
 package queries
 
@@ -18,12 +19,13 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// BackupHistoryPage is how many backups the history lists, newest first.
+// BackupHistoryPage is how many rows the history lists, newest first.
 //
-// A HUNDRED: three nodes on the default schedule take twelve a day between them,
-// so about a week, which is as much as one screen is read for. The rows are
-// payload-free and tiny, so the bound is no saving in transfer. A history longer
-// than the page says so (`more`), rather than reading as the whole one.
+// A HUNDRED: three nodes on the default schedule take twelve backups a day between
+// them and test three, so about a week, which is as much as one screen is read for.
+// The rows are payload-free and tiny, so the bound is no saving in transfer. A
+// history longer than the page says so (`more`), rather than reading as the whole
+// one.
 const BackupHistoryPage = 100
 
 // BackupOwnerKind says who wrote a backup point.
@@ -45,7 +47,7 @@ var BackupOwnerKinds = []BackupOwnerKind{BackupOwnerNode, BackupOwnerOperator}
 // Valid reports whether k is a kind this build sends.
 func (k BackupOwnerKind) Valid() bool { return slices.Contains(BackupOwnerKinds, k) }
 
-// BackupRunKind says whose backup a history row is.
+// BackupRunKind says what a history row is of.
 type BackupRunKind string
 
 const (
@@ -54,18 +56,22 @@ const (
 	// BackupRunScheduled — a node's own, which nobody asked for: the row names
 	// no actor. A schedule records the first of a row of failures, not each try.
 	BackupRunScheduled BackupRunKind = "scheduled"
+	// BackupRunTest — a node's test restore of its newest backup, whose directory
+	// the row names. Nobody asked for it either, and a row of tests that could not
+	// be run records the first.
+	BackupRunTest BackupRunKind = "test"
 )
 
 // BackupRunKinds is every kind of history row, for the gate holding the
 // dashboard's copy.
-var BackupRunKinds = []BackupRunKind{BackupRunAsked, BackupRunScheduled}
+var BackupRunKinds = []BackupRunKind{BackupRunAsked, BackupRunScheduled, BackupRunTest}
 
 // Valid reports whether k is a kind this build sends.
 func (k BackupRunKind) Valid() bool { return slices.Contains(BackupRunKinds, k) }
 
-// BackupOutcomes is what a backup can come to — the two outcomes
-// [types.BackupRequested] and [types.ScheduledBackupEnded] document, since each
-// is recorded once it has ended.
+// BackupOutcomes is what a history row can have come to — the two outcomes
+// [types.BackupRequested], [types.ScheduledBackupEnded] and [types.BackupTested]
+// document, since each is recorded once it has ended.
 var BackupOutcomes = []types.AuditOutcome{types.AuditApplied, types.AuditFailed}
 
 // BackupsAnswer is the `backups` answer.
@@ -86,18 +92,18 @@ type BackupsAnswer struct {
 	// its own backup schedule stands.
 	Nodes []BackupNodeRow `json:"nodes"`
 
-	// History is every backup a person asked a node for and every one a node's
-	// schedule took, newest first, from the event log every data node keeps for
-	// the event-retention window — failures included, which the register cannot
-	// hold.
+	// History is every backup a person asked a node for, every one a node's
+	// schedule took and every test restore of one, newest first, from the event log
+	// every data node keeps for the event-retention window — failures included,
+	// which the register cannot hold.
 	History []BackupRunRow `json:"history"`
 
-	// More says the history filled its page, so older backups exist than
-	// the ones listed.
+	// More says the history filled its page, so older rows exist than the ones
+	// listed.
 	More bool `json:"more"`
 
 	// Coverage names the nodes the history was read from. A node that did
-	// not answer is named, because the backups it took are simply absent.
+	// not answer is named, because what it did is simply absent.
 	Coverage eventfan.Coverage `json:"coverage"`
 }
 
@@ -172,9 +178,34 @@ type BackupScheduleRow struct {
 	// zero where nobody could say.
 	Needs int64 `json:"needs"`
 	Free  int64 `json:"free"`
+	// Test is where its test restores of them stand.
+	Test BackupTestRow `json:"test"`
 }
 
-// BackupRunRow is one backup in the history, from its event-log row.
+// BackupTestRow is where one node's test restores of its backups stand
+// ([coord.BackupTests]).
+type BackupTestRow struct {
+	// Passed is when the last one that passed ended, null where none has, and
+	// Refused when the backup began that the last one found no restore would take,
+	// null where it passed. InARow is how many in a row have come to that.
+	Passed  *time.Time `json:"passed"`
+	Refused *time.Time `json:"refused"`
+	InARow  int        `json:"in_a_row"`
+	// Since is when one was first due that has not passed, null where none is, and
+	// Owed why it could not be run, as [BackupScheduleRow.Owed] is, with the bytes
+	// the disk wanted and had.
+	Since *time.Time `json:"since"`
+	Owed  string     `json:"owed"`
+	Needs int64      `json:"needs"`
+	Free  int64      `json:"free"`
+	// Unproven is the node's word that nothing shows its backups would restore,
+	// which the Advisor's `durability.backup_unproven` goes by and sends a person
+	// here for.
+	Unproven bool `json:"unproven"`
+}
+
+// BackupRunRow is one backup in the history, or one test restore, from its
+// event-log row.
 type BackupRunRow struct {
 	ID string    `json:"id"`
 	At time.Time `json:"at"`
@@ -192,7 +223,10 @@ type BackupRunRow struct {
 	OperatorID string             `json:"operator_id,omitempty"`
 	Dir        string             `json:"dir"`
 	Outcome    types.AuditOutcome `json:"outcome"`
-	Summary    string             `json:"summary"`
+	// Refused is a test restore that found no restore would take the backup: false
+	// on one that could not be run, and on every backup.
+	Refused bool   `json:"refused"`
+	Summary string `json:"summary"`
 }
 
 // backups answers what this fleet has backed up.
@@ -202,8 +236,9 @@ type BackupRunRow struct {
 // cannot say that last night's copy failed or that three were taken this week.
 // The event log can: every backup leaves one row on the node that took it, asked
 // for (`POST /backup`, which `crewlet backup` is a client of) or its schedule's
-// own, failures included. And neither says what comes next, or why the one that
-// was due did not: each node's status record does. None is derived from another.
+// own, and every test restore one, failures included. And neither says what comes
+// next, or why the one that was due did not: each node's status record does. None
+// is derived from another.
 func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 	points, err := s.Backups.BackupPoints(ctx)
 	if err != nil {
@@ -236,7 +271,7 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 	if policy == "" {
 		policy = config.BackupFloorEngine
 	}
-	out := BackupsAnswer{Policy: policy, Points: []BackupPointRow{}, History: []BackupRunRow{}}
+	out := BackupsAnswer{Policy: policy, Points: []BackupPointRow{}, Nodes: []BackupNodeRow{}}
 	for _, p := range points {
 		key := coord.BackupPointKey(p)
 		row := BackupPointRow{
@@ -268,73 +303,96 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 			cmp.Compare(firstStream(a), firstStream(b)))
 	})
 
-	if out.Nodes, err = s.backupNodes(ctx); err != nil {
-		return nil, err
-	}
-	// UNPINNED: the fleet floors the history on its fleet time, the edge the
-	// retention sweep counts back from ([eventfan.Fleet.List]).
-	asked, coverage, err := s.Events.List(ctx, store.ListQuery{
-		Type:   types.BackupRequested{}.EventType(),
-		Source: types.OperatorSource,
-		Limit:  BackupHistoryPage,
-	})
+	nodes, err := s.backupNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	scheduled, own, err := s.Events.List(ctx, store.ListQuery{
-		Type:  types.ScheduledBackupEnded{}.EventType(),
-		Limit: BackupHistoryPage,
-	})
-	if err != nil {
+	for _, n := range nodes {
+		out.Nodes = append(out.Nodes, BackupNodeRow{Node: n.id, Reported: n.said, Schedule: backupSchedule(n.backups)})
+	}
+	if out.History, out.More, out.Coverage, err = s.backupHistory(ctx); err != nil {
 		return nil, err
 	}
-	out.Coverage = coverage.And(own)
-	for _, rec := range asked.Rows {
-		row := backupRun(BackupRunAsked, rec)
-		row.Actor, row.ActorKind, row.OperatorID = rec.Actor, rec.Tags["actor_kind"], rec.Tags["operator_id"]
-		out.History = append(out.History, row)
-	}
-	for _, rec := range scheduled.Rows {
-		out.History = append(out.History, backupRun(BackupRunScheduled, rec))
-	}
-	slices.SortFunc(out.History, func(a, b BackupRunRow) int {
-		return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID))
-	})
-	// A PAGE OF THE TWO TOGETHER: each list holds its own newest page, so the
-	// newest of both are all here, and what either left out is older than those.
-	out.More = asked.More || scheduled.More || len(out.History) > BackupHistoryPage
-	out.History = out.History[:min(len(out.History), BackupHistoryPage)]
 	return out, nil
 }
 
-// backupRun is what both kinds of history row are read from alike.
+// backupHistory is the newest page of every kind of row together, whether there
+// are more, and which nodes it was read from.
+func (s Sources) backupHistory(ctx context.Context) ([]BackupRunRow, bool, eventfan.Coverage, error) {
+	page, more := []BackupRunRow{}, false
+	var coverage eventfan.Coverage
+	for i, of := range []struct {
+		kind   BackupRunKind
+		event  string
+		source string
+	}{
+		{BackupRunAsked, types.BackupRequested{}.EventType(), types.OperatorSource},
+		{BackupRunScheduled, types.ScheduledBackupEnded{}.EventType(), ""},
+		{BackupRunTest, types.BackupTested{}.EventType(), ""},
+	} {
+		// UNPINNED: the fleet floors the history on its fleet time, the edge the
+		// retention sweep counts back from ([eventfan.Fleet.List]).
+		listed, read, err := s.Events.List(ctx, store.ListQuery{Type: of.event, Source: of.source,
+			Limit: BackupHistoryPage})
+		if err != nil {
+			return nil, false, eventfan.Coverage{}, err
+		}
+		if more = more || listed.More; i == 0 {
+			coverage = read
+		} else {
+			coverage = coverage.And(read)
+		}
+		for _, rec := range listed.Rows {
+			page = append(page, backupRun(of.kind, rec))
+		}
+	}
+	slices.SortFunc(page, func(a, b BackupRunRow) int {
+		return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID))
+	})
+	// A PAGE OF THEM TOGETHER: each listing holds its own newest page, so the
+	// newest of all are here, and what any left out is older than those.
+	shown := min(len(page), BackupHistoryPage)
+	return page[:shown], more || len(page) > shown, coverage, nil
+}
+
+// backupRun is one row of the history.
 func backupRun(kind BackupRunKind, rec store.EventRecord) BackupRunRow {
 	row := BackupRunRow{ID: rec.ID, At: rec.Time.UTC(), Kind: kind, Node: rec.Tags["node"], Dir: rec.Tags["dir"],
-		Outcome: types.AuditApplied, Summary: rec.Summary}
+		Outcome: types.AuditApplied, Refused: rec.Tags["error_kind"] == string(types.BackupUnrestorable), Summary: rec.Summary}
 	if rec.Failed {
 		row.Outcome = types.AuditFailed
+	}
+	if kind == BackupRunAsked {
+		row.Actor, row.ActorKind, row.OperatorID = rec.Actor, rec.Tags["actor_kind"], rec.Tags["operator_id"]
 	}
 	return row
 }
 
-// backupNodes is every live node that holds the company's data, by id, and
-// where its own schedule stands. A node that holds none has nothing to back up
-// and is not listed.
-func (s Sources) backupNodes(ctx context.Context) ([]BackupNodeRow, error) {
+// backupNode is one live node that holds the company's data: where its own
+// schedule stands, nil where it runs none, and whether it has said so at all.
+type backupNode struct {
+	id      string
+	said    bool
+	backups *coord.BackupSchedule
+}
+
+// backupNodes is each of them, by id. A node that holds none has nothing to back
+// up and is not listed.
+func (s Sources) backupNodes(ctx context.Context) ([]backupNode, error) {
 	leases, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{})
 	if err != nil {
 		return nil, err
 	}
-	out := []BackupNodeRow{}
+	var out []backupNode
 	for _, lease := range leases {
 		id := nameIn(coord.ClassNode, lease.Resource)
 		if !placement.FromMeta(id, lease.Meta).Roles.Has(placement.RoleData) {
 			continue
 		}
-		record, reported := records[id]
-		out = append(out, BackupNodeRow{Node: id, Reported: reported, Schedule: backupSchedule(record.Backups)})
+		record, said := records[id]
+		out = append(out, backupNode{id: id, said: said, backups: record.Backups})
 	}
-	slices.SortFunc(out, func(a, b BackupNodeRow) int { return cmp.Compare(a.Node, b.Node) })
+	slices.SortFunc(out, func(a, b backupNode) int { return cmp.Compare(a.id, b.id) })
 	return out, nil
 }
 
@@ -352,7 +410,10 @@ func backupSchedule(b *coord.BackupSchedule) *BackupScheduleRow {
 	}
 	return &BackupScheduleRow{Dir: b.Dir, IntervalSeconds: int64(b.Interval / time.Second),
 		Kept: b.Kept, Bytes: b.Bytes, Newest: set(b.Newest), Next: b.Next.UTC(), Taking: set(b.Taking),
-		Owed: b.Owed, Since: set(b.Since), Needs: b.Needs, Free: b.Free}
+		Owed: b.Owed, Since: set(b.Since), Needs: b.Needs, Free: b.Free,
+		Test: BackupTestRow{Passed: set(b.Tests.Passed), Refused: set(b.Tests.Refused), InARow: b.Tests.InARow,
+			Since: set(b.Tests.Since), Owed: b.Tests.Owed, Needs: b.Tests.Needs, Free: b.Tests.Free,
+			Unproven: b.Tests.Unproven}}
 }
 
 // firstStream is the first log a row reaches, in its covers' own order — the

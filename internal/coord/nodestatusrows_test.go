@@ -117,7 +117,9 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
-			Since: widestInstant, Needs: math.MaxInt64, Free: math.MaxInt64},
+			Since: widestInstant, Needs: math.MaxInt64, Free: math.MaxInt64,
+			Tests: coord.BackupTests{Passed: widestInstant, Refused: widestInstant, InARow: math.MaxInt,
+				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true}},
 	}
 }
 

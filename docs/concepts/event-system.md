@@ -526,6 +526,11 @@ backup_requested           # a POST /backup that began copying: dir, whether
 scheduled_backup_ended     # a backup a node's own schedule took (dir,
                            # streams), or the first of a row that failed or
                            # had no room (error). STORED, NOT FED
+backup_tested              # a test restore of a node's newest backup (dir),
+                           # and why it did not pass (error): error_kind is
+                           # unrestorable where no restore would take that
+                           # backup, and not_run where the test could not be
+                           # run, the first of a row alone. STORED, NOT FED
 assistant_conversation_read # an administrator's compliance read of a
                            # person's Ask Crewlet conversation (D06):
                            # the reader, conversation_id, owner_id and the

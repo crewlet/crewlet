@@ -240,11 +240,74 @@ type BackupSchedule struct {
 	Owed        string
 	Since       time.Time
 	Needs, Free int64
+
+	Tests BackupTests
 }
 
-// MaxBackupOwedBytes bounds [BackupSchedule.Owed] on the wire, past the longest
-// reason this build names (8 bytes), so one a newer build adds travels whole.
+// BackupTests is where a node's test restores of those backups stand:
+// internal/backupschedule's TestStatus.
+type BackupTests struct {
+	// Passed is when the last one that passed ended, zero where none has, and
+	// Refused when the backup began that the last one found no restore would take,
+	// zero where it passed. InARow is how many in a row have come to that.
+	Passed, Refused time.Time
+	InARow          int
+
+	// Since is when one was first due that has not passed, zero where none is, and
+	// Owed why it could not be run, as [BackupSchedule.Owed] is, with the bytes the
+	// disk wanted and had.
+	Since       time.Time
+	Owed        string
+	Needs, Free int64
+
+	// Unproven is the node's own word, on its own clock, that nothing shows its
+	// backups would restore (TestStatus.Unproven). A reader goes by this: the
+	// instants above are the writer's clock, shown only.
+	Unproven bool
+}
+
+// MaxBackupOwedBytes bounds [BackupSchedule.Owed] and [BackupTests.Owed] on the
+// wire, past the longest reason this build names (8 bytes), so one a newer build
+// adds travels whole.
 const MaxBackupOwedBytes = 32
+
+// meta is the tests' part of a schedule, nil where there is nothing to say of any.
+func (t BackupTests) meta() map[string]any {
+	out := map[string]any{}
+	for key, at := range map[string]time.Time{"passed": t.Passed, "refused": t.Refused, "since": t.Since} {
+		if !at.IsZero() {
+			out[key] = stamp(at)
+		}
+	}
+	if t.InARow != 0 {
+		out["in_a_row"] = t.InARow
+	}
+	if t.Unproven {
+		out["unproven"] = true
+	}
+	if t.Owed != "" {
+		out["owed"] = map[string]any{"why": fitWithin(t.Owed, MaxBackupOwedBytes), "needs": t.Needs, "free": t.Free}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// backupTestsFromMeta reads what a schedule says of its tests, zero where it says
+// nothing.
+func backupTestsFromMeta(v any) BackupTests {
+	row, _ := v.(map[string]any)
+	t := BackupTests{Passed: instant(row["passed"]), Refused: instant(row["refused"]),
+		InARow: intFromMeta(row["in_a_row"]), Since: instant(row["since"])}
+	t.Unproven, _ = row["unproven"].(bool)
+	if owed, ok := row["owed"].(map[string]any); ok {
+		t.Owed = stringFromMeta(owed["why"])
+		t.Needs, _ = int64FromMeta(owed["needs"])
+		t.Free, _ = int64FromMeta(owed["free"])
+	}
+	return t
+}
 
 // meta is the schedule's part of a node's own row, nil where there is none.
 func (b *BackupSchedule) meta() map[string]any {
@@ -265,6 +328,9 @@ func (b *BackupSchedule) meta() map[string]any {
 		out["owed"] = map[string]any{"why": fitWithin(b.Owed, MaxBackupOwedBytes), "since": stamp(b.Since),
 			"needs": b.Needs, "free": b.Free}
 	}
+	if tests := b.Tests.meta(); tests != nil {
+		out["tests"] = tests
+	}
 	return out
 }
 
@@ -276,7 +342,7 @@ func backupsFromMeta(v any) *BackupSchedule {
 	}
 	b := &BackupSchedule{Dir: stringFromMeta(row["dir"]), Interval: millis(row["interval_ms"]),
 		Kept: intFromMeta(row["kept"]), Newest: instant(row["newest"]), Next: instant(row["next"]),
-		Taking: instant(row["taking"])}
+		Taking: instant(row["taking"]), Tests: backupTestsFromMeta(row["tests"])}
 	b.Bytes, _ = int64FromMeta(row["bytes"])
 	if owed, ok := row["owed"].(map[string]any); ok {
 		b.Owed, b.Since = stringFromMeta(owed["why"]), instant(owed["since"])

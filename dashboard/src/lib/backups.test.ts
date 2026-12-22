@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { BackupPointRow } from "~/contract/backups.ts";
+import type { BackupOwed, BackupPointRow, BackupScheduleRow } from "~/contract/backups.ts";
 import { RestError } from "~/protocol/rest.ts";
 import {
   backupRefusal,
@@ -8,6 +8,7 @@ import {
   oldestRead,
   suggestDir,
   takenBytes,
+  testTrouble,
 } from "./backups.ts";
 
 /** A refusal the engine wrote: its envelope under its mark ([RestError.marked]). */
@@ -66,6 +67,68 @@ describe("the directory a backup goes to", () => {
     expect(suggestDir(points, "node-a", new Date("2026-09-30T01:00:08Z"))).toBe(
       "/var/backups/crewlet-20260930-010008",
     );
+  });
+});
+
+describe("what is wrong with a node's test restores", () => {
+  const now = Date.parse("2026-09-30T12:00:00Z");
+  const schedule = (over: Partial<BackupScheduleRow["test"]>): BackupScheduleRow => ({
+    dir: "/var/lib/crewlet/backups/node-a",
+    interval_seconds: 21_600,
+    kept: 4,
+    bytes: 1024,
+    newest: "2026-09-30T06:00:00Z",
+    next: "2026-09-30T12:00:00Z",
+    taking: null,
+    owed: "",
+    since: null,
+    needs: 0,
+    free: 0,
+    test: {
+      passed: null,
+      refused: null,
+      in_a_row: 0,
+      since: "2026-09-29T10:00:00Z",
+      owed: "",
+      needs: 0,
+      free: 0,
+      unproven: false,
+      ...over,
+    },
+  });
+  const waits: BackupOwed[] = ["", "busy", "behind", "stopping"];
+
+  // THE ADVISOR SENDS A PERSON TO THIS PAGE for what a node calls unproven, so there
+  // is always something said of it. Mutation: say a wait that passes by itself never
+  // needs anybody, and the page a finding opens has nothing on it.
+  test("whatever the node calls unproven is said", () => {
+    for (const owed of [...waits, "no_room", "failed"] as BackupOwed[]) {
+      expect(testTrouble(schedule({ owed, unproven: true }), now), owed).toBeDefined();
+    }
+  });
+
+  // WHAT PASSES BY ITSELF ASKS FOR NOBODY until the node says it has gone on too long.
+  test("a test that waits its turn is no trouble", () => {
+    for (const owed of waits) {
+      expect(testTrouble(schedule({ owed }), now), owed).toBeUndefined();
+    }
+    expect(testTrouble(schedule({ passed: "2026-09-30T07:00:00Z", since: null }), now)).toBe(
+      undefined,
+    );
+  });
+
+  // ONE BACKUP THAT FAILED IS REPLACED WITH NOBODY'S HELP, and that is said only where
+  // nothing keeps it from happening. Mutation: lead with the backup that failed, and a
+  // node whose disk has no room to test the next one says all is in hand.
+  test("what keeps the next test from running leads over the backup that failed", () => {
+    const refused = { refused: "2026-09-30T06:00:00Z", in_a_row: 1 };
+    expect(testTrouble(schedule(refused), now)?.says).toMatch(/Another is taken at once/);
+    expect(testTrouble(schedule({ ...refused, owed: "no_room" }), now)?.label).toBe("No room");
+    expect(testTrouble(schedule({ ...refused, owed: "failed" }), now)?.label).toBe("Not run");
+    expect(testTrouble(schedule({ ...refused, unproven: true }), now)?.label).toBe("Overdue");
+    // A SECOND IN A ROW is more than one bad copy, whatever else is so.
+    const twice = testTrouble(schedule({ ...refused, in_a_row: 2, owed: "no_room" }), now);
+    expect(twice?.says).toMatch(/^The last 2 backups failed their test restore/);
   });
 });
 

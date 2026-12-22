@@ -83,8 +83,9 @@ func fourOwners() register {
 }
 
 // backingUp is four nodes that hold the company's data, and one that does not:
-// node-a owes a backup its disk has no room for, node-b is up to date and taking
-// another, node-c has said nothing yet, and node-d runs no schedule.
+// node-a owes a backup its disk has no room for, and a test restore of one no
+// restore would take; node-b is up to date, tested and taking another; node-c has
+// said nothing yet; and node-d runs no schedule.
 func backingUp(t *testing.T) coord.Backend {
 	t.Helper()
 	leases := coordmemory.New()
@@ -93,10 +94,14 @@ func backingUp(t *testing.T) coord.Backend {
 	presentNodeAs(t, leases, "node-a", data, &coord.NodeStatusRecord{Backups: &coord.BackupSchedule{
 		Dir: "/var/lib/crewlet/backups/node-a", Interval: six, Kept: 1, Bytes: 4096,
 		Newest: backupNow.Add(-9 * time.Hour), Next: backupNow.Add(time.Hour),
-		Owed: string(backupschedule.SkipNoRoom), Since: backupNow.Add(-3 * time.Hour), Needs: 900, Free: 100}})
+		Owed: string(backupschedule.SkipNoRoom), Since: backupNow.Add(-3 * time.Hour), Needs: 900, Free: 100,
+		Tests: coord.BackupTests{Refused: backupNow.Add(-15 * time.Hour), InARow: 2,
+			Since: backupNow.Add(-14 * time.Hour), Owed: string(backupschedule.SkipNoRoom), Needs: 700,
+			Free: 100, Unproven: true}}})
 	presentNodeAs(t, leases, "node-b", data, &coord.NodeStatusRecord{Backups: &coord.BackupSchedule{
 		Dir: "/srv/backups/node-b", Interval: six, Kept: 4, Bytes: 32768,
-		Newest: backupNow.Add(-six), Next: backupNow, Taking: backupNow}})
+		Newest: backupNow.Add(-six), Next: backupNow, Taking: backupNow,
+		Tests: coord.BackupTests{Passed: backupNow.Add(-5 * time.Hour)}}})
 	presentNodeAs(t, leases, "node-c", data, nil)
 	presentNodeAs(t, leases, "node-d", data, &coord.NodeStatusRecord{})
 	presentNodeAs(t, leases, "seats-1", []string{"seats"}, &coord.NodeStatusRecord{})
@@ -114,7 +119,9 @@ type endedAt struct {
 
 // auditLog is one node's event store holding what three runtime calls left:
 // a backup that landed, one that failed, and an operator tool call that is
-// not a backup at all; and two backups of the nodes' own schedules, one of each.
+// not a backup at all; two backups of the nodes' own schedules, one of each; and
+// three test restores, one that passed, one that found the backup no good and one
+// nobody could run.
 func auditLog(t *testing.T) *store.EventLog {
 	t.Helper()
 	return logHolding(t, []endedAt{
@@ -136,6 +143,12 @@ func auditLog(t *testing.T) *store.EventLog {
 			types.NewScheduledBackupEnded("/srv/backups/node-b/one", 12, ""), "node-b"},
 		{"s-failed", backupNow.Add(-90 * time.Minute),
 			types.NewScheduledBackupEnded("/var/lib/crewlet/backups/node-a/two", 0, "the disk is full"), "node-a"},
+		{"t-passed", backupNow.Add(-100 * time.Minute),
+			types.NewBackupTested("/srv/backups/node-b/one", "", ""), "node-b"},
+		{"t-refused", backupNow.Add(-80 * time.Minute),
+			types.NewBackupTested("/var/lib/crewlet/backups/node-a/one", types.BackupUnrestorable, "node.db is not the file"), "node-a"},
+		{"t-unrun", backupNow.Add(-70 * time.Minute),
+			types.NewBackupTested("/var/lib/crewlet/backups/node-a/one", types.BackupTestNotRun, "the disk is full"), "node-a"},
 	})
 }
 
@@ -148,7 +161,8 @@ func logHolding(t *testing.T, rows []endedAt) *store.EventLog {
 	for _, row := range rows {
 		ev := events.NewFrom(row.data, events.TraceContext{})
 		ev.Source, ev.Node, ev.Timestamp = types.OperatorSource, row.node, row.at
-		if ev.Type == (types.ScheduledBackupEnded{}).EventType() {
+		switch row.data.(type) {
+		case types.ScheduledBackupEnded, types.BackupTested:
 			ev.Source = row.node
 		}
 		raw, err := json.Marshal(ev)
@@ -322,14 +336,16 @@ func TestEachLogsTrimMarksItsOwnPoint(t *testing.T) {
 	}
 }
 
-// THE HISTORY IS EVERY BACKUP, asked for or a schedule's own, failures included
-// — which the register, holding one point per owner, cannot say — and nothing
-// else the event log holds. Each row names the node whose disk holds the copy, who
-// asked — the author, what sort of actor that is and the credential they asked
-// through — and the directory, off the listing alone. Nobody asked for a
-// schedule's, which says so.
+// THE HISTORY IS EVERY BACKUP, asked for or a schedule's own, and every test
+// restore of one, failures included — which the register, holding one point per
+// owner, cannot say — and nothing else the event log holds. Each row names the node
+// whose disk holds the copy, who asked — the author, what sort of actor that is and
+// the credential they asked through — and the directory, off the listing alone.
+// Nobody asked for a schedule's or a test, which say so; and a backup that is no
+// good is told from a test nobody could run.
 //
-// Mutation: list one kind after the other, and the newest is not first.
+// Mutations: list one kind after the other, and the newest is not first; leave out
+// whether a test refused its backup.
 func TestTheHistoryIsEveryBackupWithItsHost(t *testing.T) {
 	t.Parallel()
 	got := askBackups(t, backupSources(t, fourOwners(), config.BackupFloorEngine))
@@ -337,23 +353,30 @@ func TestTheHistoryIsEveryBackupWithItsHost(t *testing.T) {
 	for _, r := range got.History {
 		ids = append(ids, r.ID)
 	}
-	if want := []string{"b-failed", "s-failed", "b-landed", "s-landed"}; !slices.Equal(ids, want) {
-		t.Fatalf("history is %v, want every backup, newest first, and not the tool call: %v", ids, want)
+	if want := []string{"b-failed", "t-unrun", "t-refused", "s-failed", "t-passed", "b-landed",
+		"s-landed"}; !slices.Equal(ids, want) {
+		t.Fatalf("history is %v, want every backup and test, newest first, and not the tool call: %v", ids, want)
 	}
+	kinds := map[byte]queries.BackupRunKind{'b': queries.BackupRunAsked, 's': queries.BackupRunScheduled,
+		't': queries.BackupRunTest}
 	for _, r := range got.History {
-		want := queries.BackupRunAsked
-		if r.ID[0] == 's' {
-			want = queries.BackupRunScheduled
-		}
-		if r.Kind != want || (r.Actor == "") != (want == queries.BackupRunScheduled) {
+		want := kinds[r.ID[0]]
+		if r.Kind != want || (r.Actor != "") != (want == queries.BackupRunAsked) {
 			t.Errorf("%s is %s by %q, want %s and an actor only on what one asked for", r.ID, r.Kind, r.Actor, want)
 		}
+		if r.Refused != (r.ID == "t-refused") {
+			t.Errorf("%s says a restore refused its backup: %t", r.ID, r.Refused)
+		}
 	}
-	if own := got.History[1]; own.Outcome != types.AuditFailed || own.Node != "node-a" ||
+	if own := got.History[3]; own.Outcome != types.AuditFailed || own.Node != "node-a" ||
 		own.Dir != "/var/lib/crewlet/backups/node-a/two" || own.Summary != "Scheduled backup failed: the disk is full" {
 		t.Errorf("node-a's own row is %+v, want the failure and its reason", own)
 	}
-	failed, landed := got.History[0], got.History[2]
+	if test := got.History[4]; test.Outcome != types.AuditApplied || test.Node != "node-b" ||
+		test.Dir != "/srv/backups/node-b/one" || test.Summary != "Test restore of /srv/backups/node-b/one passed" {
+		t.Errorf("node-b's test is %+v, want one that passed and the backup it was of", test)
+	}
+	failed, landed := got.History[0], got.History[5]
 	if failed.ID != "b-failed" || failed.Outcome != types.AuditFailed ||
 		failed.Node != "node-a" || failed.Dir != "/full/disk" ||
 		failed.Actor != "token:ops-cron" || failed.ActorKind != "operator" {
@@ -369,12 +392,12 @@ func TestTheHistoryIsEveryBackupWithItsHost(t *testing.T) {
 	}
 }
 
-// A FULL PAGE IS THE NEWEST OF BOTH KINDS, and says there is more: a schedule's
+// A FULL PAGE IS THE NEWEST OF EVERY KIND, and says there is more: a schedule's
 // many must not push what a person asked for off it, nor the other way round.
 //
 // Mutation: page each kind and join the pages, and a day of a schedule's hides a
-// week's requests, or the page holds twice what it says.
-func TestAFullHistoryIsTheNewestOfBothKinds(t *testing.T) {
+// week's requests, or the page holds three times what it says.
+func TestAFullHistoryIsTheNewestOfEveryKind(t *testing.T) {
 	t.Parallel()
 	var rows []endedAt
 	for i := range 60 {
@@ -383,7 +406,9 @@ func TestAFullHistoryIsTheNewestOfBothKinds(t *testing.T) {
 			endedAt{fmt.Sprintf("b-%02d", i), at, types.NewBackupRequested(types.BackupRequested{ActorName: "maya",
 				ActorKind: "human", Dir: "/var/backups/b", Outcome: types.AuditApplied}), "node-b"},
 			endedAt{fmt.Sprintf("s-%02d", i), at.Add(-time.Minute),
-				types.NewScheduledBackupEnded("/srv/backups/node-b/one", 12, ""), "node-b"})
+				types.NewScheduledBackupEnded("/srv/backups/node-b/one", 12, ""), "node-b"},
+			endedAt{fmt.Sprintf("t-%02d", i), at.Add(-2 * time.Minute),
+				types.NewBackupTested("/srv/backups/node-b/one", "", ""), "node-b"})
 	}
 	s := backupSources(t, fourOwners(), "")
 	s.Events = fleetOf(logHolding(t, rows))
@@ -394,18 +419,18 @@ func TestAFullHistoryIsTheNewestOfBothKinds(t *testing.T) {
 	}
 	for i, r := range got.History {
 		if r.ID != rows[i].id {
-			t.Fatalf("row %d is %s, want %s, the newest of both kinds", i, r.ID, rows[i].id)
+			t.Fatalf("row %d is %s, want %s, the newest of every kind", i, r.ID, rows[i].id)
 		}
 	}
 }
 
-// A NODE THAT ANSWERED FOR ONE KIND ALONE IS NOT ANSWERED FOR, whichever it is:
-// its other backups are missing from the page, which says whose.
+// A NODE THAT DID NOT ANSWER FOR ONE KIND IS NOT ANSWERED FOR, whichever it is:
+// those rows are missing from the page, which says whose.
 //
-// Mutation: keep one list's coverage, and a case calls the history whole.
-func TestAHistoryMissingEitherKindNamesTheNode(t *testing.T) {
+// Mutation: keep one listing's coverage, and a case calls the history whole.
+func TestAHistoryMissingAnyKindNamesTheNode(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []events.Payload{types.BackupRequested{}, types.ScheduledBackupEnded{}} {
+	for _, kind := range []events.Payload{types.BackupRequested{}, types.ScheduledBackupEnded{}, types.BackupTested{}} {
 		s := backupSources(t, fourOwners(), "")
 		s.Events = halfHeard{FleetEvents: s.Events, lost: kind.EventType()}
 		if got := askBackups(t, s).Coverage; got.Complete || !slices.ContainsFunc(got.Nodes,
@@ -443,9 +468,12 @@ func TestEachNodeSaysWhereItsOwnBackupsStand(t *testing.T) {
 	want := []queries.BackupNodeRow{
 		{Node: "node-a", Reported: true, Schedule: &queries.BackupScheduleRow{Dir: "/var/lib/crewlet/backups/node-a",
 			IntervalSeconds: 21600, Kept: 1, Bytes: 4096, Newest: at(9 * time.Hour), Next: backupNow.Add(time.Hour),
-			Owed: "no_room", Since: at(3 * time.Hour), Needs: 900, Free: 100}},
+			Owed: "no_room", Since: at(3 * time.Hour), Needs: 900, Free: 100, Test: queries.BackupTestRow{
+				Refused: at(15 * time.Hour), InARow: 2, Since: at(14 * time.Hour), Owed: "no_room", Needs: 700,
+				Free: 100, Unproven: true}}},
 		{Node: "node-b", Reported: true, Schedule: &queries.BackupScheduleRow{Dir: "/srv/backups/node-b",
-			IntervalSeconds: 21600, Kept: 4, Bytes: 32768, Newest: at(6 * time.Hour), Next: backupNow, Taking: at(0)}},
+			IntervalSeconds: 21600, Kept: 4, Bytes: 32768, Newest: at(6 * time.Hour), Next: backupNow, Taking: at(0),
+			Test: queries.BackupTestRow{Passed: at(5 * time.Hour)}}},
 		{Node: "node-c"},
 		{Node: "node-d", Reported: true},
 	}
@@ -520,13 +548,14 @@ func TestTheBackupsScreenReadsWhatTheAnswerSends(t *testing.T) {
 	holdShape(t, "BackupRunRow", rowsOf(t, body["history"]), false)
 	nodes := rowsOf(t, body["nodes"])
 	holdShape(t, "BackupNodeRow", nodes, false)
-	var schedules []map[string]any
+	var schedules, tests []map[string]any
 	for _, n := range nodes {
 		if schedule, ok := n["schedule"].(map[string]any); ok {
-			schedules = append(schedules, schedule)
+			schedules, tests = append(schedules, schedule), append(tests, asMap(t, schedule["test"]))
 		}
 	}
 	holdShape(t, "BackupScheduleRow", schedules, false)
+	holdShape(t, "BackupTestRow", tests, false)
 
 	for name, engine := range map[string][]string{
 		"BackupOwnerKind": stringsOf(queries.BackupOwnerKinds),

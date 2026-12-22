@@ -215,13 +215,13 @@ func TestAStatusRecordCarriesTheResumesWaitingForAnOperator(t *testing.T) {
 	}
 }
 
-// A NODE SAYS WHERE ITS BACKUP SCHEDULE STANDS, read back as written whether it
-// owes a backup or not, and says nothing where it runs none: another node draws
-// a server with no schedule from the silence, so an empty one must not travel as
-// a schedule that never took a backup.
+// A NODE SAYS WHERE ITS BACKUP SCHEDULE AND ITS TEST RESTORES STAND, read back as
+// written whether it owes one or not, and says nothing where it runs none: another
+// node draws a server with no schedule from the silence, so an empty one must not
+// travel as a schedule that never took a backup.
 //
-// Mutation: leave the owed part off the wire, or write a zero Newest as the year
-// one, and a case goes red.
+// Mutation: leave either owed part or the tests off the wire, or write a zero
+// Newest as the year one, and a case goes red.
 func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
@@ -231,10 +231,18 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	owing.Owed, owing.Since, owing.Needs, owing.Free = "no_room", at.Add(-time.Minute), 9<<30, 2<<30
 	taking := paid
 	taking.Taking = at
+	tested, untested, refused := paid, paid, paid
+	tested.Tests = coord.BackupTests{Passed: at.Add(-time.Hour)}
+	untested.Tests = coord.BackupTests{Passed: at.Add(-72 * time.Hour), Since: at.Add(-48 * time.Hour),
+		Owed: "no_room", Needs: 1<<53 + 1, Free: 3 << 30, Unproven: true}
+	refused.Tests = coord.BackupTests{Refused: at.Add(-2 * time.Hour), InARow: 1, Since: at.Add(-time.Hour)}
 	for name, s := range map[string]*coord.BackupSchedule{
 		"one that is up to date":  &paid,
 		"one that is taking one":  &taking,
 		"one that owes a backup":  &owing,
+		"one that tested its own": &tested,
+		"one that owes a test":    &untested,
+		"one a test refused":      &refused,
 		"one that has taken none": {Dir: paid.Dir, Interval: 90 * time.Minute, Next: at},
 		"one switched off":        nil,
 	} {

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -123,10 +125,11 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 	} {
 		s := Sources{FleetTime: fleettime.New(nil, nil), Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
 			Alarms: func() []statelog.Alarm { return standing }}
-		// WHAT THIS NODE NEVER READS, with no event log, advisor log or flow record.
+		// WHAT THIS NODE NEVER READS, with no event log, advisor log, flow record or
+		// status records.
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
-			FailuresUnread: true, MarksUnread: true}
+			FailuresUnread: true, MarksUnread: true, UnprovenUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
@@ -500,6 +503,52 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 			slices.Equal(n.Nodes, []string{"node-a"})
 	}) {
 		t.Errorf("the notices are %+v, want node-a's clock skew at apple_search_ads", got)
+	}
+}
+
+// THE ADVISOR GOES BY EACH NODE'S OWN WORD of its backups, by id: one that says
+// nothing shows they would restore is evidence, with what its tests came to, and one
+// that says so of none is not, however old its last test looks from here. A live node
+// that has said nothing leaves the source unread, one that holds no company data asks
+// nothing of it.
+//
+// Mutations: judge the age here, and a node whose clock is behind is a finding; pass
+// over the silent node, and its finding closes at its every restart.
+func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
+	t.Parallel()
+	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	due := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	live := func(node string, role placement.NodeRole, backups *coord.BackupSchedule) {
+		t.Helper()
+		lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+			Owner: node + ":1", TTL: time.Minute,
+			Meta: map[string]any{"roles": []string{string(role)}}})
+		if err != nil || lease == nil {
+			t.Fatalf("claim %s's presence: %v, %v", node, lease, err)
+		}
+		if backups == nil {
+			return
+		}
+		if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: node,
+			Epoch: lease.Epoch, Backups: backups}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live("data-3", placement.RoleData, &coord.BackupSchedule{Tests: coord.BackupTests{Since: due, Unproven: true,
+		Owed: string(backupschedule.SkipNoRoom)}})
+	live("data-2", placement.RoleData, &coord.BackupSchedule{Tests: coord.BackupTests{Since: due, InARow: 2,
+		Refused: due, Unproven: true}})
+	live("data-1", placement.RoleData, &coord.BackupSchedule{Tests: coord.BackupTests{Since: due.Add(-99 * time.Hour)}})
+	live("seats-1", placement.RoleSeats, nil)
+	s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records}
+	got, err := s.unprovenBackups(t.Context())
+	if want := []advisor.UnprovenBackups{{Node: "data-2", Failed: 2, Due: due},
+		{Node: "data-3", Due: due, NoRoom: true}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the nodes' word reads %+v (%v), want %+v", got, err, want)
+	}
+	live("data-0", placement.RoleData, nil)
+	if got, err := s.unprovenBackups(t.Context()); err == nil {
+		t.Errorf("with a data node that has said nothing yet the word reads %+v, want it unread", got)
 	}
 }
 

@@ -43,3 +43,36 @@ func TestAScheduledBackupsFlagFollowsItsOutcome(t *testing.T) {
 		t.Errorf("one that failed is recorded as %+v", e)
 	}
 }
+
+// A TEST'S LINE TELLS A BACKUP THAT IS NO GOOD FROM A TEST NOBODY COULD RUN, which
+// says nothing of the backup: one is a copy to replace, the other a disk to make
+// room on.
+//
+// Mutation: one sentence for both, and a full disk reads as a bad backup.
+func TestATestRestoresLineSaysWhoseFaultItIs(t *testing.T) {
+	t.Parallel()
+	const dir = "/var/backups/node-0/one"
+	for name, tc := range map[string]struct {
+		event   BackupTested
+		line    string
+		outcome AuditOutcome
+	}{
+		"passed": {NewBackupTested(dir, "", ""), "Test restore of " + dir + " passed", AuditApplied},
+		"no good": {NewBackupTested(dir, BackupUnrestorable, "node.db is not the recorded file"),
+			"Test restore of " + dir + " failed: node.db is not the recorded file", AuditFailed},
+		"could not be run": {NewBackupTested(dir, BackupTestNotRun, "the disk is full"),
+			"Test restore of " + dir + " could not run: the disk is full", AuditFailed},
+	} {
+		if got := events.New(tc.event, events.TraceContext{}).Summary(); got != tc.line {
+			t.Errorf("%s: reads %q, want %q", name, got, tc.line)
+		}
+		if tc.event.Outcome != tc.outcome || tc.event.Failed != (tc.outcome == AuditFailed) ||
+			tc.event.ErrorKind.Valid() != tc.event.Failed {
+			t.Errorf("%s: recorded as %+v", name, tc.event)
+		}
+	}
+	if long := events.New(NewBackupTested(dir, BackupUnrestorable, strings.Repeat("and more ", 500)),
+		events.TraceContext{}).Summary(); len(long) > maxBackupReasonBytes+80 {
+		t.Errorf("a long error makes a line of %d bytes", len(long))
+	}
+}
