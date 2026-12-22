@@ -6,7 +6,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,10 +17,12 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -62,6 +66,16 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	claim(coord.WorkerResource("maintenance"), "core-1:8f2a", nil)
 
 	plane := coordmemory.NewFleet()
+	// AND WHAT ITS MACHINE IS DOING, every figure measured, on the status record
+	// the node wrote under its presence.
+	present, err := backend.ListLive(t.Context(), coord.ClassNode)
+	if err != nil || len(present) != 1 {
+		t.Fatalf("premise: the fleet's presence reads %+v, %v; want core-1's", present, err)
+	}
+	if err := coordtest.PutNodeStatus(t.Context(), plane, coord.NodeStatusRecord{Node: "core-1",
+		Epoch: present[0].Epoch, At: at, Machine: wholeReading(at)}); err != nil {
+		t.Fatal(err)
+	}
 	published, err := plane.Activate(t.Context(), coord.ActivationRequest{
 		RevisionID: "rev-7", Payload: []byte("{}"), At: at, Summary: "Add the support unit",
 		Origin: coord.RevisionOrigin{Author: "maya", AuthorKind: "operator", Source: "api",
@@ -80,7 +94,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 
 	registry := queries.NewRegistry()
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Coord: backend, Plane: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
+		Coord: backend, Plane: plane, NodeStatuses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
 		Now: func() time.Time { return at },
 	})
 	// ASKED AS A CREDENTIAL HOLDING ADMIN, which the fleet view takes: this
@@ -128,6 +142,79 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	activation, _ := rendered["activation"].(map[string]any)
 	example, _ := documented["activation"].(map[string]any)
 	holdFields(t, "the activation", example, activation)
+	holdEveryField(t, "a node's machine", node["machine"], firstEntry(t, rendered, "nodes")["machine"])
+}
+
+// wholeReading is a reading with every figure a machine can give, none zero: one
+// left out here would be a figure the reference never names.
+func wholeReading(at time.Time) *machine.Reading {
+	share, bytes := 0.5, int64(1<<30)
+	return &machine.Reading{At: at,
+		CPU: &machine.CPU{Cores: 8, Limited: true, Used: &share, IOWait: &share, Steal: &share,
+			LoadAverage: &[3]float64{1, 2, 3}},
+		Memory: &machine.Memory{Total: bytes, Used: bytes, Available: bytes, Limited: true, SwapTotal: &bytes,
+			SwapUsed: &bytes},
+		Volumes: []machine.Volume{{Mount: "/", Holds: []machine.Holding{machine.HoldsStore}, Total: bytes,
+			Used: bytes, Free: bytes, Read: &bytes, Written: &bytes}},
+		Network:  &machine.Network{In: bytes, Out: bytes},
+		Pressure: &machine.Pressure{CPU: &share, Memory: &share, IO: &share},
+		System:   machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at}}
+}
+
+// EVERY FIGURE A MACHINE CAN GIVE IS IN [wholeReading], so the reference is held
+// to all of them: a field added to [machine.Reading] is one the example has to
+// name too.
+func TestTheReferencesMachineHasEveryFigure(t *testing.T) {
+	t.Parallel()
+	for path, v := range leaves(reflect.ValueOf(*wholeReading(time.Now()))) {
+		if v.IsZero() {
+			t.Errorf("wholeReading leaves %s out, so the reference's example is never held to it", path)
+		}
+	}
+}
+
+// leaves is every field v's structs, pointers and lists lead to, by its path; a
+// nil pointer or an empty list is one itself.
+func leaves(v reflect.Value) map[string]reflect.Value {
+	switch {
+	case v.Kind() == reflect.Pointer && !v.IsNil():
+		return leaves(v.Elem())
+	case v.Kind() == reflect.Slice && v.Len() > 0:
+		return leaves(v.Index(0))
+	case v.Kind() != reflect.Struct || v.Type() == reflect.TypeFor[time.Time]():
+		return map[string]reflect.Value{"": v}
+	}
+	out := map[string]reflect.Value{}
+	for i := range v.NumField() {
+		for path, leaf := range leaves(v.Field(i)) {
+			out[strings.TrimSuffix(v.Type().Field(i).Name+"."+path, ".")] = leaf
+		}
+	}
+	return out
+}
+
+// holdEveryField is [holdFields] of two objects and of every object and list of
+// objects inside them, each list by its first entry.
+func holdEveryField(t *testing.T, what string, documented, rendered any) {
+	t.Helper()
+	if list, ok := documented.([]any); ok && len(list) > 0 {
+		documented = list[0]
+	}
+	if list, ok := rendered.([]any); ok && len(list) > 0 {
+		rendered = list[0]
+	}
+	doc, isDoc := documented.(map[string]any)
+	got, isGot := rendered.(map[string]any)
+	if isDoc != isGot {
+		t.Errorf("%s is %v in the reference and %v in the answer: one of them is no object", what, documented, rendered)
+	}
+	if !isDoc || !isGot {
+		return
+	}
+	holdFields(t, what, doc, got)
+	for key := range got {
+		holdEveryField(t, what+"'s "+key, doc[key], got[key])
+	}
 }
 
 // firstEntry is the first object in one of an answer's lists.
