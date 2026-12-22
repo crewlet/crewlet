@@ -617,52 +617,61 @@ func (t tables) op(ctx context.Context, tx *sql.Tx, opID string) (OpEntry, bool,
 	}, true, nil
 }
 
-// appliedRecord answers whether this node applied the record with operation
-// opID, stored by the broker at storedAt, at position p ([UnheldTail]).
-//
-// ALL THREE MUST AGREE: a retry after the restore carries the operation into a
-// second record, and the restored log reissues the position to whatever is
-// written there next. The instant is the broker's, so the ledger's (what the
-// applier consumed) and the log's (what it holds) are the record's own.
-func (t tables) appliedRecord(ctx context.Context, tx *sql.Tx, opID string, p Position,
-	storedAt time.Time) (bool, error) {
-
-	if t.ops == "" || opID == "" {
-		return false, nil
-	}
-	var packed, recorded int64
-	err := tx.QueryRowContext(ctx,
-		`SELECT position, stored_at FROM `+t.ops+` WHERE op_id = ?`, opID).
-		Scan(&packed, &recorded)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("statelog: read operation %q: %w", opID, err)
-	}
-	return packed == p.Packed() && SameRecord(decodeInstant(recorded), storedAt), nil
+// logRecord is one record as the LOG states it: with no generation, which only the
+// rows that consumed a record name.
+type logRecord struct {
+	opID     string
+	seq      uint64
+	storedAt time.Time
 }
 
-// retainedRecord answers whether this node consumed and RETAINED the record at
-// position p stored by the broker at storedAt: a record held here unread is
-// these rows' history as much as one they applied.
-func (t tables) retainedRecord(ctx context.Context, tx *sql.Tx, p Position,
-	storedAt time.Time) (bool, error) {
+// heldBy is the condition under which a row naming a position and a broker instant is
+// of r, consumed at any generation up to rows, and its arguments ([UnheldTail]).
+//
+// ANY GENERATION: a reanchor moves the rows to the next one and leaves them what they
+// held, so a log restored from before it holds records they consumed in an earlier one.
+// The instant tells apart two records a restored log gave one sequence, so an unknown
+// one is compared as NULL, which equals nothing.
+func (r logRecord) heldBy(rows uint32) (string, []any) {
+	var instant any
+	if known := encodeInstant(r.storedAt); known != 0 {
+		instant = known
+	}
+	return `position % ? = ? AND position <= ? AND stored_at = ?`, []any{
+		int64(GenerationStride), int64(r.seq), Position{Generation: rows, Seq: r.seq}.Packed(), instant}
+}
 
+// appliedRecord answers whether rows at generation rows hold r as a record this node
+// applied. The operation must agree as well: a retry after the restore carries it into
+// a second record.
+func (t tables) appliedRecord(ctx context.Context, tx *sql.Tx, r logRecord, rows uint32) (bool, error) {
+	if t.ops == "" || r.opID == "" {
+		return false, nil
+	}
+	held, args := r.heldBy(rows)
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+t.ops+` WHERE op_id = ? AND `+held,
+		append([]any{r.opID}, args...)...).Scan(&n); err != nil {
+		return false, fmt.Errorf("statelog: read operation %q: %w", r.opID, err)
+	}
+	return n > 0, nil
+}
+
+// retainedRecord answers whether rows at generation rows hold r as a record this node
+// consumed and RETAINED: one held here unread is these rows' history as much as one they
+// applied. It walks the table, which holds only what this build could not decode.
+func (t tables) retainedRecord(ctx context.Context, tx *sql.Tx, r logRecord, rows uint32) (bool, error) {
 	if t.deferred == "" {
 		return false, nil
 	}
-	var recorded int64
-	err := tx.QueryRowContext(ctx,
-		`SELECT stored_at FROM `+t.deferred+` WHERE position = ?`, p.Packed()).
-		Scan(&recorded)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("statelog: read the retained record at %s: %w", p, err)
+	held, args := r.heldBy(rows)
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+t.deferred+` WHERE `+held,
+		args...).Scan(&n); err != nil {
+		return false, fmt.Errorf("statelog: read the retained record at sequence %d of %s: %w",
+			r.seq, t.stream, err)
 	}
-	return SameRecord(store.DecodeTime(recorded), storedAt), nil
+	return n > 0, nil
 }
 
 // retain stores a record this build cannot decode, byte for byte, with every
