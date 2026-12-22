@@ -147,16 +147,18 @@ type RunnerDeps struct {
 	DB Estate
 
 	// Checkpoint is THIS DOMAIN's committed checkpoint as its row holds it
-	// (stream, generation, sequence), and CheckpointStoredAt the broker's
-	// instant for the record at it, zero where the row names none, and
-	// NewestStoredAt the row's [Checkpoint.NewestAt]. Only a reanchor moves it
-	// under a running process ([Runner.Reanchored]).
+	// (stream, generation, sequence). CheckpointKeyedTo is the creation instant
+	// of the stream it is on, CheckpointStoredAt the broker's instant for the
+	// record at it, each zero where the row names none, and NewestStoredAt the
+	// row's [Checkpoint.NewestAt]. Only a reanchor moves it under a running
+	// process ([Runner.Reanchored]).
 	//
 	// THE WHOLE CHECKPOINT, never its generation alone: until the loop loads the
 	// row, the heartbeat, a peer's truncation fence and the verification read
 	// this as the node's position, and a zero sequence names no record. The
 	// empty stream is this domain's own; any other is refused.
 	Checkpoint         Position
+	CheckpointKeyedTo  time.Time
 	CheckpointStoredAt time.Time
 	NewestStoredAt     time.Time
 
@@ -471,7 +473,15 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 	if now == nil {
 		now = time.Now
 	}
+	// ROWS OF A DELETED STREAM ARE ITS ROWS FROM THE START: until the loop has
+	// loaded the row, the heartbeat would publish its sequence as one on the live
+	// stream, which the trim counts ([Runner.KeyedTo]).
+	var foreign *foreignStream
+	if IdentityOf(d.CheckpointKeyedTo, d.StreamCreatedAt, true) == StreamRecreated {
+		foreign = &foreignStream{keyed: d.CheckpointKeyedTo, live: d.StreamCreatedAt}
+	}
 	return &Runner{
+		foreign:   foreign,
 		domain:    d.Domain,
 		applier:   d.Applier,
 		fetch:     d.Fetch,

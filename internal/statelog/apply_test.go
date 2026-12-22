@@ -3257,3 +3257,33 @@ func TestALogsBarriersAreCountedWhereTheyAreApplied(t *testing.T) {
 			"%d: a replayed backlog's barriers were filed as today's reads", counted)
 	}
 }
+
+// ROWS OF A DELETED STREAM SAY SO BEFORE THE LOOP HAS LOADED THEM. The heartbeat can
+// publish a position first: named as one on the live stream, the trim counts its number
+// there and removes records the node has yet to read.
+func TestARunnerNamesTheStreamItsCheckpointIsOnBeforeItsLoopRuns(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 5, 1, 12, 0, 0, 123_456_789, time.UTC)
+	for name, tt := range map[string]struct {
+		keyed   time.Time
+		want    time.Time
+		foreign bool
+	}{
+		"a deleted stream":                     {keyed: live.Add(-time.Hour), want: live.Add(-time.Hour), foreign: true},
+		"the live one, at the row's precision": {keyed: live.Truncate(time.Microsecond), want: live},
+		"no checkpoint":                        {want: live},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+				d.Checkpoint.Seq, d.CheckpointKeyedTo, d.StreamCreatedAt = 6, tt.keyed, live
+			})
+			if got := h.runner.KeyedTo(); !got.Equal(tt.want) {
+				t.Errorf("its positions are keyed to %s, want %s", got, tt.want)
+			}
+			if err := h.runner.StreamIdentity(); errors.Is(err, statelog.ErrStreamRecreated) != tt.foreign {
+				t.Errorf("its identity reads %v, want the rebuild named: %v", err, tt.foreign)
+			}
+		})
+	}
+}

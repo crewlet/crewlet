@@ -1033,9 +1033,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		// The node's own, where a log that diverged from these rows is
 		// remembered across a restart ([statelog.NodeEstate]).
 		Node: s.db,
-		// The whole checkpoint and the record it names: what this node
-		// publishes and verifies before its loop has loaded the row.
-		Checkpoint: at, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
+		// The whole checkpoint, the stream it is keyed to and the record it
+		// names: what this node publishes and verifies before its loop has
+		// loaded the row.
+		Checkpoint: at, CheckpointKeyedTo: checkpoint.KeyedTo, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
 		// The same stream read by position: how the applier establishes
 		// that the log still holds the record it consumed at its checkpoint.
 		Log:             appendTo,
@@ -1417,6 +1418,17 @@ func (p publishedFloors) floor(domain statelog.Domain, generation uint32) (uint6
 		generation = max(generation, row.Generation)
 	}
 	return floorFor(row, found, domain.Name(), generation)
+}
+
+// removed is how far the trim removed records of domain's stream created at created
+// ([coord.TrimFloor.Removed]), zero for none and for a row about another stream.
+func (p publishedFloors) removed(domain string, created time.Time) (uint64, error) {
+	row, found, err := p.row(domain)
+	if err != nil || !found ||
+		statelog.IdentityOf(row.RemovedFrom, created, true) != statelog.StreamSame {
+		return 0, err
+	}
+	return row.Removed, nil
 }
 
 // unread is why every unreadable domain failed, joined in name order; nil when
@@ -2016,9 +2028,8 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	if len(behind) > 0 {
 		log.WarnContext(ctx, "statelog_below_the_floor",
 			"node", s.nodeID, "domains", behind,
-			"detail", "this node's checkpoint is below what the log still holds, "+
-				"so it cannot replay the records it is missing and needs a "+
-				"peer's snapshot")
+			"detail", "these logs no longer hold every record this node is "+
+				"missing, so it cannot replay them and needs a peer's snapshot")
 	}
 	if len(passed) > 0 {
 		generations := make(map[string]uint32, len(passed))
@@ -2647,7 +2658,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			return joinNeed{}, err
 		}
 		first := stats.FirstSeq
-		at, _, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
+		at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
 		if err != nil {
 			return joinNeed{}, err
 		}
@@ -2698,10 +2709,12 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// Whether this node is behind is asked of `first` alone: the floor
 		// says what MAY be deleted, only the stream what IS, and a node
 		// between the two can replay what it lacks (judging it behind would
-		// ask the fleet for records it could read). [statelog.Replayable]
-		// spells the zero cases: a never-written stream reports 0, a
-		// purge-emptied one one past its last.
-		if !statelog.Replayable(at.Seq, first) {
+		// ask the fleet for records it could read).
+		removed, err := floors.removed(name, stats.CreatedAt)
+		if err != nil {
+			return joinNeed{}, err
+		}
+		if lacksRemoved(domain, at, keyed, stats, removed, time.Now()) {
 			behind = append(behind, name)
 		}
 	}
@@ -2714,6 +2727,27 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		need.kept = kept
 	}
 	return need, nil
+}
+
+// lacksRemoved reports rows that lack a record the log no longer holds, which only
+// a peer's snapshot brings back. One predicate for the join and the heartbeat that
+// requests one, for [passedByAReanchor]'s reason. [statelog.Replayable] spells the
+// zero cases: a never-written stream reports 0, a purge-emptied one one past its last.
+//
+// ON A LOG EACH NODE RE-ANCHORS FOR ITSELF, rows on a deleted stream have applied
+// nothing of this one, whatever their number says, so they lack what was removed of it
+// ([publishedFloors.removed]) or may have aged out. Never by where it starts: that also rises
+// where a record was replaced, which a reanchor misses nothing of, and these rows may
+// be the only ones left of a day or a vector.
+func lacksRemoved(domain statelog.Domain, at statelog.Position, keyed time.Time, stats jetstream.LogStats,
+	removed uint64, now time.Time) bool {
+
+	if !domain.ClaimsIdentity() &&
+		statelog.IdentityOf(keyed, stats.CreatedAt, true) == statelog.StreamRecreated {
+		kept := domain.Stream().MaxAge
+		return removed > 1 || stats.FirstSeq > 1 && kept > 0 && now.Sub(stats.CreatedAt) > kept
+	}
+	return !statelog.Replayable(at.Seq, stats.FirstSeq)
 }
 
 // passedByAReanchor reports a domain a peer has re-anchored past this node's
@@ -3851,10 +3885,12 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		if statsErr == nil {
 			// How long behind, for the request path ([runningLog.lagNanos]).
 			running.observeLag(stats.LastSeq, at.Seq)
-			// Below: the next record this node needs is gone, so it adopts
-			// as a boot would. Asked of `first` alone, as the join asks it,
-			// or the rejoin it requests adopts nothing, on every retry.
-			if !statelog.Replayable(at.Seq, stats.FirstSeq) {
+			// Below: a record this node needs is gone, so it adopts as a boot
+			// would. Asked of the log alone, not the floor, as the join asks
+			// it, or the rejoin it requests adopts nothing, on every retry.
+			// An unread floor says nothing was removed, for this beat.
+			removed, _ := floors.removed(name, stats.CreatedAt)
+			if lacksRemoved(running.domain, at, running.runner.KeyedTo(), stats, removed, row.At) {
 				below = true
 			}
 			// Whether it is even the same log: a stream rebuilt under a

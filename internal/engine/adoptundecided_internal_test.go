@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,17 +40,45 @@ import (
 // decided yet about the pages only B holds.
 //
 // NOR ABOUT THE ALARMS IT KEPT: a node writes each one it raises to the advisor's log
-// by itself, so B is ahead there as well, at an alarm the case raises on purpose. Every
-// log that keeps B out is named, and it adopts once each is decided. A writes alarms too:
-// where it was ahead on that log and re-anchored it, that one is decided already.
+// by itself, so B is ahead there as well. Every log that keeps B out is named, and it
+// adopts once each is decided. A may be ahead there too, whose reanchor decides it, or
+// have lost nothing and leave B's alarm kept: both are staged, neither left to timing.
 func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T) {
 	t.Parallel()
+	for name, alarmKept := range map[string]bool{"the peer decided about the alarms": false, "the peer lost no alarm": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			keepsWhatOnlyThisNodeHolds(t, alarmKept)
+		})
+	}
+}
+
+// keepsWhatOnlyThisNodeHolds is the case above, with B's alarm kept as alarmKept says.
+func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
+	t.Helper()
 	d := stageRestoredBroker(t)
 	pages, tracker := doclet.Domain{}.Name(), worklet.Domain{}.Name()
 	pagesLog, advisorLog := doclet.Domain{}.Stream().Name, advisordomain.Domain{}.Stream().Name
 	const onlyOnB = "written before the restore, on B alone"
 	held := func(e *Engine) int {
 		return countRows(t, e, `SELECT COUNT(*) FROM pages_containers WHERE purpose = ?`, onlyOnB)
+	}
+
+	// THE ADVISOR'S LOG: A raises an alarm on the broker it left, which the copy lacks,
+	// or the restored broker has that log as A left it.
+	left := d.a
+	left.Stream.StoreDir = filepath.Join(filepath.Dir(filepath.Dir(d.a.Store.Path)), "stream")
+	if alarmKept {
+		restored := streamDir(t, d.a.Stream.StoreDir, advisorLog)
+		if err := os.RemoveAll(restored); err != nil {
+			t.Fatalf("remove the restored advisor's log: %v", err)
+		}
+		copyStoppedBroker(t, restored, streamDir(t, left.Stream.StoreDir, advisorLog))
+	} else {
+		e, back := bootNode(t, &left, d.cfg)
+		raiseAlarmOn(t, e, d.a.Node.ID)
+		e.Stop(context.Background())
+		back.Close(context.Background())
 	}
 
 	// B'S TAIL of the knowledge base, on a broker of its own that starts from the
@@ -66,15 +95,7 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 		}
 	}
 	waitUntil(t, 10*time.Second, "node B to hold its pages", func() bool { return held(eb) == written })
-	alarms, ok := eb.AdvisorWrites()
-	if !ok {
-		t.Fatal("B reaches no advisor log")
-	}
-	if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), "alarm-on-b")},
-		advisordomain.AlarmRaise{Node: d.b.Node.ID, Kind: string(statelog.KindPoolStarved), Instance: "raised-on-b-alone",
-			RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("an alarm kept on B: %+v, %v", res, err)
-	}
+	raiseAlarmOn(t, eb, d.b.Node.ID)
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -88,6 +109,9 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	}
 	if at := a.Domain(pages).runner.Committed(); at.Generation != 0 {
 		t.Fatalf("A re-anchored the knowledge base too (%s), so somebody decided about B's pages", at)
+	}
+	if slices.Contains(reanchored, advisordomain.Domain{}.Name()) == alarmKept {
+		t.Fatalf("A re-anchored %v, want the advisor's log among them: %v", reanchored, !alarmKept)
 	}
 	a.publishPositions(t.Context())
 	offered := snapshotOf(t, ea, d.a.Node.ID)
@@ -109,7 +133,6 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 	}
 
 	// SOMEBODY IS TOLD, on the log the peer re-anchored, and which records keep it out.
-	alarmKept := !slices.Contains(reanchored, advisordomain.Domain{}.Name())
 	b.publishPositions(t.Context())
 	on := b.Domain(tracker).runner
 	var halt statelog.Halt
@@ -162,6 +185,35 @@ func TestAPeersReanchorOfOneLogKeepsWhatOnlyThisNodeHoldsOfAnother(t *testing.T)
 			t.Fatalf("replayable = %+v, %v once A re-anchored %s too, want that log no longer kept", need, err, stream)
 		}
 	}
+}
+
+// raiseAlarmOn has e write an alarm of node's to the advisor's log.
+func raiseAlarmOn(t *testing.T, e *Engine, node string) {
+	t.Helper()
+	alarms, ok := e.AdvisorWrites()
+	if !ok {
+		t.Fatalf("%s reaches no advisor log", node)
+	}
+	if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), "alarm-on-"+node)},
+		advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: "raised-on-" + node + "-alone",
+			RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
+	}
+}
+
+// streamDir is where the stopped broker whose store is under root keeps stream.
+func streamDir(t *testing.T, root, stream string) string {
+	t.Helper()
+	var found []string
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() && entry.Name() == stream {
+			found = append(found, path)
+		}
+		return err
+	}); err != nil || len(found) != 1 {
+		t.Fatalf("%s is kept at %v under %s (%v), want one directory", stream, found, root, err)
+	}
+	return found[0]
 }
 
 // reanchorWhatItIsAheadOn re-anchors on e every log that refuses its rows, giving up

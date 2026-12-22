@@ -78,6 +78,14 @@ type TrimFloor struct {
 	// would clear a node the purge has just left below the log.
 	Floor uint64 `json:"floor"`
 
+	// Removed is how far the trim has removed records, exclusive, of the stream
+	// created at RemovedFrom; both zero before it removes any. APART FROM Floor,
+	// which also rises where the log keeps a newer record of the same subject in
+	// place of its first: a node back on a rebuilt log lacks what was removed, and
+	// nothing of what was replaced. Written before the purge, as Floor is.
+	Removed     uint64    `json:"removed,omitempty"`
+	RemovedFrom time.Time `json:"removed_from,omitzero"`
+
 	// BlockedBy names the term that came lowest and permitted nothing, or
 	// that could not be read. Empty while the trim is advancing.
 	BlockedBy string `json:"blocked_by,omitempty"`
@@ -189,6 +197,11 @@ func (f TrimFloor) Validate() error {
 			return fmt.Errorf("coord: the trim floor for %s carries a term %q that is no term's "+
 				"name or whose sentence is past %d bytes as stored", f.Domain, t.Name, MaxTrimDetailBytes)
 		}
+	}
+	if (f.Removed == 0) != f.RemovedFrom.IsZero() {
+		return fmt.Errorf("coord: the trim floor for %s says records were removed below %d of "+
+			"the stream created at %q: one without the other names no records", f.Domain,
+			f.Removed, f.RemovedFrom)
 	}
 	if f.Floor < f.TrimTo {
 		return fmt.Errorf("coord: the trim floor for %s licenses removing up to "+

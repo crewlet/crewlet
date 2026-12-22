@@ -897,7 +897,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	decision := statelog.Trim(in.Terms())
 	r.gauges(name, statelog.ReservationOf(running.domain), stats, decision, shared)
 	first, err := r.apply(ctx, running.log, running.domain, generation, decision,
-		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, shared)
+		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, shared)
 	if err != nil {
 		return statelog.Position{}, err
 	}
@@ -1061,12 +1061,13 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 // `behind` meanwhile ([statelog.FloorReplaying]). It answers the log's first
 // surviving sequence, the floor [retention.sweepAnchors] removes below.
 func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, domain statelog.Domain,
-	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, shared fleetInputs) (uint64, error) {
+	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time,
+	shared fleetInputs) (uint64, error) {
 
-	if err := r.publish(ctx, domain, generation, decision, ends, shared); err != nil {
+	if err := r.publish(ctx, domain, generation, decision, ends, created, shared); err != nil {
 		return 0, err
 	}
-	if decision.Blocked() || decision.To <= ends.First {
+	if !removes(decision, ends) {
 		return ends.First, nil
 	}
 	if err := stream.Purge(ctx, decision.To); err != nil {
@@ -1108,6 +1109,32 @@ func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, t
 	return floor, generation, nil
 }
 
+// removes reports whether the tick purges anything: it is not blocked, and the log
+// starts below what it permits.
+func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
+	return !decision.Blocked() && decision.To > ends.First
+}
+
+// nextRemoved is the [coord.TrimFloor.Removed] a tick publishes of the stream created
+// at created: what this tick purges, or what an earlier one did of the same stream,
+// unless that stands past the log's end, which came back shorter since ([nextFloor]).
+func nextRemoved(previous coord.TrimFloor, decision statelog.TrimDecision, ends statelog.LogEnds,
+	created time.Time) (uint64, time.Time) {
+
+	var removed uint64
+	if statelog.IdentityOf(previous.RemovedFrom, created, true) == statelog.StreamSame &&
+		previous.Removed <= ends.Last+1 {
+		removed = previous.Removed
+	}
+	if removes(decision, ends) && !created.IsZero() {
+		removed = max(removed, decision.To)
+	}
+	if removed == 0 {
+		return 0, time.Time{}
+	}
+	return removed, created.UTC()
+}
+
 // publish writes what this tick concluded.
 //
 // THE ONE PIECE OF STATE THAT SURVIVES A LEASE HANDOVER is `blocked_since`,
@@ -1118,7 +1145,7 @@ func nextFloor(previous coord.TrimFloor, had, eachOwn bool, generation uint32, t
 // even once a week, which is the bug the field exists to close. The floor is
 // the other, and it is carried for the reason [nextFloor] gives.
 func (r *retention) publish(ctx context.Context, domain statelog.Domain, generation uint32,
-	decision statelog.TrimDecision, ends statelog.LogEnds, shared fleetInputs) error {
+	decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time, shared fleetInputs) error {
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
@@ -1135,6 +1162,7 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 		At:         shared.at,
 		By:         r.nodeID,
 	}
+	row.Removed, row.RemovedFrom = nextRemoved(previous, decision, ends, created)
 	for _, t := range decision.Terms {
 		row.Terms = append(row.Terms, coord.TrimTerm{
 			Name: string(t.Name), Seq: t.Seq, Known: t.Known,
