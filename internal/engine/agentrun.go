@@ -487,8 +487,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		},
 		MemoryAuthors: memoryAuthors(l.turn),
 		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
-		// member the launch picked (repoconfigtrust.go).
-		RepoConfig:    e.launchRepoConfig(ctx, l.turn, agent.Harness()),
+		// member the launch picked (repoconfigtrust.go), read as its memory is.
+		RepoConfig: func(ctx context.Context) *sandbox.RepoConfigTrusts {
+			return e.launchRepoConfig(ctx, l.turn, agent.Harness())
+		},
 		GitHubMirrors: mirrors,
 		Browser:       browserLaunch(company, settings, cell),
 		ProviderKey:   member.Key,

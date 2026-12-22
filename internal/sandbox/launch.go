@@ -265,10 +265,11 @@ type LaunchRequest struct {
 	// provenance ([PendingRun.MemoryAuthors]).
 	MemoryAuthors []provenance.Author
 
-	// RepoConfig is the seat's trust in repositories' own config for the
-	// harness the launch runs, nil where that harness loads none at a trusted
-	// digest ([RunRequest.RepoConfig]).
-	RepoConfig *RepoConfigTrusts
+	// RepoConfig reads the seat's trust in repositories' own config for the
+	// harness the launch runs ([RunRequest.RepoConfig]); nil, or answering nil,
+	// where that harness loads none at a trusted digest. Asked once, beside
+	// Memory and for its reason: the job starts with the trust as it is then.
+	RepoConfig func(context.Context) *RepoConfigTrusts
 
 	// GitHubMirrors is where the run's repositories are push mirrored on
 	// GitHub ([RunRequest.GitHubMirrors]).
@@ -1352,10 +1353,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Decided(decided)
 	}
-	// THE SEAT'S MEMORY AS IT IS NOW ([LaunchRequest.Memory]).
+	// THE SEAT'S MEMORY AND TRUSTS AS THEY ARE NOW ([LaunchRequest.Memory]).
 	var memory *HarnessMemory
 	if req.Memory != nil {
 		memory = req.Memory(ctx)
+	}
+	var trusts *RepoConfigTrusts
+	if req.RepoConfig != nil {
+		trusts = req.RepoConfig(ctx)
 	}
 	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
 	// SESSIONS, whichever session the run continues or starts (searched.go),
@@ -1425,7 +1430,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
 		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
 		// by the id its grant names ([RunRequest.RepoConfig]).
-		RepoConfig:    repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
+		RepoConfig:    repoConfigLaunch(trusts, req.Spec.Repos),
 		GitHubMirrors: req.GitHubMirrors,
 		Placement:     req.Spec.Placement,
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
