@@ -44,6 +44,10 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-2", 98, true) },
 			map[string]coord.DomainPosition{"node-1": at(100), "node-2": at(98)},
 			[]string{"node-1 100 within", "node-2 98 other_history furthest"}},
+		"a peer past the end when it was found, and the log has grown past it since": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-2", 98, false) },
+			map[string]coord.DomainPosition{"node-1": at(100), "node-2": at(98)},
+			[]string{"node-1 100 within", "node-2 98 past_end furthest"}},
 		"two as far name the lower id": {func(d *statelog.DomainInputs) { d.Rewound = rewound("node-2", 107, false) },
 			map[string]coord.DomainPosition{"node-1": at(9), "node-3": at(107), "node-2": at(107)},
 			[]string{"node-1 9 within", "node-2 107 past_end furthest", "node-3 107 past_end"}},
