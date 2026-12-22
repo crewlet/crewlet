@@ -156,7 +156,9 @@ const (
 // size at the launch (start, `<size> <name>` a line), whole where it was not
 // listed; answered requests and no step is [errCountUnknown]. Where logs lies
 // out of the box's home it holds others' too, and homes, the box's, tell the
-// run's ([grokDaemonCount.charged]); it is empty for a directory in the home.
+// run's ([grokDaemonCount.charged]); it is empty for a directory in the home. A
+// log that does not say whose it is is left out, as the engine judges the cap by
+// the steps known to be the run's; where none is, the count is unknown.
 type grokDaemonCount struct {
 	start, logs    string
 	homes          boxhome.Homes
@@ -192,15 +194,20 @@ func (g *grokDaemonCount) count() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	unplaced := false
 	for _, log := range logs {
 		// A LOG GONE since the glob is passed over, as the run's count passes over
 		// one it cannot read.
 		t, ok := g.tails[log]
 		if !ok {
 			from := g.from[filepath.Base(log)]
-			charged, err := g.charged(log, from)
-			if err != nil && !os.IsNotExist(err) {
-				return 0, err
+			charged, unread := g.charged(log, from)
+			if errors.Is(unread, errCountUnknown) {
+				unplaced = true
+				continue
+			}
+			if unread != nil && !os.IsNotExist(unread) {
+				return 0, unread
 			}
 			if !charged {
 				continue
@@ -219,7 +226,7 @@ func (g *grokDaemonCount) count() (int, error) {
 			return 0, err
 		}
 	}
-	if g.steps == 0 && g.answers > 0 {
+	if g.steps == 0 && (g.answers > 0 || unplaced) {
 		return 0, errCountUnknown
 	}
 	return g.steps, nil

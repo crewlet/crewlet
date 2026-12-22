@@ -52,10 +52,12 @@ type stagedWrites interface {
 }
 
 // landingBox is a box whose files beyond its home may outlive the run in it: it
-// records where a credential's write lands there before the write, out of the
-// run's reach, for its keep and its end to empty ([containerBox.recordLanding]).
+// records where a credential's write lands there, and the digest of what it
+// writes, before the write, out of the run's reach, for its keep and its end to
+// empty ([containerBox.recordLanding]). settle, nil for nothing recorded, is
+// told how the write ended.
 type landingBox interface {
-	recordLanding(at string, content []byte, credential bool) (refused func(), err error)
+	recordLanding(at string, content []byte, credential bool) (settle func(wrote error), err error)
 }
 
 // beyondHome is a box that reaches a file beyond its home as its own
@@ -547,35 +549,34 @@ func (h *HomeFiles) replace(ctx context.Context, p string, content []byte, crede
 	}); !linkRefused(err) {
 		return err
 	}
-	var landing func(at string) (func(), error)
+	var landing func(at string) (func(error), error)
 	if box, lands := Inner(h).(landingBox); lands {
-		landing = func(at string) (func(), error) { return box.recordLanding(at, content, credential) }
+		landing = func(at string) (func(error), error) { return box.recordLanding(at, content, credential) }
 	}
 	return h.writeFile(ctx, p, content, landing)
 }
 
 // writeFile is [HomeFiles.WriteFile] with the wrapper's writes held. landing,
 // nil for none, is told the path beyond the home p's links lead to BEFORE the
-// write, and answers what takes that back, nil for nothing to: called only
-// where the box refused the write, so the file there was never replaced.
-func (h *HomeFiles) writeFile(ctx context.Context, p string, content []byte, landing func(string) (func(), error)) error {
+// write, and answers what is told how the write ended, nil for nobody.
+func (h *HomeFiles) writeFile(ctx context.Context, p string, content []byte, landing func(string) (func(error), error)) error {
 	_, err := homeAccess(ctx, h, p, true, func(at string) (struct{}, error) {
 		return struct{}{}, h.recorded(ctx, at, false, func(stage string) error {
 			return h.staged.WriteFileStaged(ctx, at, content, stage)
 		})
 	}, func(at string) (struct{}, error) {
-		var refused func()
+		var settle func(error)
 		if landing != nil {
 			var err error
-			if refused, err = landing(at); err != nil {
+			if settle, err = landing(at); err != nil {
 				return struct{}{}, err
 			}
 		}
 		err := h.recorded(ctx, at, true, func(stage string) error {
 			return h.beyond.WriteOutsideStaged(ctx, at, bytes.NewReader(content), stage)
 		})
-		if refused != nil && linkRefused(err) {
-			refused()
+		if settle != nil {
+			settle(err)
 		}
 		return struct{}{}, err
 	})

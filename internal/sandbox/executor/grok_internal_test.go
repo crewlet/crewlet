@@ -709,8 +709,8 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 					res.InputTokens, res.CacheReadTokens, res.OutputTokens, requests, res.Turns, tc.in, tc.cache, tc.out,
 					tc.requests)
 			}
-			if n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p); n != tc.capped || !ok || err != nil {
-				t.Errorf("the cap's count read %d (%v, %v), want %d", n, ok, err, tc.capped)
+			if n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p); n.requests != tc.capped || !ok || err != nil {
+				t.Errorf("the cap's count read %+v (%v, %v), want %d", n, ok, err, tc.capped)
 			}
 		})
 	}
@@ -749,7 +749,7 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		}
 	}
 	seen := map[string]bool{}
-	count := func(log []byte) (int, bool, error) {
+	count := func(log []byte) (storeTally, bool, error) {
 		p, _ := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": log})
 		return (Grok{}).storeRequests(t.Context(), shellBox(t), p)
 	}
@@ -769,8 +769,8 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if n, ok, err := count(log); n != want || !ok || err != nil {
-			t.Errorf("%s: the cap's count read %d (%v, %v), want its %d steps", name, n, ok, err, want)
+		if n, ok, err := count(log); n.requests != want || !ok || err != nil {
+			t.Errorf("%s: the cap's count read %+v (%v, %v), want its %d steps", name, n, ok, err, want)
 		}
 		return nil
 	})
@@ -782,8 +782,8 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 			t.Errorf("%s has a row and no recording", name)
 		}
 	}
-	if n, ok, err := count(nil); n != 0 || !ok || err != nil {
-		t.Errorf("an empty log read %d (%v, %v), want no step", n, ok, err)
+	if n, ok, err := count(nil); n.requests != 0 || !ok || err != nil {
+		t.Errorf("an empty log read %+v (%v, %v), want no step", n, ok, err)
 	}
 	var unmarked []byte
 	for l := range bytes.Lines(grokFixture(t, "turn-cap-title.daemon-log.txt")) {
@@ -792,7 +792,7 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		}
 	}
 	if n, _, err := count(unmarked); !errors.Is(err, errGrokUnmarked) {
-		t.Errorf("a log of requests and no step read %d (%v), want unknown", n, err)
+		t.Errorf("a log of requests and no step read %+v (%v), want unknown", n, err)
 	}
 }
 
@@ -819,9 +819,9 @@ func TestAGrokRunThatUsesItsLastTurnIsWithinItsCap(t *testing.T) {
 				t.Errorf("charged %d requests (turns %d), want %d", requests, res.Turns, tc.charged)
 			}
 			n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p)
-			count := sandbox.RequestCount{Requests: n, InFlight: (&grokEvents{}).InFlight()}
-			if !ok || err != nil || n != 3 || count.PastCap(3) {
-				t.Errorf("the cap's count read %d (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))
+			count := sandbox.RequestCount{Requests: n.requests, InFlight: (&grokEvents{}).InFlight()}
+			if !ok || err != nil || n.requests != 3 || count.PastCap(3) {
+				t.Errorf("the cap's count read %+v (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))
 			}
 		})
 	}

@@ -64,8 +64,8 @@ func TestTheHermesAskedOfASessionIsTheOneItsRunWasLaunchedWith(t *testing.T) {
 			if err := box.WriteFile(t.Context(), paths.HermesRunStart(), []byte(hermesFixtureTitle+" 0\n")); err != nil {
 				t.Fatal(err)
 			}
-			if n, ok, err := (Hermes{}).storeRequests(t.Context(), box, paths); err != nil || !ok || n != counts[c.want] {
-				t.Errorf("the count is %d, %v (%v); want the %s Hermes's %d", n, ok, err, c.want, counts[c.want])
+			if n, ok, err := (Hermes{}).storeRequests(t.Context(), box, paths); err != nil || !ok || n.requests != counts[c.want] {
+				t.Errorf("the count is %+v, %v (%v); want the %s Hermes's %d", n, ok, err, c.want, counts[c.want])
 			}
 			record, err := hermesRecordDump(t.Context(), box, hermesFixtureTitle)
 			if err != nil {
