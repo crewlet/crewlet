@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -153,33 +152,6 @@ func TestACallPastTheDepthCapAsksNoHolder(t *testing.T) {
 	}
 	if n := r.reserved("swe") + r.reserved("qa"); n != 0 {
 		t.Errorf("a call at the depth cap claimed %d slots", n)
-	}
-}
-
-// THE ROOM DECISION SEES THE CALL: the one seam a seat that weighs a call for
-// itself decides in is handed the meet's title and conversation, and what it
-// answers is the seat's answer, with no slot claimed.
-func TestTheRoomDecisionSeesTheCall(t *testing.T) {
-	t.Parallel()
-	r := newMeetRig(t)
-	caller, err := r.e.callerRun(t.Context(), "lead-turn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var seen meet.Call
-	h := meetHolder{e: r.e, room: func(_ context.Context, _ string, call meet.Call) (meet.Reason, bool) {
-		seen = call
-		return meet.ReasonAtCapacity, false
-	}}
-	got := h.decide(t.Context(), uuid.New(), caller, "the release plan", []string{"swe"})
-	if len(got) != 1 || got[0] != declined("swe", meet.ReasonAtCapacity) {
-		t.Errorf("swe answered %+v, want the room's decline", got)
-	}
-	if seen.Summary != "the release plan" || seen.Conversation != "chatlet:c1" || seen.Caller.Seat != "lead" {
-		t.Errorf("the room was handed %+v, want the call's title, conversation and caller", seen)
-	}
-	if n := r.reserved("swe"); n != 0 {
-		t.Errorf("a seat the room declined holds %d claimed slots", n)
 	}
 }
 

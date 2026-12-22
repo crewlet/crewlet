@@ -364,7 +364,7 @@
 //
 // A seat set to `sandbox.concurrency: auto` decides, by one call on its `triage`
 // chain, whether new work starts beside its runs ([Engine.intake]) and whether
-// it joins a meet's call ([Engine.callHolder]).
+// it stays out of a meet ([Engine.whoStaysOut]).
 package engine
 
 import (

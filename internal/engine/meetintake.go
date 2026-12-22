@@ -13,56 +13,66 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// A MEET'S CALL IS PUT TO A WORKING SEAT THAT DECIDES WHAT IT TAKES ON
-// (intake.go, ADR-0169), on the node holding it: once nothing else keeps it
-// out, and before its slot is claimed, so no slot is held for a seat that may
-// stay out. The caller's run sits through the answer, so every seat is asked at
-// once and for a bounded time, and nothing is kept: the seat joins, or is
-// declined for the reason it chose, in the engine's words. One that decides
-// nothing in time joins, as `fixed` does. The start, and a later message of the
-// meet, go by the seat's room alone: it said it joins.
+// A MEET'S CALL IS PUT TO A WORKING SEAT THAT DECIDES WHAT IT TAKES ON FIRST
+// (intake.go, ADR-0169), on the node holding it and with nothing claimed of any
+// seat: its answer takes a model's time, and a slot claimed meanwhile would be
+// held for a call that may not go on, by a seat that may since have been paused.
+// The caller's run sits through the answer, so every such seat is asked at once
+// and for a bounded time. One that stays out is declined for the reason it
+// chose, in the engine's words; one that joins, or decides nothing in time, is
+// then called as any seat is. The start, and a later message of the meet, go by
+// the seat's room alone: it said it joins.
 
-// meetDecideBudget is how long a call waits for the seats it calls to decide:
-// THIRTY SECONDS, three times the slow end of a harness's cold start and a
-// one-word answer (3-10 s, [ModelRetryProbeBudget]).
+// meetDecideBudget is how long a called seat has to decide: THIRTY SECONDS, three
+// times the slow end of a harness's cold start and a one-word answer (3-10 s,
+// [ModelRetryProbeBudget]).
 const meetDecideBudget = 30 * time.Second
 
-// meetDecideFor is how long a call of seats waits for them to decide:
-// [meetDecideBudget] where one of them decides what it takes on, as the company
-// stands on this node, else nothing.
-func (e *Engine) meetDecideFor(seats []string) time.Duration {
+// decidingSeats is asked with the seats alone that decide what they take on, as
+// the company stands on this node.
+func (e *Engine) decidingSeats(asked []meetAsked) []meetAsked {
 	company := e.Company()
-	if slices.ContainsFunc(seats, func(seat string) bool { return decidesIntake(company, seat) }) {
-		return meetDecideBudget
-	}
-	return 0
-}
-
-// callHolder is the engine as a holder answering q, the call caller's run
-// makes: a seat with room is asked for its own word where it decides what it
-// takes on and the caller waits for one.
-func (e *Engine) callHolder(caller sandbox.PendingRun, q meetClaimAsk) meetHolder {
-	h := e.meetHolder()
-	h.room = func(ctx context.Context, handle string, call meet.Call) (meet.Reason, bool) {
-		why, _ := e.seatRoom(ctx, handle, call)
-		// PINNED, as [Engine.takesOn]'s company is.
-		company, wait := e.Company(), time.Duration(q.DecideSeconds)*time.Second
-		if why != "" || wait <= 0 || !decidesIntake(company, handle) {
-			return why, false
+	var out []meetAsked
+	for _, a := range asked {
+		seats := slices.DeleteFunc(slices.Clone(a.seats), func(seat string) bool { return !decidesIntake(company, seat) })
+		if len(seats) > 0 {
+			out = append(out, meetAsked{owner: a.owner, seats: seats})
 		}
-		ctx, cancel := context.WithTimeout(ctx, wait)
-		defer cancel()
-		return e.seatTakesCall(ctx, company, handle, caller, q)
 	}
-	return h
+	return out
 }
 
-// seatTakesCall is what handle's seat, of company, does with q, the call
-// caller's run makes: "" where it joins, a seat with no run working and one that
-// decided nothing among them, else why it stays out; and whether a model was
-// asked.
-func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle string, caller sandbox.PendingRun,
-	q meetClaimAsk) (why meet.Reason, asked bool) {
+// whoStaysOut is each seat of q, about the call caller's run makes, that stays out
+// of it by its own choice, and why, all asked at once for q's time. Nothing is
+// claimed, and a seat that something else settles is not asked: the call answers
+// it.
+func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk) []meetSeatAnswer {
+	ctx, cancel := context.WithTimeout(ctx, q.decides())
+	defer cancel()
+	// PINNED, as [Engine.takesOn]'s company is.
+	company, holder := e.Company(), e.meetHolder(ctx, q.Meet, caller)
+	var asked []string
+	for _, seat := range q.Seats {
+		if _, settled := holder.standing(ctx, seat); !settled && decidesIntake(company, seat) {
+			asked = append(asked, seat)
+		}
+	}
+	whys := make([]meet.Reason, len(asked))
+	atOnce(ctx, len(asked), func(i int) { whys[i] = e.seatStaysOut(ctx, company, asked[i], caller, q) })
+	var out []meetSeatAnswer
+	for i, why := range whys {
+		if why != "" {
+			out = append(out, declined(asked[i], why))
+		}
+	}
+	return out
+}
+
+// seatStaysOut is why handle's seat, of company, stays out of the call q is about,
+// which caller's run makes: "" where it joins, a seat with no run working and one
+// that decided nothing among them.
+func (e *Engine) seatStaysOut(ctx context.Context, company *Company, handle string, caller sandbox.PendingRun,
+	q meetClaimAsk) meet.Reason {
 
 	what := slog.String("meet", q.Meet.String())
 	runs, err := e.workingRuns(ctx, handle)
@@ -70,11 +80,11 @@ func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle str
 	switch {
 	case err != nil:
 		e.noteIntake(ctx, handle, what, working, "", "", err)
-		return "", false
+		return ""
 	case len(working) == 0:
-		return "", false
+		return ""
 	case !e.intakes.asks(handle, working):
-		return meet.ReasonFinishingWork, false
+		return meet.ReasonFinishingWork
 	}
 	in := e.intakeOf(ctx, company, handle, runs, e.sandbox.Load().coordinator.SeatCount(handle).Cap)
 	in.Meet = &prompts.IntakeMeet{Caller: caller.AgentHandle, Leads: e.leadsSeat(ctx, caller.AgentHandle, handle),
@@ -82,13 +92,11 @@ func (e *Engine) seatTakesCall(ctx context.Context, company *Company, handle str
 		Item: itemOf(caller), Summary: q.Summary, Label: types.ColleagueLabel(caller.AgentHandle)}
 	decision, reason, err := e.askIntake(ctx, handle, in)
 	e.noteIntake(ctx, handle, what, working, decision, reason, err)
-	if err != nil {
-		return "", true
-	}
-	return decision.declines(), true
+	return decision.declines()
 }
 
-// declines is why a called seat that decided d stays out, "" where it joins.
+// declines is why a called seat that decided d stays out: "" where it joins, as
+// one that decided nothing does.
 func (d intakeDecision) declines() meet.Reason {
 	switch d {
 	case intakeFinishFirst:

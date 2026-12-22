@@ -37,8 +37,9 @@
   - `internal/engine.TestACalledSeatThatDecidesWhatItTakesOnJoinsOrSaysWhyNot`
   - `internal/engine.TestCalledSeatsDecideAtOnce`
   - `internal/engine.TestACalledSeatIsAnsweredAsItStandsOnceItDecided`
+  - `internal/engine.TestNoSlotIsHeldWhileACalledSeatDecides`
+  - `internal/engine.TestACallWhoseRunEndedWhileASeatDecidedStartsNothing`
   - `internal/engine.TestASeatThatSaidItJoinsIsNotAskedAgain`
-  - `internal/engine.TestAClaimOutlivesTheCallersLongestWait`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -96,13 +97,13 @@ A meet's call is answered at once for each seat it calls, and starts nothing whe
 
 ## Amendment: a called seat can decide whether it joins a meet
 
-**With `sandbox.concurrency: auto`, a meet's call is put to a working seat as new work is**, by the node holding it: the same three answers, from who calls and whether they lead the seat, whom their run works for and on what, whether they need the seat, and the meet's one line. `now` claims the slot. The others decline the seat for a reason of its own (`finishing_work`, `saving_usage`), which the caller is told in the engine's words. This supersedes "a claim for a meet still goes by the count alone" above.
+**With `sandbox.concurrency: auto`, a meet's call is put to a working seat as new work is**, by the node holding it: the same three answers, from who calls and whether they lead the seat, whom their run works for and on what, whether they need the seat, and the meet's one line. `now` joins it. The others keep the seat out for a reason of its own (`finishing_work`, `saving_usage`), which the caller is told in the engine's words. This supersedes "a claim for a meet still goes by the count alone" above.
 
 **A call is not kept.** Work a seat puts off is weighed again later; a call is answered while its caller waits, and what the caller still needs then reaches the seat in writing, as new work. A call kept for later would be the waiting meet the claim exists to avoid.
 
-**The seat is asked last, before its slot is claimed, and for thirty seconds.** A slot claimed first would be held through the decision for a seat that may stay out. The caller's run sits through the wait, so every called seat is asked at once, and one that has not decided in time joins, as `fixed` does. The call tells the holder how long it waits, so a caller that waits for no decision has each seat go by its room. A claim outlives the longest wait twice over.
+**Every seat that decides is asked before any seat's slot is claimed, for thirty seconds.** A claim keeps a slot and a conversation from other work, and one taken first, or beside the question, would do so through a model's answer, for a call that may not go on. So the caller asks those seats first, all at once, since its run sits through the wait, and one that has not decided in time joins, as `fixed` does. Then it reads its call again, its own run included, and claims as if nobody had been asked, in the same few seconds and for the same life.
 
-**A seat that says it joins is then answered as it stands**, by its room alone. A pause or a hold on the company that came while it decided keeps it out, and a run of it that took up the caller's work meanwhile joins in place of a second one: the start of its turn reads none of these again.
+**A seat that says it joins is answered as it stands at the claim.** A pause or a hold on the company that came while any seat decided keeps it out, and a run of it that took up the caller's work meanwhile joins in place of a second one.
 
 **A seat that joined is not asked again.** Its start, and a later message no run of it was there to take, go by its room alone: its caller was told it joins.
 

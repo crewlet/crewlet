@@ -22,14 +22,12 @@ import (
 // given back by its binder.
 
 // MeetClaimLife is how long a claim keeps its slot for a start that has not
-// bound it: NINETY SECONDS. Between the claim and the start lie the rest of the
-// call's wait for its other seats, 35 s where one of them decides for itself
-// whether it joins (internal/engine's meetClaimAskBudget and meetDecideBudget),
-// then the meet record's compare-and-swap and the start's publish and delivery
-// on the seat's control topic, each milliseconds on a live fleet. Ninety covers
-// them twice over, and a call that never commits (its caller's node stopped)
-// holds a slot other work waits on for no longer.
-const MeetClaimLife = 90 * time.Second
+// bound it: THIRTY SECONDS. Between the claim and the start lie the claim Ask's
+// 5 s deadline, the meet record's compare-and-swap and the start's publish and
+// delivery on the seat's control topic, each milliseconds on a live fleet, so
+// thirty covers them several times over, and a call that never commits (its
+// caller's node stopped) holds a slot other work waits on for no longer.
+const MeetClaimLife = 30 * time.Second
 
 // ErrMeetClaimGone is a claim that is no longer held: it lapsed, was released,
 // was taken by its launch, or its seat was let go. The start checks the seat
