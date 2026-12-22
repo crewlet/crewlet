@@ -251,7 +251,7 @@ func checkoutLaunch(ctx context.Context, config, cwd string, stdin io.Reader, st
 	starts := c.RepoConfig != nil && handedForms[c.RepoConfig.Harness].starts
 	switch {
 	case starts:
-		if start, err = c.RepoConfig.startIn(c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
+		if start, err = c.RepoConfig.startIn(ctx, c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
 			return err
 		}
 		launchSpec = start.native(c.RepoConfig.Harness, launchSpec)

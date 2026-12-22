@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"fmt"
@@ -51,7 +52,7 @@ const copilotRepoListMax = 4 << 10
 func copilotRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 	rc := &checkoutRepoConfig{Harness: repoconfig.Copilot, RuleMax: copilotRepoListMax,
 		Trusts: &checkoutRepoTrusts{File: paths.CopilotConfig(), Person: req.Placement == sandbox.Direct,
-			Home: paths.Home, Added: paths.CopilotTrustAdded()}}
+			Home: paths.Home, Added: paths.CopilotTrustAdded(), Lock: copilotTrustLock(heldWhileRead)}}
 	return rc.read(req.RepoConfig)
 }
 
@@ -90,21 +91,96 @@ func copilotUntrust(p Paths) string {
 	q := shellword.Quote
 	record, helper := q(p.CopilotTrustAdded()), q(p.CopilotNoteHelper())
 	return fmt.Sprintf(`if %[1]s; then %[2]s; elif [ -f %[3]s ] && [ -f %[4]s ]; then `+
-		`{ chmod 700 %[4]s && %[4]s -adapter copilot-untrust -config %[3]s < /dev/null; } || { [ -n "${chl-}" ] && `+
+		`{ chmod 700 %[4]s && printf '%%s' %[6]s | %[4]s -adapter copilot-untrust -config %[3]s; } || { [ -n "${chl-}" ] && `+
 		`echo "crewlet: "%[5]s" still trusts the folder a run added: the next GitHub Copilot run in this box takes it out" >&2; }; fi`,
-		lostFile(record), homeLost(record, sandbox.HomeLeftSettings, q(p.CopilotConfig())), record, helper, q(p.CopilotConfig()))
+		lostFile(record), homeLost(record, sandbox.HomeLeftSettings, q(p.CopilotConfig())), record, helper, q(p.CopilotConfig()),
+		q(copilotTrustLock(heldWhileRead)))
 }
 
+// copilotTrustLock is the shell taking the lock of a config.json, by one rule and
+// at one path for whoever writes it for Crewlet: beside the file its links lead to,
+// whose path with [heldShared] is "$1", as a hold of that file takes it ([heldLock]).
+// Then it runs held. WHERE THE DIRECTORY TAKES NO NEW FILE there is no lock to
+// make, and no writer that could rename one into place: it prints `-` alone, and
+// a start that has nothing to change goes on.
+func copilotTrustLock(held string) string {
+	const none = `{ echo -; exit 0; }`
+	return `k=$1; ` + heldLockFrom(`hlc=0 hlb=0 hls=; { printf x > "$k.lockn.$hln" && rm -f "$k.lockn.$hln"; } 2> /dev/null || `+none,
+		none, `{ echo "crewlet: the folders GitHub Copilot trusts were not set: $k.lock stayed taken" >&2; exit 1; }`) + `; ` + held
+}
+
+// copilotTrustTries is how often a start with no note helper sets the folders of a
+// config.json that changed meanwhile, as often as the helper does (its
+// trustsTries): a write between one read and the next, five times over, is no
+// refreshed sign-in but a program that keeps writing.
+const copilotTrustTries = 5
+
 // copilotTrustUnhelped sets the folders Copilot trusts at a start no note helper
-// sets them for, from login, the file as just read, and listed, its folders: the
-// run starts in the workspace and trusts none. A file of the box's own keeps a
-// person's entries alone, whose links are read here, on a direct box, whose files
-// this process sees. IN ANY OTHER FILE only an entry at or below the workspace
-// goes, and the box's shell reads the links; one above it is refused as the note
-// helper refuses it ([copilottrust.Refusal]).
-func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths, login []byte, listed []string,
-	person bool) error {
+// sets them for, from login, the file as just read: the run starts in the
+// workspace and trusts none ([copilotTrustsLeft]). THE FILE IS THE LOGIN'S TOO: one
+// written since it was read, a sign-in refreshed, is read again and decided anew,
+// never written over ([copilotTrustWrite]).
+func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths, login []byte, person bool) error {
+	for range copilotTrustTries {
+		config, changed, err := copilotTrustsLeft(ctx, box, paths, login, person)
+		if err != nil || !changed {
+			return err
+		}
+		now, written, err := copilotTrustWrite(ctx, box, paths.CopilotConfig(), login, config)
+		if err != nil {
+			return fmt.Errorf("executor: setting the folders Copilot trusts: %w", err)
+		}
+		if written {
+			return nil
+		}
+		login = now
+	}
+	return fmt.Errorf("executor: %s changed each of the %d times the folders Copilot trusts were set: another program, "+
+		"or another run's start, keeps writing it", paths.CopilotConfig(), copilotTrustTries)
+}
+
+// copilotTrustWrite puts next in the place of was, the config.json file, holding its
+// lock ([copilotTrustLock]) from its last look to its write; where it no longer
+// reads as was, it is left, and is now. THE LOCK IS HELD BY NO PROCESS, each step
+// being an exec of its own: one whose engine died is passed as any dead holder's.
+func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, was, next []byte) (now []byte, written bool, err error) {
+	at := homeTarget(shellword.Quote(file), "crt") + `; [ -n "$crt" ] || { echo "crewlet: its links could not be followed" >&2; exit 1; }; ` +
+		`set -- "$crt` + heldShared + `"; `
+	res, err := box.Exec(ctx, at+copilotTrustLock(`trap - EXIT; printf '%s\n' "$hln"`), sandbox.ExecOptions{})
+	token := strings.TrimSpace(res.Stdout)
+	if err == nil && (res.ExitCode != 0 || token == "") {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("the lock of %s was not taken: %w", file, err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.ControlTimeout)
+		defer cancel()
+		if _, err := box.Exec(ctx, at+`[ "$(cat "$1.lock" 2> /dev/null)" != `+shellword.Quote(token)+` ] || rm -f "$1.lock"`,
+			sandbox.ExecOptions{}); err != nil {
+			log.WarnContext(ctx, "executor_copilot_lock_not_released", "sandbox_id", box.ID(), "file", file, "error", err.Error())
+		}
+	}()
+	if now, err = box.ReadFile(ctx, file); err != nil || !bytes.Equal(now, was) {
+		return now, false, err
+	}
+	return nil, true, box.WriteFile(ctx, file, next)
+}
+
+// copilotTrustsLeft is login, a config.json as read, with the folders a start in the
+// workspace that trusts none leaves in it, and whether that changes it. A file of
+// the box's own keeps a person's entries alone, whose links are read here, on a
+// direct box, whose files this process sees. IN ANY OTHER FILE only an entry at or
+// below the workspace goes, and the box's shell reads the links; one above it is
+// refused as the note helper refuses it ([copilottrust.Refusal]).
+func copilotTrustsLeft(ctx context.Context, box sandbox.Sandbox, paths Paths, login []byte, person bool) (
+	config []byte, changed bool, err error) {
 	work, file := sandbox.Workspace(paths.Home), paths.CopilotConfig()
+	listed, err := copilottrust.Folders(login)
+	if err != nil {
+		return nil, false, fmt.Errorf("executor: Copilot's config %s %w", file, err)
+	}
 	q := shellword.Quote
 	var b strings.Builder
 	b.WriteString(homeInsideShell(paths.Home) + homeFileShell + "crocin " + q(file) + " && exit 0; printf 'shared\\0'\n" +
@@ -124,11 +200,9 @@ func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths,
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return fmt.Errorf("executor: reading which folders of %s lie in the workspace: %w", file, err)
+		return nil, false, fmt.Errorf("executor: reading which folders of %s lie in the workspace: %w", file, err)
 	}
 	said := strings.Split(res.Stdout, "\x00")
-	var config []byte
-	var changed bool
 	if !slices.Contains(said, "shared") {
 		config, changed, err = copilottrust.Set(login, copilottrust.Kept(listed, copilottrust.Run{Workspace: work, Person: person}))
 	} else {
@@ -148,17 +222,14 @@ func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths,
 			}
 		}
 		if above != "" && len(held) > 0 && !person {
-			return fmt.Errorf("executor: %w", copilottrust.Refusal(file, above, work, held))
+			return nil, false, fmt.Errorf("executor: %w", copilottrust.Refusal(file, above, work, held))
 		}
 		config, changed, err = copilottrust.Edit(login, drop, "")
 	}
-	if err == nil && changed {
-		err = box.WriteFile(ctx, file, config)
-	}
 	if err != nil {
-		return fmt.Errorf("executor: setting the folders Copilot trusts: %w", err)
+		return nil, false, fmt.Errorf("executor: setting the folders Copilot trusts: %w", err)
 	}
-	return nil
+	return config, changed, nil
 }
 
 // copilotExtensionsSwitch is the variable prompt mode needs to load the start
