@@ -1092,10 +1092,11 @@ type FakeRunner struct {
 	// them before the first launch.
 	Refuses, RefusedSaid executorkeep.Loss
 
-	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
-	// fake stands in for searches its own store. Set it before the first
-	// launch.
+	// Searches is whether the harness this fake stands in for searches its own
+	// store, and Search which sessions there ([FakeRunner.SessionSearch]). Set
+	// them before the first launch.
 	Searches bool
+	Search   SessionSearch
 
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
@@ -2577,12 +2578,15 @@ func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 	return r.Refuses
 }
 
-// SearchesSessions implements [SessionSearcher].
-func (r *FakeRunner) SearchesSessions() bool {
+// SessionSearch implements [SessionSearcher].
+func (r *FakeRunner) SessionSearch(*HarnessMemory, string, time.Time) (SessionSearch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.Searches
+	return r.Search, r.Searches
 }
+
+// TakesSearched implements [SessionSearcher]: any session of its harness.
+func (r *FakeRunner) TakesSearched(archive SessionArchive) bool { return archive.Harness == r.Name() }
 
 var _ SessionSearcher = (*FakeRunner)(nil)
 

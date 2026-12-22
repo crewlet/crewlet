@@ -142,7 +142,7 @@ slack-apps.json
 
 # The dashboard's dependency tree. Its build output is ignored by the
 # .gitignore the build writes into each tree (dashboard/ignored.ts), but for
-# static/artifacts, which is committed.
+# what static/artifacts commits.
 #
 # Unanchored, so it matches at EVERY depth rather than only under dashboard/.
 # A node tool run from the repository root writes its cache to the root's own

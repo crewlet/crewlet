@@ -46,12 +46,12 @@ func (QwenCode) checkoutHome(paths Paths) checkoutHome {
 
 var _ homeKeeper = QwenCode{}
 
-// homeRestore puts the home's own QWEN.md back and removes the checkouts'
-// copies ([checkoutHome.restore]), and removes the debug log a run recorded
-// ([qwenDebuggedGone]), run by the clear before every run whichever harness it
-// runs.
+// homeRestore puts the home's own QWEN.md back, removes the checkouts' copies
+// ([checkoutHome.restore]) and the chats placed for the dream ([qwenUnplace]),
+// and removes the debug log a run recorded ([qwenDebuggedGone]): as a run ends,
+// and by the clear before every run whichever harness it runs.
 func (q QwenCode) homeRestore(p Paths) string {
-	return everyStep(q.checkoutHome(p).restore(), qwenDebuggedGone(p))
+	return everyStep(q.checkoutHome(p).restore(), qwenDebuggedGone(p), qwenUnplace(p))
 }
 
 // writeQwenCheckouts writes what a Qwen Code run hands its checkouts with: the

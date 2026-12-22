@@ -4,21 +4,26 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // searchedStatement is the conversations, other than one, of a seat's ended
-// rows that one harness kept and that still name a session, a row at a time,
-// the newest end first: every row of a conversation is read, and the caller
-// keeps its first. The rows naming a session are bounded by the seat's session
-// budget, so what the read keeps is too; it walks the seat's ended rows in the
-// order the budget's release walks them ([endedIdx]).
+// rows that one harness kept after an instant and that still name a session, a
+// row at a time, the newest end first: every row of a conversation is read, and
+// the caller keeps its first. KEPT is the later of the capture and the end: a
+// session is captured while its turn still runs, and until the turn ends no
+// read hands it, so one dated by its capture alone could pass a reader by. The
+// rows naming a session are bounded by the seat's session budget, so what the
+// read keeps is too; it walks the seat's ended rows in the order the budget's
+// release walks them ([endedIdx]).
 const searchedStatement = `SELECT conversation_key
 	FROM executor_sessions INDEXED BY ` + endedIdx + `
 	WHERE agent_handle = ? AND end_seq IS NOT NULL AND harness = ?
-	  AND object IS NOT NULL AND conversation_key <> ?
+	  AND object IS NOT NULL AND conversation_key <> ? AND max(captured_at, ended_at) > ?
 	ORDER BY end_seq DESC`
 
 // SearchedHeads is [Reader.Searched]'s answer: the heads a launch hands its
@@ -34,8 +39,9 @@ type SearchedHeads struct {
 // SearchedRead is the level a launch reads the seat's other sessions at:
 // `consistent_prefix`, this node's copy as it stands. A session another node
 // kept a moment ago and this copy has not applied is searched by the next
-// launch; no barrier is paid for it, and the read is no linearizable one
-// [LinearizableReadsPerSeatDay] counts.
+// launch, which asks past the newest one this read handed and never past the
+// launch's own instant; no barrier is paid for it, and the read is no
+// linearizable one [LinearizableReadsPerSeatDay] counts.
 func SearchedRead() statelog.Freshness {
 	return statelog.Freshness{Level: statelog.ReadConsistentPrefix}
 }
@@ -44,13 +50,13 @@ func SearchedRead() statelog.Freshness {
 // beside the one a launch of conversationKey continues (internal/executorkeep's
 // "A harness searches the seat's other sessions"): the HEAD ([headOf]) of each
 // of the seat's other conversations where harness kept it, whoever its turns
-// worked for, never conversationKey's own nor a turn twice, the newest end
-// first, at most [executorkeep.SearchedMaxSessions], each with its media as
-// every read of a row carries them (no summary is loaded). The heads past the
-// bound are named cut, up to as many again, and the conversations past those
-// counted unread.
+// worked for, kept after after (zero: whenever it was kept), never
+// conversationKey's own nor a turn twice, the newest end first, at most
+// [executorkeep.SearchedMaxSessions], each with its media as every read of a
+// row carries them (no summary is loaded). The heads past the bound are named
+// cut, up to as many again, and the conversations past those counted unread.
 func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness string,
-	fresh statelog.Freshness) (SearchedHeads, error) {
+	after time.Time, fresh statelog.Freshness) (SearchedHeads, error) {
 
 	if conversationKey == "" {
 		return SearchedHeads{}, invalid("a turn with no conversation continues no session beside which to search")
@@ -64,7 +70,7 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 	var out SearchedHeads
 	_, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = SearchedHeads{}
-		keys, keysErr := searchedConversations(ctx, tx, handle, conversationKey, harness)
+		keys, keysErr := searchedConversations(ctx, tx, handle, conversationKey, harness, after)
 		if keysErr != nil {
 			return keysErr
 		}
@@ -80,9 +86,11 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 			}
 			// THE HEAD: a conversation another harness heads now is skipped,
 			// and one a served turn of the launching conversation heads is
-			// that conversation's.
+			// that conversation's. Its head may have been kept before a turn
+			// that read the conversation earlier was.
 			if head == nil || head.Harness != harness || !head.HasObject() ||
-				head.ConversationKey == conversationKey || seen[head.Turn] {
+				head.ConversationKey == conversationKey || seen[head.Turn] ||
+				(!after.IsZero() && !head.CapturedAt.After(after) && !head.EndedAt.After(after)) {
 				continue
 			}
 			seen[head.Turn] = true
@@ -103,9 +111,10 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 // searchedConversations is [searchedStatement]'s conversations, each once, in
 // the order their newest row ended.
 func searchedConversations(ctx context.Context, tx *sql.Tx, handle, conversationKey,
-	harness string) ([]string, error) {
+	harness string, after time.Time) ([]string, error) {
 
-	rows, err := tx.QueryContext(ctx, searchedStatement, handle, harness, conversationKey)
+	rows, err := tx.QueryContext(ctx, searchedStatement, handle, harness, conversationKey,
+		store.EncodeTime(after))
 	if err != nil {
 		return nil, err
 	}

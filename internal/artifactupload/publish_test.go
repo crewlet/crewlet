@@ -1,17 +1,21 @@
 package artifactupload_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifacts/canvasformat"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
+	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -23,16 +27,16 @@ const page = `<!doctype html><html><head><meta name="viewport" content="width=de
 
 // A CREATE RUNS THE WHOLE PIPELINE: the page is linted (a nonce placeholder on
 // every script, the CDN file copied into the version and the page pointing at
-// the copy), its policy recorded on its entry, its text indexed, and the newest
-// runtime pinned.
+// the copy), its policy recorded on its entry, its text indexed, and the
+// engine's own runtime pinned.
 func TestACreateLintsCopiesAndPins(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
 	c := h.person("ada", h.opKey("create"))
 	got := h.create(c, map[string]string{"index.html": page, "app.css": "body { margin: 0 }"})
 	v := h.version(got.Artifact, 1)
-	if v.Contract != "1.0.0" {
-		t.Errorf("the version pins %q, want the newest runtime", v.Contract)
+	if v.Contract != artifacts.RuntimeContract {
+		t.Errorf("the version pins %q, want the engine's own runtime", v.Contract)
 	}
 	stored := h.file(v, "index.html")
 	if strings.Count(stored, artifacts.NoncePlaceholder) != 2 {
@@ -178,8 +182,9 @@ func TestAPublishOnAMovedHeadIsRefusedWithTheLiveVersion(t *testing.T) {
 	}
 }
 
-// THE RUNTIME CONTRACT IS RESOLVED AT PUBLISH: latest to the newest served, an
-// exact one this build does not serve refused, and a document kind pins none.
+// THE RUNTIME CONTRACT IS RESOLVED AT PUBLISH: latest to the engine's own, an
+// exact one this build does not serve refused as the author's to change, and a
+// document kind pins none.
 func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
@@ -190,6 +195,13 @@ func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	})
 	if !errors.Is(err, artifactupload.ErrContractUnknown) {
 		t.Fatalf("an unknown contract answered %v", err)
+	}
+	_, _, err = h.svc.Create(t.Context(), h.person("ada", h.opKey("odd")), artifactupload.CreateRequest{
+		Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+		Contract: "1.0", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+	})
+	if !errors.Is(err, artifactupload.ErrContractUnknown) || !strings.Contains(err.Error(), "exact version") {
+		t.Fatalf("a contract that is no exact version answered %v", err)
 	}
 	_, _, err = h.svc.Create(t.Context(), h.person("ada", h.opKey("md")), artifactupload.CreateRequest{
 		Kind: artifacts.KindDoc, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "a.md",
@@ -217,6 +229,208 @@ func TestTheRuntimeContractIsResolvedAtPublish(t *testing.T) {
 	}
 	if v := h.version(got.Artifact, 1); v.Contract != "" {
 		t.Fatalf("a doc version pins %q", v.Contract)
+	}
+}
+
+// NO PAGE IS PUBLISHED WHOSE RUNTIME THIS ENGINE DOES NOT HOLD, one declaring
+// nothing included: it would be stored and never shown. The refusal is the
+// deployment's (ErrRuntimeMissing), comes before any finding of the linter's,
+// which no rewrite would clear here, stores nothing, and leaves a document
+// publishing. Every tree an engine built without its runtime embeds: no
+// directory of a contract, the .gitignore alone, and an older contract, which is
+// committed and which `latest` must never pin in silence.
+func TestAnEngineWithoutThePageRuntimeRefusesEveryPage(t *testing.T) {
+	t.Parallel()
+	for name, tree := range map[string]fstest.MapFS{
+		"no directory":       {},
+		"only its gitignore": {".gitignore": {Data: []byte("/1.0.0/\n")}},
+		"an older contract":  {"0.9.0/runtime.js": {Data: []byte("//")}},
+	} {
+		h := newHarness(t, options{runtimes: tree})
+		for what, change := range map[string]func(*artifactupload.CreateRequest){
+			"a page declaring nothing": func(*artifactupload.CreateRequest) {},
+			"a page the linter refuses too": func(r *artifactupload.CreateRequest) {
+				r.Files[0].Inline = []byte(`<script src="https://evil.example/x.js"></script>`)
+			},
+			"a page declaring db": func(r *artifactupload.CreateRequest) {
+				r.Capabilities = []artifacts.Capability{artifacts.CapabilityDB}
+			},
+			"latest":           func(r *artifactupload.CreateRequest) { r.Contract = artifactupload.LatestContract },
+			"its own, by name": func(r *artifactupload.CreateRequest) { r.Contract = artifacts.RuntimeContract },
+			"a newer, by name": func(r *artifactupload.CreateRequest) { r.Contract = "999.0.0" },
+			"a design's boards": func(r *artifactupload.CreateRequest) {
+				r.Kind, r.Entry, r.Files, r.Starter = artifacts.KindDesign, "", nil, true
+				r.Layout = &canvasformat.Layout{Boards: []canvasformat.LayoutBoard{{Title: "Home", W: 1440, H: 1024}}}
+			},
+		} {
+			req := artifactupload.CreateRequest{
+				Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+				Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+			}
+			change(&req)
+			_, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("page")), req)
+			if !errors.Is(err, artifactupload.ErrRuntimeMissing) ||
+				!strings.Contains(err.Error(), "built without the page runtime") {
+				t.Errorf("%s: %s answered %v", name, what, err)
+			}
+		}
+		if n := len(h.stored()) + len(h.named()); n != 0 {
+			t.Errorf("%s: the refused pages left %d objects", name, n)
+		}
+		// THE DEPLOYMENT'S REFUSAL, so it spends the publish objective's
+		// budget, as a full store's does.
+		for _, e := range h.judged.take() {
+			if e != (judgedEvent{objectives.PublishSuccess, false}) {
+				t.Errorf("%s: a refused page was judged %+v", name, e)
+			}
+		}
+		doc, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("doc")), artifactupload.CreateRequest{
+			Kind: artifacts.KindDoc, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "a.md",
+			Files: []artifactupload.FileSpec{{Path: "a.md", Inline: []byte("# Notes on the plan")}},
+		})
+		if err != nil || doc.Number != 1 {
+			t.Errorf("%s: a doc, which runs no runtime, answered version %d, %v", name, doc.Number, err)
+		}
+	}
+}
+
+// behindReads is a node whose copy holds no version yet.
+type behindReads struct{ artifactupload.Reads }
+
+func (behindReads) Version(context.Context, artifacts.ID, int) (artifactsdomain.Version, error) {
+	return artifactsdomain.Version{}, artifactsdomain.ErrNotFound
+}
+
+// A RESTORE MAKES A NEW HEAD, so it is held to the runtime as a publish is, by
+// the restored version's contract, and the head stays where it was. A document
+// restores all the same. What the domain alone can answer is still its own: a
+// version not kept, a head that moved, and the retry of a restore that landed.
+//
+// Mutations, red: ask only of a contract the request names; ask of the head's
+// contract; ask before the base is known to be the head; refuse a version this
+// node's copy lacks without asking the domain.
+func TestARestoreIsHeldToTheRestoredVersionsRuntime(t *testing.T) {
+	t.Parallel()
+	const own, newer, older = artifacts.RuntimeContract, "999.0.0", "0.9.0"
+	contracts := func(held ...string) fstest.MapFS {
+		tree := fstest.MapFS{}
+		for _, c := range held {
+			tree[c+"/runtime.js"] = &fstest.MapFile{Data: []byte("//")}
+		}
+		return tree
+	}
+	h := newHarness(t, options{runtimes: contracts(own, newer, older)})
+	node := func(held ...string) *artifactupload.Service {
+		t.Helper()
+		deps := h.deps
+		var err error
+		if deps.Runtimes, err = artifactupload.ReleasesIn(contracts(held...)); err != nil {
+			t.Fatal(err)
+		}
+		svc, err := artifactupload.New(deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	// Versions 1 to 4 pin the engine's own contract, a newer, an older and its
+	// own again, which is the head's.
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	for i, contract := range []string{newer, older, own} {
+		if _, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("next")), artifactupload.PublishRequest{
+			Artifact: id, Base: i + 1, Mode: manifest.ModePatch, Contract: contract,
+			Files: []artifactupload.FileSpec{{Path: "a.txt", Inline: []byte(contract)}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func(svc *artifactupload.Service, key string, base, from int) (artifactsdomain.Published, error) {
+		got, _, err := svc.Publish(t.Context(), h.person("ada", key),
+			artifactupload.PublishRequest{Artifact: id, Base: base, RestoreFrom: from})
+		return got, err
+	}
+	h.judged.take()
+	for what, c := range map[string]struct {
+		node *artifactupload.Service
+		from int
+		says string
+	}{
+		"an unbuilt engine":                      {node(), 1, "built without the page runtime"},
+		"an unbuilt engine holding an older one": {node(older), 1, "built without the page runtime"},
+		"a node older than the version":          {node(own, older), 2, "upgrades this node"},
+		"a contract no longer carried":           {node(own, newer), 3, "does not carry it"},
+	} {
+		_, err := restore(c.node, h.opKey("refused"), 4, c.from)
+		if !errors.Is(err, artifactupload.ErrRuntimeMissing) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: restoring version %d answered %v, want one that says %q", what, c.from, err, c.says)
+		}
+		if got := h.judged.take(); !slices.Equal(got, []judgedEvent{{objectives.PublishSuccess, false}}) {
+			t.Errorf("%s: the refused restore was judged %+v", what, got)
+		}
+	}
+	unbuilt := node()
+	if _, err := restore(unbuilt, h.opKey("gone"), 4, 77); !errors.Is(err, artifactsdomain.ErrNotFound) {
+		t.Errorf("a version not kept answered %v", err)
+	}
+	var moved *artifactsdomain.VersionMoved
+	if _, err := restore(unbuilt, h.opKey("moved"), 3, 1); !errors.As(err, &moved) || moved.Head.HeadNumber != 4 {
+		t.Errorf("a restore based on version 3 answered %v, want the head at 4", err)
+	}
+	if got, err := restore(node(older), h.opKey("held"), 4, 3); err != nil || h.version(id, got.Number).Contract != older {
+		t.Errorf("restoring a version whose contract the engine holds answered version %d, %v", got.Number, err)
+	}
+	deps := h.deps
+	deps.Reads = behindReads{deps.Reads}
+	behind, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restore(behind, h.opKey("behind"), 5, 1); err != nil {
+		t.Errorf("a version the domain keeps and this node's copy lacks answered %v", err)
+	}
+	key := h.opKey("landed")
+	landed, err := restore(h.svc, key, 6, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := restore(unbuilt, key, 6, 1); err != nil || again.Number != landed.Number {
+		t.Errorf("the retry of the restore that landed version %d answered %d, %v", landed.Number, again.Number, err)
+	}
+
+	doc, _, err := unbuilt.Create(t.Context(), h.person("ada", h.opKey("doc")), artifactupload.CreateRequest{
+		Kind: artifacts.KindDoc, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "a.md",
+		Files: []artifactupload.FileSpec{{Path: "a.md", Inline: []byte("# Notes on the plan")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = unbuilt.Publish(t.Context(), h.person("ada", h.opKey("restore doc")),
+		artifactupload.PublishRequest{Artifact: doc.Artifact, Base: 1, RestoreFrom: 1}); err != nil {
+		t.Errorf("restoring a doc, which runs no runtime, answered %v", err)
+	}
+}
+
+// A CONTRACT THE ENGINE STILL HOLDS IS PUBLISHED ON, built or not: an older
+// one named exactly, and the one an artifact already pins.
+func TestAnOlderContractTheEngineHoldsIsStillPublishedOn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{runtimes: fstest.MapFS{"0.9.0/runtime.js": {Data: []byte("//")}}})
+	got, _, err := h.svc.Create(t.Context(), h.person("ada", h.opKey("create")), artifactupload.CreateRequest{
+		Kind: artifacts.KindHTML, Title: "x", Owner: "ada", OwnerKind: "human", Entry: "index.html",
+		Contract: "0.9.0", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>x</p>")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("next")), artifactupload.PublishRequest{
+		Artifact: got.Artifact, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte("<p>y</p>")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := h.version(got.Artifact, next.Number); v.Contract != "0.9.0" {
+		t.Errorf("the next version pins %q, want the contract the artifact is on", v.Contract)
 	}
 }
 

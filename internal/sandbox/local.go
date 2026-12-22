@@ -1596,6 +1596,9 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
 	collectCredentials(ctx, layout, readCredentialMap(layout))
+	if l.opts.Placement == Direct {
+		sweepPlaced(layout)
+	}
 	removeBox(layout)
 	localLog.Debug("local_sandbox_killed", "sandbox_id", sandboxID)
 	return nil
@@ -1859,6 +1862,9 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 			continue
 		}
 		collectCredentials(ctx, layout, readCredentialMap(layout))
+		if l.opts.Placement == Direct {
+			sweepPlaced(layout)
+		}
 		removeBox(layout)
 		localLog.Info("local_sandbox_orphan_reaped", "sandbox_id", layout.id)
 	}

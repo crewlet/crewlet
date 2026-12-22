@@ -40,21 +40,24 @@ c="${parents[1]}"
 grep -qxF -- "$c" <<<"$(git rev-list --first-parent "$main")" ||
 	die "$tag's commit builds $c, which $main never stood at: it is unmerged, or inside a merged pull request." "$remedy"
 
+# C's own word for the page runtime it builds: the kits and older contracts
+# beside that directory are committed, so B may not touch them.
+runtime="$("$(dirname "${BASH_SOURCE[0]}")/page-runtime.sh" "$c")"
 # Captured, not piped into the loop, so a failing git diff fails the check.
 changed="$(git diff --no-renames --name-only "$c" "$b")"
 outside=()
 while IFS= read -r path; do
 	case "$path" in
-	'' | static/dashboard/* | static/protocol/*) ;;
+	'' | static/dashboard/* | static/protocol/* | "$runtime"/*) ;;
 	*) outside+=("$path") ;;
 	esac
 done <<<"$changed"
 [ "${#outside[@]}" -eq 0 ] ||
 	die "$tag's commit changes ${outside[*]}; a release commit adds the dashboard build and nothing else." "$remedy"
 
-for built in static/dashboard/index.html static/protocol/protocol.js; do
+for built in static/dashboard/index.html static/protocol/protocol.js "$runtime/runtime.js"; do
 	git cat-file -e "$b:$built" 2>/dev/null ||
-		die "$tag's commit holds no $built, so \`go install …@$tag\` would embed no dashboard." "$remedy"
+		die "$tag's commit holds no $built, so \`go install …@$tag\` would embed part of the build." "$remedy"
 done
 
 node="$(git log -1 --format='%(trailers:key=Node-Version,valueonly,separator=%x2C)' "$b")"
