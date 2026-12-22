@@ -407,6 +407,18 @@ func collectorNodeHolding(t *testing.T, source collect.Source) (*Engine, *collec
 func agedUploads(t *testing.T) (objstore.Backend, func()) {
 	t.Helper()
 	then := time.Now().Add(-2 * collect.PendingGrace)
+	backend, put := agedPuts(t, then)
+	return backend, func() {
+		t.Helper()
+		put(objstore.KeyAt(then), "an old upload")
+	}
+}
+
+// agedPuts is a memory store and a put into it as at then. THE STORE'S CLOCK
+// GOES BACK FOR THE PUT ALONE: a collection tells an object's age by that
+// clock, and one that stood at then would find nothing old.
+func agedPuts(t *testing.T, then time.Time) (objstore.Backend, func(key objstore.Key, content string)) {
+	t.Helper()
 	var aged atomic.Bool
 	backend := memobj.NewAt(func() time.Time {
 		if aged.Load() {
@@ -414,12 +426,11 @@ func agedUploads(t *testing.T) (objstore.Backend, func()) {
 		}
 		return time.Now()
 	})
-	return backend, func() {
+	return backend, func(key objstore.Key, content string) {
 		t.Helper()
 		aged.Store(true)
 		defer aged.Store(false)
-		if err := backend.Put(t.Context(), objstore.KeyAt(then).Name(),
-			strings.NewReader("an old upload"), objstore.PutMeta{}); err != nil {
+		if err := backend.Put(t.Context(), key.Name(), strings.NewReader(content), objstore.PutMeta{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -480,12 +491,9 @@ func (silentPending) HarnessPendingHeads(context.Context) ([]coord.HarnessPendin
 func TestTheCollectorKeepsAWaitingDatabaseWhileItsRecordWaits(t *testing.T) {
 	t.Parallel()
 	then := time.Now().Add(-2 * collect.PendingGrace)
-	backend := memobj.NewAt(func() time.Time { return then })
+	backend, put := agedPuts(t, then)
 	database := objstore.KeyAt(then)
-	if err := backend.Put(t.Context(), database.Name(), strings.NewReader("a sealed database"),
-		objstore.PutMeta{}); err != nil {
-		t.Fatal(err)
-	}
+	put(database, "a sealed database")
 	e, _, fleet := collectorNodeOn(t, &namedNothing{}, backend)
 	p := coord.HarnessPending{HarnessPendingHead: coord.HarnessPendingHead{
 		ID: coord.HarnessPendingID{Handle: "ada", Harness: "codex", TakenAt: then, OpID: "op-1"},
