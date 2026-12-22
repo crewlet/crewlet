@@ -50,7 +50,7 @@ func QwenTrailingNoteHeld(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.Contains(held, "i-1")
+	return slices.Contains(inboxesOf(held), "i-1")
 }
 
 // CopilotTrailingNoteHeld is whether a note 1.0.129 recorded before the
@@ -61,7 +61,7 @@ func CopilotTrailingNoteHeld(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.Contains(held, "msg_inbox1")
+	return slices.Contains(inboxesOf(held), "msg_inbox1")
 }
 
 // KimiTrailingNoteHeld is whether a note 2.7.2 recorded before the run was
@@ -72,7 +72,7 @@ func KimiTrailingNoteHeld(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.Contains(held, kimiKilledInbox)
+	return slices.Contains(inboxesOf(held), kimiKilledInbox)
 }
 
 // MuseTrailingNoteHeld is whether a take whose hook's block 1.4.25 committed,
@@ -99,11 +99,11 @@ func GrokTrailingNoteHeld(t *testing.T) bool {
 	if stop < 0 {
 		t.Fatal("the notes fixture holds no stop block to cut after")
 	}
-	held, err := grokHeld(t.Context(), bytes.NewReader(bytes.Join(lines[:stop+1], nil)), nil)
+	held, err := grokHeld(t.Context(), bytes.NewReader(bytes.Join(lines[:stop+1], nil)), "ab12cd", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return held[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")]
+	return tokensOf(held)[claudeTakeToken("11111111-0000-4000-8000-00000000c0a2")]
 }
 
 // PiTrailingNoteHeld is whether a note 1.6.0's session holds last on its
@@ -116,7 +116,7 @@ func PiTrailingNoteHeld(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.Contains(held, "inbox-steer-1")
+	return slices.Contains(inboxesOf(held), "inbox-steer-1")
 }
 
 // HermesTrailingNoteHeld is whether a note this launch's record holds as its
@@ -131,5 +131,5 @@ func HermesTrailingNoteHeld(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.Contains(held, "n-1")
+	return slices.Contains(inboxesOf(held), "n-1")
 }

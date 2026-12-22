@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -434,6 +435,13 @@ func ExtractTags(payload []byte) map[string]string {
 			tags[OutsideUnlinkedTagKey] = "," + strings.Join(slices.Sorted(slices.Values(kinds)), ",") + ","
 		}
 	}
+	// THE PROBLEMS A REVIEW MARKED (types.AgentPhaseCompleted's `step_marks`),
+	// so the Advisor counts a week of them off a listing ([ListQuery.Marked]).
+	if raw, ok := flat["step_marks"]; ok {
+		if problems := stepMarksTag(raw); problems != "" {
+			tags[stepMarksTagKey] = problems
+		}
+	}
 	return tags
 }
 
@@ -444,6 +452,54 @@ const WillRetryTagKey = "will_retry"
 // OutsideUnlinkedTagKey is the tag [ExtractTags] writes an answer's unlinked
 // vendors under.
 const OutsideUnlinkedTagKey = "outside_unlinked"
+
+// stepMarksTagKey is the tag [ExtractTags] names the problems a review marked
+// under.
+const stepMarksTagKey = "step_marks"
+
+// stepMarksTag is the problems a review's marks name ([runstep.Mark]), each as
+// `cause:problem` between commas, sorted ([mcpServersTag]'s form), and "" for
+// marks that name none. Each is there once, with the cause of the first mark
+// that names it: the one a finding's page shows. No more of a mark is read: the
+// rest is what a tool printed and what a review said of it, which no tag holds.
+func stepMarksTag(raw json.RawMessage) string {
+	var marks []struct {
+		Cause   string `json:"cause"`
+		Problem string `json:"problem"`
+	}
+	if json.Unmarshal(raw, &marks) != nil {
+		return ""
+	}
+	var problems, pairs []string
+	for _, m := range marks {
+		if m.Cause != "" && m.Problem != "" && !slices.Contains(problems, m.Problem) {
+			problems, pairs = append(problems, m.Problem), append(pairs, m.Cause+":"+m.Problem)
+		}
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	slices.Sort(pairs)
+	return "," + strings.Join(pairs, ",") + ","
+}
+
+// MarkedProblem is one problem a review marked, and the cause it gave.
+type MarkedProblem struct {
+	Cause   runstep.Cause
+	Problem string
+}
+
+// MarkedProblems is the problems a phase record's review marked, off its tags
+// ([ExtractTags]), a cause this build has no name for included.
+func MarkedProblems(tags map[string]string) []MarkedProblem {
+	var out []MarkedProblem
+	for pair := range strings.SplitSeq(tags[stepMarksTagKey], ",") {
+		if cause, problem, ok := strings.Cut(pair, ":"); ok {
+			out = append(out, MarkedProblem{Cause: runstep.Cause(cause), Problem: problem})
+		}
+	}
+	return out
+}
 
 // OriginOfTags is the origin a record's tags name ([ExtractTags]), or nil: what
 // the turn detail reads off the earliest of its rows that names one, as the

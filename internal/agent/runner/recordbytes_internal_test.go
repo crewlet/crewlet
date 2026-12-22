@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -80,6 +81,21 @@ func worstCalls(rounds int) []toolloop.Execution {
 	return out
 }
 
+// worstMarks is a mark on every step a list may hold, each step and each word at
+// its worst.
+func worstMarks() []runstep.Mark {
+	var steps []runstep.Step
+	for i := range runstep.MaxSteps {
+		steps = append(steps, runstep.Step{Tool: "n", Call: worst(40), Made: 1, Failed: 1, At: i + 1, Of: runstep.MaxSteps})
+	}
+	steps, _ = runstep.Bound(steps, 0)
+	var marks []runstep.Mark
+	for _, s := range steps {
+		marks = append(marks, runstep.NewMark(s, runstep.CauseCrewlet, worst(2*runstep.WhyLimit)))
+	}
+	return marks
+}
+
 // worstRecord is a phase's record with every input at its worst, a collected
 // run's where run is set. Each is past its share once escaped AND NO FURTHER:
 // what a record keeps past its share does not grow with the input, so larger
@@ -92,7 +108,7 @@ func worstRecord(run bool) phaseRecord {
 			Text: worst(responseBytes / 5), Executions: worstCalls(worstRounds), RoundsUsed: worstRounds,
 			Model: named(256), ProviderKey: named(256),
 		},
-		Decision: named(64), Notes: worst(notesBytes / 4), Failed: true,
+		Decision: named(64), Notes: worst(notesBytes / 4), Marks: worstMarks(), Failed: true,
 		Err: errors.New(worst(events.MaxDiagnosticBytes + 1)),
 	}
 	for round := 1; round <= worstRounds; round++ {
@@ -182,6 +198,10 @@ func TestAPhaseRecordAtEveryBoundFitsOneMessage(t *testing.T) {
 			}
 			t.Logf("the record weighs %d bytes, %d short of the queue's ceiling", size, queue.MaxPayloadBytes-size)
 			rec := *ev.Data.(*types.AgentPhaseCompleted)
+			if len(rec.StepMarks) != runstep.MaxSteps {
+				t.Errorf("the record holds %d marks, want one on each of the %d steps a list may hold", len(rec.StepMarks),
+					runstep.MaxSteps)
+			}
 			if rec.CallsElided == 0 || len(rec.ElidedCalls) != maxTallyNames+1 || rec.RoundsElided != maxRecordRounds ||
 				rec.ToolsAvailableElided == 0 {
 				t.Errorf("the record says it left out %d calls (%d tallies), %d rounds and %d names; want each "+

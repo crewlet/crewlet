@@ -220,7 +220,7 @@ func (QwenCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []P
 		{Name: "QWEN_SYSTEM_MD", Value: "false"}, {Name: "QWEN_WRITE_SYSTEM_MD", Value: "false"},
 		{Name: "OPENAI_BASE_URL", Value: cmp.Or(req.Env["OPENAI_BASE_URL"], qwenDashScope)},
 		{Name: "QWEN_CODE_SYSTEM_SETTINGS_PATH", Value: paths.QwenSettings()},
-		{Name: "QWEN_CODE_MEMORY_BASE_DIR", Value: paths.QwenMemoryDir()},
+		{Name: qwenMemoryBase, Value: paths.QwenMemoryDir()},
 		{Name: "QWEN_CODE_MEMORY_PROJECT_SCOPE", Value: "workspace"}}
 	if req.Model != "" {
 		pins = append(pins, Pinned{Name: "OPENAI_MODEL", Value: req.Model})

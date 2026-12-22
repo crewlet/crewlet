@@ -150,6 +150,9 @@ func TestACopilotRunInAMirroredCheckoutPushesToGitletAlone(t *testing.T) {
 	r.run(app, "remote", "add", "second", r.url("app"))
 	r.run(app, "remote", "add", "pinned", "https://example.com/elsewhere.git")
 	r.run(app, "remote", "set-url", "--push", "pinned", r.url("app"))
+	// A HOME THAT SENDS A PUSH OF THE MIRROR ELSEWHERE takes origin's push
+	// from Gitlet only where nothing but the mirror's address names it.
+	r.run("", "config", "--global", "url.file:///nowhere/app.git.pushInsteadOf", mirrorOf)
 	config := boxFile(t, r.box, app+"/.git/config")
 	plantFile(t, r.box.Home()+"/probe.sh", `export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
 echo "origin=$(git remote get-url origin)"

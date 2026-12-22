@@ -61,7 +61,8 @@ func TestATurnsFailureIsFitWhereItIsComposed(t *testing.T) {
 	rigRuns(t, e, halfwayPlay)
 	unfit := failureWords(executorkeep.FailureMaxBytes - 10)
 	e.oweExecutorEnd(t.Context(), sandbox.PendingRun{TurnID: "run-9", AgentHandle: "swe", WorkKey: "wk-9",
-		WorkSince: time.Now().UTC()}, executorkeep.Ending{Outcome: executorkeep.OutcomeFailed, Failure: unfit})
+		WorkSince: time.Now().UTC()}, executorkeep.Ending{Outcome: executorkeep.OutcomeFailed, Failure: unfit},
+		sandbox.EndFacts{})
 	if ends := spy.endsOf("run-9"); len(ends) != 1 || ends[0].Ending.Failure != fit(unfit) {
 		t.Fatalf("recorded %+v, want the turn's one end with its failure fit", ends)
 	}

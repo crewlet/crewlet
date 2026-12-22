@@ -187,6 +187,35 @@ func TestATrimmedGrokPackCarriesTheCutStore(t *testing.T) {
 	}
 }
 
+// A GROK PACK WHOSE CUT WAS NOT COUNTED IS WHOLE: where the members' bytes could
+// not be read again after the cut, the archive holds the whole store and no word
+// beside it says otherwise.
+//
+// Mutation, red: leave the cut in its place.
+func TestAGrokPackWhoseCutWasNotCountedIsWhole(t *testing.T) {
+	t.Parallel()
+	calls := shellword.Quote(filepath.Join(t.TempDir(), "calls"))
+	// The members are counted past the point, before the cut and after it.
+	dest, node := grokPackRun(t, grokSupported(), trimEverything, `xargs() { printf . >> `+calls+
+		`; [ "$(cat `+calls+`)" = . ] || [ "$(cat `+calls+`)" = .. ] || return 1; command xargs "$@"; }
+`, nil)
+	archive, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	untar(t, archive, dir)
+	if n := grokBlobs(t, node, filepath.Join(dir, grokCompacted, "session.sqlite")); n != grokCompactedBlobs {
+		t.Errorf("the archive's store holds %d blobs, want the whole one's %d", n, grokCompactedBlobs)
+	}
+	if word, err := os.ReadFile(trimMarkOf(dest)); !errors.Is(err, os.ErrNotExist) && len(word) > 0 {
+		t.Errorf("the word beside the archive is %q, want none", word)
+	}
+	if made, _ := os.ReadFile(strings.Trim(calls, "'")); len(made) < 3 {
+		t.Fatalf("the premise: the pack counted its members %d times, want one after the cut", len(made))
+	}
+}
+
 // A GROK PACK BELOW THE POINTS OR ON ANOTHER RELEASE IS WHOLE: a store below
 // both points, or one another release wrote, or one whose writer the pack was
 // not told, is packed whole, with no word beside it.

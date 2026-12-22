@@ -195,3 +195,72 @@ func TestACodexRunWhoseHomeSwitchesTheBridgeOffIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// A CONFIGURATION CODEX REFUSES IS SAID IN CODEX'S WORDS, and refuses the run,
+// Crewlet's servers or none: its server would start on its defaults, a
+// person's shell policy among what they drop. A value it quotes, which may be
+// a credential, is left out.
+//
+// Mutations, each red: drop the error of the answer; start a run with none of
+// Crewlet's servers; quote the value.
+func TestAConfigurationCodexRefusesIsSaidInItsWords(t *testing.T) {
+	t.Parallel()
+	for name, servers := range map[string]map[string]sandbox.MCPServer{"with the bridge": loadsBridge, "with no server": nil} {
+		runner, box, record := codexBox(t, "0.171.0")
+		plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"error":{"code":-32603,"message":"invalid configuration: `+
+			`invalid type: string \"a-credential\", expected a sequence\nin `+"`shell_environment_policy.exclude`"+`\n"}}`)
+		_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: servers})
+		if err == nil {
+			t.Errorf("%s: a run whose configuration Codex refuses started", name)
+			continue
+		}
+		for _, want := range []string{"Codex refuses the box home's configuration", "invalid type",
+			"expected a sequence in `shell_environment_policy.exclude`"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal does not say %q: %v", name, want, err)
+			}
+		}
+		if strings.Contains(err.Error(), "a-credential") {
+			t.Errorf("%s: the refusal quotes the value: %v", name, err)
+		}
+	}
+}
+
+// AN OPERATOR'S OWN GIT ENTRY IS ON NO COMMAND LINE AND IN NO CONFIGURATION,
+// in either form git reads one, through the launch itself: one may be a
+// credential, and a home's shell policy that inherits less has the launch hand
+// the run's git back, the engine's own entries alone. Where the policy names
+// them, Codex starts on instructions that correct the brief.
+//
+// Mutations, each red: hand back the environment's own parameters; leave the
+// correction out.
+func TestALaunchWritesNoGitEntryOfTheOperators(t *testing.T) {
+	t.Parallel()
+	const own = "'user.name=Alice'"
+	for policy, says := range map[string]string{
+		"inherit = \"core\"":        own,
+		"include_only = [\"PATH\"]": "does not hold in this run",
+	} {
+		runner, box, record := codexBox(t, "0.171.0")
+		plant(t, box, map[string]string{".codex/config.toml": "[shell_environment_policy]\n" + policy + "\n"})
+		req := sandbox.RunRequest{Brief: "go", System: "Be brief.", GitOwn: map[string]string{"GIT_CONFIG_PARAMETERS": own}, Env: map[string]string{
+			"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": "X-Own: operators-own",
+			"GIT_CONFIG_PARAMETERS": "'http.extraHeader=X-Own: operators-own' " + own,
+			"CREWLET_GIT_URL":       "https://git.example.com/box/git", "CREWLET_GIT_ACCESS_FILE": "/a"}}
+		if _, res := runToEnd(t, runner, box, req); !res.Success {
+			t.Fatalf("%s: the run failed: %s", policy, res.Error)
+		}
+		config := codexConfigSeen(t, record)
+		if !strings.Contains(config, says) {
+			t.Errorf("%s: Codex started on a configuration without %q:\n%s", policy, says, config)
+		}
+		for what, text := range map[string]string{"the configuration": config,
+			"the server's command line": strings.Join(recorded(t, record, "server-argv"), "\n"),
+			"the turn's command line":   strings.Join(recorded(t, record, "execs"), "\n"),
+			"the guard's configuration": recordedFile(t, record, "guard-config.toml")} {
+			if strings.Contains(text, "operators-own") {
+				t.Errorf("%s: %s holds the operator's entry:\n%s", policy, what, text)
+			}
+		}
+	}
+}

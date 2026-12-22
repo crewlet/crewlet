@@ -11,7 +11,8 @@ func (p Paths) QwenDir() string { return p.Home + "/.qwen" }
 // user root `memories` and each project's `projects/<key>`: a directory of
 // its own under the home, named by QWEN_CODE_MEMORY_BASE_DIR, so the scope
 // the carry reads holds no chat, usage record or setting, which stay in
-// [Paths.QwenDir] (measured on 0.28.4, s0-qwen18).
+// [Paths.QwenDir] (measured on 0.28.4, s0-qwen18). A launch may name another
+// ([memoryStore.Move]).
 func (p Paths) QwenMemoryDir() string { return p.Home + "/" + qwenMemoryDir }
 
 // QwenSettings is the run's settings file ([qwenSettings]), Qwen Code's

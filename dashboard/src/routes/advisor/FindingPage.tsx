@@ -11,21 +11,31 @@
  * Drawn alike, the model's sentences read as the engine's: the explanation
  * is headed as the model's, and a model finding is marked so.
  *
+ * A REPEATED STEP IS SHOWN AS EACH TURN MET IT ([Steps]), read off the turns'
+ * own records: the finding counts them and keeps no word a tool printed. Where
+ * most of their reviews call it a bug in Crewlet, the fix is an issue to file,
+ * drafted here from those steps ([DraftIssue]).
+ *
  * WHERE IT STANDS IS ITS TAG: Open, Snoozed until a time (with End the
  * snooze), Applied, or how it closed. A dismissed one offers Reopen, which
  * lifts the dismissal's hold (`decisions.tsx` says what follows).
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Button, Callout, Link, Tag, Text, Timeline, TimelineItem } from "@crewlethq/ui";
 import { QueryState } from "~/components/common.tsx";
+import { CoverageNote } from "~/components/CoverageNote.tsx";
+import { IssueDraft, IssueDrafts } from "~/components/IssueDraft.tsx";
+import { StepMarkRow } from "~/components/StepMarkRow.tsx";
 import { usePageLabels } from "~/app/Shell.tsx";
 import { href } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
-import { fmtAt, fmtDateCompact, fmtDateTime } from "~/lib/format.ts";
+import { fmtAt, fmtDateCompact, fmtDateTime, plural, relTime } from "~/lib/format.ts";
+import { keptIssue } from "~/lib/issueDraft.ts";
+import { stepMark } from "~/lib/phases.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { ApplyPanel } from "./ApplyPanel.tsx";
-import { useFinding } from "./api.ts";
+import { useFinding, useFindingSteps } from "./api.ts";
 import { useAskAbout, useDecisions } from "./decisions.tsx";
 import {
   ActionButton,
@@ -39,7 +49,7 @@ import {
   type OpenApply,
   type RowActions,
 } from "./rows.tsx";
-import type { AdvisorFindingDetail } from "~/protocol/advisorFindings.ts";
+import type { AdvisorFindingDetail, AdvisorSteps } from "~/protocol/advisorFindings.ts";
 import { CLOSE_REASONS, STATE_WORDS, severityWord, toneOf } from "./words.ts";
 import { findingView, withoutSubject } from "./view.ts";
 
@@ -59,6 +69,9 @@ const EVENTS: Readonly<Record<string, string>> = {
   released: "Dismissal lifted",
 };
 
+/** The class whose finding rests on steps its turns' reviews marked. */
+const STEP_REPEATED = "step.repeated";
+
 export function FindingPage({ id }: { id: string }) {
   const read = useFinding(id);
   const finding = read.data;
@@ -71,11 +84,19 @@ export function FindingPage({ id }: { id: string }) {
       refusal={read.refusal}
       detail={read.detail}
       loading={read.loading && !finding}
+      held={finding !== null}
     >
-      {finding ? <Finding finding={finding} reload={reload} /> : null}
+      {finding ? (
+        <IssueDrafts>
+          <Finding finding={finding} reload={reload} />
+        </IssueDrafts>
+      ) : null}
     </QueryState>
   );
 }
+
+/** What the draft of `id`'s issue is kept under. */
+const draftOf = (id: string) => `finding/${id}`;
 
 function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload: () => void }) {
   const now = useNow();
@@ -83,7 +104,18 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
   const decisions = useDecisions(reload);
   const [applying, setApplying] = useState<OpenApply | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  // ASKED AGAIN WHEN THE TURNS IT NAMES CHANGE, as an hour's run may.
+  const turns = f.evidence.records.map((r) => r.id).join(" ");
+  const steps = useFindingSteps(f.id, turns, f.class === STEP_REPEATED);
+  // AN ISSUE ONCE OFFERED STAYS WHILE THIS PAGE IS OPEN, as the last check that
+  // offered it left the finding, and one somebody wrote in comes back with it: a
+  // later check may find most reviews blaming something else.
+  const drafting = f.fix.kind === "draft_issue";
+  const [offered, setOffered] = useState(() => (keptIssue(draftOf(f.id)) ? f : null));
+  if (drafting && offered !== f) setOffered(f);
   const view = findingView(f);
+  // A DRAFT'S PRESS OPENS THIS PAGE, so here it is none.
+  const press = drafting ? null : view.actions.primary;
   const actions: RowActions = {
     apply: (_, option) => setApplying({ id: f.id, option }),
     review: () => setReviewing(true),
@@ -154,13 +186,16 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
         </section>
       ) : null}
 
+      {f.class === STEP_REPEATED ? <Steps read={steps} /> : null}
+
       {/* WHEN AND OVER WHAT: the window it was measured over, when it was
-          found and checked, and the records it cites, in one quiet line. */}
+          found and checked, and the records it cites, in one quiet line. A
+          step's turns are named with the steps. */}
       <Text as="p" variant="caption" tone="secondary">
         Measured {fmtDateCompact(f.evidence.window.from, now)} to{" "}
         {fmtDateCompact(f.evidence.window.to, now)} · {freshness(f, now)}
       </Text>
-      <RecordLinks records={f.evidence.records} />
+      {f.class === STEP_REPEATED ? null : <RecordLinks records={f.evidence.records} />}
 
       <section className="col gap-2" aria-labelledby="advisor-fix">
         <Text as="h3" variant="label" id="advisor-fix">
@@ -171,9 +206,7 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
         <div className="advisor-fix-line">
           <Text as="p">{marked(f.fix.sentence)}</Text>
           <span className="advisor-row-actions">
-            {view.actions.primary ? (
-              <ActionButton f={f} action={view.actions.primary} actions={actions} />
-            ) : null}
+            {press ? <ActionButton f={f} action={press} actions={actions} /> : null}
             {asleep ? (
               <Button size="small" variant="secondary" onClick={() => decisions.wake(f)}>
                 End the snooze
@@ -200,6 +233,8 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
           </section>
         ) : null}
       </section>
+
+      {offered ? <DraftIssue finding={offered} steps={steps.data} /> : null}
 
       {f.history.length > 0 ? (
         <section className="col gap-2" aria-labelledby="advisor-history">
@@ -253,5 +288,102 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
         }}
       />
     </article>
+  );
+}
+
+/** The steps an answer holds, the newest first, each with its mark as every list reads one. */
+function markedSteps(answer: AdvisorSteps | null) {
+  return (answer?.steps ?? []).flatMap((s) => {
+    const mark = stepMark(s);
+    return mark ? [{ ...s, mark }] : [];
+  });
+}
+
+/**
+ * A repeated step as each turn the finding names met it, the newest first, under
+ * whose opinion the cause is. A turn that has left the event log shows none.
+ */
+function Steps({ read }: { read: ReturnType<typeof useFindingSteps> }) {
+  const now = useNow();
+  const steps = markedSteps(read.data);
+  const gone = (read.data?.turns ?? 0) - steps.length;
+  return (
+    <section className="col gap-2" aria-labelledby="advisor-steps">
+      <Text as="h3" variant="label" id="advisor-steps">
+        The steps
+      </Text>
+      <Text as="p" variant="caption" tone="secondary">
+        One from each of its newest turns. Whose fault each was is the opinion of the turn's
+        reviewer.
+      </Text>
+      <QueryState
+        error={read.error}
+        refusal={read.refusal}
+        detail={read.detail}
+        loading={read.loading && !read.data}
+      >
+        <CoverageNote coverage={[read.data?.coverage]} what="this list" />
+        {steps.length > 0 ? (
+          <ul className="run-ledger">
+            {steps.map((s) => (
+              <StepMarkRow key={s.turn_id} mark={s.mark}>
+                <Link href={href(["live", "turns", s.turn_id])} size="caption">
+                  {s.name}, {relTime(s.at, now)}
+                </Link>
+              </StepMarkRow>
+            ))}
+          </ul>
+        ) : null}
+        {gone > 0 && read.data?.coverage.complete ? (
+          <Text as="p" variant="caption" tone="secondary">
+            {plural(gone, "turn")} it names {gone === 1 ? "has" : "have"} left the event log.
+          </Text>
+        ) : null}
+      </QueryState>
+    </section>
+  );
+}
+
+/**
+ * The issue drafted for a step most of its reviews call a bug in Crewlet, from
+ * the newest one a review said so of, with the finding's own counts. ONCE IT HAS
+ * A STEP IT KEEPS ONE: a later answer may hold none, and the draft would go with
+ * what somebody wrote in it.
+ */
+function DraftIssue({
+  finding: f,
+  steps: answer,
+}: {
+  finding: AdvisorFindingDetail;
+  steps: AdvisorSteps | null;
+}) {
+  const newest = useMemo(() => {
+    const steps = markedSteps(answer);
+    return (steps.find((s) => s.mark.cause === "crewlet") ?? steps[0])?.mark ?? null;
+  }, [answer]);
+  const [about, setAbout] = useState(newest);
+  if (newest && newest !== about) setAbout(newest);
+  // WHY THERE IS NONE IS SAID ONLY WHERE IT IS KNOWN: steps not read yet, or not
+  // read whole, are the list's own to say.
+  if (!about && !answer?.coverage.complete) return null;
+  const fact = (key: string) => f.evidence.facts.find((x) => x.key === key)?.value ?? 0;
+  const counted = {
+    turns: fact("turns"),
+    agents: fact("seats"),
+    crewlet: fact("bug_turns"),
+  };
+  return (
+    <section className="col gap-2" aria-labelledby="advisor-draft">
+      <Text as="h3" variant="label" id="advisor-draft">
+        The draft issue
+      </Text>
+      {about ? (
+        <IssueDraft about={draftOf(f.id)} mark={about} counted={counted} />
+      ) : (
+        <Text as="p" variant="caption" tone="secondary">
+          Its steps have left the event log, so there is nothing to draft an issue from.
+        </Text>
+      )}
+    </section>
   );
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/plainjson"
 )
@@ -288,9 +289,9 @@ func tallied(tally []ledger.Elided, call ledger.Call) []ledger.Elided {
 	if call.Withheld {
 		digest = ""
 	}
-	failed, unfinished := 0, 0
+	failed, unfinished, written := 0, 0, call.Written()
 	if call.Failed {
-		failed = 1
+		failed, written = 1, incarnation.Instant{}
 	}
 	if call.Unfinished {
 		unfinished = 1
@@ -301,10 +302,11 @@ func tallied(tally []ledger.Elided, call ledger.Call) []ledger.Elided {
 		tally[i].Calls++
 		tally[i].Failed += failed
 		tally[i].Unfinished += unfinished
+		tally[i] = tally[i].Wrote(written)
 		return tally
 	}
 	return append(tally, ledger.Elided{Name: call.Name, Digest: digest, Calls: 1, Failed: failed,
-		Unfinished: unfinished})
+		Unfinished: unfinished}.Wrote(written))
 }
 
 // byTool is a tally with each tool's calls folded into one count of calls to it
@@ -320,10 +322,12 @@ func byTool(tally []ledger.Elided) ([]ledger.Elided, bool) {
 			out[i].Calls += e.Calls
 			out[i].Failed += e.Failed
 			out[i].Unfinished += e.Unfinished
+			out[i] = out[i].Wrote(incarnation.Instant{At: e.Written, Clock: e.WrittenClock})
 			changed = true
 			continue
 		}
-		out = append(out, ledger.Elided{Name: e.Name, Calls: e.Calls, Failed: e.Failed, Unfinished: e.Unfinished})
+		out = append(out, ledger.Elided{Name: e.Name, Calls: e.Calls, Failed: e.Failed, Unfinished: e.Unfinished,
+			Written: e.Written, WrittenClock: e.WrittenClock})
 	}
 	return out, changed
 }

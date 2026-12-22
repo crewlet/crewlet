@@ -14,7 +14,7 @@ import (
 // held to and how many of the box's commands had run when it did.
 type revertingRunner struct {
 	*FakeRunner
-	lost []string
+	answers SetupReverted // to a revert
 	// unknown is a record the runner reads as not the engine's.
 	unknown string
 
@@ -23,7 +23,7 @@ type revertingRunner struct {
 	froms []string
 }
 
-func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from string) ([]string, error) {
+func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from string) (SetupReverted, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if fake, ok := box.(*FakeSandbox); ok { // NOT A KUBERNETES CELL'S
@@ -31,9 +31,9 @@ func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from strin
 	}
 	r.froms = append(r.froms, from)
 	if from == "" || from == r.unknown {
-		return nil, ErrSetupUnknown
+		return SetupReverted{}, ErrSetupUnknown
 	}
-	return r.lost, nil
+	return r.answers, nil
 }
 
 func (r *revertingRunner) RevertsSetup() bool { return true }
@@ -50,7 +50,7 @@ func (r *revertingRunner) reverted() []string {
 func reverting(t *testing.T, rig *coordRig, provider Provider, records bool) (*revertingRunner, *Manager) {
 	t.Helper()
 	rig.runner.MemoryRecords = records
-	reverter := &revertingRunner{FakeRunner: rig.runner, lost: []string{"skills"}}
+	reverter := &revertingRunner{FakeRunner: rig.runner, answers: SetupReverted{Lost: []string{"skills"}, Unseen: []string{"rules"}}}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
 		Runners: map[string]Runner{"claude-code": reverter}, KeptBoxesMaxBytes: 32 << 30,
 		KeptBoxes: rig.coordinator.hostRecords()})
@@ -131,7 +131,7 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 				started := rig.runner.Started()
 				want := MemorySetup{Made: true}
 				if c.kept {
-					want.Lost = []string{"skills"}
+					want.Reverted = reverter.answers
 				}
 				if got := started[len(started)-1].MemorySetup; !reflect.DeepEqual(got, want) {
 					t.Errorf("t3's runner was told its listing comes from %+v, want %+v", got, want)
@@ -231,7 +231,7 @@ func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 				last := started[len(started)-1]
 				want := MemorySetup{Made: true}
 				if c.restored {
-					want.Lost = []string{"skills"}
+					want.Reverted = reverter.answers
 				}
 				if !reflect.DeepEqual(last.MemorySetup, want) {
 					t.Errorf("t3's runner was told its listing comes from %+v, want %+v", last.MemorySetup, want)

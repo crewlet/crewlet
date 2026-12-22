@@ -632,7 +632,7 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 		t.Errorf("a message let start that came back met step %d, want started unasked", step)
 	}
 	m.wait("swe", []string{"w4"}, "chat:C1", working)
-	m.take("swe", []string{"w4"})
+	m.take("swe", []string{"w4"}, "run-1")
 	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeAsk {
 		t.Errorf("behind a message a run took the next one met step %d, want asked", step)
 	}
@@ -640,14 +640,14 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeUnchanged {
 		t.Errorf("behind a message its run just handed back the next one met step %d, want waiting behind it", step)
 	}
-	m.take("swe", []string{"w4"})
+	m.take("swe", []string{"w4"}, "run-1")
 	if step := m.next("swe", []string{"w4"}, "chat:C1", working); step != intakeAsk {
 		t.Errorf("back beside the run it was weighed beside it met step %d, want asked again", step)
 	}
 	if step := m.next("swe", []string{"w5"}, "chat:C1", working); step != intakeUnchanged {
 		t.Errorf("behind a message a run gave up unsaid the next one met step %d, want waiting behind it", step)
 	}
-	m.take("swe", []string{"w4"})
+	m.take("swe", []string{"w4"}, "run-1")
 	if step := m.next("swe", []string{"w4"}, "chat:C1", []string{"run-2"}); step != intakeDue {
 		t.Errorf("back past the run it was weighed beside it met step %d, want started unasked", step)
 	}

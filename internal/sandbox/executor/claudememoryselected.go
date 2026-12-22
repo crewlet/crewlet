@@ -17,7 +17,8 @@ const claudeMemoryEvent = "crewlet.claude_memory_selected"
 
 // claudeMemorySeen is where a run's script notes each trace of its memory
 // selector the session's record held: `pick`, or a time and the index's state
-// an instructions record left (`in`, `out`, or `-` for no change).
+// an instructions record left (`in`, `out`, or `-` for no change); and `unread`
+// where its subagents' records were not each read, which the run's stream says.
 func (p Paths) claudeMemorySeen() string { return p.WorkDir() + "/claude-memory-seen" }
 
 // claudeMemoryLooks is where a run's selector watcher keeps, for the session's
@@ -90,7 +91,9 @@ cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c 2> /dev/null < ` + main + `; 
 cmselected() { [ -z "${cmw-}" ] || { kill "$cmw" 2> /dev/null; cmw=; }
 cmat
 { ! crplain ` + main + ` || grep -a -F -h -e ` + picks + ` -e ` + instructions + ` ` + main + `
-find ` + agents + ` -name '*.jsonl' -type f -exec grep -a -F -h -e ` + picks + ` {} +; } 2> /dev/null | cmtrace "$ck" 1 >> ` + seen + `
+[ ! -d ` + agents + ` ] || ` + shellword.OverFound(`find `+agents+` -name '*.jsonl' -type f -print0`,
+		`sh -c `+q(`grep -a -F -h -e `+picks+` "$@"; [ $? -lt 2 ]`)+` sh`) + ` || echo unread >> ` + seen + `; } 2> /dev/null | cmtrace "$ck" 1 >> ` + seen + `
+! grep -q '^unread$' ` + seen + ` || printf '\n%s\n' '` + lostUnreadMark + `'
 ! grep -q '^pick$' ` + seen + ` || return 0
 [ -n "${cm-}" ] && [ "$(cmwrote)" != "$cw" ] || return 1
 cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cms##* }; [ "${cms:-$cp}" != in ]; }

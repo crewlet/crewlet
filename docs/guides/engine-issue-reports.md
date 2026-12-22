@@ -115,6 +115,8 @@ A failure the engine can attribute to something outside it is never reported: a 
 
 While one of the environment alarms `volume_low`, `wal_large`, `pool_starved`, `clock_skew`, `feed_stopped`, `floor_unknown`, `maintenance_open`, `apply_lag` or `log_stopped` stands anywhere in the fleet, `turn.failure_loop` and `queue.dead_lettered` count nothing, and a row of failures starts again once it clears, since those alarms name a cause the failures share. A node that serves seats only reads the alarms the data nodes publish on their heartbeat; one that cannot read them counts nothing. A panic is always counted. Hand-backs are also not counted while a node drains or the fleet runs more than one build (a rolling upgrade), since both hand deliveries back on purpose; a node that does not say its build counts as another build.
 
+A bug a turn's reviewer only suspects is never sent. The dashboard [drafts an issue](advisor.md#a-likely-bug-in-crewlet) about it, which you read, edit and file yourself.
+
 Security defects are not reported either: they go privately through [`SECURITY.md`](https://github.com/crewlet/crewlet/blob/main/SECURITY.md) and are never in the catalogue.
 
 The catalogue is one table in `internal/issuereport`, published as [`schema/issue-report-catalogue.json`](https://github.com/crewlet/crewlet/blob/main/schema/issue-report-catalogue.json). A reporting tag freezes the shape of each class it publishes, so a release stays understood: a later change is a new class or a new report schema, and the relay keeps every frozen catalogue. A new report schema also turns the classes it changes off until an administrator accepts it in Settings › Diagnostics.

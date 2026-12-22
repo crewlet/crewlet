@@ -9,6 +9,7 @@
 
 import { describe, expect, test } from "vitest";
 import {
+  causeLabel,
   decisionWord,
   triggerKind,
   decisionLabel,
@@ -25,6 +26,7 @@ import {
   phaseStart,
   rounds,
   runGroups,
+  stepCounts,
   streamedPhases,
   toolCalls,
   transcriptLength,
@@ -478,6 +480,51 @@ describe("a round that reached nobody", () => {
     expect(record.emptyAnswerRounds).toBe(2);
   });
 
+  // A REVIEW'S MARKS REACH ITS CARD, each with the step it is of and what ran it.
+  // One that names no step or no cause says nothing, so is none, and every other
+  // phase has none.
+  //
+  // Mutation: read the marks off no key, or keep one with no step, or leave out
+  // what ran it.
+  test("a review's marks are read with the steps they are of", () => {
+    const step = {
+      tool: "Bash",
+      call: "gh pr create",
+      made: 3,
+      failed: 3,
+      worked: false,
+      at: 4,
+      of: 9,
+      first: "exit code 127: gh: command not found",
+      harness: "claude-code",
+      release: "2.1.300",
+      run_in: "container",
+    };
+    const marks = [
+      { step, cause: "setup", why: "gh is not in the box" },
+      { cause: "agent", why: "no step" },
+      { step },
+      "words",
+    ];
+    expect(fromPhaseEvent(phaseEvent({ phase: "review", step_marks: marks }))!.stepMarks).toEqual([
+      {
+        tool: "Bash",
+        call: "gh pr create",
+        made: 3,
+        failed: 3,
+        worked: false,
+        first: "exit code 127: gh: command not found",
+        last: "",
+        harness: "claude-code",
+        release: "2.1.300",
+        runIn: "container",
+        cause: "setup",
+        why: "gh is not in the box",
+      },
+    ]);
+    expect(fromPhaseEvent(phaseEvent())!.stepMarks).toEqual([]);
+  });
+
   test("a phase with no empty round reads as zero, not NaN", () => {
     // The engine omits the field at zero (`omitempty`), so an ordinary phase
     // carries no such key at all.
@@ -486,6 +533,25 @@ describe("a round that reached nobody", () => {
 });
 
 describe("presentation rules", () => {
+  // A CAUSE A NEWER BUILD NAMES STILL READS, as every word off the wire does.
+  test("a mark says whose fault and how often the step failed", () => {
+    expect(["agent", "setup", "crewlet", "vendor_outage"].map(causeLabel)).toEqual([
+      "Agent’s mistake",
+      "Setup problem",
+      "Likely Crewlet bug",
+      "Vendor outage",
+    ]);
+    const said = (made: number, failed: number, worked = false) =>
+      stepCounts({ made, failed, worked });
+    expect([said(1, 1), said(3, 3), said(3, 2), said(3, 2, true), said(37, 0)]).toEqual([
+      "Failed",
+      "Failed all 3 times",
+      "Failed 2 of 3 times",
+      "Failed 2 of 3 times, then worked",
+      "Made 37 times",
+    ]);
+  });
+
   test("a decision is rendered as what it MEANS", () => {
     // The outcome and the review decision are on the wire and rendered
     // nowhere else, so the single most useful fact about a phase — what it

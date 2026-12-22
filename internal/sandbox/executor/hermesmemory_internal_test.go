@@ -786,7 +786,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	}
 	take := func(src sandbox.MemorySetup, from string) sandbox.MemorySetup {
 		t.Helper()
-		lost, err := r.RevertSetup(ctx, box, from)
+		reverted, err := r.RevertSetup(ctx, box, from)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -794,7 +794,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 			t.Error("the kept box's revert left the seat's skill, which a new box would not hold")
 		}
 		put(t, home, "skills/updated/SKILL.md", v2) // a step run in every box
-		src.Lost = lost
+		src.Reverted = reverted
 		return src
 	}
 	last := launch(sandbox.MemorySetup{Made: true})
@@ -900,8 +900,8 @@ func TestAKeptBoxsRevertKeepsTheHarnesssOwnSkills(t *testing.T) {
 	for rel, content := range theirs {
 		put(t, home, rel, content)
 	}
-	if lost, err := r.RevertSetup(ctx, box, last); err != nil || len(lost) != 0 {
-		t.Fatalf("the revert lost %v (%v), want nothing", lost, err)
+	if got, err := r.RevertSetup(ctx, box, last); err != nil || len(got.Lost)+len(got.Unseen) != 0 {
+		t.Fatalf("the revert could not bring back %+v (%v), want nothing", got, err)
 	}
 	for rel, want := range theirs {
 		if got, err := os.ReadFile(filepath.Join(home, rel)); err != nil || string(got) != want {
@@ -1038,6 +1038,37 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 	}
 	if why := leftByPath(take)[hermesSkillsDir]; why != executorkeep.LeftSetupUnknown {
 		t.Errorf("the skills scope is left out as %q, want %q", why, executorkeep.LeftSetupUnknown)
+	}
+}
+
+// A LINK THE BOX'S SETUP LEFT IN A SKILL'S PLACE STANDS AT EVERY LAUNCH, and
+// what it leads to with it: no digest is kept of a link, so the setup is not
+// known, the scope is left alone, and no clear takes the link for a run's.
+//
+// Mutation, red: list a setup without the link it holds.
+func TestALinkTheSetupLeftInASkillsPlaceStands(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	theirs := filepath.Join(PathsFor(box).Home, "dotfiles", "linked")
+	put(t, theirs, "SKILL.md", hermesSkill("linked"))
+	put(t, home, "skills/placed/SKILL.md", hermesSkill("placed"))
+	link(t, theirs, filepath.Join(home, "skills", "linked"))
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")}}}
+	src := sandbox.MemorySetup{Made: true}
+	for _, launch := range []string{"first", "next"} {
+		src = sandbox.MemorySetup{From: launchMemory(t, r, box, mem, src)}
+		if to, err := os.Readlink(filepath.Join(home, "skills", "linked")); err != nil || to != theirs {
+			t.Errorf("after the %s launch the setup's link leads to %q (%v), want %q", launch, to, err, theirs)
+		}
+		if readBoxFile(theirs, "SKILL.md") != hermesSkill("linked") || readBoxFile(home, "skills/placed/SKILL.md") != hermesSkill("placed") {
+			t.Errorf("the %s launch changed what the setup left", launch)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		if why := leftByPath(take)[hermesSkillsDir]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftSetupUnknown {
+			t.Errorf("the take after the %s launch changes %v and names the scope %q (%v), want none and %q", launch,
+				keysOf(changesByPath(take)), why, err, executorkeep.LeftSetupUnknown)
+		}
 	}
 }
 

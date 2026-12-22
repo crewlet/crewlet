@@ -310,18 +310,18 @@ const (
 	pageCacheShare = 16
 )
 
-// defaultReaderConns is how many connections ORDINARY readers get when
-// [Options.MaxOpenConns] says nothing.
+// ReaderConns is how many connections ORDINARY readers get on a node of cores
+// (GOMAXPROCS) when [Options.MaxOpenConns] says nothing: its cores, at least
+// [MinReaderConns]. Exported for what sizes a node by the cores it states
+// (internal/nodebudget/nodeshape).
 //
-// max(MinReaderConns, GOMAXPROCS): a read is CPU-bound in this process, so a
+// A read is CPU-bound in this process, so a
 // connection without a core buys queue depth, not concurrency (readers never
 // block the writer under WAL; writers serialise on the file lock). The read
 // concurrency of BOTH files, READERS ONLY: the pool adds [identityReserve] and
 // one pinned writer per replicated log ([DB.OpenReplicated]). See
 // [Options.poolSize].
-func defaultReaderConns() int {
-	return max(MinReaderConns, runtime.GOMAXPROCS(0))
-}
+func ReaderConns(cores int) int { return max(MinReaderConns, cores) }
 
 // Options configures [OpenNode]. The zero value is valid.
 type Options struct {
@@ -340,7 +340,7 @@ type Options struct {
 
 	// MaxOpenConns is the ORDINARY READERS of the node's own file's pool and
 	// of its replicated estate's — never fewer than two there; 0 means
-	// [defaultReaderConns] for both.
+	// [ReaderConns] for both.
 	//
 	// What ordinary work may not occupy is ADDED to it, never taken out of
 	// it, configured or not: [identityReserve] on both files, and one
@@ -389,10 +389,10 @@ type Options struct {
 }
 
 // readers is how many connections ORDINARY work may draw: [Options.MaxOpenConns]
-// when it is set, [defaultReaderConns] when it is not.
+// when it is set, [ReaderConns] when it is not.
 func (o Options) readers() int {
 	if o.MaxOpenConns <= 0 {
-		return defaultReaderConns()
+		return ReaderConns(runtime.GOMAXPROCS(0))
 	}
 	return o.MaxOpenConns
 }

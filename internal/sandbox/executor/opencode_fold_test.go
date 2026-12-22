@@ -103,15 +103,14 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		route.none(300*time.Millisecond, "the note was delivered, and no request carried it yet")
 		pr.sees("a", steerSession, userText("msg_brief", "Fix the flake."), plainNote(first))
 		read := route.next("POST read", "confirm the note its model is sent")
-		if read.body != `{"ids":["note-1"]}` {
+		if !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1's id alone", read.body)
 		}
 		read.reply(http.StatusNoContent, "")
 		// THE HOOK COMES BEFORE THE DELIVERED EVENT (measured on every release),
 		// so a note seen plain before its delivery is confirmed all the same.
 		pr.sees("a", steerSession, plainNote(second))
-		if read := route.next("POST read", "confirm the note seen plain before its delivery"); read.body !=
-			`{"ids":["note-2"]}` {
+		if read := route.next("POST read", "confirm the note seen plain before its delivery"); !confirms(read.body, "note-2") {
 			t.Errorf("the confirmation reads %s, want note-2's id alone", read.body)
 		}
 	})
@@ -131,8 +130,7 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		pr.expect("prompt")
 		route.none(300*time.Millisecond, "the note reached its model only inside the checkpoint")
 		pr.sees("a", steerSession, checkpoint(note.Message), userText(againOf(note), note.Message))
-		if read := route.next("POST read", "confirm the note admitted again once sent plain"); read.body !=
-			`{"ids":["note-1"]}` {
+		if read := route.next("POST read", "confirm the note admitted again once sent plain"); !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1's id alone", read.body)
 		}
 		pr.event("a", "session.compaction.ended", steerSession, map[string]any{"reason": "auto"})
@@ -205,8 +203,7 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		// THE SESSION COMPACTS NO MORE: its next request is one a note is
 		// confirmed off, as before the compaction started.
 		pr.sees("a", steerSession, plainNote(note))
-		if read := route.next("POST read", "confirm the note sent plain after the compaction failed"); read.body !=
-			`{"ids":["note-1"]}` {
+		if read := route.next("POST read", "confirm the note sent plain after the compaction failed"); !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1's id alone", read.body)
 		}
 	})
@@ -234,7 +231,7 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		}
 		route.next("GET notes", "poll past the admitted note")
 		pr.sees("a", steerSession, plainNote(note))
-		if read := route.next("POST read", "confirm the note once admitted"); read.body != `{"ids":["note-1"]}` {
+		if read := route.next("POST read", "confirm the note once admitted"); !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1's id alone", read.body)
 		}
 	})
@@ -260,8 +257,7 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 			t.Fatal("the stand-in refused an admission it was not told to")
 		}
 		pr.sees("a", steerSession, checkpoint(note.Message), userText(againOf(note), note.Message))
-		if read := route.next("POST read", "confirm the note its retry admitted again"); read.body !=
-			`{"ids":["note-1"]}` {
+		if read := route.next("POST read", "confirm the note its retry admitted again"); !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1's id alone", read.body)
 		}
 	})
@@ -331,7 +327,7 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		// A HOOK THAT AWAITED THE READ would never report `hooked` here.
 		pr.sees("a", steerSession, plainNote(first), plainNote(second))
 		stalled.reply(http.StatusNoContent, "")
-		if read := route.next("POST read", "confirm the second note"); read.body != `{"ids":["note-2"]}` {
+		if read := route.next("POST read", "confirm the second note"); !confirms(read.body, "note-2") {
 			t.Errorf("the next confirmation reads %s, want note-2's id alone", read.body)
 		}
 	})
@@ -385,15 +381,14 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		route.none(300*time.Millisecond, "no message was either note's own admission")
 		pr.sees("a", steerSession, plainNote(first))
 		read := route.next("POST read", "confirm the note its own message is")
-		if read.body != `{"ids":["note-1"]}` {
+		if !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1 alone, never the note of the same words", read.body)
 		}
 		// ANSWERED, as the route answers: the plugin holds one confirmation in
 		// flight, so an unanswered one would hold the second until its abort.
 		read.reply(http.StatusNoContent, "")
 		pr.sees("a", steerSession, plainNote(first), plainNote(second))
-		if read := route.next("POST read", "confirm the second note off its own message"); read.body !=
-			`{"ids":["note-2"]}` {
+		if read := route.next("POST read", "confirm the second note off its own message"); !confirms(read.body, "note-2") {
 			t.Errorf("the confirmation reads %s, want note-2 alone", read.body)
 		}
 	})
@@ -408,8 +403,7 @@ func TestThePluginConfirmsANoteOnlyOnceItsModelIsSentItPlain(t *testing.T) {
 		route.none(300*time.Millisecond, "a request while the session compacts confirms nothing")
 		pr.event("a", "session.compaction.ended", steerSession, map[string]any{"reason": "auto"})
 		pr.sees("a", steerSession, plainNote(note))
-		if read := route.next("POST read", "confirm the note once the compaction ended"); read.body !=
-			`{"ids":["note-1"]}` {
+		if read := route.next("POST read", "confirm the note once the compaction ended"); !confirms(read.body, "note-1") {
 			t.Errorf("the confirmation reads %s, want note-1", read.body)
 		}
 	})

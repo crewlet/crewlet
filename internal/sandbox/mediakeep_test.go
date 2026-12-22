@@ -404,7 +404,7 @@ func TestACaptureNamingMediaIsAskedAgainWhole(t *testing.T) {
 		writes.answer(nil)
 		ctx := t.Context()
 		if owed, err := rig.coordinator.OweEnd(ctx, "t1", executorkeep.Ending{
-			Outcome: executorkeep.OutcomeCompleted}); err != nil || !owed {
+			Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil || !owed {
 			t.Fatalf("OweEnd = %v, %v", owed, err)
 		}
 		if _, err := rig.coordinator.publishEnd(ctx, rig.get("t1")); err != nil {

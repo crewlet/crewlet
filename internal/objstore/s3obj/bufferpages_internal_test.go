@@ -14,9 +14,9 @@ import (
 
 // THE PAGES STATE THE BUFFERS THE BACKEND COUNTS, each term of BufferBytes as
 // its constant holds it: the concept page's budget of first parts, the
-// engine's connections, the served downloads and the two reaches' totals, and
-// the deployment guide's line-by-line account of what the node's memory limit
-// keeps for them.
+// engine's connections and the served downloads, and the deployment guide's
+// line-by-line account of what the node's memory limit keeps for them. The
+// total is the memory reference's.
 //
 // Mutation: change a term of BufferBytes, and a page goes stale.
 func TestThePagesStateTheBuffersTheBackendCounts(t *testing.T) {
@@ -27,12 +27,10 @@ func TestThePagesStateTheBuffersTheBackendCounts(t *testing.T) {
 				pagesWord(t, firstPartsAtOnce)),
 			fmt.Sprintf("at most %d downloads stream from the bucket per node", servedConns),
 			fmt.Sprintf("The engine's own work holds at most %d connections", engineConns),
-			fmt.Sprintf("bound the engine's own transfers however they mix: %s MiB, and %s MiB with the "+
-				"downloads the node serves", pagesMiB(engineBufferBytes), pagesMiB(BufferBytes)),
 		},
 		filepath.Join("docs", "guides", "deployment.md"): {
-			fmt.Sprintf("On `s3` that is %s MiB: for the engine's own work, %s first parts of uploads",
-				pagesMiB(BufferBytes), pagesWord(t, firstPartsAtOnce)),
+			fmt.Sprintf("On `s3` they are, for the engine's own work, %s first parts of uploads",
+				pagesWord(t, firstPartsAtOnce)),
 			fmt.Sprintf("and %s parts an upload or a read borrows only while one is free, each %d MiB with what "+
 				"its request holds, and %d KiB for each of its %d connections", pagesWord(t, spareParts),
 				PartBytes/objstore.MiB, connectionHeldBytes>>10, engineConns),
@@ -55,9 +53,6 @@ func TestThePagesStateTheBuffersTheBackendCounts(t *testing.T) {
 		}
 	}
 }
-
-// pagesMiB is n bytes in MiB as the pages write a buffer total, to a tenth.
-func pagesMiB(n int64) string { return strconv.FormatFloat(float64(n)/objstore.MiB, 'f', 1, 64) }
 
 // pagesSpaced is n as the pages write a figure past a thousand: 1 893.
 func pagesSpaced(n int64) string {
