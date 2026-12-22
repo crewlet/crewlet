@@ -480,8 +480,11 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		WebDenied: run.webDenied,
 		Workflows: run.workflows,
 		// THE SEAT'S OWN MEMORY FOR ITS HARNESS, and who woke the turn, for
-		// what the run then saves of it (harnessmemory.go).
-		Memory:        e.launchMemory(ctx, handle, agent.Harness()),
+		// what the run then saves of it (harnessmemory.go). Read by the launch
+		// itself, once its turn's previous job has saved its own.
+		Memory: func(ctx context.Context) *sandbox.HarnessMemory {
+			return e.launchMemory(ctx, handle, agent.Harness())
+		},
 		MemoryAuthors: memoryAuthors(l.turn),
 		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
 		// member the launch picked (repoconfigtrust.go).
