@@ -163,9 +163,10 @@ func (s *runSteers) answeredWakes(run sandbox.PendingRun, answered []turn.RoundA
 	return out
 }
 
-// answeredSince reports whether answered holds owes delivered after read: in a
-// later round than read's, or IN THAT ROUND by a call the model wrote with the
-// message in front of it: after the request that first carried it went out
+// answeredSince reports whether answered holds owes delivered after read: by a call
+// a later round than read's made itself ([turn.GivenAnswer.Own]), or, IN THAT ROUND
+// or by a call a later one's log took late, by one the model wrote with the message
+// in front of it: after the request that first carried it went out
 // ([sandbox.NoteRead.Seen]), as the job's session tells, never the serve or its
 // confirmation, which a call of the step in flight may follow or the answer
 // precede. Where either time is not known ([ledger.Call.Written]), or TWO
@@ -182,7 +183,7 @@ func answeredSince(answered []turn.RoundAnswers, owes turn.Reply, read sandbox.N
 		}
 		return slices.ContainsFunc(r.Answers, func(a turn.GivenAnswer) bool {
 			return a.Reply.Equal(owes) &&
-				(r.Round > read.Iteration || slices.ContainsFunc(a.Written, func(at incarnation.Instant) bool {
+				(r.Round > read.Iteration && a.Own || slices.ContainsFunc(a.Written, func(at incarnation.Instant) bool {
 					return at.After(read.SeenAt())
 				}))
 		})

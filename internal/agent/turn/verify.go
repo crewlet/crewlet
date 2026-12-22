@@ -231,8 +231,13 @@ type RoundAnswers struct {
 // GivenAnswer is an answer a round delivered, and when the model wrote the last
 // call that did ([ledger.Call.Written]), one instant for each clock such calls were
 // dated on, since two clocks' are not ordered; none where no record says.
+//
+// Own is whether a call the round is known to have made did: one its record lists,
+// not a late one ([ledger.Call.Late]), which the round before may have made. A call
+// the record left out is not known to be.
 type GivenAnswer struct {
 	Reply   Reply
+	Own     bool
 	Written []incarnation.Instant
 }
 
@@ -242,23 +247,25 @@ type GivenAnswer struct {
 // stands at its first, so its calls never answer a message read inside it.
 func AnswersOf(closed []ledger.Iteration, round int, w Work, s Surface, reply Reply) []RoundAnswers {
 	var out []RoundAnswers
-	add := func(round int, calls []ledger.Call) {
-		if answers := answersIn(calls, w, s, reply); len(answers) > 0 {
+	add := func(round int, listed []ledger.Call, elided []ledger.Elided) {
+		if answers := answersIn(listed, ledger.Called(elided), w, s, reply); len(answers) > 0 {
 			out = append(out, RoundAnswers{Round: round, Answers: answers})
 		}
 	}
 	for _, it := range closed {
-		add(it.Iteration, append(slices.Clip(it.Calls), ledger.Called(it.Elided)...))
+		add(it.Iteration, it.Calls, it.Elided)
 	}
-	add(round, w.Called())
+	add(round, w.Calls, w.Elided)
 	return out
 }
 
-// answersIn is every answer reply owes that calls delivered where it is owed
-// ([deliveredOn]), an item's only where w found it answered typed. AN ANSWER
-// OWED ANYWHERE is judged too, though reply holds none beside an answer on a
-// surface ([Reply.With]): a writer owed one is answered by any delivery.
-func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswer {
+// answersIn is every answer reply owes that a round's calls, those its record lists
+// and those it left out, delivered where it is owed ([deliveredOn]), an item's only
+// where w found it answered typed. AN ANSWER OWED ANYWHERE is judged too, though
+// reply holds none beside an answer on a surface ([Reply.With]): a writer owed one
+// is answered by any delivery.
+func answersIn(listed, leftOut []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswer {
+	calls := append(slices.Clip(listed), leftOut...)
 	var out []GivenAnswer
 	for _, one := range append(reply.Owed(), ToolReply("")) {
 		if !deliveredOn(calls, s, one) || UntypedPickup(w, one) ||
@@ -266,12 +273,16 @@ func answersIn(calls []ledger.Call, w Work, s Surface, reply Reply) []GivenAnswe
 			continue
 		}
 		given := GivenAnswer{Reply: one}
-		for _, c := range calls {
-			if c.Written().IsZero() || c.WrittenClock == "" || !deliveredOn([]ledger.Call{c}, s, one) {
+		for i, c := range calls {
+			if !deliveredOn([]ledger.Call{c}, s, one) {
 				continue
 			}
-			if i := slices.IndexFunc(given.Written, c.Written().SameClock); i >= 0 {
-				given.Written[i] = given.Written[i].Latest(c.Written())
+			given.Own = given.Own || i < len(listed) && !c.Late
+			if c.Written().IsZero() || c.WrittenClock == "" {
+				continue
+			}
+			if same := slices.IndexFunc(given.Written, c.Written().SameClock); same >= 0 {
+				given.Written[same] = given.Written[same].Latest(c.Written())
 			} else {
 				given.Written = append(given.Written, c.Written())
 			}

@@ -1079,11 +1079,14 @@ func TestAMeetsAnswerIsAMeetToolsCallNeverADelivery(t *testing.T) {
 // first.
 //
 // Each is given when the model wrote the last call that gave it, a call the record
-// left out by its tool's last, and at no time where that is not known.
+// left out by its tool's last, and at no time where that is not known. It is the
+// round's own where a call its record lists gave it, never a late one alone, which the
+// round before may have made, nor one the record left out.
 //
 // Mutations: read the last round alone, place a span at its last round, take a
 // failed or another surface's call for the answer's, or a call's start for when it
-// was written, or the later of two clocks' for both, and a row below reads otherwise.
+// was written, or the later of two clocks' for both, or a late call or a left-out one
+// for the round's own, and a row below reads otherwise.
 func TestEachRoundsAnswersAreKeptByRound(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{Catalogue: []string{"slack_post", "jira_comment"},
@@ -1096,12 +1099,18 @@ func TestEachRoundsAnswersAreKeptByRound(t *testing.T) {
 	failed, approved := call("jira_comment", minute(9)), call("jira_comment", minute(3))
 	failed.Failed, approved.Withheld, approved.StartedAt = true, true, minute(9)
 	given := func(surface string, at ...time.Time) turn.GivenAnswer {
-		out := turn.GivenAnswer{Reply: turn.ToolReply(surface)}
+		out := turn.GivenAnswer{Reply: turn.ToolReply(surface), Own: true}
 		for i, one := range at {
 			out.Written = append(out.Written, incarnation.Instant{At: one, Clock: string(rune('a' + i))})
 		}
 		return out
 	}
+	notOwn := func(a turn.GivenAnswer) turn.GivenAnswer {
+		a.Own = false
+		return a
+	}
+	late := call("slack_post", minute(7))
+	late.Late = true
 	// THE SEAT MOVED: node b's clock is behind node a's.
 	moved, unnamed := call("slack_post", minute(1)), call("slack_post", minute(9))
 	moved.WrittenClock, unnamed.WrittenClock = "b", ""
@@ -1113,13 +1122,17 @@ func TestEachRoundsAnswersAreKeptByRound(t *testing.T) {
 			{Name: "slack_post", Digest: "b", Calls: 1}}},
 		{Iteration: 6, Elided: []ledger.Elided{{Name: "slack_post", Calls: 1}}},
 		{Iteration: 8, Calls: []ledger.Call{call("slack_post", minute(2)), moved, unnamed}},
+		{Iteration: 9, Calls: []ledger.Call{late}},
+		{Iteration: 10, Calls: []ledger.Call{late, call("slack_post", minute(6))}},
 	}, 7, turn.Work{Calls: []ledger.Call{call("jira_comment", minute(5)), call("slack_post", minute(6)), failed}}, s, owes)
 	want := []turn.RoundAnswers{
 		{Round: 1, Answers: []turn.GivenAnswer{given("slack", minute(2)), given("", minute(2))}},
 		{Round: 4, Answers: []turn.GivenAnswer{given("jira", minute(3)), given("", minute(3))}},
-		{Round: 5, Answers: []turn.GivenAnswer{given("slack", minute(4)), given("", minute(4))}},
-		{Round: 6, Answers: []turn.GivenAnswer{given("slack"), given("")}},
+		{Round: 5, Answers: []turn.GivenAnswer{notOwn(given("slack", minute(4))), notOwn(given("", minute(4)))}},
+		{Round: 6, Answers: []turn.GivenAnswer{notOwn(given("slack")), notOwn(given(""))}},
 		{Round: 8, Answers: []turn.GivenAnswer{given("slack", minute(2), minute(1)), given("", minute(2), minute(1))}},
+		{Round: 9, Answers: []turn.GivenAnswer{notOwn(given("slack", minute(7))), notOwn(given("", minute(7)))}},
+		{Round: 10, Answers: []turn.GivenAnswer{given("slack", minute(7)), given("", minute(7))}},
 		{Round: 7, Answers: []turn.GivenAnswer{given("slack", minute(6)), given("jira", minute(5)), given("", minute(6))}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the rounds answered %+v, want %+v", got, want)

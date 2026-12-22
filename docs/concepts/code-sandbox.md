@@ -3490,29 +3490,31 @@ writer's own turn runs nothing. A run lost, stopped or abandoned leaves that
 turn to run, whatever it had answered, and so does one that parks past the inbox
 being let go: answered twice at worst, never not at all.
 
-**A run that ends without answering a message it read gives it back**, so it runs
-once as its writer's own turn: every one it read when it is lost, stopped or
-abandoned, and, when its turn completed, each owed an answer that was not
-delivered. A message is answered by a delivery on the backend its writer waits on,
-made in a later round than the one that read it, or in that round by a call the
-model wrote with the message in front of it: one of the first reply after the
-request that carried the message, or of a later reply. A call a person approved
-counts by when it was held, not when it ran. One answer there counts for everybody
-waiting there. When that request went out is the harness's own record's to say;
-where it does not say, no call of that round counts, so the message runs twice at
-worst and is never lost. A subagent still running in the background as the message
-is read is not told apart: a call it makes afterwards counts. Where a box's clock
-stands does not matter: its record says how long ago the request went out, and the
-node dates that by its own. One set forward while the run works does, and may count
-an answer the model wrote before it had the message. Two engine processes' clocks
-are never compared, so a message costs a second run, and is never lost, where the
-node restarted or the seat moved in the middle of a job: between the message's read
-and its answer, or, for a harness whose record is read only once its job ends,
-between the answer and that end. Not a message it handed back already, nor a meet's. A person who
-stops a run, or the turn it came back to, ends with it their own messages that a
-step of it read: they start no turn, not even one an earlier run handed them back
-to, their receipt says `stopped` and `agent_turn_joined` records them `stopped`.
-One no step read, or whose read was never confirmed, still runs as its own turn.
+**A run that ends without answering a message it read gives it back**, so it
+runs once as its writer's own turn: every one it read when it is lost, stopped
+or abandoned, and, when its turn completed, each owed an answer that was not
+delivered. A message is answered by a delivery on the backend its writer waits
+on, made in a later round than the one that read it, or in that round by a call
+the model wrote with the message in front of it: one of the first reply after
+the request that carried the message, or of a later reply. A call of that round
+whose record lands only in the next one's is judged as that round's. A call a
+person approved counts by when it was held, not when it ran. One answer there
+counts for everybody waiting there. When that request went out is the harness's
+own record's to say; where it does not say, no call of that round counts, so the
+message runs twice at worst and is never lost. A subagent still running in the
+background as the message is read is not told apart: a call it makes afterwards
+counts. Where a box's clock stands does not matter: its record says how long ago
+the request went out, and the node dates that by its own. One set forward while
+the run works does, and may count an answer the model wrote before it had the
+message. Two engine processes' clocks are never compared, so a message costs a
+second run, and is never lost, where the node restarted or the seat moved in the
+middle of a job: between the message's read and its answer, or, for a harness
+whose record is read only once its job ends, between the answer and that end.
+Not a message it handed back already, nor a meet's. A person who stops a run, or
+the turn it came back to, ends with it their own messages that a step of it
+read: they start no turn, not even one an earlier run handed them back to, their
+receipt says `stopped` and `agent_turn_joined` records them `stopped`. One no
+step read, or whose read was never confirmed, still runs as its own turn.
 Everybody else's is given back, and so is a stopper's where the engine cannot
 match the two by name and kind.
 

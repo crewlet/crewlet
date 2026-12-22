@@ -329,13 +329,16 @@ func (r *routerRig) owedRow(t *testing.T, end string, facts sandbox.EndFacts) sa
 // message is answered by a delivery on its writer's surface the model wrote once it
 // had seen it, in that round or a later one, the last or not, never by an earlier
 // one, by one of no known time in that round, by any of that round where when it
-// was seen is not known, or by one elsewhere. Whatever the turn's Delivered says.
+// was seen is not known, or by one elsewhere. Whatever the turn's Delivered says. A
+// call a later round's log took late, or kept no line of, may be the read's own
+// round's, so it is judged as one.
 //
 // Mutations: mark every wake by the turn's Delivered alone, and one read after its
 // surface was answered is lost; count any answer of the round that read it, or any
 // round's, and the same; judge by the read's own time, and by none known, every
 // answer counts; count none of that round's, and an answered one runs again;
-// compare across two clocks, and one another node answered before its read is lost.
+// compare across two clocks, and one another node answered before its read is lost;
+// count a late call without its time, and one the job gave up before the read is.
 func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 	t.Parallel()
 	chat, tracker := turn.ToolReply("chatlet"), turn.ToolReply("work")
@@ -344,7 +347,7 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 	on := func(clock string, round int, written time.Time, answers ...turn.Reply) []turn.RoundAnswers {
 		out := turn.RoundAnswers{Round: round}
 		for _, a := range answers {
-			given := turn.GivenAnswer{Reply: a}
+			given := turn.GivenAnswer{Reply: a, Own: true}
 			if !written.IsZero() {
 				given.Written = []incarnation.Instant{{At: written, Clock: clock}}
 			}
@@ -354,6 +357,12 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 	}
 	at := func(round int, written time.Time, answers ...turn.Reply) []turn.RoundAnswers {
 		return on(routerClock, round, written, answers...)
+	}
+	late := func(answered []turn.RoundAnswers) []turn.RoundAnswers {
+		for i := range answered[0].Answers {
+			answered[0].Answers[i].Own = false
+		}
+		return answered
 	}
 	for name, tc := range map[string]struct {
 		answered []turn.RoundAnswers
@@ -372,6 +381,9 @@ func TestACompletedTurnGivesBackOnlyWhatItDidNotAnswer(t *testing.T) {
 		"answered in that round, after a restart":         {answered: on("node-a:boot-2", 2, after, chat), back: true},
 		"answered in that round, by no known clock":       {answered: on("", 2, after, chat), back: true},
 		"answered in a later round on another node":       {answered: on("node-b:boot-1", 3, before, chat)},
+		"a call before its read, listed a round later":    {answered: late(at(3, before, chat)), back: true},
+		"a call after its read, listed a round later":     {answered: late(at(3, after, chat))},
+		"a call at no known time, listed a round later":   {answered: late(at(3, time.Time{}, chat)), back: true},
 		"answered only in an earlier round":               {answered: at(1, after, chat), back: true},
 		"only somebody waiting elsewhere answered":        {answered: at(2, after, tracker), back: true},
 		"nobody answered":                                 {back: true},
@@ -1241,7 +1253,7 @@ func TestAResumedTurnsEndNamesTheMessagesItAnswered(t *testing.T) {
 	r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
 	chat := turn.ToolReply("chatlet")
 	r.e.recordResume(ctx, resumeInput{Run: mustRow(t, r.store, "run-1")}, turn.Result{Decision: phase.Done,
-		Answered: []turn.RoundAnswers{{Round: 9, Answers: []turn.GivenAnswer{{Reply: chat}}}}}, chat)
+		Answered: []turn.RoundAnswers{{Round: 9, Answers: []turn.GivenAnswer{{Reply: chat, Own: true}}}}}, chat)
 	row := mustRow(t, r.store, "run-1")
 	for _, n := range wakeItems(row.Steer.Notes) {
 		for _, w := range n.Wake.Wakes {
