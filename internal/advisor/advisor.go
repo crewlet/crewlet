@@ -71,12 +71,15 @@
 //
 // # A step that keeps going wrong
 //
-// A turn's review may mark a step of its run as the agent's own mistake or a
-// problem with the setup ([runstep.Mark]). steps.go counts the turns whose
-// reviews marked one problem ([ClassStepRepeated]). Whose fault it was is a
-// model's reading, so the finding says it is the reviews', offers no change of
-// its own, and names the turns and never the words of a step: those stay on the
-// turns' own records, which `advisor_finding_steps` reads (ADR-2996).
+// A turn's review may mark a step of its run as the agent's own mistake, a
+// problem with the setup or a likely bug in Crewlet ([runstep.Mark]). steps.go
+// counts the turns whose reviews marked one problem ([ClassStepRepeated]). Whose
+// fault it was is a model's reading, so the finding says it is the reviews',
+// offers no change of its own, and names the turns and never the words of a
+// step: those stay on the turns' own records, which `advisor_finding_steps`
+// reads. What the reviews put it down to picks who a person takes it to, Ask
+// Crewlet or Crewlet's own tracker, and neither gets a word until they send it
+// (ADR-2996).
 //
 // # What the atlas shows needs a person
 //

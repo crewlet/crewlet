@@ -162,7 +162,7 @@ var stallWords = map[Class]said{
 	ClassStepRepeated: {"The same step keeps going wrong in agents' turns.",
 		"Every turn that meets it pays for it again. A step is one command or tool call of an agent's " +
 			"run. Whose fault it was is what each turn's review made of it, and a model wrote that, so " +
-			"read the steps before you change anything."},
+			"read the steps before you act on it."},
 }
 
 // stallFinding is an owner's finding of class in its class's words.

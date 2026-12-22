@@ -8,7 +8,7 @@
  * zero callers beside another with all of them.
  */
 
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import {
   Button,
   Callout,
@@ -574,6 +574,7 @@ export function QueryState({
   loading,
   empty,
   ownRetry = false,
+  held = false,
   placeholder = null,
   children,
 }: {
@@ -627,12 +628,35 @@ export function QueryState({
    */
   ownRetry?: boolean;
   /**
+   * THE SCREEN HOLDS AN EARLIER ANSWER, so a read again that fails is said
+   * above it and never in its place: somebody may be writing in it.
+   */
+  held?: boolean;
+  /**
    * What stands in the answer's place while it loads, shaped like it (a kit
    * `Skeleton`, a chart's `loading`), so the page does not move when it lands.
    */
   placeholder?: ReactNode;
   children?: ReactNode;
 }) {
+  // KEYED, so an answer held through a refusal is the same one before it and
+  // after: the field somebody is typing in keeps its text and its focus.
+  const answer = <Fragment key="answer">{children}</Fragment>;
+  if (error && held) {
+    return (
+      <>
+        <QueryState
+          error={error}
+          refusal={refusal}
+          detail={detail}
+          featureWithheld={featureWithheld}
+          loading={false}
+          ownRetry={ownRetry}
+        />
+        {answer}
+      </>
+    );
+  }
   if (error === "unauthorized" && refusal && !isLogRefusal(refusal)) {
     return <RefusedOnAuthority refusal={refusal} />;
   }
@@ -688,7 +712,7 @@ export function QueryState({
       />
     );
   }
-  return <>{children}</>;
+  return answer;
 }
 
 /**

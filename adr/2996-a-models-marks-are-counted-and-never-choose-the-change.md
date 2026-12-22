@@ -7,6 +7,7 @@
   - `internal/advisor.TestAMarkIsNeverAChangeToSend`
   - `internal/api/queries.TestTheAdvisorCountsMarksOffTheReviewsListing`
   - `internal/api/queries.TestTheStepsAFindingRestsOnAreReadOffItsTurns`
+  - `internal/advisor.TestAStepMostReviewsPutDownToCrewletIsAnIssueToDraft`
 - **Measured:** 202 failed calls in 220 sessions were 95 problems. 74 of them were met in one session, 8 in two and 13 in three or more.
 - **Tag-status:** unreleased
 
@@ -22,9 +23,14 @@ count them all the same, on these terms:**
   the step's own words (`runstep.Mark.Problem`), never the review's reason. One
   turn counts once, under the cause the newest of its reviews to mark the
   problem gave, and three turns in a week make a finding.
-- **The finding says whose judgement it is**, and offers no change to send. Its
-  fix asks Ask Crewlet to read the steps and draft one, which a person approves.
-  It costs the company, and never blocks it.
+- **The finding says whose judgement it is**, and offers no change to send. The
+  cause the reviews gave picks only who a person takes it to: Ask Crewlet, which
+  reads the steps and drafts a change for them to approve, or, where the reviews
+  of most of its turns call it a bug in Crewlet, an issue drafted for Crewlet's
+  public tracker, for them to read, edit and file. It costs the company, and
+  never blocks it.
+- **The engine files nothing on a mark.** What it reports by itself is what its
+  own records prove, in a report with no field for anybody's words (ADR-0101).
 - **Its record holds counts, seats and turn ids, and no word of a step.** What a
   step printed is read off the turns' own records when the finding's steps are
   asked for (`advisor_finding_steps`), so the words live as long as their turn
@@ -41,6 +47,9 @@ turns, on a finding that changes nothing.
   reviewer has read the work, and is asked anyway.
 - **Building the change from the cause a review gave.** A page that words its
   own error could then have a company grant an access.
+- **Filing the issue from the cause a review gave.** The tracker is public, and a
+  step's words are a tool's: a path, a host, somebody's message. No filter tells
+  which of them are private, and the person who files it can.
 - **Keeping the words on the finding.** The Advisor's log would hold what anybody
   wrote, past the turn it came from, in a record nothing seals or purges.
 - **One finding per seat.** A tool every box lacks would be one finding for each
@@ -48,5 +57,5 @@ turns, on a finding that changes nothing.
 
 ## What this does not decide
 
-What becomes of a step the reviews put down to Crewlet: no setting of the
-company fixes it, and it counts for nothing here.
+What the draft of an issue holds, and leaves out: the dashboard's
+(`dashboard/src/lib/issueDraft.ts`), since the engine never makes one.

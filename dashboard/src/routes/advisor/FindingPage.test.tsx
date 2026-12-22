@@ -10,7 +10,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { AssistantControlContext, type AssistantControl } from "~/app/assistant/control.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, QueryError, Store } from "~/protocol/index.ts";
 import { FindingPage } from "./FindingPage.tsx";
 import type {
   AdvisorFindingDetail,
@@ -78,12 +78,16 @@ const json = (body: unknown, status = 200) =>
 /** What the page asked over the socket, by question, since the last test. */
 const asked: string[] = [];
 
+/** What the engine answers over the socket now: a test changes it as a later check would, or has it refuse. */
+let engine: { finding: AdvisorFindingDetail; steps: AdvisorSteps; refuses?: string };
+
 /** The engine: the finding and its steps over the socket, each decision answered with `answered`, every request recorded. */
 function mount(
   shown: AdvisorFindingDetail,
   answered: AdvisorFindingDetail = shown,
   steps: AdvisorSteps = { steps: [], turns: 0, coverage: { nodes: [], complete: true } },
 ) {
+  engine = { finding: shown, steps };
   const sent: { path: string; body: unknown }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -99,8 +103,13 @@ function mount(
   const socket = new LiveSocket(store);
   (socket as unknown as { query: (name: string) => Promise<unknown> }).query = (name) => {
     asked.push(name);
+    if (engine.refuses) return Promise.reject(new QueryError(engine.refuses));
     return Promise.resolve(
-      name === "advisor_finding" ? shown : name === "advisor_finding_steps" ? steps : {},
+      name === "advisor_finding"
+        ? engine.finding
+        : name === "advisor_finding_steps"
+          ? engine.steps
+          : {},
     );
   };
   const control: AssistantControl = {
@@ -128,6 +137,7 @@ function mount(
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   asked.length = 0;
   vi.unstubAllGlobals();
 });
@@ -300,6 +310,184 @@ test("a turn a newer check named is not said to have left", async () => {
   const steps = await screen.findByRole("region", { name: "The steps" });
   expect(await within(steps).findByText("Bash: gh pr create turn-a")).toBeDefined();
   expect(within(steps).queryByText(/left the event log/)).toBeNull();
+});
+
+const WHOLE = { nodes: [{ id: "node-a", answered: true, error: "" }], complete: true };
+
+/** A repeated step of `turns` that the reviews of 3 of its 4 turns call a bug in Crewlet. */
+const blamed = (...turns: string[]): AdvisorFindingDetail => {
+  const f = repeated(...turns);
+  const fact = (key: string, value: number) => ({ key, label: key, value, unit: "turns" as const });
+  return {
+    ...f,
+    evidence: {
+      ...f.evidence,
+      facts: [fact("turns", 4), fact("seats", 2), fact("setup_turns", 1), fact("bug_turns", 3)],
+    },
+    fix: { kind: "draft_issue", sentence: "Read the draft issue on its page.", options: [] },
+    actions: {
+      primary: {
+        kind: "fix",
+        label: "Draft the issue",
+        option: null,
+        items: null,
+        to: null,
+        page: null,
+        target: null,
+        setting: null,
+        url: null,
+        question: null,
+      },
+      secondary: [],
+    },
+  };
+};
+
+/** `turn`'s step as its reviewer put it down to `cause`: a tool of the engine's that printed `last`. */
+const failing = (turn: string, name: string, cause: string, last: string): AdvisorStep => ({
+  ...step(turn, name),
+  step: {
+    tool: "mcp__crewlet__work_update",
+    made: 1,
+    failed: 1,
+    worked: false,
+    at: 4,
+    of: 9,
+    last,
+  },
+  cause,
+  why: `because of ${last}`,
+});
+
+const draft = () => screen.findByRole("region", { name: "The draft issue" });
+const description = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Description" });
+
+// A LIKELY BUG IN CREWLET IS DRAFTED AS AN ISSUE, from the newest step a review
+// blamed Crewlet for and with the finding's counts. An issue is public, so it
+// holds nothing the page knows of whose the step was: an agent's name, its
+// handle, a turn, the finding, the dashboard's address.
+//
+// Mutations, each red: draft it from the newest step whatever it was put down to;
+// say none of the counts; offer the press that only opens this page.
+test("a step most reviews call a bug in Crewlet is drafted as an issue that names nobody", async () => {
+  mount(blamed("turn-c", "turn-b", "turn-a"), undefined, {
+    steps: [
+      failing("turn-c", "Agent QA", "setup", "disk full"),
+      failing("turn-b", "Agent SWE", "crewlet", "no such column"),
+      failing("turn-a", "Agent SWE", "crewlet", "no such table"),
+    ],
+    turns: 3,
+    coverage: WHOLE,
+  });
+  await draft();
+  const title = screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value;
+  expect(title).toBe("mcp__crewlet__work_update: no such column");
+  expect(description().value).toContain("because of no such column");
+  expect(description().value).toContain(
+    "in 4 turns of 2 agents. The reviewers of 3 of those turns marked it",
+  );
+  for (const theirs of ["Agent ", "agent-swe", "turn-", ID, location.host]) {
+    expect(title + description().value).not.toContain(theirs);
+  }
+  expect(screen.queryByRole("link", { name: "Draft the issue" })).toBeNull();
+});
+
+// THE FIELD SOMEBODY WRITES IN OUTLIVES THE NEXT CHECK, which every hour may name
+// other turns, find most reviews blaming something else, and leave no step to read.
+//
+// Mutations, each red: draw the draft anew for each set of turns; take it away
+// once the finding's fix is another, or once no step is left.
+test("a draft somebody changed outlives a check that blames something else", async () => {
+  const snoozed = new Date(NOW + 6 * 86_400_000).toISOString();
+  mount({ ...blamed("turn-b", "turn-a"), snoozed_until: snoozed }, undefined, {
+    steps: [failing("turn-b", "Agent SWE", "crewlet", "no such column")],
+    turns: 2,
+    coverage: WHOLE,
+  });
+  await draft();
+  const written = description();
+  fireEvent.change(written, { target: { value: "Mine." } });
+  engine = {
+    finding: repeated("turn-d", "turn-c"),
+    steps: { steps: [], turns: 2, coverage: WHOLE },
+  };
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "End the snooze" }));
+  });
+  expect(await screen.findByText(/2 turns it names have left the event log/)).toBeDefined();
+  expect(asked.filter((name) => name === "advisor_finding_steps")).toHaveLength(2);
+  expect(description()).toBe(written);
+  expect(written.value).toBe("Mine.");
+});
+
+// ONE READ AGAIN THAT FAILS TAKES NOTHING OFF THE PAGE: the field somebody is
+// writing in stays, and the refusal is said above it.
+//
+// Mutation: draw the refusal in the finding's place.
+test("a draft somebody is writing outlives a check that did not load", async () => {
+  const snoozed = new Date(NOW + 6 * 86_400_000).toISOString();
+  mount({ ...blamed("turn-a"), snoozed_until: snoozed }, undefined, {
+    steps: [failing("turn-a", "Agent SWE", "crewlet", "no such column")],
+    turns: 1,
+    coverage: WHOLE,
+  });
+  await draft();
+  const written = description();
+  fireEvent.change(written, { target: { value: "Mine." } });
+  engine.refuses = "timeout";
+  fireEvent.click(screen.getByRole("button", { name: "End the snooze" }));
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeDefined();
+  expect(description()).toBe(written);
+  expect(written.value).toBe("Mine.");
+});
+
+// WHAT SOMEBODY WROTE IS OFFERED AGAIN ON THE PAGE IT WAS WRITTEN ON, whatever the
+// checks have come to since: a page left and opened again would otherwise hold a
+// draft no press reaches. Another finding's page holds none of it.
+//
+// Mutations, each red: offer it only while the fix is a draft; offer it on every
+// step's finding.
+test("a draft somebody wrote is on the page when they come back", async () => {
+  const steps = {
+    steps: [failing("turn-a", "Agent SWE", "crewlet", "no such column")],
+    turns: 1,
+    coverage: WHOLE,
+  };
+  mount(blamed("turn-a"), undefined, steps);
+  await draft();
+  fireEvent.change(description(), { target: { value: "Mine." } });
+  cleanup();
+  mount(repeated("turn-a"), undefined, steps);
+  await draft();
+  expect(description().value).toBe("Mine.");
+  cleanup();
+  mount({ ...repeated("turn-a"), id: "00000000-0000-4000-8000-000000000043" }, undefined, steps);
+  await screen.findByText(/because of no such column/);
+  expect(screen.queryByRole("region", { name: "The draft issue" })).toBeNull();
+});
+
+// A FIX THAT SAYS TO READ A DRAFT NEVER LEAVES A READER LOOKING FOR IT: with no
+// step left to draft from the page says why, once every node that could hold one
+// has answered.
+//
+// Mutations, each red: say nothing; say it while a node has not answered.
+test("a finding whose steps have left the event log says why it has no draft", async () => {
+  mount(blamed("turn-a"), undefined, { steps: [], turns: 1, coverage: WHOLE });
+  expect(
+    within(await draft()).getByText(/have left the event log, so there is nothing to draft/),
+  ).toBeDefined();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  cleanup();
+  mount(blamed("turn-a"), undefined, {
+    steps: [],
+    turns: 1,
+    coverage: {
+      nodes: [{ id: "node-b", answered: false, error: "nothing arrived in time" }],
+      complete: false,
+    },
+  });
+  expect(await screen.findByText("node-b")).toBeDefined();
+  expect(screen.queryByRole("region", { name: "The draft issue" })).toBeNull();
 });
 
 // ONLY A STEP'S FINDING ASKS FOR STEPS. Mutation: ask for every class.
