@@ -148,7 +148,7 @@ func (QwenCode) sessionSearch(memory *sandbox.HarnessMemory, continuing string, 
 	if state.Through.After(now) {
 		state.Through = time.Time{}
 	}
-	return sandbox.SessionSearch{After: state.Through, Fewest: qwenDreamSessions}
+	return sandbox.SessionSearch{Kept: executorkeep.SearchedKept{After: state.Through}, Fewest: qwenDreamSessions}
 }
 
 // searchesWriter is true of every release: the dream greps a chat file as text

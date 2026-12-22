@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -53,7 +52,14 @@ func (n *writeNode) ran(handle, conversation, harness string, absorbs, running b
 // conversation: the turns it hands, in its order, and what it cut.
 func (n *writeNode) searched(handle, conversation, harness string) ([]string, executordomain.SearchedHeads) {
 	n.t.Helper()
-	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, time.Time{}, executordomain.SearchedRead())
+	return n.searchedWithin(handle, conversation, harness, executorkeep.SearchedKept{})
+}
+
+// searchedWithin is [writeNode.searched] of the sessions kept within kept.
+func (n *writeNode) searchedWithin(handle, conversation, harness string,
+	kept executorkeep.SearchedKept) ([]string, executordomain.SearchedHeads) {
+	n.t.Helper()
+	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, kept, executordomain.SearchedRead())
 	if err != nil {
 		n.t.Fatalf("searched: %v", err)
 	}
@@ -108,6 +114,25 @@ func TestAHarnessSearchesTheSeatsOtherSessions(t *testing.T) {
 		t.Errorf("a read within its bound cut %v and %d more", heads.Cut, heads.CutUnread)
 	}
 
+	// A HARNESS WITH A USE ONLY FOR SESSIONS THAT ENDED WITHIN A WINDOW is
+	// handed those alone, each bound the window's own, however many newer ones
+	// there are: past the read's bound of them, the older are still handed.
+	// Mutation: apply either bound to nothing, or after the read's own.
+	if len(got) != 3 {
+		t.FailNow()
+	}
+	middle := heads.Sessions[1].EndedAt
+	idle := executorkeep.SearchedKept{Before: middle}
+	if got, _ = n.searchedWithin("ana", "chat:launching", "hermes", idle); !slices.Equal(got, []string{twice, long}) {
+		t.Errorf("of the sessions that ended by the second's end, the launch is handed %v, want %v", got,
+			[]string{twice, long})
+	}
+	recent := executorkeep.SearchedKept{After: middle}
+	if got, _ = n.searchedWithin("ana", "chat:launching", "hermes", recent); !slices.Equal(got, []string{newest}) {
+		t.Errorf("of the sessions that ended after the second's end, the launch is handed %v, want %v", got,
+			[]string{newest})
+	}
+
 	var more []string
 	for i := range 2 * executorkeep.SearchedMaxSessions {
 		more = append([]string{n.ranOn("ana", "chat:more-"+strconv.Itoa(i), "hermes", false)}, more...)
@@ -115,6 +140,11 @@ func TestAHarnessSearchesTheSeatsOtherSessions(t *testing.T) {
 	got, heads = n.searched("ana", "chat:launching", "hermes")
 	if want := more[:executorkeep.SearchedMaxSessions]; !slices.Equal(got, want) {
 		t.Errorf("the launch searches %v, want the %d newest %v", got, executorkeep.SearchedMaxSessions, want)
+	}
+	idled, idleHeads := n.searchedWithin("ana", "chat:launching", "hermes", idle)
+	if !slices.Equal(idled, []string{twice, long}) || len(idleHeads.Cut) != 0 || idleHeads.CutUnread != 0 {
+		t.Errorf("with %d newer sessions than it has a use for, a harness is handed %v, cut %v and %d more, want %v",
+			len(more), idled, idleHeads.Cut, idleHeads.CutUnread, []string{twice, long})
 	}
 	if want := more[executorkeep.SearchedMaxSessions:]; !slices.Equal(heads.Cut, want) {
 		t.Errorf("the read names %v cut, want the next %d %v", heads.Cut, executorkeep.SearchedMaxSessions, want)
@@ -148,7 +178,8 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 	if last.EndedAt.Equal(last.CapturedAt) {
 		t.Fatalf("the log ends a turn at %v, its session captured at %v: want them apart", last.EndedAt, last.CapturedAt)
 	}
-	ended, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", last.CapturedAt,
+	ended, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code",
+		executorkeep.SearchedKept{After: last.CapturedAt},
 		executordomain.SearchedRead())
 	if err != nil || len(ended.Sessions) != 1 || ended.Sessions[0].Turn != last.Turn {
 		t.Errorf("after the capture of a session whose turn ended since, the read answers %+v (%v), want that session",
@@ -159,7 +190,8 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 	for i := range 2*executorkeep.SearchedMaxSessions + 1 {
 		kept = append([]string{n.ranOn("ana", "chat:new-"+strconv.Itoa(i), "qwen-code", false)}, kept...)
 	}
-	got, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", after, executordomain.SearchedRead())
+	got, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code",
+		executorkeep.SearchedKept{After: after}, executordomain.SearchedRead())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +204,8 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 			after, turns, got.Cut, got.CutUnread, kept)
 	}
 	late := got.Sessions[0].EndedAt
-	if got, err = n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code", late,
+	if got, err = n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code",
+		executorkeep.SearchedKept{After: late},
 		executordomain.SearchedRead()); err != nil || len(got.Sessions) != 0 || got.CutUnread != 0 {
 		t.Errorf("after the newest session the read answers %+v (%v), want none", got, err)
 	}
