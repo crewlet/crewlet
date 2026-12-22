@@ -31,7 +31,6 @@ func TestTheAdvisorDomainIsACertifiedDomain(t *testing.T) {
 			// migration (0193).
 			Encode: encodeSuiteRecord,
 			// THE RUN'S KIND, at 2: a request carrying it ([carryingSuiteField]).
-			Fields:        advisordomain.VersionedFields(),
 			Carrying:      carryingSuiteField,
 			Kinds:         kindNames(),
 			Rows:          advisordomain.NewRows,

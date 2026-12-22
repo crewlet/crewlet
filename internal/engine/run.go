@@ -2691,18 +2691,17 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 // and the caller's shutdown begins only once Start returns, so ctx ending
 // during the start begins the host's drain at once ([node.Node.BeginDrain],
 // on [Engine.stopping]'s allowance): the pass claims nothing more. The start
-// begins with the capture stamp's write, so ctx ending there is a stop too:
-// the drain begins before presence is claimed, and Start returns as a stop.
+// begins with the capture stamp's write, so ctx ending there is a stop too,
+// with no presence claimed, and no node started where the stamp is unwritten.
 func (e *Engine) Start(ctx context.Context) error {
 	cutDone := make(chan struct{})
 	stopCut := context.AfterFunc(ctx, func() {
 		defer close(cutDone)
 		e.node.BeginDrain(seat.WithStopBudget(context.WithoutCancel(ctx), e.stopping()))
 	})
-	// Detached like node.Start's store calls: a stop cancelling the write
-	// would fail a start the stop only had to end.
-	err := e.recordCaptureStamp(context.WithoutCancel(ctx))
-	if err == nil {
+	err := e.recordCaptureStamp(ctx)
+	unrecorded := err != nil
+	if !unrecorded {
 		err = e.node.Start(context.WithoutCancel(ctx))
 	}
 	// A drain already begun is waited for, so a Start returning after its context
@@ -2711,6 +2710,14 @@ func (e *Engine) Start(ctx context.Context) error {
 	// store the caller's teardown is closing.
 	if !stopCut() {
 		<-cutDone
+	}
+	if unrecorded && ctx.Err() != nil {
+		log.InfoContext(ctx, "engine_start_stopped", "node", e.selfNode(), "error", err.Error(),
+			"detail", "stopped while recording this node's capture stamp version, before it "+
+				"claimed presence")
+		//nolint:nilerr // A stop, not a failure: it ended the wait for the store, and
+		// a node that never started has claimed nothing to give back.
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("engine: start: %w", err)

@@ -60,9 +60,6 @@ var versionedFields = statelog.RecordFields{
 	{Name: "RunProgress.Started", Since: 5, Path: []string{"mutation", "started"}},
 }
 
-// VersionedFields is the table, for the conformance suite.
-func VersionedFields() statelog.RecordFields { return slices.Clone(versionedFields) }
-
 // OpKind is what a record does.
 type OpKind string
 
