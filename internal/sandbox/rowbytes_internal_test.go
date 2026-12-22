@@ -563,6 +563,20 @@ func admitsPanel(n int) bool {
 	})
 }
 
+// AN ENDING NAMES EVERY SURFACE A TURN CAN OWE. internal/executorkeep cannot
+// import this package, so its bound is a literal this test holds to the one
+// derived here: smaller, and a turn owing every answer the row holds could
+// not end naming them all.
+//
+// Mutation: change either bound alone, and this goes red.
+func TestAnEndingNamesEverySurfaceATurnCanOwe(t *testing.T) {
+	t.Parallel()
+	if executorkeep.DeliveredMaxSurfaces != MaxOwedAnswers {
+		t.Errorf("an ending names at most %d surfaces, and a turn owes up to %d answers",
+			executorkeep.DeliveredMaxSurfaces, MaxOwedAnswers)
+	}
+}
+
 // worstRow is a run's row with every field at its bound, in the bytes that
 // escape the most and, where this package seals or cuts a field, by that code:
 // parked state, recorded answer and let-go copies, held call with sealed
@@ -572,6 +586,7 @@ func admitsPanel(n int) bool {
 // A FIELD ADDED TO THE ROW IS SET HERE AT ITS BOUND, in the change that adds it:
 // a row field comes out of the rest's share (rowbytes.go's RestBytes, through
 // ExtraRowBytes), a parked-state one out of the state's.
+
 // TestTheWorstRowSetsEveryField fails on a field left zero here that
 // [zeroInTheWorstRow] does not name, TestTheWholeRowFitsItsBudget on figures
 // rowbytes.go's table no longer states. A log field is set in [worstLog].
@@ -671,13 +686,13 @@ func worstRow(t *testing.T) PendingRun {
 	// of [MaxItemWakes] wakes under the widest id, sealed at an even share of
 	// [MaxWakeItemBytes], for a job, under the widest item id ([wakeItemID]),
 	// served as often as a wake is ([MaxWakeServes]) and read, as every one a
-	// relaunch keeps is ([openNotes]).
+	// relaunch keeps is ([openNotes]), and each handed back by its job.
 	for range MaxTurnWakes {
 		job := uuid.NewString()
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt}
+				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -712,7 +727,7 @@ func worstRow(t *testing.T) PendingRun {
 		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, Interrupted: true,
 		Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
 		TakerEpoch: math.MaxInt64, StandbyTaker: plain(maxIncarnationBytes), StandbyTakerEpoch: math.MaxInt64,
-		StandbyAt: worstAt, ResumedCount: worstCount(), CountProvider: plain(MaxCountProviderBytes)}
+		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes)}
 	for i := range capture.BridgeOpen {
 		capture.BridgeOpen[i] = math.MaxInt
 	}
@@ -921,9 +936,9 @@ func worstRow(t *testing.T) PendingRun {
 		// widest spelling, twenty bytes for an int64's minimum
 		// ([LaunchRecord.Continued]): nothing but the type bounds either.
 		Continued: &ContinuedPoint{LaunchSeq: math.MinInt64, Through: math.MinInt},
-		// AND THE PROVIDER BESIDE IT at its bound, every byte one a record
-		// writes as itself ([ValidCountProvider]).
-		CountProvider: plain(MaxCountProviderBytes),
+		// AND THE ANCHOR BESIDE IT at its bound, every byte one a record
+		// writes as itself ([ValidCountAnchor]).
+		CountAnchor: plain(MaxCountAnchorBytes),
 		// AND THE RELEASE THAT WROTE THE COPY at the most a release is
 		// ([ValidRelease]).
 		CountRelease: plain(executorkeep.HarnessVersionMaxBytes),
@@ -973,6 +988,7 @@ func worstRow(t *testing.T) PendingRun {
 	end, err := owedEnd(plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 		Decision: plain(executorkeep.WordMaxBytes), Delivered: true,
 		DeliveredTo:     plain(executorkeep.WordMaxBytes),
+		DeliveredAlso:   slices.Repeat([]string{plain(executorkeep.WordMaxBytes)}, executorkeep.DeliveredMaxSurfaces-1),
 		DeliveryUnknown: true, CompletedWork: markup(1 << 20), BlockedOn: markup(1 << 20),
 		StoppedBy: markup(executorkeep.ActorMaxBytes), StopReason: markup(1 << 20), Failure: markup(1 << 20),
 		Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: math.MaxInt64, CaptureSeq: math.MaxInt64,
@@ -1068,7 +1084,8 @@ func worstRow(t *testing.T) PendingRun {
 		Launch: launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
 		TaskDescription: keptTitle(markup(1 << 20)), Label: keptTitle(markup(1 << 20)),
 		Reply: plain(64), PartitionKey: markup(512), ConversationKey: markup(512),
-		Branch: markup(gitref.MaxBranchBytes), SessionID: plain(128),
+		ReplyAlso: slices.Repeat([]string{plain(64)}, MaxOwedAnswers-1),
+		Branch:    markup(gitref.MaxBranchBytes), SessionID: plain(128),
 		Question: markup(decision.MaxQuestion), QuestionContext: markup(MaxAskContextBytes),
 		Decision: &decision.Decision{Question: markup(decision.MaxQuestion), Options: options,
 			Recommended: options[0].ID, Rationale: markup(decision.MaxRationale), Evidence: evidence,
@@ -1799,14 +1816,14 @@ func TestAnAnswerIsMeasuredAsTheRowWillHoldIt(t *testing.T) {
 }
 
 // worstCount is a count of a session at its widest, as a record carries one
-// ([ResumedCount]): a figure and a window of nineteen digits each, a mark at its
-// bound ([maxCountMarkBytes]), which the engine's own reading words, and a
-// restart at a uuid's thirty-six bytes ([RestartIDMaxBytes]) in the bytes that
-// escape the most, since the box's thread writes it as it likes and the layer
-// hands it on as written; a record refuses or rewrites either past its bound.
+// ([ResumedCount]): a figure of nineteen digits, a mark at its bound
+// ([maxCountMarkBytes]), which the engine's own reading words, and a restart at
+// a uuid's thirty-six bytes ([RestartIDMaxBytes]) in the bytes that escape the
+// most, since the box's thread writes it as it likes and the layer hands it on
+// as written; a record refuses or rewrites either past its bound.
 func worstCount() *ResumedCount {
 	return &ResumedCount{Tokens: math.MaxInt64, Mark: CountMark(strings.Repeat("a", maxCountMarkBytes)),
-		Window: math.MaxInt64, Restart: new(strings.Repeat("<", RestartIDMaxBytes))}
+		Restart: new(strings.Repeat("<", RestartIDMaxBytes))}
 }
 
 // worstMemoryAuthors is a turn's memory ledger at its widest: every named

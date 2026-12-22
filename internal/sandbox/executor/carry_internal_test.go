@@ -137,7 +137,7 @@ func TestAReleasePastTheLogsBoundIsNone(t *testing.T) {
 	for printed, want := range map[string]string{
 		"2.1.310 (Claude Code)":       "2.1.310",
 		"opencode v2.3.2":             "2.3.2",
-		"GitHub Copilot CLI 1.0.114.": "1.0.114",
+		"GitHub Copilot CLI 1.0.129.": "1.0.129",
 		at + " (Claude Code)":         at,
 		"9" + at:                      "",
 		at + "9 (Claude Code)":        "",

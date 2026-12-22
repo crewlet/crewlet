@@ -40,8 +40,13 @@ import (
 
 // steerJoinedNamespace derives the one id every agent_turn_joined record of a
 // wake is published under, from the turn and the wake, whatever its outcome
-// and whoever reports it, so a wake is reported once.
+// and whoever reports it, so a wake is reported once; but a hand-back, which
+// follows the wake's read, under [steerHandedBackNamespace].
 var steerJoinedNamespace = uuid.MustParse("6b1f3c2e-9a4d-5e7f-8c1b-2d3e4f5a6b7c")
+
+// steerHandedBackNamespace derives the id of a wake's handed_back record, from
+// the turn and the wake, so a hand-back is reported once beside its read.
+var steerHandedBackNamespace = uuid.MustParse("0c6d8e2a-4b1f-5a3c-9d7e-1f2a3b4c5d6e")
 
 // wakeSealBody is the body a wake's seal covers. A FIXED STRUCT AND NO
 // omitempty, so the bytes are a function of the values alone.
@@ -158,7 +163,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		Message: body.Message, Meet: body.Meet, Seq: body.Seq}, true
+		Message: body.Message, Meet: body.Meet, Seq: body.Seq, HandedBack: sealed.HandedBack != nil}, true
 }
 
 // wakeUnverified says once that a wake on turnID's record does not open.
@@ -297,19 +302,54 @@ func wakeWriters(wakes []steer.Wake, b provenance.Boundary) []string {
 // of a joined wake's delivery from any other worked one ([skipJoined]).
 func joinedKey(trigger string) string { return workkey.Derive([]string{"wake-joined", trigger}) }
 
+// handedBackKey is the completion-ledger key that says what came first of a
+// delivery a run's read claimed: its hand-back (`hand_back_message`), detail the
+// run's turn, or its drop as joined, detail [droppedAsJoined]. ONE KEY FOR BOTH,
+// since the ledger is create-only: whichever of the two is recorded stands, so a
+// hand-back never lets go of a message whose delivery is gone, and dispatch never
+// drops one handed back, until [handedBackWorkedKey] says its own turn worked it
+// ([Dispatcher.dropWorked]).
+func handedBackKey(trigger string) string {
+	return workkey.Derive([]string{"wake-handed-back", trigger})
+}
+
+// droppedAsJoined is [handedBackKey]'s detail where dispatch dropped the
+// delivery first ([Dispatcher.dropJoined]). No turn is named so.
+const droppedAsJoined = "dropped-as-joined"
+
+// wasHandedBack reports whether by, a ledger read, says a run handed trigger's
+// delivery back before dispatch dropped it.
+func wasHandedBack(by map[string]string, trigger string) bool {
+	turn, recorded := by[handedBackKey(trigger)]
+	return recorded && turn != droppedAsJoined
+}
+
+// handedBackWorkedKey is the completion-ledger key that marks a handed-back
+// delivery worked by its own turn, so a redelivery runs nothing twice.
+func handedBackWorkedKey(trigger string) string {
+	return workkey.Derive([]string{"wake-handed-back-worked", trigger})
+}
+
 // claim records every wake of wakes, read by a step of ident's run, as worked by
 // its turn in the completion ledger: its join mark first ([joinedKey]), then
 // every key its deliveries are dropped by ([steer.Wake.Keys]). Record is a
 // create, so a claim made again changes nothing. A key the ledger does not
 // take is said (steer_wake_unclaimed): that delivery runs as a turn of its
 // own, the safe direction, and the ending claims it again. Then its
-// conversation is read through its position ([runSteers.seeThrough]).
+// conversation is read through its position ([runSteers.seeThrough]). One
+// another run handed back still runs its own turn, until this run's turn ends
+// with it answered ([runSteers.takenOver]).
 func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.Wake) {
 	if s.completions == nil {
 		return
 	}
 	at := s.now().UTC()
 	for _, w := range wakes {
+		if w.HandedBack {
+			// ITS OWN TURN'S TO WORK, and its conversation is read through
+			// by that turn: a claim landing after the hand-back marks nothing.
+			continue
+		}
 		keys := make([]string, 0, len(w.Triggers)+len(w.Keys))
 		for _, trigger := range w.Triggers {
 			keys = append(keys, joinedKey(trigger))
@@ -363,7 +403,11 @@ func (s *runSteers) joined(ctx context.Context, ident runIdentity, items []opene
 	var wakes []steer.Wake
 	for _, item := range items {
 		s.claim(claiming, ident, item.wakes)
-		wakes = append(wakes, item.wakes...)
+		for _, w := range item.wakes {
+			if !w.HandedBack {
+				wakes = append(wakes, w)
+			}
+		}
 	}
 	claimed()
 	// AND A PERSON'S MESSAGE SHOWN QUEUED BEHIND THE SEAT is handed to the
@@ -379,6 +423,10 @@ func (s *runSteers) joined(ctx context.Context, ident runIdentity, items []opene
 		for _, item := range items {
 			read := readingOf(*item.held.Read)
 			for _, w := range item.wakes {
+				if w.HandedBack {
+					// A HANDED-BACK ONE was reported by its hand-back.
+					continue
+				}
 				if err := s.publishJoined(ctx, ident, w, item.held.For, types.JoinDelivered, &read,
 					read.At); err != nil {
 					log.ErrorContext(ctx, "steer_wake_end_unrecorded", "turn_id", ident.turn.TurnID,
@@ -391,14 +439,19 @@ func (s *runSteers) joined(ctx context.Context, ident runIdentity, items []opene
 }
 
 // publishJoined publishes what became of wake w, handed to job, under the one
-// id its records take ([steerJoinedNamespace]) and at when.
+// id its records take ([steerJoinedNamespace], [steerHandedBackNamespace]) and
+// at when.
 func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w steer.Wake, job string,
 	outcome types.JoinOutcome, at *steer.Reading, when time.Time) error {
 	if s.pub == nil {
 		return nil
 	}
 	ev := events.New(steer.Joined(ident.turn, w, job, outcome, at), ident.trace)
-	ev.ID = uuid.NewSHA1(steerJoinedNamespace, []byte(ident.turn.TurnID+"/"+w.ID))
+	namespace := steerJoinedNamespace
+	if outcome == types.JoinHandedBack {
+		namespace = steerHandedBackNamespace
+	}
+	ev.ID = uuid.NewSHA1(namespace, []byte(ident.turn.TurnID+"/"+w.ID))
 	if !when.IsZero() {
 		ev.Timestamp = when.UTC()
 	}
@@ -409,8 +462,9 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 // endWakes reports what became of every wake of items as run's record knows it
 // ([sandbox.RunNote.WakeEnd]), at at: a wake read is claimed again, its report
 // made as it was read; one unconfirmed or unread is published so, its delivery
-// left on the seat's inbox for a turn of its own. An error is a publish's, for
-// an ending to retry under the same ids.
+// left on the seat's inbox for a turn of its own; one handed back is neither,
+// its ledger mark written before the record's ([runSteers.handBack]). An error
+// is a publish's, for an ending to retry under the same ids.
 func (s *runSteers) endWakes(ctx context.Context, run sandbox.PendingRun, items []sandbox.RunNote,
 	at time.Time) error {
 	ident := identityOfRun(run)
@@ -426,6 +480,9 @@ func (s *runSteers) endWakes(ctx context.Context, run sandbox.PendingRun, items 
 		}
 		step := servedStep(n)
 		for _, w := range wakes {
+			if w.HandedBack {
+				continue
+			}
 			if err := s.publishJoined(ctx, ident, w, n.For, outcome, step, at); err != nil {
 				return fmt.Errorf("engine: recording what became of wake %s of turn %s: %w", w.ID, run.TurnID, err)
 			}
@@ -517,7 +574,8 @@ func (s *runSteers) carriedWakes(run sandbox.PendingRun) []runner.HeldWake {
 
 // served is every other conversation run's turn served, in the order its wakes
 // were filed ([sandbox.CoordinatorOptions.Served]): the conversation of each
-// wake a step read, not the run's own, at most [executordomain.MaxServed]. Its
+// wake a step read and the run kept, not the run's own, at most
+// [executordomain.MaxServed]; a handed-back wake's is its own turn's. Its
 // end names them, and each conversation's next turn continues the session the
 // turn kept, which holds what the wake said. A wake no step read is left to a
 // turn of its own, whose end names it; one this node cannot open is said
@@ -532,7 +590,8 @@ func (s *runSteers) served(ctx context.Context, run sandbox.PendingRun) []string
 			continue
 		}
 		for _, w := range s.openWakes(run.TurnID, n) {
-			if w.Conversation == "" || w.Conversation == run.ConversationKey || slices.Contains(out, w.Conversation) {
+			if w.HandedBack || w.Conversation == "" || w.Conversation == run.ConversationKey ||
+				slices.Contains(out, w.Conversation) {
 				continue
 			}
 			if len(out) == executordomain.MaxServed {
@@ -549,12 +608,13 @@ func (s *runSteers) served(ctx context.Context, run sandbox.PendingRun) []string
 
 // turnReply is the obligation run's resumed turn answers: the one its turn
 // parked with ([resumeReply]), held to every wake a step of the run read as
-// well (ADR-0167), each one's own ([steer.Wake.Owes]) merged as a wake of the
-// turn's own partition would be ([strongerReply]), so the delivery check and
-// the review hold the turn to answering it. A wake no step read owes this turn
-// nothing: it runs as a turn of its own. And every lead's steer note the
-// engine filed from chat ([steer.Note.Owes], ADR-0168), read or waiting: its
-// delivery was claimed at the filing, and the turn's review reads a waiting one.
+// well (ADR-0167), each one's own ([steer.Wake.Owes]) held beside the rest
+// ([turn.Reply.With]), one per surface or item, so the delivery check and
+// the review hold the turn to answering it. A wake no step read, or one the
+// run handed back, owes this turn nothing: it runs as a turn of its own. And
+// every lead's steer note the engine filed from chat ([steer.Note.Owes],
+// ADR-0168), read or waiting: its delivery was claimed at the filing, and the
+// turn's review reads a waiting one.
 func (s *runSteers) turnReply(run sandbox.PendingRun) (turn.Reply, error) {
 	reply, err := resumeReply(run)
 	if err != nil || s == nil {
@@ -562,14 +622,16 @@ func (s *runSteers) turnReply(run sandbox.PendingRun) (turn.Reply, error) {
 	}
 	merge := func(owes string) {
 		if owed := turn.ParseReply(owes); owes != "" && owed.Valid() {
-			reply = strongerReply(reply, owed)
+			reply = reply.With(owed)
 		}
 	}
 	for _, n := range run.Steer.Notes {
 		if n.IsWake() {
 			if n.WakeEnd() == types.JoinDelivered {
 				for _, w := range s.openWakes(run.TurnID, n) {
-					merge(w.Owes)
+					if !w.HandedBack {
+						merge(w.Owes)
+					}
 				}
 			}
 			continue

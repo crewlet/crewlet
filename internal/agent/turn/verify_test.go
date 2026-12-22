@@ -1,6 +1,7 @@
 package turn_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -171,11 +172,12 @@ func TestAReadOfTheWorldIsNoActButADeliveryAlwaysIs(t *testing.T) {
 
 func TestAwaitedIsEveryReplyButNone(t *testing.T) {
 	t.Parallel()
-	for r, want := range map[turn.Reply]bool{
-		turn.NoReply(): false, turn.ToolReply(""): true, turn.MeetReply(): true,
-	} {
-		if got := r.Awaited(); got != want {
-			t.Errorf("%s.Awaited() = %v, want %v", r, got, want)
+	for _, tc := range []struct {
+		r    turn.Reply
+		want bool
+	}{{turn.NoReply(), false}, {turn.ToolReply(""), true}, {turn.MeetReply(), true}} {
+		if got := tc.r.Awaited(); got != tc.want {
+			t.Errorf("%s.Awaited() = %v, want %v", tc.r, got, tc.want)
 		}
 	}
 }
@@ -307,7 +309,7 @@ func TestAReplyRoundTripsThroughItsStoredForm(t *testing.T) {
 	for _, want := range []turn.Reply{
 		turn.NoReply(), turn.ToolReply(""), turn.ToolReply("slack"), turn.MeetReply(),
 	} {
-		if got := turn.ParseReply(want.String()); got != want {
+		if got := turn.ParseReply(want.String()); !got.Equal(want) {
 			t.Errorf("ParseReply(%q) = %+v, want %+v", want.String(), got, want)
 		}
 	}
@@ -315,6 +317,93 @@ func TestAReplyRoundTripsThroughItsStoredForm(t *testing.T) {
 	// guess, so Run refuses it by the same rule as any other invalid input.
 	if got := turn.ParseReply("carrier-pigeon:aviary"); got.Valid() {
 		t.Errorf("an unknown kind parsed as valid: %+v", got)
+	}
+}
+
+// A REPLY OWING SEVERAL ANSWERS IS STORED SO EVERY BUILD READS ITS HEAD, AND
+// THIS ONE THE REST. Its head keeps the one-answer form a build that knows no
+// further answer reads (ParseReply is that build's reader too), and the
+// further answers ride in a field of their own, which such a build carries
+// unread: written into the head's field, they read there as a surface named
+// "slack tool:jira", a delivery check nothing could pass.
+//
+// Mutation: write the further answers into String, or drop one from
+// AlsoStrings or WithAlso, and this goes red.
+func TestAReplyOwingSeveralAnswersStoresItsHeadAsOneAnswer(t *testing.T) {
+	t.Parallel()
+	want := turn.ToolReply("slack").With(turn.ToolReply("jira")).With(turn.ToolReply("github"))
+	if len(want.Owed()) != 3 {
+		t.Fatalf("a reply owed on three surfaces holds %+v, want three answers", want.Owed())
+	}
+	if got := turn.ParseReply(want.String()); !got.Equal(turn.ToolReply("slack")) {
+		t.Errorf("a build reading only the head field reads %+v from %q, want the head alone", got, want.String())
+	}
+	if got := turn.ParseReply(want.String()).WithAlso(want.AlsoStrings()); !got.Equal(want) || !got.Valid() {
+		t.Errorf("the stored pair %q, %q reads back %+v, want %+v", want.String(), want.AlsoStrings(), got, want)
+	}
+	if got := turn.ToolReply("slack").AlsoStrings(); got != nil {
+		t.Errorf("a reply owing one answer stores further answers %q, want none", got)
+	}
+	// A SURFACE IS ANY NAME A SOURCE GIVES: one holding a space reads back as
+	// one answer, never two.
+	spaced := turn.ToolReply("slack").With(turn.ToolReply("team chat")).With(turn.ToolReply("jira"))
+	if got := turn.ParseReply(spaced.String()).WithAlso(spaced.AlsoStrings()); !got.Equal(spaced) {
+		t.Errorf("a surface holding a space reads back %+v, want %+v", got.Owed(), spaced.Owed())
+	}
+	// A further answer this build does not know leaves the reply invalid, so a
+	// resume refuses it rather than drop an answer somebody waits on.
+	if got := turn.ToolReply("slack").WithAlso([]string{"carrier-pigeon:aviary"}); got.Valid() {
+		t.Errorf("an unknown further answer parsed as valid: %+v", got)
+	}
+}
+
+// A REPLY HOLDS ONE ANSWER PER SURFACE, AND DROPS NONE. Two writers waiting on
+// two surfaces are two answers, each enforced; a second ask on a surface
+// already owed adds nothing; a delivery owed anywhere gives way to one owed on
+// a surface; however many surfaces are asked, each is held. What stores the
+// set bounds it by refusing (internal/sandbox's MaxOwedAnswers), never here.
+//
+// Mutation: keep only the stronger answer in With, or cap it, and this goes red.
+func TestAReplyHoldsOneAnswerPerSurfaceAndDropsNone(t *testing.T) {
+	t.Parallel()
+	two := turn.ToolReply("slack").With(turn.ToolReply("jira"))
+	if owed := two.Owed(); len(owed) != 2 || owed[0].Surface != "slack" || owed[1].Surface != "jira" {
+		t.Errorf("two writers on two surfaces owe %+v, want slack then jira", owed)
+	}
+	if again := two.With(turn.ToolReply("jira")); !again.Equal(two) {
+		t.Errorf("a second ask on jira made %+v, want %+v unchanged", again, two)
+	}
+	if anywhere := turn.ToolReply("").With(turn.ToolReply("jira")); !anywhere.Equal(turn.ToolReply("jira")) {
+		t.Errorf("a delivery owed anywhere, then on jira, owes %+v, want jira alone", anywhere)
+	}
+	const surfaces = 100
+	many := turn.ToolReply("s0")
+	for i := 1; i < surfaces; i++ {
+		many = many.With(turn.ToolReply(fmt.Sprintf("s%d", i)))
+	}
+	if got := len(many.Owed()); got != surfaces {
+		t.Errorf("a reply asked on %d surfaces holds %d answers, want every one", surfaces, got)
+	}
+}
+
+// AN ITEM OWED IS THE REPLY'S HEAD, whenever it was added: a pickup's item
+// joining an answer already owed on a surface moves to the head, the surface
+// kept behind it, so whatever reads the head's item (the pickup's answer, the
+// ending's work item) finds it.
+//
+// Mutation: append the item behind the surface in with, and the head names no
+// item.
+func TestAnItemOwedIsTheRepliesHead(t *testing.T) {
+	t.Parallel()
+	item := turn.Reply{Kind: turn.ReplyTool, Item: "w-1"}
+	got := turn.ToolReply("slack").With(item)
+	owed := got.Owed()
+	if got.Item != "w-1" || len(owed) != 2 || owed[1].Surface != "slack" || owed[1].Item != "" {
+		t.Errorf("slack then the item owe %+v, want the item at the head and slack behind it", owed)
+	}
+	second := turn.Reply{Kind: turn.ReplyTool, Item: "w-2"}
+	if both := got.With(second).Owed(); len(both) != 3 || both[0].Item != "w-1" || both[2].Item != "w-2" {
+		t.Errorf("a second item owes %+v, want the first item kept at the head and the second behind", both)
 	}
 }
 

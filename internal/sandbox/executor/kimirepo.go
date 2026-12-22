@@ -38,7 +38,7 @@ var kimiFiringLimit = 96 << 10
 // a project's, the home's own held beside the run, and KIMI_CODE_HOME/skills,
 // the first user skill root, each skill copied as `<repository>:<skill>`.
 func (Kimi) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.KimiCheckouts(), helper: paths.KimiNoteHelper(), launch: paths.KimiCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.KimiCheckouts(), helper: paths.KimiNoteHelper(), launch: paths.KimiCheckoutLaunch(),
 		agents: []string{paths.KimiHomeAgents()}, held: paths.KimiHomeInstructions(),
 		sections: paths.KimiCheckoutSections(), skills: paths.KimiSkills(), copied: paths.KimiCheckoutSkillsCopied()}
 }

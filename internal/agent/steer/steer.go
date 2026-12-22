@@ -169,6 +169,13 @@ const MaxPendingNotes = 5
 // bounds to it, about 213 KiB, and an ordinary note a few hundred bytes.
 const MaxTurnNotes = 10
 
+// MaxNoteAnswers bounds the answers one note the engine files from a lead's
+// wakes owes ([Note.Owes]): ONE. The engine cuts a burst before the wake that
+// would owe a second (another surface or item), which waits for the next note,
+// so a note's obligation is one stored answer every build reads, and a turn's
+// notes owe at most [MaxTurnNotes] answers.
+const MaxNoteAnswers = 1
+
 // MaxNoteRunes bounds one note.
 //
 // Two thousand runes — a paragraph. A steer re-points work in flight; an
@@ -258,7 +265,8 @@ type Note struct {
 	// Owes is the delivery obligation (turn.Reply's wire value) of the chat
 	// messages a lead's steer note was filed from by the engine (ADR-0168),
 	// which the turn is held to answering; "" for every note a person sent
-	// through Crewlet, which asks the turn for no answer of its own.
+	// through Crewlet, which asks the turn for no answer of its own. ONE
+	// answer at most ([MaxNoteAnswers]).
 	Owes string
 
 	// SentBefore says the source handed the note over after a note filed
@@ -499,6 +507,11 @@ type Wake struct {
 	// marks when a running turn takes it, as the engine names it; "" for a
 	// wake whose message keeps no receipt.
 	Message string
+
+	// HandedBack says the run handed it back to its writer
+	// (`hand_back_message`), off its record in the clear: its delivery runs as
+	// a turn of its own, so the run neither claims it nor owes its answer.
+	HandedBack bool
 
 	// Meet and Seq are the meet it was said in and its place in the meet's one
 	// order, "" and 0 for a wake from no meet.

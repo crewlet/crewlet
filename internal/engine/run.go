@@ -2987,6 +2987,10 @@ func (e *Engine) teardownSignal() context.Context {
 	return e.teardownBegun
 }
 
+// tornDown is why the engine is going down once its teardown has begun, and nil
+// until then.
+func (e *Engine) tornDown() error { return context.Cause(e.teardownSignal()) }
+
 // teardownBegan is the teardown signal's cause: the instant the teardown
 // began, which a bound counted from it reads ([teardownAt]) rather than the
 // moment its watcher was scheduled, later on a loaded node.

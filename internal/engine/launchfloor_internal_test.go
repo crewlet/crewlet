@@ -122,48 +122,17 @@ func TestASessionNoWindowCanCarryIsNotContinued(t *testing.T) {
 	}
 }
 
-// A SESSION THE LAUNCH'S PINNED WINDOW CANNOT CARRY IS NOT CONTINUED. The launch
-// reads the window the engine pins its run to ([executor.Window]), so a session
-// kept under a long one, continued on a member whose model has a standard one,
-// starts a session of its own rather than one whose first request cannot be sent.
+// NO SESSION IS REFUSED FOR A WINDOW ITS HARNESS KEEPS. Every harness holds its
+// run to its model's own window, which it knows and the engine does not, so the
+// launch refuses no session for its size, whatever model the entry names: the
+// harness compacts one its model cannot hold, and a run it ends on its context
+// instead starts once more in a session of its own ([sessionRefused]).
 //
-// Mutation: read a fixed window, or skip the check, and a row goes red.
-func TestASessionTheLaunchsModelCannotCarryIsNotContinued(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		model     string
-		context   int64
-		continues bool
-	}{
-		"a long window carries it":                 {model: "gpt-6.2-sol", context: 450_000, continues: true},
-		"a standard window cannot":                 {model: "gpt-6-sol", context: 450_000},
-		"a standard window carries a smaller":      {model: "gpt-6-sol", context: 250_000, continues: true},
-		"an unknown model is held to the fallback": {model: "gpt-next-preview", context: 272_000},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if continues := continuesOn(t, executor.CodexName, c.model, c.context); continues != c.continues {
-				t.Fatalf("the session continues: %v, want %v", continues, c.continues)
-			}
-		})
-	}
-}
-
-// NO SESSION IS REFUSED FOR A WINDOW ITS HARNESS KEEPS. The engine pins one
-// harness's window; every other holds its run to its model's own, which it knows
-// and the engine does not, so the launch refuses it no session for its size,
-// whatever model the entry names: the harness compacts one its model cannot
-// hold, and a run it ends on its context instead starts once more in a session
-// of its own ([sessionRefused]).
-//
-// Mutation: judge a harness that keeps its own by any window, a table's or a
-// fallback's, and its row goes red.
+// Mutation: judge a harness by any window, a table's or a fallback's, and its
+// row goes red.
 func TestNoSessionIsRefusedForAWindowItsHarnessKeeps(t *testing.T) {
 	t.Parallel()
 	for _, name := range executor.Names() {
-		if name == executor.CodexName {
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if !continuesOn(t, name, "vendor/a-model-of-next-year", 5_000_000) {

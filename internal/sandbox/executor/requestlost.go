@@ -96,7 +96,7 @@ var lostReleases = map[string][]string{
 	AntigravityCLIName: {"1.5.30"},
 	ClaudeCodeName:     {"2.1.310", "2.1.322", "2.1.330"},
 	CodexName:          {"0.171.0"},
-	CopilotName:        {"1.0.114"},
+	CopilotName:        {"1.0.129"},
 	GrokName:           {"2.0.15"},
 	HermesName:         {"0.23.3"},
 	KimiName:           {"2.7.2"},

@@ -1,0 +1,3 @@
+# 1.0.129 prompt mode: tools
+offered: bash read_bash stop_bash list_bash view create edit web_fetch fetch_copilot_cli_documentation lexical_code_search semantic_code_search skill run_dynamic_workflow dynamic_workflows_manage sql session_store_sql read_agent list_agents write_agent read_resource grep glob task extensions_reload extensions_manage
+# todos: session-state/<id>/session.db tables todos, todo_deps (SQLite); no plan tool; the prompt names checkpoints/, files/ and plan.md ("the current plan, if one exists") in the session folder; a resume loads none of plan.md, files/ or the todos into its request

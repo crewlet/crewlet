@@ -17,7 +17,8 @@ import (
 // reasoning, and every message after it, the reply's tool results among them,
 // at a quarter of its bytes rounded up, never under OpenCode's own estimate;
 // restarted at the newest completed compaction, its restart the newest
-// compaction of any status, the reply's provider beside it. The package doc
+// compaction of any status, the reply's provider beside it as its anchor
+// ([sandbox.LaunchRecord.CountAnchor]). The package doc
 // ("What OpenCode counts a session at before its next request") says why the
 // charge bounds OpenCode's, and where each rule was read.
 
@@ -45,7 +46,7 @@ func (OpenCode) meter(ctx context.Context, r io.Reader, _, release string,
 	_ *passBudget) (meterReading, error) {
 
 	export, err := meterExport(ctx, r, release, nil)
-	return meterReading{tokens: export.figure, count: export.count, provider: export.provider,
+	return meterReading{tokens: export.figure, count: export.count, anchor: export.provider,
 		next: export.next}, err
 }
 
@@ -182,7 +183,7 @@ func (r *openCodeCountReading) message(m exportMessage, kind openCodeKind) {
 		if wireDecode(m.model, &model) == nil {
 			provider, ok = exportString(model.ProviderID)
 		}
-		named := ok && provider != "" && sandbox.ValidCountProvider(provider)
+		named := ok && provider != "" && sandbox.ValidCountAnchor(provider)
 		if !named {
 			provider = ""
 		}
@@ -603,7 +604,7 @@ func (OpenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, paths P
 	defer func() { _ = body.Close() }()
 	read, err := meterExport(ctx, body, ask.Release, summary)
 	if ask.Count && counts {
-		reading.Count, reading.Provider = read.count, read.provider
+		reading.Count, reading.Anchor = read.count, read.provider
 	}
 	if ask.Next && counts {
 		reading.Next = read.next

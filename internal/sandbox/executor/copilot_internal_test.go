@@ -3,11 +3,13 @@ package executor
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -21,19 +23,18 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// copilotFixture is testdata/copilot/1.0.114/<name>: a real Copilot 1.0.114
+// copilotFixture is testdata/copilot/1.0.129/<name>: a real Copilot 1.0.129
 // run's stream or events.jsonl, against a stand-in model (its BYOK variables)
 // and a stand-in bridge, with the vendor's own prompt text replaced
 // (`[the vendor's text, not kept in this fixture]`) and every other byte as the
 // harness wrote it.
 func copilotFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "copilot", "1.0.114", name))
+	raw, err := os.ReadFile(filepath.Join("testdata", "copilot", "1.0.129", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +144,8 @@ func TestALaunchedCopilotRunReadsAsItsAnswerSpendAndNote(t *testing.T) {
 	if !res.Success || res.Text != "ANSWER saw note" {
 		t.Fatalf("result = %+v, want the answer to the note", res)
 	}
-	if res.InputTokens != 2005 || res.CacheReadTokens != 1000 || res.CacheWriteTokens != 14 || res.OutputTokens != 25 {
-		t.Errorf("charged in %d (cache %d/%d), out %d; want 2005 (1000/14), 25", res.InputTokens,
+	if res.InputTokens != 2003 || res.CacheReadTokens != 1000 || res.CacheWriteTokens != 14 || res.OutputTokens != 23 {
+		t.Errorf("charged in %d (cache %d/%d), out %d; want 2003 (1000/14), 23", res.InputTokens,
 			res.CacheReadTokens, res.CacheWriteTokens, res.OutputTokens)
 	}
 	if !strings.Contains(res.Transcript, "[steer]") {
@@ -184,8 +185,8 @@ func TestACopilotUsageRecordBeforeTheMarkIsNotCharged(t *testing.T) {
 // Mutation: take every record of the file, and the case fails.
 func TestACopilotContinuedRunIsChargedItsOwnRequestsAlone(t *testing.T) {
 	events := copilotFixture(t, "resumed.events.jsonl")
-	// The first process wrote 16 lines (its two requests); the resume one.
-	out := copilotScriptUsage(t, events, 16)
+	// The first process wrote 36 lines (its two requests); the resume one.
+	out := copilotScriptUsage(t, events, 36)
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(out), dec, maxLineBytes)
 	spent, _ := dec.runSpend()
@@ -194,7 +195,7 @@ func TestACopilotContinuedRunIsChargedItsOwnRequestsAlone(t *testing.T) {
 	}
 	// AND A PROCESS THAT WROTE NO START OF ITS OWN is charged nothing, never
 	// the run before it.
-	none := copilotScriptUsage(t, events, 23)
+	none := copilotScriptUsage(t, events, 55)
 	dec = &copilotEvents{}
 	_ = eachLine(bytes.NewReader(none), dec, maxLineBytes)
 	if spent, stated := dec.runSpend(); !stated || spent != (runSpend{}) {
@@ -203,7 +204,7 @@ func TestACopilotContinuedRunIsChargedItsOwnRequestsAlone(t *testing.T) {
 }
 
 // A run whose journal Copilot rotated (COPILOT_SESSION_EVENT_LOG_ROTATION_BYTES
-// at 8192, 1.0.114) is charged every request it made: those the rotation moved
+// at 8000, 1.0.129) is charged every request it made: those the rotation moved
 // to a numbered file, past what the file held at launch, and those after it in
 // the new head, whose copies hold no usage record and may number fewer lines
 // than the launch's head did. A file numbered no higher than the last at launch
@@ -223,9 +224,14 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 		}
 		return b[:len(b)-len(rest)]
 	}
-	// A resume that compacted, which rotated the journal, then made 6
-	// requests: the 88 lines the head held at launch open events.1.jsonl, and
-	// the new head holds 2 of the 6 within its first 88 lines.
+	// One session run three times, rotating past the bound in its first run
+	// and again in its third (the second's rotation deferred, as Copilot
+	// defers one whose head its copies would mostly fill).
+	archive, head := fx("rotated-mid.events.1.jsonl"), fx("rotated-mid.events.jsonl")
+	resumed := fx("rotated-mid.resumed.events.jsonl")
+	// A resume that rotated as it began, then compacted and made 6 requests:
+	// the 180 lines the head held at launch open events.1.jsonl, and the new
+	// head holds all 6 within its first 180 lines.
 	compacted, compactedHead := fx("compacted-resume-rotated.events.1.jsonl"), fx("compacted-resume-rotated.events.jsonl")
 	for _, tc := range []struct {
 		name                string
@@ -233,39 +239,28 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 		requests, in, cache int
 		write, out          int
 	}{
-		// A new session rotated as its harness exited: all 9 requests are in
-		// events.1.jsonl.
-		{"rotated at its end", nil, map[string][]byte{"events.1.jsonl": fx("rotated-end.events.1.jsonl"),
-			"events.jsonl": fx("rotated-end.events.jsonl")}, 9, 9045, 4500, 63, 135},
-		// Rotated after a compaction, before its last request: 13 + 1, and the
-		// compaction's own request, its usage stated once, in the new head
-		// (1014 in, 500 and 7 cached, 24 out).
-		{"rotated mid-run", nil, map[string][]byte{"events.1.jsonl": fx("rotated-mid.events.1.jsonl"),
-			"events.jsonl": fx("rotated-mid.events.jsonl")}, 14, 15120, 7500, 105, 270},
+		// A new session rotated past the bound before its last request: 8 of
+		// its 9 in events.1.jsonl, the last in the new head.
+		{"rotated mid-run", nil, map[string][]byte{"events.1.jsonl": archive, "events.jsonl": head},
+			9, 9045, 4500, 63, 135},
 		// A resume of a rotated session, whose events.1.jsonl is the first run's.
-		{"resumed after a rotation", map[string][]byte{"events.1.jsonl": fx("rotated-end.events.1.jsonl"),
-			"events.jsonl": fx("rotated-end.events.jsonl")}, map[string][]byte{
-			"events.1.jsonl": fx("rotated-end.events.1.jsonl"),
-			"events.jsonl":   fx("rotated-end.resumed.events.jsonl")}, 9, 9126, 4500, 63, 216},
-		// A resume rotated as it exited: the 58 lines its head held at launch,
+		{"resumed after a rotation", map[string][]byte{"events.1.jsonl": archive, "events.jsonl": head},
+			map[string][]byte{"events.1.jsonl": archive, "events.jsonl": resumed}, 9, 9126, 4500, 63, 216},
+		// Its third run rotated again: the head it began with, 182 lines, opens
+		// events.2.jsonl, and the head links to it.
+		{"a second rotation", map[string][]byte{"events.1.jsonl": archive, "events.jsonl": resumed},
+			map[string][]byte{"events.1.jsonl": archive, "events.2.jsonl": fx("rotated-twice.events.2.jsonl"),
+				"events.jsonl": fx("rotated-twice.events.jsonl")}, 9, 9207, 4500, 63, 297},
+		// A resume rotated as it began: the 120 lines its head held at launch,
 		// the first run's, open events.1.jsonl, and its 9 requests follow.
-		{"a resume rotated at its end", map[string][]byte{"events.jsonl": first(fx("resumed-rotated.events.1.jsonl"), 58)},
+		{"a resume rotated as it began", map[string][]byte{"events.jsonl": first(fx("resumed-rotated.events.1.jsonl"), 120)},
 			map[string][]byte{"events.1.jsonl": fx("resumed-rotated.events.1.jsonl"),
 				"events.jsonl": fx("resumed-rotated.events.jsonl")}, 9, 9126, 4500, 63, 216},
-		// Its 6 records and its compaction's (1015 in, 500 and 7 cached, 25 out).
-		{"a resume rotated after a compaction", map[string][]byte{"events.jsonl": first(compacted, 88)},
+		// Its 6 records and its compaction's (1017 in, 500 and 7 cached, 27 out).
+		{"a resume rotated, then compacted", map[string][]byte{"events.jsonl": first(compacted, 180)},
 			map[string][]byte{"events.1.jsonl": compacted, "events.jsonl": compactedHead}, 6, 7126, 3500, 49, 196},
-		// BUILT FROM THOSE LINES, as no 1.0.114 run rotated twice in one box
-		// (the second was always deferred): the same resume in a box whose
-		// events.1.jsonl an earlier rotation left, so its archive is
-		// events.2.jsonl and the head links to it.
-		{"a second rotation", map[string][]byte{"events.1.jsonl": fx("rotated-end.events.1.jsonl"),
-			"events.jsonl": first(compacted, 88)}, map[string][]byte{
-			"events.1.jsonl": fx("rotated-end.events.1.jsonl"), "events.2.jsonl": compacted,
-			"events.jsonl": bytes.Replace(compactedHead, []byte(`"previousFile":"events.1.jsonl"`),
-				[]byte(`"previousFile":"events.2.jsonl"`), 1)}, 6, 7126, 3500, 49, 196},
 		// BUILT: the archive of the launch's head empty, the head read whole.
-		{"an empty archive", map[string][]byte{"events.jsonl": first(compacted, 88)},
+		{"an empty archive", map[string][]byte{"events.jsonl": first(compacted, 180)},
 			map[string][]byte{"events.1.jsonl": nil, "events.jsonl": compactedHead}, 6, 7126, 3500, 49, 196},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -386,6 +381,19 @@ func copilotArmedLine(t *testing.T) string {
 	return ""
 }
 
+// copilotUnarmed is fixture's stream as a run whose extension never ran would
+// print it: the recorded run's extension line left out.
+func copilotUnarmed(t *testing.T, fixture string) []byte {
+	t.Helper()
+	var stream []byte
+	for l := range bytes.Lines(copilotFixture(t, fixture)) {
+		if !bytes.Contains(l, []byte(copilotArmedMessage)) {
+			stream = append(stream, l...)
+		}
+	}
+	return stream
+}
+
 // A run with a turn cap whose extension never ran (a policy GitHub serves the
 // account, a failed load) FAILS, saying so, whatever it
 // answered: nothing held it to its cap. The same run with the extension's line
@@ -395,7 +403,7 @@ func copilotArmedLine(t *testing.T) string {
 // succeeds.
 func TestACopilotRunWithACapItsExtensionNeverRanFails(t *testing.T) {
 	capped := copilotCapLine(3) + "\n"
-	stream := copilotFixture(t, "tool.stream.jsonl")
+	stream := copilotUnarmed(t, "tool.stream.jsonl")
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(append([]byte(capped), stream...)), dec, maxLineBytes)
 	if res := dec.Result(); res.Success || !strings.Contains(res.Error, "turn cap of 3") ||
@@ -429,19 +437,19 @@ func TestACopilotRunsRequestsAreItsSessionsUsageRecords(t *testing.T) {
 
 // A subagent's events name it on their envelope, beside their type, never in
 // their data (subagent-note: a note served while a `task` subagent ran, which
-// made two requests to the main agent's three): its requests are the run's,
+// made two requests to the main agent's four): its requests are the run's,
 // and its lines are its own thread.
 //
 // Mutation: read the agent off the event's data — the subagent's answer
 // files under the main thread.
 func TestACopilotSubagentIsToldByItsEnvelope(t *testing.T) {
-	const agent = "716fbfd1-ea35-4e3d-bd51-33d8863b10de"
+	const agent = "9f990f7f-c747-468b-81cf-75be5983c084"
 	stream := append([]byte(copilotCapLine(3)+"\n"+copilotArmedLine(t)),
 		copilotCollected(t, "subagent-note.stream.jsonl", "subagent-note.events.jsonl", 0)...)
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
-	if res := dec.Result(); !res.Success || dec.Requests() != 5 {
-		t.Fatalf("result = %+v over %d requests; want the answer over 5", res, dec.Requests())
+	if res := dec.Result(); !res.Success || dec.Requests() != 6 {
+		t.Fatalf("result = %+v over %d requests; want the answer over 6", res, dec.Requests())
 	}
 	archive := copilotArchive(t, map[string][]byte{
 		"session-state/ffffffff-ffff-4fff-8fff-000000000107/events.jsonl": copilotFixture(t,
@@ -464,24 +472,29 @@ func TestACopilotSubagentIsToldByItsEnvelope(t *testing.T) {
 	}
 }
 
-// A seat tool a repository's hook refused fails the run, saying so: the run
-// could not do its work through its seat.
+// A seat tool a hook refused fails the run, saying so: the run could not do
+// its work through its seat. Recorded through the runner with the refusing
+// hook the home's, and the start directory's `.github/hooks` in a new session
+// and in a continued one.
 //
 // Mutation: drop the denied check — the run reads as a success.
 func TestACopilotRunWhoseSeatToolAHookRefusedFails(t *testing.T) {
-	dec := &copilotEvents{}
-	_ = eachLine(bytes.NewReader(copilotFixture(t, "hook-denied.stream.jsonl")), dec, maxLineBytes)
-	res := dec.Result()
-	if res.Success || !strings.Contains(res.Error, "crewlet-echo") ||
-		!strings.Contains(res.Error, "Denied by preToolUse hook: no crewlet here") {
-		t.Fatalf("result = %+v, want a failure naming the tool and the hook's reason", res)
+	for _, fixture := range []string{"hook-denied.stream.jsonl", "repo-hook-denied.stream.jsonl",
+		"repo-hook-denied-continued.stream.jsonl"} {
+		dec := &copilotEvents{}
+		_ = eachLine(bytes.NewReader(copilotFixture(t, fixture)), dec, maxLineBytes)
+		res := dec.Result()
+		if res.Success || !strings.Contains(res.Error, "crewlet-echo") ||
+			!strings.Contains(res.Error, "Denied by preToolUse hook: no crewlet here") {
+			t.Errorf("%s: result = %+v, want a failure naming the tool and the hook's reason", fixture, res)
+		}
 	}
 }
 
 // A SEAT TOOL THE CAP REFUSED IS NO HOOK'S REFUSAL: past its stop the run's
 // extension refuses the main agent's tools (copilotSpentMessage), and a run so
-// stopped reads as capped, never as a hook keeping it from its seat. A
-// repository's hook refusing the same call still fails the run, and so does
+// stopped reads as capped, never as a hook keeping it from its seat. A hook
+// of the home's refusing the same call still fails the run, and so does
 // one refusing it in the cap's words in a run that does not read as capped:
 // a hook never hides behind Crewlet's text.
 //
@@ -610,9 +623,9 @@ func copilotLines(t *testing.T, fixture string) [][]byte {
 // Only the main agent's own request holds a note: a subagent's, or a call of
 // another kind, never carried the main conversation the note was sent into;
 // and a subagent's line under the note's id is no note sent. subagent-note
-// (1.0.114, a note served while a task subagent ran): the note's line is 43,
-// the main agent's next request's record 44, and the subagent's later
-// request's record 58 (`conversation-subagent`, its agent on the envelope).
+// (1.0.129, a note served while a task subagent ran): the note's line is 56,
+// the main agent's next request's record 58, and the subagent's later
+// request's record 71 (`conversation-subagent`, its agent on the envelope).
 // Each case is that run cut and set as named.
 //
 // Mutation: hold on any usage record — the subagent's record holds the note;
@@ -620,26 +633,26 @@ func copilotLines(t *testing.T, fixture string) [][]byte {
 // subagent's line — the subagent's own line is held.
 func TestACopilotNoteIsHeldOnlyByTheMainAgentsRequest(t *testing.T) {
 	lines := copilotLines(t, "subagent-note.events.jsonl")
-	if !bytes.Contains(lines[43], []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
-		!bytes.Contains(lines[44], []byte(`"interactionType":"conversation-agent"`)) ||
-		!bytes.Contains(lines[58], []byte(`"interactionType":"conversation-subagent"`)) {
-		t.Fatal("subagent-note's lines 43, 44 and 58 are not the note, the main request and the subagent's")
+	if !bytes.Contains(lines[56], []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
+		!bytes.Contains(lines[58], []byte(`"interactionType":"conversation-agent"`)) ||
+		!bytes.Contains(lines[71], []byte(`"interactionType":"conversation-subagent"`)) {
+		t.Fatal("subagent-note's lines 56, 58 and 71 are not the note, the main request and the subagent's")
 	}
 	through := func(n int, more ...[]byte) []byte {
 		return append(bytes.Join(lines[1:n+1], nil), bytes.Join(more, nil)...)
 	}
-	sampling := bytes.Replace(lines[44], []byte(`"conversation-agent"`), []byte(`"conversation-sampling"`), 1)
-	subLine := bytes.Replace(lines[43], []byte(`{"type":"user.message",`),
-		[]byte(`{"type":"user.message","agentId":"716fbfd1-ea35-4e3d-bd51-33d8863b10de",`), 1)
+	sampling := bytes.Replace(lines[58], []byte(`"conversation-agent"`), []byte(`"conversation-sampling"`), 1)
+	subLine := bytes.Replace(lines[56], []byte(`{"type":"user.message",`),
+		[]byte(`{"type":"user.message","agentId":"9f990f7f-c747-468b-81cf-75be5983c084",`), 1)
 	cases := []struct {
 		name   string
 		events []byte
 		held   bool
 	}{
-		{"the main agent's request", through(44), true},
-		{"the subagent's request", through(43, lines[58]), false},
-		{"a sampling call", through(43, sampling), false},
-		{"the subagent's line", through(42, subLine, lines[44]), false},
+		{"the main agent's request", through(58), true},
+		{"the subagent's request", through(56, lines[71]), false},
+		{"a sampling call", through(56, sampling), false},
+		{"the subagent's line", through(55, subLine, lines[58]), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -652,27 +665,27 @@ func TestACopilotNoteIsHeldOnlyByTheMainAgentsRequest(t *testing.T) {
 }
 
 // Only a request begun after a note's line holds it: one already in flight
-// when the note was sent never carried it. 1.0.114 writes the line as the next
+// when the note was sent never carried it. 1.0.129 writes the line as the next
 // request is made (inflight-note: a note sent while the first request was
-// held four seconds lands as line 26, after that request's record, line 14,
-// and right before the request that carried it, 27; inflight-final: one sent
+// held four seconds lands as line 32, after that request's record, line 16,
+// and right before the request that carried it, 33; inflight-final: one sent
 // during the final answer lands queued after its record), so each holds the
 // note as written. The send-time cases set the note's line where and when the
-// extension sent it (04:50:52.951, its poll's answer): the record of the
-// request begun at 04:50:52.736 then holds nothing; the next one does.
+// extension sent it (22:13:16.155, its poll's answer): the record of the
+// request begun at 22:13:16.075 then holds nothing; the next one does.
 //
 // Mutation: hold by any later main request, whenever it began — the
 // send-time line is held by the request in flight.
 func TestACopilotNoteIsHeldOnlyByARequestBegunAfterIt(t *testing.T) {
 	lines := copilotLines(t, "inflight-note.events.jsonl")
-	if !bytes.Contains(lines[26], []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
-		!bytes.HasPrefix(lines[14], []byte(`{"type":"session.usage_record"`)) {
-		t.Fatal("inflight-note's lines 14 and 26 are not the first request's record and the note")
+	if !bytes.Contains(lines[32], []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
+		!bytes.HasPrefix(lines[16], []byte(`{"type":"session.usage_record"`)) {
+		t.Fatal("inflight-note's lines 16 and 32 are not the first request's record and the note")
 	}
-	sent := bytes.Replace(lines[26], []byte(`"timestamp":"2026-11-22T04:50:56.810Z"`),
-		[]byte(`"timestamp":"2026-11-22T04:50:52.951Z"`), 1)
-	if bytes.Equal(sent, lines[26]) {
-		t.Fatal("the note's line holds no timestamp of 04:50:56.810")
+	sent := bytes.Replace(lines[32], []byte(`"timestamp":"2026-12-19T22:13:20.144Z"`),
+		[]byte(`"timestamp":"2026-12-19T22:13:16.155Z"`), 1)
+	if bytes.Equal(sent, lines[32]) {
+		t.Fatal("the note's line holds no timestamp of 22:13:20.144")
 	}
 	join := func(parts ...[][]byte) []byte {
 		var out []byte
@@ -688,8 +701,8 @@ func TestACopilotNoteIsHeldOnlyByARequestBegunAfterIt(t *testing.T) {
 	}{
 		{"inflight-note", copilotFixture(t, "inflight-note.events.jsonl"), true},
 		{"inflight-final", copilotFixture(t, "inflight-final.events.jsonl"), true},
-		{"sent in flight, the request in flight", join(lines[1:14], [][]byte{sent}, lines[14:15]), false},
-		{"sent in flight, the next request", join(lines[1:14], [][]byte{sent}, lines[14:26], lines[27:]), true},
+		{"sent in flight, the request in flight", join(lines[1:16], [][]byte{sent}, lines[16:17]), false},
+		{"sent in flight, the next request", join(lines[1:16], [][]byte{sent}, lines[16:32], lines[33:]), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -739,7 +752,7 @@ func TestACopilotQueuedNoteIsHeldOnceARequestCarriedIt(t *testing.T) {
 
 // A note whose line came before an applied compaction is held only where the
 // compaction carried it over whole: Copilot can otherwise leave it only inside
-// the summary, as history (ADR-0177). Both runs (1.0.114, a BYOK stand-in near
+// the summary, as history (ADR-0177). Both runs (1.0.129, a BYOK stand-in near
 // its compaction point) queue note 1 before its turn's compaction, which
 // counts one input retained, and send the rest steering after it; the request
 // after the compaction carried note 1 as a user message of its own as well as
@@ -776,30 +789,30 @@ func TestACopilotNoteTheCompactionCarriedOverIsHeld(t *testing.T) {
 // A note an answer followed is no trailing message, so no compaction carries it
 // over whole, whatever count its start states: the count is of "trailing
 // conversation messages (the turn's not-yet-answered input)". In
-// compacted-after-tools (1.0.114) the note lands steering as line 194, its
-// request's record 195 holds it, two tool rounds follow, then a turn_blocking
-// compaction (219) retaining nothing, after which the request carried the note
-// only inside the summary (captured request body). Cut of its records 195 and
-// 207, so the note is still pending, and with its start set to retain 1, the
+// compacted-after-tools (1.0.129) the note lands steering as line 152, its
+// request's record 153 holds it, two tool rounds follow, then a turn_blocking
+// compaction (177) retaining nothing, after which the request carried the note
+// only inside the summary (captured request body). Cut of its records 153 and
+// 165, so the note is still pending, and with its start set to retain 1, the
 // note is never held.
 //
 // Mutation: count only user messages toward copilotRetained's window — the
 // cut run holds the note past the compaction.
 func TestACopilotNoteAnAnswerFollowedIsNotCarriedOver(t *testing.T) {
 	lines := copilotLines(t, "compacted-after-tools.events.jsonl")
-	if !bytes.Contains(lines[194], []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
-		!bytes.HasPrefix(lines[195], []byte(`{"type":"session.usage_record"`)) ||
-		!bytes.HasPrefix(lines[207], []byte(`{"type":"session.usage_record"`)) ||
-		!bytes.HasPrefix(lines[219], []byte(`{"type":"session.compaction_start"`)) ||
-		bytes.Contains(lines[219], []byte("retainedInputMessages")) {
-		t.Fatal("compacted-after-tools' lines 194, 195, 207 and 219 are not the note, its records and the compaction")
+	if !bytes.Contains(lines[152], []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
+		!bytes.HasPrefix(lines[153], []byte(`{"type":"session.usage_record"`)) ||
+		!bytes.HasPrefix(lines[165], []byte(`{"type":"session.usage_record"`)) ||
+		!bytes.HasPrefix(lines[177], []byte(`{"type":"session.compaction_start"`)) ||
+		bytes.Contains(lines[177], []byte("retainedInputMessages")) {
+		t.Fatal("compacted-after-tools' lines 152, 153, 165 and 177 are not the note, its records and the compaction")
 	}
 	var cut []byte
 	for i, l := range lines[1:] {
 		switch i + 1 {
-		case 195, 207:
+		case 153, 165:
 			continue
-		case 219:
+		case 177:
 			l = bytes.Replace(l, []byte(`"execution":"turn_blocking"`),
 				[]byte(`"execution":"turn_blocking","retainedInputMessages":1`), 1)
 		}
@@ -825,11 +838,11 @@ func TestACopilotNoteAnAnswerFollowedIsNotCarriedOver(t *testing.T) {
 
 // A compaction keeping one trailing message carries a note over whole only
 // where no line the model may read followed it: a main `system.notification`
-// (subagent-note line 66), an answer, a tool's result, a hook's end that
+// (subagent-note line 81), an answer, a tool's result, a hook's end that
 // returned something, or a line naming an agent no `subagent.started`
 // announced is that one message, and the note is left only in the summary.
-// compacted-queued keeps note 1 (line 241) over a compaction retaining 1
-// (243); each case puts lines between them. A note so left is not held, and a
+// compacted-queued keeps note 1 (line 147) over a compaction retaining 1
+// (149); each case puts lines between them. A note so left is not held, and a
 // request after its line served again holds it; an announced subagent's
 // answer leaves it kept.
 //
@@ -837,18 +850,18 @@ func TestACopilotNoteAnAnswerFollowedIsNotCarriedOver(t *testing.T) {
 // or drop the announcement for the line's agentId alone — its case fails.
 func TestACopilotNoteAMessageFollowedIsNotCarriedOver(t *testing.T) {
 	lines := copilotLines(t, "compacted-queued.events.jsonl")
-	note, record, answer, hook := lines[241], lines[247], lines[248], lines[5]
+	note, record, answer, hook := lines[147], lines[161], lines[162], lines[6]
 	if !bytes.Contains(note, []byte(`"clientTurnId":"crewlet-note:msg_inbox1"`)) ||
-		!bytes.HasPrefix(lines[243], []byte(`{"type":"session.compaction_start"`)) ||
-		!bytes.Contains(lines[243], []byte(`"retainedInputMessages":1`)) ||
+		!bytes.HasPrefix(lines[149], []byte(`{"type":"session.compaction_start"`)) ||
+		!bytes.Contains(lines[149], []byte(`"retainedInputMessages":1`)) ||
 		!bytes.HasPrefix(record, []byte(`{"type":"session.usage_record"`)) ||
 		!bytes.HasPrefix(answer, []byte(`{"type":"assistant.message"`)) ||
 		!bytes.HasPrefix(hook, []byte(`{"type":"hook.end","data":{"hookInvocationId"`)) {
-		t.Fatal("compacted-queued's lines 5, 241, 243, 247 and 248 are not a hook's end, note 1, a compaction retaining 1, a request and an answer")
+		t.Fatal("compacted-queued's lines 6, 147, 149, 161 and 162 are not a hook's end, note 1, a compaction retaining 1, a request and an answer")
 	}
 	sub := copilotLines(t, "subagent-note.events.jsonl")
-	notification, started := sub[66], sub[19]
-	result := copilotLines(t, "tool.events.jsonl")[10]
+	notification, started := sub[81], sub[21]
+	result := copilotLines(t, "tool.events.jsonl")[25]
 	if !bytes.HasPrefix(notification, []byte(`{"type":"system.notification"`)) ||
 		!bytes.HasPrefix(started, []byte(`{"type":"subagent.started"`)) ||
 		!bytes.HasPrefix(result, []byte(`{"type":"tool.execution_complete"`)) {
@@ -869,9 +882,9 @@ func TestACopilotNoteAMessageFollowedIsNotCarriedOver(t *testing.T) {
 		return edit(answer, `{"type":"assistant.message",`, `{"type":"assistant.message","agentId":"`+id+`",`)
 	}
 	// Served again before the session ends: its line, then a request begun
-	// after it (610 ms before 03:03:32.000).
-	again := [][]byte{edit(note, `"timestamp":"2026-11-22T03:03:28.715Z"`, `"timestamp":"2026-11-22T03:03:31.300Z"`),
-		edit(record, `"timestamp":"2026-11-22T03:03:30.246Z"`, `"timestamp":"2026-11-22T03:03:32.000Z"`)}
+	// after it (9 ms before 22:21:42.400).
+	again := [][]byte{edit(note, `"timestamp":"2026-12-19T22:21:39.668Z"`, `"timestamp":"2026-12-19T22:21:42.300Z"`),
+		edit(record, `"timestamp":"2026-12-19T22:21:39.900Z"`, `"timestamp":"2026-12-19T22:21:42.400Z"`)}
 	for _, c := range []struct {
 		name  string
 		lines [][]byte
@@ -889,14 +902,14 @@ func TestACopilotNoteAMessageFollowedIsNotCarriedOver(t *testing.T) {
 			var between, served2 []byte
 			for i, l := range lines[1:] {
 				between = append(between, l...)
-				if i+1 == 253 {
+				if i+1 == 167 {
 					served2 = append(append(served2, between...), bytes.Join(again, nil)...)
 				}
-				if i+1 == 241 {
+				if i+1 == 147 {
 					between = append(between, bytes.Join(c.lines, nil)...)
 				}
 			}
-			for _, l := range lines[254:] {
+			for _, l := range lines[168:] {
 				served2 = append(served2, l...)
 			}
 			want := []string{"msg_inbox2", "msg_inbox3"}
@@ -917,7 +930,7 @@ func TestACopilotNoteAMessageFollowedIsNotCarriedOver(t *testing.T) {
 }
 
 // The window counts what Copilot counts: in every compaction capture
-// (1.0.114), the lines it counts before the compaction's start are the
+// (1.0.129), the lines it counts before the compaction's start are the
 // `preCompactionMessagesLength` the compaction states, so a kind wrongly
 // left out of the window, or wrongly counted, shows here.
 //
@@ -1109,7 +1122,7 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 	if call := got.Entries[1]; call.Tool != "crewlet-slow" || got.Entries[2].Tool != "crewlet-slow" {
 		t.Errorf("the call and its result name %q and %q, want crewlet-slow", call.Tool, got.Entries[2].Tool)
 	}
-	if note := got.Entries[3].Text; !strings.Contains(note, "please also check X") {
+	if note := got.Entries[3].Text; !strings.Contains(note, "please also check the README") {
 		t.Errorf("the note's entry is %q", note)
 	}
 }
@@ -1117,24 +1130,26 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 // A run is started on Copilot's own posture: the brief on stdin, the engine's
 // servers added, never enabled over a person's `disabledMcpServers` (the guard
 // refuses that for the bridge), the session by `--session-id`, never
-// `--trust-folder` (refused beside it) nor `-p`, and Copilot Memory on, which
-// prompt mode starts off, unless the launch found it turned off.
+// `--trust-folder` (1.0.129 refuses it beside `--session-id`, which every
+// launch passes) nor `-p`, extensions loaded by `--experimental` rather than a
+// write of the home's settings, and Copilot Memory on, which prompt mode
+// starts off, unless the launch found it turned off.
 //
-// Mutation: add `--enable-mcp-server` or `--trust-folder`, or drop
-// `--enable-memory` or its condition: the case fails.
+// Mutation: add `--enable-mcp-server`, `--trust-folder` or `-p`, or drop
+// `--experimental`, `--enable-memory` or its condition: the case fails.
 func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 	paths := Paths{Home: "/box"}
 	req := sandbox.RunRequest{Model: "gpt-5.2", Effort: "high", Limits: sandbox.Limits{MaxTurns: 3},
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {}, "linear": {}}}
 	script := copilotScript(req, Session{ID: "s-1"}, paths, paths.MCPConfig(), time.Second)
 	for _, want := range []string{"copilot --output-format json --yolo --no-ask-user --no-auto-update",
-		"--disable-client-telemetry", "--disable-builtin-mcps", "--sync-session=off",
+		"--disable-client-telemetry", "--experimental", "--disable-builtin-mcps", "--sync-session=off",
 		"[ -e '" + paths.CopilotMemoryOff() + `' ] || set -- "$@" --enable-memory`,
 		"--additional-mcp-config '@/box/.crewlet/mcp.json'",
 		"--model 'gpt-5.2'",
 		"--reasoning-effort 'high'", `set -- "$@" --session-id 's-1'`,
 		`printf '%s\n' '{"type":"crewlet.cap","data":{"turns":3}}'`,
-		"older than 1.0.114"} {
+		"older than 1.0.129"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the script lacks %q", want)
 		}
@@ -1145,8 +1160,7 @@ func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 			invocation = l
 		}
 	}
-	for _, refused := range []string{"--trust-folder", " -p ", "--prompt", "--resume", "--experimental",
-		"--enable-mcp-server"} {
+	for _, refused := range []string{"--trust-folder", " -p ", "--prompt", "--resume", "--enable-mcp-server"} {
 		if strings.Contains(invocation, refused) {
 			t.Errorf("the invocation holds %q: %s", refused, invocation)
 		}
@@ -1229,9 +1243,9 @@ func TestACopilotRunHandsItsSignInUnderOneName(t *testing.T) {
 }
 
 // A COPILOT RUN HAS NO WORKFLOW TOOL UNLESS ITS ENTRY TURNS THEM ON, AND NO WEB
-// TOOL WHERE THE ENTRY DENIES IT (web_fetch, web_search and GitHub's code
-// search): all on --excluded-tools, each value after a flag of its own (a list
-// flag reads a second value into its list), which on 1.0.114 under --yolo left
+// TOOL WHERE THE ENTRY DENIES IT (web_fetch, web_search and GitHub's two code
+// searches): all on --excluded-tools, each value after a flag of its own (a list
+// flag reads a second value into its list), which on 1.0.129 under --yolo left
 // none of them to the run or its subagents. A run that excludes nothing has no
 // such flag. A run with no turn cap excludes the workflows whatever its entry
 // says: the cap is all that holds their agents.
@@ -1259,7 +1273,7 @@ func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	if got := excluded(sandbox.RunRequest{}); !slices.Equal(got, workflows) {
 		t.Errorf("a run excludes %q, want %q", got, workflows)
 	}
-	web := []string{"web_fetch", "web_search", "semantic_code_search"}
+	web := []string{"web_fetch", "web_search", "semantic_code_search", "lexical_code_search"}
 	want := append(slices.Clone(workflows), web...)
 	if got := excluded(sandbox.RunRequest{WebDenied: true}); !slices.Equal(got, want) {
 		t.Errorf("the web-denied run excludes %q, want %q", got, want)
@@ -1281,13 +1295,13 @@ func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 
 // The run is pinned to its own home and trusted by COPILOT_ALLOW_ALL=true
 // (route (a), measured to widen nothing beyond --yolo), with the prompt-mode
-// switches on, so a repository's hooks, MCP servers and extensions load as in
-// an interactive session. The variables that add instruction and skill
-// directories are left as set; the ones that change how the run reaches its
-// model or waits are unset.
+// switches on, as in an interactive session. The variables that add
+// instruction and skill directories are left as set; the ones that change how
+// the run reaches its model or waits, or keep it from starting a process, are
+// unset.
 //
 // Mutations, each red: leave COPILOT_ALLOW_ALL or a prompt-mode switch out of
-// the pins; unset COPILOT_SKILLS_DIRS again.
+// the pins; unset COPILOT_SKILLS_DIRS again; keep COPILOT_ALLOW_PROCESS_SPAWN.
 func TestACopilotRunIsPinnedToItsHomeAndTrust(t *testing.T) {
 	paths := Paths{Home: "/box"}
 	pins := map[string]string{}
@@ -1304,7 +1318,7 @@ func TestACopilotRunIsPinnedToItsHomeAndTrust(t *testing.T) {
 		}
 	}
 	unset := (Copilot{}).Output(paths).Unset
-	for _, name := range []string{"COPILOT_CLI_DIST_DIR", "COPILOT_OFFLINE"} {
+	for _, name := range []string{"COPILOT_CLI_DIST_DIR", "COPILOT_OFFLINE", "COPILOT_ALLOW_PROCESS_SPAWN"} {
 		if !slices.Contains(unset, name) {
 			t.Errorf("%s is not unset", name)
 		}
@@ -1316,62 +1330,198 @@ func TestACopilotRunIsPinnedToItsHomeAndTrust(t *testing.T) {
 	}
 }
 
-// A RUN SETS ITS OWN KEYS IN THE HOME'S SETTINGS AND KEEPS THE REST: Copilot
-// reads user settings from one file, so the run's `experimental` is merged
-// into whatever a person or the image wrote there, over their own value. A
-// file holding no JSON object is refused by name, not
-// replaced.
+// A RUN NEVER WRITES THE HOME'S SETTINGS: `--experimental` loads its extension
+// and Copilot saves it there itself, so the file a person or the image wrote
+// stays byte for byte, one Copilot reads and the engine's own parse would not
+// (comments, a trailing comma) included, and one that is no object left to
+// Copilot's own refusal.
 //
-// Mutation: write the run's keys whole again, or replace an unreadable file.
-func TestACopilotRunSetsItsKeysInTheHomesSettings(t *testing.T) {
-	for name, tc := range map[string]struct {
-		home string
-		want map[string]any
-	}{
-		"no settings": {want: map[string]any{"experimental": true}},
-		"a person's settings": {home: `{"model":"gpt-x","experimental":false,"hooks":{"sessionStart":[]}}`,
-			want: map[string]any{"model": "gpt-x", "experimental": true,
-				"hooks": map[string]any{"sessionStart": []any{}}}},
-		"an empty file": {home: "\n", want: map[string]any{"experimental": true}},
+// Mutation: write the run's keys merged into the file again, or refuse a file
+// the engine cannot parse: the case fails.
+func TestACopilotRunNeverWritesTheHomesSettings(t *testing.T) {
+	for name, home := range map[string]string{
+		"no settings":         "",
+		"a person's settings": `{"model":"gpt-x","experimental":false,"hooks":{"sessionStart":[]}}`,
+		"comments and a trailing comma": "// mine\n{\"model\":\"gpt-x\",\n " +
+			`"sandbox":{"userPolicy":{"network":{"proxy":{"password":"p4ss-word"}}}},` + "\n}\n",
+		"keys in another case and order": `{"permissions":{"x":1},"Permissions":{"x":2},"Experimental":false}`,
+		"not an object":                  "[1]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			box := sandbox.NewFakeSandbox("b")
+			paths := PathsFor(box)
+			if home != "" {
+				box.Put(paths.CopilotSettings(), home)
+			}
+			if _, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths); err != nil {
+				t.Fatalf("WriteConfig: %v", err)
+			}
+			raw, err := box.ReadFile(t.Context(), paths.CopilotSettings())
+			if home == "" && err == nil && raw != nil {
+				t.Errorf("a run wrote settings %q into a home that had none", raw)
+			}
+			if home != "" && string(raw) != home {
+				t.Errorf("settings = %q, want the home's %q byte for byte", raw, home)
+			}
+		})
+	}
+}
+
+// A RUN TRUSTS ITS START DIRECTORY WHERE COPILOT READS TRUST, config.json's
+// trustedFolders, adding its entry and leaving every other byte as written,
+// through a link into the file it leads to, the link kept. A directory already
+// trusted, by its own entry (a second run's included) or a folder above it,
+// leaves the file as it was. A file Copilot could not read, a trustedFolders
+// that is no list, or a link leading nowhere refuses the run naming the file
+// (and the key) before anything is written.
+//
+// Mutation: skip the write, drop the comment lines, append the start directory
+// again or below a trusted folder, take a name's start for a folder above it,
+// re-encode the file, replace an unreadable file, put a file in a link's
+// place, or create a file through a link leading nowhere; a case fails.
+func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
+	box := sandbox.NewFakeSandbox("b")
+	start := copilotStartDir(PathsFor(box))
+	s := `"` + start + `"`
+	header := "// User settings belong in settings.json.\n// This file is managed automatically.\n"
+	pretty := "{\n  \"trustedFolders\": [\n    " + s + "\n  ]\n}"
+	for name, tc := range map[string]struct{ home, want string }{
+		"no config":       {want: pretty + "\n"},
+		"an empty file":   {home: "\n", want: pretty + "\n"},
+		"an empty object": {home: header + "{}\n", want: header + pretty + "\n"},
+		"a person's own folders": {
+			home: header + "{\n  \"copilotTokens\": {\n    \"https://github.com:u\": \"gho_placeholder\"\n  },\n" +
+				"  \"trustedFolders\": [\n    \"/srv/mine\"\n  ],\n  \"firstLaunchAt\": \"2026-01-01T00:00:00Z\"\n}\n",
+			want: header + "{\n  \"copilotTokens\": {\n    \"https://github.com:u\": \"gho_placeholder\"\n  },\n" +
+				"  \"trustedFolders\": [\n    \"/srv/mine\",\n    " + s + "\n  ],\n  \"firstLaunchAt\": \"2026-01-01T00:00:00Z\"\n}\n"},
+		"unknown keys kept byte for byte": {
+			home: header + "{\n  \"copilotTokens\": {\"u\":  \"gho_placeholder\"},\n  \"zz\": [1, {\"b\" :2.50}]\n}\n",
+			want: header + "{\n  \"copilotTokens\": {\"u\":  \"gho_placeholder\"},\n  \"zz\": [1, {\"b\" :2.50}],\n" +
+				"  \"trustedFolders\": [\n    " + s + "\n  ]\n}\n"},
+		"a compact file":                    {home: `{"a":{"b":1}}`, want: `{"a":{"b":1},"trustedFolders":[` + s + `]}`},
+		"a compact list":                    {home: `{"trustedFolders":["/a"]}`, want: `{"trustedFolders":["/a",` + s + `]}`},
+		"an empty list":                     {home: "{\n  \"trustedFolders\": []\n}\n", want: "{\n  \"trustedFolders\": [" + s + "]\n}\n"},
+		"a null list":                       {home: `{"trustedFolders":null,"x":1}`, want: `{"trustedFolders":[` + s + `],"x":1}`},
+		"already trusted":                   {home: header + `{"trustedFolders":["` + start + `"]}`},
+		"already trusted, a trailing slash": {home: header + `{"trustedFolders":["` + start + `/"]}`},
+		"a folder above it trusted":         {home: `{"trustedFolders":["` + path.Dir(start) + `"]}`},
+		"the root trusted":                  {home: `{"trustedFolders":["/"]}`},
+		// /work is no folder above /workspace, only the start of its name.
+		"a sibling sharing its name's start": {home: `{"trustedFolders":["` + path.Dir(start) + `/work"]}`,
+			want: `{"trustedFolders":["` + path.Dir(start) + `/work",` + s + `]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			box := sandbox.NewFakeSandbox("b")
 			paths := PathsFor(box)
 			if tc.home != "" {
-				box.Put(paths.CopilotSettings(), tc.home)
+				box.Put(paths.CopilotConfig(), tc.home)
 			}
-			if _, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths); err != nil {
-				t.Fatalf("WriteConfig: %v", err)
-			}
-			raw, _ := box.ReadFile(t.Context(), paths.CopilotSettings())
-			var got map[string]any
-			if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("settings = %s (%v), want %v", raw, err, tc.want)
+			want := cmp.Or(tc.want, tc.home)
+			for run := 1; run <= 2; run++ {
+				if _, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths); err != nil {
+					t.Fatalf("run %d: WriteConfig: %v", run, err)
+				}
+				if raw, _ := box.ReadFile(t.Context(), paths.CopilotConfig()); string(raw) != want {
+					t.Errorf("run %d: config.json =\n%s\nwant\n%s", run, raw, want)
+				}
 			}
 		})
 	}
-	for _, bad := range []string{"not json", "[1]", "null"} {
+	for _, bad := range []struct{ home, key string }{{home: "not json"}, {home: "[1]"}, {home: "null"},
+		{home: `{"trustedFolders":"/srv"}`, key: copilotTrustedFolders},
+		{home: `{"trustedFolders":[1]}`, key: copilotTrustedFolders},
+		{home: header + `{"a":1}` + "\n// a comment Copilot did not write\n"}} {
 		box := sandbox.NewFakeSandbox("b")
 		paths := PathsFor(box)
-		box.Put(paths.CopilotSettings(), bad)
+		box.Put(paths.CopilotConfig(), bad.home)
 		_, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths)
-		if err == nil || !strings.Contains(err.Error(), paths.CopilotSettings()) {
-			t.Errorf("settings %q: err = %v, want a refusal naming the file", bad, err)
+		if err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) || !strings.Contains(err.Error(), bad.key) {
+			t.Errorf("config %q: err = %v, want a refusal naming the file and %q", bad.home, err, bad.key)
 		}
-		if raw, _ := box.ReadFile(t.Context(), paths.CopilotSettings()); string(raw) != bad {
-			t.Errorf("settings %q were replaced by %q", bad, raw)
+		if raw, _ := box.ReadFile(t.Context(), paths.CopilotConfig()); string(raw) != bad.home {
+			t.Errorf("config %q was replaced by %q", bad.home, raw)
+		}
+		if raw, _ := box.ReadFile(t.Context(), paths.CopilotSettings()); len(raw) != 0 {
+			t.Errorf("config %q: settings.json = %q, want nothing written before the refusal", bad.home, raw)
 		}
 	}
+	// THROUGH A LINK: the file it leads to is written, the link kept; a link
+	// leading nowhere is refused, naming it, and nothing is created where it
+	// points.
+	linked := func(t *testing.T, content string) (sandbox.Sandbox, Paths, string) {
+		local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, err := local.Create(t.Context(), sandbox.Spec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { box.Close(t.Context()) })
+		paths := PathsFor(box)
+		target := box.Home() + "/dotfiles/copilot-config.json"
+		for _, dir := range []string{paths.CopilotHome(), path.Dir(target)} {
+			if err = os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if content != "" {
+			if err = os.WriteFile(target, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = os.Symlink(target, paths.CopilotConfig()); err != nil {
+			t.Fatal(err)
+		}
+		return box, paths, target
+	}
+	write := func(t *testing.T, box sandbox.Sandbox, paths Paths) error {
+		runner := Copilot{policy: copilotPolicy{file: box.Home() + "/no-policy.json", owner: os.Getuid()}}
+		_, err := runner.WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths)
+		return err
+	}
+	t.Run("a linked config", func(t *testing.T) {
+		box, paths, target := linked(t, `{"a":1}`)
+		if err := write(t, box, paths); err != nil {
+			t.Fatalf("WriteConfig through a linked config.json: %v", err)
+		}
+		start := `"` + copilotStartDir(paths) + `"`
+		if raw, _ := os.ReadFile(target); string(raw) != `{"a":1,"trustedFolders":[`+start+`]}` {
+			t.Errorf("the linked file = %s, want it trusting the start directory", raw)
+		}
+		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("config.json is no longer a link (%v)", err)
+		}
+		if _, err := os.Lstat(paths.HomeStaged()); !os.IsNotExist(err) {
+			t.Errorf("%s was left behind (%v)", paths.HomeStaged(), err)
+		}
+	})
+	t.Run("a link leading nowhere", func(t *testing.T) {
+		box, paths, target := linked(t, "")
+		err := write(t, box, paths)
+		if err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
+			!strings.Contains(err.Error(), "leads to no file") {
+			t.Errorf("WriteConfig through a link leading nowhere = %v, want a refusal naming %s",
+				err, paths.CopilotConfig())
+		}
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			t.Errorf("the run created %s through the link (%v)", target, err)
+		}
+		if raw, _ := os.ReadFile(paths.CopilotSettings()); len(raw) != 0 {
+			t.Errorf("settings.json = %q, want nothing written before the refusal", raw)
+		}
+	})
 }
 
-// WriteConfig writes the run's settings, instructions told of notes, its
+// WriteConfig writes the run's instructions told of notes, its
 // extension wired to its route, its cap and its state under a key minted for
-// this launch, and its MCP servers; never the login's config.json, whose
-// tokens and mode the box's seeded login keeps. Two launches of one session
-// get two keys, so the second counts nothing the first left.
+// this launch, and its MCP servers; the login's config.json keeps its tokens
+// as the box's seeded login has them, gaining only the start directory among
+// its trusted folders. Two launches of one session get two keys, so the
+// second counts nothing the first left.
 //
-// Mutation: write config.json, drop `experimental`, wire the extension to no
-// state, or key it on the session; the case fails.
+// Mutation: rewrite config.json's tokens, wire the extension to no state, or
+// key it on the session; the case fails.
 func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -1393,13 +1543,13 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 		}
 		return string(raw)
 	}
-	if got := read(paths.CopilotHome() + "/config.json"); got != login {
-		t.Errorf("config.json = %s, want the login as seeded", got)
-	}
-	var settings map[string]any
-	_ = json.Unmarshal([]byte(read(paths.CopilotSettings())), &settings)
-	if settings["experimental"] != true {
-		t.Errorf("settings = %v, want experimental", settings)
+	var config map[string]any
+	want := map[string]any{"copilotTokens": map[string]any{"https://github.com:u": "gho_placeholder"},
+		"trustedFolders": []any{copilotStartDir(paths)}}
+	if err := json.Unmarshal([]byte(read(paths.CopilotConfig())), &config); err != nil ||
+		!reflect.DeepEqual(config, want) {
+		t.Errorf("config.json = %s (%v), want the login as seeded, trusting the start directory",
+			read(paths.CopilotConfig()), err)
 	}
 	if got := read(paths.CopilotRunInstructions()); !strings.HasPrefix(got, "Work well.\n\n") ||
 		!strings.HasSuffix(got, CopilotSteerInstruction) {
@@ -1449,8 +1599,9 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 
 // A run with neither notes nor a cap is written no extension, and what an
 // earlier run wrote is the clear's to remove: the instructions, a fresh
-// session's copy, the guard's copy of the settings, the file saying memory is
-// off and the run's own notes extension, and nothing else of the home's.
+// session's copy, the guard's scratch home, the files saying memory is off
+// and the settings held aside, the run's own notes extension, and nothing
+// else of the home's.
 //
 // Mutation: clear the whole extensions directory, or write the extension for
 // every run, and the case fails.
@@ -1465,11 +1616,11 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 	}
 	files, dirs := (Copilot{}).artifactFiles(paths), (Copilot{}).artifactDirs(paths)
 	if !slices.Equal(files, []string{paths.CopilotExtensionFresh(), paths.CopilotNotesState(),
-		paths.CopilotNotesState() + ".tmp", paths.CopilotGuardSettings(), paths.CopilotRunInstructions(),
+		paths.CopilotNotesState() + ".tmp", paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
-		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotEnding()}) ||
-		!slices.Equal(dirs, []string{paths.CopilotExtension()}) {
+		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding()}) ||
+		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
 }
@@ -1491,12 +1642,10 @@ func TestACopilotInboxIDIsTheJobsAndTheNotes(t *testing.T) {
 // judged in a box that can say no compaction point, so it is always told
 // summarized; no reading thins its tellings; a brief counts a token a byte.
 //
-// Mutation: judge it by no rule (FirstRequestNone), which holds it whole
-// whatever its brief, or give it a point reader — the case fails.
+// Mutation: charge its brief at 4, or give it a point reader — the case fails.
 func TestACopilotSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	got := SessionTraits(CopilotName)
-	want := sandbox.SessionTraits{FirstRequest: harnessprofile.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: 1}
+	want := sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: 1}
 	if got != want {
 		t.Fatalf("sessionTraits = %+v, want %+v", got, want)
 	}
@@ -1563,7 +1712,7 @@ func TestACopilotExtensionWithoutItsStateOrGraceIsRefused(t *testing.T) {
 }
 
 // A session carried from another box continues only between boxes on the one
-// release supported, 1.0.114: a newer or older box or writer, or a release
+// release supported, 1.0.129: a newer or older box or writer, or a release
 // that cannot be read, starts it fresh.
 //
 // Mutation: take the floor as a minimum, as a run's start does — the newer
@@ -1573,12 +1722,12 @@ func TestACopilotSessionContinuesOnlyOnTheReleaseSupported(t *testing.T) {
 		box, writer string
 		ok          bool
 	}{
-		{"1.0.114", "1.0.114", true},
-		{"1.0.120", "1.0.114", false},
-		{"1.0.114", "1.0.120", false},
-		{"1.0.103", "1.0.114", false},
-		{"1.0.114", "1.0.103", false},
-		{"", "1.0.114", false},
+		{"1.0.129", "1.0.129", true},
+		{"1.0.135", "1.0.129", false},
+		{"1.0.129", "1.0.135", false},
+		{"1.0.103", "1.0.129", false},
+		{"1.0.129", "1.0.103", false},
+		{"", "1.0.129", false},
 	}
 	for _, c := range cases {
 		if ok, why := (Copilot{}).Continues(c.box, c.writer); ok != c.ok {
@@ -1591,7 +1740,7 @@ func TestACopilotSessionContinuesOnlyOnTheReleaseSupported(t *testing.T) {
 // events.jsonl, workspace.yaml and checkpoints/, never session.db or its
 // journal, a binary file the archive's text scrub would corrupt, nor the login,
 // the checkout's snapshots or the file a journal rotation left, the session
-// here being one whose journal rotated (1.0.114), whose head a resume reads
+// here being one whose journal rotated (1.0.129), whose head a resume reads
 // whole. A restore in another home puts each back where the resume reads it.
 //
 // Mutation: pack session.db, the whole session directory, or the journal
@@ -1606,8 +1755,8 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 	from := Paths{Home: t.TempDir()}
 	dir := from.CopilotSessionDir(id)
 	for name, body := range map[string]string{
-		dir + "/events.jsonl":               string(copilotFixture(t, "rotated-end.events.jsonl")),
-		dir + "/events.1.jsonl":             string(copilotFixture(t, "rotated-end.events.1.jsonl")),
+		dir + "/events.jsonl":               string(copilotFixture(t, "rotated-mid.events.jsonl")),
+		dir + "/events.1.jsonl":             string(copilotFixture(t, "rotated-mid.events.1.jsonl")),
 		dir + "/session.db":                 "SQLite format 3\x00",
 		dir + "/session.db-journal":         "journal",
 		dir + "/workspace.yaml":             "cwd: /box/repo\nsummary_count: 1\n",
@@ -1666,7 +1815,7 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 	}
 	gate := copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}, to, false) +
 		`printf '%s\n' "$s" "$k" "$w" "$@"`
-	out, err := exec.Command(sh, "-c", "set --\nv='GitHub Copilot CLI 1.0.114.'\n"+gate).CombinedOutput()
+	out, err := exec.Command(sh, "-c", "set --\nv='GitHub Copilot CLI 1.0.129.'\n"+gate).CombinedOutput()
 	if err != nil {
 		t.Fatalf("gate: %v\n%s", err, out)
 	}
@@ -1682,7 +1831,7 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 
 // A COPILOT BOX CONTINUES EVEN ITS OWN COPY ONLY ON THE RELEASE SUPPORTED:
 // a box that holds the session, nothing carried, continues it only where its
-// Copilot is exactly the profile's executor floor (1.0.114); a newer,
+// Copilot is exactly the profile's executor floor (1.0.129); a newer,
 // older, pre-release or unreadable one starts the fresh session, saying why,
 // and the engine's own check answers the same.
 //
@@ -1693,8 +1842,8 @@ func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's session gate", "install a POSIX shell")
 	const id = "66666666-6666-4666-8666-666666666666"
 	for printed, want := range map[string]bool{
-		"GitHub Copilot CLI 1.0.114.": true, "GitHub Copilot CLI 1.0.120.": false,
-		"GitHub Copilot CLI 1.0.103.": false, "GitHub Copilot CLI 1.0.114-beta.1.": false, "": false,
+		"GitHub Copilot CLI 1.0.129.": true, "GitHub Copilot CLI 1.0.135.": false,
+		"GitHub Copilot CLI 1.0.103.": false, "GitHub Copilot CLI 1.0.129-beta.1.": false, "": false,
 	} {
 		p := Paths{Home: t.TempDir()}
 		held := p.CopilotSessionDir(id) + "/events.jsonl"
@@ -1750,8 +1899,8 @@ func TestACopilotCompactionIsARequestOfTheRuns(t *testing.T) {
 // too: it writes no usage record, only its `session.compaction_complete`,
 // whose usage the script appends after its mark under every awk a box may
 // carry; the stream prints the same events, which are never charged again.
-// The fixture is a 1.0.114 run against a stand-in that answered each of its 9
-// requests (5 of the conversation, 4 summaries) with a usage of its own.
+// The fixture is a 1.0.129 run against a stand-in that answered each of its 10
+// requests (6 of the conversation, 4 summaries) with a usage of its own.
 //
 // Mutation: drop the compaction lines from the script, charge the stream's
 // own `session.compaction_complete`, or count a compaction twice — the case
@@ -1777,14 +1926,14 @@ func TestEveryCopilotCompactionIsChargedAndCountedOnce(t *testing.T) {
 		if !stated {
 			t.Fatal("the run's spend was not stated, and the script marked its usage")
 		}
-		// The stand-in's prompts: 1000, 1001, 1002, then 120003 to 120008;
-		// its replies 7 to 15 tokens; none cached.
+		// The stand-in's prompts: 1000, 1001, 1002, then 120003 to 120009;
+		// its replies 7 to 16 tokens; none cached.
 		charged := spent.on(sandbox.Result{})
-		if charged.InputTokens != 723036 || charged.OutputTokens != 99 || charged.CacheReadTokens != 0 {
-			t.Errorf("charged %+v, want input 723036 and output 99: the 9 requests, each once", charged)
+		if charged.InputTokens != 843045 || charged.OutputTokens != 115 || charged.CacheReadTokens != 0 {
+			t.Errorf("charged %+v, want input 843045 and output 115: the 10 requests, each once", charged)
 		}
-		if got := dec.Requests(); got != 9 {
-			t.Errorf("requests = %d, want the 5 records and the 4 compactions' summaries", got)
+		if got := dec.Requests(); got != 10 {
+			t.Errorf("requests = %d, want the 6 records and the 4 compactions' summaries", got)
 		}
 	})
 }
@@ -1822,6 +1971,44 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 	}
 }
 
+// A COMPACTION COPILOT CANCELLED IS ONE REQUEST, STATED: 1.0.129 records its
+// summary's usage as a usage record naming the attempt, and states none in
+// its `session.compaction_complete`. A recorded run cancelled mid-compaction
+// as it shut down: its 7 requests of the conversation and the summary's, each
+// counted once, by the stream and by the live count, its spend whole.
+//
+// Mutation: count the record and the attempt's start both, in either count.
+func TestACopilotCancelledCompactionCountsOnceAndIsStated(t *testing.T) {
+	journal := copilotLines(t, "compaction-cancelled.events.jsonl")
+	stream := []string{}
+	tally := &copilotJournalCount{}
+	for _, l := range journal[1:] {
+		tally.Line(l)
+		if bytes.HasPrefix(l, []byte(`{"type":"session.compaction_start"`)) {
+			stream = append(stream, string(bytes.TrimSuffix(l, []byte("\n"))))
+		}
+	}
+	stream = append(stream, `{"type":"`+copilotUsageMark+`"}`)
+	for _, l := range journal[1:] {
+		if bytes.HasPrefix(l, []byte(copilotUsagePrefix)) {
+			stream = append(stream, string(bytes.TrimSuffix(l, []byte("\n"))))
+		}
+	}
+	dec := &copilotEvents{}
+	if err := eachLine(strings.NewReader(strings.Join(stream, "\n")+"\n"), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if dec.compactions != 1 || dec.Requests() != 8 {
+		t.Fatalf("%d compactions started, %d requests; want the one cancelled and 8", dec.compactions, dec.Requests())
+	}
+	if gap, why := dec.spendGap(); gap != "" {
+		t.Errorf("the cancelled compaction marks (%q, %q), want its spend stated", gap, why)
+	}
+	if got := tally.requests(); got != 8 {
+		t.Errorf("the live count read %d requests, want 8", got)
+	}
+}
+
 // A COPILOT RUN IS NOT FAILED BY ITS SUB-AGENT'S ERROR: its main agent was told
 // the sub-agent failed, and answered. The same error of the main agent's own
 // fails the run where no turn answered since, and not where one did. A recorded
@@ -1831,11 +2018,11 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 // later turn answered after.
 func TestACopilotRunIsNotFailedByItsSubAgentsError(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.114", "failed.jsonl"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.129", "failed.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const of = `,"agentId":"0f5f68a6-377a-4a5a-b68f-a89b19446961"}`
+	const of = `,"agentId":"cd0402d3-2eb5-4adb-a5a6-2858c879e9df"}`
 	run, _, ended := strings.Cut(string(raw), `{"type":"abort"`)
 	_, after, _ := strings.Cut(run, `{"type":"session.error"`)
 	after, _, _ = strings.Cut(after, "\n")

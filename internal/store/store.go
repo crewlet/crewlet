@@ -31,7 +31,8 @@
 // [ReplicatedReader], which can only read and which every other holder is
 // handed: it has no write method, and the engine refuses a write inside its
 // read transaction ([DB.Read]). Both resolve the file per call, so an estate
-// closed under its holder answers [ErrNoEstate] rather than a stale pool. Who
+// closed under its holder answers [ErrNoEstate] rather than a stale pool, and
+// the close returns only once nothing reads the file ([DB.Close]). Who
 // may write is then a property of the type a holder was given, and
 // TestOnlyTheApplierWritesTheReplicatedEstate has only the short list of
 // those that hold the first to read.
@@ -117,6 +118,11 @@
 // is [DB.vacuumInto]'s doing, not the driver's (backup.go has the measurement
 // and the tripwire test). The copy holds its view on a connection of its own,
 // outside the pool, so it never needs two readers at once.
+//
+// A CLOSE WAITS FOR EVERY CONNECTION THE HANDLE OPENED ([DB.Close]): what
+// follows it, an adoption's checkpoint and rename or another process's open,
+// meets no reader. A cancelled VACUUM INTO runs to its end on this driver, so
+// the close waits for a running copy too.
 //
 // The runner applies the migrations THIS binary carries and steps over a
 // version it does not (a newer build's, before a rollback), so the node boots;
@@ -558,11 +564,10 @@ type DB struct {
 	// the pool was sized for is refused NAMING the count, because the
 	// alternative is a writer that silently takes a reader's connection
 	// and a read burst that queues behind it with nothing to read.
-	pins struct {
-		mu       sync.Mutex
-		declared int
-		held     int
-	}
+	//
+	// Close hands back the connection each of them runs on ([DB.releasePins]),
+	// which a writer holds between transactions too.
+	pins writerPins
 
 	// reserve is [identityReserve]'s connection, drawn at open and HELD for
 	// the life of the handle; [Identity] spends it. HELD RATHER THAN COUNTED,
@@ -706,15 +711,6 @@ func openEstate(ctx context.Context, estate Estate, path string, opts Options) (
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		// Released on every failure below. A handle that never reached a
-		// caller has no Close coming, and the lock would outlive the
-		// attempt for the life of the process.
-		if err != nil {
-			lock.release()
-		}
-	}()
-
 	db := &DB{path: path, lock: lock, estate: estate,
 		busy: opts.busyTimeout(), pool: opts.poolSize(), writes: lock.queue()}
 	// DECLARED, and only the replicated estate's handle declares any: a
@@ -722,12 +718,17 @@ func openEstate(ctx context.Context, estate Estate, path string, opts Options) (
 	// replicated estate, so the node's own file keeps its readers and
 	// nothing else.
 	db.pins.declared = opts.pins
+	// RELEASED ON EVERY FAILURE: a handle that never reached a caller has no
+	// Close coming, and the lock would outlive the attempt for the life of the
+	// process.
 	if db.sql, db.connector, err = openConnected(ctx, path, opts); err != nil {
+		lock.release()
 		return nil, err
 	}
 	applied, err := db.migrate(ctx)
 	if err != nil {
-		_ = db.sql.Close()
+		// A migration cut short may still be rolling back.
+		_ = db.end()
 		return nil, err
 	}
 	// THE IDENTITY RESERVE, drawn AFTER the migrator: a migration runs a
@@ -844,21 +845,24 @@ func engineVersion(ctx context.Context, pool *sql.DB) string {
 	return fmt.Sprintf("turso=%s sqlite=%s", ask("turso_version"), ask("sqlite_version"))
 }
 
-// Close releases the pool and this process's claim on the file.
+// Close ends every connection this handle opened, then releases this process's
+// claim on the file.
 //
-// THE LOCK LAST, after the pool: a peer that saw the lock free while this
-// process still had connections open would be the two-writer case the lock
-// exists to prevent, in the one window where it looked safe.
+// IT WAITS FOR WHAT IS IN FLIGHT ([openConns]), a copy included, which nothing
+// can stop (TestCapabilityMatrix/CopyStops): then an adoption may replace the
+// file. Called from inside a transaction of its own it would wait for itself.
 //
-// THE REPLICATED ESTATE'S HANDLE LEAVES ITS NODE'S SLOT FIRST, exactly as
-// [DB.CloseReplicated] takes it out: the estate is held by its node, and one
-// closed behind the node's back would stay in the slot as open — answered to
-// every lookup, answered again to an open of the same file, and never reopened
-// by the runtime, which asks the slot whether it has lost it.
+// The replicated estate's handle leaves its node's slot first, as in
+// [DB.CloseReplicated]: left there it would be answered as open, and never
+// reopened.
 func (d *DB) Close() error {
-	if d != nil && d.owner != nil {
-		d.owner.forget(d)
+	if d == nil || d.owner == nil {
+		return d.close()
 	}
+	slot := d.owner.slot
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	slot.open.CompareAndSwap(d, nil)
 	return d.close()
 }
 
@@ -878,22 +882,37 @@ func (d *DB) close() error {
 	var errs []error
 	if d.slot != nil {
 		d.slot.mu.Lock()
-		held := d.slot.open.Swap(nil)
+		errs = append(errs, d.slot.close())
 		d.slot.mu.Unlock()
-		if held != nil {
-			if err := held.close(); err != nil {
-				errs = append(errs, fmt.Errorf("store: close the replicated estate: %w", err))
-			}
-		}
 	}
-	// THE RESERVE BEFORE THE POOL. database/sql will not finish closing
-	// while a connection is still checked out, so a held reserve would
-	// turn every Close into a wait for a connection nobody is going to
-	// hand back.
+	return errors.Join(append(errs, d.end())...)
+}
+
+// end ends every connection to the file, waits for the last of them, and then
+// releases this process's claim on it: the one way a handle goes down, an open
+// that failed at its migration included.
+//
+// THE LOCK LAST: a peer that saw it free with a connection still open here would
+// be the two-writer case it exists to prevent.
+func (d *DB) end() error {
+	// WHAT NOBODY USES ENDS FIRST: the reserve and the pool's idle
+	// connections, so the count is of what is still running. The pool's Close
+	// leaves a checked-out connection to close when it is handed back, which
+	// for a pinned writer's this handle does itself.
+	defer d.connector.open.report(func(open int, waited time.Duration) {
+		log.Warn("store_close_waiting",
+			"estate", string(d.estate), "path", d.path,
+			"connections", open, "waited", waited.String(),
+			"detail", "the close returns once every connection to this file has "+
+				"ended; one still open is a read, a write or a copy still running")
+	})()
 	d.releaseIdentityReserve()
-	errs = append(errs, d.sql.Close())
+	d.connector.open.refuse()
+	err := d.sql.Close()
+	d.releasePins()
+	d.connector.open.wait()
 	d.lock.release()
-	return errors.Join(errs...)
+	return err
 }
 
 // Estate names which of a node's two files this handle is on: the node's own,
@@ -986,14 +1005,16 @@ func openPool(path string, busy time.Duration, cacheKiB int,
 	// than the other way round — see [beginModeDriver] for why a fault
 	// injector installed underneath would silently stop injecting — and the
 	// begin mode's own BEGIN and COMMIT pass the mark ([volumeDriver]).
-	drv = &beginModeDriver{inner: &volumeDriver{inner: drv}}
+	open := &openConns{}
+	drv = &beginModeDriver{inner: &volumeDriver{inner: drv}, conns: open}
 	if wrap != nil {
 		drv = wrap(drv)
 	}
 
 	conns := &connector{
-		drv: drv,
-		dsn: path,
+		drv:  drv,
+		dsn:  path,
+		open: open,
 		session: []string{
 			// WAL, so a dashboard read never blocks the engine's write
 			// and vice versa.
@@ -1053,6 +1074,10 @@ type connector struct {
 	drv     driver.Driver
 	dsn     string
 	session []string
+
+	// open counts the connections made through this connector, by the pool
+	// and beside it. Nil for a foreign file's, whose pool no handle closes.
+	open *openConns
 }
 
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {

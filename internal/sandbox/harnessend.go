@@ -209,10 +209,10 @@ type EndRead struct {
 	// its next request, as the read of the job's main thread found it
 	// ([Result.ResumedCount]); nil where the read asked none.
 	Count *ResumedCount
-	// CountProvider is the provider of the reply an OpenCode Count is
-	// anchored on, off the same read ([Result.CountProvider]); "" for a Claude
-	// Code count and where no reply anchored one.
-	CountProvider string
+	// CountAnchor is what the reply Count rests on was made under, off the
+	// same read ([Result.CountAnchor]); "" where it needs none or none was
+	// read.
+	CountAnchor string
 	// CountRelease is the release of the harness whose thread Count read
 	// ([Result.HarnessVersion]); "" where it is not known.
 	CountRelease string
@@ -248,25 +248,25 @@ func (l LaunchRecord) nextRequested(read NextRequest) NextRequest {
 }
 
 // counted is the count l, a job's record, holds once a read of the job found
-// read, with the provider of the reply it is anchored on and the release that
-// wrote the thread it read ([LaunchRecord.CountProvider],
+// read, with its anchor and the release that wrote the thread it read
+// ([LaunchRecord.CountAnchor],
 // [LaunchRecord.CountRelease]): the read's wherever it made one, a mark among
 // them, since a later read that could not bound the copy tells more than an
 // earlier bound; l's own where it made none (it asked nothing, or an older
 // build's host). Both are written and cleared with the count, so no record
-// names one count's provider or writer beside another's figure. Held to what a
-// record carries ([ResumedCount.bounded]); a count beside a provider no record
-// may carry ([ValidCountProvider]) is [CountUnread] with none, and a release
+// names one count's anchor or writer beside another's figure. Held to what a
+// record carries ([ResumedCount.bounded]); a count beside an anchor no record
+// may carry ([ValidCountAnchor]) is [CountUnread] with none, and a release
 // that is not one ([ValidRelease]) is none.
-func (l LaunchRecord) counted(read *ResumedCount, provider, release string) (*ResumedCount, string, string) {
+func (l LaunchRecord) counted(read *ResumedCount, anchor, release string) (*ResumedCount, string, string) {
 	if read == nil {
-		return l.ResumedCount, l.CountProvider, l.CountRelease
+		return l.ResumedCount, l.CountAnchor, l.CountRelease
 	}
 	if !ValidRelease(release) {
 		release = ""
 	}
-	count, provider := read.provided(provider)
-	return count, provider, release
+	count, anchor := read.anchored(anchor)
+	return count, anchor, release
 }
 
 // measured is the measure l, the record of job launch, holds once a read of the

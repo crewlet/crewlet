@@ -520,7 +520,7 @@ func TestTheCopilotExtensionStopsTheRunAtItsCap(t *testing.T) {
 
 // THE MAIN AGENT PAST ITS CAP IS STOPPED EACH TIME IT GOES ON: a workflow that
 // outlives the cap's stop wakes the main agent as it settles, with a prompt of
-// its own (measured on 1.0.114). Past the cap, that prompt is refused, so no
+// its own (measured on 1.0.129). Past the cap, that prompt is refused, so no
 // model turn runs for it, whether or not the run was stopped (its last turn
 // called no tool); past the stop, a tool call of the main agent's is refused
 // and the turn aborted, as is a turn that starts all the same. The cap's line
@@ -582,7 +582,7 @@ func TestTheCopilotExtensionStopsTheMainAgentEachTimeItGoesPastItsCap(t *testing
 
 // AN ENDING RUN'S EXTENSION OUTLIVES COPILOT'S TEARDOWN: Copilot ends its
 // extensions with SIGTERM as the engine ends it, then wakes the main agent as
-// a workflow settles in its grace (measured on 1.0.114). So the extension
+// a workflow settles in its grace (measured on 1.0.129). So the extension
 // stays to refuse that prompt where the engine marked the end, a run within
 // its cap included (its workflow's agents may have passed the cap), and where
 // the run is spent; it exits at its stop grace should nothing kill it. A run
@@ -697,8 +697,8 @@ func TestTheCopilotExtensionStopsOnARefusedRoute(t *testing.T) {
 }
 
 // A RESTARTED EXTENSION RESUMES ITS RUN'S CAP. Copilot's extensions_reload ends
-// the extension's process and starts another in the same session (measured on
-// 1.0.114: a reload let a fourth request past a cap of 3). The second process,
+// the extension's process and starts another in the same session, which knows
+// nothing the first did (measured on 1.0.129). The second process,
 // reading the run's state, stops the run at the cap's last request all the
 // same; a state another run left counts nothing.
 //

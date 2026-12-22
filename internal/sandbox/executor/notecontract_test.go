@@ -84,7 +84,7 @@ var noteFixtures = map[string]noteFixture{
 		wakeRead: executor.CopilotWakeRead,
 		confirms: executor.CopilotConfirmsATake,
 		reaches:  copilotReachesTheBridgesRoute,
-		// Not measured on 1.0.114: a later reply is required.
+		// Not measured on 1.0.129: a later reply is required.
 		trailing: trailingNote{held: executor.CopilotTrailingNoteHeld},
 	},
 	executor.KimiName: {

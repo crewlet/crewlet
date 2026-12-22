@@ -443,10 +443,16 @@ const (
 	// JoinUnread — nothing handed the wake to the run before its job ended. Its
 	// delivery stays on the seat's inbox and runs as a turn of its own.
 	JoinUnread JoinOutcome = "unread"
+
+	// JoinHandedBack — a step of the run read the wake and the run handed it
+	// back to its writer (`hand_back_message`): its delivery runs as a turn of its
+	// own, and the run owes it nothing. Recorded beside the wake's delivered
+	// record, under an id of its own.
+	JoinHandedBack JoinOutcome = "handed_back"
 )
 
 // JoinOutcomes is every outcome this build records.
-var JoinOutcomes = []JoinOutcome{JoinDelivered, JoinUnconfirmed, JoinUnread}
+var JoinOutcomes = []JoinOutcome{JoinDelivered, JoinUnconfirmed, JoinUnread, JoinHandedBack}
 
 // Valid reports whether an outcome off the wire is one this build knows.
 func (o JoinOutcome) Valid() bool { return slices.Contains(JoinOutcomes, o) }
@@ -507,6 +513,8 @@ func (e AgentTurnJoined) SummaryFor(actor string) string {
 		return lead(actor, "was handed a message from "+e.WrittenBy+" and never confirmed reading it")
 	case JoinUnread:
 		return lead(actor, "ended its job before reading a message from "+e.WrittenBy)
+	case JoinHandedBack:
+		return lead(actor, "handed a message from "+e.WrittenBy+" back to its own turn")
 	default:
 		return lead(actor, "was handed a message from "+e.WrittenBy)
 	}
