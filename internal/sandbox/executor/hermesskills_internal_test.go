@@ -127,7 +127,8 @@ var (
 // other's run wrote as that run's, never as the seat's edit, new skill or
 // removal: one of the seat's it stands over is named left as stored. The next
 // launch's clear leaves it where it is, records and all, the restore writes
-// nothing over it, and what stood there is back once that run ended.
+// nothing over it, and what stood there is back once that run ended. A file
+// beside the held one is no skill of the seat's either.
 //
 // Mutations, each red: drop a held skill from what a take keeps as stored; empty
 // a held skill at a clear; restore over one.
@@ -145,6 +146,7 @@ func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 			if !strings.Contains(text, otherDeploy.Body) {
 				t.Fatalf("the premise: the skill reads %q while the other run holds it", text)
 			}
+			put(t, home, "skills/crewlet:deploy/notes.md", "beside it\n")
 			want := map[string]executorkeep.LeftOutReason{}
 			if len(stored) > 0 {
 				want["skills/crewlet:deploy"] = executorkeep.LeftUntaken
