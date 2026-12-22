@@ -1423,7 +1423,8 @@ LAUNCH_SWITCHES = {"safe_mode": "without its MCP servers and plugins",
 
 def unreadable(path):
     """Why the box's configuration file at path cannot be read whole, or None: there but no regular file, not
-    readable, or not YAML, which Hermes would load as empty, without a word. Raises where Hermes's yaml is gone."""
+    readable, or not YAML, which Hermes would load as empty, without a word. Raises where
+    Hermes's own YAML reader is gone: a plain install has no PyYAML."""
     if not os.path.lexists(path):
         return None
     try:
@@ -1431,10 +1432,10 @@ def unreadable(path):
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
         return "%s is there but cannot be read (%s), so Hermes would run without it (fix or remove it)" % (path, e)
-    import yaml
+    import hermes_yaml
     try:
-        yaml.safe_load(text)
-    except yaml.YAMLError as e:
+        hermes_yaml.safe_load(text)
+    except hermes_yaml.YAMLError as e:
         return "%s does not read as YAML (%s), so Hermes would run without it (fix it)" % (path, str(e).replace("\n", " "))
     return None
 
@@ -1544,7 +1545,8 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.plugins_discovery", "collect_directory_manifests"), ("hermes_cli.plugins_discovery", "gate_manifest"),
     ("hermes_cli.plugins_discovery", "_get_disabled_plugins"), ("hermes_cli.plugins_discovery", "_get_enabled_plugins"),
     ("hermes_cli.skills_config", "get_disabled_skills"), ("hermes_cli.tools_config", "_get_platform_tools"),
-    *((MCP_PLACES, name) for name in MCP_NAMES), ("yaml", "safe_load"), ("yaml", "YAMLError"),
+    *((MCP_PLACES, name) for name in MCP_NAMES), ("hermes_yaml", "safe_load"),
+    ("hermes_yaml", "YAMLError"),
     ("persistence_assembly", "open_persistence_reader"), ("gateway.session_local_recovery", "display_rows"),
     ("gateway.session_local_recovery", "_live_rows"),
     ("gateway.session_local_recovery", "_merge_live_in_stored_order"),

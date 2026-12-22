@@ -359,7 +359,7 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 			said:    []string{"was not checked for a launch switch, a server switched off or its tools filtered (ImportError: "},
 			refused: "/.hermes/.env: HERMES_SAFE_MODE=1, which starts Hermes without its MCP servers and plugins"},
 		"no yaml": {moved: func(t *testing.T, bin string) {
-			executor.HermesModule(t, bin, "yaml.py", "raise ImportError('no yaml here')\n")
+			executor.HermesModule(t, bin, "hermes_yaml.py", "raise ImportError('no yaml here')\n")
 		}, said: []string{"was not checked for a config.yaml that does not read (ImportError: no yaml here)"}},
 		"the gateway's client gone": {moved: gone("hermes_cli/gateway_client.py"),
 			said: []string{"a message sent during the run waits for its review, since this Hermes Agent has no hermes_cli.gateway_client"}},
