@@ -1528,6 +1528,11 @@ type RunRequest struct {
 	// launch carries none: the runner then neither restores nor takes it.
 	Memory *HarnessMemory
 
+	// MemoryRoom is where the runner reads a store of Memory on this node, for
+	// a harness that must be told what it holds as its run starts; it is given
+	// back once the run has started. Nil is a launch with no room for it.
+	MemoryRoom MemoryRoom
+
 	// MemorySetup is where the runner's listing of what the box's setup left
 	// in the harness's shared memory comes from (harnesscarry.go).
 	MemorySetup MemorySetup

@@ -142,6 +142,10 @@ type memoryLaunch struct {
 	// seat's memory failed: nothing of the seat's was emptied or restored, and
 	// nothing is taken; it records the setup listing for the jobs after it.
 	Unread bool `json:"unread,omitempty"`
+
+	// Unready is why the launch could not hand the harness the threads its
+	// memory is of ([memoryThreads]), empty where it did: nothing is taken.
+	Unready string `json:"unready,omitempty"`
 }
 
 // setupFile is a file as the box's setup left it: its content's digest and
@@ -733,7 +737,8 @@ type priorMemory struct {
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(),
-		p.memoryAnnounced()}
+		p.memoryAnnounced(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
+		p.codexRememberedControl()}
 }
 
 // clearLaunchFiles removes files the engine keeps, stages or leaves in the
@@ -1175,6 +1180,11 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
 		return "", err
 	}
+	if row.Threads != nil {
+		if rec.Unready, err = row.Threads.ready(ctx, box, paths, req, rec); err != nil {
+			return "", err
+		}
+	}
 	return writeMemoryLaunch(ctx, box, paths, rec)
 }
 
@@ -1476,6 +1486,17 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	_ = json.Unmarshal(raw, &rec)
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
+	}
+	// A HARNESS THAT MAY HAVE DROPPED WHAT NOBODY REMOVED keeps nothing, no
+	// change and no removal: read as the run's, it would empty the seat's memory.
+	if rec.Unready != "" {
+		return sandbox.MemoryTake{}, fmt.Errorf("executor: the launch could not hand %s the threads its memory is "+
+			"of: %s", r.harness.Name(), rec.Unready)
+	}
+	if row.Threads != nil {
+		if err = row.Threads.Kept(ctx, box, paths); err != nil {
+			return sandbox.MemoryTake{}, fmt.Errorf("executor: %w", err)
+		}
 	}
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)

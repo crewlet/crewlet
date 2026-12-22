@@ -113,7 +113,9 @@ func codexRememberedLine(t codexRememberedThread, h codexSummaryHead, home strin
 // codexRememberedPath is where thread t's file goes, under the sessions
 // directory: where its summary says Codex had it, held to a rollout's name of
 // that very thread there, since a summary is a box's words; else in a
-// directory of the launch's own, which Codex searches as it does any depth.
+// directory of the launch's own, which Codex searches as it does any depth,
+// under a name that is the thread's at every launch: a kept home's database
+// goes on naming the file it read.
 func codexRememberedPath(paths Paths, t codexRememberedThread, h codexSummaryHead) string {
 	name := path.Base(h.rollout)
 	if rel, under := strings.CutPrefix(h.rollout, paths.CodexSessions()+"/"); under && path.Clean(rel) == rel &&
@@ -121,7 +123,7 @@ func codexRememberedPath(paths Paths, t codexRememberedThread, h codexSummaryHea
 		strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, "-"+t.id+".jsonl") {
 		return rel
 	}
-	return "remembered/rollout-" + t.last.Format("2006-01-02T15-04-05") + "-" + t.id + ".jsonl"
+	return "remembered/rollout-2020-01-01T00-00-00-" + t.id + ".jsonl"
 }
 
 // outsideRolloutPath reports a character no path Codex gives a session's file
@@ -141,9 +143,8 @@ func (p Paths) CodexRemembered() string { return p.WorkDir() + "/codex-remembere
 const codexRememberedPlaced = ".crewlet-remembered"
 
 // codexRemembered is [Paths.CodexRemembered]'s content for threads, each
-// told by its summary among summaries where one names it; the thread the run
-// itself continues is left out, its own session being in the box.
-func codexRemembered(paths Paths, threads []codexRememberedThread, summaries []string, resumes string) string {
+// told by its summary among summaries where one names it.
+func codexRemembered(paths Paths, threads []codexRememberedThread, summaries []string) string {
 	heads := map[string]codexSummaryHead{}
 	for _, s := range summaries {
 		if h := readCodexSummaryHead(s); h.thread != "" {
@@ -152,9 +153,6 @@ func codexRemembered(paths Paths, threads []codexRememberedThread, summaries []s
 	}
 	var b strings.Builder
 	for _, t := range threads {
-		if t.id == resumes {
-			continue
-		}
 		h := heads[t.id]
 		b.WriteString(t.id + "\t" + t.last.Format("200601021504.05") + "\t" + codexRememberedPath(paths, t, h) + "\t" +
 			codexRememberedLine(t, h, paths.Home) + "\n")
@@ -180,7 +178,8 @@ rm -f ` + codexRememberedPlaced + ` )
 // names, with its thread's own last time as the file's, so that no reader of
 // this run's sessions, which look past the run's start, takes it for one, and
 // Codex does not take the thread for changed. A THREAD WHOSE SESSION THE HOME
-// HOLDS KEEPS IT: that file makes the row as well.
+// HOLDS KEEPS IT, the one the run continues among them, restored before this:
+// that file makes the row as well.
 func codexRemember(paths Paths) string {
 	return `( cd ` + shellword.Quote(paths.CodexSessions()) + ` || exit 1
 have=$(find . -name 'rollout-*' 2> /dev/null); tab=$(printf '\t')

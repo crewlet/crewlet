@@ -40,10 +40,10 @@ func sessionsIn(t *testing.T, paths Paths) map[string]string {
 }
 
 // remember runs a launch's shell over threads in paths' home.
-func remember(t *testing.T, paths Paths, rows [][]string, summaries []string, resumes string) {
+func remember(t *testing.T, paths Paths, rows [][]string, summaries []string) {
 	t.Helper()
 	put(t, paths.Home, strings.TrimPrefix(paths.CodexRemembered(), paths.Home+"/"),
-		codexRemembered(paths, codexRememberedThreads(rows), summaries, resumes))
+		codexRemembered(paths, codexRememberedThreads(rows), summaries))
 	if out, err := exec.CommandContext(t.Context(), "sh", "-ec", codexForget(paths)+codexRemember(paths)).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -51,14 +51,13 @@ func remember(t *testing.T, paths Paths, rows [][]string, summaries []string, re
 
 // EACH THREAD A CODEX MEMORY IS OF HAS A SESSION FILE IN THE BOX: one line,
 // at the path and of the directory and branch its summary names, with its own
-// last time as the file's. A thread whose session the home holds, and the one
-// the run continues, keep the file they have. The next launch in that home
-// removes what this one placed and nothing else: not a session a person went
-// on with in such a file.
+// last time as the file's. A thread whose session the home holds keeps the
+// file it has. The next launch in that home removes what this one placed and
+// nothing else: not a session a person went on with in such a file.
 //
 // Mutations, each red: place every file in the launch's own directory, leave
 // the file's time as it was written, write over a session the home holds,
-// write the continued thread's, remove nothing, or remove one that went on.
+// remove nothing, or remove one that went on.
 func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -70,9 +69,9 @@ func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 		paths.CodexSessions() + "/" + named + "\ncwd: /work/\"it\"\ngit_branch: main\n\ncwd: /elsewhere\n"
 	rows := [][]string{{rememberedA, "1796205600"}, {rememberedB, "1796112000"}, {rememberedC, "1796112000"},
 		{rememberedD, "1796112000"}}
-	remember(t, paths, rows, []string{summary}, rememberedC)
+	remember(t, paths, slices.Delete(slices.Clone(rows), 2, 3), []string{summary})
 
-	own := "remembered/rollout-2026-12-01T08-00-00-" + rememberedD + ".jsonl"
+	own := "remembered/rollout-2020-01-01T00-00-00-" + rememberedD + ".jsonl"
 	files := sessionsIn(t, paths)
 	if len(files) != 3 || files[held] != "a session\nof two lines\n" || files[named] == "" || files[own] == "" {
 		t.Fatalf("the home holds %q, want the held session, %s and %s", files, named, own)
@@ -95,9 +94,9 @@ func TestEachThreadOfACodexMemoryHasASessionFileInTheBox(t *testing.T) {
 	}
 
 	put(t, paths.CodexSessions(), own, files[own]+"a person's turn\n")
-	remember(t, paths, rows[2:3], nil, "")
+	remember(t, paths, rows[2:3], nil)
 	files = sessionsIn(t, paths)
-	next := "remembered/rollout-2026-12-01T08-00-00-" + rememberedC + ".jsonl"
+	next := strings.Replace(own, rememberedD, rememberedC, 1)
 	if len(files) != 3 || files[held] == "" || files[own] == "" || files[next] == "" {
 		t.Errorf("after the next launch the home holds %q, want the held session, the one that went on and %s",
 			files, next)
@@ -128,12 +127,17 @@ func TestNoWordOfABoxLeadsAFileOutOfCodexsSessions(t *testing.T) {
 		paths.CodexSessions() + "/" + rememberedA + ".jsonl",
 	} {
 		got := codexRememberedPath(paths, thread, codexSummaryHead{thread: rememberedA, rollout: rollout})
+		later := thread
+		later.last = later.last.Add(time.Hour)
+		if moved := codexRememberedPath(paths, later, codexSummaryHead{}); moved != got {
+			t.Errorf("the thread's own place moved from %q to %q with its last time", got, moved)
+		}
 		if !strings.HasPrefix(got, "remembered/") {
 			t.Errorf("%q was taken as %q", rollout, got)
 		}
 	}
 	line := codexRemembered(paths, []codexRememberedThread{thread},
-		[]string{"thread_id: " + rememberedA + "\ncwd: /a\tb\n"}, "")
+		[]string{"thread_id: " + rememberedA + "\ncwd: /a\tb\n"})
 	if fields := strings.Split(line, "\t"); len(fields) != 4 || !slices.Contains(fields, rememberedA) {
 		t.Errorf("a directory with a tab in its name broke the line: %q", line)
 	}

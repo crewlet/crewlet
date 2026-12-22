@@ -135,8 +135,9 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 
 // codexSaid is Codex's own words for refusing config, the guard's copy, on one
 // line and WITHOUT THE VALUE IT QUOTES, one of the wrong kind that may be a
-// credential, an address or an access token of its own. A place in the copy, whose lines are not the person's, reads as
-// the home's file and the table there.
+// credential, an address or an access token of its own. A place in the copy,
+// whose lines are not the person's, reads as the home's file and the table
+// there.
 func codexSaid(message, config string) string {
 	said := strings.Join(strings.Fields(message), " ")
 	said = codexQuoted.ReplaceAllString(said, "${1}…")

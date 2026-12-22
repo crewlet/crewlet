@@ -195,6 +195,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// The server's log goes however the script ends, before the run as after it.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
+	b.WriteString(codexForget(paths))
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
 	if session.Continues && req.FreshWiring != nil {
 		b.WriteString(codexFreshRoutes(req, paths))
@@ -208,6 +209,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	if session.Continues {
 		b.WriteString(codexRunStart(paths, session.ID))
 	}
+
+	b.WriteString(codexPlaceThreads(paths))
 
 	line(`rm -f %s %s %s %s`, sock, thread, threadNext, runStart)
 	// THE REPOSITORIES' INSTRUCTIONS AND SKILLS, none of their configuration
@@ -248,6 +251,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`done`)
 
 	b.WriteString(codexSignIn(paths))
+	b.WriteString(codexAskThreads(paths))
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
 	}
@@ -295,6 +299,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		line(`if [ -s %s ] && aborted; then printf '{"type":"%s","rounds":%d}\n'; code=1; fi`,
 			q(paths.CodexCapFired()), codexCappedEvent, limit)
 	}
+	b.WriteString(codexAskOwnThread(paths))
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)

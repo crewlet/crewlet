@@ -182,6 +182,10 @@ type memoryStore struct {
 	// that still runs rebuilds none, so no live worker's hold is ended.
 	Releases []storeRelease
 
+	// Threads, where set, is a harness that keeps its memory only of threads
+	// the box has a session of ([memoryThreads]).
+	Threads *memoryThreads
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers

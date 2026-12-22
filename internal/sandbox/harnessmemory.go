@@ -132,7 +132,7 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 	defer cancel()
 	scrub, err := c.scrubValues(ctx, run, box)
 	if err != nil {
-		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", err.Error())
+		log.WarnContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID, "detail", err.Error())
 		return
 	}
 	room := memorySpool{c: c}
@@ -146,7 +146,7 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("it was not taken within the time a box's read gives it: %w", err)
 		}
-		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", err.Error())
+		log.WarnContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID, "detail", err.Error())
 		return
 	}
 	if !over {
@@ -157,7 +157,8 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 
 // memorySpool is one memory take's [MemoryRoom], held until its stores are
 // applied and given back before the session's take asks for the same room
-// ([Coordinator.keepMemory]): one take of a run holds room at a time.
+// ([Coordinator.keepMemory]): one take of a run holds room at a time. A
+// launch's is given back once its run has started ([RunRequest.MemoryRoom]).
 type memorySpool struct {
 	c     *Coordinator
 	asked bool
@@ -263,7 +264,7 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 	current, found, err := c.pending.Get(ctx, run.TurnID)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail",
+		log.WarnContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID, "detail",
 			"the run's record could not be read: "+err.Error())
 		return
 	case !found || current.LaunchID != run.LaunchID:
@@ -284,8 +285,8 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut, Beside: take.Beside,
 		Stores: take.Stores})
 	if err != nil {
-		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "files", len(take.Changes),
-			"detail", err.Error())
+		log.WarnContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID,
+			"files", len(take.Changes), "detail", err.Error())
 		return
 	}
 	c.recordMemoryLeftOut(ctx, current, left)
